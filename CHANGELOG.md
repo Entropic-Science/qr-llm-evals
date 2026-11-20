@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Remove `.python-version` so the Cloudflare web build no longer installs
+  Python on every run. The supported Python is still 3.11, pinned by
+  `requires-python`, CI and the box.
+
 - Add the empty `previews` block to `wrangler.jsonc`. Cloudflare builds every
   branch other than `main` with `npx wrangler preview`, which refuses a
   configuration without it, so the web build of every pull request failed.
