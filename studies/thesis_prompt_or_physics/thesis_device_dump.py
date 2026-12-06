@@ -1,11 +1,22 @@
 #!/usr/bin/env python
-"""Dump raw bytes from the entropy server for the device check ("Prompt or Physics?" thesis).
+"""Dump bytes from the entropy server for the device check ("Prompt or Physics?" thesis).
 
 ``thesis_device_check.py --bytes`` characterises the quantum device from a file
-of its raw output. This script writes that file. It asks the entropy server
+of its output. This script writes that file. It asks the entropy server
 (Qbert0G) for bytes with the same ``GetEntropy`` call qr-sampler makes for
-every token, in requests of the same size (10,000 bytes), so the dump is what
-the sampler would have been given.
+every token, in requests of the same size (10,000 bytes) and with the same
+conditioning as the study's quantum arm, so the dump is what the sampler would
+have been given.
+
+By default the bytes are hashed the way ``study.yaml`` asks for them: the
+server cuts its raw read into 128-byte blocks, hashes each with SHA-256 and
+serves the first 16 bytes of each digest, so every 10,000 bytes served cost
+80,000 raw ones. The server confirms what it applied in the reply's initial
+metadata (``qr-conditioning-applied``), and the dump stops at once if it does
+not. ``--raw`` dumps the device's own bytes instead, which characterises the
+device rather than what the study samples from. One file holds one kind:
+``<out>.conditioning`` records which, and a dump refuses to continue a file
+with the other.
 
 Run it on the box, with an interpreter that has ``grpcio`` (the engine's
 environment does), while no study is generating: the device serves one request
@@ -16,6 +27,9 @@ at a time, so a dump and a run would slow each other down.
     python studies/thesis_prompt_or_physics/thesis_device_check.py \\
         --bytes /var/lib/qr-llm-evals/device/device.bin --out device_check.json
 
+The device's own bytes go to a file of their own, with ``--raw`` and another
+``--out`` (for example ``device-raw.bin``).
+
 The server address and the API key are read from the engine's environment
 file (``--env-file``, default ``/etc/qr-server/qr-server.env``:
 ``QR_GRPC_SERVER_ADDRESS`` and ``QR_GRPC_API_KEY``). The key is never printed
@@ -25,9 +39,10 @@ and never written to the output. Reading that file is why the example uses
 The dump can be interrupted and continued: bytes are appended, and a second
 run with the same ``--out`` carries on to ``--bytes``. When the target is
 reached the script writes ``<out>.json`` with the SHA-256 of the file, the
-request size, the number of requests and the device ids the server named.
-Two gigabytes are 200,000 requests; the server's default daily allowance is
-100 GiB.
+request size, the conditioning, the number of requests, the raw bytes they
+cost and the device ids the server named. Two gigabytes are 200,000 requests:
+16 GB of raw reads when hashed, 2 GB when raw; the server's default daily
+allowance is 100 GiB.
 
 This is the one place where the study talks to the entropy server directly.
 The harness itself never does (``infra/ENV_REFERENCE.md``); this is an
@@ -41,7 +56,7 @@ import hashlib
 import json
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -54,8 +69,60 @@ REQUEST_BYTES = 10_000
 DEFAULT_TOTAL = 2_000_000_000
 MAX_RETRIES = 5
 
+#: The entropy server's conditioning contract (qr-sampler
+#: ``config/conditioning.py``): request metadata asks for a conditioning, and
+#: the reply's initial metadata names the one applied, as a canonical string.
+MODE_HEADER = "qr-conditioning"
+HASH_HEADER = "qr-conditioning-hash"
+IN_BYTES_HEADER = "qr-conditioning-in-bytes"
+KEEP_BYTES_HEADER = "qr-conditioning-keep-bytes"
+APPLIED_HEADER = "qr-conditioning-applied"
+RAW = "raw"
+#: The conditioning of the study's quantum arm (``study.yaml``, ``conditioning``;
+#: ``test_thesis_tools.py`` holds the two equal).
+HASHED = "hash_truncate;sha256;128;16"
+
 #: ``fetch(n) -> (payload, device_id)``
 Fetch = Callable[[int], tuple[bytes, str]]
+
+
+class ConditioningNotApplied(Exception):
+    """The entropy server did not confirm the conditioning the dump asked for."""
+
+
+def conditioning_metadata(conditioning: str) -> tuple[tuple[str, str], ...]:
+    """gRPC metadata asking for ``conditioning`` (a canonical string); none for raw.
+
+    A raw request carries no conditioning keys, so it is the request qr-sampler
+    sends for a raw arm, byte for byte.
+    """
+    if conditioning == RAW:
+        return ()
+    mode, hash_name, in_bytes, keep_bytes = conditioning.split(";")
+    return (
+        (MODE_HEADER, mode),
+        (HASH_HEADER, hash_name),
+        (IN_BYTES_HEADER, in_bytes),
+        (KEEP_BYTES_HEADER, keep_bytes),
+    )
+
+
+def raw_bytes_per_request(conditioning: str, request_bytes: int) -> int:
+    """Raw bytes the server reads to serve one request (qr-sampler ``raw_bytes_needed``)."""
+    if conditioning == RAW:
+        return request_bytes
+    _mode, _hash, in_bytes, keep_bytes = conditioning.split(";")
+    return -(-request_bytes // int(keep_bytes)) * int(in_bytes)
+
+
+def applied_conditioning(
+    initial_metadata: Iterable[tuple[str, str | bytes]] | None,
+) -> str | None:
+    """The conditioning the server says it applied, from a reply's initial metadata."""
+    for key, value in initial_metadata or ():
+        if key == APPLIED_HEADER:
+            return value.decode() if isinstance(value, bytes) else str(value)
+    return None
 
 
 # ── the two protobuf messages, by hand (no generated code needed) ────────────
@@ -131,7 +198,7 @@ def read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
-def grpc_fetch(address: str, api_key: str, timeout_s: float) -> Fetch:
+def grpc_fetch(address: str, api_key: str, timeout_s: float, conditioning: str = RAW) -> Fetch:
     try:
         import grpc
     except ImportError as err:  # pragma: no cover - depends on the interpreter used
@@ -143,11 +210,20 @@ def grpc_fetch(address: str, api_key: str, timeout_s: float) -> Fetch:
         address,
         options=[("grpc.max_receive_message_length", 16 * 1024 * 1024)],
     )
-    call = channel.unary_unary(METHOD, request_serializer=None, response_deserializer=None)
-    metadata = ((KEY_HEADER, api_key),)
+    unary = channel.unary_unary(METHOD, request_serializer=None, response_deserializer=None)
+    metadata = ((KEY_HEADER, api_key), *conditioning_metadata(conditioning))
 
-    def fetch(n: int) -> tuple[bytes, str]:
-        reply: bytes = call(encode_request(n), metadata=metadata, timeout=timeout_s)
+    def fetch(n: int) -> tuple[bytes, str]:  # pragma: no cover - needs a live server
+        reply, call = unary.with_call(encode_request(n), metadata=metadata, timeout=timeout_s)
+        if conditioning != RAW:
+            applied = applied_conditioning(call.initial_metadata())
+            if applied != conditioning:
+                # A server that predates conditioning ignores the request and
+                # serves raw bytes; taking them as hashed would change the dump.
+                raise ConditioningNotApplied(
+                    f"the entropy server did not apply {conditioning!r} (it reported "
+                    f"{applied!r}); refusing the bytes"
+                )
         return decode_reply(reply)
 
     return fetch
@@ -170,10 +246,17 @@ def dump(
     total: int,
     *,
     request_bytes: int = REQUEST_BYTES,
+    conditioning: str = RAW,
     sleep: Callable[[float], None] = time.sleep,
     progress: Callable[[str], None] = print,
 ) -> dict[str, object]:
-    """Append whole requests to ``out`` until it holds ``total`` bytes; returns the summary."""
+    """Append whole requests to ``out`` until it holds ``total`` bytes; returns the summary.
+
+    ``conditioning`` is the canonical string ``fetch`` was built to ask for.
+    It is recorded in ``<out>.conditioning`` before the first byte is written,
+    and a file holding bytes of another kind is not continued. A file without
+    the record was written before conditioning existed, so it holds raw bytes.
+    """
     if total % request_bytes:
         raise SystemExit(f"error: --bytes must be a multiple of the request size ({request_bytes})")
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -185,8 +268,16 @@ def dump(
         )
     if have > total:
         raise SystemExit(f"error: {out} already holds {have} bytes, more than --bytes {total}")
+    record = out.with_name(out.name + ".conditioning")
     if have:
+        written = record.read_text(encoding="utf-8").strip() if record.exists() else RAW
+        if written != conditioning:
+            raise SystemExit(
+                f"error: {out} holds bytes read as {written!r}, not {conditioning!r}; "
+                "continue it with the same conditioning, or write to another --out"
+            )
         progress(f"continuing {out} at {have:,} of {total:,} bytes")
+    record.write_text(conditioning + "\n", encoding="utf-8", newline="\n")
     started = datetime.now(UTC)
     devices: set[str] = set()
     requests = 0
@@ -197,6 +288,9 @@ def dump(
                 try:
                     data, device = fetch(request_bytes)
                     break
+                except ConditioningNotApplied as err:  # not a transient failure: no retry
+                    fh.flush()
+                    raise SystemExit(f"error: {err}; {have:,} bytes are saved") from err
                 except Exception as err:  # grpc.RpcError or a transport error
                     if attempt == MAX_RETRIES:
                         fh.flush()
@@ -224,7 +318,9 @@ def dump(
         "bytes": have,
         "sha256": file_sha256(out),
         "request_bytes": request_bytes,
+        "conditioning": conditioning,
         "requests_this_run": requests,
+        "raw_bytes_read_this_run": requests * raw_bytes_per_request(conditioning, request_bytes),
         "device_ids_this_run": sorted(devices),
         "started_at": started.isoformat(),
         "finished_at": datetime.now(UTC).isoformat(),
@@ -247,6 +343,11 @@ def main(argv: list[str] | None = None) -> int:
         default=REQUEST_BYTES,
         help="bytes per request; keep the default, it is what the sampler draws per token",
     )
+    parser.add_argument(
+        "--raw",
+        action="store_true",
+        help="dump the device's own bytes instead of the hashed bytes the quantum arm reads",
+    )
     parser.add_argument("--env-file", type=Path, default=DEFAULT_ENV_FILE)
     parser.add_argument("--address", help="server address (default: from the environment file)")
     parser.add_argument("--timeout", type=float, default=30.0, help="seconds per request")
@@ -261,12 +362,17 @@ def main(argv: list[str] | None = None) -> int:
     if not api_key or api_key.startswith("CHANGEME"):
         raise SystemExit(f"error: {args.env_file} has no QR_GRPC_API_KEY")
     address = args.address or env.get("QR_GRPC_SERVER_ADDRESS") or DEFAULT_ADDRESS
-    print(f"entropy server: {address}; request size {args.request_bytes:,} bytes")
+    conditioning = RAW if args.raw else HASHED
+    print(
+        f"entropy server: {address}; request size {args.request_bytes:,} bytes; "
+        f"conditioning {conditioning}"
+    )
     dump(
-        grpc_fetch(address, api_key, args.timeout),
+        grpc_fetch(address, api_key, args.timeout, conditioning),
         args.out,
         args.bytes,
         request_bytes=args.request_bytes,
+        conditioning=conditioning,
     )
     return 0
 

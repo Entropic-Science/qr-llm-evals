@@ -37,7 +37,11 @@ mean is a per-request field it already accepts, and readiness checks that it
 does. Sampling profile `creative`, as in Study 1: dynamic temperature around
 1.3, dynamic min-p and top-p 0.95, the same on every arm. Ordinary and quantum
 numbers take the same route (10,000 bytes per token → `zscore_mean` → CDF
-selector); only the byte source differs.
+selector); only the byte source differs. The quantum arm reads hashed bytes
+(the template's `conditioning` block: SHA-256 over each 128 raw bytes, the
+first 16 bytes of the digest kept, so 80,000 raw bytes per token). The
+device's raw bytes are not uniform, and a study file without the block runs on
+them (`docs/SETUP_GUIDE.md`).
 
 | Card | Items × k × told cells | Replies per arm | Generated tokens per arm |
 |---|---|---|---|
@@ -103,15 +107,19 @@ qr-llm. Output: `pilot_check.{json,md}`, `prereg.md`, `plan.json`,
 
 ## With access: the run sequence
 
-1. **Characterise the device alone.** Dump about 2 GB of raw bytes from the
-   entropy server with the same `GetEntropy` call qr-sampler makes, in requests
-   of the size it draws per token. Run this on the box while no study is
-   generating; it reads the server address and key from the engine's
-   environment file and can be interrupted and continued:
+1. **Characterise the device alone.** Dump about 2 GB from the entropy server
+   with the same `GetEntropy` call qr-sampler makes, in requests of the size it
+   draws per token and with the quantum arm's hashed conditioning (the server
+   confirms it on every reply; the dump stops if it does not). Run this on the
+   box while no study is generating; it reads the server address and key from
+   the engine's environment file and can be interrupted and continued:
    ```bash
    sudo /opt/vllm-venv/bin/python studies/thesis_prompt_or_physics/thesis_device_dump.py --out /var/lib/qr-llm-evals/device/device.bin --bytes 2000000000
    ```
-   It writes `device.bin.json` with the file's SHA-256. Then run
+   Hashed, 2 GB cost 16 GB of raw reads. `--raw` with another `--out` dumps the
+   device's own bytes, which describe the device rather than what the study
+   samples from. It writes `device.bin.json` with the file's SHA-256 and its
+   conditioning. Then run
    `python studies/thesis_prompt_or_physics/thesis_device_check.py --bytes device.bin --out device_check.json`
    (and `--philox-seed 42 --blocks 200000` for the fair reference).
 2. **Configure the box.** Set qr-sampler's `QR_TOKEN_LOG_DIR` and the harness's

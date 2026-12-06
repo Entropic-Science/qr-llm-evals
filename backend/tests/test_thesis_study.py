@@ -18,6 +18,7 @@ from qr_llm_evals.analysis.endpoints import JUDGE_SCORE_FIELD, execute, load_dat
 from qr_llm_evals.cards import REPO_ROOT, load_cards
 from qr_llm_evals.cards.estimates import tokens_per_arm
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
+from qr_llm_evals.models.envelope import conditioning_xargs
 from qr_llm_evals.models.schema import CardOverrides, StudyConfig
 from qr_llm_evals.prereg.render import render
 from qr_llm_evals.runner.tasks import load_task_module, messages_hash
@@ -101,6 +102,23 @@ def test_thesis_prereg_renders_with_expectations() -> None:
     assert first == render(study)  # pure: identical bytes for identical inputs
     assert "Prompt or Physics?" in first
     assert "Decision rules" in first
+
+
+def test_the_quantum_arm_reads_hashed_entropy() -> None:
+    """A study file without a ``conditioning`` block runs on raw bytes; the template must not."""
+    study = _study()
+    arms = {arm.id: arm for arm in study.arms}
+    assert conditioning_xargs(arms[QUANTUM], study.conditioning) == {
+        "qr_conditioning_mode": "hash_truncate",
+        "qr_conditioning_hash": "sha256",
+        "qr_conditioning_in_bytes": 128,
+        "qr_conditioning_keep_bytes": 16,
+    }
+    for arm_id in (*SEEDS, *BENT):
+        assert conditioning_xargs(arms[arm_id], study.conditioning) == {
+            "qr_conditioning_mode": "raw"
+        }
+    assert "hash_truncate" in render(study)
 
 
 # ── the new derived card ─────────────────────────────────────────────────────

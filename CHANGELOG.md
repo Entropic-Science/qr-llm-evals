@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- The thesis study template runs its quantum arm on hashed entropy. It had no
+  `conditioning` block, so a launch from
+  `studies/thesis_prompt_or_physics/study.yaml` ran on raw device bytes. It
+  now asks for SHA-256 over each 128 raw bytes with 16 kept, as a study made
+  in the web app does. The template was never frozen or registered; the legacy
+  hashes pinned for its old bytes still hold, on a byte-for-byte copy in
+  `backend/tests/fixtures/thesis_study_raw_template.yaml`.
+  - `thesis_device_dump.py` reads the same hashed bytes by default, checks the
+    server's `qr-conditioning-applied` reply and stops at once if it is
+    missing or different. `--raw` dumps the device's own bytes. A dump records
+    its conditioning in `<out>.conditioning` and does not continue a file of
+    the other kind; its summary names the conditioning and the raw bytes read.
 - Raw conditioning and the resampled control are options of the study file
   only, kept for future experiments. A study made in the web app is hashed.
   - The "Entropy conditioning" panel no longer has the choice between hashed

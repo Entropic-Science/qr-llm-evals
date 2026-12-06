@@ -64,6 +64,17 @@ arms:
     study_seed: 42
     epsilon: 0.50
     deterministic: true
+# Entropy conditioning of the quantum arm. The device's raw bytes are not uniform (byte mean
+# near 125 instead of 127.5, so most draws land near 0), so the quantum arm reads hashed
+# bytes: each 128-byte raw block is hashed with SHA-256 and the first 16 bytes of the digest
+# are served, 80,000 raw bytes for the 10,000 each token draws. The seeded and bent arms do
+# not read the entropy server and are unaffected. A study file without this block runs on
+# raw bytes (docs/SETUP_GUIDE.md).
+conditioning:
+  mode: hash_truncate
+  hash: sha256
+  in_bytes: 128
+  keep_bytes: 16
 cards:
   # Experiment 1, sampler check (H0) and the first-word test (H4): computed from every
   # generated token, no extra cost.
@@ -106,10 +117,11 @@ expectations: >-
   Standard-physics expectations, frozen before any quantum data (the pilot runs on seeded
   and bent arms only). What is tested is whether the quantum device's output is independent
   of what the model is doing; if it is, the token distributions of the quantum and
-  pseudorandom arms are identical and every difference below is zero. H0 (check): on the
-  qrng arm every logged u lies in its token's bracket and the KS distance of the u values
-  from uniform is below 0.005 with at least 95% confidence (DKW bound); the device is also
-  characterised alone before the study. H1 (manipulation check): telling the model it is
+  pseudorandom arms are identical and every difference below is zero. H0 (check): the qrng
+  arm reads hashed bytes (SHA-256 over 128 raw bytes, 16 kept); every logged u on it lies
+  in its token's bracket and the KS distance of the u values from uniform is below 0.005
+  with at least 95% confidence (DKW bound); the device's output is also characterised alone
+  before the study. H1 (manipulation check): telling the model it is
   sampled by a quantum vs a seeded pseudorandom generator changes its experience-claim rate
   (self_referential_probe); expected large. H2 (core): the actual source does not change the
   experience-claim rate; equivalence within a fixed 5 points (TOST, 90% interval), fixed in
