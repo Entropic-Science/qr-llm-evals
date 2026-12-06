@@ -12,6 +12,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+import yaml
 
 from qr_llm_evals.cards import REPO_ROOT
 
@@ -168,6 +169,81 @@ def _numbers(value: Any) -> set[float]:
     elif isinstance(value, int | float) and not isinstance(value, bool):
         found.add(float(value))
     return found
+
+
+# ── the conditioning of the dump ─────────────────────────────────────────────
+
+
+def test_the_hashed_dump_asks_for_what_the_quantum_arm_reads() -> None:
+    study = yaml.safe_load((STUDY_DIR / "study.yaml").read_text(encoding="utf-8"))
+    block = study["conditioning"]
+    assert (
+        f"{block['mode']};{block['hash']};{block['in_bytes']};{block['keep_bytes']}"
+    ) == dump.HASHED
+    assert dump.conditioning_metadata(dump.HASHED) == (
+        ("qr-conditioning", "hash_truncate"),
+        ("qr-conditioning-hash", "sha256"),
+        ("qr-conditioning-in-bytes", "128"),
+        ("qr-conditioning-keep-bytes", "16"),
+    )
+    assert dump.conditioning_metadata(dump.RAW) == ()
+    # 10,000 bytes served from 625 digests, each over 128 raw bytes
+    assert dump.raw_bytes_per_request(dump.HASHED, BLOCK) == 80_000
+    assert dump.raw_bytes_per_request(dump.RAW, BLOCK) == BLOCK
+
+
+def test_the_applied_conditioning_is_read_from_the_reply() -> None:
+    assert dump.applied_conditioning(()) is None
+    assert dump.applied_conditioning(None) is None
+    metadata = (("x-other", "1"), ("qr-conditioning-applied", b"hash_truncate;sha256;128;16"))
+    assert dump.applied_conditioning(metadata) == dump.HASHED
+
+
+def test_a_dump_records_its_conditioning_and_never_mixes_two(tmp_path: Path) -> None:
+    fetch, calls = _philox_fetch()
+    hashed = tmp_path / "device.bin"
+    summary = dump.dump(
+        fetch, hashed, 2 * BLOCK, conditioning=dump.HASHED, progress=lambda _line: None
+    )
+    assert (tmp_path / "device.bin.conditioning").read_text(encoding="utf-8") == dump.HASHED + "\n"
+    assert summary["conditioning"] == dump.HASHED
+    assert summary["raw_bytes_read_this_run"] == 2 * 80_000
+    with pytest.raises(SystemExit, match="holds bytes read as"):
+        dump.dump(fetch, hashed, 3 * BLOCK, progress=lambda _line: None)  # raw
+    assert hashed.stat().st_size == 2 * BLOCK and len(calls) == 2
+
+    # a file from before the record holds raw bytes: it continues raw, never hashed
+    old = tmp_path / "old.bin"
+    old.write_bytes(b"\x00" * BLOCK)
+    with pytest.raises(SystemExit, match="holds bytes read as 'raw'"):
+        dump.dump(fetch, old, 2 * BLOCK, conditioning=dump.HASHED, progress=lambda _line: None)
+    raw = dump.dump(fetch, old, 2 * BLOCK, progress=lambda _line: None)
+    assert raw["conditioning"] == dump.RAW and raw["raw_bytes_read_this_run"] == BLOCK
+
+
+def test_an_unconfirmed_conditioning_stops_the_dump_without_retrying(tmp_path: Path) -> None:
+    good, _calls = _philox_fetch()
+    served = 0
+
+    def old_server(n: int) -> tuple[bytes, str]:
+        nonlocal served
+        served += 1
+        if served == 2:
+            raise dump.ConditioningNotApplied("the entropy server did not apply it")
+        return good(n)
+
+    out = tmp_path / "device.bin"
+    waits: list[float] = []
+    with pytest.raises(SystemExit, match="did not apply it; 10,000 bytes are saved"):
+        dump.dump(
+            old_server,
+            out,
+            3 * BLOCK,
+            conditioning=dump.HASHED,
+            sleep=waits.append,
+            progress=lambda _line: None,
+        )
+    assert out.stat().st_size == BLOCK and waits == [] and served == 2
 
 
 # ── the registration text ────────────────────────────────────────────────────

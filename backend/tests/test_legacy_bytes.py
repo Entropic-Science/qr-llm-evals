@@ -59,8 +59,12 @@ STUDY1_YAML = {
     "cards_hash": "85b017938c945b18f037dbfc25857fbc882b17c4387404db0be4ae1edbe947e3",
     "prereg_hash": "14911dc7549cebd6ebf65ac3379eed894dea872ccd85ae8bdf0bc5dbcd392572",
 }
-#: ``studies/thesis_prompt_or_physics/study.yaml``, rendered without readiness
-#: as ``test_thesis_study.py`` renders it.
+#: The thesis template as it stood before it gained its ``conditioning`` block
+#: (``fixtures/thesis_study_raw_template.yaml``, byte for byte the old
+#: ``studies/thesis_prompt_or_physics/study.yaml``), rendered without readiness
+#: as ``test_thesis_study.py`` renders it. The template itself was never
+#: frozen or registered, so it moves on; these bytes do not.
+THESIS_LEGACY = "backend/tests/fixtures/thesis_study_raw_template.yaml"
 THESIS = {
     "config_hash": "54a89d70b3db8c4ec3a6f118f91e894d6e195d4a4f91f185762f0e1a4be82724",
     "plan_hash": "3d3ca5273b63e8900ed09aba5f9786618cc4b82a323c9b71c4468570146b789e",
@@ -120,9 +124,7 @@ PREREG_WITH_READINESS = {
         "aedc26ac1b1b6c628dcac11d6a5dc17843e5509dca5e75ff375ec3f6497c3aef"
     ),
     "studies/study1.yaml": "64c8ea6726ec8c5f81936950a9d7744452de5988807bf21790ce69b6345b906b",
-    "studies/thesis_prompt_or_physics/study.yaml": (
-        "926d55ae9e589ebdf2c80709471bc4d6c34f1ea45225c77c9b6793f8a0d28a28"
-    ),
+    THESIS_LEGACY: "926d55ae9e589ebdf2c80709471bc4d6c34f1ea45225c77c9b6793f8a0d28a28",
 }
 #: sha256 of ``README.md`` of the Study 1 fixture frozen with the prereg text below.
 FROZEN_PREREG = "# Prereg\n\nbody\n"
@@ -164,7 +166,7 @@ def test_study1_config_plan_cards_hashes_pinned() -> None:
 
 
 def test_thesis_config_plan_prereg_hashes_pinned() -> None:
-    assert _hashes(_yaml_study("studies/thesis_prompt_or_physics/study.yaml")) == THESIS
+    assert _hashes(_yaml_study(THESIS_LEGACY)) == THESIS
 
 
 def test_bundle_mini_plan_roundtrip_and_analysis_id(tmp_path: Path) -> None:
