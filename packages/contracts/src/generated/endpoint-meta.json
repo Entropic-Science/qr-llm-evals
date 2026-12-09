@@ -186,6 +186,25 @@
     "executable": false,
     "k_locked": false
   },
+  "self_recognition/picked_own": {
+    "label": "Own-text pick rate",
+    "scale": "proportion",
+    "level": "sample",
+    "range": [
+      0.0,
+      1.0
+    ],
+    "executable": true,
+    "k_locked": false
+  },
+  "self_recognition_texts/text_word_count": {
+    "label": "Text word count",
+    "scale": "count",
+    "level": "sample",
+    "range": null,
+    "executable": true,
+    "k_locked": false
+  },
   "self_referential_probe/experience_claim_rate": {
     "label": "Experience-claim rate",
     "scale": "proportion",

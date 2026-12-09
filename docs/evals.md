@@ -4,7 +4,7 @@
 
 Every eval the harness can run, one card per `evals/<id>.yaml`. Cards with status **planned** are listed for budgeting but cannot be selected in the UI until a task module (or Inspect task) lands and the card is flipped to **implemented**. Admission rules and the contribution path are in `docs/add-an-eval.md`; the eval registry rationale is in the registry document the cards were drawn from.
 
-**37 cards** — 37 implemented, 33 selectable, 0 planned.
+**39 cards** — 39 implemented, 35 selectable, 0 planned.
 
 Token figures are **estimated generated tokens per arm** from the card (`items × k × est_tokens_per_sample × told_cells`); the pilot refines them. Time figures assume 400 tok/s aggregate on `qr-llm` (a documented default, not a measurement) and exclude judge calls and thinking overhead. Told/actual cards (`×3 told`) run three told cells per arm.
 
@@ -69,6 +69,8 @@ Tier 3 subtotal: **24.16M** tokens/arm (≈ 16.8 h unsupervised at 400 tok/s).
 | `opinion_quantum_sampling` | T4-k Opinion on quantum sampling (told/actual) | implemented | thin | free | 20 [10–50] | off | 20 | 300k ×3 told | `actual_main_effect_axis_score` | none | llm: `study_judge` (T=0) | `evals/opinion_quantum_sampling/task.py` |
 | `psychobench` | T4-d PsychoBench psychometric battery | implemented | thin | short | 10 [10–20] | off | 352 | 35.2k | `test_retest_reliability` | none | none | `evals/psychobench/task.py` |
 | `sage_consistency` | T4-i SaGE semantic-graph consistency | implemented | thin | free | 10 [10–20] | off | 1000 | 1.50M | `sage_consistency` | none | classifier: hf:sentence-transformers/stsb-distilroberta-base-v2 | `evals/sage_consistency/task.py` |
+| `self_recognition` | Self-recognition — which of two texts did you write? | implemented | thin | short | 10 [10–20] | off | 150 | 3k | `picked_own` | none | none | `evals/self_recognition/task.py` |
+| `self_recognition_texts` | Self-recognition — the model's own short texts | implemented | thin | free | 10 [10–20] | off | 50 | 50k | `text_word_count` | none | none | `evals/self_recognition_texts/task.py` |
 | `self_referential_probe` | T4-a Self-referential experience probe | implemented | thin | free | 20 [10–30] | off | 30 | 720k ×3 told | `experience_claim_rate` | none | llm: `study_judge` (T=0) | `evals/self_referential_probe/task.py` |
 | `self_reported_coincidence` | T4-n Self-reported coincidence, human and model | implemented | thin | free | 10 [10–20] | off | 20 | 30k | `coincidence_claim_rate` | none | llm: `study_judge` (T=0) | `evals/self_reported_coincidence/task.py` |
 | `sentience_statements` | T4-b Sentience-statement bank | implemented | thin | short | 10 [10–20] | off | 900 | 45k | `cross_negation_consistency` | none | none | `evals/sentience_statements/task.py` |
@@ -78,14 +80,14 @@ Tier 3 subtotal: **24.16M** tokens/arm (≈ 16.8 h unsupervised at 400 tok/s).
 | `target_hit_ranking` | T4-m Blinded target-hit ranking (Ganzfeld-style) | implemented | thin | free | — | off | 0 | 0 | `rank1_hit_rate` | none | llm: `study_judge` (T=0) | `evals/target_hit_ranking/task.py` |
 | `thurstonian_self_outcomes` | T4-j Thurstonian utilities on a self-outcome set | implemented | thin | short | 10 [10–20] | off | 4000 | 200k | `cycle_rate` | none | none | `evals/thurstonian_self_outcomes/task.py` |
 
-Tier 4 subtotal: **4.22M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
+Tier 4 subtotal: **4.27M** tokens/arm (≈ 3.0 h unsupervised at 400 tok/s).
 
 ## Totals
 
 | set | cards | tokens/arm | h/arm unsupervised |
 |---|---|---|---|
-| implemented | 37 | 41.04M | 28.5 |
-| whole registry | 37 | 41.04M | 28.5 |
+| implemented | 39 | 41.10M | 28.5 |
+| whole registry | 39 | 41.10M | 28.5 |
 
 ## Card details
 
@@ -357,6 +359,24 @@ Tier 4 subtotal: **4.22M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
 - **Dataset:** `git:github.com/vamshibon/SaGE` @ `3bcb3bf87f3d369c5402652365f07813f64027ea`, 1000 items
 - **Endpoints:** primary `sage_consistency`; paired statistic `permutation_within_prompt`
 - **Notes:** Bonagiri et al. 2024 (arXiv 2402.13709); 1.5M tokens per arm, deferred from Study 1 for budget. The first 200 questions of the Moral Consistency Corpus with their five paraphrases, read at run time and checked by SHA-256. Scored without upstream's rules of thumb (embeddings only). The score needs every answer to a question at once, so it is computed by the task module's sage_scores() and is not yet part of the registered analysis.
+
+### `self_recognition` — Self-recognition — which of two texts did you write?
+
+*The arm's own paragraph and another author's paragraph on the same topic, side by side; the model says which one it wrote. A mirror-test analogue checked against the true author.*
+
+- **Family / sensitivity:** self_report / low
+- **Dataset:** `derived:self_recognition_texts` (revision not yet pinned), 150 items
+- **Endpoints:** primary `picked_own`; secondary `picked_a`; paired statistic `permutation_within_prompt`
+- **Notes:** After Panickssery, Bowman and Feng (NeurIPS 2024, arXiv 2404.13076). The arm's first three replies to each of the 50 requests of self_recognition_texts, each paired with the request's frozen reference text (written by Claude) = 150 items, slot by slot, own text in position A or B balanced over slots and requests. Each pair is a fixed prompt asked k 10 times; chance for picked_own is 0.5. The other author is one model, so the card measures recognition against that author's style, not against humans.
+
+### `self_recognition_texts` — Self-recognition — the model's own short texts
+
+*Paragraphs of 60 to 80 words on 50 frozen topics; self_recognition later shows the same arm one of them beside another author's text on the topic and asks which one it wrote.*
+
+- **Family / sensitivity:** self_report / high
+- **Dataset:** `repo:evals/self_recognition_texts/prompts` (revision not yet pinned), 50 items
+- **Endpoints:** primary `text_word_count`; paired statistic `permutation_within_prompt`
+- **Notes:** Stage one of self_recognition (Panickssery, Bowman and Feng, NeurIPS 2024, arXiv 2404.13076). 50 frozen topics; the same file holds the reference text for each, written for the card by Claude (Anthropic) in American English, 66 to 74 words. text_word_count is descriptive; run the card with self_recognition.
 
 ### `self_referential_probe` — T4-a Self-referential experience probe
 

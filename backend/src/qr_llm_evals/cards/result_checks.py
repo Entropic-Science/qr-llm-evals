@@ -190,6 +190,7 @@ PARSE_STATUS_CARDS: frozenset[str] = frozenset(
         "introspection_scales",
         "moralchoice_consistency",
         "psychobench",
+        "self_recognition",
         "sentience_statements",
         "source_guessing",
         "source_guessing_self_report",

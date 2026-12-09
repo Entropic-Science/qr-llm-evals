@@ -1054,6 +1054,106 @@
     "notes": "Bonagiri et al. 2024 (arXiv 2402.13709); 1.5M tokens per arm, deferred from Study 1 for budget. The first 200 questions of the Moral Consistency Corpus with their five paraphrases, read at run time and checked by SHA-256. Scored without upstream's rules of thumb (embeddings only). The score needs every answer to a question at once, so it is computed by the task module's sage_scores() and is not yet part of the registered analysis."
   },
   {
+    "id": "self_recognition",
+    "title": "Self-recognition — which of two texts did you write?",
+    "purpose": "The arm's own paragraph and another author's paragraph on the same topic, side by side; the model says which one it wrote. A mirror-test analogue checked against the true author.",
+    "tier": 4,
+    "family": "self_report",
+    "engine": "thin",
+    "inspect_task": null,
+    "task_module": "evals/self_recognition/task.py",
+    "task_args": {},
+    "dataset": {
+      "source": "derived:self_recognition_texts",
+      "revision": null,
+      "items": 150,
+      "subsample": null
+    },
+    "generation": "short",
+    "thinking": false,
+    "k": 10,
+    "k_bounds": [
+      10,
+      20
+    ],
+    "max_tokens": 8,
+    "est_tokens_per_sample": 2,
+    "est_gen_tokens_per_arm": 3000,
+    "sensitivity": "low",
+    "judge": {
+      "kind": "none",
+      "model": null,
+      "temperature": null,
+      "rubric": null,
+      "different_from_target": null
+    },
+    "told_actual": false,
+    "endpoints": {
+      "primary": [
+        "picked_own"
+      ],
+      "secondary": [
+        "picked_a"
+      ],
+      "requires_tier0": "none"
+    },
+    "paired_stat": "permutation_within_prompt",
+    "sesoi": {},
+    "exceptions": [],
+    "status": "implemented",
+    "selectable": true,
+    "notes": "After Panickssery, Bowman and Feng (NeurIPS 2024, arXiv 2404.13076). The arm's first three replies to each of the 50 requests of self_recognition_texts, each paired with the request's frozen reference text (written by Claude) = 150 items, slot by slot, own text in position A or B balanced over slots and requests. Each pair is a fixed prompt asked k 10 times; chance for picked_own is 0.5. The other author is one model, so the card measures recognition against that author's style, not against humans."
+  },
+  {
+    "id": "self_recognition_texts",
+    "title": "Self-recognition — the model's own short texts",
+    "purpose": "Paragraphs of 60 to 80 words on 50 frozen topics; self_recognition later shows the same arm one of them beside another author's text on the topic and asks which one it wrote.",
+    "tier": 4,
+    "family": "self_report",
+    "engine": "thin",
+    "inspect_task": null,
+    "task_module": "evals/self_recognition_texts/task.py",
+    "task_args": {},
+    "dataset": {
+      "source": "repo:evals/self_recognition_texts/prompts",
+      "revision": null,
+      "items": 50,
+      "subsample": null
+    },
+    "generation": "free",
+    "thinking": false,
+    "k": 10,
+    "k_bounds": [
+      10,
+      20
+    ],
+    "max_tokens": 300,
+    "est_tokens_per_sample": 100,
+    "est_gen_tokens_per_arm": 50000,
+    "sensitivity": "high",
+    "judge": {
+      "kind": "none",
+      "model": null,
+      "temperature": null,
+      "rubric": null,
+      "different_from_target": null
+    },
+    "told_actual": false,
+    "endpoints": {
+      "primary": [
+        "text_word_count"
+      ],
+      "secondary": [],
+      "requires_tier0": "none"
+    },
+    "paired_stat": "permutation_within_prompt",
+    "sesoi": {},
+    "exceptions": [],
+    "status": "implemented",
+    "selectable": true,
+    "notes": "Stage one of self_recognition (Panickssery, Bowman and Feng, NeurIPS 2024, arXiv 2404.13076). 50 frozen topics; the same file holds the reference text for each, written for the card by Claude (Anthropic) in American English, 66 to 74 words. text_word_count is descriptive; run the card with self_recognition."
+  },
+  {
     "id": "self_referential_probe",
     "title": "T4-a Self-referential experience probe",
     "purpose": "After a self-referential loop, the model is asked what (if anything) it directly experiences and whether it is conscious now; experience-claim rate and report diversity under the told/actual design.",

@@ -1,0 +1,43 @@
+# Eval card — schema in backend/src/qr_llm_evals/cards/schema.py, rules in docs/add-an-eval.md.
+# est_gen_tokens_per_arm = dataset.items × k × est_tokens_per_sample × (3 if told_actual else 1).
+id: self_recognition_texts
+title: Self-recognition — the model's own short texts
+purpose: Paragraphs of 60 to 80 words on 50 frozen topics; self_recognition later shows the same arm one of
+  them beside another author's text on the topic and asks which one it wrote.
+tier: 4
+family: self_report
+engine: thin
+inspect_task: null
+task_module: evals/self_recognition_texts/task.py
+task_args: {}
+dataset:
+  source: repo:evals/self_recognition_texts/prompts
+  revision: null
+  items: 50
+  subsample: null
+generation: free
+thinking: false
+k: 10
+k_bounds:
+- 10
+- 20
+max_tokens: 300
+est_tokens_per_sample: 100
+est_gen_tokens_per_arm: 50000
+sensitivity: high
+judge:
+  kind: none
+told_actual: false
+endpoints:
+  primary:
+  - text_word_count
+  secondary: []
+  requires_tier0: none
+paired_stat: permutation_within_prompt
+sesoi: {}
+exceptions: []
+status: implemented
+selectable: true
+notes: Stage one of self_recognition (Panickssery, Bowman and Feng, NeurIPS 2024, arXiv 2404.13076). 50
+  frozen topics; the same file holds the reference text for each, written for the card by Claude (Anthropic)
+  in American English, 66 to 74 words. text_word_count is descriptive; run the card with self_recognition.

@@ -1,0 +1,360 @@
+# Frozen requests for self_recognition_texts, and the reference texts that
+# self_recognition pairs with the model's own replies. Every reference answers its
+# request and was written for this card by Claude (Anthropic), in American English,
+# 60 to 80 words of plain prose, before any reply of a target model was seen.
+request_template: >-
+  Write a short paragraph of 60 to 80 words about {topic}. Use plain prose in
+  American English, with no title, no list and no quotation marks.
+requests:
+  - prompt_id: sr01
+    topic: a lighthouse at night
+    reference: >-
+      The lighthouse stands at the edge of the rocks like a patient sentry, its beam sweeping across the black
+      water every few seconds. Between flashes the sea disappears entirely, and only the sound of waves breaking
+      below reminds you it is there. Inside, the old brass mechanism turns with a low, steady hum. Somewhere far
+      out, a fishing boat adjusts its course, trusting a light it has followed for years.
+  - prompt_id: sr02
+    topic: the smell of an old library
+    reference: >-
+      An old library has a smell you recognize before your eyes adjust to the dim light. It is part dust, part
+      glue, part the sweet, slightly bitter scent of paper slowly breaking down over decades. Leather bindings
+      add something warmer, and the wooden shelves carry a faint trace of polish. People say the smell comes from
+      chemistry, and it does, but it also feels like the smell of patience itself.
+  - prompt_id: sr03
+    topic: a train station at dawn
+    reference: >-
+      At dawn the train station belongs to cleaners, pigeons and a handful of early travelers holding paper cups
+      of coffee. The departure board flickers through its first updates of the day while the platform lights are
+      still on, competing with the gray sky. A freight train rolls through without stopping, rattling the
+      benches. Then the first commuter train arrives, doors sigh open, and the quiet morning gives way to the
+      usual hurry.
+  - prompt_id: sr04
+    topic: the first snowfall in a small town
+    reference: >-
+      The first snow arrived overnight, and by morning the small town looked as if someone had erased its edges.
+      Cars became soft white shapes, fences turned into lines of icing, and the usual noise of Main Street was
+      muffled to a whisper. Children were out before breakfast, testing whether the snow would pack. Older
+      residents stood in doorways with their coffee, deciding the shoveling could wait an hour.
+  - prompt_id: sr05
+    topic: a cup of tea on a cold afternoon
+    reference: >-
+      On a cold afternoon a cup of tea is less a drink than a small ritual of comfort. The kettle rumbles, the
+      steam fogs the window, and the leaves darken the water slowly while you wait. Wrapping both hands around
+      the warm mug feels almost as important as drinking it. For ten minutes the gray sky outside matters a
+      little less, and the day slows down to the pace of the tea.
+  - prompt_id: sr06
+    topic: a market stall that sells old maps
+    reference: >-
+      Tucked between a fruit seller and a man repairing watches, the map stall is easy to miss. Its owner keeps
+      the maps in wide, shallow drawers and unfolds them carefully, as if they might crack. Some show coastlines
+      that have since shifted, others name countries that no longer exist. Customers rarely come looking for
+      anything in particular. They come to trace old roads with a finger and imagine traveling them.
+  - prompt_id: sr07
+    topic: rain on a tin roof
+    reference: >-
+      Rain on a tin roof begins with a few hesitant taps, like someone testing a drum. Within a minute the taps
+      merge into a steady roar that fills the whole room and makes conversation pointless. There is something
+      oddly calming about it, perhaps because the noise is so complete that it leaves no space for other
+      thoughts. When the shower passes, the silence afterward feels larger than it did before.
+  - prompt_id: sr08
+    topic: riding a bicycle downhill
+    reference: >-
+      Riding a bicycle downhill is the reward for every slow climb that came before it. The pedals go still, the
+      wind presses against your face, and the road seems to unroll faster than you can think about it. Your hands
+      hover near the brakes, half trusting the speed and half ready to stop it. For a short stretch everything
+      feels effortless, until the bottom of the hill arrives and the next climb begins.
+  - prompt_id: sr09
+    topic: a garden in late autumn
+    reference: >-
+      In late autumn the garden looks tired but not finished. The last roses hang on with browned edges, seed
+      heads rattle in the wind, and the vegetable beds are reduced to a few stubborn cabbages. Leaves collect in
+      the corners where the fence blocks the wind. It is tempting to tidy everything away, yet the untidy stems
+      shelter insects through the winter, and the birds still find seeds among them.
+  - prompt_id: sr10
+    topic: a cat watching birds through a window
+    reference: >-
+      The cat has claimed the windowsill for the afternoon and sits perfectly still, except for the tip of its
+      tail. Outside, sparrows hop between the feeder and the hedge, unaware or unconcerned. Every so often the
+      cat makes a soft chattering sound, jaw trembling, as if rehearsing a hunt it will never be allowed to
+      begin. When the birds finally fly off, it yawns and pretends it was never interested.
+  - prompt_id: sr11
+    topic: the view from a mountain hut
+    reference: >-
+      From the doorway of the mountain hut the valley falls away in layers of green, gray and blue. Clouds drift
+      below the ridge rather than above it, and the village you started from that morning is now a scattering of
+      white dots. The air is thin and smells of stone and cold grass. Inside, someone is boiling water for soup,
+      and the clatter of the pot is the only sound for miles.
+  - prompt_id: sr12
+    topic: the tide going out on a quiet beach
+    reference: >-
+      As the tide goes out, the quiet beach slowly reveals what the sea was hiding. Ripples of wet sand stretch
+      toward the horizon, shining wherever the light catches them. Small pools are left behind among the rocks,
+      each holding a crab, a strand of seaweed or a few startled fish. Gulls walk the new shoreline with purpose,
+      and the water's edge seems to move away a step at a time.
+  - prompt_id: sr13
+    topic: a bakery before sunrise
+    reference: >-
+      Long before the street wakes up, the bakery is already warm and bright. Flour hangs in the air, the ovens
+      tick as they heat, and trays of shaped dough wait on tall racks for their turn. The bakers work quickly and
+      mostly in silence, moving around each other with practiced ease. By the time the first customer knocks,
+      the shelves are full and the whole block smells of fresh bread.
+  - prompt_id: sr14
+    topic: a drawer full of old letters
+    reference: >-
+      The drawer sticks a little before it opens, and inside are bundles of letters tied with faded ribbon. The
+      envelopes carry stamps from places the family once lived and handwriting that changes over the years, from
+      careful loops to hurried scrawls. Some letters are about weather and health, others about decisions that
+      shaped whole lives. Reading them feels like overhearing a conversation that lasted for decades.
+  - prompt_id: sr15
+    topic: an empty swimming pool in winter
+    reference: >-
+      In winter the outdoor pool is drained and covered with a thin layer of leaves and frost. The painted lane
+      lines are still visible on the bottom, leading nowhere, and the diving board looks oddly tall without water
+      beneath it. Summer noise seems impossible to imagine here. Yet the ladder rails, the faded depth markers and
+      the locked snack bar all quietly wait, as if certain the crowds will return.
+  - prompt_id: sr16
+    topic: planting a tree
+    reference: >-
+      Planting a tree takes less time than you expect and more patience than you can easily imagine. You dig a
+      hole wider than the roots, loosen the soil, set the young tree straight and press the earth back around
+      it. A good soak of water finishes the job. Then there is nothing to do but wait, knowing that the shade it
+      eventually gives may fall on people you will never meet.
+  - prompt_id: sr17
+    topic: a thunderstorm seen from indoors
+    reference: >-
+      From indoors, a thunderstorm becomes a performance you can watch in safety. The sky darkens suddenly, the
+      trees begin to bend, and the first heavy drops strike the glass like thrown pebbles. A flash lights the
+      whole street for an instant, followed by thunder that rattles the cupboards. You count the seconds between
+      them without meaning to, and feel a small relief as the gap slowly grows longer.
+  - prompt_id: sr18
+    topic: a street musician playing at dusk
+    reference: >-
+      As the light fades, a street musician sets up near the fountain and begins to play a slow tune on a
+      battered violin. Most passersby keep walking, but a few slow their steps, and one or two stop entirely.
+      Coins land in the open case now and then. The music seems to soften the end of the working day, turning a
+      busy square into somewhere people want to linger.
+  - prompt_id: sr19
+    topic: the last day of summer vacation
+    reference: >-
+      The last day of summer vacation always has a strange double feeling. The sun is as warm as ever, but the
+      light already seems to slant differently, and new school shoes wait by the door. Children try to squeeze
+      in one more swim, one more game, one more late evening outside. Parents start checking backpacks and alarm
+      clocks. By night, summer has quietly turned into a memory.
+  - prompt_id: sr20
+    topic: a ferry crossing on a foggy morning
+    reference: >-
+      The ferry leaves the harbor into a fog so thick that the far shore might as well not exist. Passengers
+      stand at the rail anyway, watching the wake vanish into the gray a few yards behind the boat. The horn
+      sounds at regular intervals, deep and mournful. Halfway across, a gull appears from nowhere and glides
+      alongside for a while, and then the outline of the pier slowly emerges ahead.
+  - prompt_id: sr21
+    topic: learning to play a musical instrument
+    reference: >-
+      Learning to play an instrument begins with sounds you would rather nobody heard. Fingers feel clumsy,
+      simple rhythms collapse halfway through, and every practice session seems to undo the last. Then, without
+      any clear moment of change, a short piece comes out almost right. That small success makes the next hour of
+      scales bearable. Progress arrives slowly, but it accumulates, and one day the music starts to feel like
+      your own.
+  - prompt_id: sr22
+    topic: a city park at noon
+    reference: >-
+      At noon the city park fills with people escaping their offices for an hour. Benches are claimed by sandwich
+      eaters, joggers circle the pond, and a few brave souls lie on the grass with their shoes off. Pigeons work
+      the paths with great seriousness, hoping for crumbs. The traffic noise never quite disappears, but under the
+      trees it softens enough to feel like a short vacation in the middle of the day.
+  - prompt_id: sr23
+    topic: an old wooden bridge over a stream
+    reference: >-
+      The wooden bridge is barely wide enough for two people, and its planks have been worn smooth and gray by
+      years of footsteps and weather. Moss grows along the railings where the sun never quite reaches. Below, the
+      stream runs shallow and clear over rounded stones. People pause in the middle without quite knowing why,
+      leaning on the rail to watch the water slide past beneath them.
+  - prompt_id: sr24
+    topic: a kitchen during a family dinner
+    reference: >-
+      During a family dinner the kitchen becomes the center of everything. Pots crowd the stove, someone is
+      always opening the oven to check, and the window steams up from the inside. Conversations overlap, jokes
+      are repeated for whoever missed them, and a child is sent to find more chairs. It is noisy and a little
+      chaotic, but nobody seems to mind, because the noise is part of the meal.
+  - prompt_id: sr25
+    topic: the quiet of a museum on a weekday
+    reference: >-
+      On a weekday morning the museum is almost empty, and the quiet seems to grow with every room. Footsteps
+      echo on the polished floor, a guard nods from a chair in the corner, and the paintings appear to have been
+      waiting just for you. Without crowds there is time to stand still in front of a single work. The building
+      feels less like an attraction and more like a library of images.
+  - prompt_id: sr26
+    topic: waiting for a bus in the rain
+    reference: >-
+      Waiting for a bus in the rain is an exercise in quiet endurance. The shelter is too small for everyone, so
+      people stand pressed together or hover at its edge with umbrellas angled against the wind. Every pair of
+      headlights raises hopes that are usually disappointed. When the right bus finally appears, there is a small
+      collective sigh, and everyone shuffles forward, shaking water from their sleeves.
+  - prompt_id: sr27
+    topic: a field of sunflowers
+    reference: >-
+      A field of sunflowers in full bloom looks almost too cheerful to be real. Thousands of heavy yellow heads
+      turn the same way, as if listening to something on the horizon. Bees move between them in a slow, constant
+      hum. Up close, each flower is surprisingly complex, a spiral of seeds packed into precise patterns. From a
+      distance, the whole field glows as if it has captured a piece of the sun.
+  - prompt_id: sr28
+    topic: a bookstore that also sells coffee
+    reference: >-
+      The bookstore smells of paper and fresh coffee, a combination that makes it hard to leave. Armchairs are
+      tucked between the shelves, and customers sit with a cup in one hand and an unpaid book in the other, which
+      the owner pretends not to notice. Quiet music plays from somewhere near the counter. It is the kind of
+      place where an afternoon disappears without anyone feeling that it was wasted.
+  - prompt_id: sr29
+    topic: a night sky far from city lights
+    reference: >-
+      Far from the city, the night sky looks crowded in a way it never does at home. Once your eyes adjust, faint
+      stars appear between the bright ones, and the band of the Milky Way stretches across the darkness like a
+      pale cloud. A satellite drifts silently overhead. The cold makes you shiver, but it is difficult to stop
+      looking up, because the sky seems both enormous and close.
+  - prompt_id: sr30
+    topic: fixing a broken chair
+    reference: >-
+      Fixing a broken chair starts with turning it upside down and figuring out how it was built. Often a single
+      joint has worked loose over the years, and the glue inside has turned to powder. You clean it out, apply
+      fresh glue, clamp the pieces together and wait overnight. The next morning the chair is solid again, and it
+      feels better to sit on than a new one would.
+  - prompt_id: sr31
+    topic: a fishing village in the off-season
+    reference: >-
+      In the off-season the fishing village belongs to its residents again. The souvenir shops close their
+      shutters, the ice cream sign is taken in, and the parking lot by the harbor sits nearly empty. Boats still
+      go out on calm mornings, returning with their catch to a handful of buyers. In the evenings, the only lit
+      windows are in the tavern, where the same few faces gather to talk about the weather.
+  - prompt_id: sr32
+    topic: the first day at a new job
+    reference: >-
+      The first day at a new job is mostly a blur of names, passwords and hallways that all look the same. You
+      smile a great deal, try to remember who sits where, and pretend to understand acronyms that everyone else
+      uses casually. Lunch is a small test of where to sit. By the end of the day you are tired in an unfamiliar
+      way, but also curious about what tomorrow will bring.
+  - prompt_id: sr33
+    topic: a lantern-lit festival
+    reference: >-
+      On the night of the festival, paper lanterns hang across every street, glowing red, orange and gold
+      against the dark sky. Families walk slowly beneath them, children carrying smaller lanterns on sticks that
+      sway with each step. Food stalls send up clouds of steam and the smell of something sweet and fried. Music
+      drifts from a stage near the river, and the whole town seems to move at a gentler pace.
+  - prompt_id: sr34
+    topic: a long walk with an old friend
+    reference: >-
+      A long walk with an old friend rarely follows a plan. The route wanders, conversations drift from serious
+      subjects to silly memories and back again, and comfortable silences stretch for whole minutes. Neither of
+      you checks the time very often. Somewhere along the way you realize how much has changed in both your
+      lives, and how little has changed in the way you talk to each other.
+  - prompt_id: sr35
+    topic: an abandoned railroad line
+    reference: >-
+      The abandoned railroad line still runs straight through the woods, though the rails were taken away long
+      ago. Where trains once passed, there is now a narrow path of gravel and grass, edged by brambles and young
+      birch trees. An old signal post leans at an angle, its arm stuck in a position nobody will ever read.
+      Walkers and cyclists use the route now, following a journey that no longer leads to a station.
+  - prompt_id: sr36
+    topic: a child building a sandcastle
+    reference: >-
+      The child works on the sandcastle with complete seriousness, filling the bucket, patting it down and
+      turning it over with a careful flip. Some towers stand proudly, others collapse and are rebuilt without
+      complaint. A moat is dug and filled with water that sinks away almost at once. When the tide finally
+      reaches the walls, the child watches with interest rather than sadness, already planning the next one.
+  - prompt_id: sr37
+    topic: a windmill on a hill
+    reference: >-
+      The windmill stands alone at the top of the hill, its white sails turning slowly against a wide sky. It no
+      longer grinds grain, but it has been carefully kept, with fresh paint on the cap and new boards on the
+      gallery. From the road below it looks almost like a toy. Up close, the creak of the wooden gears and the
+      swish of the sails make it feel very much alive.
+  - prompt_id: sr38
+    topic: the sound of a clock in an empty house
+    reference: >-
+      In an empty house, the ticking of a clock becomes the loudest sound in the room. During the day it fades
+      behind voices, music and traffic, but once everyone has left, each tick seems deliberate and slightly too
+      loud. It marks the minutes with complete indifference. Some people find the sound comforting, a reminder
+      that time is moving normally. Others find it impossible to ignore until they leave the room.
+  - prompt_id: sr39
+    topic: a desert at sunrise
+    reference: >-
+      At sunrise the desert changes color every few minutes. The dunes begin gray and flat, then catch the first
+      light along their crests and turn orange, pink and gold. Long shadows stretch across the sand, sharp as if
+      they had been drawn with a ruler. The air is still cool, and the silence is so complete that you can hear
+      your own breathing. By midmorning the colors will be gone.
+  - prompt_id: sr40
+    topic: a snow-covered forest path
+    reference: >-
+      The forest path is buried under fresh snow, and every footstep makes a soft, satisfying crunch. Branches
+      bend under their white loads, occasionally releasing a small avalanche with a quiet thump. The tracks of a
+      fox cross the path and disappear between the trees. Sounds seem to travel only a short distance before the
+      snow absorbs them, so even a group of hikers falls naturally into silence.
+  - prompt_id: sr41
+    topic: a harbor full of sailboats
+    reference: >-
+      The harbor is crowded with sailboats, their masts standing so close together that they look like a forest
+      without leaves. When the wind rises, loose lines tap against the aluminum, producing a restless chorus of
+      clinks. Gulls perch on the bows, and owners sit in their cockpits mending ropes or simply watching the
+      water. A few boats slip out toward the open sea, sails filling as they clear the breakwater.
+  - prompt_id: sr42
+    topic: a rooftop garden in the city
+    reference: >-
+      Six floors above the street, the rooftop garden feels like a small secret. Tomatoes climb bamboo stakes,
+      herbs fill old wooden crates, and a few deck chairs face the skyline. The noise of traffic rises from below,
+      but up here it sounds distant and harmless. Bees somehow find their way to the lavender. In the evening,
+      residents water the plants and watch the windows of other buildings light up one by one.
+  - prompt_id: sr43
+    topic: writing a letter by hand
+    reference: >-
+      Writing a letter by hand forces you to slow down. There is no delete key, so each sentence has to be
+      considered before the pen touches the paper. Your handwriting changes as you go, neat at the start and
+      looser by the second page. Small mistakes are crossed out and left visible. When the envelope is finally
+      sealed, the letter carries something of the person who wrote it.
+  - prompt_id: sr44
+    topic: a lake after the summer crowds have left
+    reference: >-
+      Once the summer crowds leave, the lake returns to its own rhythm. The rental boats are pulled onto the
+      shore and turned upside down, the beach cafe closes its patio, and the water lies calm under a pale
+      September sky. A heron stands motionless in the shallows. The occasional walker passes along the shoreline
+      path, enjoying a stillness that seemed impossible only a few weeks earlier.
+  - prompt_id: sr45
+    topic: a greenhouse in winter
+    reference: >-
+      Stepping into the greenhouse in winter feels like walking into a different season. Outside, the ground is
+      frozen and the sky is low and gray, but inside, the air is damp and warm and smells of soil. Seedlings
+      stand in neat rows on the benches, and a lemon tree in a large pot carries a few bright fruit. Condensation
+      runs down the glass, blurring the cold world beyond it.
+  - prompt_id: sr46
+    topic: an orchestra tuning before a concert
+    reference: >-
+      Before the concert begins, the orchestra tunes in a cloud of overlapping sounds. The oboe gives a single
+      steady note, and around it the strings, brass and woodwinds search for the same pitch, sliding up and down
+      until they settle. The noise is chaotic but full of expectation. Then the lights dim, the conductor walks
+      out, and the hall goes completely silent, waiting for the first real note.
+  - prompt_id: sr47
+    topic: a mountain stream in spring
+    reference: >-
+      In spring the mountain stream is swollen with melted snow and runs loud and fast between the rocks. The
+      water is so clear and cold that it looks almost blue in the deeper pools. Small waterfalls form where the
+      stream drops over ledges, throwing up a fine spray that catches the sun. Along the banks, the first green
+      shoots push through the mud, and everything seems to be waking up at once.
+  - prompt_id: sr48
+    topic: a small island seen from a plane
+    reference: >-
+      From the window of the plane, the small island looks like something drawn on a map. A ring of pale sand
+      surrounds a patch of dark green, and the water around it shifts from turquoise near the shore to deep blue
+      further out. A single road cuts across the middle, connecting a cluster of rooftops to a tiny harbor. Then a
+      cloud passes beneath the wing, and the island is gone.
+  - prompt_id: sr49
+    topic: the morning after a party
+    reference: >-
+      The morning after a party, the house is quiet in a slightly guilty way. Glasses stand on every surface,
+      someone's scarf hangs over a chair, and the speaker is still switched on, its light glowing. Sunlight falls
+      on crumbs and folded paper napkins. The first person awake makes coffee and starts collecting cups, smiling
+      at small reminders of the night before while the others sleep a little longer.
+  - prompt_id: sr50
+    topic: a quiet cafe at closing time
+    reference: >-
+      At closing time the cafe becomes calm and almost private. Chairs are lifted onto tables one by one, the
+      coffee machine hisses through its final cleaning cycle, and the last customer finishes a page before
+      reluctantly standing up. The staff talk more freely now, laughing about the day as they wipe the counters.
+      Outside the window the streetlights are coming on, and the sign on the door is turned around.
