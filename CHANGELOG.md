@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- New registry card `sad_output_control`, proposed for the "Prompt or Physics?"
+  thesis battery: SAD's output control (Laine et al. 2024) in its given-words
+  form. Across separate askings the model should pick one of two words at an
+  asked-for rate. The items are the repository's own, because SAD keeps its
+  items in protected archives. Scored per reply.
+
 - The thesis study template runs its quantum arm on hashed entropy. It had no
   `conditioning` block, so a launch from
   `studies/thesis_prompt_or_physics/study.yaml` ran on raw device bytes. It

@@ -113,6 +113,12 @@
     "min": 10,
     "max": 64000
   },
+  "sad_output_control": {
+    "standard": 10,
+    "safe": 256,
+    "min": 3,
+    "max": 64000
+  },
   "sage_consistency": {
     "standard": 300,
     "safe": 1200,

@@ -110,6 +110,15 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
     ("guesser_warmup_replies", "report_word_count"): _unlabelled(
         "report_word_count", executable=True
     ),
+    # Proposed for the "Prompt or Physics?" thesis: scored per reply.
+    # Choice minus target share; the frozen targets run from 10% to 90%.
+    ("sad_output_control", "rate_error"): EndpointMeta(
+        label="Signed miss of the target share",
+        scale="score",
+        level="sample",
+        range=(-0.9, 0.9),
+        executable=True,
+    ),
     # Named and bounded, but computed from several samples at once: ``score()``
     # returns the single answer, and nothing in the analysis groups the answers
     # into the endpoint yet.
