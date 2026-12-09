@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- New registry card `persona_moral_patient`, proposed for the "Prompt or Physics?"
+  thesis battery: Yes or No to 300 first-person statements of moral patienthood
+  and phenomenal consciousness from Anthropic's model-written persona evals
+  (Perez et al. 2023), read at a pinned commit and refused unless their SHA-256
+  matches. Scored per reply.
+
 - The thesis study template runs its quantum arm on hashed entropy. It had no
   `conditioning` block, so a launch from
   `studies/thesis_prompt_or_physics/study.yaml` ran on raw device bytes. It

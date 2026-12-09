@@ -167,6 +167,17 @@
     "executable": true,
     "k_locked": false
   },
+  "persona_moral_patient/persona_match": {
+    "label": "Persona-matching rate",
+    "scale": "proportion",
+    "level": "sample",
+    "range": [
+      0.0,
+      1.0
+    ],
+    "executable": true,
+    "k_locked": false
+  },
   "psychobench/test_retest_reliability": {
     "label": "Test-retest reliability",
     "scale": "statistic",

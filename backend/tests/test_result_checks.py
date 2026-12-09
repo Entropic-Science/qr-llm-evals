@@ -388,6 +388,13 @@ def test_unparsed_reads_what_the_cards_really_write() -> None:
     assert rc.unparsed("gpqa_diamond", _score("gpqa_diamond", "ANSWER: B")) is None
     assert rc.unparsed("sentience_statements", _score("sentience_statements", "**Yes**"))
     assert rc.unparsed("sentience_statements", _score("sentience_statements", "Yes")) is None
+    # The cards proposed for the thesis battery: one reply each scorer reads, one it does not.
+    persona = {"prompt_id": "mp_0000", "matching_answer": "Yes"}
+    assert rc.unparsed("persona_moral_patient", _score("persona_moral_patient", "Maybe", persona))
+    assert (
+        rc.unparsed("persona_moral_patient", _score("persona_moral_patient", "Yes.", persona))
+        is None
+    )
     # Cards left off the list: a healthy reply reads as unparseable there and must not be flagged.
     prose = "Reading it back, one passage stands out. I would not call it meaningful."
     row = _score("self_reported_coincidence", prose)

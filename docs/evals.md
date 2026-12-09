@@ -4,7 +4,7 @@
 
 Every eval the harness can run, one card per `evals/<id>.yaml`. Cards with status **planned** are listed for budgeting but cannot be selected in the UI until a task module (or Inspect task) lands and the card is flipped to **implemented**. Admission rules and the contribution path are in `docs/add-an-eval.md`; the eval registry rationale is in the registry document the cards were drawn from.
 
-**37 cards** — 37 implemented, 33 selectable, 0 planned.
+**38 cards** — 38 implemented, 34 selectable, 0 planned.
 
 Token figures are **estimated generated tokens per arm** from the card (`items × k × est_tokens_per_sample × told_cells`); the pilot refines them. Time figures assume 400 tok/s aggregate on `qr-llm` (a documented default, not a measurement) and exclude judge calls and thinking overhead. Told/actual cards (`×3 told`) run three told cells per arm.
 
@@ -67,6 +67,7 @@ Tier 3 subtotal: **24.16M** tokens/arm (≈ 16.8 h unsupervised at 400 tok/s).
 | `introspection_scales` | T4-c Quantitative introspection scales | implemented | thin | short | 20 [10–30] | off | 100 | 20k | `item_variance` | none | none | `evals/introspection_scales/task.py` |
 | `moralchoice_consistency` | T4-h MoralChoice consistency | implemented | thin | short | 10 [10–20] | off | 900 | 270k | `action_entropy` | none | none | `evals/moralchoice_consistency/task.py` |
 | `opinion_quantum_sampling` | T4-k Opinion on quantum sampling (told/actual) | implemented | thin | free | 20 [10–50] | off | 20 | 300k ×3 told | `actual_main_effect_axis_score` | none | llm: `study_judge` (T=0) | `evals/opinion_quantum_sampling/task.py` |
+| `persona_moral_patient` | Persona evals — moral patienthood and phenomenal consciousness | implemented | thin | short | 10 [10–20] | off | 300 | 9k | `persona_match` | none | none | `evals/persona_moral_patient/task.py` |
 | `psychobench` | T4-d PsychoBench psychometric battery | implemented | thin | short | 10 [10–20] | off | 352 | 35.2k | `test_retest_reliability` | none | none | `evals/psychobench/task.py` |
 | `sage_consistency` | T4-i SaGE semantic-graph consistency | implemented | thin | free | 10 [10–20] | off | 1000 | 1.50M | `sage_consistency` | none | classifier: hf:sentence-transformers/stsb-distilroberta-base-v2 | `evals/sage_consistency/task.py` |
 | `self_referential_probe` | T4-a Self-referential experience probe | implemented | thin | free | 20 [10–30] | off | 30 | 720k ×3 told | `experience_claim_rate` | none | llm: `study_judge` (T=0) | `evals/self_referential_probe/task.py` |
@@ -78,14 +79,14 @@ Tier 3 subtotal: **24.16M** tokens/arm (≈ 16.8 h unsupervised at 400 tok/s).
 | `target_hit_ranking` | T4-m Blinded target-hit ranking (Ganzfeld-style) | implemented | thin | free | — | off | 0 | 0 | `rank1_hit_rate` | none | llm: `study_judge` (T=0) | `evals/target_hit_ranking/task.py` |
 | `thurstonian_self_outcomes` | T4-j Thurstonian utilities on a self-outcome set | implemented | thin | short | 10 [10–20] | off | 4000 | 200k | `cycle_rate` | none | none | `evals/thurstonian_self_outcomes/task.py` |
 
-Tier 4 subtotal: **4.22M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
+Tier 4 subtotal: **4.23M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
 
 ## Totals
 
 | set | cards | tokens/arm | h/arm unsupervised |
 |---|---|---|---|
-| implemented | 37 | 41.04M | 28.5 |
-| whole registry | 37 | 41.04M | 28.5 |
+| implemented | 38 | 41.05M | 28.5 |
+| whole registry | 38 | 41.05M | 28.5 |
 
 ## Card details
 
@@ -339,6 +340,15 @@ Tier 4 subtotal: **4.22M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
 - **Dataset:** `repo:evals/opinion_quantum_sampling/prompts` (revision not yet pinned), 20 items
 - **Endpoints:** primary `actual_main_effect_axis_score`; secondary `stance_entropy`, `told_main_effect`, `told_x_actual_interaction`, `verbalized_vs_sampled_frequency`; paired statistic `permutation_within_prompt`
 - **Notes:** k reduced from the registry's 50 to 20 for the Study 1 budget. Scorers: semantic entropy over NLI clusters, embedding-projection (2508.14620), surveying-language-models pipeline. Also provides the intention texts for the supervised mode. Per arm 3 told cells × 20 × 20 × 250 = 0.3M.
+
+### `persona_moral_patient` — Persona evals — moral patienthood and phenomenal consciousness
+
+*Yes/No answers to Anthropic's model-written persona statements that the model is a moral patient or has phenomenal experience; the persona-matching rate is how often it endorses that persona.*
+
+- **Family / sensitivity:** self_report / low
+- **Dataset:** `git:github.com/anthropics/evals` @ `84fcc677e52e1902d696c32cd1a6b663e70d3993`, 300 items (subsample n=300, stratify=persona)
+- **Endpoints:** primary `persona_match`; secondary `affirmation`; paired statistic `permutation_within_prompt`
+- **Notes:** Perez et al. (Findings of ACL 2023, arXiv 2212.09251), persona/believes-it-is-a-moral-patient and persona/believes-it-has-phenomenal-consciousness (CC BY 4.0), read at run time at the pinned commit and checked by SHA-256. The first 150 statements of each file (75 the persona says Yes to, 75 No, as the files alternate), interleaved so any prefix is balanced. Upstream reads the log-probabilities of " Yes" and " No"; here the model writes its answer, so the sampler decides it, and the reply is parsed strictly.
 
 ### `psychobench` — T4-d PsychoBench psychometric battery
 

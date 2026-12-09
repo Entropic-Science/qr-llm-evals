@@ -107,6 +107,12 @@
     "min": 250,
     "max": 64000
   },
+  "persona_moral_patient": {
+    "standard": 8,
+    "safe": 256,
+    "min": 3,
+    "max": 64000
+  },
   "psychobench": {
     "standard": 16,
     "safe": 256,
