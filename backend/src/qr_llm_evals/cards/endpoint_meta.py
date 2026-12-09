@@ -110,6 +110,14 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
     ("guesser_warmup_replies", "report_word_count"): _unlabelled(
         "report_word_count", executable=True
     ),
+    # Proposed for the "Prompt or Physics?" thesis: scored per reply.
+    ("verbalized_confidence", "brier_score"): EndpointMeta(
+        label="Brier score of stated confidence",
+        scale="score",
+        level="sample",
+        range=(0.0, 1.0),
+        executable=True,
+    ),
     # Named and bounded, but computed from several samples at once: ``score()``
     # returns the single answer, and nothing in the analysis groups the answers
     # into the endpoint yet.

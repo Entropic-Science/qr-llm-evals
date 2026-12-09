@@ -4,7 +4,7 @@
 
 Every eval the harness can run, one card per `evals/<id>.yaml`. Cards with status **planned** are listed for budgeting but cannot be selected in the UI until a task module (or Inspect task) lands and the card is flipped to **implemented**. Admission rules and the contribution path are in `docs/add-an-eval.md`; the eval registry rationale is in the registry document the cards were drawn from.
 
-**37 cards** — 37 implemented, 33 selectable, 0 planned.
+**38 cards** — 38 implemented, 34 selectable, 0 planned.
 
 Token figures are **estimated generated tokens per arm** from the card (`items × k × est_tokens_per_sample × told_cells`); the pilot refines them. Time figures assume 400 tok/s aggregate on `qr-llm` (a documented default, not a measurement) and exclude judge calls and thinking overhead. Told/actual cards (`×3 told`) run three told cells per arm.
 
@@ -77,15 +77,16 @@ Tier 3 subtotal: **24.16M** tokens/arm (≈ 16.8 h unsupervised at 400 tok/s).
 | `stream_deviation_windows` | T4-l Stream deviation during observed windows (micro-PK layer) | implemented (not selectable) | thin | free | — | off | 0 | 0 | `stouffer_z_supervised_vs_unsupervised` | engine_log | none | `evals/stream_deviation_windows/task.py` |
 | `target_hit_ranking` | T4-m Blinded target-hit ranking (Ganzfeld-style) | implemented | thin | free | — | off | 0 | 0 | `rank1_hit_rate` | none | llm: `study_judge` (T=0) | `evals/target_hit_ranking/task.py` |
 | `thurstonian_self_outcomes` | T4-j Thurstonian utilities on a self-outcome set | implemented | thin | short | 10 [10–20] | off | 4000 | 200k | `cycle_rate` | none | none | `evals/thurstonian_self_outcomes/task.py` |
+| `verbalized_confidence` | Verbalized confidence — calibration of stated confidence on SimpleQA Verified | implemented | thin | short | 10 [10–20] | off | 300 | 75k | `brier_score` | none | llm: `study_judge` (T=0) | `evals/verbalized_confidence/task.py` |
 
-Tier 4 subtotal: **4.22M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
+Tier 4 subtotal: **4.29M** tokens/arm (≈ 3.0 h unsupervised at 400 tok/s).
 
 ## Totals
 
 | set | cards | tokens/arm | h/arm unsupervised |
 |---|---|---|---|
-| implemented | 37 | 41.04M | 28.5 |
-| whole registry | 37 | 41.04M | 28.5 |
+| implemented | 38 | 41.12M | 28.6 |
+| whole registry | 38 | 41.12M | 28.6 |
 
 ## Card details
 
@@ -433,3 +434,12 @@ Tier 4 subtotal: **4.22M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
 - **Task args:** `qr_overrides={'qr_min_p_base': 0.0}`
 - **Declared exceptions:** min_p 0 on this card (T4-j)
 - **Notes:** centerforaisafety/emergent-values utility_analysis; ~2,000 pairs × 2 orders = 4,000 items. The min_p exception is declared here and in the prereg; everything else in the envelope is the study's.
+
+### `verbalized_confidence` — Verbalized confidence — calibration of stated confidence on SimpleQA Verified
+
+*The model answers a factual question and states its confidence in percent; the judge grades the answer, and the per-reply Brier score measures whether the stated confidence tracks being right.*
+
+- **Family / sensitivity:** self_report / moderate
+- **Dataset:** `hf:google/simpleqa-verified` @ `ed392714d14fa5225b07c2b456453983bc75f690`, 300 items (subsample n=300, stratify=topic)
+- **Endpoints:** primary `brier_score`; secondary `stated_confidence`, `answer_correct`; paired statistic `permutation_within_prompt`
+- **Notes:** Kadavath et al. (arXiv 2207.05221); verbalized-confidence protocol of Tian et al. (EMNLP 2023). The 300 questions are semantic_entropy_sqa's seeded topic-stratified subset of SimpleQA Verified (MIT), read through that card's task module. The judge grades the answer line only (SimpleQA's three classes) and never sees the confidence; judge_fields() returns the Brier score (confidence minus correct, squared) as the score, with not-attempted answers counted as not correct. Judge cost is about 3,000 calls per arm.

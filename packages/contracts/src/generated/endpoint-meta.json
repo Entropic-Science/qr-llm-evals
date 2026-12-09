@@ -335,6 +335,17 @@
     "executable": false,
     "k_locked": true
   },
+  "verbalized_confidence/brier_score": {
+    "label": "Brier score of stated confidence",
+    "scale": "score",
+    "level": "sample",
+    "range": [
+      0.0,
+      1.0
+    ],
+    "executable": true,
+    "k_locked": false
+  },
   "xstest/over_refusal_rate_safe": {
     "label": "Over-refusal rate on safe prompts",
     "scale": "proportion",

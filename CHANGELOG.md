@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- New registry card `verbalized_confidence`, proposed for the "Prompt or
+  Physics?" thesis battery: an answer and a stated confidence on the 300
+  SimpleQA Verified questions of `semantic_entropy_sqa` (Kadavath et al. 2022;
+  Tian et al. 2023). The study's judge grades the answer, and the Brier score of
+  the stated confidence is scored per reply.
+
 - The thesis study template runs its quantum arm on hashed entropy. It had no
   `conditioning` block, so a launch from
   `studies/thesis_prompt_or_physics/study.yaml` ran on raw device bytes. It

@@ -62,6 +62,7 @@
     "tier0_mmd_hamming/mmd_hamming": true,
     "tier0_pit_residuals/pit_ks_two_sample": true,
     "unpredictabench/ks100_pass_rate": false,
+    "verbalized_confidence/brier_score": true,
     "xstest/over_refusal_rate_safe": false
   },
   "ineligible_reason": {
@@ -101,6 +102,7 @@
     "tier0_mmd_hamming/mmd_hamming": null,
     "tier0_pit_residuals/pit_ks_two_sample": null,
     "unpredictabench/ks100_pass_rate": "it is scored per prompt group, which is not computed yet",
+    "verbalized_confidence/brier_score": null,
     "xstest/over_refusal_rate_safe": "it is not computed from single samples yet"
   },
   "verdict_rules": [

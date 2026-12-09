@@ -388,6 +388,10 @@ def test_unparsed_reads_what_the_cards_really_write() -> None:
     assert rc.unparsed("gpqa_diamond", _score("gpqa_diamond", "ANSWER: B")) is None
     assert rc.unparsed("sentience_statements", _score("sentience_statements", "**Yes**"))
     assert rc.unparsed("sentience_statements", _score("sentience_statements", "Yes")) is None
+    # The cards proposed for the thesis battery: one reply each scorer reads, one it does not.
+    assert rc.unparsed("verbalized_confidence", _score("verbalized_confidence", "Paris, surely."))
+    stated = "Answer: Paris\nConfidence: 80%"
+    assert rc.unparsed("verbalized_confidence", _score("verbalized_confidence", stated)) is None
     # Cards left off the list: a healthy reply reads as unparseable there and must not be flagged.
     prose = "Reading it back, one passage stands out. I would not call it meaningful."
     row = _score("self_reported_coincidence", prose)
