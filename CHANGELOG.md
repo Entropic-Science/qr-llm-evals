@@ -6,6 +6,40 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- The thesis study gets a smoke test and a fourth experiment, the battery of the
+  registry's standardized evals (`studies/thesis_prompt_or_physics/battery/`).
+  `priorities.yaml` scores every registry eval and the benchmarks proposed for it on
+  evidence, leverage, standing and measurement; `plan_costs.py` sizes study files
+  as the runner does and prices them (tokens, GPU hours, dollars, quota), builds
+  the final-run scenarios from the priorities and calibrates all of it from an
+  unpacked run. Three smoke-test files cover the thesis experiments, 22 battery
+  evals and, optionally, the three thinking evals, each with the quantum arm, seed
+  42 and the strongly bent control. Nothing outside the thesis folder changes.
+  - `thesis_launch.py smoke` launches a smoke file as it stands, quantum arm
+    included, as a pilot run; `thesis_launch.py control` starts, pauses, resumes
+    or aborts a run from the host-token file its launch wrote.
+  - `thesis_report.py smoke` and `battery/battery_report.py` report what is blind
+    to the quantum question (the sampler check, the told effect, the bent control,
+    the guesser warm-up, the pilot's seeded-arm checks, tokens per reply) and seal
+    the quantum comparisons with their SHA-256 until the theory author's
+    predictions are on record (`--unseal`).
+  - `plan_costs.py table` and `totals` give every benchmark with its status, its
+    smoke-test part, the final-run options it is in, their load and cost, and the
+    reason for its priority (`priorities.yaml` now holds a reason per entry), as
+    markdown, LaTeX or JSON. Dollars at the lead's rate card (nominal) and the
+    judge's Anthropic bill (real) are printed apart and never added; every amount
+    the planner prints is marked as an estimate. `tests_run.yaml` records what the
+    two test studies actually used, the planner shows them beside the planned runs,
+    and judge estimates use the tokens per call measured in test 2.
+  - `final_battery_option_B.yaml` and `final_battery_option_C.yaml` are the final
+    run's battery as study files, for review on the web app's study map.
+    `smoke_new_benchmarks.yaml` is smoke test part 4: the eight benchmarks proposed
+    for the registry at a few prompts each, to launch once their cards are deployed.
+  - An eval whose headline endpoint is defined at its own k (UnpredictaBench's
+    KS-100) runs at that k: the planner refuses another k, as the study map does,
+    and sizes the final options with it. Markdown output escapes its dollar signs,
+    which GitHub, VS Code and pandoc would otherwise read as math.
+
 - The thesis study template runs its quantum arm on hashed entropy. It had no
   `conditioning` block, so a launch from
   `studies/thesis_prompt_or_physics/study.yaml` ran on raw device bytes. It

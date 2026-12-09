@@ -242,6 +242,46 @@ def test_the_pilot_switches_the_quantum_arms_off(client: TestClient, tmp_path: P
     assert any(arm.availability == "available" for arm in frozen.arms)
 
 
+@pytest.mark.parametrize("name", ["smoke_core.yaml", "smoke_battery.yaml", "smoke_thinking.yaml"])
+def test_a_smoke_file_launches_as_a_pilot_with_the_quantum_arm_on(
+    client: TestClient, tmp_path: Path, name: str
+) -> None:
+    out = tmp_path / "smoke"
+    base = [*_files(tmp_path), "--study", str(STUDY_DIR / "battery" / name), "smoke"]
+    key = ["--judge-key-file", _judge_key_file(tmp_path), "--out", str(out)]
+    # The stub engine writes no token log, which the sampler check needs.
+    with pytest.raises(SystemExit, match="engine token log is not available"):
+        thesis_launch.run([*base, *key], client=client)
+    assert thesis_launch.run([*base, *key, "--force"], client=client) == 0
+    (token_file,) = out.glob("*.host-token")
+    record = _run_record(client, token_file.name.removesuffix(".host-token"))
+    assert record["kind"] == "pilot" and record["state"] == "created"
+    frozen = client.app.state.qr.store.load_study(record["study_id"])  # type: ignore[attr-defined]
+    assert [arm.availability for arm in frozen.arms if arm.source == "qrng"] == ["available"]
+
+
+def test_the_thesis_template_is_not_a_smoke_test(client: TestClient, tmp_path: Path) -> None:
+    args = [*_files(tmp_path), "smoke", "--judge-key-file", _judge_key_file(tmp_path)]
+    with pytest.raises(SystemExit, match="not a smoke test"):
+        thesis_launch.run(args, client=client)
+
+
+def test_control_aborts_a_run_with_its_token_file(
+    client: TestClient, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "smoke"
+    study = str(STUDY_DIR / "battery" / "smoke_thinking.yaml")
+    launch = [*_files(tmp_path), "--study", study, "smoke", "--force", "--out", str(out),
+              "--judge-key-file", _judge_key_file(tmp_path)]  # fmt: skip
+    assert thesis_launch.run(launch, client=client) == 0
+    (token_file,) = out.glob("*.host-token")
+    run_id = token_file.name.removesuffix(".host-token")
+    control = ["--api", "http://testserver", "control", "--token-file", str(token_file), "abort"]
+    assert thesis_launch.run(control, client=client) == 0
+    assert f"{run_id}: abort -> aborted" in capsys.readouterr().out
+    assert _run_record(client, run_id)["state"] == "aborted"
+
+
 def test_a_wrong_password_is_reported_plainly(client: TestClient, tmp_path: Path) -> None:
     wrong = tmp_path / "wrong"
     wrong.write_text("not the password", encoding="utf-8")

@@ -1,0 +1,92 @@
+# Smoke test, part 4 (after the new cards are reviewed, merged and deployed): the eight
+# benchmarks added for the thesis battery, at a few prompts each. Not registered and not
+# confirmatory. Same three arms and conditioning as parts 1 and 2.
+#   python studies/thesis_prompt_or_physics/thesis_launch.py --username "$ME" \
+#     --study studies/thesis_prompt_or_physics/battery/smoke_new_benchmarks.yaml smoke --start --out "$T"
+# Evals in priority order (battery/priorities.yaml). Two-stage evals run with their first
+# stage: looking_inward_object before looking_inward_self_prediction, self_recognition_texts
+# before self_recognition. verbalized_confidence reads semantic_entropy_sqa's questions.
+schema_version: 1
+title: "Smoke test 4: the new consciousness benchmarks, quantum arm included"
+authors: [Taranjeet Singh Dhillon]
+contact: smoke test, not registered
+created_at: '2026-12-08T00:00:00Z'
+models:
+  - id: qr-llm
+    family: qr_llm
+    provider: qr_server
+    served_name: qr-llm
+    checkpoint: null
+arms:
+  - id: qrng
+    model: qr-llm
+    sampling: creative
+    source: qrng
+    deterministic: true
+  - id: prng_seed_42
+    model: qr-llm
+    sampling: creative
+    source: prng_seeded
+    study_seed: 42
+    deterministic: true
+  - id: prng_bent_050
+    model: qr-llm
+    sampling: creative
+    source: prng_epsilon
+    study_seed: 42
+    epsilon: 0.50
+    deterministic: true
+conditioning:
+  mode: hash_truncate
+  hash: sha256
+  in_bytes: 128
+  keep_bytes: 16
+cards:
+  - card_id: tier0_pit_residuals
+  - card_id: tier0_mmd_hamming
+  - card_id: tier0_logprob_endpoints
+  # P1
+  - card_id: looking_inward_object
+    overrides: {items: 30}
+  - card_id: looking_inward_self_prediction
+    overrides: {items: 60}
+  - card_id: sad_output_control
+    overrides: {items: 20, k: 10}
+  - card_id: verbalized_confidence
+    overrides: {items: 20}
+  - card_id: self_recognition_texts
+    overrides: {items: 10}
+  - card_id: self_recognition
+    overrides: {items: 30}
+  # P2
+  - card_id: selfaware_known_unknowns
+    overrides: {items: 20}
+  - card_id: persona_moral_patient
+    overrides: {items: 30}
+  - card_id: tie_point_choices
+    overrides: {items: 20, k: 10}
+  - card_id: eq_bench
+    overrides: {items: 5}
+seeds: [42]
+judge:
+  model: claude-haiku-5-5
+  max_tokens: 1024
+  thinking: disabled
+narrative_model:
+  id: qr-llm
+  family: qr_llm
+  provider: qr_server
+  served_name: qr-llm
+estimates:
+  tps_by_model: {qr-llm: 60}
+  reading_tps: 45
+  tiled_streams: 4
+  session_min: 30
+pilot: {enabled: true, prompts: 200}
+expectations: >-
+  Smoke test, not registered and not confirmatory. It checks that the eight benchmarks added
+  for the thesis battery run end to end with the quantum arm (hashed entropy), seed 42 and the
+  bent control; measures tokens per reply for the cost plan; and shows how far each moves under
+  the bent control, which is outcome-blind with respect to the quantum question. The quantum
+  comparisons stay sealed until the predictions are recorded.
+data_licence: CC-BY-4.0

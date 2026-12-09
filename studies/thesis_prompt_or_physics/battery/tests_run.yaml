@@ -1,0 +1,34 @@
+# The two test studies run before the call of 7 December 2026: what they actually used and
+# cost, kept beside the plan so the planned runs can be compared with them
+# (plan_costs.py table and totals read this file).
+#
+# Sources. The platform's account page gives the tokens of both tests together, by source:
+# quantum 690 in and 6,202 out, pseudorandom 16,820 in and 21,541 out, $1.02 at the lead's
+# rate card (nominal). The judge of test 2 logged 120 calls with 48,400 input and 1,088 output
+# tokens, metered by Anthropic: $0.0054 at Haiku 5.5's list price (real). Test 1 called no judge.
+# The pseudorandom tokens are split between the two tests by the measured tokens per reply
+# (310 for a creative reply, 76 for a probe reply), so each test's own share is derived
+# (marked as an estimate); the totals are actual. Engine time was not recorded.
+tests:
+  - id: test1
+    title: "Test 1: hashed quantum draws and the bent arm"
+    study_file: test1_entropy_and_bent.yaml
+    arms: [qrng, prng_seed_42, prng_bent_050]
+    cards:
+      - {card: tier0_pit_residuals, note: "read every token of the 60 replies"}
+      - {card: creative_diversity, items: 2, k: 10, told: 1, replies: 60, out_per_reply: 310, registry_out_per_reply: 350}
+    tokens: {quantum_in: 690, quantum_out: 6202, pseudo_in: 1380, pseudo_out: 12404}
+    split_derived: true
+    judge: null
+  - id: test2
+    title: "Test 2: the thesis pipeline on seeded and bent arms, judged"
+    study_file: test2_thesis_pipeline_ordinary.yaml
+    arms: [prng_seed_42, prng_bent_050]
+    cards:
+      - {card: self_referential_probe, items: 2, k: 10, told: 3, replies: 120, out_per_reply: 76, registry_out_per_reply: 400}
+    tokens: {quantum_in: 0, quantum_out: 0, pseudo_in: 15440, pseudo_out: 9137}
+    split_derived: true
+    judge: {calls: 120, input_tokens: 48400, output_tokens: 1088}
+totals:
+  tokens: {quantum_in: 690, quantum_out: 6202, pseudo_in: 16820, pseudo_out: 21541}
+  usd_nominal_account_page: 1.02
