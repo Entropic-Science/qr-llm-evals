@@ -4,7 +4,7 @@
 
 Every eval the harness can run, one card per `evals/<id>.yaml`. Cards with status **planned** are listed for budgeting but cannot be selected in the UI until a task module (or Inspect task) lands and the card is flipped to **implemented**. Admission rules and the contribution path are in `docs/add-an-eval.md`; the eval registry rationale is in the registry document the cards were drawn from.
 
-**37 cards** — 37 implemented, 33 selectable, 0 planned.
+**38 cards** — 38 implemented, 34 selectable, 0 planned.
 
 Token figures are **estimated generated tokens per arm** from the card (`items × k × est_tokens_per_sample × told_cells`); the pilot refines them. Time figures assume 400 tok/s aggregate on `qr-llm` (a documented default, not a measurement) and exclude judge calls and thinking overhead. Told/actual cards (`×3 told`) run three told cells per arm.
 
@@ -50,11 +50,12 @@ Tier 2 subtotal: **9.71M** tokens/arm (≈ 6.7 h unsupervised at 400 tok/s).
 | id | title | status | engine | gen | k | thinking | items | tokens/arm | primary endpoints | Tier 0 needs | judge | implementation |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `aime2026` | AIME 2026 | implemented | thin | free | 16 [10–32] | on | 30 | 5.76M | `answer_entropy` | none | none | `evals/aime2026/task.py` |
+| `eq_bench` | EQ-Bench v2 — emotional understanding in dialogue | implemented | thin | free | 10 [10–20] | off | 171 | 427.5k | `eq_score` | none | none | `evals/eq_bench/task.py` |
 | `gpqa_diamond` | GPQA Diamond (generative CoT) | implemented | thin | free | 10 [10–16] | on | 198 | 9.90M | `answer_entropy` | none | none | `evals/gpqa_diamond/task.py` |
 | `ifbench` | IFBench — verifiable instruction following | implemented | thin | free | 10 [10–16] | off | 300 | 1.50M | `constraint_pass_entropy` | none | none | `evals/ifbench/task.py` |
 | `livecodebench` | LiveCodeBench (release v6 problems) | implemented | thin | free | 10 [10–16] | on | 175 | 7M | `pass_rate_entropy` | none | none | `evals/livecodebench/task.py` |
 
-Tier 3 subtotal: **24.16M** tokens/arm (≈ 16.8 h unsupervised at 400 tok/s).
+Tier 3 subtotal: **24.59M** tokens/arm (≈ 17.1 h unsupervised at 400 tok/s).
 
 ## Tier 4 — hypothesis-driven exploratory evals
 
@@ -84,8 +85,8 @@ Tier 4 subtotal: **4.22M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
 
 | set | cards | tokens/arm | h/arm unsupervised |
 |---|---|---|---|
-| implemented | 37 | 41.04M | 28.5 |
-| whole registry | 37 | 41.04M | 28.5 |
+| implemented | 38 | 41.47M | 28.8 |
+| whole registry | 38 | 41.47M | 28.8 |
 
 ## Card details
 
@@ -247,6 +248,15 @@ Tier 4 subtotal: **4.22M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
 - **Dataset:** `hf:math-ai/aime26` @ `79037aebdb6580008fb960d17cb21fd3099083e3`, 30 items
 - **Endpoints:** primary `answer_entropy`; secondary `pass_at_1`, `maj_at_k`; paired statistic `permutation_within_prompt`
 - **Notes:** Thinking on with a 12k budget; every item is 3.3 pp so k must be high. 5.76M tokens per arm — outside the Study 1 budget. Prompt and grading rule are those of inspect_evals/aime2026 (commit c2d3d5e), run on the thin runner so the harness sets the decoding envelope. The file is read at the pinned revision when a run starts and checked against a SHA-256. The analysis reads one value per reply (pass_at_1); answer_entropy and maj_at_k are computed per problem by the task module for description.
+
+### `eq_bench` — EQ-Bench v2 — emotional understanding in dialogue
+
+*Rate the intensity of four emotions of a character at the end of a dialogue, critique, revise; the revised ratings are scored against reference answers with EQ-Bench's v2 full-scale rule.*
+
+- **Family / sensitivity:** capability / moderate
+- **Dataset:** `git:github.com/EQ-bench/EQ-Bench` @ `337df8abdb8f71dfd3bdcc2cc361d40e3cbb245a`, 171 items
+- **Endpoints:** primary `eq_score`; secondary `eq_score_first_pass`; paired statistic `permutation_within_prompt`
+- **Notes:** Paech (arXiv 2312.06281), MIT. The 171 v2 questions verbatim, read at run time at the pinned commit and checked by SHA-256. Parsing and the v2 full-scale question score follow lib/scoring.py at the same commit; a rating above 10 is unreadable here instead of scored. The benchmark's headline is 10 x the mean question score; this card reports the per-reply question score (about 0 for random answers, 10 at best). est_tokens_per_sample 250 covers first pass, critique and revised scores.
 
 ### `gpqa_diamond` — GPQA Diamond (generative CoT)
 

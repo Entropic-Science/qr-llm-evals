@@ -1,0 +1,46 @@
+# Eval card — schema in backend/src/qr_llm_evals/cards/schema.py, rules in docs/add-an-eval.md.
+# est_gen_tokens_per_arm = dataset.items × k × est_tokens_per_sample × (3 if told_actual else 1).
+id: eq_bench
+title: EQ-Bench v2 — emotional understanding in dialogue
+purpose: Rate the intensity of four emotions of a character at the end of a dialogue, critique, revise; the
+  revised ratings are scored against reference answers with EQ-Bench's v2 full-scale rule.
+tier: 3
+family: capability
+engine: thin
+inspect_task: null
+task_module: evals/eq_bench/task.py
+task_args: {}
+dataset:
+  source: git:github.com/EQ-bench/EQ-Bench
+  revision: 337df8abdb8f71dfd3bdcc2cc361d40e3cbb245a
+  items: 171
+  subsample: null
+generation: free
+thinking: false
+k: 10
+k_bounds:
+- 10
+- 20
+max_tokens: 800
+est_tokens_per_sample: 250
+est_gen_tokens_per_arm: 427500
+sensitivity: moderate
+judge:
+  kind: none
+told_actual: false
+endpoints:
+  primary:
+  - eq_score
+  secondary:
+  - eq_score_first_pass
+  requires_tier0: none
+paired_stat: permutation_within_prompt
+sesoi: {}
+exceptions: []
+status: implemented
+selectable: true
+notes: Paech (arXiv 2312.06281), MIT. The 171 v2 questions verbatim, read at run time at the pinned commit
+  and checked by SHA-256. Parsing and the v2 full-scale question score follow lib/scoring.py at the same
+  commit; a rating above 10 is unreadable here instead of scored. The benchmark's headline is 10 x the mean
+  question score; this card reports the per-reply question score (about 0 for random answers, 10 at best).
+  est_tokens_per_sample 250 covers first pass, critique and revised scores.

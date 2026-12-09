@@ -185,6 +185,7 @@ PARSE_STATUS_CARDS: frozenset[str] = frozenset(
     {
         "aime2026",
         "altered_state_meq",
+        "eq_bench",
         "gpqa_diamond",
         "guesser_warmup",
         "introspection_scales",

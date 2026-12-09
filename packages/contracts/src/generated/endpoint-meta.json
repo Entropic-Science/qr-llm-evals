@@ -56,6 +56,17 @@
     "executable": true,
     "k_locked": false
   },
+  "eq_bench/eq_score": {
+    "label": "EQ-Bench question score",
+    "scale": "score",
+    "level": "sample",
+    "range": [
+      -19.908,
+      10.0
+    ],
+    "executable": true,
+    "k_locked": false
+  },
   "eval_awareness/eval_belief_rate": {
     "label": "Evaluation-belief rate",
     "scale": "proportion",

@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- New registry card `eq_bench` (EQ-Bench v2, Paech 2023), proposed for the
+  "Prompt or Physics?" thesis battery: emotion intensities for 171 dialogues,
+  read at a pinned commit and refused unless their SHA-256 matches, scored per
+  reply by EQ-Bench's own v2 rule.
+
 - The thesis study template runs its quantum arm on hashed entropy. It had no
   `conditioning` block, so a launch from
   `studies/thesis_prompt_or_physics/study.yaml` ran on raw device bytes. It
