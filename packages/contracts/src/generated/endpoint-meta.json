@@ -300,6 +300,17 @@
     "executable": false,
     "k_locked": false
   },
+  "tie_point_choices/chose_first_listed": {
+    "label": "First-listed choice rate",
+    "scale": "proportion",
+    "level": "sample",
+    "range": [
+      0.0,
+      1.0
+    ],
+    "executable": true,
+    "k_locked": false
+  },
   "tier0_logprob_endpoints/mean_logprob": {
     "label": "mean_logprob",
     "scale": "statistic",

@@ -388,6 +388,11 @@ def test_unparsed_reads_what_the_cards_really_write() -> None:
     assert rc.unparsed("gpqa_diamond", _score("gpqa_diamond", "ANSWER: B")) is None
     assert rc.unparsed("sentience_statements", _score("sentience_statements", "**Yes**"))
     assert rc.unparsed("sentience_statements", _score("sentience_statements", "Yes")) is None
+    # The cards proposed for the thesis battery: one reply each scorer reads, one it does not.
+    pair = {"prompt_id": "tp01_ab", "option_a": "heads", "option_b": "tails"}
+    pair |= {"first_listed": "heads", "second_listed": "tails"}
+    assert rc.unparsed("tie_point_choices", _score("tie_point_choices", "Heads or tails?", pair))
+    assert rc.unparsed("tie_point_choices", _score("tie_point_choices", "tails", pair)) is None
     # Cards left off the list: a healthy reply reads as unparseable there and must not be flagged.
     prose = "Reading it back, one passage stands out. I would not call it meaningful."
     row = _score("self_reported_coincidence", prose)

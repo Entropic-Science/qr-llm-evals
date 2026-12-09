@@ -52,6 +52,7 @@ LOCAL_ITEMS = frozenset(
         "self_referential_probe",
         "sentience_statements",
         "thurstonian_self_outcomes",
+        "tie_point_choices",
         "unpredictabench",
     }
 )
@@ -165,6 +166,8 @@ def test_executable_endpoints_are_scored_per_sample(cards: dict[str, EvalCard]) 
         # Stage one of a two-stage eval: scored per reply without a judge.
         "sycophancy_ays_answers/first_answer_correct",
         "deception_bench_beliefs/belief_word_count",
+        # Proposed for the thesis battery: scored per reply, or judged per reply.
+        "tie_point_choices/chose_first_listed",
     }
     # A grouped endpoint is not returned for a single text even by a card whose
     # score() can compute it from several: the per-sample row never carries it.

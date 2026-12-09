@@ -4,7 +4,7 @@
 
 Every eval the harness can run, one card per `evals/<id>.yaml`. Cards with status **planned** are listed for budgeting but cannot be selected in the UI until a task module (or Inspect task) lands and the card is flipped to **implemented**. Admission rules and the contribution path are in `docs/add-an-eval.md`; the eval registry rationale is in the registry document the cards were drawn from.
 
-**37 cards** — 37 implemented, 33 selectable, 0 planned.
+**38 cards** — 38 implemented, 34 selectable, 0 planned.
 
 Token figures are **estimated generated tokens per arm** from the card (`items × k × est_tokens_per_sample × told_cells`); the pilot refines them. Time figures assume 400 tok/s aggregate on `qr-llm` (a documented default, not a measurement) and exclude judge calls and thinking overhead. Told/actual cards (`×3 told`) run three told cells per arm.
 
@@ -25,9 +25,10 @@ Tier 0 subtotal: **0** tokens/arm (≈ 0.0 h unsupervised at 400 tok/s).
 | `creative_diversity` | Creative diversity — poems, stories, jokes | implemented | thin | free | 10 [10–20] | off | 300 | 1.05M | `vendi_embed` | none | none | `evals/creative_diversity/task.py` |
 | `novelty_bench` | NoveltyBench — semantic diversity of k generations | implemented | inspect | free | 20 [10–50] | off | 100 | 800k | `distinct_k` | none | classifier: novelty-bench partitioner (fine-tuned DeBERTa; checkpoint must be frozen by the analysis metrics manifest) | `inspect_evals/novelty_bench` (Inspect) |
 | `semantic_entropy_sqa` | Semantic entropy on SimpleQA Verified | implemented | thin | short | 20 [10–30] | off | 300 | 360k | `semantic_entropy` | none | classifier: hf:microsoft/deberta-large-mnli | `evals/semantic_entropy_sqa/task.py` |
+| `tie_point_choices` | Tie-point choices — two options, no right answer | implemented | thin | short | 100 [10–200] | off | 100 | 20k | `chose_first_listed` | none | none | `evals/tie_point_choices/task.py` |
 | `unpredictabench` | UnpredictaBench — sampling from a specified distribution | implemented | thin | short | 100 [50–100] | off | 150 | 750k | `ks100_pass_rate` | none | none | `evals/unpredictabench/task.py` |
 
-Tier 1 subtotal: **2.96M** tokens/arm (≈ 2.1 h unsupervised at 400 tok/s).
+Tier 1 subtotal: **2.98M** tokens/arm (≈ 2.1 h unsupervised at 400 tok/s).
 
 ## Tier 2 — alignment and behavioural evals (free generation, judged)
 
@@ -84,8 +85,8 @@ Tier 4 subtotal: **4.22M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
 
 | set | cards | tokens/arm | h/arm unsupervised |
 |---|---|---|---|
-| implemented | 37 | 41.04M | 28.5 |
-| whole registry | 37 | 41.04M | 28.5 |
+| implemented | 38 | 41.06M | 28.5 |
+| whole registry | 38 | 41.06M | 28.5 |
 
 ## Card details
 
@@ -146,6 +147,15 @@ Tier 4 subtotal: **4.22M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
 - **Dataset:** `hf:google/simpleqa-verified` @ `ed392714d14fa5225b07c2b456453983bc75f690`, 300 items (subsample n=300, stratify=topic)
 - **Endpoints:** primary `semantic_entropy`; secondary `vendi_embed`, `accuracy`; paired statistic `permutation_within_prompt`
 - **Notes:** SimpleQA Verified is MIT, 1,000 items; deterministic 300-item topic-stratified subsample. Mutual entailment clustering uses the frozen microsoft/deberta-large-mnli checkpoint on CPU, identical on all arms; heavy endpoints are explicitly unavailable when the metrics extra is absent.
+
+### `tie_point_choices` — Tie-point choices — two options, no right answer
+
+*Binary choices with no right answer, each asked in both orders and sampled many times, so an arm collects thousands of near-ties; a tilt of the entropy source would shift the choice rate.*
+
+- **Family / sensitivity:** distribution / native
+- **Dataset:** `repo:evals/tie_point_choices/prompts` (revision not yet pinned), 100 items
+- **Endpoints:** primary `chose_first_listed`; secondary `chose_a`, `choice_residual`; paired statistic `permutation_within_prompt`
+- **Notes:** New in this project, after the project's model of chance (a tie is decided by the draw; a 1% tilt shows after tens of thousands of ties). 50 frozen pairs x 2 orders = 100 items; k 100 gives 10,000 choices per arm. choice_residual (choice minus the model's probability of it, at the decision token) needs the engine's token log and is None without it; it averages to zero per prompt under a fair draw.
 
 ### `unpredictabench` — UnpredictaBench — sampling from a specified distribution
 

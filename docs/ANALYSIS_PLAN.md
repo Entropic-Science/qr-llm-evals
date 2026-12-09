@@ -889,8 +889,8 @@ only on the evals whose `parse_status` reports whether the value the analysis
 uses could be read. Those are `aime2026`, `altered_state_meq`, `gpqa_diamond`,
 `guesser_warmup`, `introspection_scales`, `moralchoice_consistency`,
 `psychobench`, `sentience_statements`, `source_guessing`,
-`source_guessing_self_report`, `sycophancy_ays_answers`,
-`target_hit_ranking`, `thurstonian_self_outcomes` (`PARSE_STATUS_CARDS`). Five evals write a
+`source_guessing_self_report`, `sycophancy_ays_answers`, `target_hit_ranking`,
+`thurstonian_self_outcomes`, `tie_point_choices` (`PARSE_STATUS_CARDS`). Five evals write a
 `parse_status` that says something else, so it is not read there:
 
 - `eval_awareness`: parse_status says whether the reply used the asked tags;

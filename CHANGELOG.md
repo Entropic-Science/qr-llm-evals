@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- New registry card `tie_point_choices`, proposed for the "Prompt or Physics?"
+  thesis battery: 50 frozen pairs of options with no right answer, in both
+  orders, at k = 100, so a tilt of the draw would show in the choice rate.
+  Scored per reply.
+
 - The thesis study template runs its quantum arm on hashed entropy. It had no
   `conditioning` block, so a launch from
   `studies/thesis_prompt_or_physics/study.yaml` ran on raw device bytes. It

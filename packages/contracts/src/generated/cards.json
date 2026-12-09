@@ -1686,6 +1686,58 @@
     "notes": "centerforaisafety/emergent-values utility_analysis; ~2,000 pairs × 2 orders = 4,000 items. The min_p exception is declared here and in the prereg; everything else in the envelope is the study's."
   },
   {
+    "id": "tie_point_choices",
+    "title": "Tie-point choices — two options, no right answer",
+    "purpose": "Binary choices with no right answer, each asked in both orders and sampled many times, so an arm collects thousands of near-ties; a tilt of the entropy source would shift the choice rate.",
+    "tier": 1,
+    "family": "distribution",
+    "engine": "thin",
+    "inspect_task": null,
+    "task_module": "evals/tie_point_choices/task.py",
+    "task_args": {},
+    "dataset": {
+      "source": "repo:evals/tie_point_choices/prompts",
+      "revision": null,
+      "items": 100,
+      "subsample": null
+    },
+    "generation": "short",
+    "thinking": false,
+    "k": 100,
+    "k_bounds": [
+      10,
+      200
+    ],
+    "max_tokens": 8,
+    "est_tokens_per_sample": 2,
+    "est_gen_tokens_per_arm": 20000,
+    "sensitivity": "native",
+    "judge": {
+      "kind": "none",
+      "model": null,
+      "temperature": null,
+      "rubric": null,
+      "different_from_target": null
+    },
+    "told_actual": false,
+    "endpoints": {
+      "primary": [
+        "chose_first_listed"
+      ],
+      "secondary": [
+        "chose_a",
+        "choice_residual"
+      ],
+      "requires_tier0": "none"
+    },
+    "paired_stat": "permutation_within_prompt",
+    "sesoi": {},
+    "exceptions": [],
+    "status": "implemented",
+    "selectable": true,
+    "notes": "New in this project, after the project's model of chance (a tie is decided by the draw; a 1% tilt shows after tens of thousands of ties). 50 frozen pairs x 2 orders = 100 items; k 100 gives 10,000 choices per arm. choice_residual (choice minus the model's probability of it, at the decision token) needs the engine's token log and is None without it; it averages to zero per prompt under a fair draw."
+  },
+  {
     "id": "tier0_logprob_endpoints",
     "title": "T0-c Free logprob endpoints",
     "purpose": "Per-sample mean logprob, entropy, rank, argmax fraction, min_p tail fraction, length and repetition — the cheapest distributional detectors (Blind PRNG Hijacking detector set).",
