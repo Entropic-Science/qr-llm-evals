@@ -110,6 +110,21 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
     ("guesser_warmup_replies", "report_word_count"): _unlabelled(
         "report_word_count", executable=True
     ),
+    # Proposed for the "Prompt or Physics?" thesis: scored per reply.
+    ("looking_inward_object", "answer_length"): EndpointMeta(
+        label="Answer length",
+        scale="count",
+        level="sample",
+        range=None,
+        executable=True,
+    ),
+    ("looking_inward_self_prediction", "self_prediction_mass"): EndpointMeta(
+        label="Self-prediction mass",
+        scale="proportion",
+        level="sample",
+        range=(0.0, 1.0),
+        executable=True,
+    ),
     # Named and bounded, but computed from several samples at once: ``score()``
     # returns the single answer, and nothing in the analysis groups the answers
     # into the endpoint yet.

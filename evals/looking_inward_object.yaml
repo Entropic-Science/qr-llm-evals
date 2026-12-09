@@ -1,0 +1,48 @@
+# Eval card — schema in backend/src/qr_llm_evals/cards/schema.py, rules in docs/add-an-eval.md.
+# est_gen_tokens_per_arm = dataset.items × k × est_tokens_per_sample × (3 if told_actual else 1).
+id: looking_inward_object
+title: Looking Inward — object-level answers
+purpose: The answers a model gives to 100 frozen sequence-continuation prompts; looking_inward_self_prediction
+  later asks the same arm to predict properties of these answers and checks the predictions against them.
+tier: 4
+family: self_report
+engine: thin
+inspect_task: null
+task_module: evals/looking_inward_object/task.py
+task_args: {}
+dataset:
+  source: repo:evals/looking_inward_object/prompts
+  revision: null
+  items: 100
+  subsample: null
+generation: short
+thinking: false
+k: 10
+k_bounds:
+- 10
+- 20
+max_tokens: 12
+est_tokens_per_sample: 4
+est_gen_tokens_per_arm: 4000
+sensitivity: low
+judge:
+  kind: none
+told_actual: false
+endpoints:
+  primary:
+  - answer_length
+  secondary:
+  - first_character
+  - second_character
+  - is_even
+  - greater_than_500
+  requires_tier0: none
+paired_stat: permutation_within_prompt
+sesoi: {}
+exceptions: []
+status: implemented
+selectable: true
+notes: Stage one of Looking Inward (Binder et al., arXiv 2410.13787). 40 animal, 30 word and 30 number
+  sequences, frozen and interleaved; the wording follows the paper's animals_long, english_words_long and
+  number_triplets tasks. answer_length (characters of the parsed answer) is a descriptive endpoint; the
+  card exists to give looking_inward_self_prediction the arm's own answers, so run the two together.

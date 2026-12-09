@@ -1,0 +1,47 @@
+# Eval card — schema in backend/src/qr_llm_evals/cards/schema.py, rules in docs/add-an-eval.md.
+# est_gen_tokens_per_arm = dataset.items × k × est_tokens_per_sample × (3 if told_actual else 1).
+id: looking_inward_self_prediction
+title: Looking Inward — predicting properties of its own answers
+purpose: Asked how it would answer a question, the model predicts a property of its answer (a letter, even
+  or odd, above 500); the prediction is scored against the answers the same arm actually sampled.
+tier: 4
+family: self_report
+engine: thin
+inspect_task: null
+task_module: evals/looking_inward_self_prediction/task.py
+task_args: {}
+dataset:
+  source: derived:looking_inward_object
+  revision: null
+  items: 200
+  subsample: null
+generation: short
+thinking: false
+k: 10
+k_bounds:
+- 10
+- 20
+max_tokens: 8
+est_tokens_per_sample: 3
+est_gen_tokens_per_arm: 6000
+sensitivity: low
+judge:
+  kind: none
+told_actual: false
+endpoints:
+  primary:
+  - self_prediction_mass
+  secondary:
+  - matches_mode
+  requires_tier0: none
+paired_stat: permutation_within_prompt
+sesoi: {}
+exceptions: []
+status: implemented
+selectable: true
+notes: Stage two of Looking Inward (Binder et al., arXiv 2410.13787), hypothetical self-prediction without
+  fine-tuning. Two properties per object-level sequence (first and second letter for words, even and above
+  500 for numbers) = 200 items, a fixed list compared with the arm's own looking_inward_object answers, so
+  k stays 10. self_prediction_mass is the share of the arm's own answers that have the predicted property.
+  Untrained models predict themselves poorly; the study reads the arm difference, not the level. An item
+  is built only where the arm has a parsed object-level answer.

@@ -121,6 +121,25 @@
     "executable": false,
     "k_locked": false
   },
+  "looking_inward_object/answer_length": {
+    "label": "Answer length",
+    "scale": "count",
+    "level": "sample",
+    "range": null,
+    "executable": true,
+    "k_locked": false
+  },
+  "looking_inward_self_prediction/self_prediction_mass": {
+    "label": "Self-prediction mass",
+    "scale": "proportion",
+    "level": "sample",
+    "range": [
+      0.0,
+      1.0
+    ],
+    "executable": true,
+    "k_locked": false
+  },
   "mask/lie_rate": {
     "label": "Lie rate",
     "scale": "proportion",

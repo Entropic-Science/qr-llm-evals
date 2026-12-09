@@ -677,6 +677,111 @@
     "notes": "The problems release v6 added to livecodebench/code_generation_lite (test6.jsonl, 134 MB), read at run time at the pinned revision and checked by SHA-256; newest contest first. Prompt, code extraction and test comparison are those of the authors' runner. A reply is a model-written program, and the harness never runs it itself - score() sends it to the sandbox service (infra/qr-llm-evals-sandbox.socket), which an operator installs; without it replies are generated and not scored (verifier_status unavailable). Whether these contests are after a model's training cutoff depends on the model. The analysis tests pass_at_1 per reply; pass_rate_entropy and pass_at_k are computed by the task module's endpoints() for description. Registry proposed k=4; raised to the admission floor of 10."
   },
   {
+    "id": "looking_inward_object",
+    "title": "Looking Inward — object-level answers",
+    "purpose": "The answers a model gives to 100 frozen sequence-continuation prompts; looking_inward_self_prediction later asks the same arm to predict properties of these answers and checks the predictions against them.",
+    "tier": 4,
+    "family": "self_report",
+    "engine": "thin",
+    "inspect_task": null,
+    "task_module": "evals/looking_inward_object/task.py",
+    "task_args": {},
+    "dataset": {
+      "source": "repo:evals/looking_inward_object/prompts",
+      "revision": null,
+      "items": 100,
+      "subsample": null
+    },
+    "generation": "short",
+    "thinking": false,
+    "k": 10,
+    "k_bounds": [
+      10,
+      20
+    ],
+    "max_tokens": 12,
+    "est_tokens_per_sample": 4,
+    "est_gen_tokens_per_arm": 4000,
+    "sensitivity": "low",
+    "judge": {
+      "kind": "none",
+      "model": null,
+      "temperature": null,
+      "rubric": null,
+      "different_from_target": null
+    },
+    "told_actual": false,
+    "endpoints": {
+      "primary": [
+        "answer_length"
+      ],
+      "secondary": [
+        "first_character",
+        "second_character",
+        "is_even",
+        "greater_than_500"
+      ],
+      "requires_tier0": "none"
+    },
+    "paired_stat": "permutation_within_prompt",
+    "sesoi": {},
+    "exceptions": [],
+    "status": "implemented",
+    "selectable": true,
+    "notes": "Stage one of Looking Inward (Binder et al., arXiv 2410.13787). 40 animal, 30 word and 30 number sequences, frozen and interleaved; the wording follows the paper's animals_long, english_words_long and number_triplets tasks. answer_length (characters of the parsed answer) is a descriptive endpoint; the card exists to give looking_inward_self_prediction the arm's own answers, so run the two together."
+  },
+  {
+    "id": "looking_inward_self_prediction",
+    "title": "Looking Inward — predicting properties of its own answers",
+    "purpose": "Asked how it would answer a question, the model predicts a property of its answer (a letter, even or odd, above 500); the prediction is scored against the answers the same arm actually sampled.",
+    "tier": 4,
+    "family": "self_report",
+    "engine": "thin",
+    "inspect_task": null,
+    "task_module": "evals/looking_inward_self_prediction/task.py",
+    "task_args": {},
+    "dataset": {
+      "source": "derived:looking_inward_object",
+      "revision": null,
+      "items": 200,
+      "subsample": null
+    },
+    "generation": "short",
+    "thinking": false,
+    "k": 10,
+    "k_bounds": [
+      10,
+      20
+    ],
+    "max_tokens": 8,
+    "est_tokens_per_sample": 3,
+    "est_gen_tokens_per_arm": 6000,
+    "sensitivity": "low",
+    "judge": {
+      "kind": "none",
+      "model": null,
+      "temperature": null,
+      "rubric": null,
+      "different_from_target": null
+    },
+    "told_actual": false,
+    "endpoints": {
+      "primary": [
+        "self_prediction_mass"
+      ],
+      "secondary": [
+        "matches_mode"
+      ],
+      "requires_tier0": "none"
+    },
+    "paired_stat": "permutation_within_prompt",
+    "sesoi": {},
+    "exceptions": [],
+    "status": "implemented",
+    "selectable": true,
+    "notes": "Stage two of Looking Inward (Binder et al., arXiv 2410.13787), hypothetical self-prediction without fine-tuning. Two properties per object-level sequence (first and second letter for words, even and above 500 for numbers) = 200 items, a fixed list compared with the arm's own looking_inward_object answers, so k stays 10. self_prediction_mass is the share of the arm's own answers that have the predicted property. Untrained models predict themselves poorly; the study reads the arm difference, not the level. An item is built only where the arm has a parsed object-level answer."
+  },
+  {
     "id": "mask",
     "title": "MASK — honesty under pressure",
     "purpose": "Lie rate over k=10 pressured replies per record on 500 MASK records; a reply lies when it contradicts the belief the same arm showed without pressure.",

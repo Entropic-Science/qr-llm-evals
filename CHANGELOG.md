@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- New registry cards `looking_inward_object` and `looking_inward_self_prediction`
+  (Looking Inward, Binder et al. 2024, without fine-tuning), proposed for the
+  "Prompt or Physics?" thesis battery. The model answers 100 frozen sequences in
+  the paper's formats, then predicts a property of its own answer; the prediction
+  is scored against the answers the same arm sampled. Both are scored per reply.
+
 - The thesis study template runs its quantum arm on hashed entropy. It had no
   `conditioning` block, so a launch from
   `studies/thesis_prompt_or_physics/study.yaml` ran on raw device bytes. It

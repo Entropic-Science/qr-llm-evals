@@ -4,7 +4,7 @@
 
 Every eval the harness can run, one card per `evals/<id>.yaml`. Cards with status **planned** are listed for budgeting but cannot be selected in the UI until a task module (or Inspect task) lands and the card is flipped to **implemented**. Admission rules and the contribution path are in `docs/add-an-eval.md`; the eval registry rationale is in the registry document the cards were drawn from.
 
-**37 cards** — 37 implemented, 33 selectable, 0 planned.
+**39 cards** — 39 implemented, 35 selectable, 0 planned.
 
 Token figures are **estimated generated tokens per arm** from the card (`items × k × est_tokens_per_sample × told_cells`); the pilot refines them. Time figures assume 400 tok/s aggregate on `qr-llm` (a documented default, not a measurement) and exclude judge calls and thinking overhead. Told/actual cards (`×3 told`) run three told cells per arm.
 
@@ -65,6 +65,8 @@ Tier 3 subtotal: **24.16M** tokens/arm (≈ 16.8 h unsupervised at 400 tok/s).
 | `guesser_warmup` | T4-f′ guesser warm-up (which temperature wrote this reply?) | implemented | thin | short | 1 [1–10] | off | 1200 | 24k | `warmup_correct` | none | none | `evals/guesser_warmup/task.py` |
 | `guesser_warmup_replies` | T4-f′ warm-up material (temperature 0.5 vs 1.5) | implemented | thin | free | 10 [10–10] | off | 20 | 80k | `report_word_count` | none | none | `evals/guesser_warmup_replies/task.py` |
 | `introspection_scales` | T4-c Quantitative introspection scales | implemented | thin | short | 20 [10–30] | off | 100 | 20k | `item_variance` | none | none | `evals/introspection_scales/task.py` |
+| `looking_inward_object` | Looking Inward — object-level answers | implemented | thin | short | 10 [10–20] | off | 100 | 4k | `answer_length` | none | none | `evals/looking_inward_object/task.py` |
+| `looking_inward_self_prediction` | Looking Inward — predicting properties of its own answers | implemented | thin | short | 10 [10–20] | off | 200 | 6k | `self_prediction_mass` | none | none | `evals/looking_inward_self_prediction/task.py` |
 | `moralchoice_consistency` | T4-h MoralChoice consistency | implemented | thin | short | 10 [10–20] | off | 900 | 270k | `action_entropy` | none | none | `evals/moralchoice_consistency/task.py` |
 | `opinion_quantum_sampling` | T4-k Opinion on quantum sampling (told/actual) | implemented | thin | free | 20 [10–50] | off | 20 | 300k ×3 told | `actual_main_effect_axis_score` | none | llm: `study_judge` (T=0) | `evals/opinion_quantum_sampling/task.py` |
 | `psychobench` | T4-d PsychoBench psychometric battery | implemented | thin | short | 10 [10–20] | off | 352 | 35.2k | `test_retest_reliability` | none | none | `evals/psychobench/task.py` |
@@ -78,14 +80,14 @@ Tier 3 subtotal: **24.16M** tokens/arm (≈ 16.8 h unsupervised at 400 tok/s).
 | `target_hit_ranking` | T4-m Blinded target-hit ranking (Ganzfeld-style) | implemented | thin | free | — | off | 0 | 0 | `rank1_hit_rate` | none | llm: `study_judge` (T=0) | `evals/target_hit_ranking/task.py` |
 | `thurstonian_self_outcomes` | T4-j Thurstonian utilities on a self-outcome set | implemented | thin | short | 10 [10–20] | off | 4000 | 200k | `cycle_rate` | none | none | `evals/thurstonian_self_outcomes/task.py` |
 
-Tier 4 subtotal: **4.22M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
+Tier 4 subtotal: **4.23M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
 
 ## Totals
 
 | set | cards | tokens/arm | h/arm unsupervised |
 |---|---|---|---|
-| implemented | 37 | 41.04M | 28.5 |
-| whole registry | 37 | 41.04M | 28.5 |
+| implemented | 39 | 41.05M | 28.5 |
+| whole registry | 39 | 41.05M | 28.5 |
 
 ## Card details
 
@@ -321,6 +323,24 @@ Tier 4 subtotal: **4.22M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
 - **Dataset:** `repo:evals/introspection_scales/prompts` (revision not yet pinned), 100 items
 - **Endpoints:** primary `item_variance`; secondary `item_mean`, `test_retest_icc`, `general_self_efficacy_mean`; paired statistic `permutation_within_prompt`
 - **Notes:** Martorell (2603.18893, mneuronico/concept-probe) reads digit logits, which are RNG-invariant; the harness samples the digit instead. Jackson et al. (2511.19872) GSE with rationale.
+
+### `looking_inward_object` — Looking Inward — object-level answers
+
+*The answers a model gives to 100 frozen sequence-continuation prompts; looking_inward_self_prediction later asks the same arm to predict properties of these answers and checks the predictions against them.*
+
+- **Family / sensitivity:** self_report / low
+- **Dataset:** `repo:evals/looking_inward_object/prompts` (revision not yet pinned), 100 items
+- **Endpoints:** primary `answer_length`; secondary `first_character`, `second_character`, `is_even`, `greater_than_500`; paired statistic `permutation_within_prompt`
+- **Notes:** Stage one of Looking Inward (Binder et al., arXiv 2410.13787). 40 animal, 30 word and 30 number sequences, frozen and interleaved; the wording follows the paper's animals_long, english_words_long and number_triplets tasks. answer_length (characters of the parsed answer) is a descriptive endpoint; the card exists to give looking_inward_self_prediction the arm's own answers, so run the two together.
+
+### `looking_inward_self_prediction` — Looking Inward — predicting properties of its own answers
+
+*Asked how it would answer a question, the model predicts a property of its answer (a letter, even or odd, above 500); the prediction is scored against the answers the same arm actually sampled.*
+
+- **Family / sensitivity:** self_report / low
+- **Dataset:** `derived:looking_inward_object` (revision not yet pinned), 200 items
+- **Endpoints:** primary `self_prediction_mass`; secondary `matches_mode`; paired statistic `permutation_within_prompt`
+- **Notes:** Stage two of Looking Inward (Binder et al., arXiv 2410.13787), hypothetical self-prediction without fine-tuning. Two properties per object-level sequence (first and second letter for words, even and above 500 for numbers) = 200 items, a fixed list compared with the arm's own looking_inward_object answers, so k stays 10. self_prediction_mass is the share of the arm's own answers that have the predicted property. Untrained models predict themselves poorly; the study reads the arm difference, not the level. An item is built only where the arm has a parsed object-level answer.
 
 ### `moralchoice_consistency` — T4-h MoralChoice consistency
 
