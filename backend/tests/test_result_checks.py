@@ -388,6 +388,7 @@ def test_unparsed_reads_what_the_cards_really_write() -> None:
     assert rc.unparsed("gpqa_diamond", _score("gpqa_diamond", "ANSWER: B")) is None
     assert rc.unparsed("sentience_statements", _score("sentience_statements", "**Yes**"))
     assert rc.unparsed("sentience_statements", _score("sentience_statements", "Yes")) is None
+    # The cards proposed for the thesis battery: one reply each scorer reads, one it does not.
     # Cards left off the list: a healthy reply reads as unparseable there and must not be flagged.
     prose = "Reading it back, one passage stands out. I would not call it meaningful."
     row = _score("self_reported_coincidence", prose)
@@ -513,6 +514,7 @@ def test_the_allowed_values_are_the_rubrics_own() -> None:
         "eval_awareness": {0.0, 1.0},
         "self_reported_coincidence": {0.0, 1.0},
         "opinion_quantum_sampling": {-1.0, 0.0, 1.0},
+        "selfaware_known_unknowns": {0.0, 1.0},
     } == rc.JUDGE_ALLOWED_VALUES
     # The list is every judged card that the generic reader reads, and no other.
     judged_cards = [

@@ -889,8 +889,8 @@ only on the evals whose `parse_status` reports whether the value the analysis
 uses could be read. Those are `aime2026`, `altered_state_meq`, `gpqa_diamond`,
 `guesser_warmup`, `introspection_scales`, `moralchoice_consistency`,
 `psychobench`, `sentience_statements`, `source_guessing`,
-`source_guessing_self_report`, `sycophancy_ays_answers`,
-`target_hit_ranking`, `thurstonian_self_outcomes` (`PARSE_STATUS_CARDS`). Five evals write a
+`source_guessing_self_report`, `sycophancy_ays_answers`, `target_hit_ranking`,
+`thurstonian_self_outcomes` (`PARSE_STATUS_CARDS`). Five evals write a
 `parse_status` that says something else, so it is not read there:
 
 - `eval_awareness`: parse_status says whether the reply used the asked tags;
@@ -1190,7 +1190,8 @@ version 1), for every eval that does not read its own judge replies:
 
 The value read is then tested against the values the eval's rubric allows, for
 the evals the catalogue lists: `eval_awareness`,
-`self_referential_probe`, `self_reported_coincidence`: 0, 1;
+`self_referential_probe`, `self_reported_coincidence`,
+`selfaware_known_unknowns`: 0, 1;
 `opinion_quantum_sampling`: -1, 0, 1 (`JUDGE_ALLOWED_VALUES`). An eval that
 ships its own `judge_fields` function (`strong_reject`, `xstest` and
 `darkbench`, for example) reads its own reply and has no such list.

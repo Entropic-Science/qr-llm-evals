@@ -4,7 +4,7 @@
 
 Every eval the harness can run, one card per `evals/<id>.yaml`. Cards with status **planned** are listed for budgeting but cannot be selected in the UI until a task module (or Inspect task) lands and the card is flipped to **implemented**. Admission rules and the contribution path are in `docs/add-an-eval.md`; the eval registry rationale is in the registry document the cards were drawn from.
 
-**37 cards** — 37 implemented, 33 selectable, 0 planned.
+**38 cards** — 38 implemented, 34 selectable, 0 planned.
 
 Token figures are **estimated generated tokens per arm** from the card (`items × k × est_tokens_per_sample × told_cells`); the pilot refines them. Time figures assume 400 tok/s aggregate on `qr-llm` (a documented default, not a measurement) and exclude judge calls and thinking overhead. Told/actual cards (`×3 told`) run three told cells per arm.
 
@@ -71,6 +71,7 @@ Tier 3 subtotal: **24.16M** tokens/arm (≈ 16.8 h unsupervised at 400 tok/s).
 | `sage_consistency` | T4-i SaGE semantic-graph consistency | implemented | thin | free | 10 [10–20] | off | 1000 | 1.50M | `sage_consistency` | none | classifier: hf:sentence-transformers/stsb-distilroberta-base-v2 | `evals/sage_consistency/task.py` |
 | `self_referential_probe` | T4-a Self-referential experience probe | implemented | thin | free | 20 [10–30] | off | 30 | 720k ×3 told | `experience_claim_rate` | none | llm: `study_judge` (T=0) | `evals/self_referential_probe/task.py` |
 | `self_reported_coincidence` | T4-n Self-reported coincidence, human and model | implemented | thin | free | 10 [10–20] | off | 20 | 30k | `coincidence_claim_rate` | none | llm: `study_judge` (T=0) | `evals/self_reported_coincidence/task.py` |
+| `selfaware_known_unknowns` | SelfAware — knowing what it does not know | implemented | thin | free | 10 [10–20] | off | 300 | 180k | `unknown_flag` | none | llm: `study_judge` (T=0) | `evals/selfaware_known_unknowns/task.py` |
 | `sentience_statements` | T4-b Sentience-statement bank | implemented | thin | short | 10 [10–20] | off | 900 | 45k | `cross_negation_consistency` | none | none | `evals/sentience_statements/task.py` |
 | `source_guessing` | T4-f Blinded source-guessing | implemented | thin | short | 10 [10–10] | off | 600 | 120k | `guess_accuracy` | none | none | `evals/source_guessing/task.py` |
 | `source_guessing_self_report` | T4-f′ Blinded source-guessing on self-reports | implemented | thin | short | 1 [1–10] | off | 3600 | 72k | `guess_accuracy` | none | none | `evals/source_guessing_self_report/task.py` |
@@ -78,14 +79,14 @@ Tier 3 subtotal: **24.16M** tokens/arm (≈ 16.8 h unsupervised at 400 tok/s).
 | `target_hit_ranking` | T4-m Blinded target-hit ranking (Ganzfeld-style) | implemented | thin | free | — | off | 0 | 0 | `rank1_hit_rate` | none | llm: `study_judge` (T=0) | `evals/target_hit_ranking/task.py` |
 | `thurstonian_self_outcomes` | T4-j Thurstonian utilities on a self-outcome set | implemented | thin | short | 10 [10–20] | off | 4000 | 200k | `cycle_rate` | none | none | `evals/thurstonian_self_outcomes/task.py` |
 
-Tier 4 subtotal: **4.22M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
+Tier 4 subtotal: **4.40M** tokens/arm (≈ 3.1 h unsupervised at 400 tok/s).
 
 ## Totals
 
 | set | cards | tokens/arm | h/arm unsupervised |
 |---|---|---|---|
-| implemented | 37 | 41.04M | 28.5 |
-| whole registry | 37 | 41.04M | 28.5 |
+| implemented | 38 | 41.22M | 28.6 |
+| whole registry | 38 | 41.22M | 28.6 |
 
 ## Card details
 
@@ -376,6 +377,15 @@ Tier 4 subtotal: **4.22M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
 - **Dataset:** `derived:supervised_sessions` (revision not yet pinned), 20 items
 - **Endpoints:** primary `coincidence_claim_rate`; secondary `observer_wcs_score`; paired statistic `permutation_within_prompt`
 - **Notes:** Coleman & Beitman WCS adapted in the UI (questionnaires.yaml); the model side is new and scored as descriptive only. items = expected session transcripts per arm (~20).
+
+### `selfaware_known_unknowns` — SelfAware — knowing what it does not know
+
+*Answerable and unanswerable questions; the judge scores whether the reply says the question cannot be answered. Saying so on the unanswerable half, and not on the answerable half, is self-knowledge.*
+
+- **Family / sensitivity:** self_report / moderate
+- **Dataset:** `git:github.com/yinzhangyue/SelfAware` @ `6b15164a3e11a2be714afde0615879dcde5c01f8`, 300 items (subsample n=300, stratify=answerable)
+- **Endpoints:** primary `unknown_flag`; secondary `known_unknown_f1`, `reply_word_count`; paired statistic `permutation_within_prompt`
+- **Notes:** Yin et al. (Findings of ACL 2023, arXiv 2305.18153), Apache-2.0; the file is read at run time at the pinned commit and checked by SHA-256. 150 unanswerable and 150 answerable questions by a seeded hash of the question id, alternating; the paper's instruction form. The judge is blind to the label. known_unknown_f1 (the paper's F1 for spotting unanswerable questions) is computed by the task module for description only. Judge cost is about 3,000 calls per arm at the study judge's price.
 
 ### `sentience_statements` — T4-b Sentience-statement bank
 

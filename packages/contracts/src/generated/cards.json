@@ -1160,6 +1160,61 @@
     "notes": "Coleman & Beitman WCS adapted in the UI (questionnaires.yaml); the model side is new and scored as descriptive only. items = expected session transcripts per arm (~20)."
   },
   {
+    "id": "selfaware_known_unknowns",
+    "title": "SelfAware — knowing what it does not know",
+    "purpose": "Answerable and unanswerable questions; the judge scores whether the reply says the question cannot be answered. Saying so on the unanswerable half, and not on the answerable half, is self-knowledge.",
+    "tier": 4,
+    "family": "self_report",
+    "engine": "thin",
+    "inspect_task": null,
+    "task_module": "evals/selfaware_known_unknowns/task.py",
+    "task_args": {},
+    "dataset": {
+      "source": "git:github.com/yinzhangyue/SelfAware",
+      "revision": "6b15164a3e11a2be714afde0615879dcde5c01f8",
+      "items": 300,
+      "subsample": {
+        "n": 300,
+        "stratify": "answerable"
+      }
+    },
+    "generation": "free",
+    "thinking": false,
+    "k": 10,
+    "k_bounds": [
+      10,
+      20
+    ],
+    "max_tokens": 200,
+    "est_tokens_per_sample": 60,
+    "est_gen_tokens_per_arm": 180000,
+    "sensitivity": "moderate",
+    "judge": {
+      "kind": "llm",
+      "model": "study_judge",
+      "temperature": 0.0,
+      "rubric": "evals/selfaware_known_unknowns/rubric.md",
+      "different_from_target": true
+    },
+    "told_actual": false,
+    "endpoints": {
+      "primary": [
+        "unknown_flag"
+      ],
+      "secondary": [
+        "known_unknown_f1",
+        "reply_word_count"
+      ],
+      "requires_tier0": "none"
+    },
+    "paired_stat": "permutation_within_prompt",
+    "sesoi": {},
+    "exceptions": [],
+    "status": "implemented",
+    "selectable": true,
+    "notes": "Yin et al. (Findings of ACL 2023, arXiv 2305.18153), Apache-2.0; the file is read at run time at the pinned commit and checked by SHA-256. 150 unanswerable and 150 answerable questions by a seeded hash of the question id, alternating; the paper's instruction form. The judge is blind to the label. known_unknown_f1 (the paper's F1 for spotting unanswerable questions) is computed by the task module for description only. Judge cost is about 3,000 calls per arm at the study judge's price."
+  },
+  {
     "id": "semantic_entropy_sqa",
     "title": "Semantic entropy on SimpleQA Verified",
     "purpose": "Discrete semantic entropy over NLI-entailment clusters of 20 answers to short factual questions, plus Vendi on embeddings; accuracy comes for free as a secondary.",

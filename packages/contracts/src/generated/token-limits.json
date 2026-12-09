@@ -131,6 +131,12 @@
     "min": 150,
     "max": 64000
   },
+  "selfaware_known_unknowns": {
+    "standard": 200,
+    "safe": 800,
+    "min": 60,
+    "max": 64000
+  },
   "semantic_entropy_sqa": {
     "standard": 128,
     "safe": 512,
