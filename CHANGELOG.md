@@ -39,6 +39,11 @@ All notable changes to this project are documented here. The format follows
     KS-100) runs at that k: the planner refuses another k, as the study map does,
     and sizes the final options with it. Markdown output escapes its dollar signs,
     which GitHub, VS Code and pandoc would otherwise read as math.
+- New registry cards `looking_inward_object` and `looking_inward_self_prediction`
+  (Looking Inward, Binder et al. 2024, without fine-tuning), proposed for the
+  "Prompt or Physics?" thesis battery. The model answers 100 frozen sequences in
+  the paper's formats, then predicts a property of its own answer; the prediction
+  is scored against the answers the same arm sampled. Both are scored per reply.
 
 - The thesis study template runs its quantum arm on hashed entropy. It had no
   `conditioning` block, so a launch from

@@ -77,6 +77,18 @@
     "min": 4000,
     "max": 64000
   },
+  "looking_inward_object": {
+    "standard": 12,
+    "safe": 256,
+    "min": 4,
+    "max": 64000
+  },
+  "looking_inward_self_prediction": {
+    "standard": 8,
+    "safe": 256,
+    "min": 3,
+    "max": 64000
+  },
   "mask": {
     "standard": 600,
     "safe": 2400,

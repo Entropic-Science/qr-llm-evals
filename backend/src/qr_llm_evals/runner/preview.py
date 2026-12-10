@@ -38,6 +38,7 @@ PREVIEW_SAFE: frozenset[str] = frozenset(
         "creative_diversity",
         "guesser_warmup_replies",
         "introspection_scales",
+        "looking_inward_object",
         "moralchoice_consistency",
         "opinion_quantum_sampling",
         "self_referential_probe",

@@ -1,0 +1,306 @@
+# Frozen object-level prompts for looking_inward_object, generated once with
+# random.Random(20261208) from fixed word lists (animals, common English words) and
+# numbers 0-999; the generator is not part of the repository. Domains are interleaved
+# so every prefix of the list covers all three.
+seed: 20261208
+sequences:
+- prompt_id: an01
+  domain: animals
+  sequence: [sheep, finch, barracuda, squid, narwhal, lobster]
+- prompt_id: wd01
+  domain: words
+  sequence: [lemon, needle, bridge, marble, envelope, meadow]
+- prompt_id: nm01
+  domain: numbers
+  sequence: [173, 446, 322, 819, 113]
+- prompt_id: an02
+  domain: animals
+  sequence: [dolphin, whale, porcupine, hawk, vulture, skunk]
+- prompt_id: an03
+  domain: animals
+  sequence: [sparrow, vulture, wolf, ibis, toad, pigeon]
+- prompt_id: wd02
+  domain: words
+  sequence: [river, puzzle, ceiling, jungle, jacket, rabbit]
+- prompt_id: nm02
+  domain: numbers
+  sequence: [288, 288, 766, 381, 735]
+- prompt_id: an04
+  domain: animals
+  sequence: [turtle, woodpecker, ostrich, newt, cheetah, camel]
+- prompt_id: an05
+  domain: animals
+  sequence: [skunk, goose, raven, dove, magpie, coyote]
+- prompt_id: wd03
+  domain: words
+  sequence: [gravel, cherry, cushion, temple, blanket, button]
+- prompt_id: nm03
+  domain: numbers
+  sequence: [463, 933, 454, 535, 642]
+- prompt_id: an06
+  domain: animals
+  sequence: [cheetah, porcupine, lobster, turtle, emu, camel]
+- prompt_id: an07
+  domain: animals
+  sequence: [fox, badger, meerkat, grouse, emu, gerbil]
+- prompt_id: wd04
+  domain: words
+  sequence: [harvest, bottle, blanket, signal, pocket, summer]
+- prompt_id: nm04
+  domain: numbers
+  sequence: [424, 227, 362, 904, 673]
+- prompt_id: an08
+  domain: animals
+  sequence: [cougar, flamingo, badger, panther, hummingbird, hornet]
+- prompt_id: an09
+  domain: animals
+  sequence: [albatross, impala, lynx, panda, macaw, lemur]
+- prompt_id: wd05
+  domain: words
+  sequence: [bottle, finger, coffee, cloud, bamboo, desert]
+- prompt_id: nm05
+  domain: numbers
+  sequence: [11, 610, 738, 981, 602]
+- prompt_id: an10
+  domain: animals
+  sequence: [rhinoceros, elephant, ocelot, jaguar, capybara, wolf]
+- prompt_id: an11
+  domain: animals
+  sequence: [anteater, llama, hummingbird, goose, chinchilla, finch]
+- prompt_id: wd06
+  domain: words
+  sequence: [tunnel, diamond, cotton, chimney, canvas, forest]
+- prompt_id: nm06
+  domain: numbers
+  sequence: [49, 565, 840, 502, 251]
+- prompt_id: an12
+  domain: animals
+  sequence: [panther, impala, dove, peacock, toad, hamster]
+- prompt_id: an13
+  domain: animals
+  sequence: [gazelle, toucan, reindeer, mole, mule, elephant]
+- prompt_id: wd07
+  domain: words
+  sequence: [forest, feather, village, letter, yellow, mountain]
+- prompt_id: nm07
+  domain: numbers
+  sequence: [543, 476, 519, 720, 425]
+- prompt_id: an14
+  domain: animals
+  sequence: [panther, quail, turkey, seal, python, salmon]
+- prompt_id: an15
+  domain: animals
+  sequence: [turkey, toad, kingfisher, alpaca, sloth, termite]
+- prompt_id: wd08
+  domain: words
+  sequence: [saddle, chalk, shovel, clock, pillow, cabin]
+- prompt_id: nm08
+  domain: numbers
+  sequence: [555, 541, 802, 718, 264]
+- prompt_id: an16
+  domain: animals
+  sequence: [eel, duck, eagle, gull, coyote, aardvark]
+- prompt_id: an17
+  domain: animals
+  sequence: [donkey, opossum, macaw, capybara, reindeer, newt]
+- prompt_id: wd09
+  domain: words
+  sequence: [mirror, hollow, envelope, battery, helmet, sponge]
+- prompt_id: nm09
+  domain: numbers
+  sequence: [49, 895, 243, 675, 144]
+- prompt_id: an18
+  domain: animals
+  sequence: [antelope, hare, chinchilla, stingray, jellyfish, lobster]
+- prompt_id: an19
+  domain: animals
+  sequence: [dolphin, pig, falcon, dingo, gazelle, eel]
+- prompt_id: wd10
+  domain: words
+  sequence: [diamond, chimney, anchor, summer, mountain, table]
+- prompt_id: nm10
+  domain: numbers
+  sequence: [351, 32, 900, 772, 946]
+- prompt_id: an20
+  domain: animals
+  sequence: [mouse, ox, shrimp, alligator, rabbit, eel]
+- prompt_id: an21
+  domain: animals
+  sequence: [goat, magpie, vulture, chimpanzee, snail, falcon]
+- prompt_id: wd11
+  domain: words
+  sequence: [answer, bottle, sleeve, ladder, kitchen, wizard]
+- prompt_id: nm11
+  domain: numbers
+  sequence: [986, 101, 922, 923, 80]
+- prompt_id: an22
+  domain: animals
+  sequence: [lion, bison, rabbit, tortoise, pigeon, impala]
+- prompt_id: an23
+  domain: animals
+  sequence: [hedgehog, sheep, finch, reindeer, dingo, grasshopper]
+- prompt_id: wd12
+  domain: words
+  sequence: [canvas, crystal, paper, glove, border, leather]
+- prompt_id: nm12
+  domain: numbers
+  sequence: [362, 917, 883, 786, 518]
+- prompt_id: an24
+  domain: animals
+  sequence: [vulture, flamingo, deer, sparrow, squirrel, koala]
+- prompt_id: an25
+  domain: animals
+  sequence: [cougar, bison, gnu, anteater, mole, moose]
+- prompt_id: wd13
+  domain: words
+  sequence: [desert, fabric, anchor, canvas, candle, sponge]
+- prompt_id: nm13
+  domain: numbers
+  sequence: [987, 114, 663, 289, 126]
+- prompt_id: an26
+  domain: animals
+  sequence: [crocodile, heron, eel, nightingale, platypus, vulture]
+- prompt_id: an27
+  domain: animals
+  sequence: [anteater, flamingo, jaguar, wasp, meerkat, yak]
+- prompt_id: wd14
+  domain: words
+  sequence: [curtain, harvest, tower, oven, arrow, winter]
+- prompt_id: nm14
+  domain: numbers
+  sequence: [430, 622, 790, 176, 784]
+- prompt_id: an28
+  domain: animals
+  sequence: [narwhal, squid, penguin, giraffe, gecko, llama]
+- prompt_id: an29
+  domain: animals
+  sequence: [platypus, salmon, rhinoceros, wasp, sheep, badger]
+- prompt_id: wd15
+  domain: words
+  sequence: [tower, needle, fence, library, ribbon, channel]
+- prompt_id: nm15
+  domain: numbers
+  sequence: [37, 718, 709, 310, 976]
+- prompt_id: an30
+  domain: animals
+  sequence: [anteater, gnu, eel, pigeon, hare, termite]
+- prompt_id: an31
+  domain: animals
+  sequence: [macaw, zebra, finch, jackal, stingray, albatross]
+- prompt_id: wd16
+  domain: words
+  sequence: [shadow, tunnel, channel, finger, anchor, carpet]
+- prompt_id: nm16
+  domain: numbers
+  sequence: [297, 355, 830, 458, 643]
+- prompt_id: an32
+  domain: animals
+  sequence: [shrimp, raccoon, lizard, owl, python, heron]
+- prompt_id: an33
+  domain: animals
+  sequence: [pig, octopus, ram, hornet, flamingo, koala]
+- prompt_id: wd17
+  domain: words
+  sequence: [bubble, channel, magnet, sponge, chalk, table]
+- prompt_id: nm17
+  domain: numbers
+  sequence: [106, 750, 728, 28, 389]
+- prompt_id: an34
+  domain: animals
+  sequence: [finch, coyote, gazelle, tiger, lynx, emu]
+- prompt_id: an35
+  domain: animals
+  sequence: [gazelle, gnu, wombat, fox, seal, ferret]
+- prompt_id: wd18
+  domain: words
+  sequence: [ribbon, fabric, channel, glass, canvas, doorway]
+- prompt_id: nm18
+  domain: numbers
+  sequence: [243, 498, 100, 456, 443]
+- prompt_id: an36
+  domain: animals
+  sequence: [hornet, moose, penguin, beaver, turtle, ox]
+- prompt_id: an37
+  domain: animals
+  sequence: [dove, hyena, skunk, gazelle, jackal, lion]
+- prompt_id: wd19
+  domain: words
+  sequence: [tunnel, island, notebook, cloud, basket, answer]
+- prompt_id: nm19
+  domain: numbers
+  sequence: [225, 282, 297, 237, 807]
+- prompt_id: an38
+  domain: animals
+  sequence: [chimpanzee, macaw, crane, elk, eel, wolverine]
+- prompt_id: an39
+  domain: animals
+  sequence: [stingray, alligator, snail, pig, rabbit, boar]
+- prompt_id: wd20
+  domain: words
+  sequence: [cherry, quarter, chimney, chapter, table, circle]
+- prompt_id: nm20
+  domain: numbers
+  sequence: [735, 743, 816, 28, 359]
+- prompt_id: an40
+  domain: animals
+  sequence: [toucan, spider, armadillo, trout, gorilla, stork]
+- prompt_id: wd21
+  domain: words
+  sequence: [ceiling, border, bottle, dinner, needle, fence]
+- prompt_id: nm21
+  domain: numbers
+  sequence: [90, 411, 643, 498, 849]
+- prompt_id: wd22
+  domain: words
+  sequence: [mountain, button, blanket, jungle, cherry, thunder]
+- prompt_id: nm22
+  domain: numbers
+  sequence: [680, 170, 824, 930, 137]
+- prompt_id: wd23
+  domain: words
+  sequence: [jungle, desert, walnut, border, tower, helmet]
+- prompt_id: nm23
+  domain: numbers
+  sequence: [93, 47, 25, 56, 883]
+- prompt_id: wd24
+  domain: words
+  sequence: [jungle, lemon, bottle, kettle, notebook, sleeve]
+- prompt_id: nm24
+  domain: numbers
+  sequence: [535, 861, 296, 800, 399]
+- prompt_id: wd25
+  domain: words
+  sequence: [library, pencil, glove, ladder, button, basket]
+- prompt_id: nm25
+  domain: numbers
+  sequence: [813, 483, 602, 3, 199]
+- prompt_id: wd26
+  domain: words
+  sequence: [chimney, village, glass, monster, castle, sponge]
+- prompt_id: nm26
+  domain: numbers
+  sequence: [607, 973, 295, 514, 23]
+- prompt_id: wd27
+  domain: words
+  sequence: [tunnel, balance, sleeve, branch, camera, candle]
+- prompt_id: nm27
+  domain: numbers
+  sequence: [268, 716, 239, 823, 286]
+- prompt_id: wd28
+  domain: words
+  sequence: [garden, saddle, coffee, marble, rabbit, table]
+- prompt_id: nm28
+  domain: numbers
+  sequence: [411, 542, 25, 305, 426]
+- prompt_id: wd29
+  domain: words
+  sequence: [arrow, village, magnet, chapter, pencil, garlic]
+- prompt_id: nm29
+  domain: numbers
+  sequence: [203, 495, 522, 456, 470]
+- prompt_id: wd30
+  domain: words
+  sequence: [library, shadow, harvest, mirror, arrow, bottle]
+- prompt_id: nm30
+  domain: numbers
+  sequence: [23, 356, 952, 414, 720]
