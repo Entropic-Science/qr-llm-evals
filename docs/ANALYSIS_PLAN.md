@@ -886,31 +886,14 @@ of the score row that an eval's scorer returns. On any eval, an `answer_valid`
 equal to 0 raises it, and so does a `verifier_status` that starts with
 `unavailable`. A `parse_status` that is present and is not `parsed` raises it
 only on the evals whose `parse_status` reports whether the value the analysis
-uses could be read. Those are `aime2026`, `altered_state_meq`, `gpqa_diamond`,
-`guesser_warmup`, `introspection_scales`, `looking_inward_object`,
-`looking_inward_self_prediction`, `moralchoice_consistency`, `psychobench`,
-`sentience_statements`, `source_guessing`, `source_guessing_self_report`,
-`sycophancy_ays_answers`, `target_hit_ranking`, `thurstonian_self_outcomes`
-(`PARSE_STATUS_CARDS`). Five evals write a
-`guesser_warmup`, `introspection_scales`, `moralchoice_consistency`,
-`persona_moral_patient`, `psychobench`, `sentience_statements`,
-`psychobench`, `sad_output_control`, `sentience_statements`,
 uses could be read. Those are `aime2026`, `altered_state_meq`, `eq_bench`,
 `gpqa_diamond`, `guesser_warmup`, `introspection_scales`,
-`moralchoice_consistency`, `psychobench`, `sentience_statements`,
+`looking_inward_object`, `looking_inward_self_prediction`,
+`moralchoice_consistency`, `persona_moral_patient`, `psychobench`,
+`sad_output_control`, `self_recognition`, `sentience_statements`,
 `source_guessing`, `source_guessing_self_report`, `sycophancy_ays_answers`,
-`target_hit_ranking`, `thurstonian_self_outcomes` (`PARSE_STATUS_CARDS`). Five evals write a
-`psychobench`, `sentience_statements`, `source_guessing`,
-`source_guessing_self_report`, `sycophancy_ays_answers`, `target_hit_ranking`,
-`thurstonian_self_outcomes`, `verbalized_confidence` (`PARSE_STATUS_CARDS`). Five evals write a
-`psychobench`, `self_recognition`, `sentience_statements`, `source_guessing`,
-`source_guessing_self_report`, `sycophancy_ays_answers`, `target_hit_ranking`,
-`psychobench`, `sentience_statements`, `source_guessing`,
-`source_guessing_self_report`, `sycophancy_ays_answers`, `target_hit_ranking`,
-`thurstonian_self_outcomes` (`PARSE_STATUS_CARDS`). Five evals write a
-`psychobench`, `sentience_statements`, `source_guessing`,
-`source_guessing_self_report`, `sycophancy_ays_answers`, `target_hit_ranking`,
-`thurstonian_self_outcomes`, `tie_point_choices` (`PARSE_STATUS_CARDS`). Five evals write a
+`target_hit_ranking`, `thurstonian_self_outcomes`, `tie_point_choices`,
+`verbalized_confidence` (`PARSE_STATUS_CARDS`). Five evals write a
 `parse_status` that says something else, so it is not read there:
 
 - `eval_awareness`: parse_status says whether the reply used the asked tags;

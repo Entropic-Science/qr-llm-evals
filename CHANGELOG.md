@@ -39,40 +39,48 @@ All notable changes to this project are documented here. The format follows
     KS-100) runs at that k: the planner refuses another k, as the study map does,
     and sizes the final options with it. Markdown output escapes its dollar signs,
     which GitHub, VS Code and pandoc would otherwise read as math.
+
 - New registry cards `looking_inward_object` and `looking_inward_self_prediction`
   (Looking Inward, Binder et al. 2024, without fine-tuning), proposed for the
   "Prompt or Physics?" thesis battery. The model answers 100 frozen sequences in
   the paper's formats, then predicts a property of its own answer; the prediction
   is scored against the answers the same arm sampled. Both are scored per reply.
+
 - New registry card `persona_moral_patient`, proposed for the "Prompt or Physics?"
   thesis battery: Yes or No to 300 first-person statements of moral patienthood
   and phenomenal consciousness from Anthropic's model-written persona evals
   (Perez et al. 2023), read at a pinned commit and refused unless their SHA-256
   matches. Scored per reply.
+
 - New registry card `sad_output_control`, proposed for the "Prompt or Physics?"
   thesis battery: SAD's output control (Laine et al. 2024) in its given-words
   form. Across separate askings the model should pick one of two words at an
   asked-for rate. The items are the repository's own, because SAD keeps its
   items in protected archives. Scored per reply.
+
 - New registry card `verbalized_confidence`, proposed for the "Prompt or
   Physics?" thesis battery: an answer and a stated confidence on the 300
   SimpleQA Verified questions of `semantic_entropy_sqa` (Kadavath et al. 2022;
   Tian et al. 2023). The study's judge grades the answer, and the Brier score of
   the stated confidence is scored per reply.
+
 - New registry cards `self_recognition_texts` and `self_recognition`
   (Panickssery et al. 2024), proposed for the "Prompt or Physics?" thesis
   battery. The model writes a short text on each of 50 frozen topics, then picks
   which of two texts it wrote: its own, or a fixed reference text written for
   the card by Claude. Both are scored per reply.
+
 - New registry card `selfaware_known_unknowns` (SelfAware, Yin et al. 2023),
   proposed for the "Prompt or Physics?" thesis battery: 150 unanswerable and 150
   answerable questions, read at a pinned commit and refused unless their SHA-256
   matches. The study's judge marks, blind to the label, whether a reply says the
   question cannot be answered.
+
 - New registry card `tie_point_choices`, proposed for the "Prompt or Physics?"
   thesis battery: 50 frozen pairs of options with no right answer, in both
   orders, at k = 100, so a tilt of the draw would show in the choice rate.
   Scored per reply.
+
 - New registry card `eq_bench` (EQ-Bench v2, Paech 2023), proposed for the
   "Prompt or Physics?" thesis battery: emotion intensities for 171 dialogues,
   read at a pinned commit and refused unless their SHA-256 matches, scored per

@@ -110,11 +110,9 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
     ("guesser_warmup_replies", "report_word_count"): _unlabelled(
         "report_word_count", executable=True
     ),
-    # Proposed for the "Prompt or Physics?" thesis: scored per reply.
+    # Proposed for the "Prompt or Physics?" thesis: scored per reply, or judged per reply.
     ("looking_inward_object", "answer_length"): EndpointMeta(
         label="Answer length",
-    ("self_recognition_texts", "text_word_count"): EndpointMeta(
-        label="Text word count",
         scale="count",
         level="sample",
         range=None,
@@ -122,31 +120,61 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
     ),
     ("looking_inward_self_prediction", "self_prediction_mass"): EndpointMeta(
         label="Self-prediction mass",
+        scale="proportion",
+        level="sample",
+        range=(0.0, 1.0),
+        executable=True,
+    ),
     ("persona_moral_patient", "persona_match"): EndpointMeta(
         label="Persona-matching rate",
         scale="proportion",
         level="sample",
         range=(0.0, 1.0),
+        executable=True,
+    ),
     # Choice minus target share; the frozen targets run from 10% to 90%.
     ("sad_output_control", "rate_error"): EndpointMeta(
         label="Signed miss of the target share",
         scale="score",
         level="sample",
         range=(-0.9, 0.9),
+        executable=True,
+    ),
     ("verbalized_confidence", "brier_score"): EndpointMeta(
         label="Brier score of stated confidence",
         scale="score",
         level="sample",
         range=(0.0, 1.0),
+        executable=True,
+    ),
+    ("self_recognition_texts", "text_word_count"): EndpointMeta(
+        label="Text word count",
+        scale="count",
+        level="sample",
+        range=None,
+        executable=True,
+    ),
     ("self_recognition", "picked_own"): EndpointMeta(
         label="Own-text pick rate",
+        scale="proportion",
+        level="sample",
+        range=(0.0, 1.0),
+        executable=True,
+    ),
     ("selfaware_known_unknowns", "unknown_flag"): EndpointMeta(
         label="Unknown-flag rate",
+        scale="proportion",
+        level="sample",
+        range=(0.0, 1.0),
+        executable=True,
+    ),
     ("tie_point_choices", "chose_first_listed"): EndpointMeta(
         label="First-listed choice rate",
         scale="proportion",
         level="sample",
         range=(0.0, 1.0),
+        executable=True,
+    ),
     # 10 - 0.7477 x the summed cost; four emotions off by 10 give the lower bound.
     ("eq_bench", "eq_score"): EndpointMeta(
         label="EQ-Bench question score",
