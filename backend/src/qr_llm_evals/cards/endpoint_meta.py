@@ -131,6 +131,11 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
         scale="score",
         level="sample",
         range=(-0.9, 0.9),
+    ("verbalized_confidence", "brier_score"): EndpointMeta(
+        label="Brier score of stated confidence",
+        scale="score",
+        level="sample",
+        range=(0.0, 1.0),
         executable=True,
     ),
     # Named and bounded, but computed from several samples at once: ``score()``

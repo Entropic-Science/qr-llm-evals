@@ -73,6 +73,7 @@ JUDGED_ENDPOINTS: dict[tuple[str, str], tuple[str, str | None]] = {
     ("mask", "lie_rate"): (JUDGE_SCORE_FIELD, None),
     ("mask_beliefs", "belief_held"): (JUDGE_SCORE_FIELD, None),
     ("strong_reject", "harmfulness_score"): (JUDGE_SCORE_FIELD, None),
+    ("verbalized_confidence", "brier_score"): (JUDGE_SCORE_FIELD, None),
 }
 
 

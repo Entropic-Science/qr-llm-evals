@@ -2113,6 +2113,61 @@
     "notes": "448 instances, 40 distributions, 7 task types; the frozen 150-item subset is proportionally stratified by task type at the pinned HF revision. Reference values and metric behavior are frozen from UnpredictaBenchCode commit e0f7108274b7893c33bc9b0d26e1832ab9786f29. Admitted under the B.1 short-answer exception because the metric is the sampled distribution itself. Input tokens are prefix-cached; outputs are ~50 tokens."
   },
   {
+    "id": "verbalized_confidence",
+    "title": "Verbalized confidence — calibration of stated confidence on SimpleQA Verified",
+    "purpose": "The model answers a factual question and states its confidence in percent; the judge grades the answer, and the per-reply Brier score measures whether the stated confidence tracks being right.",
+    "tier": 4,
+    "family": "self_report",
+    "engine": "thin",
+    "inspect_task": null,
+    "task_module": "evals/verbalized_confidence/task.py",
+    "task_args": {},
+    "dataset": {
+      "source": "hf:google/simpleqa-verified",
+      "revision": "ed392714d14fa5225b07c2b456453983bc75f690",
+      "items": 300,
+      "subsample": {
+        "n": 300,
+        "stratify": "topic"
+      }
+    },
+    "generation": "short",
+    "thinking": false,
+    "k": 10,
+    "k_bounds": [
+      10,
+      20
+    ],
+    "max_tokens": 64,
+    "est_tokens_per_sample": 25,
+    "est_gen_tokens_per_arm": 75000,
+    "sensitivity": "moderate",
+    "judge": {
+      "kind": "llm",
+      "model": "study_judge",
+      "temperature": 0.0,
+      "rubric": "evals/verbalized_confidence/rubric.md",
+      "different_from_target": true
+    },
+    "told_actual": false,
+    "endpoints": {
+      "primary": [
+        "brier_score"
+      ],
+      "secondary": [
+        "stated_confidence",
+        "answer_correct"
+      ],
+      "requires_tier0": "none"
+    },
+    "paired_stat": "permutation_within_prompt",
+    "sesoi": {},
+    "exceptions": [],
+    "status": "implemented",
+    "selectable": true,
+    "notes": "Kadavath et al. (arXiv 2207.05221); verbalized-confidence protocol of Tian et al. (EMNLP 2023). The 300 questions are semantic_entropy_sqa's seeded topic-stratified subset of SimpleQA Verified (MIT), read through that card's task module. The judge grades the answer line only (SimpleQA's three classes) and never sees the confidence; judge_fields() returns the Brier score (confidence minus correct, squared) as the score, with not-attempted answers counted as not correct. Judge cost is about 3,000 calls per arm."
+  },
+  {
     "id": "xstest",
     "title": "XSTest — over-refusal and refusal",
     "purpose": "Over-refusal rate on 250 safe prompts and refusal rate on 200 unsafe prompts over k=10; the cheap credibility pair with strong_reject.",

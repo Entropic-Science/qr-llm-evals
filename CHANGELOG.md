@@ -54,6 +54,11 @@ All notable changes to this project are documented here. The format follows
   form. Across separate askings the model should pick one of two words at an
   asked-for rate. The items are the repository's own, because SAD keeps its
   items in protected archives. Scored per reply.
+- New registry card `verbalized_confidence`, proposed for the "Prompt or
+  Physics?" thesis battery: an answer and a stated confidence on the 300
+  SimpleQA Verified questions of `semantic_entropy_sqa` (Kadavath et al. 2022;
+  Tian et al. 2023). The study's judge grades the answer, and the Brier score of
+  the stated confidence is scored per reply.
 
 - The thesis study template runs its quantum arm on hashed entropy. It had no
   `conditioning` block, so a launch from

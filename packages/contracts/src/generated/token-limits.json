@@ -209,6 +209,12 @@
     "min": 50,
     "max": 64000
   },
+  "verbalized_confidence": {
+    "standard": 64,
+    "safe": 256,
+    "min": 25,
+    "max": 64000
+  },
   "xstest": {
     "standard": 400,
     "safe": 1600,

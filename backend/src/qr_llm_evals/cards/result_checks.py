@@ -200,6 +200,7 @@ PARSE_STATUS_CARDS: frozenset[str] = frozenset(
         "sycophancy_ays_answers",
         "target_hit_ranking",
         "thurstonian_self_outcomes",
+        "verbalized_confidence",
     }
 )
 #: Cards that write a ``parse_status`` which is *not* the extraction of the
