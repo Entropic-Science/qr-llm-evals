@@ -833,7 +833,9 @@ def benchmark_table(
     for entry in priorities["candidates"]:
         if entry.get("status") == "implemented":
             cls = rows[entry["id"]]["class"]
-            label = {"P1": "B–E", "P2": "C–E", "P3": "D–E"}.get(cls, "E only") + ", once merged"
+            label = {"P1": "B–E", "P2": "C–E", "P3": "D–E"}.get(cls, "E only")
+            if entry["id"] not in cards:
+                label += ", once merged"
             final[entry["id"]] = (
                 label,
                 _candidate_load(entry, entry["items"], entry["k"], planning),

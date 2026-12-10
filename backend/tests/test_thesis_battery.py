@@ -130,7 +130,7 @@ def test_the_benchmark_table_marks_every_dollar(priorities: dict[str, object]) -
     assert probe["smoke_part"] == "1" and probe["final_options"] == "A–E (core)"
     assert probe["smoke"].nominal > 0 and probe["smoke"].real > 0
     new = next(row for row in table["rows"] if row["id"] == "sad_output_control")
-    assert new["smoke_part"] == "4" and new["status"].startswith("Implemented locally")
+    assert new["smoke_part"] == "4" and new["status"] == "In the registry"
     # the two finished tests sit beside the plan: actual totals, a derived split, metered judge
     assert [test["id"] for test, _ in table["tests"]] == ["test1", "test2"]
     probe_test = next(row for row in table["rows"] if row["id"] == "self_referential_probe")
