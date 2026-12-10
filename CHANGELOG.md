@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- `GET /health` reports as `active_runs` the runs that are neither complete nor
+  aborted. It counted every run the process had loaded, finished ones included.
+
 - The thesis study gets a smoke test and a fourth experiment, the battery of the
   registry's standardized evals (`studies/thesis_prompt_or_physics/battery/`).
   `priorities.yaml` scores every registry eval and the benchmarks proposed for it on

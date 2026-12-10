@@ -46,7 +46,7 @@ async def health(state: State) -> HealthResponse:
         commit=state.commit,
         key_verify=state.settings.key_verify,
         engine=engine,
-        active_runs=len(state.registry),
+        active_runs=state.store.index.count_active_runs(),
     )
 
 
