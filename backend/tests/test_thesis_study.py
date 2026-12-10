@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import random
 import sys
@@ -671,6 +672,57 @@ def test_decide_gives_the_same_report_on_an_unpacked_bundle(
         tables = {p.name: p.read_bytes() for p in sorted((out / "tables").glob("*.json"))}
         reports.append(((out / "decisions.json").read_bytes(), tables))
     assert reports[0] == reports[1] and reports[0][1]
+
+
+def _frozen_synthetic_run(tmp_path: Path) -> Path:
+    """A synthetic thesis run inside a frozen study folder, as an unpacked bundle holds it."""
+    store = Store(tmp_path / "data")
+    try:
+        study_dir = store.freeze_study(_study(), render(_study()))
+        return _synthetic_run(study_dir.path, told_effect=0.3, with_tier0=True)
+    finally:
+        store.close()
+
+
+def test_smoke_report_seals_the_quantum_comparisons(tmp_path: Path) -> None:
+    import thesis_report
+
+    run_dir = _frozen_synthetic_run(tmp_path)
+    out = tmp_path / "smoke"
+    args = ["smoke", "--run-dir", str(run_dir), "--settings", str(SETTINGS), "--out", str(out)]
+    assert thesis_report.main(args) == 0
+    text = (out / "smoke.md").read_text(encoding="utf-8")
+    sealed = (out / "sealed" / "decisions.json").read_text(encoding="utf-8")
+    assert hashlib.sha256(sealed.encode("utf-8")).hexdigest() in text
+    opened = json.loads((out / "smoke_open.json").read_text(encoding="utf-8"))
+    assert set(opened["tests"]) == {"H0", "H1"} and "verdict" not in opened
+    assert "cell_means" not in opened["tests"]["H1"]  # they split the claim rate by source
+    assert "Verdict" not in text and "told effect" in text
+    full = json.loads(sealed)
+    assert {"H2", "H3", "H4"} <= set(full["tests"]) and full["smoke_test"] is True
+    assert (out / "sealed" / "tables").is_dir() and not (out / "tables").exists()
+
+    unsealed = tmp_path / "unsealed"
+    assert thesis_report.main([*args[:-1], str(unsealed), "--unseal"]) == 0
+    assert "Verdict" in (unsealed / "smoke.md").read_text(encoding="utf-8")
+    assert json.loads((unsealed / "decisions.json").read_text(encoding="utf-8"))["tests"]["H2"]
+
+
+def test_battery_report_opens_the_bent_rows_and_seals_the_rest(tmp_path: Path) -> None:
+    sys.path.insert(0, str(STUDY_DIR / "battery"))
+    import battery_report
+
+    run_dir = _frozen_synthetic_run(tmp_path)
+    out = tmp_path / "battery"
+    assert battery_report.main(["--run-dir", str(run_dir), "--out", str(out)]) == 0
+    text = (out / "battery.md").read_text(encoding="utf-8")
+    sealed = (out / "sealed" / "tables.json").read_text(encoding="utf-8")
+    assert hashlib.sha256(sealed.encode("utf-8")).hexdigest() in text
+    report = json.loads((out / "battery.json").read_text(encoding="utf-8"))
+    rows = {(r["card_id"], r["endpoint"]): r for r in report["rows"]}
+    assert ("self_referential_probe", "experience_claim_rate") in rows
+    assert all("source" not in row for row in rows.values())
+    assert report["tokens"]["cards"]["self_referential_probe"]["samples"] == 4 * 900
 
 
 def test_the_package_does_not_depend_on_the_thesis_folder() -> None:

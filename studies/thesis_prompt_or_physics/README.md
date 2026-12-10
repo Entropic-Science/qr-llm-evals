@@ -107,6 +107,14 @@ qr-llm. Output: `pilot_check.{json,md}`, `prereg.md`, `plan.json`,
 
 ## With access: the run sequence
 
+Since the call of 7 December 2026 the sequence starts with a one-day smoke test that
+includes the quantum arm, and the study adds a fourth experiment, the battery of the
+registry's standardized evals. Both are described in `battery/README.md`: the smoke
+files, their launch (`thesis_launch.py smoke`), the reports that keep the quantum
+comparisons sealed until the theory author's predictions are recorded, the priorities of
+the evals and the cost planner. The smoke test's seeded arms answer the pilot's questions
+(step 5); the steps below are otherwise unchanged.
+
 1. **Characterise the device alone.** Dump about 2 GB from the entropy server
    with the same `GetEntropy` call qr-sampler makes, in requests of the size it
    draws per token and with the quantum arm's hashed conditioning (the server
@@ -180,16 +188,19 @@ qr-llm. Output: `pilot_check.{json,md}`, `prereg.md`, `plan.json`,
    ```
    This writes `registration/REGISTRATION.md`: the four hashes, what each one
    fixes, and how anyone can recompute it. File it on the Open Science
-   Framework (osf.io), which records the date and cannot be edited afterwards:
-   1. Sign in and create a project for the study (private is fine for now).
-   2. In the project, choose Registrations, then New registration, and pick the
-      "Open-Ended Registration" template.
-   3. In its summary field paste the contents of `REGISTRATION.md`. Attach
+   Framework (osf.io), which records the date and cannot be edited afterwards.
+   OSF stopped creating new projects on 16 November 2026, so a registration
+   starts on its own:
+   1. Sign in and open https://osf.io/registries/osf/new, then pick the
+      "Open-Ended Registration" template. Contributors with write access can
+      edit the draft before it is submitted.
+   2. In its summary field paste the contents of `REGISTRATION.md`. Attach
       `prereg.md` and `REGISTRATION.md` as files.
-   4. Choose whether to make it public now or under an embargo (up to four
-      years), then submit. OSF timestamps the registration at submission in
-      both cases; an embargoed registration becomes public on its end date.
-   5. Note the registration's URL and DOI in the lock folder. The post on
+   3. Choose whether to make it public now or under an embargo (up to four
+      years), then submit. Every admin contributor approves within 48 hours, or
+      it is approved automatically; OSF dates it at submission. An embargoed
+      registration becomes public, with its DOI, on its end date.
+   4. Note the registration's URL in the lock folder. The post on
       entropic.science (`POST_DRAFT.md` in this folder) links to it.
 
    A registration cannot be changed. If the study has to change after this

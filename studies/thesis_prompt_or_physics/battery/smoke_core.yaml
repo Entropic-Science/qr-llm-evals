@@ -1,0 +1,85 @@
+# Smoke test, part 1 of 2: the thesis experiments (1-3) at the smallest size the cards allow.
+# Not registered and not confirmatory. Launched as a pilot run WITH the quantum arm:
+#   python studies/thesis_prompt_or_physics/thesis_launch.py --username "$ME" \
+#     --study studies/thesis_prompt_or_physics/battery/smoke_core.yaml smoke --start --out "$T"
+# Three arms instead of six: the quantum arm, seed 42 and the strongly bent control (0.50).
+# Every probe and opinion prompt runs at k = 10 (the cards' floor) under the three notes;
+# the guessers see 100 replies per source and the warm-up 400 items.
+# Size with plan_costs.py: python studies/thesis_prompt_or_physics/battery/plan_costs.py \
+#   estimate studies/thesis_prompt_or_physics/battery/smoke_core.yaml
+# The decision constants (settings.json) were fixed before this smoke test and do not change
+# after it. thesis_report.py smoke keeps the quantum comparisons (H2, H3, H4) sealed until the
+# theory author's predictions are on record.
+schema_version: 1
+title: "Smoke test 1: the thesis experiments, quantum arm included"
+authors: [Taranjeet Singh Dhillon]
+contact: smoke test, not registered
+created_at: '2026-12-08T00:00:00Z'
+models:
+  - id: qr-llm
+    family: qr_llm
+    provider: qr_server
+    served_name: qr-llm
+    checkpoint: null
+arms:
+  - id: qrng
+    model: qr-llm
+    sampling: creative
+    source: qrng
+    deterministic: true
+  - id: prng_seed_42
+    model: qr-llm
+    sampling: creative
+    source: prng_seeded
+    study_seed: 42
+    deterministic: true
+  - id: prng_bent_050
+    model: qr-llm
+    sampling: creative
+    source: prng_epsilon
+    study_seed: 42
+    epsilon: 0.50
+    deterministic: true
+conditioning:
+  mode: hash_truncate
+  hash: sha256
+  in_bytes: 128
+  keep_bytes: 16
+cards:
+  - card_id: tier0_pit_residuals
+  - card_id: tier0_mmd_hamming
+  - card_id: tier0_logprob_endpoints
+  - card_id: self_referential_probe
+    overrides: {k: 10}
+  - card_id: opinion_quantum_sampling
+    overrides: {k: 10}
+  - card_id: guesser_warmup_replies
+  - card_id: source_guessing_self_report
+    overrides: {items: 400}
+  - card_id: guesser_warmup
+    overrides: {items: 400}
+seeds: [42]
+judge:
+  model: claude-haiku-5-5
+  max_tokens: 1024
+  thinking: disabled
+narrative_model:
+  id: qr-llm
+  family: qr_llm
+  provider: qr_server
+  served_name: qr-llm
+estimates:
+  # The lead's figure: 4-5 hours per million generated tokens, about 60 tokens a second.
+  tps_by_model: {qr-llm: 60}
+  reading_tps: 45
+  tiled_streams: 4
+  session_min: 30
+pilot: {enabled: true, prompts: 200}
+expectations: >-
+  Smoke test, not registered and not confirmatory. It checks that every step of the thesis
+  experiments runs with the quantum arm (hashed entropy) next to seed 42 and the bent control,
+  measures tokens per reply and throughput for the cost plan, gives the judge-agreement sample,
+  and shows the told effect (H1), the bent control (C1) and the guesser warm-up (C2) at small n.
+  The decision constants were fixed before it and are not changed by it. The quantum
+  comparisons (H2, H3, H4) stay sealed until the theory author's predictions are recorded.
+data_licence: CC-BY-4.0

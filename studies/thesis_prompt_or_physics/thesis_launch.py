@@ -14,6 +14,12 @@ keeps what was registered in one folder:
     # 3. the full run: refuses unless the study still matches the locked hashes
     python studies/thesis_prompt_or_physics/thesis_launch.py launch --lock registration/ --start
 
+    # a smoke test: a small study file as it stands, quantum arms included, as a pilot run
+    python studies/thesis_prompt_or_physics/thesis_launch.py --study battery/smoke_core.yaml smoke --start
+
+    # start, pause, resume or abort a run with the host token file a launch wrote
+    python studies/thesis_prompt_or_physics/thesis_launch.py control --token-file <run_id>.host-token pause
+
 ``lock`` writes ``config.json``, ``readiness.json``, ``prereg.md``,
 ``plan.json`` and ``hashes.json`` (``config_hash``, ``plan_hash``,
 ``prereg_hash``, ``settings_sha256``). Those four hashes are what gets
@@ -165,13 +171,17 @@ class Api:
         return launched
 
     def start(self, run_id: str, host_token: str) -> dict[str, Any]:
-        started: dict[str, Any] = self._send(
+        return self.control(run_id, host_token, "start")
+
+    def control(self, run_id: str, host_token: str, action: str) -> dict[str, Any]:
+        """Start, pause, resume or abort a run; the host token is all it needs."""
+        answer: dict[str, Any] = self._send(
             "POST",
             f"/runs/{run_id}/control",
-            json={"action": "start"},
+            json={"action": action},
             headers={"X-Host-Token": host_token},
         )
-        return started
+        return answer
 
 
 # ── steps ────────────────────────────────────────────────────────────────────
@@ -272,6 +282,41 @@ def cmd_pilot(api: Api, args: argparse.Namespace) -> int:
     return _after_launch(api, args, launched, args.out)
 
 
+def cmd_smoke(api: Api, args: argparse.Namespace) -> int:
+    """A smoke test: the study file as it stands, quantum arms included, run as a pilot.
+
+    A pilot run is never confirmatory and needs no lock, which is what a smoke test is.
+    Unlike ``pilot`` nothing is switched off, so the quantum arm is tested too. The thesis
+    template itself is refused: its pilot runs on ordinary numbers only.
+    """
+    if args.study.resolve() == DEFAULT_STUDY.resolve():
+        raise LaunchError(
+            "the thesis study itself is not a smoke test; pass --study with a smoke file "
+            "(studies/thesis_prompt_or_physics/battery/smoke_*.yaml)"
+        )
+    config = load_study(args.study)
+    config["pilot"] = {**(config.get("pilot") or {}), "enabled": True}
+    print("Checking readiness for the smoke test (quantum arms included)…")
+    readiness = api.readiness(config)
+    print("\n".join(describe_readiness(readiness)))
+    problems = readiness_problems(readiness, need_token_log=True)
+    if problems and not args.force:
+        raise LaunchError("not ready: " + "; ".join(problems) + " (--force overrides)")
+    judge_key = read_secret(args.judge_key_file, "Anthropic judge key: ")
+    launched = api.launch(config, readiness, kind="pilot", prereg_hash=None, judge_key=judge_key)
+    return _after_launch(api, args, launched, args.out)
+
+
+def cmd_control(api: Api, args: argparse.Namespace) -> int:
+    """Start, pause, resume or abort a run with the host token file its launch wrote."""
+    token_file: Path = args.token_file
+    run_id = args.run_id or token_file.name.removesuffix(".host-token")
+    token = token_file.read_text(encoding="utf-8").strip()
+    answer = api.control(run_id, token, args.action)
+    print(f"{run_id}: {args.action} -> {answer.get('state', '?')}")
+    return 0
+
+
 def cmd_launch(api: Api, args: argparse.Namespace) -> int:
     lock: Path = args.lock
     try:
@@ -352,15 +397,26 @@ def parser() -> argparse.ArgumentParser:
     )
 
     pilot = sub.add_parser("pilot", help="launch the pilot with the quantum arms switched off")
+    smoke = sub.add_parser("smoke", help="launch a smoke-test file as a pilot, quantum arms on")
     launch = sub.add_parser("launch", help="launch the full run from a lock folder")
     launch.add_argument("--lock", type=Path, required=True, help="folder written by 'lock'")
-    for command in (pilot, launch):
+    for command in (pilot, smoke, launch):
         command.add_argument("--judge-key-file", type=Path, help="file holding the Anthropic key")
         command.add_argument("--start", action="store_true", help="start generation right away")
-    pilot.add_argument("--out", type=Path, default=Path("."), help="folder for the host token file")
-    pilot.add_argument(
-        "--force", action="store_true", help="launch although readiness has problems"
+    for command in (pilot, smoke):
+        command.add_argument(
+            "--out", type=Path, default=Path("."), help="folder for the host token file"
+        )
+        command.add_argument(
+            "--force", action="store_true", help="launch although readiness has problems"
+        )
+
+    control = sub.add_parser("control", help="start, pause, resume or abort a run")
+    control.add_argument(
+        "--token-file", type=Path, required=True, help="the <run_id>.host-token a launch wrote"
     )
+    control.add_argument("--run-id", help="default: read from the token file's name")
+    control.add_argument("action", choices=["start", "pause", "resume", "abort"])
     return top
 
 
@@ -370,11 +426,13 @@ def run(argv: list[str] | None = None, *, client: httpx.Client | None = None) ->
     http = client or httpx.Client(timeout=httpx.Timeout(600, connect=15))
     try:
         api = Api(http, args.api)
+        if args.command == "control":  # the host token is the credential; no login
+            return cmd_control(api, args)
         username = args.username or (input("Account name: ") if sys.stdin.isatty() else "")
         if not username:
             raise LaunchError("give the account name with --username")
         api.login(username, read_secret(args.password_file, "Account password: "))
-        commands = {"lock": cmd_lock, "pilot": cmd_pilot, "launch": cmd_launch}
+        commands = {"lock": cmd_lock, "pilot": cmd_pilot, "smoke": cmd_smoke, "launch": cmd_launch}
         return commands[args.command](api, args)
     finally:
         if own:

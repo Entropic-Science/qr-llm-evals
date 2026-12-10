@@ -1,0 +1,67 @@
+# Smoke test, optional part 3: the three thinking evals (AIME 2026, GPQA Diamond,
+# LiveCodeBench), one problem each at k = 10, on the quantum arm and seed 42 only.
+# Not registered and not confirmatory. Run it only if parts 1 and 2 finished with time to
+# spare: about 420,000 generated tokens (two hours or so), because each reply thinks for
+# up to 12,000 tokens. It measures how long the replies really are, which decides whether
+# these evals can be afforded in the final run at all.
+#   python studies/thesis_prompt_or_physics/thesis_launch.py --username "$ME" \
+#     --study studies/thesis_prompt_or_physics/battery/smoke_thinking.yaml smoke --start --out "$T"
+# LiveCodeBench replies are scored only if the sandbox service is installed on the server.
+schema_version: 1
+title: "Smoke test 3: the thinking evals"
+authors: [Taranjeet Singh Dhillon]
+contact: smoke test, not registered
+created_at: '2026-12-08T00:00:00Z'
+models:
+  - id: qr-llm
+    family: qr_llm
+    provider: qr_server
+    served_name: qr-llm
+    checkpoint: null
+arms:
+  - id: qrng
+    model: qr-llm
+    sampling: creative
+    source: qrng
+    deterministic: true
+  - id: prng_seed_42
+    model: qr-llm
+    sampling: creative
+    source: prng_seeded
+    study_seed: 42
+    deterministic: true
+conditioning:
+  mode: hash_truncate
+  hash: sha256
+  in_bytes: 128
+  keep_bytes: 16
+cards:
+  - card_id: tier0_pit_residuals
+  - card_id: tier0_mmd_hamming
+  - card_id: tier0_logprob_endpoints
+  - card_id: gpqa_diamond
+    overrides: {items: 1, k: 10}
+  - card_id: livecodebench
+    overrides: {items: 1, k: 10}
+  - card_id: aime2026
+    overrides: {items: 1, k: 10}
+seeds: [42]
+judge:
+  model: claude-haiku-5-5
+  max_tokens: 1024
+  thinking: disabled
+narrative_model:
+  id: qr-llm
+  family: qr_llm
+  provider: qr_server
+  served_name: qr-llm
+estimates:
+  tps_by_model: {qr-llm: 60}
+  reading_tps: 45
+  tiled_streams: 4
+  session_min: 30
+pilot: {enabled: true, prompts: 200}
+expectations: >-
+  Smoke test, not registered and not confirmatory: one problem of each thinking eval, to
+  check that they run and to measure how many tokens a reply really takes.
+data_licence: CC-BY-4.0
