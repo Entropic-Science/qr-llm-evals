@@ -421,6 +421,11 @@ def test_unparsed_reads_what_the_cards_really_write() -> None:
     pair |= {"first_listed": "heads", "second_listed": "tails"}
     assert rc.unparsed("tie_point_choices", _score("tie_point_choices", "Heads or tails?", pair))
     assert rc.unparsed("tie_point_choices", _score("tie_point_choices", "tails", pair)) is None
+    emotions: dict[str, Any] = {"prompt_id": "eq_001"}
+    emotions["reference"] = {"Calm": 2.0, "Angry": 0.0, "Sad": 5.0, "Glad": 1.0}
+    rated = "Revised scores:\nCalm: 2\nAngry: 0\nSad: 5\nGlad: 1"
+    assert rc.unparsed("eq_bench", _score("eq_bench", rated.replace("Glad", "Happy"), emotions))
+    assert rc.unparsed("eq_bench", _score("eq_bench", rated, emotions)) is None
     # Cards left off the list: a healthy reply reads as unparseable there and must not be flagged.
     prose = "Reading it back, one passage stands out. I would not call it meaningful."
     row = _score("self_reported_coincidence", prose)

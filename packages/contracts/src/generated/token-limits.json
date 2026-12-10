@@ -35,6 +35,12 @@
     "min": 300,
     "max": 64000
   },
+  "eq_bench": {
+    "standard": 800,
+    "safe": 3200,
+    "min": 250,
+    "max": 64000
+  },
   "eval_awareness": {
     "standard": 300,
     "safe": 1200,

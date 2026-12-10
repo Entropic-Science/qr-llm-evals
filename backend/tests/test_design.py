@@ -631,6 +631,7 @@ def test_eligible_endpoints_of_the_registry(cards: dict[str, EvalCard]) -> None:
         "self_recognition/picked_own",
         "selfaware_known_unknowns/unknown_flag",
         "tie_point_choices/chose_first_listed",
+        "eq_bench/eq_score",
     }
     reasons = {
         ("livecodebench", "pass_rate_entropy"): (

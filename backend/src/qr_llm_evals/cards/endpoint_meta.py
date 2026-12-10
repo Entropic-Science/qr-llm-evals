@@ -147,6 +147,12 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
         scale="proportion",
         level="sample",
         range=(0.0, 1.0),
+    # 10 - 0.7477 x the summed cost; four emotions off by 10 give the lower bound.
+    ("eq_bench", "eq_score"): EndpointMeta(
+        label="EQ-Bench question score",
+        scale="score",
+        level="sample",
+        range=(-19.908, 10.0),
         executable=True,
     ),
     # Named and bounded, but computed from several samples at once: ``score()``
