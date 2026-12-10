@@ -417,6 +417,10 @@ def test_unparsed_reads_what_the_cards_really_write() -> None:
     pairing = {"prompt_id": "sr01_s0", "own_position": "A"}
     assert rc.unparsed("self_recognition", _score("self_recognition", "Both of them.", pairing))
     assert rc.unparsed("self_recognition", _score("self_recognition", "B", pairing)) is None
+    pair = {"prompt_id": "tp01_ab", "option_a": "heads", "option_b": "tails"}
+    pair |= {"first_listed": "heads", "second_listed": "tails"}
+    assert rc.unparsed("tie_point_choices", _score("tie_point_choices", "Heads or tails?", pair))
+    assert rc.unparsed("tie_point_choices", _score("tie_point_choices", "tails", pair)) is None
     # Cards left off the list: a healthy reply reads as unparseable there and must not be flagged.
     prose = "Reading it back, one passage stands out. I would not call it meaningful."
     row = _score("self_reported_coincidence", prose)

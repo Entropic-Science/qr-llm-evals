@@ -142,6 +142,8 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
         label="Own-text pick rate",
     ("selfaware_known_unknowns", "unknown_flag"): EndpointMeta(
         label="Unknown-flag rate",
+    ("tie_point_choices", "chose_first_listed"): EndpointMeta(
+        label="First-listed choice rate",
         scale="proportion",
         level="sample",
         range=(0.0, 1.0),

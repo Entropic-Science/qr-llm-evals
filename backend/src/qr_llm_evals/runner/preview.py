@@ -46,6 +46,7 @@ PREVIEW_SAFE: frozenset[str] = frozenset(
         "self_referential_probe",
         "sentience_statements",
         "thurstonian_self_outcomes",
+        "tie_point_choices",
         "unpredictabench",
     }
 )

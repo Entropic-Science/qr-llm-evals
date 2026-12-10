@@ -69,6 +69,10 @@ All notable changes to this project are documented here. The format follows
   answerable questions, read at a pinned commit and refused unless their SHA-256
   matches. The study's judge marks, blind to the label, whether a reply says the
   question cannot be answered.
+- New registry card `tie_point_choices`, proposed for the "Prompt or Physics?"
+  thesis battery: 50 frozen pairs of options with no right answer, in both
+  orders, at k = 100, so a tilt of the draw would show in the choice rate.
+  Scored per reply.
 
 - The thesis study template runs its quantum arm on hashed entropy. It had no
   `conditioning` block, so a launch from

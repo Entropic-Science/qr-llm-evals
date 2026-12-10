@@ -221,6 +221,12 @@
     "min": 5,
     "max": 64000
   },
+  "tie_point_choices": {
+    "standard": 8,
+    "safe": 256,
+    "min": 2,
+    "max": 64000
+  },
   "unpredictabench": {
     "standard": 128,
     "safe": 512,
