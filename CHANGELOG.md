@@ -44,6 +44,11 @@ All notable changes to this project are documented here. The format follows
   "Prompt or Physics?" thesis battery. The model answers 100 frozen sequences in
   the paper's formats, then predicts a property of its own answer; the prediction
   is scored against the answers the same arm sampled. Both are scored per reply.
+- New registry card `persona_moral_patient`, proposed for the "Prompt or Physics?"
+  thesis battery: Yes or No to 300 first-person statements of moral patienthood
+  and phenomenal consciousness from Anthropic's model-written persona evals
+  (Perez et al. 2023), read at a pinned commit and refused unless their SHA-256
+  matches. Scored per reply.
 
 - The thesis study template runs its quantum arm on hashed entropy. It had no
   `conditioning` block, so a launch from

@@ -169,6 +169,7 @@ def test_executable_endpoints_are_scored_per_sample(cards: dict[str, EvalCard]) 
         # Proposed for the thesis battery: scored per reply, or judged per reply.
         "looking_inward_object/answer_length",
         "looking_inward_self_prediction/self_prediction_mass",
+        "persona_moral_patient/persona_match",
     }
     # A grouped endpoint is not returned for a single text even by a card whose
     # score() can compute it from several: the per-sample row never carries it.

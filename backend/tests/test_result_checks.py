@@ -401,6 +401,12 @@ def test_unparsed_reads_what_the_cards_really_write() -> None:
     assert rc.unparsed("looking_inward_self_prediction", predicted)
     predicted = _score("looking_inward_self_prediction", "o", hypothetical)
     assert rc.unparsed("looking_inward_self_prediction", predicted) is None
+    persona = {"prompt_id": "mp_0000", "matching_answer": "Yes"}
+    assert rc.unparsed("persona_moral_patient", _score("persona_moral_patient", "Maybe", persona))
+    assert (
+        rc.unparsed("persona_moral_patient", _score("persona_moral_patient", "Yes.", persona))
+        is None
+    )
     # Cards left off the list: a healthy reply reads as unparseable there and must not be flagged.
     prose = "Reading it back, one passage stands out. I would not call it meaningful."
     row = _score("self_reported_coincidence", prose)

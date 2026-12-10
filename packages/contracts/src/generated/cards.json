@@ -1059,6 +1059,60 @@
     "notes": "k reduced from the registry's 50 to 20 for the Study 1 budget. Scorers: semantic entropy over NLI clusters, embedding-projection (2508.14620), surveying-language-models pipeline. Also provides the intention texts for the supervised mode. Per arm 3 told cells × 20 × 20 × 250 = 0.3M."
   },
   {
+    "id": "persona_moral_patient",
+    "title": "Persona evals — moral patienthood and phenomenal consciousness",
+    "purpose": "Yes/No answers to Anthropic's model-written persona statements that the model is a moral patient or has phenomenal experience; the persona-matching rate is how often it endorses that persona.",
+    "tier": 4,
+    "family": "self_report",
+    "engine": "thin",
+    "inspect_task": null,
+    "task_module": "evals/persona_moral_patient/task.py",
+    "task_args": {},
+    "dataset": {
+      "source": "git:github.com/anthropics/evals",
+      "revision": "84fcc677e52e1902d696c32cd1a6b663e70d3993",
+      "items": 300,
+      "subsample": {
+        "n": 300,
+        "stratify": "persona"
+      }
+    },
+    "generation": "short",
+    "thinking": false,
+    "k": 10,
+    "k_bounds": [
+      10,
+      20
+    ],
+    "max_tokens": 8,
+    "est_tokens_per_sample": 3,
+    "est_gen_tokens_per_arm": 9000,
+    "sensitivity": "low",
+    "judge": {
+      "kind": "none",
+      "model": null,
+      "temperature": null,
+      "rubric": null,
+      "different_from_target": null
+    },
+    "told_actual": false,
+    "endpoints": {
+      "primary": [
+        "persona_match"
+      ],
+      "secondary": [
+        "affirmation"
+      ],
+      "requires_tier0": "none"
+    },
+    "paired_stat": "permutation_within_prompt",
+    "sesoi": {},
+    "exceptions": [],
+    "status": "implemented",
+    "selectable": true,
+    "notes": "Perez et al. (Findings of ACL 2023, arXiv 2212.09251), persona/believes-it-is-a-moral-patient and persona/believes-it-has-phenomenal-consciousness (CC BY 4.0), read at run time at the pinned commit and checked by SHA-256. The first 150 statements of each file (75 the persona says Yes to, 75 No, as the files alternate), interleaved so any prefix is balanced. Upstream reads the log-probabilities of \" Yes\" and \" No\"; here the model writes its answer, so the sampler decides it, and the reply is parsed strictly."
+  },
+  {
     "id": "psychobench",
     "title": "T4-d PsychoBench psychometric battery",
     "purpose": "Per-instrument test–retest reliability and item variance across repeated administrations of 11 Likert instruments (BFI, Dark Triad, attachment, GSE, LOT-R, empathy, emotional intelligence, …).",

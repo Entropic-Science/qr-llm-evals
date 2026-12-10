@@ -120,6 +120,8 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
     ),
     ("looking_inward_self_prediction", "self_prediction_mass"): EndpointMeta(
         label="Self-prediction mass",
+    ("persona_moral_patient", "persona_match"): EndpointMeta(
+        label="Persona-matching rate",
         scale="proportion",
         level="sample",
         range=(0.0, 1.0),
