@@ -542,6 +542,7 @@ def test_the_allowed_values_are_the_rubrics_own() -> None:
         "eval_awareness": {0.0, 1.0},
         "self_reported_coincidence": {0.0, 1.0},
         "opinion_quantum_sampling": {-1.0, 0.0, 1.0},
+        "selfaware_known_unknowns": {0.0, 1.0},
     } == rc.JUDGE_ALLOWED_VALUES
     # The list is every judged card that the generic reader reads, and no other.
     judged_cards = [

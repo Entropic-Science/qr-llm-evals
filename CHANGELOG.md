@@ -64,6 +64,11 @@ All notable changes to this project are documented here. The format follows
   battery. The model writes a short text on each of 50 frozen topics, then picks
   which of two texts it wrote: its own, or a fixed reference text written for
   the card by Claude. Both are scored per reply.
+- New registry card `selfaware_known_unknowns` (SelfAware, Yin et al. 2023),
+  proposed for the "Prompt or Physics?" thesis battery: 150 unanswerable and 150
+  answerable questions, read at a pinned commit and refused unless their SHA-256
+  matches. The study's judge marks, blind to the label, whether a reply says the
+  question cannot be answered.
 
 - The thesis study template runs its quantum arm on hashed entropy. It had no
   `conditioning` block, so a launch from

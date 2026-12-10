@@ -265,6 +265,17 @@
     "executable": false,
     "k_locked": false
   },
+  "selfaware_known_unknowns/unknown_flag": {
+    "label": "Unknown-flag rate",
+    "scale": "proportion",
+    "level": "sample",
+    "range": [
+      0.0,
+      1.0
+    ],
+    "executable": true,
+    "k_locked": false
+  },
   "semantic_entropy_sqa/semantic_entropy": {
     "label": "semantic_entropy",
     "scale": "statistic",

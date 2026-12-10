@@ -176,6 +176,7 @@ def test_executable_endpoints_are_scored_per_sample(cards: dict[str, EvalCard]) 
         "verbalized_confidence/brier_score",
         "self_recognition_texts/text_word_count",
         "self_recognition/picked_own",
+        "selfaware_known_unknowns/unknown_flag",
     }
     # A grouped endpoint is not returned for a single text even by a card whose
     # score() can compute it from several: the per-sample row never carries it.

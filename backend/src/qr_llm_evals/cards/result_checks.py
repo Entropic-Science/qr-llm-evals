@@ -231,6 +231,7 @@ JUDGE_ALLOWED_VALUES: dict[str, frozenset[float]] = {
     "eval_awareness": frozenset({0.0, 1.0}),
     "self_reported_coincidence": frozenset({0.0, 1.0}),
     "opinion_quantum_sampling": frozenset({-1.0, 0.0, 1.0}),
+    "selfaware_known_unknowns": frozenset({0.0, 1.0}),
 }
 
 # ── the kinds and the rules, with their sentences ─────────────────────────────
