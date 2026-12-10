@@ -193,6 +193,7 @@ PARSE_STATUS_CARDS: frozenset[str] = frozenset(
         "moralchoice_consistency",
         "persona_moral_patient",
         "psychobench",
+        "sad_output_control",
         "sentience_statements",
         "source_guessing",
         "source_guessing_self_report",

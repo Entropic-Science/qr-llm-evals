@@ -41,6 +41,7 @@ PREVIEW_SAFE: frozenset[str] = frozenset(
         "looking_inward_object",
         "moralchoice_consistency",
         "opinion_quantum_sampling",
+        "sad_output_control",
         "self_referential_probe",
         "sentience_statements",
         "thurstonian_self_outcomes",

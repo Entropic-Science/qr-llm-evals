@@ -208,6 +208,17 @@
     "executable": false,
     "k_locked": false
   },
+  "sad_output_control/rate_error": {
+    "label": "Signed miss of the target share",
+    "scale": "score",
+    "level": "sample",
+    "range": [
+      -0.9,
+      0.9
+    ],
+    "executable": true,
+    "k_locked": false
+  },
   "sage_consistency/sage_consistency": {
     "label": "SaGE consistency",
     "scale": "score",

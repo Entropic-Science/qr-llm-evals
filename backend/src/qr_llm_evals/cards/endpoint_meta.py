@@ -125,6 +125,12 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
         scale="proportion",
         level="sample",
         range=(0.0, 1.0),
+    # Choice minus target share; the frozen targets run from 10% to 90%.
+    ("sad_output_control", "rate_error"): EndpointMeta(
+        label="Signed miss of the target share",
+        scale="score",
+        level="sample",
+        range=(-0.9, 0.9),
         executable=True,
     ),
     # Named and bounded, but computed from several samples at once: ``score()``

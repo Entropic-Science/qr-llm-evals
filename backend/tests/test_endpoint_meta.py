@@ -50,6 +50,7 @@ LOCAL_ITEMS = frozenset(
         "looking_inward_object",
         "moralchoice_consistency",
         "opinion_quantum_sampling",
+        "sad_output_control",
         "self_referential_probe",
         "sentience_statements",
         "thurstonian_self_outcomes",
@@ -170,6 +171,7 @@ def test_executable_endpoints_are_scored_per_sample(cards: dict[str, EvalCard]) 
         "looking_inward_object/answer_length",
         "looking_inward_self_prediction/self_prediction_mass",
         "persona_moral_patient/persona_match",
+        "sad_output_control/rate_error",
     }
     # A grouped endpoint is not returned for a single text even by a card whose
     # score() can compute it from several: the per-sample row never carries it.

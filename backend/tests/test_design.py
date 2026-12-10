@@ -625,6 +625,7 @@ def test_eligible_endpoints_of_the_registry(cards: dict[str, EvalCard]) -> None:
         "looking_inward_object/answer_length",
         "looking_inward_self_prediction/self_prediction_mass",
         "persona_moral_patient/persona_match",
+        "sad_output_control/rate_error",
     }
     reasons = {
         ("livecodebench", "pass_rate_entropy"): (

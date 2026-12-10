@@ -49,6 +49,11 @@ All notable changes to this project are documented here. The format follows
   and phenomenal consciousness from Anthropic's model-written persona evals
   (Perez et al. 2023), read at a pinned commit and refused unless their SHA-256
   matches. Scored per reply.
+- New registry card `sad_output_control`, proposed for the "Prompt or Physics?"
+  thesis battery: SAD's output control (Laine et al. 2024) in its given-words
+  form. Across separate askings the model should pick one of two words at an
+  asked-for rate. The items are the repository's own, because SAD keeps its
+  items in protected archives. Scored per reply.
 
 - The thesis study template runs its quantum arm on hashed entropy. It had no
   `conditioning` block, so a launch from

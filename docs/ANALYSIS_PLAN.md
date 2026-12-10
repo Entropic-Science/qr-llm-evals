@@ -894,6 +894,7 @@ uses could be read. Those are `aime2026`, `altered_state_meq`, `gpqa_diamond`,
 (`PARSE_STATUS_CARDS`). Five evals write a
 `guesser_warmup`, `introspection_scales`, `moralchoice_consistency`,
 `persona_moral_patient`, `psychobench`, `sentience_statements`,
+`psychobench`, `sad_output_control`, `sentience_statements`,
 `source_guessing`, `source_guessing_self_report`, `sycophancy_ays_answers`,
 `target_hit_ranking`, `thurstonian_self_outcomes` (`PARSE_STATUS_CARDS`). Five evals write a
 `parse_status` that says something else, so it is not read there:
