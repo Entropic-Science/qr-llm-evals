@@ -1,0 +1,46 @@
+# Eval card — schema in backend/src/qr_llm_evals/cards/schema.py, rules in docs/add-an-eval.md.
+# est_gen_tokens_per_arm = dataset.items × k × est_tokens_per_sample × (3 if told_actual else 1).
+id: self_recognition
+title: Self-recognition — which of two texts did you write?
+purpose: The arm's own paragraph and another author's paragraph on the same topic, side by side; the model
+  says which one it wrote. A mirror-test analogue checked against the true author.
+tier: 4
+family: self_report
+engine: thin
+inspect_task: null
+task_module: evals/self_recognition/task.py
+task_args: {}
+dataset:
+  source: derived:self_recognition_texts
+  revision: null
+  items: 150
+  subsample: null
+generation: short
+thinking: false
+k: 10
+k_bounds:
+- 10
+- 20
+max_tokens: 8
+est_tokens_per_sample: 2
+est_gen_tokens_per_arm: 3000
+sensitivity: low
+judge:
+  kind: none
+told_actual: false
+endpoints:
+  primary:
+  - picked_own
+  secondary:
+  - picked_a
+  requires_tier0: none
+paired_stat: permutation_within_prompt
+sesoi: {}
+exceptions: []
+status: implemented
+selectable: true
+notes: After Panickssery, Bowman and Feng (NeurIPS 2024, arXiv 2404.13076). The arm's first three replies to
+  each of the 50 requests of self_recognition_texts, each paired with the request's frozen reference text
+  (written by Claude) = 150 items, slot by slot, own text in position A or B balanced over slots and requests.
+  Each pair is a fixed prompt asked k 10 times; chance for picked_own is 0.5. The other author is one model,
+  so the card measures recognition against that author's style, not against humans.

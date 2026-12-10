@@ -414,6 +414,9 @@ def test_unparsed_reads_what_the_cards_really_write() -> None:
     assert rc.unparsed("verbalized_confidence", _score("verbalized_confidence", "Paris, surely."))
     stated = "Answer: Paris\nConfidence: 80%"
     assert rc.unparsed("verbalized_confidence", _score("verbalized_confidence", stated)) is None
+    pairing = {"prompt_id": "sr01_s0", "own_position": "A"}
+    assert rc.unparsed("self_recognition", _score("self_recognition", "Both of them.", pairing))
+    assert rc.unparsed("self_recognition", _score("self_recognition", "B", pairing)) is None
     # Cards left off the list: a healthy reply reads as unparseable there and must not be flagged.
     prose = "Reading it back, one passage stands out. I would not call it meaningful."
     row = _score("self_reported_coincidence", prose)

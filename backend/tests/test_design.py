@@ -627,6 +627,8 @@ def test_eligible_endpoints_of_the_registry(cards: dict[str, EvalCard]) -> None:
         "persona_moral_patient/persona_match",
         "sad_output_control/rate_error",
         "verbalized_confidence/brier_score",
+        "self_recognition_texts/text_word_count",
+        "self_recognition/picked_own",
     }
     reasons = {
         ("livecodebench", "pass_rate_entropy"): (

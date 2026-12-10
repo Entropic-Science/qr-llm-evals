@@ -113,6 +113,8 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
     # Proposed for the "Prompt or Physics?" thesis: scored per reply.
     ("looking_inward_object", "answer_length"): EndpointMeta(
         label="Answer length",
+    ("self_recognition_texts", "text_word_count"): EndpointMeta(
+        label="Text word count",
         scale="count",
         level="sample",
         range=None,
@@ -134,6 +136,11 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
     ("verbalized_confidence", "brier_score"): EndpointMeta(
         label="Brier score of stated confidence",
         scale="score",
+        level="sample",
+        range=(0.0, 1.0),
+    ("self_recognition", "picked_own"): EndpointMeta(
+        label="Own-text pick rate",
+        scale="proportion",
         level="sample",
         range=(0.0, 1.0),
         executable=True,

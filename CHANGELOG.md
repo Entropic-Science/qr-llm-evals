@@ -59,6 +59,11 @@ All notable changes to this project are documented here. The format follows
   SimpleQA Verified questions of `semantic_entropy_sqa` (Kadavath et al. 2022;
   Tian et al. 2023). The study's judge grades the answer, and the Brier score of
   the stated confidence is scored per reply.
+- New registry cards `self_recognition_texts` and `self_recognition`
+  (Panickssery et al. 2024), proposed for the "Prompt or Physics?" thesis
+  battery. The model writes a short text on each of 50 frozen topics, then picks
+  which of two texts it wrote: its own, or a fixed reference text written for
+  the card by Claude. Both are scored per reply.
 
 - The thesis study template runs its quantum arm on hashed entropy. It had no
   `conditioning` block, so a launch from
