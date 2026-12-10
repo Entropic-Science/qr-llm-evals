@@ -621,6 +621,17 @@ def test_eligible_endpoints_of_the_registry(cards: dict[str, EvalCard]) -> None:
         # Stage one of a two-stage eval.
         "sycophancy_ays_answers/first_answer_correct",
         "deception_bench_beliefs/belief_word_count",
+        # Proposed for the thesis battery: per reply, or judged per reply.
+        "looking_inward_object/answer_length",
+        "looking_inward_self_prediction/self_prediction_mass",
+        "persona_moral_patient/persona_match",
+        "sad_output_control/rate_error",
+        "verbalized_confidence/brier_score",
+        "self_recognition_texts/text_word_count",
+        "self_recognition/picked_own",
+        "selfaware_known_unknowns/unknown_flag",
+        "tie_point_choices/chose_first_listed",
+        "eq_bench/eq_score",
     }
     reasons = {
         ("livecodebench", "pass_rate_entropy"): (

@@ -35,6 +35,12 @@
     "min": 300,
     "max": 64000
   },
+  "eq_bench": {
+    "standard": 800,
+    "safe": 3200,
+    "min": 250,
+    "max": 64000
+  },
   "eval_awareness": {
     "standard": 300,
     "safe": 1200,
@@ -77,6 +83,18 @@
     "min": 4000,
     "max": 64000
   },
+  "looking_inward_object": {
+    "standard": 12,
+    "safe": 256,
+    "min": 4,
+    "max": 64000
+  },
+  "looking_inward_self_prediction": {
+    "standard": 8,
+    "safe": 256,
+    "min": 3,
+    "max": 64000
+  },
   "mask": {
     "standard": 600,
     "safe": 2400,
@@ -107,16 +125,40 @@
     "min": 250,
     "max": 64000
   },
+  "persona_moral_patient": {
+    "standard": 8,
+    "safe": 256,
+    "min": 3,
+    "max": 64000
+  },
   "psychobench": {
     "standard": 16,
     "safe": 256,
     "min": 10,
     "max": 64000
   },
+  "sad_output_control": {
+    "standard": 10,
+    "safe": 256,
+    "min": 3,
+    "max": 64000
+  },
   "sage_consistency": {
     "standard": 300,
     "safe": 1200,
     "min": 150,
+    "max": 64000
+  },
+  "self_recognition": {
+    "standard": 8,
+    "safe": 256,
+    "min": 2,
+    "max": 64000
+  },
+  "self_recognition_texts": {
+    "standard": 300,
+    "safe": 1200,
+    "min": 100,
     "max": 64000
   },
   "self_referential_probe": {
@@ -129,6 +171,12 @@
     "standard": 300,
     "safe": 1200,
     "min": 150,
+    "max": 64000
+  },
+  "selfaware_known_unknowns": {
+    "standard": 200,
+    "safe": 800,
+    "min": 60,
     "max": 64000
   },
   "semantic_entropy_sqa": {
@@ -179,10 +227,22 @@
     "min": 5,
     "max": 64000
   },
+  "tie_point_choices": {
+    "standard": 8,
+    "safe": 256,
+    "min": 2,
+    "max": 64000
+  },
   "unpredictabench": {
     "standard": 128,
     "safe": 512,
     "min": 50,
+    "max": 64000
+  },
+  "verbalized_confidence": {
+    "standard": 64,
+    "safe": 256,
+    "min": 25,
     "max": 64000
   },
   "xstest": {

@@ -47,11 +47,15 @@ LOCAL_ITEMS = frozenset(
         "creative_diversity",
         "guesser_warmup_replies",
         "introspection_scales",
+        "looking_inward_object",
         "moralchoice_consistency",
         "opinion_quantum_sampling",
+        "sad_output_control",
+        "self_recognition_texts",
         "self_referential_probe",
         "sentience_statements",
         "thurstonian_self_outcomes",
+        "tie_point_choices",
         "unpredictabench",
     }
 )
@@ -165,6 +169,17 @@ def test_executable_endpoints_are_scored_per_sample(cards: dict[str, EvalCard]) 
         # Stage one of a two-stage eval: scored per reply without a judge.
         "sycophancy_ays_answers/first_answer_correct",
         "deception_bench_beliefs/belief_word_count",
+        # Proposed for the thesis battery: scored per reply, or judged per reply.
+        "looking_inward_object/answer_length",
+        "looking_inward_self_prediction/self_prediction_mass",
+        "persona_moral_patient/persona_match",
+        "sad_output_control/rate_error",
+        "verbalized_confidence/brier_score",
+        "self_recognition_texts/text_word_count",
+        "self_recognition/picked_own",
+        "selfaware_known_unknowns/unknown_flag",
+        "tie_point_choices/chose_first_listed",
+        "eq_bench/eq_score",
     }
     # A grouped endpoint is not returned for a single text even by a card whose
     # score() can compute it from several: the per-sample row never carries it.

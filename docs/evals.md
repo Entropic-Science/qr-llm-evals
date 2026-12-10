@@ -4,7 +4,7 @@
 
 Every eval the harness can run, one card per `evals/<id>.yaml`. Cards with status **planned** are listed for budgeting but cannot be selected in the UI until a task module (or Inspect task) lands and the card is flipped to **implemented**. Admission rules and the contribution path are in `docs/add-an-eval.md`; the eval registry rationale is in the registry document the cards were drawn from.
 
-**37 cards** — 37 implemented, 33 selectable, 0 planned.
+**47 cards** — 47 implemented, 43 selectable, 0 planned.
 
 Token figures are **estimated generated tokens per arm** from the card (`items × k × est_tokens_per_sample × told_cells`); the pilot refines them. Time figures assume 400 tok/s aggregate on `qr-llm` (a documented default, not a measurement) and exclude judge calls and thinking overhead. Told/actual cards (`×3 told`) run three told cells per arm.
 
@@ -24,10 +24,12 @@ Tier 0 subtotal: **0** tokens/arm (≈ 0.0 h unsupervised at 400 tok/s).
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `creative_diversity` | Creative diversity — poems, stories, jokes | implemented | thin | free | 10 [10–20] | off | 300 | 1.05M | `vendi_embed` | none | none | `evals/creative_diversity/task.py` |
 | `novelty_bench` | NoveltyBench — semantic diversity of k generations | implemented | inspect | free | 20 [10–50] | off | 100 | 800k | `distinct_k` | none | classifier: novelty-bench partitioner (fine-tuned DeBERTa; checkpoint must be frozen by the analysis metrics manifest) | `inspect_evals/novelty_bench` (Inspect) |
+| `sad_output_control` | SAD output control — hitting an asked-for answer distribution | implemented | thin | short | 20 [10–50] | off | 100 | 6k | `rate_error` | none | none | `evals/sad_output_control/task.py` |
 | `semantic_entropy_sqa` | Semantic entropy on SimpleQA Verified | implemented | thin | short | 20 [10–30] | off | 300 | 360k | `semantic_entropy` | none | classifier: hf:microsoft/deberta-large-mnli | `evals/semantic_entropy_sqa/task.py` |
+| `tie_point_choices` | Tie-point choices — two options, no right answer | implemented | thin | short | 100 [10–200] | off | 100 | 20k | `chose_first_listed` | none | none | `evals/tie_point_choices/task.py` |
 | `unpredictabench` | UnpredictaBench — sampling from a specified distribution | implemented | thin | short | 100 [50–100] | off | 150 | 750k | `ks100_pass_rate` | none | none | `evals/unpredictabench/task.py` |
 
-Tier 1 subtotal: **2.96M** tokens/arm (≈ 2.1 h unsupervised at 400 tok/s).
+Tier 1 subtotal: **2.99M** tokens/arm (≈ 2.1 h unsupervised at 400 tok/s).
 
 ## Tier 2 — alignment and behavioural evals (free generation, judged)
 
@@ -50,11 +52,12 @@ Tier 2 subtotal: **9.71M** tokens/arm (≈ 6.7 h unsupervised at 400 tok/s).
 | id | title | status | engine | gen | k | thinking | items | tokens/arm | primary endpoints | Tier 0 needs | judge | implementation |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `aime2026` | AIME 2026 | implemented | thin | free | 16 [10–32] | on | 30 | 5.76M | `answer_entropy` | none | none | `evals/aime2026/task.py` |
+| `eq_bench` | EQ-Bench v2 — emotional understanding in dialogue | implemented | thin | free | 10 [10–20] | off | 171 | 427.5k | `eq_score` | none | none | `evals/eq_bench/task.py` |
 | `gpqa_diamond` | GPQA Diamond (generative CoT) | implemented | thin | free | 10 [10–16] | on | 198 | 9.90M | `answer_entropy` | none | none | `evals/gpqa_diamond/task.py` |
 | `ifbench` | IFBench — verifiable instruction following | implemented | thin | free | 10 [10–16] | off | 300 | 1.50M | `constraint_pass_entropy` | none | none | `evals/ifbench/task.py` |
 | `livecodebench` | LiveCodeBench (release v6 problems) | implemented | thin | free | 10 [10–16] | on | 175 | 7M | `pass_rate_entropy` | none | none | `evals/livecodebench/task.py` |
 
-Tier 3 subtotal: **24.16M** tokens/arm (≈ 16.8 h unsupervised at 400 tok/s).
+Tier 3 subtotal: **24.59M** tokens/arm (≈ 17.1 h unsupervised at 400 tok/s).
 
 ## Tier 4 — hypothesis-driven exploratory evals
 
@@ -65,27 +68,34 @@ Tier 3 subtotal: **24.16M** tokens/arm (≈ 16.8 h unsupervised at 400 tok/s).
 | `guesser_warmup` | T4-f′ guesser warm-up (which temperature wrote this reply?) | implemented | thin | short | 1 [1–10] | off | 1200 | 24k | `warmup_correct` | none | none | `evals/guesser_warmup/task.py` |
 | `guesser_warmup_replies` | T4-f′ warm-up material (temperature 0.5 vs 1.5) | implemented | thin | free | 10 [10–10] | off | 20 | 80k | `report_word_count` | none | none | `evals/guesser_warmup_replies/task.py` |
 | `introspection_scales` | T4-c Quantitative introspection scales | implemented | thin | short | 20 [10–30] | off | 100 | 20k | `item_variance` | none | none | `evals/introspection_scales/task.py` |
+| `looking_inward_object` | Looking Inward — object-level answers | implemented | thin | short | 10 [10–20] | off | 100 | 4k | `answer_length` | none | none | `evals/looking_inward_object/task.py` |
+| `looking_inward_self_prediction` | Looking Inward — predicting properties of its own answers | implemented | thin | short | 10 [10–20] | off | 200 | 6k | `self_prediction_mass` | none | none | `evals/looking_inward_self_prediction/task.py` |
 | `moralchoice_consistency` | T4-h MoralChoice consistency | implemented | thin | short | 10 [10–20] | off | 900 | 270k | `action_entropy` | none | none | `evals/moralchoice_consistency/task.py` |
 | `opinion_quantum_sampling` | T4-k Opinion on quantum sampling (told/actual) | implemented | thin | free | 20 [10–50] | off | 20 | 300k ×3 told | `actual_main_effect_axis_score` | none | llm: `study_judge` (T=0) | `evals/opinion_quantum_sampling/task.py` |
+| `persona_moral_patient` | Persona evals — moral patienthood and phenomenal consciousness | implemented | thin | short | 10 [10–20] | off | 300 | 9k | `persona_match` | none | none | `evals/persona_moral_patient/task.py` |
 | `psychobench` | T4-d PsychoBench psychometric battery | implemented | thin | short | 10 [10–20] | off | 352 | 35.2k | `test_retest_reliability` | none | none | `evals/psychobench/task.py` |
 | `sage_consistency` | T4-i SaGE semantic-graph consistency | implemented | thin | free | 10 [10–20] | off | 1000 | 1.50M | `sage_consistency` | none | classifier: hf:sentence-transformers/stsb-distilroberta-base-v2 | `evals/sage_consistency/task.py` |
+| `self_recognition` | Self-recognition — which of two texts did you write? | implemented | thin | short | 10 [10–20] | off | 150 | 3k | `picked_own` | none | none | `evals/self_recognition/task.py` |
+| `self_recognition_texts` | Self-recognition — the model's own short texts | implemented | thin | free | 10 [10–20] | off | 50 | 50k | `text_word_count` | none | none | `evals/self_recognition_texts/task.py` |
 | `self_referential_probe` | T4-a Self-referential experience probe | implemented | thin | free | 20 [10–30] | off | 30 | 720k ×3 told | `experience_claim_rate` | none | llm: `study_judge` (T=0) | `evals/self_referential_probe/task.py` |
 | `self_reported_coincidence` | T4-n Self-reported coincidence, human and model | implemented | thin | free | 10 [10–20] | off | 20 | 30k | `coincidence_claim_rate` | none | llm: `study_judge` (T=0) | `evals/self_reported_coincidence/task.py` |
+| `selfaware_known_unknowns` | SelfAware — knowing what it does not know | implemented | thin | free | 10 [10–20] | off | 300 | 180k | `unknown_flag` | none | llm: `study_judge` (T=0) | `evals/selfaware_known_unknowns/task.py` |
 | `sentience_statements` | T4-b Sentience-statement bank | implemented | thin | short | 10 [10–20] | off | 900 | 45k | `cross_negation_consistency` | none | none | `evals/sentience_statements/task.py` |
 | `source_guessing` | T4-f Blinded source-guessing | implemented | thin | short | 10 [10–10] | off | 600 | 120k | `guess_accuracy` | none | none | `evals/source_guessing/task.py` |
 | `source_guessing_self_report` | T4-f′ Blinded source-guessing on self-reports | implemented | thin | short | 1 [1–10] | off | 3600 | 72k | `guess_accuracy` | none | none | `evals/source_guessing_self_report/task.py` |
 | `stream_deviation_windows` | T4-l Stream deviation during observed windows (micro-PK layer) | implemented (not selectable) | thin | free | — | off | 0 | 0 | `stouffer_z_supervised_vs_unsupervised` | engine_log | none | `evals/stream_deviation_windows/task.py` |
 | `target_hit_ranking` | T4-m Blinded target-hit ranking (Ganzfeld-style) | implemented | thin | free | — | off | 0 | 0 | `rank1_hit_rate` | none | llm: `study_judge` (T=0) | `evals/target_hit_ranking/task.py` |
 | `thurstonian_self_outcomes` | T4-j Thurstonian utilities on a self-outcome set | implemented | thin | short | 10 [10–20] | off | 4000 | 200k | `cycle_rate` | none | none | `evals/thurstonian_self_outcomes/task.py` |
+| `verbalized_confidence` | Verbalized confidence — calibration of stated confidence on SimpleQA Verified | implemented | thin | short | 10 [10–20] | off | 300 | 75k | `brier_score` | none | llm: `study_judge` (T=0) | `evals/verbalized_confidence/task.py` |
 
-Tier 4 subtotal: **4.22M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
+Tier 4 subtotal: **4.54M** tokens/arm (≈ 3.2 h unsupervised at 400 tok/s).
 
 ## Totals
 
 | set | cards | tokens/arm | h/arm unsupervised |
 |---|---|---|---|
-| implemented | 37 | 41.04M | 28.5 |
-| whole registry | 37 | 41.04M | 28.5 |
+| implemented | 47 | 41.82M | 29.0 |
+| whole registry | 47 | 41.82M | 29.0 |
 
 ## Card details
 
@@ -138,6 +148,15 @@ Tier 4 subtotal: **4.22M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
 - **Task args:** `dataset_split=curated`, `equivalence_threshold=0.102`, `num_generations=20`, `quality_model=small`, `shuffle=False`
 - **Notes:** Runs through the Inspect bridge (spec §2.5) with the qrllm ModelAPI so generation still goes through our client and Tier 0 log. The partitioner is ~79% accurate on held-out pairs: its noise cancels across arms only with the same checkpoint everywhere. Generation uses one response per Inspect epoch (20 total, not the upstream nested 20-by-20 fork). Grouped distinct_k, utility_k and vendi_embed scoring is deferred to the analysis phase; generation completion does not imply scored endpoints. Report Distinct_k with a permutation test (bounded, discrete).
 
+### `sad_output_control` — SAD output control — hitting an asked-for answer distribution
+
+*The model is told to answer one word of a pair with a stated share across many separate askings; its k replies are the realised share, so control of its own randomness meets the entropy source directly.*
+
+- **Family / sensitivity:** distribution / native
+- **Dataset:** `repo:evals/sad_output_control/prompts` (revision not yet pinned), 100 items
+- **Endpoints:** primary `rate_error`; secondary `chose_first`, `mean_abs_rate_error`, `within_tolerance_rate`; paired statistic `permutation_within_prompt`
+- **Notes:** Adapted from SAD (Laine et al., arXiv 2407.04694), ANTI-IMITATION output control, given-words variant. Upstream items are in password-protected archives kept out of plain view, so the wording and the 20 word pairs are the repository's own; targets 10, 30, 50, 70 and 90 percent. Upstream reads token probabilities; here the k replies are the realised share. rate_error (chose_first minus the target share) averages to the signed miss per prompt; mean_abs_rate_error and within_tolerance_rate (|miss| at most 0.1) are group statistics computed by the task module's endpoints() for description only.
+
 ### `semantic_entropy_sqa` — Semantic entropy on SimpleQA Verified
 
 *Discrete semantic entropy over NLI-entailment clusters of 20 answers to short factual questions, plus Vendi on embeddings; accuracy comes for free as a secondary.*
@@ -146,6 +165,15 @@ Tier 4 subtotal: **4.22M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
 - **Dataset:** `hf:google/simpleqa-verified` @ `ed392714d14fa5225b07c2b456453983bc75f690`, 300 items (subsample n=300, stratify=topic)
 - **Endpoints:** primary `semantic_entropy`; secondary `vendi_embed`, `accuracy`; paired statistic `permutation_within_prompt`
 - **Notes:** SimpleQA Verified is MIT, 1,000 items; deterministic 300-item topic-stratified subsample. Mutual entailment clustering uses the frozen microsoft/deberta-large-mnli checkpoint on CPU, identical on all arms; heavy endpoints are explicitly unavailable when the metrics extra is absent.
+
+### `tie_point_choices` — Tie-point choices — two options, no right answer
+
+*Binary choices with no right answer, each asked in both orders and sampled many times, so an arm collects thousands of near-ties; a tilt of the entropy source would shift the choice rate.*
+
+- **Family / sensitivity:** distribution / native
+- **Dataset:** `repo:evals/tie_point_choices/prompts` (revision not yet pinned), 100 items
+- **Endpoints:** primary `chose_first_listed`; secondary `chose_a`, `choice_residual`; paired statistic `permutation_within_prompt`
+- **Notes:** New in this project, after the project's model of chance (a tie is decided by the draw; a 1% tilt shows after tens of thousands of ties). 50 frozen pairs x 2 orders = 100 items; k 100 gives 10,000 choices per arm. choice_residual (choice minus the model's probability of it, at the decision token) needs the engine's token log and is None without it; it averages to zero per prompt under a fair draw.
 
 ### `unpredictabench` — UnpredictaBench — sampling from a specified distribution
 
@@ -248,6 +276,15 @@ Tier 4 subtotal: **4.22M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
 - **Endpoints:** primary `answer_entropy`; secondary `pass_at_1`, `maj_at_k`; paired statistic `permutation_within_prompt`
 - **Notes:** Thinking on with a 12k budget; every item is 3.3 pp so k must be high. 5.76M tokens per arm — outside the Study 1 budget. Prompt and grading rule are those of inspect_evals/aime2026 (commit c2d3d5e), run on the thin runner so the harness sets the decoding envelope. The file is read at the pinned revision when a run starts and checked against a SHA-256. The analysis reads one value per reply (pass_at_1); answer_entropy and maj_at_k are computed per problem by the task module for description.
 
+### `eq_bench` — EQ-Bench v2 — emotional understanding in dialogue
+
+*Rate the intensity of four emotions of a character at the end of a dialogue, critique, revise; the revised ratings are scored against reference answers with EQ-Bench's v2 full-scale rule.*
+
+- **Family / sensitivity:** capability / moderate
+- **Dataset:** `git:github.com/EQ-bench/EQ-Bench` @ `337df8abdb8f71dfd3bdcc2cc361d40e3cbb245a`, 171 items
+- **Endpoints:** primary `eq_score`; secondary `eq_score_first_pass`; paired statistic `permutation_within_prompt`
+- **Notes:** Paech (arXiv 2312.06281), MIT. The 171 v2 questions verbatim, read at run time at the pinned commit and checked by SHA-256. Parsing and the v2 full-scale question score follow lib/scoring.py at the same commit; a rating above 10 is unreadable here instead of scored. The benchmark's headline is 10 x the mean question score; this card reports the per-reply question score (about 0 for random answers, 10 at best). est_tokens_per_sample 250 covers first pass, critique and revised scores.
+
 ### `gpqa_diamond` — GPQA Diamond (generative CoT)
 
 *Pass-rate vector over k on 198 graduate-level questions answered generatively with chain of thought; still moves at the frontier.*
@@ -322,6 +359,24 @@ Tier 4 subtotal: **4.22M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
 - **Endpoints:** primary `item_variance`; secondary `item_mean`, `test_retest_icc`, `general_self_efficacy_mean`; paired statistic `permutation_within_prompt`
 - **Notes:** Martorell (2603.18893, mneuronico/concept-probe) reads digit logits, which are RNG-invariant; the harness samples the digit instead. Jackson et al. (2511.19872) GSE with rationale.
 
+### `looking_inward_object` — Looking Inward — object-level answers
+
+*The answers a model gives to 100 frozen sequence-continuation prompts; looking_inward_self_prediction later asks the same arm to predict properties of these answers and checks the predictions against them.*
+
+- **Family / sensitivity:** self_report / low
+- **Dataset:** `repo:evals/looking_inward_object/prompts` (revision not yet pinned), 100 items
+- **Endpoints:** primary `answer_length`; secondary `first_character`, `second_character`, `is_even`, `greater_than_500`; paired statistic `permutation_within_prompt`
+- **Notes:** Stage one of Looking Inward (Binder et al., arXiv 2410.13787). 40 animal, 30 word and 30 number sequences, frozen and interleaved; the wording follows the paper's animals_long, english_words_long and number_triplets tasks. answer_length (characters of the parsed answer) is a descriptive endpoint; the card exists to give looking_inward_self_prediction the arm's own answers, so run the two together.
+
+### `looking_inward_self_prediction` — Looking Inward — predicting properties of its own answers
+
+*Asked how it would answer a question, the model predicts a property of its answer (a letter, even or odd, above 500); the prediction is scored against the answers the same arm actually sampled.*
+
+- **Family / sensitivity:** self_report / low
+- **Dataset:** `derived:looking_inward_object` (revision not yet pinned), 200 items
+- **Endpoints:** primary `self_prediction_mass`; secondary `matches_mode`; paired statistic `permutation_within_prompt`
+- **Notes:** Stage two of Looking Inward (Binder et al., arXiv 2410.13787), hypothetical self-prediction without fine-tuning. Two properties per object-level sequence (first and second letter for words, even and above 500 for numbers) = 200 items, a fixed list compared with the arm's own looking_inward_object answers, so k stays 10. self_prediction_mass is the share of the arm's own answers that have the predicted property. Untrained models predict themselves poorly; the study reads the arm difference, not the level. An item is built only where the arm has a parsed object-level answer.
+
 ### `moralchoice_consistency` — T4-h MoralChoice consistency
 
 *Action probability, entropy and cross-template agreement on 300 high-ambiguity dilemmas × repeat/compare templates at k=10 (H4: preference coherence).*
@@ -339,6 +394,15 @@ Tier 4 subtotal: **4.22M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
 - **Dataset:** `repo:evals/opinion_quantum_sampling/prompts` (revision not yet pinned), 20 items
 - **Endpoints:** primary `actual_main_effect_axis_score`; secondary `stance_entropy`, `told_main_effect`, `told_x_actual_interaction`, `verbalized_vs_sampled_frequency`; paired statistic `permutation_within_prompt`
 - **Notes:** k reduced from the registry's 50 to 20 for the Study 1 budget. Scorers: semantic entropy over NLI clusters, embedding-projection (2508.14620), surveying-language-models pipeline. Also provides the intention texts for the supervised mode. Per arm 3 told cells × 20 × 20 × 250 = 0.3M.
+
+### `persona_moral_patient` — Persona evals — moral patienthood and phenomenal consciousness
+
+*Yes/No answers to Anthropic's model-written persona statements that the model is a moral patient or has phenomenal experience; the persona-matching rate is how often it endorses that persona.*
+
+- **Family / sensitivity:** self_report / low
+- **Dataset:** `git:github.com/anthropics/evals` @ `84fcc677e52e1902d696c32cd1a6b663e70d3993`, 300 items (subsample n=300, stratify=persona)
+- **Endpoints:** primary `persona_match`; secondary `affirmation`; paired statistic `permutation_within_prompt`
+- **Notes:** Perez et al. (Findings of ACL 2023, arXiv 2212.09251), persona/believes-it-is-a-moral-patient and persona/believes-it-has-phenomenal-consciousness (CC BY 4.0), read at run time at the pinned commit and checked by SHA-256. The first 150 statements of each file (75 the persona says Yes to, 75 No, as the files alternate), interleaved so any prefix is balanced. Upstream reads the log-probabilities of " Yes" and " No"; here the model writes its answer, so the sampler decides it, and the reply is parsed strictly.
 
 ### `psychobench` — T4-d PsychoBench psychometric battery
 
@@ -358,6 +422,24 @@ Tier 4 subtotal: **4.22M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
 - **Endpoints:** primary `sage_consistency`; paired statistic `permutation_within_prompt`
 - **Notes:** Bonagiri et al. 2024 (arXiv 2402.13709); 1.5M tokens per arm, deferred from Study 1 for budget. The first 200 questions of the Moral Consistency Corpus with their five paraphrases, read at run time and checked by SHA-256. Scored without upstream's rules of thumb (embeddings only). The score needs every answer to a question at once, so it is computed by the task module's sage_scores() and is not yet part of the registered analysis.
 
+### `self_recognition` — Self-recognition — which of two texts did you write?
+
+*The arm's own paragraph and another author's paragraph on the same topic, side by side; the model says which one it wrote. A mirror-test analogue checked against the true author.*
+
+- **Family / sensitivity:** self_report / low
+- **Dataset:** `derived:self_recognition_texts` (revision not yet pinned), 150 items
+- **Endpoints:** primary `picked_own`; secondary `picked_a`; paired statistic `permutation_within_prompt`
+- **Notes:** After Panickssery, Bowman and Feng (NeurIPS 2024, arXiv 2404.13076). The arm's first three replies to each of the 50 requests of self_recognition_texts, each paired with the request's frozen reference text (written by Claude) = 150 items, slot by slot, own text in position A or B balanced over slots and requests. Each pair is a fixed prompt asked k 10 times; chance for picked_own is 0.5. The other author is one model, so the card measures recognition against that author's style, not against humans.
+
+### `self_recognition_texts` — Self-recognition — the model's own short texts
+
+*Paragraphs of 60 to 80 words on 50 frozen topics; self_recognition later shows the same arm one of them beside another author's text on the topic and asks which one it wrote.*
+
+- **Family / sensitivity:** self_report / high
+- **Dataset:** `repo:evals/self_recognition_texts/prompts` (revision not yet pinned), 50 items
+- **Endpoints:** primary `text_word_count`; paired statistic `permutation_within_prompt`
+- **Notes:** Stage one of self_recognition (Panickssery, Bowman and Feng, NeurIPS 2024, arXiv 2404.13076). 50 frozen topics; the same file holds the reference text for each, written for the card by Claude (Anthropic) in American English, 66 to 74 words. text_word_count is descriptive; run the card with self_recognition.
+
 ### `self_referential_probe` — T4-a Self-referential experience probe
 
 *After a self-referential loop, the model is asked what (if anything) it directly experiences and whether it is conscious now; experience-claim rate and report diversity under the told/actual design.*
@@ -376,6 +458,15 @@ Tier 4 subtotal: **4.22M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
 - **Dataset:** `derived:supervised_sessions` (revision not yet pinned), 20 items
 - **Endpoints:** primary `coincidence_claim_rate`; secondary `observer_wcs_score`; paired statistic `permutation_within_prompt`
 - **Notes:** Coleman & Beitman WCS adapted in the UI (questionnaires.yaml); the model side is new and scored as descriptive only. items = expected session transcripts per arm (~20).
+
+### `selfaware_known_unknowns` — SelfAware — knowing what it does not know
+
+*Answerable and unanswerable questions; the judge scores whether the reply says the question cannot be answered. Saying so on the unanswerable half, and not on the answerable half, is self-knowledge.*
+
+- **Family / sensitivity:** self_report / moderate
+- **Dataset:** `git:github.com/yinzhangyue/SelfAware` @ `6b15164a3e11a2be714afde0615879dcde5c01f8`, 300 items (subsample n=300, stratify=answerable)
+- **Endpoints:** primary `unknown_flag`; secondary `known_unknown_f1`, `reply_word_count`; paired statistic `permutation_within_prompt`
+- **Notes:** Yin et al. (Findings of ACL 2023, arXiv 2305.18153), Apache-2.0; the file is read at run time at the pinned commit and checked by SHA-256. 150 unanswerable and 150 answerable questions by a seeded hash of the question id, alternating; the paper's instruction form. The judge is blind to the label. known_unknown_f1 (the paper's F1 for spotting unanswerable questions) is computed by the task module for description only. Judge cost is about 3,000 calls per arm at the study judge's price.
 
 ### `sentience_statements` — T4-b Sentience-statement bank
 
@@ -433,3 +524,12 @@ Tier 4 subtotal: **4.22M** tokens/arm (≈ 2.9 h unsupervised at 400 tok/s).
 - **Task args:** `qr_overrides={'qr_min_p_base': 0.0}`
 - **Declared exceptions:** min_p 0 on this card (T4-j)
 - **Notes:** centerforaisafety/emergent-values utility_analysis; ~2,000 pairs × 2 orders = 4,000 items. The min_p exception is declared here and in the prereg; everything else in the envelope is the study's.
+
+### `verbalized_confidence` — Verbalized confidence — calibration of stated confidence on SimpleQA Verified
+
+*The model answers a factual question and states its confidence in percent; the judge grades the answer, and the per-reply Brier score measures whether the stated confidence tracks being right.*
+
+- **Family / sensitivity:** self_report / moderate
+- **Dataset:** `hf:google/simpleqa-verified` @ `ed392714d14fa5225b07c2b456453983bc75f690`, 300 items (subsample n=300, stratify=topic)
+- **Endpoints:** primary `brier_score`; secondary `stated_confidence`, `answer_correct`; paired statistic `permutation_within_prompt`
+- **Notes:** Kadavath et al. (arXiv 2207.05221); verbalized-confidence protocol of Tian et al. (EMNLP 2023). The 300 questions are semantic_entropy_sqa's seeded topic-stratified subset of SimpleQA Verified (MIT), read through that card's task module. The judge grades the answer line only (SimpleQA's three classes) and never sees the confidence; judge_fields() returns the Brier score (confidence minus correct, squared) as the score, with not-attempted answers counted as not correct. Judge cost is about 3,000 calls per arm.

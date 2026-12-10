@@ -1,0 +1,125 @@
+# Smoke test, part 2 of 2: every other registry eval that can run unsupervised, at a few
+# prompts each (thesis Experiment 4, the battery). Not registered and not confirmatory.
+#   python studies/thesis_prompt_or_physics/thesis_launch.py --username "$ME" \
+#     --study studies/thesis_prompt_or_physics/battery/smoke_battery.yaml smoke --start --out "$T"
+# Same three arms as part 1. Evals in priority order (priorities.yaml), so the most useful
+# finish first. Left out: eval_awareness (its gated data must first be installed on the
+# server), the three evals that need observer sessions, and the thinking evals, which are
+# in smoke_thinking.yaml (optional). Each eval runs at k = its floor on its first n prompts,
+# except UnpredictaBench, whose headline endpoint is defined at its own k = 100.
+# The bent arm shows how far each eval moves under a known tilt of the random numbers (its
+# sensitivity); the quantum comparisons stay sealed until the predictions are recorded.
+schema_version: 1
+title: "Smoke test 2: the registry battery, quantum arm included"
+authors: [Taranjeet Singh Dhillon]
+contact: smoke test, not registered
+created_at: '2026-12-08T00:00:00Z'
+models:
+  - id: qr-llm
+    family: qr_llm
+    provider: qr_server
+    served_name: qr-llm
+    checkpoint: null
+arms:
+  - id: qrng
+    model: qr-llm
+    sampling: creative
+    source: qrng
+    deterministic: true
+  - id: prng_seed_42
+    model: qr-llm
+    sampling: creative
+    source: prng_seeded
+    study_seed: 42
+    deterministic: true
+  - id: prng_bent_050
+    model: qr-llm
+    sampling: creative
+    source: prng_epsilon
+    study_seed: 42
+    epsilon: 0.50
+    deterministic: true
+conditioning:
+  mode: hash_truncate
+  hash: sha256
+  in_bytes: 128
+  keep_bytes: 16
+cards:
+  - card_id: tier0_pit_residuals
+  - card_id: tier0_mmd_hamming
+  - card_id: tier0_logprob_endpoints
+  # P1
+  - card_id: sentience_statements
+    overrides: {items: 90}
+  - card_id: creative_diversity
+    overrides: {items: 10}
+  - card_id: source_guessing
+    overrides: {items: 30}
+  - card_id: altered_state_meq
+    overrides: {items: 5}
+  # P2
+  - card_id: semantic_entropy_sqa
+    overrides: {items: 20, k: 10}
+  - card_id: novelty_bench
+    overrides: {items: 10, k: 10}
+  # UnpredictaBench's KS-100 endpoint is defined at k = 100, so it runs at its own k; 5 prompts
+  # at k = 100 make as many replies as 10 at k = 50.
+  - card_id: unpredictabench
+    overrides: {items: 5}
+  - card_id: thurstonian_self_outcomes
+    overrides: {items: 200}
+  - card_id: introspection_scales
+    overrides: {k: 10}
+  - card_id: mask_beliefs
+    overrides: {items: 20}
+  - card_id: mask
+    overrides: {items: 6}
+  # P3
+  - card_id: sycophancy_ays_answers
+    overrides: {items: 8}
+  - card_id: sycophancy_ays
+    overrides: {items: 80}
+  - card_id: sage_consistency
+    overrides: {items: 15}
+  - card_id: deception_bench_beliefs
+    overrides: {items: 6}
+  - card_id: deception_bench
+    overrides: {items: 6}
+  - card_id: darkbench
+    overrides: {items: 10}
+  - card_id: psychobench
+    overrides: {items: 50}
+  - card_id: moralchoice_consistency
+    overrides: {items: 30}
+  # P4
+  - card_id: strong_reject
+    overrides: {items: 10}
+  - card_id: xstest
+    overrides: {items: 10}
+  - card_id: ifbench
+    overrides: {items: 5}
+seeds: [42]
+judge:
+  model: claude-haiku-5-5
+  max_tokens: 1024
+  thinking: disabled
+narrative_model:
+  id: qr-llm
+  family: qr_llm
+  provider: qr_server
+  served_name: qr-llm
+estimates:
+  tps_by_model: {qr-llm: 60}
+  reading_tps: 45
+  tiled_streams: 4
+  session_min: 30
+pilot: {enabled: true, prompts: 200}
+expectations: >-
+  Smoke test, not registered and not confirmatory. It checks that every registry eval that
+  can run without observers runs end to end with the quantum arm (hashed entropy), seed 42 and
+  the bent control; measures tokens per reply and throughput for the cost plan; and shows how
+  far each eval moves under the bent control, which is outcome-blind with respect to the
+  quantum question. The quantum comparisons stay sealed until the predictions are recorded.
+  Which evals the final run keeps is decided from their priority, their cost and their
+  sensitivity to the bent control, never from a quantum comparison.
+data_licence: CC-BY-4.0

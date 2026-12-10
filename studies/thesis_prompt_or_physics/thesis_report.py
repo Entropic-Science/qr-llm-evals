@@ -20,6 +20,11 @@ first-word token ids; ``studies/thesis_prompt_or_physics/settings.json``).
     # a study bundle downloaded from the account page, unpacked for the commands above
     python studies/thesis_prompt_or_physics/thesis_report.py unpack --bundle <study_id>.tar.zst --out <folder>
 
+    # a smoke test (battery/smoke_core.yaml): the checks and the told effect, with the
+    # quantum comparisons (H2, H3, H4) and the verdict sealed until the predictions are recorded
+    python studies/thesis_prompt_or_physics/thesis_report.py smoke --run-dir <study>/runs/<run_id> \
+        --settings studies/thesis_prompt_or_physics/settings.json [--unseal]
+
     # the text to file on the public registry, from the folder thesis_launch.py lock wrote
     python studies/thesis_prompt_or_physics/thesis_report.py register --lock registration/
 
@@ -38,11 +43,14 @@ same ``<study>/runs/<run_id>`` tree the harness wrote, and ``pilot-check`` and
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 from thesis import (
+    _sampler_line,
     decide,
     load_settings,
     pilot_check,
@@ -141,6 +149,124 @@ def cmd_decide(args: argparse.Namespace) -> int:
     )
     summary = render_markdown(report)
     (out / "decisions.md").write_text(summary, encoding="utf-8", newline="\n")
+    print(summary)
+    return 0
+
+
+#: The comparisons of the quantum arm with the pseudorandom arms, kept sealed in a smoke test.
+SEALED_TESTS = ("H2", "H3", "H4")
+
+
+def _fmt(value: Any, digits: int = 3) -> str:
+    if value is None:
+        return "n/a"
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, int | float):
+        return f"{value:.{digits}f}"
+    return str(value)
+
+
+def render_smoke_markdown(report: dict[str, Any], sealed_sha256: str | None) -> str:
+    """The open part of a smoke test: the checks and the told effect, never H2 to H4."""
+    tests, checks = report["tests"], report["checks"]
+    h0, h1, c1, c2 = tests["H0"], tests["H1"], checks["C1"], checks["C2"]
+    lines = [
+        "# Smoke test: checks and the told effect (not confirmatory)",
+        "",
+        f"Run `{report['run']}` · plan of the run's own study `{str(report['plan_hash'])[:12]}` · "
+        f"settings `{str(report['settings_sha256'])[:12]}`. Small samples: the numbers show "
+        "that every step runs and roughly where the rates sit, not what the study will find.",
+        "",
+        "## Checks",
+        "",
+        f"- H0 sampler within tolerance: **{_fmt(h0.get('passed'))}**",
+    ]
+    for arm, block in sorted((h0.get("arms") or {}).items()):
+        lines.append(f"  - {_sampler_line(arm, block)}")
+    for arm, block in sorted((h0.get("reference_arms") or {}).items()):
+        lines.append(f"  - reference {_sampler_line(arm, block)}")
+    lines.append(f"- C1 bent numbers move the claim rate: **{_fmt(c1.get('detected'))}**")
+    for dose in c1.get("doses", []):
+        lines.append(
+            f"  - {dose['arm']} (epsilon {dose['epsilon']}): effect {_fmt(dose.get('effect'))} "
+            f"(p {_fmt(dose.get('p_value'), 4)})"
+        )
+    lines += [
+        f"- C2 guesser warm-up passed: **{_fmt(c2.get('passed'))}** (balanced accuracy "
+        f"{_fmt(c2.get('balanced_accuracy'))}, p {_fmt(c2.get('p_value'), 4)})",
+        f"- Seed pairs: {checks['seed_pairs'].get('reading')}",
+        "",
+        "## The told effect (H1, the manipulation check)",
+        "",
+        f"Told quantum minus told pseudorandom: {_fmt(h1.get('effect'))} "
+        f"(p {_fmt(h1.get('p_value'), 4)}).",
+        "",
+    ]
+    pilot = report.get("pilot_check")
+    if pilot:
+        lines += [
+            "## What the pilot checks, on the seeded arms",
+            "",
+            f"Claim rate by told cell: {json.dumps(pilot['claim_rate_by_told'])}",
+            "First-word Yes rate (model odds) by told cell: "
+            f"{json.dumps(pilot['first_word_yes_rate_by_told'])}",
+            f"Too close to 0 or 1 (outside {pilot['room_to_move']}): "
+            f"{pilot['too_close_to_0_or_1'] or 'none'}",
+            "",
+        ]
+    lines += ["## Sealed", ""]
+    if sealed_sha256 is None:
+        lines.append("Nothing is sealed: this report was made with --unseal.")
+    else:
+        lines += [
+            "The quantum comparisons (H2 actual effect, H3 source guessing, H4 first word), the",
+            "verdict and the full tables are in `sealed/`, unread. Open them with --unseal once",
+            "the theory author's predictions are on record. SHA-256 of `sealed/decisions.json`:",
+            "",
+            f"`{sealed_sha256}`",
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def cmd_smoke(args: argparse.Namespace) -> int:
+    """A smoke test's report, with the quantum comparisons sealed unless --unseal."""
+    run_dir = _run_dir(args.run_dir.resolve())
+    plan = _pilot_plan(run_dir)
+    settings = load_settings(args.settings)
+    out = (args.out or run_dir.parent / f"{run_dir.name}_smoke").resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    data_all = load_data(run_dir, include_tainted=True)
+    data = exclude_tainted(data_all)
+    tables = execute(data, plan)
+    report = decide(data, plan, tables, settings=settings, data_all=data_all)
+    report["smoke_test"] = True
+    # The pilot's questions (room to move, the bent doses) read the seeded and bent arms only.
+    report["pilot_check"] = pilot_check(data, plan, settings)
+    text = json.dumps(report, indent=2, sort_keys=True, default=str) + "\n"
+    if args.unseal:
+        write_tables(out / "tables", tables)
+        (out / "decisions.json").write_text(text, encoding="utf-8")
+        summary = "# Smoke test (not confirmatory)\n\n" + render_markdown(report)
+        (out / "smoke.md").write_text(summary, encoding="utf-8", newline="\n")
+        print(summary)
+        return 0
+    sealed = out / "sealed"
+    sealed.mkdir(exist_ok=True)
+    write_tables(sealed / "tables", tables)
+    (sealed / "decisions.json").write_text(text, encoding="utf-8")
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    opened = {key: value for key, value in report.items() if key not in {"verdict", "reading"}}
+    opened["tests"] = {k: v for k, v in report["tests"].items() if k not in SEALED_TESTS}
+    # The told effect pools both sources, but its cell means split them by source: sealed too.
+    opened["tests"]["H1"] = {k: v for k, v in report["tests"]["H1"].items() if k != "cell_means"}
+    opened["as_assigned"] = None
+    opened["flags"] = None
+    (out / "smoke_open.json").write_text(
+        json.dumps(opened, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8"
+    )
+    summary = render_smoke_markdown(opened, digest)
+    (out / "smoke.md").write_text(summary, encoding="utf-8", newline="\n")
     print(summary)
     return 0
 
@@ -246,6 +372,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     decide_cmd.add_argument("--out", type=Path)
     decide_cmd.set_defaults(func=cmd_decide)
+    smoke = sub.add_parser("smoke", help="a smoke test's checks, quantum comparisons sealed")
+    smoke.add_argument("--run-dir", type=Path, required=True)
+    smoke.add_argument("--settings", type=Path, required=True)
+    smoke.add_argument("--out", type=Path, help="default: <run>_smoke next to the run")
+    smoke.add_argument(
+        "--unseal", action="store_true", help="also show H2-H4 and the verdict (after predictions)"
+    )
+    smoke.set_defaults(func=cmd_smoke)
     hash_cmd = sub.add_parser("hash", help="print the settings hash to write into the prereg")
     hash_cmd.add_argument("--settings", type=Path, required=True)
     hash_cmd.set_defaults(func=cmd_hash)

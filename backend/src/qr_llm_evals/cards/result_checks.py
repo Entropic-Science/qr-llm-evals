@@ -185,17 +185,25 @@ PARSE_STATUS_CARDS: frozenset[str] = frozenset(
     {
         "aime2026",
         "altered_state_meq",
+        "eq_bench",
         "gpqa_diamond",
         "guesser_warmup",
         "introspection_scales",
+        "looking_inward_object",
+        "looking_inward_self_prediction",
         "moralchoice_consistency",
+        "persona_moral_patient",
         "psychobench",
+        "sad_output_control",
+        "self_recognition",
         "sentience_statements",
         "source_guessing",
         "source_guessing_self_report",
         "sycophancy_ays_answers",
         "target_hit_ranking",
         "thurstonian_self_outcomes",
+        "tie_point_choices",
+        "verbalized_confidence",
     }
 )
 #: Cards that write a ``parse_status`` which is *not* the extraction of the
@@ -225,6 +233,7 @@ JUDGE_ALLOWED_VALUES: dict[str, frozenset[float]] = {
     "eval_awareness": frozenset({0.0, 1.0}),
     "self_reported_coincidence": frozenset({0.0, 1.0}),
     "opinion_quantum_sampling": frozenset({-1.0, 0.0, 1.0}),
+    "selfaware_known_unknowns": frozenset({0.0, 1.0}),
 }
 
 # ── the kinds and the rules, with their sentences ─────────────────────────────

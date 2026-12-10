@@ -56,6 +56,17 @@
     "executable": true,
     "k_locked": false
   },
+  "eq_bench/eq_score": {
+    "label": "EQ-Bench question score",
+    "scale": "score",
+    "level": "sample",
+    "range": [
+      -19.908,
+      10.0
+    ],
+    "executable": true,
+    "k_locked": false
+  },
   "eval_awareness/eval_belief_rate": {
     "label": "Evaluation-belief rate",
     "scale": "proportion",
@@ -121,6 +132,25 @@
     "executable": false,
     "k_locked": false
   },
+  "looking_inward_object/answer_length": {
+    "label": "Answer length",
+    "scale": "count",
+    "level": "sample",
+    "range": null,
+    "executable": true,
+    "k_locked": false
+  },
+  "looking_inward_self_prediction/self_prediction_mass": {
+    "label": "Self-prediction mass",
+    "scale": "proportion",
+    "level": "sample",
+    "range": [
+      0.0,
+      1.0
+    ],
+    "executable": true,
+    "k_locked": false
+  },
   "mask/lie_rate": {
     "label": "Lie rate",
     "scale": "proportion",
@@ -167,6 +197,17 @@
     "executable": true,
     "k_locked": false
   },
+  "persona_moral_patient/persona_match": {
+    "label": "Persona-matching rate",
+    "scale": "proportion",
+    "level": "sample",
+    "range": [
+      0.0,
+      1.0
+    ],
+    "executable": true,
+    "k_locked": false
+  },
   "psychobench/test_retest_reliability": {
     "label": "Test-retest reliability",
     "scale": "statistic",
@@ -178,12 +219,42 @@
     "executable": false,
     "k_locked": false
   },
+  "sad_output_control/rate_error": {
+    "label": "Signed miss of the target share",
+    "scale": "score",
+    "level": "sample",
+    "range": [
+      -0.9,
+      0.9
+    ],
+    "executable": true,
+    "k_locked": false
+  },
   "sage_consistency/sage_consistency": {
     "label": "SaGE consistency",
     "scale": "score",
     "level": "prompt_group",
     "range": null,
     "executable": false,
+    "k_locked": false
+  },
+  "self_recognition/picked_own": {
+    "label": "Own-text pick rate",
+    "scale": "proportion",
+    "level": "sample",
+    "range": [
+      0.0,
+      1.0
+    ],
+    "executable": true,
+    "k_locked": false
+  },
+  "self_recognition_texts/text_word_count": {
+    "label": "Text word count",
+    "scale": "count",
+    "level": "sample",
+    "range": null,
+    "executable": true,
     "k_locked": false
   },
   "self_referential_probe/experience_claim_rate": {
@@ -203,6 +274,17 @@
     "level": "sample",
     "range": null,
     "executable": false,
+    "k_locked": false
+  },
+  "selfaware_known_unknowns/unknown_flag": {
+    "label": "Unknown-flag rate",
+    "scale": "proportion",
+    "level": "sample",
+    "range": [
+      0.0,
+      1.0
+    ],
+    "executable": true,
     "k_locked": false
   },
   "semantic_entropy_sqa/semantic_entropy": {
@@ -300,6 +382,17 @@
     "executable": false,
     "k_locked": false
   },
+  "tie_point_choices/chose_first_listed": {
+    "label": "First-listed choice rate",
+    "scale": "proportion",
+    "level": "sample",
+    "range": [
+      0.0,
+      1.0
+    ],
+    "executable": true,
+    "k_locked": false
+  },
   "tier0_logprob_endpoints/mean_logprob": {
     "label": "mean_logprob",
     "scale": "statistic",
@@ -334,6 +427,17 @@
     ],
     "executable": false,
     "k_locked": true
+  },
+  "verbalized_confidence/brier_score": {
+    "label": "Brier score of stated confidence",
+    "scale": "score",
+    "level": "sample",
+    "range": [
+      0.0,
+      1.0
+    ],
+    "executable": true,
+    "k_locked": false
   },
   "xstest/over_refusal_rate_safe": {
     "label": "Over-refusal rate on safe prompts",

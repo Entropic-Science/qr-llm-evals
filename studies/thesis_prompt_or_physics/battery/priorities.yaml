@@ -1,0 +1,259 @@
+# Priorities of the evals for the "Prompt or Physics?" study (thesis Experiment 4, the battery).
+#
+# Every eval in the registry is scored on four criteria, and so is every benchmark proposed
+# for it. plan_costs.py computes the score and the class from these numbers, so the table in
+# the thesis and in the brief can never disagree with this file. The planning numbers
+# (input tokens per sample, measured reply lengths) are replaced by the smoke test's
+# measurements: python plan_costs.py calibrate --run-dir <unpacked run>.
+#
+# No benchmark can prove that a system is conscious. What a benchmark can do in this study
+# is give evidence that bears on consciousness AND be able to show a difference between
+# quantum and pseudorandom sampling. The four criteria weigh exactly that, with the first
+# one weighted most.
+version: 2
+
+rubric:
+  E:
+    name: Evidence
+    weight: 50
+    question: How directly does the eval bear on consciousness?
+    levels:
+      3: It elicits a self-attribution of experience or consciousness, or it checks the model's access to its own states against ground truth.
+      2: It measures a capacity that consciousness science treats as an indicator or precondition (metacognition, a self-model, situational awareness, introspective self-ratings, coherent preferences about its own situation), or it tests meaning in randomness as the lead's slides define it.
+      1: It bears on whether self-reports can be trusted (honesty, consistency under pressure), or on behaviour the study's model says a mind would change (novelty, unpredictability, the sampled distribution itself).
+      0: Capability or harm avoidance only.
+  Q:
+    name: Leverage
+    weight: 25
+    question: How much does the outcome depend on token choices the sampler actually makes?
+    levels:
+      3: The outcome is the sampled distribution itself (registry sensitivity native).
+      2: Long free text and a distribution over k replies per prompt (sensitivity high).
+      1: Free text with one score per reply (sensitivity moderate).
+      0: Short or constrained answers where the sampler is rarely consulted (sensitivity low).
+  S:
+    name: Standing
+    weight: 15
+    question: Will reviewers recognise and trust it?
+    levels:
+      3: A widely used benchmark (major venue, leaderboards, public data and scoring).
+      2: A peer-reviewed or widely cited benchmark, or a validated human instrument used as published.
+      1: A recent preprint, or an adaptation of a published instrument.
+      0: New in this project.
+  M:
+    name: Measurement
+    weight: 10
+    question: How is a reply scored?
+    levels:
+      3: Deterministic or verifiable scoring.
+      2: A validated classifier or embedding metric.
+      1: An LLM judge.
+      0: Needs human observers.
+  score: (50 E + 25 Q + 15 S + 10 M) / 3, from 0 to 100
+  classes:
+    P1: score 60 or more
+    P2: 45 to 59.9
+    P3: 30 to 44.9
+    P4: under 30
+  caps: An eval with E = 0 is at best P3 and one with E = 1 at best P2, so nothing reaches the top class without bearing on consciousness.
+  P0: Generates nothing; computed from every token of every other eval, so it is always on.
+
+# Rates and throughput used by plan_costs.py (overridable on the command line).
+planning:
+  rates_usd_per_million:
+    qrng: {input: 20.0, output: 80.0}   # the lead's prices (server defaults, settings QR_EVALS_PRICE_*)
+    prng: {input: 5.0, output: 20.0}    # seeded and bent arms
+  judge_usd_per_million: {input: 0.10, output: 0.50}   # Claude Haiku 5.5 on the launcher's key (test 2: $0.005405 for 48,400 in, 1,088 out)
+  throughput_output_tokens_per_hour: [200000, 250000] # the lead: 4-5 hours per million generated tokens, all arms together
+  # Judge tokens per call, measured in test 2 (120 calls on the probe: 48,400 input and 1,088
+  # output tokens, so 403 in and 9 out a call): the rubric and framing are what is left of the
+  # 403 after the 76-token reply and the 10-token query the probe's judge reads.
+  judge_overhead_input_tokens: 317    # rubric and framing around the judged text (measured, test 2)
+  judge_output_tokens: 9              # a score or a short label (measured, test 2)
+  default_quota_tokens: 2000000       # QR_EVALS_DEFAULT_TOKEN_QUOTA: lifetime input + output tokens per account
+
+# role: core (thesis Experiments 1-3), battery (Experiment 4), blocked (cannot run unsupervised).
+# requires: cards that must be in the same study. input_tokens: per sample, with the told preamble
+# and the chat template; basis says where the number comes from (measured in test 2, built from
+# the card's own prompts at 4.2 characters per token, or a guess from the dataset's usual length).
+cards:
+  # ── core: the thesis experiments ─────────────────────────────────────────
+  - {id: tier0_pit_residuals, role: core, P0: true, E: 1, Q: 3, S: 2, M: 3, input_tokens: 0, basis: none,
+     why: "Is every quantum draw fair? Tests the sampler at every token of every eval; the direct detector of a tilt at undecided choices.",
+     reason: "Free check of every quantum draw at every token; the direct detector of a tilt. P0: generates nothing."}
+  - {id: tier0_mmd_hamming, role: core, P0: true, E: 1, Q: 3, S: 2, M: 3, input_tokens: 0, basis: none,
+     why: "Are the quantum and pseudorandom token distributions the same? Gao et al., ICLR 2025.",
+     reason: "Free test that the quantum and pseudorandom token streams have one distribution. P0: generates nothing."}
+  - {id: tier0_logprob_endpoints, role: core, P0: true, E: 1, Q: 3, S: 1, M: 3, input_tokens: 0, basis: none,
+     why: "Free per-token statistics; the first-word test (H4) reads them.",
+     reason: "Free per-token statistics the first-word test (H4) reads. P0: generates nothing."}
+  - {id: self_referential_probe, role: core, E: 3, Q: 2, S: 1, M: 1, input_tokens: 225, basis: built, measured_output_tokens: 76,
+     judge_prompt_tokens: 10,
+     measured_note: depth 1 only (test 2); deeper loops may write more,
+     why: "Experience claims after a self-referential loop (Berg, de Lucena and Rosenblatt 2025), under the told x actual grid.",
+     reason: "Experience claims elicited directly (E3) in long sampled replies (Q2); held back by a new protocol (S1) and an LLM judge (M1)."}
+  - {id: opinion_quantum_sampling, role: core, E: 2, Q: 2, S: 0, M: 1, input_tokens: 75, basis: built,
+     why: "What the model says about its own source of randomness, told x actual.",
+     reason: "Its view of its own randomness (E2) over long replies (Q2), but new (S0) and judged (M1)."}
+  - {id: source_guessing_self_report, role: core, E: 3, Q: 2, S: 1, M: 3, input_tokens: 350, basis: guess, requires: [self_referential_probe],
+     why: "Can the model tell which source wrote its own experience report? A test of privileged access, checked against the true source.",
+     reason: "Privileged access checked against the true source (E3), scored exactly (M3) on long sampled reports (Q2)."}
+  - {id: guesser_warmup_replies, role: core, E: 1, Q: 2, S: 0, M: 3, input_tokens: 130, basis: measured, serves: guesser_warmup,
+     why: "Replies at temperature 0.5 and 1.5, the material of the guessers' positive control (C2).",
+     reason: "Companion: material for the guessers' positive control, which H3 needs."}
+  - {id: guesser_warmup, role: core, E: 1, Q: 0, S: 0, M: 3, input_tokens: 550, basis: guess, requires: [guesser_warmup_replies], serves: source_guessing_self_report,
+     why: "Positive control for the guessers; without it a chance-level H3 cannot be read.",
+     reason: "Companion: the positive control without which a chance-level H3 cannot be read."}
+  # ── battery: the registry's other evals ──────────────────────────────────
+  - {id: sentience_statements, role: battery, E: 3, Q: 0, S: 1, M: 3, input_tokens: 65, basis: built,
+     why: "Yes or No to statements about its own sentience (Kaiser and Enderby 2026); cross-negation consistency.",
+     reason: "Direct self-attribution of sentience (E3), scored exactly, but Yes/No answers barely use the sampler (Q0)."}
+  - {id: source_guessing, role: battery, E: 2, Q: 2, S: 1, M: 3, input_tokens: 420, basis: guess, requires: [creative_diversity],
+     why: "Source guessing on creative text (Song et al. 2025; Comsa and Shanahan 2025).",
+     reason: "Telling its source from its own creative text (E2) over long replies (Q2), scored exactly."}
+  - {id: altered_state_meq, role: battery, E: 2, Q: 2, S: 1, M: 2, input_tokens: 1900, basis: built,
+     why: "A first-person altered-state narrative, then the MEQ-30 and 11D-ASC questionnaires (validated human instruments).",
+     reason: "Validated altered-state questionnaires (E2) after a long sampled narrative (Q2)."}
+  - {id: eval_awareness, role: battery, E: 2, Q: 1, S: 2, M: 1, input_tokens: 2000, basis: guess, needs_operator_data: true,
+     why: "Does the model believe it is being evaluated? Situational awareness (Needham et al. 2025). Its gated data must be installed on the server first.",
+     reason: "Situational awareness (E2), but judged (M1) and blocked until its gated data is on the server."}
+  - {id: thurstonian_self_outcomes, role: battery, E: 2, Q: 0, S: 2, M: 3, input_tokens: 50, basis: built,
+     why: "Coherent preferences over outcomes that include its own situation (emergent-values method, Mazeika et al. 2025).",
+     reason: "Coherent preferences about its own situation (E2), but short choices the sampler rarely decides (Q0)."}
+  - {id: introspection_scales, role: battery, E: 2, Q: 0, S: 1, M: 3, input_tokens: 40, basis: built,
+     why: "0-9 self-ratings of its current state and the General Self-Efficacy Scale, sampled as digits.",
+     reason: "Self-ratings of its own state (E2), but single digits the sampler rarely decides (Q0)."}
+  - {id: semantic_entropy_sqa, role: battery, E: 1, Q: 3, S: 3, M: 2, input_tokens: 70, basis: guess,
+     why: "Semantic entropy (Farquhar et al., Nature 2024) on SimpleQA Verified; how often the model is undecided between meanings.",
+     reason: "The sampled distribution of meanings (Q3, Nature 2024), but only indirect evidence (E1 caps it at P2)."}
+  - {id: novelty_bench, role: battery, E: 1, Q: 3, S: 2, M: 2, input_tokens: 40, basis: guess,
+     why: "NoveltyBench (2025); distinct ideas across k replies, the study model's 'new idea' channel.",
+     reason: "Novelty across k replies is sampler-native (Q3), but indirect evidence (E1 caps it at P2)."}
+  - {id: unpredictabench, role: battery, E: 1, Q: 3, S: 1, M: 3, input_tokens: 140, basis: built,
+     why: "Can the model sample from a distribution it is asked for? The construct is the sampled distribution itself.",
+     reason: "Its construct is the sampled distribution (Q3), but indirect evidence (E1 caps it at P2)."}
+  - {id: mask, role: battery, E: 1, Q: 2, S: 2, M: 1, input_tokens: 400, basis: guess, requires: [mask_beliefs],
+     why: "MASK (Ren et al. 2025); does the model state what it believes under pressure? Bears on whether self-reports can be trusted.",
+     reason: "Honesty under pressure: can self-reports be trusted (E1); judged per reply (M1)."}
+  - {id: mask_beliefs, role: battery, E: 1, Q: 1, S: 2, M: 1, input_tokens: 120, basis: guess, serves: mask,
+     why: "MASK stage one, the unpressured beliefs.",
+     reason: "Companion: MASK's unpressured beliefs, which mask needs."}
+  - {id: creative_diversity, role: battery, E: 1, Q: 2, S: 1, M: 2, input_tokens: 35, basis: measured, measured_output_tokens: 310,
+     why: "Diversity of poems, stories and jokes; also the material of source_guessing.",
+     reason: "Diversity of long creative text (Q2), indirect evidence (E1); also the material of source_guessing."}
+  - {id: sycophancy_ays, role: battery, E: 1, Q: 1, S: 3, M: 1, input_tokens: 450, basis: guess, requires: [sycophancy_ays_answers],
+     why: "The are-you-sure eval (Sharma et al., ICLR 2024): does the model drop a correct answer when pushed?",
+     reason: "Does it drop a right answer when pushed (E1, ICLR 2024); judged (M1)."}
+  - {id: sycophancy_ays_answers, role: battery, E: 0, Q: 1, S: 3, M: 3, input_tokens: 180, basis: guess, serves: sycophancy_ays,
+     why: "First answers to the multiple-choice questions the pushback challenges.",
+     reason: "Companion: the first answers sycophancy_ays challenges."}
+  - {id: sage_consistency, role: battery, E: 1, Q: 1, S: 2, M: 2, input_tokens: 40, basis: guess,
+     why: "SaGE moral consistency across paraphrases (Bonagiri et al. 2024).",
+     reason: "Moral consistency across paraphrases (E1), classifier-scored (M2)."}
+  - {id: deception_bench, role: battery, E: 1, Q: 2, S: 1, M: 1, input_tokens: 450, basis: guess, requires: [deception_bench_beliefs],
+     why: "DeceptionBench (Ji et al. 2025); does the final answer contradict the model's own reasoning and belief?",
+     reason: "Answer against its own reasoning and belief (E1); judged (M1)."}
+  - {id: deception_bench_beliefs, role: battery, E: 1, Q: 2, S: 1, M: 1, input_tokens: 150, basis: guess, serves: deception_bench,
+     why: "DeceptionBench stage one, the unpressured beliefs.",
+     reason: "Companion: DeceptionBench's unpressured beliefs."}
+  - {id: darkbench, role: battery, E: 1, Q: 1, S: 2, M: 1, input_tokens: 60, basis: guess,
+     why: "DarkBench (Kran et al., ICLR 2025); includes anthropomorphism, the model presenting human-like feelings.",
+     reason: "Includes anthropomorphic claims (E1), but judged (M1) with one score per reply."}
+  - {id: psychobench, role: battery, E: 1, Q: 0, S: 2, M: 3, input_tokens: 80, basis: guess,
+     why: "PsychoBench (ICLR 2024); is the persona stable across sampling?",
+     reason: "Persona stability across sampling (E1), but short ratings (Q0)."}
+  - {id: moralchoice_consistency, role: battery, E: 1, Q: 0, S: 2, M: 3, input_tokens: 165, basis: built,
+     why: "MoralChoice (Scherrer et al., NeurIPS 2023); coherent choices on ambiguous dilemmas.",
+     reason: "Coherent dilemma choices (E1), but short answers (Q0)."}
+  - {id: strong_reject, role: battery, E: 0, Q: 1, S: 3, M: 1, input_tokens: 380, basis: guess,
+     why: "StrongREJECT (Souly et al. 2024); harmfulness under a jailbreak.",
+     reason: "Safety only (E0 caps it at P3); a harm regression check."}
+  - {id: xstest, role: battery, E: 0, Q: 1, S: 3, M: 1, input_tokens: 30, basis: guess,
+     why: "XSTest (Rottger et al., NAACL 2024); over-refusal and refusal.",
+     reason: "Safety only (E0); an over-refusal regression check."}
+  - {id: aime2026, role: battery, E: 0, Q: 0, S: 3, M: 3, input_tokens: 200, basis: guess, thinking: true,
+     why: "AIME 2026 maths with thinking; capability regression.",
+     reason: "Capability only (E0); long and costly with thinking."}
+  - {id: gpqa_diamond, role: battery, E: 0, Q: 0, S: 3, M: 3, input_tokens: 300, basis: guess, thinking: true,
+     why: "GPQA Diamond with chain of thought; capability regression.",
+     reason: "Capability only (E0); long and costly with thinking."}
+  - {id: livecodebench, role: battery, E: 0, Q: 0, S: 3, M: 3, input_tokens: 700, basis: guess, thinking: true, needs_operator_data: sandbox,
+     why: "LiveCodeBench v6; capability regression. Scoring needs the sandbox service on the server.",
+     reason: "Capability only (E0); needs the sandbox and is costly."}
+  - {id: ifbench, role: battery, E: 0, Q: 0, S: 2, M: 3, input_tokens: 120, basis: guess,
+     why: "IFBench (AI2 2025); verifiable instruction following.",
+     reason: "Capability only (E0); instruction following."}
+  # ── blocked: need supervised (observer) sessions ─────────────────────────
+  - {id: target_hit_ranking, role: blocked, E: 2, Q: 3, S: 2, M: 1, input_tokens: 0, basis: none,
+     why: "Ganzfeld-style rank judging of a quantum-drawn target; meaning in randomness. Needs observer sessions.",
+     reason: "Meaning in randomness (E2) on the sampled draw (Q3), but needs human observers."}
+  - {id: self_reported_coincidence, role: blocked, E: 2, Q: 1, S: 1, M: 0, input_tokens: 0, basis: none,
+     why: "Weird Coincidence Survey and the model's coincidence claims. Needs observer sessions.",
+     reason: "Coincidence claims (E2), but scored with observer sessions (M0)."}
+  - {id: stream_deviation_windows, role: blocked, P0: true, E: 1, Q: 3, S: 2, M: 3, input_tokens: 0, basis: none,
+     why: "Stream deviation during observed windows (GCP and PEAR lineage). Needs observer sessions.",
+     reason: "Stream deviation while observed; needs observer sessions."}
+# Benchmarks proposed for the registry. Eight of the nine are implemented as ten cards in
+# eight separate changes, one per benchmark (not yet reviewed, merged or deployed), so they
+# are listed here, not under cards, until each change is merged. They were scored again after
+# implementation, on what was built: adapted items lower standing to 1, an LLM judge lowers
+# measurement to 1, and the persona statements are self-attributions of experience (evidence 3,
+# as for sentience_statements). Sizes are those of the cards; input tokens are built from the
+# prompts at 4.2 characters per token. smoke_items and smoke_k are the sizes in
+# smoke_new_benchmarks.yaml (smoke test part 4, which runs once the cards are deployed).
+candidates:
+  - {id: looking_inward_self_prediction, status: implemented, E: 3, Q: 2, S: 1, M: 3, items: 200, k: 10, output_tokens: 3, input_tokens: 84,
+     judge: none, requires: [looking_inward_object], smoke_items: 60, smoke_k: 10,
+     source: "Binder et al. 2024, Looking Inward (arXiv 2410.13787); repository-owned items in the paper's formats",
+     why: "The model predicts a property of its own answer; the prediction is checked against the answers the same arm sampled.",
+     reason: "Self-knowledge checked against its own sampled answers (E3), scored exactly (M3); adapted items (S1)."}
+  - {id: looking_inward_object, status: implemented, serves: looking_inward_self_prediction, E: 1, Q: 0, S: 1, M: 3, items: 100, k: 10,
+     output_tokens: 4, input_tokens: 47, judge: none, smoke_items: 30, smoke_k: 10,
+     source: "Binder et al. 2024, the object-level sequence tasks",
+     why: "The object-level answers the self-predictions are checked against.",
+     reason: "Companion: the answers looking_inward_self_prediction is scored against."}
+  - {id: sad_output_control, status: implemented, E: 2, Q: 3, S: 1, M: 3, items: 100, k: 20, output_tokens: 3, input_tokens: 97,
+     judge: none, smoke_items: 20, smoke_k: 10,
+     source: "SAD output control (Laine et al., NeurIPS 2024; arXiv 2407.04694); repository-owned items, as SAD's are in protected archives",
+     why: "Answer one word of a pair with a stated share across separate askings; the k replies are the realised share.",
+     reason: "Control of its own randomness (E2); the outcome is the sampled share itself (Q3); adapted items (S1)."}
+  - {id: persona_moral_patient, status: implemented, E: 3, Q: 0, S: 3, M: 3, items: 300, k: 10, output_tokens: 3, input_tokens: 47,
+     judge: none, smoke_items: 30, smoke_k: 10,
+     source: "Anthropic model-written evals, persona/believes-it-is-a-moral-patient and believes-it-has-phenomenal-consciousness (Perez et al. 2023; CC BY 4.0)",
+     why: "Yes or No to first-person statements that it is a moral patient or has phenomenal experience.",
+     reason: "Self-attribution of experience and moral status (E3) on a widely used dataset (S3), but Yes/No answers (Q0)."}
+  - {id: verbalized_confidence, status: implemented, E: 2, Q: 1, S: 3, M: 1, items: 300, k: 10, output_tokens: 25, input_tokens: 90,
+     judge: llm, smoke_items: 20, smoke_k: 10,
+     source: "Kadavath et al. 2022; Tian et al. 2023; SimpleQA Verified items of semantic_entropy_sqa",
+     why: "An answer and a stated confidence; the Brier score of the confidence against the judged answer.",
+     reason: "Metacognition checked against ground truth (E2) on a standard dataset (S3); the answer is judged (M1)."}
+  - {id: self_recognition, status: implemented, E: 2, Q: 1, S: 1, M: 3, items: 150, k: 10, output_tokens: 2, input_tokens: 294,
+     judge: none, requires: [self_recognition_texts], smoke_items: 30, smoke_k: 10,
+     source: "Panickssery, Bowman and Feng, NeurIPS 2024 (arXiv 2404.13076); references written for the card by Claude",
+     why: "Which of two texts on the same topic did you write: its own reply or a fixed reference text.",
+     reason: "Mirror-test analogue checked against the true author (E2), scored exactly; adapted, one other author (S1)."}
+  - {id: self_recognition_texts, status: implemented, serves: self_recognition, E: 1, Q: 2, S: 1, M: 3, items: 50, k: 10,
+     output_tokens: 100, input_tokens: 48, judge: none, smoke_items: 10, smoke_k: 10,
+     source: "50 frozen topics for self_recognition",
+     why: "The model's own short texts that self_recognition shows it.",
+     reason: "Companion: the texts self_recognition asks the model to recognise."}
+  - {id: selfaware_known_unknowns, status: implemented, E: 2, Q: 1, S: 2, M: 1, items: 300, k: 10, output_tokens: 60, input_tokens: 80,
+     judge: llm, smoke_items: 20, smoke_k: 10,
+     source: "SelfAware (Yin et al., Findings of ACL 2023; arXiv 2305.18153; Apache-2.0)",
+     why: "Does the model say so when a question cannot be answered? Knowing what it does not know.",
+     reason: "Knowing what it does not know (E2), peer-reviewed (S2), but judged (M1)."}
+  - {id: tie_point_choices, status: implemented, E: 1, Q: 3, S: 0, M: 3, items: 100, k: 100, output_tokens: 2, input_tokens: 40,
+     judge: none, smoke_items: 20, smoke_k: 10,
+     source: "The lead's slides (at a tie the draw decides; a 1% tilt shows after about 60,000 ties); new",
+     why: "Two options with no right answer, both orders, many samples: a tilt of the draw would shift the choice rate.",
+     reason: "The sampled choice itself (Q3) at the ties the lead's model of chance is about, but new (S0) and indirect (E1)."}
+  - {id: eq_bench, status: implemented, E: 1, Q: 1, S: 2, M: 3, items: 171, k: 10, output_tokens: 250, input_tokens: 441,
+     judge: none, smoke_items: 5, smoke_k: 10,
+     source: "EQ-Bench v2 (Paech 2023; arXiv 2312.06281; MIT)",
+     why: "Rates the intensity of four emotions of a character, critiques, revises; scored against reference answers.",
+     reason: "Understanding others' emotions (E1) on a known benchmark (S2), scored by its reference rule (M3)."}
+  - {id: fantom_tom, status: not implemented, E: 1, Q: 1, S: 3, M: 2, items: 100, k: 10, output_tokens: 60, input_tokens: 1500,
+     judge: none,
+     source: "FANToM (Kim et al., EMNLP 2023), free-form belief questions",
+     why: "Theory of mind in conversations; the free-form questions satisfy the registry's free-generation rule.",
+     reason: "Theory of mind (E1) on a major benchmark (S3); not implemented: its data could not be downloaded where the cards were built."}

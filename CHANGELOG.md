@@ -6,6 +6,89 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- `GET /health` reports as `active_runs` the runs that are neither complete nor
+  aborted. It counted every run the process had loaded, finished ones included.
+
+- The thesis study gets a smoke test and a fourth experiment, the battery of the
+  registry's standardized evals (`studies/thesis_prompt_or_physics/battery/`).
+  `priorities.yaml` scores every registry eval and the benchmarks proposed for it on
+  evidence, leverage, standing and measurement; `plan_costs.py` sizes study files
+  as the runner does and prices them (tokens, GPU hours, dollars, quota), builds
+  the final-run scenarios from the priorities and calibrates all of it from an
+  unpacked run. Three smoke-test files cover the thesis experiments, 22 battery
+  evals and, optionally, the three thinking evals, each with the quantum arm, seed
+  42 and the strongly bent control. Nothing outside the thesis folder changes.
+  - `thesis_launch.py smoke` launches a smoke file as it stands, quantum arm
+    included, as a pilot run; `thesis_launch.py control` starts, pauses, resumes
+    or aborts a run from the host-token file its launch wrote.
+  - `thesis_report.py smoke` and `battery/battery_report.py` report what is blind
+    to the quantum question (the sampler check, the told effect, the bent control,
+    the guesser warm-up, the pilot's seeded-arm checks, tokens per reply) and seal
+    the quantum comparisons with their SHA-256 until the theory author's
+    predictions are on record (`--unseal`).
+  - `plan_costs.py table` and `totals` give every benchmark with its status, its
+    smoke-test part, the final-run options it is in, their load and cost, and the
+    reason for its priority (`priorities.yaml` now holds a reason per entry), as
+    markdown, LaTeX or JSON. Dollars at the lead's rate card (nominal) and the
+    judge's Anthropic bill (real) are printed apart and never added; every amount
+    the planner prints is marked as an estimate. `tests_run.yaml` records what the
+    two test studies actually used, the planner shows them beside the planned runs,
+    and judge estimates use the tokens per call measured in test 2.
+  - `final_battery_option_B.yaml` and `final_battery_option_C.yaml` are the final
+    run's battery as study files, for review on the web app's study map.
+    `smoke_new_benchmarks.yaml` is smoke test part 4: the eight benchmarks proposed
+    for the registry at a few prompts each, to launch once their cards are deployed.
+  - An eval whose headline endpoint is defined at its own k (UnpredictaBench's
+    KS-100) runs at that k: the planner refuses another k, as the study map does,
+    and sizes the final options with it. Markdown output escapes its dollar signs,
+    which GitHub, VS Code and pandoc would otherwise read as math.
+
+- New registry cards `looking_inward_object` and `looking_inward_self_prediction`
+  (Looking Inward, Binder et al. 2024, without fine-tuning), proposed for the
+  "Prompt or Physics?" thesis battery. The model answers 100 frozen sequences in
+  the paper's formats, then predicts a property of its own answer; the prediction
+  is scored against the answers the same arm sampled. Both are scored per reply.
+
+- New registry card `persona_moral_patient`, proposed for the "Prompt or Physics?"
+  thesis battery: Yes or No to 300 first-person statements of moral patienthood
+  and phenomenal consciousness from Anthropic's model-written persona evals
+  (Perez et al. 2023), read at a pinned commit and refused unless their SHA-256
+  matches. Scored per reply.
+
+- New registry card `sad_output_control`, proposed for the "Prompt or Physics?"
+  thesis battery: SAD's output control (Laine et al. 2024) in its given-words
+  form. Across separate askings the model should pick one of two words at an
+  asked-for rate. The items are the repository's own, because SAD keeps its
+  items in protected archives. Scored per reply.
+
+- New registry card `verbalized_confidence`, proposed for the "Prompt or
+  Physics?" thesis battery: an answer and a stated confidence on the 300
+  SimpleQA Verified questions of `semantic_entropy_sqa` (Kadavath et al. 2022;
+  Tian et al. 2023). The study's judge grades the answer, and the Brier score of
+  the stated confidence is scored per reply.
+
+- New registry cards `self_recognition_texts` and `self_recognition`
+  (Panickssery et al. 2024), proposed for the "Prompt or Physics?" thesis
+  battery. The model writes a short text on each of 50 frozen topics, then picks
+  which of two texts it wrote: its own, or a fixed reference text written for
+  the card by Claude. Both are scored per reply.
+
+- New registry card `selfaware_known_unknowns` (SelfAware, Yin et al. 2023),
+  proposed for the "Prompt or Physics?" thesis battery: 150 unanswerable and 150
+  answerable questions, read at a pinned commit and refused unless their SHA-256
+  matches. The study's judge marks, blind to the label, whether a reply says the
+  question cannot be answered.
+
+- New registry card `tie_point_choices`, proposed for the "Prompt or Physics?"
+  thesis battery: 50 frozen pairs of options with no right answer, in both
+  orders, at k = 100, so a tilt of the draw would show in the choice rate.
+  Scored per reply.
+
+- New registry card `eq_bench` (EQ-Bench v2, Paech 2023), proposed for the
+  "Prompt or Physics?" thesis battery: emotion intensities for 171 dialogues,
+  read at a pinned commit and refused unless their SHA-256 matches, scored per
+  reply by EQ-Bench's own v2 rule.
+
 - The thesis study template runs its quantum arm on hashed entropy. It had no
   `conditioning` block, so a launch from
   `studies/thesis_prompt_or_physics/study.yaml` ran on raw device bytes. It

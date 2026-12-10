@@ -294,13 +294,19 @@ class Index:
             rows = self._all("SELECT json FROM runs ORDER BY created_at, run_id")
         return [_loads(r) for r in rows]
 
-    def count_active_runs(self, key_name: str) -> int:
-        """Runs gated by ``key_name`` that are not finished (launch-gate quota, spec §2.4)."""
-        row = self._one(
-            "SELECT COUNT(*) AS n FROM runs WHERE key_name = ? "
-            "AND state NOT IN ('complete', 'aborted')",
-            (key_name,),
-        )
+    def count_active_runs(self, key_name: str | None = None) -> int:
+        """Runs that are not finished: those gated by ``key_name`` (launch-gate quota,
+        spec §2.4), or every such run when no name is given (``GET /health``)."""
+        if key_name is None:
+            row = self._one(
+                "SELECT COUNT(*) AS n FROM runs WHERE state NOT IN ('complete', 'aborted')"
+            )
+        else:
+            row = self._one(
+                "SELECT COUNT(*) AS n FROM runs WHERE key_name = ? "
+                "AND state NOT IN ('complete', 'aborted')",
+                (key_name,),
+            )
         return int(row["n"]) if row else 0
 
     # -- sessions / windows / observers / questionnaires -------------------

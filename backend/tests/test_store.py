@@ -363,6 +363,11 @@ def test_run_lifecycle_and_resume_set(store: Store, frozen: str) -> None:
     assert store.find_run("run1") is not None and store.find_run("nope") is None
     assert [r.run_id for r in store.list_runs(study_id=frozen)] == ["run1"]
     assert store.index.count_active_runs("jachym") == 1
+    assert store.index.count_active_runs("someone_else") == 0
+    # GET /health counts every unfinished run, and a finished run is not one of them.
+    assert store.index.count_active_runs() == 1
+    rs.write_run(rs.read_run().model_copy(update={"state": "complete"}))
+    assert store.index.count_active_runs() == 0
 
 
 def test_taints_and_sessions_are_written_and_indexed_then_reindexed(
