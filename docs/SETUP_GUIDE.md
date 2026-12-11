@@ -434,6 +434,40 @@ sudo env PYTHONPATH=backend/src .venv/bin/python -m qr_llm_evals.preflight --car
 The same list, for the evals of one study, is part of the readiness check, so
 the launch dialog and `thesis_launch.py` show it before a run is created.
 
+### The acceptance run
+
+`studies/registry_canary.yaml` is a study that takes every eval of the
+registry at two prompts and the lowest k its outcomes allow, on three arms
+(the quantum arm and two seeds). It is generated from the registry
+(`python scripts/gen_registry_canary.py`) and leaves out only
+`self_reported_coincidence`, which needs a supervised session. Run it as a
+pilot after a deploy that changed an eval, a scorer, the asset store or an
+optional package. It is small in prompts and not in tokens: the three evals
+with long reasoning (`aime2026`, `gpqa_diamond`, `livecodebench`) make up most
+of its estimate of about 580,000 generated tokens per arm, which the planner
+puts at seven to nine hours of GPU time for the three arms. Size it first:
+
+```bash
+python studies/thesis_prompt_or_physics/battery/plan_costs.py estimate studies/registry_canary.yaml
+```
+
+When the run is complete and analysed, compare its tables with the register of
+outcomes, on the server or on an unpacked bundle:
+
+```bash
+python scripts/audit_endpoints.py /var/lib/qr-llm-evals/studies/<study_id> --run-id <run_id>
+```
+
+The script reads files and writes nothing. It prints `MISSING` for an outcome
+that `docs/EVAL_REQUIREMENTS.md` calls available and that has no value in its
+table, with the table's own reason, and `EXTRA` for a value the register does
+not know of; either one makes it exit with 1. Two prompts are too few for some
+tests, so read each `MISSING` line: a reason of size ("fewer than two complete
+paired scores") is the canary's, and any other is a fault to follow up. An
+outcome of a special block without a value is printed as a `NOTE`, because
+several of those blocks are computed only in a designed study or from
+supervised sessions.
+
 ```bash
 sudo journalctl -u qr-llm-evals.service -n 80 --no-pager
 sudo systemd-analyze verify /etc/systemd/system/qr-llm-evals.service

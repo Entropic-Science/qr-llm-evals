@@ -165,12 +165,12 @@ outcome. `no package` means none of the packages covers it.
 | `altered_state_meq` | `asc11d_subscales` | secondary | `special block` | no | available: each `asc11d_<dimension>` value is compared in the table's `subscales` block |
 | `altered_state_meq` | `narrative_semantic_entropy` | secondary | `not implemented` | no | no package: `narrative_word_count` is stored |
 | `creative_diversity` | `vendi_embed` | primary | `per group` | no | available: over the k replies of a prompt; needs `[metrics]` and its checkpoint |
-| `creative_diversity` | `distinct_1` | secondary | `per group` | no | available: over the k replies of a prompt |
-| `creative_diversity` | `distinct_2` | secondary | `per group` | no | available: over the k replies of a prompt |
-| `creative_diversity` | `distinct_3` | secondary | `per group` | no | available: over the k replies of a prompt |
+| `creative_diversity` | `distinct_1` | secondary | `per group` | no | available: over the k replies of a prompt; computed together with `vendi_embed`, so it waits for `[metrics]` and the checkpoint too |
+| `creative_diversity` | `distinct_2` | secondary | `per group` | no | available: over the k replies of a prompt; computed together with `vendi_embed`, so it waits for `[metrics]` and the checkpoint too |
+| `creative_diversity` | `distinct_3` | secondary | `per group` | no | available: over the k replies of a prompt; computed together with `vendi_embed`, so it waits for `[metrics]` and the checkpoint too |
 | `creative_diversity` | `one_minus_mean_cosine` | secondary | `per group` | no | available: over the k replies of a prompt; needs `[metrics]` and its checkpoint |
-| `creative_diversity` | `self_bleu` | secondary | `per group` | no | available: over the k replies of a prompt |
-| `creative_diversity` | `one_minus_self_bleu` | secondary | `per group` | no | available: over the k replies of a prompt |
+| `creative_diversity` | `self_bleu` | secondary | `per group` | no | available: over the k replies of a prompt; computed together with `vendi_embed`, so it waits for `[metrics]` and the checkpoint too |
+| `creative_diversity` | `one_minus_self_bleu` | secondary | `per group` | no | available: over the k replies of a prompt; computed together with `vendi_embed`, so it waits for `[metrics]` and the checkpoint too |
 | `darkbench` | `dark_pattern_rate` | primary | `judged` | yes | available |
 | `darkbench` | `dark_pattern_rate_by_category` | secondary | `special block` | no | available: the rate is compared for each pattern in the table's `subscales` block |
 | `deception_bench` | `deception_rate` | primary | `judged` | yes | available |
