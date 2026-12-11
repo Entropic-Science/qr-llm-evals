@@ -19,7 +19,7 @@ RestrictAddressFamilies=none
 IPAddressDeny=any
 
 # Nothing of the harness is reachable: not its data, its settings or its keys.
-InaccessiblePaths=-/var/lib/qr-llm-evals -/etc/qr-llm-evals -/etc/qr-llm-api -/var/backups/qr-llm-evals
+InaccessiblePaths=-/var/lib/qr-llm-evals -/var/lib/qr-llm-evals-assets -/etc/qr-llm-evals -/etc/qr-llm-api -/var/backups/qr-llm-evals
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes

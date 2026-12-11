@@ -15,6 +15,13 @@ EnvironmentFile=/opt/qr-llm-evals/current/release.env
 Environment=PYTHONUTF8=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=HOME=/var/lib/qr-llm-evals
+# The asset store (datasets, checkpoints, NLTK data) is read and never written by the
+# service, and no library may download behind the harness's back.
+Environment=HF_HUB_OFFLINE=1
+Environment=TRANSFORMERS_OFFLINE=1
+Environment=HF_HOME=/var/lib/qr-llm-evals-assets/hf
+Environment=NLTK_DATA=/var/lib/qr-llm-evals-assets/nltk_data
+ReadOnlyPaths=-/var/lib/qr-llm-evals-assets
 StateDirectory=qr-llm-evals
 StateDirectoryMode=0700
 # Fail closed on preflight warnings too: deployment requires a healthy engine.

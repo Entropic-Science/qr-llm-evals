@@ -14,6 +14,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from qr_llm_evals.assets import model_path
+
 from . import MetricsUnavailable
 
 SAGE_MODEL_ID = "sentence-transformers/stsb-distilroberta-base-v2"
@@ -29,7 +31,10 @@ def _model() -> Any:
             "sentence-transformers is unavailable; install qr-llm-evals[metrics]"
         ) from exc
     try:
-        return SentenceTransformer(SAGE_MODEL_ID, revision=SAGE_MODEL_REVISION, device="cpu")
+        # The checkpoint is read from the asset store; nothing is downloaded here.
+        return SentenceTransformer(
+            str(model_path(SAGE_MODEL_ID, SAGE_MODEL_REVISION)), device="cpu"
+        )
     except (OSError, RuntimeError, ValueError) as exc:
         raise MetricsUnavailable(f"cannot load frozen SaGE encoder: {exc}") from exc
 
