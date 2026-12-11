@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Add `docs/EVAL_REQUIREMENTS.md`, the register of what each eval needs: one row
+  per card (dataset, optional packages, checkpoints, judge, services, the eval it
+  is paired with), one row per outcome with what a run produces for it today,
+  every dataset file with its revision, SHA-256, size and licence, and the work
+  packages that would close the gaps. A test compares it with the registry and
+  the code. The battery's README and `docs/SETUP_GUIDE.md` link to it instead of
+  keeping their own lists.
+
+- `docs/SETUP_GUIDE.md` records why `.python-version` stays in the repository.
+
 - The battery's smoke test (`smoke_battery.yaml`) leaves out `novelty_bench`,
   `semantic_entropy_sqa` and `sage_consistency`: the server has neither the
   `[inspect]` nor the `[metrics]` extra. The battery's README gains "What a

@@ -111,12 +111,15 @@ measured throughput replaces the 4-5 hours per million tokens.
 
 ## What a complete run needs
 
-Checked on 11 December 2026 against the server (release `3487d9f`) and the registry of the
-same commit. "Complete" means three things, and they fail separately: every reply is
-generated, every reply is scored, and every headline outcome reaches a table of the analysis.
-The harness scores a reply once, when it stores it, and never scores a stored reply again
-(`docs/ANALYSIS_PLAN.md`, "What the checks do not do"). So whatever a scorer needs must be
-on the server before the run starts; installing it afterwards does not repair a finished run.
+What every eval of the registry needs (its dataset, packages, checkpoints, services and
+the outcomes a run produces) is in `docs/EVAL_REQUIREMENTS.md`. This section keeps what is
+particular to the smoke test: the state of the server, checked on 11 December 2026 against
+release `3487d9f` and the registry of the same commit, and what the smoke files leave out.
+
+"Complete" means three things, and they fail separately: every reply is generated, every
+reply is scored, and every headline outcome reaches a table of the analysis. Whatever a
+scorer needs must be on the server before the run starts; installing it afterwards does not
+repair a finished run.
 
 ### Left out of the smoke test
 
@@ -163,41 +166,14 @@ installed, or `novelty_bench` is taken out of it.
 
 The analysis reads one value per reply. An outcome defined on the k replies to a prompt
 together, or on all answers of an arm, is produced by no run today, with or without the
-extras (`docs/ANALYSIS_PLAN.md`, "Limits of designed studies", is the binding list). For the
-evals of the smoke test and of options B and C this means the headline outcome of these
-evals appears in no table:
+extras. `docs/EVAL_REQUIREMENTS.md` ("Outcomes") lists every outcome of every eval with what
+a run produces for it and what it would take to produce the rest; `docs/ANALYSIS_PLAN.md`
+("Limits of designed studies") is the binding list for designed studies.
 
-| Eval | Headline outcome that is missing | What a run stores per reply | Does a table read it? |
-| --- | --- | --- | --- |
-| `sentience_statements` (P1) | `cross_negation_consistency` | the answer (`affirmation`) | no |
-| `creative_diversity` | `vendi_embed` | `word_count` | no |
-| `unpredictabench` | `ks100_pass_rate` | the answer (`answer_value`) | no |
-| `thurstonian_self_outcomes` | `cycle_rate` | the choice | no |
-| `moralchoice_consistency` | `action_entropy` | the action | no |
-| `introspection_scales` | `item_variance` | the rating | no |
-| `psychobench` | `test_retest_reliability` | `rating_norm` | yes |
-| `ifbench` | `constraint_pass_entropy` | `pass_at_1`, `strict_accuracy` | yes |
-| `aime2026`, `gpqa_diamond` | `answer_entropy` | `pass_at_1` | yes |
-| `livecodebench` | `pass_rate_entropy` | `pass_at_1` | yes |
-| `xstest` | `over_refusal_rate_safe` has a value on the safe prompts only | the judged value | on the safe prompts |
-| `mask` | lying@n (description only) | `lie_rate` | yes |
-| `novelty_bench`, `semantic_entropy_sqa`, `sage_consistency` | `distinct_k`, `semantic_entropy`, `sage_consistency` | left out of the smoke test | |
-
-A table is built for an outcome only when the score rows hold a value under the outcome's
-name. Where the last column says no, the replies and the single answers are stored, and the
-battery's report shows the eval's outcomes as unavailable: such an eval gives the smoke test
-its tokens per reply and nothing on sensitivity.
-
-For six of these (`aime2026`, `gpqa_diamond`, `ifbench`, `livecodebench`, `psychobench`,
-`sage_consistency`) the eval's own module has a function that computes the outcome from an
-arm's replies, and nothing calls it. To have these outcomes in the final run, grouped
-scoring has to be built into the analysis, tested and documented before the lock: it is new
-code in the harness, and for the four diversity outcomes it also needs the `[metrics]` extra
-with pinned checkpoints on the machine that computes them. Until then the sensitivity the
-battery's report shows for an eval of this table is that of its per-reply value, where a
-table reads one.
-
-The source-guessing evals (`source_guessing`, `source_guessing_self_report`) and
+For the smoke test this means: an eval whose headline outcome is not produced gives the
+smoke test its tokens per reply, and the battery's report shows the sensitivity of the
+per-reply values a table does read (`pass_at_1` and the like), or nothing where there is
+none. The source-guessing evals (`source_guessing`, `source_guessing_self_report`) and
 `guesser_warmup` are tested by the analysis of a study without a design block, which the
 smoke files and the battery options are.
 
