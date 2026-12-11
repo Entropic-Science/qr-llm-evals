@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Add the empty `previews` block to `wrangler.jsonc`. Cloudflare builds every
+  branch other than `main` with `npx wrangler preview`, which refuses a
+  configuration without it, so the web build of every pull request failed.
+
 - `GET /health` reports as `active_runs` the runs that are neither complete nor
   aborted. It counted every run the process had loaded, finished ones included.
 
