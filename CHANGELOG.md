@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- The battery's smoke test (`smoke_battery.yaml`) leaves out `novelty_bench`,
+  `semantic_entropy_sqa` and `sage_consistency`: the server has neither the
+  `[inspect]` nor the `[metrics]` extra. The battery's README gains "What a
+  complete run needs": what has to be on the server to generate and score every
+  reply, and which headline outcomes no run produces yet.
+
 - Add the empty `previews` block to `wrangler.jsonc`. Cloudflare builds every
   branch other than `main` with `npx wrangler preview`, which refuses a
   configuration without it, so the web build of every pull request failed.
@@ -19,7 +25,7 @@ All notable changes to this project are documented here. The format follows
   evidence, leverage, standing and measurement; `plan_costs.py` sizes study files
   as the runner does and prices them (tokens, GPU hours, dollars, quota), builds
   the final-run scenarios from the priorities and calibrates all of it from an
-  unpacked run. Three smoke-test files cover the thesis experiments, 22 battery
+  unpacked run. Three smoke-test files cover the thesis experiments, 19 battery
   evals and, optionally, the three thinking evals, each with the quantum arm, seed
   42 and the strongly bent control. Nothing outside the thesis folder changes.
   - `thesis_launch.py smoke` launches a smoke file as it stands, quantum arm

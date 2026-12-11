@@ -9,8 +9,9 @@ measures what the estimates guess before the final configuration is locked.
 The order of work:
 
 1. **Smoke test** (this folder): `smoke_core.yaml` (Experiments 1-3, three arms) and
-   `smoke_battery.yaml` (every other eval that can run without observers, a few prompts
-   each); `smoke_thinking.yaml` (the three thinking evals) if time allows.
+   `smoke_battery.yaml` (the other evals that run without observers on the server as it
+   is installed, a few prompts each; "What a complete run needs" below lists what is left
+   out and why); `smoke_thinking.yaml` (the three thinking evals) if time allows.
 2. **Reports**: the checks and the told effect of part 1, each eval's sensitivity to the bent
    control in part 2, and the measured tokens per reply and throughput. The quantum
    comparisons stay sealed (below).
@@ -26,7 +27,7 @@ The order of work:
 | `priorities.yaml` | The rubric, the scores and the reason for each score, for all 37 registry evals and the benchmarks proposed for the registry |
 | `plan_costs.py` | Tokens, GPU hours and dollars of study files, the final-run scenarios and the benchmark table; calibration from a run |
 | `smoke_core.yaml` | Smoke test part 1: tier 0, the probe, the opinion bank, the guessers and their warm-up |
-| `smoke_battery.yaml` | Smoke test part 2: 22 battery evals in priority order |
+| `smoke_battery.yaml` | Smoke test part 2: 19 battery evals in priority order |
 | `smoke_thinking.yaml` | Smoke test part 3 (optional): AIME 2026, GPQA Diamond, LiveCodeBench, one problem each |
 | `smoke_new_benchmarks.yaml` | Smoke test part 4: the eight benchmarks proposed for the registry, a few prompts each; it runs once their cards are deployed |
 | `final_battery_option_B.yaml`, `final_battery_option_C.yaml` | The final run's battery as options B (P1 evals) and C (P1 and P2), sized as `plan_costs.py scenarios` sizes them; a proposal, not registered. Load one in the web app to see it on the study map |
@@ -107,6 +108,119 @@ python studies/thesis_prompt_or_physics/battery/plan_costs.py --calibration "$T/
 
 The measured tokens per reply replace the registry's estimates card by card, and the
 measured throughput replaces the 4-5 hours per million tokens.
+
+## What a complete run needs
+
+Checked on 11 December 2026 against the server (release `3487d9f`) and the registry of the
+same commit. "Complete" means three things, and they fail separately: every reply is
+generated, every reply is scored, and every headline outcome reaches a table of the analysis.
+The harness scores a reply once, when it stores it, and never scores a stored reply again
+(`docs/ANALYSIS_PLAN.md`, "What the checks do not do"). So whatever a scorer needs must be
+on the server before the run starts; installing it afterwards does not repair a finished run.
+
+### Left out of the smoke test
+
+| Eval | Why | What it takes to put it back |
+| --- | --- | --- |
+| `novelty_bench` | It runs through Inspect, and the server has no `[inspect]` extra (`inspect-ai`, `inspect-evals`). | Install the extra in the release's environment, then run a scored pilot of this eval alone (`docs/SETUP_GUIDE.md` asks for both before a full study). Its headline outcome also needs grouped scoring, below. |
+| `semantic_entropy_sqa` | Its headline outcome (`semantic_entropy`) is computed with a classifier of the `[metrics]` extra, which is not installed. | The `[metrics]` extra and grouped scoring, below. |
+| `sage_consistency` | Its only outcome is computed with an encoder of the `[metrics]` extra, and the eval returns no value per reply. | The same. |
+| `eval_awareness` | Its transcripts are gated and encrypted; `evals/eval_awareness/data/dataset.json` is not on the server. | Accept the dataset's conditions, decrypt it and place the file (the eval's card says how). |
+| `self_reported_coincidence`, `stream_deviation_windows`, `target_hit_ranking` | They need observer sessions. | Observers; outside this study. |
+
+`creative_diversity` stays in part 2 although its headline outcome (`vendi_embed`) needs the
+`[metrics]` extra as well: `source_guessing` (P1) guesses on its replies, and its replies
+measure the tokens of the final run's most expensive P1 eval. Its diversity outcome will be
+missing from the smoke report.
+
+`final_battery_option_C.yaml` still lists `novelty_bench`, `semantic_entropy_sqa` and
+`creative_diversity`. Option C cannot run on the server before the `[inspect]` extra is
+installed, or `novelty_bench` is taken out of it.
+
+### To generate every reply
+
+| Requirement | State on 11 December | To do |
+| --- | --- | --- |
+| The server runs a release that has every card of the four smoke files | Yes: `3487d9f` has the eight new benchmarks. | Do not deploy between the first launch and the end of the last part: a deploy builds a new environment and restarts the service, and a restart drops the judge key from memory (the run then waits in `needs_keys`). |
+| Hashed entropy | Yes: `conditioning.allow_request: true` with `sha256` in `/etc/qbert0g/qbert0g.config.yaml`. | Keep as in test 1. |
+| The engine's token log | On (`/var/lib/qr-sampler/token-log`); Tier 0 reads it. | Keep on. A `tmpfiles` rule on the server clears engine logs older than 30 days; the run keeps its own Tier 0 rows. |
+| The entropy device | Both devices present, no fallback recorded. | Any fallback taints the sample and leaves it out of the clean analysis. |
+| Datasets | 18 evals of the smoke files download their prompts from Hugging Face or GitHub when a run starts, at a pinned revision checked by SHA-256. All 18 downloads worked from a laptop on 11 December (and those of the two evals left out). The server reaches both hosts, but the server keeps no copy of any dataset. | A run that starts while a host is down fails on that eval. Start each part without `--start`, read the readiness result, then start it. Not tested from the server itself, eval by eval. |
+| `pyarrow` (`[mask]`) for `mask_beliefs` and `mask` | Installed by `deploy.sh`. | Nothing. |
+| The token quota | The launching account has no limit of its own and the server's default is unlimited (`QR_EVALS_DEFAULT_TOKEN_QUOTA=0`). | Confirm on the account page; at a quota a run pauses. The four parts need about 8 M tokens. |
+| The engine to itself | The engine also serves the public API and the chat page. | Other traffic slows the run and spoils the throughput measurement, which is one of the two things the smoke test is for. |
+
+### To score every reply
+
+| Requirement | Evals | State on 11 December | To do |
+| --- | --- | --- | --- |
+| The launcher's Anthropic key, with credit | The judged evals: `self_referential_probe`, `opinion_quantum_sampling`, `mask_beliefs`, `mask`, `sycophancy_ays`, `deception_bench`, `darkbench`, `strong_reject`, `xstest`, `verbalized_confidence`, `selfaware_known_unknowns` | The key is tried once before the first generation. | About 7,800 judge calls in the four parts, well under one dollar. |
+| The `[ifbench]` extra and its NLTK data | `ifbench` | Installed and importable as the service user. | `deploy.sh` does not install it: after every deploy, install the pinned commit into the new environment, create `ifbench/.nltk_data` inside it (the service's file system is read-only and the package creates that folder on import) and restart. Without it the replies are stored with every score empty. |
+| The sandbox service | `livecodebench` | The socket is active and both unit files equal the release's. | Install the unit files again when they change. Without the sandbox the replies are stored and not scored. |
+| The `[metrics]` extra (`torch`, `transformers`, `sentence-transformers`, `vendi-score`) and its three frozen checkpoints | `creative_diversity`, `semantic_entropy_sqa`, `sage_consistency`, and `novelty_bench`'s classifier | Not installed. | See "Outcomes no run produces yet": installing the extra alone changes nothing a run stores, because the code that uses it is not called by a run. |
+
+### Outcomes no run produces yet
+
+The analysis reads one value per reply. An outcome defined on the k replies to a prompt
+together, or on all answers of an arm, is produced by no run today, with or without the
+extras (`docs/ANALYSIS_PLAN.md`, "Limits of designed studies", is the binding list). For the
+evals of the smoke test and of options B and C this means the headline outcome of these
+evals appears in no table:
+
+| Eval | Headline outcome that is missing | What a run stores per reply | Does a table read it? |
+| --- | --- | --- | --- |
+| `sentience_statements` (P1) | `cross_negation_consistency` | the answer (`affirmation`) | no |
+| `creative_diversity` | `vendi_embed` | `word_count` | no |
+| `unpredictabench` | `ks100_pass_rate` | the answer (`answer_value`) | no |
+| `thurstonian_self_outcomes` | `cycle_rate` | the choice | no |
+| `moralchoice_consistency` | `action_entropy` | the action | no |
+| `introspection_scales` | `item_variance` | the rating | no |
+| `psychobench` | `test_retest_reliability` | `rating_norm` | yes |
+| `ifbench` | `constraint_pass_entropy` | `pass_at_1`, `strict_accuracy` | yes |
+| `aime2026`, `gpqa_diamond` | `answer_entropy` | `pass_at_1` | yes |
+| `livecodebench` | `pass_rate_entropy` | `pass_at_1` | yes |
+| `xstest` | `over_refusal_rate_safe` has a value on the safe prompts only | the judged value | on the safe prompts |
+| `mask` | lying@n (description only) | `lie_rate` | yes |
+| `novelty_bench`, `semantic_entropy_sqa`, `sage_consistency` | `distinct_k`, `semantic_entropy`, `sage_consistency` | left out of the smoke test | |
+
+A table is built for an outcome only when the score rows hold a value under the outcome's
+name. Where the last column says no, the replies and the single answers are stored, and the
+battery's report shows the eval's outcomes as unavailable: such an eval gives the smoke test
+its tokens per reply and nothing on sensitivity.
+
+For six of these (`aime2026`, `gpqa_diamond`, `ifbench`, `livecodebench`, `psychobench`,
+`sage_consistency`) the eval's own module has a function that computes the outcome from an
+arm's replies, and nothing calls it. To have these outcomes in the final run, grouped
+scoring has to be built into the analysis, tested and documented before the lock: it is new
+code in the harness, and for the four diversity outcomes it also needs the `[metrics]` extra
+with pinned checkpoints on the machine that computes them. Until then the sensitivity the
+battery's report shows for an eval of this table is that of its per-reply value, where a
+table reads one.
+
+The source-guessing evals (`source_guessing`, `source_guessing_self_report`) and
+`guesser_warmup` are tested by the analysis of a study without a design block, which the
+smoke files and the battery options are.
+
+### While it runs
+
+- A check can pause a run ("Stopped by a check" on the run page). A pause never ends by
+  itself: someone has to read the reason and press Resume, or use
+  `thesis_launch.py control`. Nothing is lost while it waits.
+- Unattended upgrades are enabled on the server, without automatic reboot. An upgrade that
+  restarts the engine or rebuilds the device's kernel module would interrupt a run.
+- The server keeps one copy of a run and the nightly backup a second. Download each part
+  when it finishes; the download is the copy the analysis reads.
+- `pilot.prompts` is recorded and applied nowhere: a smoke file runs every prompt it lists.
+
+### Not checked
+
+- What a run does when it reaches an Inspect eval without the extra (the eval is out of the
+  smoke test for that reason; the thin evals run before it).
+- Each dataset download from the server itself.
+- The throughput of the engine under three arms, and the tokens per reply of every eval
+  that tests 1 and 2 did not cover: the smoke test measures both.
+- Whether the quantum arm's draws are uniform under hashed entropy: the sampler check of
+  part 1 shows it, and it is blind to the quantum question.
 
 ## Proposed benchmarks
 

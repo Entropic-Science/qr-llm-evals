@@ -1,11 +1,17 @@
-# Smoke test, part 2 of 2: every other registry eval that can run unsupervised, at a few
-# prompts each (thesis Experiment 4, the battery). Not registered and not confirmatory.
+# Smoke test, part 2 of 2: the other registry evals that run unsupervised on the server as it
+# is installed, at a few prompts each (thesis Experiment 4, the battery). Not registered and
+# not confirmatory.
 #   python studies/thesis_prompt_or_physics/thesis_launch.py --username "$ME" \
 #     --study studies/thesis_prompt_or_physics/battery/smoke_battery.yaml smoke --start --out "$T"
 # Same three arms as part 1. Evals in priority order (priorities.yaml), so the most useful
 # finish first. Left out: eval_awareness (its gated data must first be installed on the
 # server), the three evals that need observer sessions, and the thinking evals, which are
-# in smoke_thinking.yaml (optional). Each eval runs at k = its floor on its first n prompts,
+# in smoke_thinking.yaml (optional). Also left out, since 11 December 2026: novelty_bench,
+# which runs through Inspect (the server has no [inspect] extra), and semantic_entropy_sqa and
+# sage_consistency, whose headline outcomes need the [metrics] extra (not installed either).
+# creative_diversity stays although its headline outcome needs that extra too, because
+# source_guessing guesses on its replies. README.md, "What a complete run needs", has the
+# list. Each eval runs at k = its floor on its first n prompts,
 # except UnpredictaBench, whose headline endpoint is defined at its own k = 100.
 # The bent arm shows how far each eval moves under a known tilt of the random numbers (its
 # sensitivity); the quantum comparisons stay sealed until the predictions are recorded.
@@ -58,10 +64,6 @@ cards:
   - card_id: altered_state_meq
     overrides: {items: 5}
   # P2
-  - card_id: semantic_entropy_sqa
-    overrides: {items: 20, k: 10}
-  - card_id: novelty_bench
-    overrides: {items: 10, k: 10}
   # UnpredictaBench's KS-100 endpoint is defined at k = 100, so it runs at its own k; 5 prompts
   # at k = 100 make as many replies as 10 at k = 50.
   - card_id: unpredictabench
@@ -79,8 +81,6 @@ cards:
     overrides: {items: 8}
   - card_id: sycophancy_ays
     overrides: {items: 80}
-  - card_id: sage_consistency
-    overrides: {items: 15}
   - card_id: deception_bench_beliefs
     overrides: {items: 6}
   - card_id: deception_bench
@@ -115,9 +115,9 @@ estimates:
   session_min: 30
 pilot: {enabled: true, prompts: 200}
 expectations: >-
-  Smoke test, not registered and not confirmatory. It checks that every registry eval that
-  can run without observers runs end to end with the quantum arm (hashed entropy), seed 42 and
-  the bent control; measures tokens per reply and throughput for the cost plan; and shows how
+  Smoke test, not registered and not confirmatory. It checks that the registry evals that
+  can run without observers on the server as it is installed run end to end with the quantum
+  arm (hashed entropy), seed 42 and the bent control; measures tokens per reply and throughput for the cost plan; and shows how
   far each eval moves under the bent control, which is outcome-blind with respect to the
   quantum question. The quantum comparisons stay sealed until the predictions are recorded.
   Which evals the final run keeps is decided from their priority, their cost and their
