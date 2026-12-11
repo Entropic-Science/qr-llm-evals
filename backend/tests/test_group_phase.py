@@ -23,9 +23,11 @@ from qr_llm_evals.cards import load_cards
 from qr_llm_evals.cards.loader import REPO_ROOT
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.models.schema import StudyConfig
+from qr_llm_evals.runner import group_phase
 from qr_llm_evals.runner.group_phase import (
     BOOTSTRAP_RESAMPLES,
     ERROR_FIELD,
+    GROUP_CHECKPOINTS_FILE,
     GROUP_SCORER,
     GROUP_SUMMARY_FILE,
     INCOMPLETE_FIELD,
@@ -259,3 +261,68 @@ def test_a_real_eval_computes_its_group_in_a_worker_process() -> None:
     bad = compute_group(card.id, str(task.path), None, [{"rating": "x"}], item)
     assert bad == {"values": {"item_mean": None, "item_variance": None}}
     assert compute_group("no_such_card", "x", None, [], {})["error"] == "KeyError"
+
+
+def test_a_group_whose_model_is_missing_stays_open_and_is_computed_later(tmp_path: Path) -> None:
+    class MetricsUnavailable(RuntimeError):
+        pass
+
+    def no_model(replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]) -> dict[str, Any]:
+        raise MetricsUnavailable("install qr-llm-evals[metrics]")
+
+    orch = _run(tmp_path, group_scores=no_model)
+    groups = len(ARMS) * PROMPTS * TOLDS
+    totals = orch.run_groups()
+    assert totals["incomplete"] == groups and totals["computed"] == 0 and totals["failed"] == 0
+    rows = _group_rows(orch, ARMS[0])
+    assert {row[INCOMPLETE_FIELD] for row in rows} == {"unavailable: MetricsUnavailable"}
+    assert not (orch.store.run_dir.path / GROUP_CHECKPOINTS_FILE).exists()
+    # The same state again writes nothing; with the model there, the groups are computed.
+    orch.run_groups()
+    assert len(_group_rows(orch, ARMS[0])) == len(rows)
+    orch._task_for(orch.cards[CARD]).module.group_scores = _words
+    assert orch.run_groups()["computed"] == groups
+
+
+def test_the_run_names_the_checkpoints_its_group_values_came_from(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from qr_llm_evals.assets.catalogue import load_catalogue
+    from qr_llm_evals.runner import group_phase
+
+    real = load_catalogue()
+    model = real.models[0].model_copy(update={"cards": (CARD,)})
+    monkeypatch.setattr(
+        group_phase, "load_catalogue", lambda: real.model_copy(update={"models": (model,)})
+    )
+    orch = _run(tmp_path, group_scores=_words)
+    orch.run_groups()
+    stored = json.loads((orch.store.run_dir.path / GROUP_CHECKPOINTS_FILE).read_text("utf-8"))
+    assert stored == {CARD: [{"id": model.id, "repo": model.repo, "revision": model.revision}]}
+
+
+def test_the_operator_command_computes_the_open_groups_of_a_complete_run(tmp_path: Path) -> None:
+    from qr_llm_evals.runner import groups
+    from qr_llm_evals.store import Store
+
+    orch = _orchestrator(_run_store(tmp_path), StubEngine())
+    store = Store(tmp_path)
+    run_id = orch.store.run_id
+    # A run that is not complete is refused, and so is one that does not exist.
+    code, line = groups.run_groups(store, run_id)
+    assert code == groups.EXIT_REFUSED and "only a complete run" in line
+    assert groups.run_groups(store, "nope")[0] == groups.EXIT_REFUSED
+    assert groups.main([]) == groups.EXIT_REFUSED
+
+    assert orch.run().state == "complete"
+    # The stub eval of the test registry has no group function: nothing to do, and it says so.
+    cards = orch.cards
+    task = orch._task_for(cards[CARD])
+    plans = group_phase.card_plans(orch.store, orch.study, cards, task_for=lambda card: task)
+    assert plans == []
+    task.module.group_scores = _words
+    plans = group_phase.card_plans(orch.store, orch.study, cards, task_for=lambda card: task)
+    assert [(plan.arm_id, plan.k, len(plan.items), len(plan.tolds)) for plan in plans] == [
+        (arm, EPOCHS, PROMPTS, TOLDS) for arm in ARMS
+    ]
+    assert GroupPhase(orch.store).run(plans)["computed"] == len(ARMS) * PROMPTS * TOLDS

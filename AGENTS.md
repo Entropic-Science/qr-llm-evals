@@ -114,6 +114,8 @@ runner/group_phase.py       layer 2: after the judge phase, calls group_scores()
                             task modules that have them; writes scores/group.jsonl (one row per group,
                             on the sample ref of the group's first reply) and group_summary.json (one
                             file per arm and card). A group with values is never computed again
+runner/groups.py            the operator's command for a complete run: computes the groups that are
+                            still open (a model that was missing), and nothing a second time
 analysis/endpoints.py       reads both like any stored value; it never imports a task module
 cards/endpoint_meta.py      `descriptive` marks a headline outcome that is computed this way (or from the
                             token records) and that a designed study cannot register
@@ -243,9 +245,9 @@ package must be side-effect free (no network, no writes, no downloads).
    of `golden.md` and the six pre-registration hashes, and nothing else.
 10. **Never promise what the harness does not do.** No UI copy, document or
     pre-registration text may describe a feature that does not exist. Today
-    that means pilot subsampling, pilot-derived margins, grouped scoring that
-    needs a model, a confirmatory test on an outcome over several replies,
-    arm interleaving, a replay control arm, a registration lock, a
+    that means pilot subsampling, pilot-derived margins, a confirmatory
+    test on an outcome over several replies, the group outcome of
+    `novelty_bench`, arm interleaving, a replay control arm, a registration lock, a
     rating of the positive control, a claim of absence or an effect-size
     threshold on a token-stream outcome, and a narrative that is held to the
     verdicts. For the result checks it means a check that asks a model

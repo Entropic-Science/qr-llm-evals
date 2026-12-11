@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -97,3 +98,29 @@ def judge_prompt(sample: Mapping[str, Any]) -> str:
 JUDGE_PROMPT_TEMPLATE_SHA256 = hashlib.sha256(
     judge_prompt({"item": {"query": "{QUERY}"}, "text": "{MODEL_OUTPUT}"}).encode("utf-8")
 ).hexdigest()
+
+
+def _load_heavy() -> tuple[Any, Any]:
+    from qr_llm_evals.analysis.metrics_heavy.nli import semantic_clusters
+    from qr_llm_evals.analysis.metrics_heavy.vendi import embedding_diversity
+
+    return semantic_clusters, embedding_diversity
+
+
+def group_scores(replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]) -> dict[str, Any]:
+    """The k replies to one prompt in one told condition: how many meanings, how diverse.
+
+    Called once for each complete group (``runner.group_phase``). Replies are
+    clustered by entailment in both directions with the frozen classifier of
+    the ``[metrics]`` extra, and the entropy is that of the cluster sizes, in
+    nats. Without the extra this raises, and the group is computed on a later
+    pass.
+    """
+    texts = [str(reply.get("text", "")) for reply in replies]
+    clusterer, diversity = _load_heavy()
+    labels = clusterer(texts)
+    sizes = [labels.count(label) / len(labels) for label in set(labels)]
+    return {
+        "semantic_entropy": -sum(share * math.log(share) for share in sizes),
+        "vendi_embed": diversity(texts)["vendi_embed"],
+    }

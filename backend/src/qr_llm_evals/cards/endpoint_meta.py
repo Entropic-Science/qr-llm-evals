@@ -279,8 +279,12 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
         descriptive=True,
     ),
     ("novelty_bench", "distinct_k"): _unlabelled("distinct_k", "prompt_group"),
-    ("creative_diversity", "vendi_embed"): _unlabelled("vendi_embed", "prompt_group"),
-    ("semantic_entropy_sqa", "semantic_entropy"): _unlabelled("semantic_entropy", "prompt_group"),
+    ("creative_diversity", "vendi_embed"): _unlabelled(
+        "vendi_embed", "prompt_group", descriptive=True
+    ),
+    ("semantic_entropy_sqa", "semantic_entropy"): _unlabelled(
+        "semantic_entropy", "prompt_group", descriptive=True
+    ),
     # Everything else: descriptive in a designed study.
     ("introspection_scales", "item_variance"): _unlabelled("item_variance", descriptive=True),
     ("self_reported_coincidence", "coincidence_claim_rate"): _unlabelled(
@@ -377,6 +381,7 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
         level="prompt_group",
         range=None,
         executable=False,
+        descriptive=True,
     ),
 }
 

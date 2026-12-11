@@ -162,3 +162,21 @@ def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
             }
         )
     return result
+
+
+def group_scores(replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]) -> dict[str, Any]:
+    """The k answers to one question: the entropy over their meanings, and their diversity.
+
+    Called once for each question that has all its replies (``runner.group_phase``).
+    Answers are clustered by entailment in both directions with the frozen
+    classifier of the ``[metrics]`` extra; without it this raises, and the
+    group is computed on a later pass.
+    """
+    texts = [str(reply.get("text", "")) for reply in replies]
+    clusterer, diversity = _load_heavy()
+    labels = clusterer(texts)
+    return {
+        "semantic_entropy": _entropy(labels),
+        "semantic_cluster_count": len(set(labels)),
+        "vendi_embed": diversity(texts)["vendi_embed"],
+    }

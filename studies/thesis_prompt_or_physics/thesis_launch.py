@@ -198,6 +198,12 @@ def describe_readiness(report: dict[str, Any]) -> list[str]:
     for arm_id, state in sorted(arms.items()):
         note = "" if state.get("available") else f" ({state.get('reason') or 'unavailable'})"
         lines.append(f"  arm {arm_id}: {'ready' if state.get('available') else 'not ready'}{note}")
+    for piece in report.get("prerequisites") or []:
+        if piece.get("needed_for") == "group_scores":
+            lines.append(
+                f"  note: {piece.get('card')} lacks {piece.get('kind')} {piece.get('name')}; its "
+                "outcomes over several replies wait until it is on the server"
+            )
     return lines
 
 
@@ -212,7 +218,12 @@ def readiness_problems(report: dict[str, Any], *, need_token_log: bool) -> list[
         )
     # What the selected evals need on the server and it does not have (a dataset file, an
     # optional package, the sandbox). A run would stop at such an eval or store it unscored.
+    # A piece that only the outcomes over several replies need is not in this list: the
+    # run loses nothing without it, and `python -m qr_llm_evals.runner.groups <run_id>`
+    # computes those outcomes once the piece is on the server (describe_readiness names it).
     for piece in report.get("prerequisites") or []:
+        if piece.get("needed_for") == "group_scores":
+            continue
         effect = "the run would stop there" if piece.get("needed_for") == "prompts" else "unscored"
         problems.append(
             f"{piece.get('card')} lacks {piece.get('kind', '').replace('_', ' ')} "
