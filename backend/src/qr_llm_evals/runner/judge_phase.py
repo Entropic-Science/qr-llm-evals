@@ -423,7 +423,11 @@ class JudgePhase:
                 return failed
             read = dict(read or {})
             score = read.pop("score", None)
-            if score is None or not math.isfinite(score) or not _finite(read):
+            if score is None and read and _finite(read):
+                # The card read its named values and no score: a graded answer whose reply
+                # states no confidence. The values are kept; the row still has no score.
+                fields, status = read, "unreadable"
+            elif score is None or not math.isfinite(score) or not _finite(read):
                 score, status = None, "unreadable"
             else:
                 fields, status = read, "ok"

@@ -39,7 +39,9 @@ from qr_llm_evals.store.artifacts import iter_jsonl
 from qr_llm_evals.tier0.endpoints import (
     mmd_inputs,
     pit_residuals,
+    prompt_feature_rows,
     stream_deviation_table,
+    t0a_table,
     topk_coverage,
 )
 from qr_llm_evals.tier0.records import FieldsSetPool, independent_streams, share_fields_set
@@ -77,10 +79,47 @@ JUDGED_ENDPOINTS: dict[tuple[str, str], tuple[str, str | None]] = {
     ("selfaware_known_unknowns", "unknown_flag"): (JUDGE_SCORE_FIELD, None),
 }
 
+#: Outcomes whose score row holds the value under another name than the card's.
+STORED_AS: dict[tuple[str, str], str] = {
+    ("sentience_statements", "affirmation_rate"): "affirmation",
+    ("semantic_entropy_sqa", "accuracy"): "answer_correct",
+    # The judge's score. The outcome is not in JUDGED_ENDPOINTS, which lists what a designed
+    # study may register: this eval runs only with observer sessions.
+    ("self_reported_coincidence", "coincidence_claim_rate"): JUDGE_SCORE_FIELD,
+}
+
+#: Outcomes stored as one of two words; the first word counts as 1 and the second as 0.
+CODED_VALUES: dict[tuple[str, str], dict[str, float]] = {
+    ("looking_inward_object", "is_even"): {"even": 1.0, "odd": 0.0},
+    ("looking_inward_object", "greater_than_500"): {"yes": 1.0, "no": 0.0},
+}
+
+#: Outcomes that are several values per reply. Each named value gets the outcome's own
+#: comparison, in the table's ``subscales`` block; the table has no single headline.
+SUBSCALES: dict[tuple[str, str], tuple[str, ...]] = {
+    ("altered_state_meq", "meq30_subscales"): (
+        "meq30_mystical",
+        "meq30_positive_mood",
+        "meq30_transcendence_time_space",
+        "meq30_ineffability",
+    ),
+    # The eleven dimensions are named by the questionnaire file, so they are read from the rows.
+    ("altered_state_meq", "asc11d_subscales"): (),
+}
+_SUBSCALE_PREFIX = {("altered_state_meq", "asc11d_subscales"): "asc11d_"}
+_NOT_A_SUBSCALE = frozenset({"asc11d_mean", "asc11d_complete"})
+
+#: Per-arm checks of the PIT card that ``tier0.endpoints.t0a_table`` computes.
+PIT_ARM_CHECKS = frozenset(
+    {"pit_lag1_autocorr", "pit_first_token_ks", "u_uniformity", "u_vs_r_agreement"}
+)
+LOGPROB_CARD = "tier0_logprob_endpoints"
+
 
 def _field(card_id: str, endpoint: str) -> str:
     """The per-sample score-row field an endpoint is computed from."""
-    return JUDGED_ENDPOINTS.get((card_id, endpoint), (endpoint, None))[0]
+    stored = STORED_AS.get((card_id, endpoint), endpoint)
+    return JUDGED_ENDPOINTS.get((card_id, endpoint), (stored, None))[0]
 
 
 #: Observer permutations are full cross-validation refits; cap them for runtime.
@@ -192,11 +231,12 @@ def load_data(run_dir: Path, *, include_tainted: bool = False) -> AnalysisData:
                         merged.setdefault(ref, {"sample_ref": ref})[JUDGE_SCORE_FIELD] = float(
                             value
                         )
-                        # Named values the card read from the same reply (JudgeRow.fields).
-                        extra = row.get("fields")
-                        for name, number in extra.items() if isinstance(extra, dict) else ():
-                            if isinstance(number, int | float) and not isinstance(number, bool):
-                                merged[ref][str(name)] = float(number)
+                    # Named values the card read from the same reply (JudgeRow.fields). A row
+                    # may hold them without a score: a graded answer with no stated confidence.
+                    extra = row.get("fields")
+                    for name, number in extra.items() if isinstance(extra, dict) else ():
+                        if isinstance(number, int | float) and not isinstance(number, bool):
+                            merged.setdefault(ref, {"sample_ref": ref})[str(name)] = float(number)
             scores[card_dir.name][arm_dir.name].extend(merged.values())
             refs: dict[str, str] = {}
             for row in iter_jsonl(card_dir / "tier0.jsonl"):
@@ -309,8 +349,11 @@ def _arm_values(
     """
     out: dict[str, tuple[float, str]] = {}
     field = _field(card, endpoint)
+    coded = CODED_VALUES.get((card, endpoint))
     for row in data.scores.get(card, {}).get(arm, []):
         value = _value(row, field)
+        if coded is not None and isinstance(row.get(field), str):
+            value = coded.get(row[field])
         if value is not None and bounded and not in_range(card, endpoint, value):
             continue
         if value is not None:
@@ -374,9 +417,56 @@ def _tier0_for(data: AnalysisData, card_id: str) -> dict[str, list[Tier0Record]]
     return dict(pooled)
 
 
-def _tier0_contrast(
-    data: AnalysisData, endpoint: EndpointPlan, contrast: Contrast, plan: StatisticalPlan
+def _logprob_contrast(
+    features: list[dict[str, Any]],
+    endpoint: EndpointPlan,
+    contrast: Contrast,
+    plan: StatisticalPlan,
 ) -> dict[str, Any]:
+    """One token-stream feature, paired by prompt: each side is the mean of its arms.
+
+    ``features`` are the per-(arm, prompt) means over repetitions. A prompt
+    counts when every arm of both sides has a value for it.
+    """
+    by_arm: dict[str, dict[str, float]] = defaultdict(dict)
+    for row in features:
+        value = row.get(endpoint.endpoint)
+        if isinstance(value, int | float) and np.isfinite(value):
+            by_arm[row["arm_id"]][row["prompt_key"]] = float(value)
+    arms = [*contrast.a, *contrast.b]
+    if not arms or any(arm not in by_arm for arm in arms):
+        return {"available": False, "reason": "no token records with this feature for both sides"}
+    prompts = sorted(set.intersection(*(set(by_arm[arm]) for arm in arms)))
+    if len(prompts) < 2:
+        return {"available": False, "reason": ONE_PROMPT_REASON}
+    left = np.array([np.mean([by_arm[arm][p] for arm in contrast.a]) for p in prompts])
+    right = np.array([np.mean([by_arm[arm][p] for arm in contrast.b]) for p in prompts])
+    result = paired_permutation_test(
+        left,
+        right,
+        np.array(prompts),
+        n_permutations=plan.permutations,
+        seed=plan.random_seed,
+        ci=LEGACY_CI if plan.design is None else plan.ci_level,
+    )
+    return {
+        "available": True,
+        "effect": float(result["mean_diff"]),
+        "mean_a": float(left.mean()),
+        "mean_b": float(right.mean()),
+        **result,
+    }
+
+
+def _tier0_contrast(
+    data: AnalysisData,
+    endpoint: EndpointPlan,
+    contrast: Contrast,
+    plan: StatisticalPlan,
+    features: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    if endpoint.card_id == LOGPROB_CARD and features is not None:
+        return _logprob_contrast(features, endpoint, contrast, plan)
     records = _tier0_for(data, endpoint.card_id)
     if endpoint.endpoint == "pit_ks_two_sample":
         left = pit_residuals(
@@ -492,6 +582,38 @@ def _score_contrast(
             "reason": "frozen SESOI and independent pilot differences are required",
         }
     return out
+
+
+def _subscale_block(
+    data: AnalysisData, endpoint: EndpointPlan, plan: StatisticalPlan
+) -> dict[str, list[dict[str, Any]]]:
+    """The outcome's own comparison for each of its named values, in the plan's contrast order."""
+    key = (endpoint.card_id, endpoint.endpoint)
+    names = list(SUBSCALES[key])
+    prefix = _SUBSCALE_PREFIX.get(key)
+    if prefix is not None:
+        seen = {
+            name
+            for rows in data.scores.get(endpoint.card_id, {}).values()
+            for row in rows
+            for name in row
+            if name.startswith(prefix) and name not in _NOT_A_SUBSCALE
+        }
+        names = sorted(seen)
+    block: dict[str, list[dict[str, Any]]] = {}
+    for name in names:
+        part = endpoint.model_copy(update={"endpoint": name})
+        block[name] = [
+            {
+                "id": f"{contrast.kind}:{index}",
+                "kind": contrast.kind,
+                "arms_a": list(contrast.a),
+                "arms_b": list(contrast.b),
+                **_score_contrast(data, part, contrast, plan),
+            }
+            for index, contrast in enumerate(plan.contrasts)
+        ]
+    return block
 
 
 def _questionnaire_table(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -713,12 +835,17 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
     tables: dict[str, Table] = {}
     snapshots = _card_snapshots(plan)
     designed = plan.design is not None
+    # Computed once, when the plan has an outcome that reads them (millions of token records).
+    features: list[dict[str, Any]] | None = None
+    pit_checks: Table | None = None
     for endpoint in plan.endpoints:
         name = f"{endpoint.card_id}--{endpoint.endpoint}"
         comparisons: list[dict[str, Any]] = []
+        if endpoint.card_id == LOGPROB_CARD and features is None:
+            features = prompt_feature_rows(_tier0_for(data, LOGPROB_CARD))
         for index, contrast in enumerate(plan.contrasts):
             if endpoint.card_id.startswith("tier0_"):
-                result = _tier0_contrast(data, endpoint, contrast, plan)
+                result = _tier0_contrast(data, endpoint, contrast, plan, features)
             else:
                 result = _score_contrast(data, endpoint, contrast, plan)
             comparisons.append(
@@ -748,6 +875,25 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
                 seed=plan.random_seed,
                 tier0_source=data.tier0_source,  # type: ignore[arg-type]
                 envelope_level=_interval_level(plan),
+            )
+        elif designed and endpoint.endpoint in PIT_ARM_CHECKS:
+            # One check per arm, on that arm's own stream. A study without a design block
+            # keeps the tables it always had (invariant 9), so this is for designed studies.
+            if pit_checks is None:
+                pit_checks = t0a_table(
+                    _tier0_for(data, endpoint.card_id),
+                    seed=plan.random_seed,
+                    tier0_source=data.tier0_source,  # type: ignore[arg-type]
+                )
+            by_arm = {
+                arm: checks[endpoint.endpoint]
+                for arm, checks in pit_checks.get("arms", {}).items()
+                if checks.get("n_bracketed")
+            }
+            special = (
+                {"available": True, "arms": by_arm}
+                if by_arm
+                else {"available": False, "reason": "no engine-log PIT residuals"}
             )
         elif endpoint.test in {"ks_uniform", "anderson_darling_uniform"}:
             residuals = [
@@ -780,6 +926,9 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
                     "field": _field(endpoint.card_id, endpoint.endpoint),
                     **first.get(effect, {"available": False}),
                 }
+        key = (endpoint.card_id, endpoint.endpoint)
+        if key in SUBSCALES:
+            extras["subscales"] = _subscale_block(data, endpoint, plan)
         if (
             endpoint.card_id.startswith(SOURCE_GUESSING_PREFIX)
             and endpoint.endpoint == "guess_accuracy"
@@ -789,6 +938,11 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
             any(item.get("available") for item in comparisons)
             or bool(special and special.get("available"))
             or bool(extras.get("chance_test", {}).get("available"))
+            or any(
+                item.get("available")
+                for rows in extras.get("subscales", {}).values()
+                for item in rows
+            )
         )
         tables[name] = {
             "schema_version": 1,
