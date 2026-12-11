@@ -97,6 +97,14 @@ export function Run({ params }: RouteProps) {
     finally { setControlBusy(false); }
   }
 
+  async function analyse() {
+    if (!hostToken) return;
+    setControlBusy(true); setControlMessage("analysis requested…");
+    try { await api.analyseRun(runId, hostToken); setControlMessage("Analysis started on the server. Its tables are on the study page once the run state above is complete again."); await query.refetch(); }
+    catch (error) { setControlMessage(error instanceof Error ? error.message : "The analysis could not be started."); }
+    finally { setControlBusy(false); }
+  }
+
   if (query.isLoading && !liveState) return <section className="run-loading" aria-live="polite"><span aria-hidden="true" /><p>Loading run instrument <code>{runId}</code>…</p></section>;
   if (query.isError && !liveState) return <section className="empty-state"><p className="eyebrow">Run unavailable</p><h1>Could not load this run.</h1><p>{query.error instanceof Error ? query.error.message : "The run endpoint is unavailable."}</p><Link className="text-link" href="/">Return to instrument →</Link></section>;
   const view = liveState?.view ?? query.data;
@@ -112,7 +120,7 @@ export function Run({ params }: RouteProps) {
     <header className="run-header"><div><div className="page-heading"><p className="eyebrow"><Link href="/">Instrument</Link> / Run</p><h1>Live run record</h1></div><code className="run-id">{run.run_id}</code></div><div className="run-status" aria-live="polite"><span className={`run-status__lamp run-status__lamp--${run.state ?? "unknown"}`} aria-hidden="true" /><div><small>Run state</small><strong>{run.state ?? "unavailable"}</strong><span>{view.live ? "worker active" : "server record"} · {view.subscribers ?? 0} viewer{view.subscribers === 1 ? "" : "s"}</span></div></div></header>
     {run.prereg_stale ? <div className="run-alert run-alert--warning" role="alert"><strong>Pre-registration is stale</strong><span>The hash supplied at launch does not match the configuration frozen by the server. Treat comparisons accordingly.</span></div> : null}
     {run.state === "paused" && view.owner_quota_exhausted ? <div className="run-alert run-alert--warning" role="alert"><strong>Token quota used up</strong><span>The account that launched this run has no tokens left, so the run was paused. It can be resumed once an admin raises the quota.</span></div> : null}
-    {run.state === "complete" && run.study_id ? <div className="run-alert run-alert--note" role="note"><strong>Keep your own copy</strong><span>This run is finished. <a className="text-link" href={downloadUrl(run.study_id, "bundle.tar.zst")}>Download its data</a> to your machine; the server is working storage, not an archive.</span></div> : null}
+    {run.state === "complete" && run.study_id ? <div className="run-alert run-alert--note" role="note"><strong>Keep your own copy</strong><span>This run is finished. <a className="text-link" href={downloadUrl(run.study_id, "bundle.tar.zst")}>Download its data</a> to your machine, or <a className="text-link" href={downloadUrl(run.study_id, "bundle.tar.zst?parts=slim")}>the same without its token records</a>, which is much smaller; the server is working storage, not an archive.</span>{hostToken ? <span>The analysis needs no download: <button type="button" className="text-link" disabled={controlBusy} onClick={() => void analyse()}>Analyse on the server</button> computes the tables there, and the <Link className="text-link" href={`/studies/${encodeURIComponent(run.study_id)}`}>study page</Link> shows them.</span> : null}</div> : null}
     {openHalts(run.halts).map((halt) => <StopNotice key={`${halt.rule}-${halt.at}`} runId={runId} halt={halt} state={run.state} needsKeys={needsKeys} hostToken={hostToken} onKeysSupplied={refreshRecord} />)}
     {needsKeys ? <NeedsKeys runId={runId} hostToken={hostToken} onSupplied={refreshRecord} /> : null}
     <TaintList taints={run.taints} />

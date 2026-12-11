@@ -8,13 +8,18 @@
 #   bash pull-backup.sh            # newest accounts database and config archive
 #   bash pull-backup.sh --runs     # also the run artifacts (the paid-for study data)
 #   bash pull-backup.sh --fresh    # take a new backup on the box first
+#   bash pull-backup.sh --runs --study <study_id>   # the runs of one study only
+#   bash pull-backup.sh --runs --slim               # without token records and Inspect logs
 #
-# Options combine. Set QR_BOX to use another ssh host name than "qr".
+# --slim leaves out every tier0.jsonl and *.eval, which are most of the bytes. The
+# archive is then named runs-slim-…, and it is not a full backup: the outcomes computed
+# from the token records cannot be reproduced from it. Options combine. Set QR_BOX to use another ssh host name than "qr".
 #
 # What lands here:
 #   accounts-<UTC>.sqlite, etc-<UTC>.tgz   checked against the box's SHA-256
 #   runs-<UTC>.tar.gz                      the box's copy of every run, checked by
 #                                          reading the archive back and counting files
+#                                          (runs-slim-…, and …-<study_id>-… with --study)
 #
 # The copies hold password hashes, key digests, the tunnel token and study
 # data. Keep them private and out of any repository. Nothing is ever removed on
@@ -24,12 +29,21 @@ BOX=${QR_BOX:-qr}
 REMOTE=/var/backups/qr-llm-evals
 fresh=0
 runs=0
-for arg in "$@"; do
-  case $arg in
+slim=0
+study=
+while (( $# )); do
+  case $1 in
     --fresh) fresh=1 ;;
     --runs) runs=1 ;;
-    *) echo "unknown option: $arg (use --fresh and/or --runs)" >&2; exit 2 ;;
+    --slim) slim=1; runs=1 ;;
+    --study)
+      study=${2:-}; runs=1
+      # The id is put into a command on the box, so only the characters of a study id pass.
+      [[ $study =~ ^[A-Za-z0-9._-]+$ && $study != .* ]] || { echo "--study needs a study id" >&2; exit 2; }
+      shift ;;
+    *) echo "unknown option: $1 (use --fresh, --runs, --slim, --study <study_id>)" >&2; exit 2 ;;
   esac
+  shift
 done
 
 if (( fresh )); then ssh "$BOX" 'sudo systemctl start qr-llm-evals-backup.service'; fi
@@ -49,11 +63,27 @@ if (( runs )); then
     echo "no run artifacts are backed up on the box yet ($REMOTE/runs/studies is missing)" >&2
     exit 1
   fi
-  out="runs-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
+  what=studies
+  name=runs
+  if [[ -n $study ]]; then
+    what=studies/$study
+    if ! ssh "$BOX" "sudo test -d $REMOTE/runs/$what"; then
+      echo "study $study is not in the box's backup ($REMOTE/runs/$what is missing)" >&2
+      exit 1
+    fi
+  fi
+  skip_find=
+  skip_tar=
+  if (( slim )); then
+    name=runs-slim
+    skip_find='! -name tier0.jsonl ! -name \*.eval'
+    skip_tar='--exclude=tier0.jsonl --exclude=\*.eval'
+  fi
+  out="$name${study:+-$study}-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
   # Count first: a run that is generating may add files while the archive is
   # read, so the archive must hold at least this many, never fewer.
-  want=$(ssh "$BOX" "sudo find $REMOTE/runs/studies -type f | wc -l")
-  ssh "$BOX" "sudo tar -C $REMOTE/runs -czf - studies" > "$out.part"
+  want=$(ssh "$BOX" "sudo find $REMOTE/runs/$what -type f $skip_find | wc -l")
+  ssh "$BOX" "sudo tar -C $REMOTE/runs $skip_tar -czf - $what" > "$out.part"
   got=$(tar -tzf "$out.part" | grep -vc '/$' || true)
   if (( got < want )); then
     rm -f -- "$out.part"

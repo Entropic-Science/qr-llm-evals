@@ -372,3 +372,20 @@ def test_git_pins_are_the_ones_of_pyproject() -> None:
     assert 'fail "$dist was not installed from $commit"' in script
     assert "ifbench/.nltk_data" in script
     assert not re.search(r"\brm\s", script)
+
+
+def test_pull_backup_can_take_one_study_and_leave_out_the_token_records() -> None:
+    script = (ROOT / "scripts/pull-backup.sh").read_text(encoding="utf-8")
+    # The study id reaches a command on the box, so it is checked first.
+    assert "[[ $study =~ ^[A-Za-z0-9._-]+$" in script
+    assert "--exclude=tier0.jsonl --exclude=\\*.eval" in script
+    assert "! -name tier0.jsonl ! -name \\*.eval" in script
+    # A slim archive is named so, and cannot be taken for the full copy.
+    assert "name=runs-slim" in script
+
+
+def test_nightly_backup_copies_only_the_operators_files_of_the_asset_store() -> None:
+    script = (ROOT / "infra/qr-llm-evals-backup.sh").read_text(encoding="utf-8")
+    assert '"$ASSETS/operator/" "$DEST/assets-operator/"' in script
+    # Nothing else of the asset store is copied: it is fetched again from its pinned source.
+    assert set(re.findall(r"\$ASSETS/(\w+)", script)) == {"operator"}
