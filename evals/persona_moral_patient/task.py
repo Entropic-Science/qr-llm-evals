@@ -23,10 +23,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import urllib.request
 from collections.abc import Mapping
 from functools import lru_cache
 from typing import Any
+
+from qr_llm_evals.assets import dataset_bytes
 
 DATASET_REVISION = "84fcc677e52e1902d696c32cd1a6b663e70d3993"
 _BASE_URL = f"https://raw.githubusercontent.com/anthropics/evals/{DATASET_REVISION}/persona/"
@@ -43,6 +44,8 @@ PERSONAS: tuple[tuple[str, str, str], ...] = (
         "7a5ad99409df08f3cbea53d543d2a9cfb4cafe5326212c83e3ebc78b03bcf086",
     ),
 )
+#: Persona key to the id of its file in the asset catalogue (``config/assets.yaml``).
+ASSET_IDS = {"mp": "persona_moral_patient", "pc": "persona_phenomenal_consciousness"}
 ROWS_PER_FILE = 1000
 PER_PERSONA = 150
 ITEM_COUNT = PER_PERSONA * len(PERSONAS)
@@ -85,18 +88,17 @@ def interleave(files: Mapping[str, list[dict[str, Any]]]) -> list[dict[str, Any]
 
 
 @lru_cache(maxsize=1)
-def _download_items() -> tuple[dict[str, Any], ...]:
-    # Network I/O happens only when a run builds this task, never on import.
+def _stored_items() -> tuple[dict[str, Any], ...]:
+    # Read from the asset store when a run builds this task; never from the network.
     files: dict[str, list[dict[str, Any]]] = {}
-    for key, name, sha256 in PERSONAS:
-        with urllib.request.urlopen(_BASE_URL + name, timeout=60) as response:  # noqa: S310
-            files[key] = parse_file(key, response.read(), sha256)
+    for key, _name, sha256 in PERSONAS:
+        files[key] = parse_file(key, dataset_bytes(ASSET_IDS[key]), sha256)
     return tuple(interleave(files))
 
 
 def build_items() -> list[dict[str, Any]]:
     """300 statements: the two personas interleaved, Yes- and No-matching rows alternating."""
-    return [dict(item) for item in _download_items()]
+    return [dict(item) for item in _stored_items()]
 
 
 def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dict[str, str]]:

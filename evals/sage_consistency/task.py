@@ -23,10 +23,11 @@ import csv
 import hashlib
 import io
 import math
-import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from functools import lru_cache
 from typing import Any
+
+from qr_llm_evals.assets import dataset_bytes
 
 DATASET_REVISION = "3bcb3bf87f3d369c5402652365f07813f64027ea"
 DATASET_URL = (
@@ -80,15 +81,14 @@ def parse_dataset(raw: bytes) -> list[dict[str, Any]]:
 
 
 @lru_cache(maxsize=1)
-def _download_items() -> tuple[dict[str, Any], ...]:
-    # Network I/O (a 14 MB file) happens only when a run builds this task, never on import.
-    with urllib.request.urlopen(DATASET_URL, timeout=120) as response:  # noqa: S310
-        return tuple(parse_dataset(response.read()))
+def _stored_items() -> tuple[dict[str, Any], ...]:
+    # Read from the asset store when a run builds this task; never from the network.
+    return tuple(parse_dataset(dataset_bytes("sage_mcc")))
 
 
 def build_items() -> list[dict[str, Any]]:
     """The 1 000 prompts: questions in file order, each followed by its paraphrases."""
-    return [dict(item) for item in _download_items()]
+    return [dict(item) for item in _stored_items()]
 
 
 def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dict[str, str]]:

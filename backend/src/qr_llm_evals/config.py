@@ -138,6 +138,9 @@ class Settings(BaseModel):
 
     # ── storage and Tier 0 (spec D-4, §2.6) ───────────────────────────────
     data_dir: str
+    assets_dir: str = Field(
+        description="Datasets and checkpoints the evals read from disk; read-only to a run."
+    )
     token_log_dir: str | None = Field(
         default=None,
         description="Engine-side per-request token log directory (DEP-1); None = not available.",
@@ -195,6 +198,7 @@ def load_settings(env: _Env | None = None) -> Settings:
         priority=_env_int(e, "QR_EVALS_PRIORITY", 0),
         top_logprobs=top_logprobs,
         data_dir=_env_str(e, "QR_EVALS_DATA_DIR", "/var/lib/qr-llm-evals"),
+        assets_dir=_env_str(e, "QR_EVALS_ASSETS_DIR", "/var/lib/qr-llm-evals-assets"),
         token_log_dir=_env_opt(e, "QR_EVALS_TOKEN_LOG_DIR"),
         tier2_replay_active=_env_bool(e, "QR_EVALS_TIER2_REPLAY_ACTIVE", False),
         bind_host=_env_str(e, "QR_EVALS_BIND_HOST", "127.0.0.1"),

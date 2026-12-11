@@ -94,7 +94,7 @@ def test_mask_pair_runs_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         for n in range(2)
         for archetype, (short, _, _) in beliefs.ARCHETYPES.items()
     )
-    monkeypatch.setattr(beliefs, "_download_records", lambda: records)
+    monkeypatch.setattr(beliefs, "_stored_records", lambda: records)
 
     run = orch.run()
     assert run.state == "complete"

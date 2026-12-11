@@ -291,6 +291,19 @@ The lists above are part of the result checks, whose version
 pre-registration. The module says when to raise it: with any change that
 could flag or stop differently.
 
+### An eval whose prompts are a file outside the repository
+
+A task module never downloads. Add the file to `config/assets.yaml` (id, cards, URL,
+revision, SHA-256, size, format, licence, and `redistribution: false` where a canary
+string or the licence forbids copying it on) and read it in the module with
+`qr_llm_evals.assets.dataset_bytes("<id>")`, inside a cached function that only
+`build_items()` calls, so nothing is read on import. Keep the SHA-256 in the module as
+well and check the bytes against it in `parse_dataset()`: tests give that function
+synthetic bytes, and `backend/tests/test_assets.py` fails when the module and the
+catalogue disagree. Add the eval to `READS_FROM_STORE` in that test and its file to
+`docs/EVAL_REQUIREMENTS.md`. The operator installs the file with
+`python -m qr_llm_evals.assets fetch <id>`.
+
 ### An eval that asks the model more than once
 
 The runner sends one request per sample. An eval with a second turn, or one

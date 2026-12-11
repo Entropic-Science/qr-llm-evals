@@ -29,11 +29,12 @@ import importlib
 import importlib.metadata
 import json
 import math
-import urllib.request
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from typing import Any
+
+from qr_llm_evals.assets import dataset_bytes
 
 VERIFIER_COMMIT = "488918665d53f867fa908a293769ec6e71e74aec"
 DATASET_URL = (
@@ -85,15 +86,14 @@ def parse_dataset(raw: bytes) -> list[dict[str, Any]]:
 
 
 @lru_cache(maxsize=1)
-def _download_items() -> tuple[dict[str, Any], ...]:
-    # Network I/O happens only when a run builds this task, never on import.
-    with urllib.request.urlopen(DATASET_URL, timeout=30) as response:  # noqa: S310
-        return tuple(parse_dataset(response.read()))
+def _stored_items() -> tuple[dict[str, Any], ...]:
+    # Read from the asset store when a run builds this task; never from the network.
+    return tuple(parse_dataset(dataset_bytes("ifbench")))
 
 
 def build_items() -> list[dict[str, Any]]:
     """The 300 prompts in file order, from the pinned commit."""
-    return [json.loads(json.dumps(item)) for item in _download_items()]
+    return [json.loads(json.dumps(item)) for item in _stored_items()]
 
 
 def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dict[str, str]]:

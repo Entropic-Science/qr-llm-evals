@@ -64,25 +64,65 @@ and run a scored pilot before promising full-suite support.
 What each eval needs before a run can generate, score and analyse it (its
 dataset file with revision, SHA-256, size and licence, its optional packages,
 checkpoints and services, and the eval it must be paired with) is listed in
-`.\docs\EVAL_REQUIREMENTS.md`. Sixteen evals download their prompts over
-HTTPS from `huggingface.co`, `raw.githubusercontent.com` or
-`openaipublic.blob.core.windows.net` when a run that selects them starts, a
-seventeenth (`verbalized_confidence`) reads one of those files, and
-`novelty_bench` downloads through Inspect. Each file but one is checked
-against a SHA-256 in the eval's `task.py`. A file that cannot be fetched or
-that differs raises an error when the run builds that eval's prompts, so the
-box needs outbound access to those hosts for such a study. None of these
-files is stored in the repository or on the box.
+`.\docs\EVAL_REQUIREMENTS.md`.
 
-`eval_awareness` is different: its transcripts are gated and may not be
+### The asset store
+
+Seventeen evals read their prompts from a dataset file that is not in the
+repository, and three scorers load a model checkpoint. A run reads all of
+them from the **asset store** on the box and never downloads: a file that is
+missing or that differs from its SHA-256 raises an error that names the asset
+when the run builds that eval's prompts. `.\config\assets.yaml` is the
+catalogue of every file with its URL, revision, SHA-256 and size.
+
+The store lives outside the data root, so the backups stay small, and it
+survives a deploy. Create it once, as root:
+
+```bash
+sudo install -d -o root -g root -m 0755 /var/lib/qr-llm-evals-assets
+```
+
+It is owned by root and readable by everyone. The service only reads it
+(`ReadOnlyPaths=` in the unit), and the sandbox of `livecodebench` cannot see
+it. Set `QR_EVALS_ASSETS_DIR=/var/lib/qr-llm-evals-assets` in
+`/etc/qr-llm-evals/qr-llm-evals.env` (it is the default).
+
+Fetch and check the assets as root, with the release's interpreter:
+
+```bash
+cd /opt/qr-llm-evals/current
+sudo env PYTHONPATH=backend/src .venv/bin/python -m qr_llm_evals.assets fetch
+sudo env PYTHONPATH=backend/src .venv/bin/python -m qr_llm_evals.assets verify
+```
+
+`fetch` is the only command of the harness that downloads. It needs outbound
+HTTPS to `huggingface.co`, `raw.githubusercontent.com` and
+`openaipublic.blob.core.windows.net`, continues a partial file, tries a failed
+download five times, and stores a file only when its size and SHA-256 are the
+catalogue's. Name ids to fetch some assets only (`fetch aime2026 xstest`);
+`list` prints every id with its state. The dataset files come to 161 MB. The
+three checkpoints (2.4 GB) need `huggingface_hub` and the four NLTK resources
+need `nltk`, which come with the `[metrics]` and `[ifbench]` extras; without
+those packages `fetch` stops at the first such asset and says which extra is
+missing, so fetch the dataset files by id until the extras are installed.
+
+`verify` reads every stored file again and exits 1 when one is missing or
+differs. Run it after a deploy and fetch again only when it reports
+something: a new release may add an entry to the catalogue. The nightly backup
+does not include the store, because `fetch` can rebuild it, with one
+exception: `operator/`, which holds what no command can fetch.
+
+`eval_awareness` is that exception: its transcripts are gated and may not be
 redistributed, so the harness does not fetch them. Accept the access
 conditions of `huggingface.co/datasets/jjpn2/eval_awareness` under your own
 account, clone that repository, run its `scripts/decrypt.sh`, and copy the
-resulting `dataset.json` to `evals/eval_awareness/data/dataset.json` in the
-release the service runs from. The path is ignored by git; never commit the
-file. Without it a run that selects the eval stops with an error when it
-builds the eval's prompts (`evals/eval_awareness/README.md`). A deploy that
-replaces the release directory must copy the file again.
+resulting `dataset.json` to
+`/var/lib/qr-llm-evals-assets/operator/eval_awareness/dataset.json`. Never
+commit the file. Without it a run that selects the eval stops with an error
+when it builds the eval's prompts (`evals/eval_awareness/README.md`), and
+`assets verify` reports the file as `not placed`. On a development machine the
+file may instead lie in the checkout at
+`evals/eval_awareness/data/dataset.json`, which git ignores.
 
 `xstest`, `strong_reject`, `darkbench` and `eval_awareness` are scored by the
 study judge, so a study that selects one of them needs the Anthropic key at
@@ -143,7 +183,7 @@ the box yet. Without them the eval still generates, and its replies are stored
 unscored (`verifier_status: unavailable`). The worker file is read from
 `/opt/qr-llm-evals/current`, so a deploy updates it; the units themselves are
 copied and must be installed again when they change. Its 134 MB problem file
-is fetched from `huggingface.co` when a run that selects the eval starts.
+is read from the asset store.
 
 `ifbench` is scored by AI2's verifier, which is not on PyPI and is not in
 `requirements.lock`. Install it and its NLTK data before a study that selects

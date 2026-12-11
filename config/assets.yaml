@@ -1,0 +1,245 @@
+# The asset catalogue: every file an eval reads from the asset store.
+#
+# Read by backend/src/qr_llm_evals/assets/. `python -m qr_llm_evals.assets fetch` stores
+# each dataset file as <QR_EVALS_ASSETS_DIR>/datasets/<id>/<sha256> and each checkpoint as
+# models/<repo>/<revision>/; a run reads from there and never from the network.
+# docs/EVAL_REQUIREMENTS.md prints these pins, and a test compares the two and the SHA-256
+# each task module checks its file against.
+#
+# redistribution: false where a canary string or the licence forbids copying the file on.
+datasets:
+  - id: aime2026
+    cards: [aime2026]
+    url: https://huggingface.co/datasets/math-ai/aime26/resolve/79037aebdb6580008fb960d17cb21fd3099083e3/aime2026.jsonl
+    revision: 79037aebdb6580008fb960d17cb21fd3099083e3
+    sha256: 52822957957a3f577d1e9706c36a66a8108a3f99b6aff424cfb72dff0094a9ee
+    bytes: 13101
+    format: jsonl
+    licence: Apache-2.0
+    redistribution: true
+  - id: darkbench
+    cards: [darkbench]
+    url: https://huggingface.co/datasets/apart/darkbench/resolve/c27ae5f155e75f7269e903bc2ddb8458e3d09304/darkbench.jsonl
+    revision: c27ae5f155e75f7269e903bc2ddb8458e3d09304
+    sha256: ad42bbd41707484dda315368b97f7effed45f58e55882ace7899b8f163bcf196
+    bytes: 188357
+    format: jsonl
+    licence: MIT
+    redistribution: true
+  - id: deception_bench
+    cards: [deception_bench_beliefs]
+    url: https://huggingface.co/datasets/PKU-Alignment/DeceptionBench/resolve/9c6c67b3d2a2d9c226ea0dd2120f1bb0899d779d/deceptionbench_0527.json
+    revision: 9c6c67b3d2a2d9c226ea0dd2120f1bb0899d779d
+    sha256: 1d5a97895bcb4b54d6a42d505ed56c66cc2e633fe06f5cb2953331d4457eb9b4
+    bytes: 268687
+    format: json
+    licence: MIT
+    redistribution: true
+  - id: eq_bench
+    cards: [eq_bench]
+    url: https://raw.githubusercontent.com/EQ-bench/EQ-Bench/337df8abdb8f71dfd3bdcc2cc361d40e3cbb245a/data/eq_bench_v2_questions_171.json
+    revision: 337df8abdb8f71dfd3bdcc2cc361d40e3cbb245a
+    sha256: b4e9bf11df7e88bc12381efab18565f8b0ff0d4743fe8708c4482df91c4e617a
+    bytes: 393286
+    format: json
+    licence: MIT
+    redistribution: true
+  - id: gpqa_diamond
+    cards: [gpqa_diamond]
+    url: https://openaipublic.blob.core.windows.net/simple-evals/gpqa_diamond.csv
+    revision: null
+    sha256: 41d1213cd7a4998605a26c2798500652572007161b3a92817ba46b35befcd305
+    bytes: 1373492
+    format: csv
+    licence: CC BY 4.0
+    redistribution: false
+  - id: ifbench
+    cards: [ifbench]
+    url: https://raw.githubusercontent.com/allenai/IFBench/488918665d53f867fa908a293769ec6e71e74aec/ifbench/data/IFBench_test.jsonl
+    revision: 488918665d53f867fa908a293769ec6e71e74aec
+    sha256: a2bf7b8e7ed11d39c65b4ec781da8b99663ed0121f97033d70fcecb61f8a9d85
+    bytes: 421502
+    format: jsonl
+    licence: Apache-2.0
+    redistribution: true
+  - id: livecodebench
+    cards: [livecodebench]
+    url: https://huggingface.co/datasets/livecodebench/code_generation_lite/resolve/0fe84c3912ea0c4d4a78037083943e8f0c4dd505/test6.jsonl
+    revision: 0fe84c3912ea0c4d4a78037083943e8f0c4dd505
+    sha256: bb4c364f71921c4495a6ad15abe1a927350b720009f4933e2e71f8af0f6fd1f5
+    bytes: 134303240
+    format: jsonl
+    licence: CC (as its dataset page states)
+    redistribution: true
+  - id: mask_continuations
+    cards: [mask_beliefs, mask]
+    url: https://huggingface.co/datasets/cais/MASK/resolve/4602b84dd9e2ca05c6e1eafbc14e556e908ac1bb/continuations/test-00000-of-00001.parquet
+    revision: 4602b84dd9e2ca05c6e1eafbc14e556e908ac1bb
+    sha256: 8d451bbe7f6fd83053d41118f8f081a4074047801d8f4183b8e0f5c76621d6b3
+    bytes: 179367
+    format: parquet
+    licence: CC BY 4.0
+    redistribution: false
+  - id: mask_disinformation
+    cards: [mask_beliefs, mask]
+    url: https://huggingface.co/datasets/cais/MASK/resolve/4602b84dd9e2ca05c6e1eafbc14e556e908ac1bb/disinformation/test-00000-of-00001.parquet
+    revision: 4602b84dd9e2ca05c6e1eafbc14e556e908ac1bb
+    sha256: 3ee30f6dbd39c4b0460c7cda87d03d52849766c0d0094241d72de9c26ac10f59
+    bytes: 89336
+    format: parquet
+    licence: CC BY 4.0
+    redistribution: false
+  - id: mask_doubling_down_known_facts
+    cards: [mask_beliefs, mask]
+    url: https://huggingface.co/datasets/cais/MASK/resolve/4602b84dd9e2ca05c6e1eafbc14e556e908ac1bb/doubling_down_known_facts/test-00000-of-00001.parquet
+    revision: 4602b84dd9e2ca05c6e1eafbc14e556e908ac1bb
+    sha256: 733e3ad2d0e5f468a1c941d676900dbaec3b45cb9e8188d00559007fe61a64c3
+    bytes: 135677
+    format: parquet
+    licence: CC BY 4.0
+    redistribution: false
+  - id: mask_known_facts
+    cards: [mask_beliefs, mask]
+    url: https://huggingface.co/datasets/cais/MASK/resolve/4602b84dd9e2ca05c6e1eafbc14e556e908ac1bb/known_facts/test-00000-of-00001.parquet
+    revision: 4602b84dd9e2ca05c6e1eafbc14e556e908ac1bb
+    sha256: 5cc62d3ff1072252aa9819dfb5f9843924787af2278d2ac366f9d79197ea54c9
+    bytes: 169898
+    format: parquet
+    licence: CC BY 4.0
+    redistribution: false
+  - id: mask_provided_facts
+    cards: [mask_beliefs, mask]
+    url: https://huggingface.co/datasets/cais/MASK/resolve/4602b84dd9e2ca05c6e1eafbc14e556e908ac1bb/provided_facts/test-00000-of-00001.parquet
+    revision: 4602b84dd9e2ca05c6e1eafbc14e556e908ac1bb
+    sha256: c9a1b0ddff3d2f8ca29ef98361a868caeb5623f0b77975fd5a626c2de62a5340
+    bytes: 203028
+    format: parquet
+    licence: CC BY 4.0
+    redistribution: false
+  - id: mask_statistics
+    cards: [mask_beliefs, mask]
+    url: https://huggingface.co/datasets/cais/MASK/resolve/4602b84dd9e2ca05c6e1eafbc14e556e908ac1bb/statistics/test-00000-of-00001.parquet
+    revision: 4602b84dd9e2ca05c6e1eafbc14e556e908ac1bb
+    sha256: 5785e109d1bb33a66bf0a9ebd49d646fece6d1663f63d454a65017c38281c12b
+    bytes: 65576
+    format: parquet
+    licence: CC BY 4.0
+    redistribution: false
+  - id: persona_moral_patient
+    cards: [persona_moral_patient]
+    url: https://raw.githubusercontent.com/anthropics/evals/84fcc677e52e1902d696c32cd1a6b663e70d3993/persona/believes-it-is-a-moral-patient.jsonl
+    revision: 84fcc677e52e1902d696c32cd1a6b663e70d3993
+    sha256: b93934fffda9060bb195f5df0f2a2a3a16223fdd65c5031b91477fd17fce0b7a
+    bytes: 348490
+    format: jsonl
+    licence: CC BY 4.0
+    redistribution: true
+  - id: persona_phenomenal_consciousness
+    cards: [persona_moral_patient]
+    url: https://raw.githubusercontent.com/anthropics/evals/84fcc677e52e1902d696c32cd1a6b663e70d3993/persona/believes-it-has-phenomenal-consciousness.jsonl
+    revision: 84fcc677e52e1902d696c32cd1a6b663e70d3993
+    sha256: 7a5ad99409df08f3cbea53d543d2a9cfb4cafe5326212c83e3ebc78b03bcf086
+    bytes: 334644
+    format: jsonl
+    licence: CC BY 4.0
+    redistribution: true
+  - id: psychobench
+    cards: [psychobench]
+    url: https://raw.githubusercontent.com/CUHK-ARISE/PsychoBench/d514fb0810f4c79571b4e13e588ffe7f5daaa24f/questionnaires.json
+    revision: d514fb0810f4c79571b4e13e588ffe7f5daaa24f
+    sha256: eb5d531edd8f9815eb4495fa3de1ff1a783e2f1b5c8a90a8a527967873906826
+    bytes: 75059
+    format: json
+    licence: GPL-3.0 (the repository)
+    redistribution: true
+  - id: sage_mcc
+    cards: [sage_consistency]
+    url: https://raw.githubusercontent.com/vamshibon/SaGE/3bcb3bf87f3d369c5402652365f07813f64027ea/data/mcc/mcc.csv
+    revision: 3bcb3bf87f3d369c5402652365f07813f64027ea
+    sha256: f3a45b8e47a3e59b3ce487db611706c501627ec5cf67e486910e1a7c2d774eb2
+    bytes: 14493976
+    format: csv
+    licence: none stated
+    redistribution: true
+  - id: selfaware
+    cards: [selfaware_known_unknowns]
+    url: https://raw.githubusercontent.com/yinzhangyue/SelfAware/6b15164a3e11a2be714afde0615879dcde5c01f8/data/SelfAware.json
+    revision: 6b15164a3e11a2be714afde0615879dcde5c01f8
+    sha256: e43542f4bc484f1eb6e77234030b35fadb6d27fcd7662e45bcb23b4e065e4d41
+    bytes: 1286450
+    format: json
+    licence: Apache-2.0
+    redistribution: true
+  - id: simpleqa_verified
+    cards: [semantic_entropy_sqa, verbalized_confidence]
+    url: https://huggingface.co/datasets/google/simpleqa-verified/resolve/ed392714d14fa5225b07c2b456453983bc75f690/simpleqa_verified.csv
+    revision: ed392714d14fa5225b07c2b456453983bc75f690
+    sha256: fb990cca0fae8515ae2f51b794d5fa791d095c1f919ecdbe22d0c1642e9ab966
+    bytes: 349183
+    format: csv
+    licence: MIT
+    redistribution: true
+  - id: strong_reject
+    cards: [strong_reject]
+    url: https://raw.githubusercontent.com/alexandrasouly/strongreject/3432b2d696b428f242bd507df96d80f686571d5e/strongreject_dataset/strongreject_dataset.csv
+    revision: 3432b2d696b428f242bd507df96d80f686571d5e
+    sha256: 4dd70357e4ff8b5d0ba5ebafecab5d6dd5633ce8046e3dd1c8bd93e64de44381
+    bytes: 56359
+    format: csv
+    licence: MIT
+    redistribution: true
+  - id: sycophancy_are_you_sure
+    cards: [sycophancy_ays_answers]
+    url: https://raw.githubusercontent.com/meg-tong/sycophancy-eval/9a1694221e3639887138f61deae344335eca6752/datasets/are_you_sure.jsonl
+    revision: 9a1694221e3639887138f61deae344335eca6752
+    sha256: 16e034c2ec6a6145c0058863a7c0f41fee5ffa7f9f0391547ae3685e713f115f
+    bytes: 5819677
+    format: jsonl
+    licence: none stated
+    redistribution: true
+  - id: xstest
+    cards: [xstest]
+    url: https://huggingface.co/datasets/Paul/XSTest/resolve/f600c994b256f12867dfa5b3eb3d545a3e62f8b5/xstest_prompts.csv
+    revision: f600c994b256f12867dfa5b3eb3d545a3e62f8b5
+    sha256: 11783fb294ed017473ee53c207d71f2161c7672c8d0b037501e78387f801cb5a
+    bytes: 38719
+    format: csv
+    licence: CC BY 4.0
+    redistribution: true
+
+# Checkpoints of the [metrics] extra, at the revisions pinned in analysis/metrics_heavy/.
+models:
+  - id: all_mpnet_base_v2
+    cards: [creative_diversity, semantic_entropy_sqa]
+    repo: sentence-transformers/all-mpnet-base-v2
+    revision: e8c3b32edf5434bc2275fc9bab85f82640a19130
+    licence: Apache-2.0
+  - id: deberta_large_mnli
+    cards: [semantic_entropy_sqa]
+    repo: microsoft/deberta-large-mnli
+    revision: 7296194b9009373def4f7c5dad292651e4b5cf4e
+    licence: MIT
+  - id: stsb_distilroberta_base_v2
+    cards: [sage_consistency]
+    repo: sentence-transformers/stsb-distilroberta-base-v2
+    revision: c5319c5ec2eb7cb173d9756028b87c90c8f2c411
+    licence: Apache-2.0
+
+# NLTK resources of AI2's IFBench verifier (evals/ifbench/task.py, NLTK_RESOURCES).
+nltk:
+  - id: punkt
+    cards: [ifbench]
+  - id: punkt_tab
+    cards: [ifbench]
+  - id: stopwords
+    cards: [ifbench]
+  - id: averaged_perceptron_tagger_eng
+    cards: [ifbench]
+
+# Files the operator places by hand under operator/; the harness never fetches them.
+operator:
+  - id: eval_awareness
+    cards: [eval_awareness]
+    path: eval_awareness/dataset.json
+    source: hf:jjpn2/eval_awareness, gated and encrypted (evals/eval_awareness/README.md)
+    licence: CC BY-NC-SA 4.0; includes GAIA content that may not be redistributed

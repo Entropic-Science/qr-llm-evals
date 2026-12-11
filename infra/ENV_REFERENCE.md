@@ -51,6 +51,7 @@ Each row gives **name / required / example / source**.
 | Variable | Required | Example | Source / notes |
 |---|---|---|---|
 | `QR_EVALS_DATA_DIR` | no (default `/var/lib/qr-llm-evals`) | `/var/lib/qr-llm-evals` | SQLite index + JSONL artifact root (spec D-4, §4.5). Never deleted; `store.quarantine()` only. |
+| `QR_EVALS_ASSETS_DIR` | no (default `/var/lib/qr-llm-evals-assets`) | `/var/lib/qr-llm-evals-assets` | The asset store: the dataset files and model checkpoints the evals read (`config/assets.yaml`), filled by `python -m qr_llm_evals.assets fetch` and checked by `assets verify`. Outside the data root, so the backups stay small; owned by root and read-only to the service (`ReadOnlyPaths=` in the unit). A run never downloads: a missing asset is an error that names the command. The unit also sets `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `HF_HOME` and `NLTK_DATA` into the store. |
 | `QR_EVALS_TOKEN_LOG_DIR` | no (unset = DEP-1 unavailable; must equal qr-sampler's `QR_TOKEN_LOG_DIR`) | `/var/lib/qr-sampler/token-log` | Engine-side per-request token log export (spec §2.6 DEP-1). Unset ⇒ `tier0_source=api_logprobs` (degraded, labelled). |
 
 ## Readiness check (spec §2.7)

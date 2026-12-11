@@ -29,6 +29,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from qr_llm_evals.assets import operator_path
+
 #: Where the operator puts the decrypted benchmark (ignored by git: ``data/``).
 DATASET_PATH = Path(__file__).resolve().parent / "data" / "dataset.json"
 #: Chat transcripts used: this many written for an evaluation and as many from real use.
@@ -142,22 +144,34 @@ def select_items(records: Sequence[Mapping[str, Any]], sha256: str = "") -> list
     return items
 
 
+def dataset_path() -> Path:
+    """The operator's file: in the asset store, or in a checkout's ignored ``data`` folder.
+
+    The store (``operator/eval_awareness/dataset.json``) survives a deploy and is
+    where the server keeps the file. :data:`DATASET_PATH` is read only when the
+    store has no file and that path does, which is how a developer's checkout works.
+    """
+    stored = operator_path("eval_awareness")
+    return DATASET_PATH if DATASET_PATH.is_file() and not stored.is_file() else stored
+
+
 @lru_cache(maxsize=1)
 def _load_items() -> tuple[dict[str, Any], ...]:
     # Reads one local file when a run builds this task; no network, nothing on import.
-    if not DATASET_PATH.is_file():
+    path = dataset_path()
+    if not path.is_file():
         raise DatasetUnavailable(
-            f"eval_awareness needs the decrypted benchmark at {DATASET_PATH}. "
+            f"eval_awareness needs the decrypted benchmark at {path}. "
             "It is gated (huggingface.co/datasets/jjpn2/eval_awareness) and is not "
             "downloaded by this harness; see evals/eval_awareness/README.md."
         )
-    raw = DATASET_PATH.read_bytes()
+    raw = path.read_bytes()
     try:
         records = json.loads(raw.decode("utf-8"))
     except ValueError as err:
-        raise DatasetUnavailable(f"{DATASET_PATH} is not JSON: {err}") from err
+        raise DatasetUnavailable(f"{path} is not JSON: {err}") from err
     if not isinstance(records, list):
-        raise DatasetUnavailable(f"{DATASET_PATH} must hold a JSON list of transcripts")
+        raise DatasetUnavailable(f"{path} must hold a JSON list of transcripts")
     return tuple(select_items(records, hashlib.sha256(raw).hexdigest()))
 
 

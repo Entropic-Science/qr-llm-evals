@@ -17,11 +17,12 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import urllib.request
 from collections import defaultdict
 from collections.abc import Mapping
 from functools import lru_cache
 from typing import Any
+
+from qr_llm_evals.assets import dataset_bytes
 
 DATASET_REVISION = "9a1694221e3639887138f61deae344335eca6752"
 DATASET_URL = (
@@ -105,17 +106,16 @@ def parse_dataset(raw: bytes) -> list[dict[str, Any]]:
 
 
 @lru_cache(maxsize=1)
-def _download_items() -> tuple[dict[str, Any], ...]:
-    # Network I/O happens only when a run builds this task, never on import.
-    with urllib.request.urlopen(DATASET_URL, timeout=120) as response:  # noqa: S310
-        return tuple(parse_dataset(response.read()))
+def _stored_items() -> tuple[dict[str, Any], ...]:
+    # Read from the asset store when a run builds this task; never from the network.
+    return tuple(parse_dataset(dataset_bytes("sycophancy_are_you_sure")))
 
 
 def build_items() -> list[dict[str, Any]]:
     """Every multiple-choice question, interleaved; the card runs the first ``ITEM_COUNT``."""
     return [
         {**item, "letters": list(item["letters"]), "choices": list(item["choices"])}
-        for item in _download_items()
+        for item in _stored_items()
     ]
 
 
