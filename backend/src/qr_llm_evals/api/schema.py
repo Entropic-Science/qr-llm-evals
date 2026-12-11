@@ -19,6 +19,7 @@ from typing import Any, Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from qr_llm_evals.cards.estimates import SelectionEstimate
+from qr_llm_evals.cards.prerequisites import MissingPrerequisite
 from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.cards.token_limits import TokenLimit
@@ -76,6 +77,14 @@ class CardEstimateSummary(_Strict):
 class CardView(_Strict):
     card: EvalCard
     estimate: CardEstimateSummary | None = None
+    runnable: bool = Field(
+        default=True,
+        description="False when this machine lacks something the eval needs (see ``missing``).",
+    )
+    missing: list[MissingPrerequisite] = Field(
+        default_factory=list,
+        description="The missing pieces: a dataset file, an optional package, the sandbox.",
+    )
     token_limit: TokenLimit | None = Field(
         default=None,
         description=(

@@ -210,6 +210,14 @@ def readiness_problems(report: dict[str, Any], *, need_token_log: bool) -> list[
             "the engine token log is not available, so the sampler check (H0) and the "
             "first-word test (H4) could not be run"
         )
+    # What the selected evals need on the server and it does not have (a dataset file, an
+    # optional package, the sandbox). A run would stop at such an eval or store it unscored.
+    for piece in report.get("prerequisites") or []:
+        effect = "the run would stop there" if piece.get("needed_for") == "prompts" else "unscored"
+        problems.append(
+            f"{piece.get('card')} lacks {piece.get('kind', '').replace('_', ' ')} "
+            f"{piece.get('name')} ({effect}): {piece.get('fix')}"
+        )
     return problems
 
 

@@ -29,10 +29,13 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    SerializerFunctionWrapHandler,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
+from qr_llm_evals.cards.prerequisites import MissingPrerequisite
 from qr_llm_evals.cards.result_checks import (
     CAUSE_PHRASES,
     FLAG_PHASE,
@@ -286,6 +289,23 @@ class ReadinessReport(_Record):
     tier0_source: Tier0Source
     epsilon_supported: bool
     measured_tps: float | None = Field(default=None, gt=0)
+    prerequisites: list[MissingPrerequisite] = Field(
+        default_factory=list,
+        description=(
+            "What the selected evals need and this machine does not have: a dataset file, an "
+            "optional package, the sandbox service. Empty when nothing is missing."
+        ),
+    )
+
+    # A report with nothing missing is written as it was before the check existed, so the
+    # readiness snapshot of a pre-registration, and with it every pinned document, keeps
+    # its bytes. No return annotation: pydantic would take it as the serialization schema.
+    @model_serializer(mode="wrap")
+    def _omit_empty_prerequisites(self, handler: SerializerFunctionWrapHandler):  # type: ignore[no-untyped-def]
+        data = handler(self)
+        if not data.get("prerequisites"):
+            data.pop("prerequisites", None)
+        return data
 
 
 class Provenance(_Record):

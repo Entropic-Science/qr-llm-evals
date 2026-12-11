@@ -34,4 +34,8 @@ bash "$RELEASE/scripts/install-extras.sh" "$RELEASE/.venv/bin/python" "$RELEASE"
 "$RELEASE/.venv/bin/python" -m pip check
 chmod -R go-w "$RELEASE"
 activate "$RELEASE" "$OLD"
+# What the evals of the registry need on this machine and do not find (asset store,
+# optional packages, sandbox). A warning: the service runs every other eval without them.
+env PYTHONPATH="$RELEASE/backend/src" "$RELEASE/.venv/bin/python" -m qr_llm_evals.preflight --cards --quiet 2>&1 \
+  | grep -F "cards:" || true
 echo "Deployed $COMMIT. The shared API tunnel is not touched; no study auto-started."

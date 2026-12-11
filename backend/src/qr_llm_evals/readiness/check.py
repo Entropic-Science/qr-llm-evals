@@ -18,6 +18,9 @@ Six steps, in order, against the shared vLLM + qr-sampler on loopback:
    degraded ``api_logprobs``; a bent ``qr_population_mean`` accepted on the seeded
    source ⇒ ε arms available (the stand-in for the DEP-2 epsilon hook).
 6. Throughput probe (opt-in) — :mod:`~qr_llm_evals.readiness.throughput`.
+7. Prerequisites — what the selected evals need on this machine and it does not
+   have (:mod:`~qr_llm_evals.readiness.prerequisites`). The report lists them;
+   the check refuses nothing because of them.
 
 The report is persisted through the store when a ``RunStore`` is given
 (``readiness.json`` plus the ``readiness`` / ``tier0_source`` /
@@ -41,6 +44,7 @@ from typing import Any, Final
 
 import httpx
 
+from qr_llm_evals.cards.prerequisites import MissingPrerequisite
 from qr_llm_evals.client.openai_client import OpenAIClient
 from qr_llm_evals.config import Settings
 from qr_llm_evals.models.envelope import (
@@ -66,6 +70,7 @@ from qr_llm_evals.readiness.determinism import (
     ReplayOutcome,
     measure_determinism,
 )
+from qr_llm_evals.readiness.prerequisites import missing_prerequisites
 from qr_llm_evals.readiness.probe import (
     REQUEST_ID_PREFIX,
     EngineProbe,
@@ -116,6 +121,8 @@ class ReadinessConfig:
     vllm_origin: str
     priority: int = 0
     token_log_dir: str | None = None
+    #: The asset store; ``None`` skips step 7 (a caller that has no machine to look at).
+    assets_dir: str | None = None
     tier2_replay_active: bool = False
     top_logprobs: int = TOP_LOGPROBS
     replays: int = DEFAULT_REPLAYS
@@ -137,6 +144,7 @@ class ReadinessConfig:
             vllm_origin=settings.vllm_origin,
             priority=settings.priority,
             token_log_dir=settings.token_log_dir,
+            assets_dir=settings.assets_dir,
             tier2_replay_active=settings.tier2_replay_active,
             top_logprobs=settings.top_logprobs,
             throughput_probe=throughput_probe,
@@ -373,6 +381,15 @@ def run_readiness(
                 None if measured_tps is None else f"{measured_tps:.1f}",
             )
 
+    # 7. what the selected evals need on this machine
+    prerequisites: list[MissingPrerequisite] = []
+    if config.assets_dir is not None:
+        prerequisites = missing_prerequisites(
+            (selection.card_id for selection in study.cards), root=Path(config.assets_dir)
+        )
+        for piece in prerequisites:
+            logger.warning("readiness: %s", piece.line)
+
     arms = _annotate(arms, study, outcome.tier, epsilon_supported)
     report = ReadinessReport(
         at=now(),
@@ -383,6 +400,7 @@ def run_readiness(
         tier0_source=tier0_source,
         epsilon_supported=epsilon_supported,
         measured_tps=measured_tps,
+        prerequisites=prerequisites,
     )
     if run_store is not None:
         persist(report, run_store)

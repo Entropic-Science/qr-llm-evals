@@ -603,6 +603,10 @@ export interface ReadinessReport {
   tier0_source: "engine_log" | "api_logprobs";
   epsilon_supported: boolean;
   measured_tps?: number | null;
+  /**
+   * What the selected evals need and this machine does not have: a dataset file, an optional package, the sandbox service. Empty when nothing is missing.
+   */
+  prerequisites?: MissingPrerequisite[];
 }
 /**
  * Snapshot of ``GET /health/entropy`` (spec §2.7 step 1).
@@ -635,6 +639,31 @@ export interface ArmReadiness {
   resolved_qr_args?: {
     [k: string]: unknown | undefined;
   };
+}
+/**
+ * One piece an eval needs that this machine does not have.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "MissingPrerequisite".
+ */
+export interface MissingPrerequisite {
+  /**
+   * The eval that needs it.
+   */
+  card: string;
+  kind: "dataset" | "operator_file" | "nltk_data" | "package" | "sandbox";
+  /**
+   * The asset id, the module name or the socket path.
+   */
+  name: string;
+  /**
+   * prompts: a run stops when it reaches the eval. scores: the eval generates and every score is empty.
+   */
+  needed_for: "prompts" | "scores";
+  /**
+   * What the operator does about it, in one sentence.
+   */
+  fix: string;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -1033,6 +1062,14 @@ export interface EngineStatus {
 export interface CardView {
   card: EvalCard;
   estimate?: CardEstimateSummary | null;
+  /**
+   * False when this machine lacks something the eval needs (see ``missing``).
+   */
+  runnable?: boolean;
+  /**
+   * The missing pieces: a dataset file, an optional package, the sandbox.
+   */
+  missing?: MissingPrerequisite[];
   /**
    * What a study may set as this eval's token limit (cards[].overrides.max_tokens): the standard, the recommended safe value and the bounds. Null for an eval that generates nothing.
    */
