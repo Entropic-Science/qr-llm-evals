@@ -1370,6 +1370,31 @@ files as the box reported. Without `--runs` it pulls only the first two. It
 changes nothing on the box. Do this after the pilot, after the full run, and
 before any maintenance on the box.
 
+Two options make the download smaller. `--study <study_id>` takes the runs of
+one study. `--slim` leaves out every `tier0.jsonl` and `*.eval`, which are
+most of the bytes, and names the archive `runs-slim-…`. A slim archive is not
+a backup of the study: the outcomes computed from the token records cannot be
+reproduced from it. Use it to work on the scores of a run on another machine,
+and keep a full copy as well.
+
+The same job copies the files an operator placed by hand in the asset store
+(`/var/lib/qr-llm-evals-assets/operator/`) to
+`/var/backups/qr-llm-evals/assets-operator/`. The rest of the asset store is
+not backed up: `python -m qr_llm_evals.assets fetch` downloads it again from
+the pinned sources.
+
+### Analysing without a download
+
+A complete run is analysed on the server, where every file is: the host
+presses "Analyse on the server" on the run page (`POST /runs/{id}/analyse`),
+and the study page shows the tables. A study can also be downloaded without
+its token records, from the run page, the study page or
+`GET /studies/{id}/bundle.tar.zst?parts=slim`. On such a bundle
+`battery_report.py` and `plan_costs.py calibrate` run as on a complete one,
+and an analysis has no value for the evals on the token stream and the evals
+that guess the source of a reply. `thesis_report.py` reads the token records,
+so run it on the server or on a complete bundle.
+
 Disk space: the admin page shows the free space on the data volume and the
 space each account's runs use. A full thesis run is a few gigabytes; the copy
 doubles that.

@@ -874,3 +874,26 @@ def test_store_package_never_deletes() -> None:
             ):
                 offenders.append(f"{path.name}:{node.lineno}: {dotted}(...)")
     assert not offenders, "store must never delete artifacts:\n" + "\n".join(offenders)
+
+
+def test_slim_bundle_leaves_out_token_records_and_inspect_logs(store: Store, frozen: str) -> None:
+    from qr_llm_evals.store.bundle import SLIM_NOTE, SLIM_NOTE_NAME
+
+    rs = store.create_run(_run(frozen))
+    run_dir = rs.run_dir.path
+    (run_dir / "tier0.jsonl").write_text('{"sample_ref":"a/b/c/0"}\n', encoding="utf-8")
+    (run_dir / "inspect").mkdir()
+    (run_dir / "inspect" / "log.eval").write_bytes(b"zip bytes")
+    (run_dir / "inspect" / "notes.json").write_text("{}", encoding="utf-8")
+    (run_dir / "scores").mkdir(exist_ok=True)
+    (run_dir / "scores" / "group.jsonl").write_text('{"sample_ref":"a/b/c/0"}\n', encoding="utf-8")
+
+    full = read_bundle(store.export_bundle(frozen))
+    slim = read_bundle(store.export_bundle(frozen, slim=True))
+    left_out = {f"{frozen}/runs/run1/tier0.jsonl", f"{frozen}/runs/run1/inspect/log.eval"}
+    assert left_out <= set(full) and f"{frozen}/{SLIM_NOTE_NAME}" not in full
+    # Everything else is there byte for byte, plus the note that says what is missing.
+    assert set(slim) == (set(full) - left_out) | {f"{frozen}/{SLIM_NOTE_NAME}"}
+    assert all(slim[name] == full[name] for name in set(full) - left_out)
+    assert slim[f"{frozen}/{SLIM_NOTE_NAME}"].decode("utf-8") == SLIM_NOTE
+    assert "tier0.jsonl" in SLIM_NOTE and "*.eval" in SLIM_NOTE

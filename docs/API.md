@@ -404,7 +404,7 @@ All of these GET routes are unauthenticated under `/api/studies/{study_id}`.
 | (none) | Frozen study configuration, public run summaries (each with its `halts` and `checks_version`), the sample counts of each run under `health`, analysis IDs keyed by run, withdrawal status. |
 | `/prereg.md` | Exact archived preregistration Markdown download. |
 | `/LICENSE-data` | Archived data licence download (CC BY 4.0; prose is CC BY-SA 4.0). |
-| `/bundle.tar.zst` | Complete retained bundle, including withdrawn runs. |
+| `/bundle.tar.zst` | Complete retained bundle, including withdrawn runs. With `?parts=slim`, the same without the token records (`tier0.jsonl`) and the Inspect logs (`*.eval`), and with a `SLIM.md` at its root that says so; the file is named `<study_id>-slim.tar.zst`. Any other value of `parts` but `all` answers `400`. |
 | `/analysis/{analysis_id}/index` | Archived `plan`, `manifest`, table and figure stems, actual sample provenance counts by arm and source label, and the analysed run's sample counts under `health`. See "Counts on the study routes" above. |
 | `/analysis/{analysis_id}/plan.json` | Frozen statistical plan, including the claim rule. |
 | `/analysis/{analysis_id}/manifest.json` | Reproducibility manifest and narrative publication gate. |

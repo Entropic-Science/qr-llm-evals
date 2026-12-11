@@ -53,6 +53,17 @@ for part in studies _quarantine; do
   fi
 done
 
+# The files an operator placed by hand in the asset store (a gated dataset, a
+# file the harness may not fetch). Everything else in the asset store is
+# fetched again from its pinned source with `assets fetch`, so it is not copied.
+ASSETS=/var/lib/qr-llm-evals-assets
+if [[ -d $ASSETS/operator ]]; then
+  install -d -o root -g root -m 0700 "$DEST/assets-operator"
+  rsync -a --no-owner --no-group \
+    --backup --backup-dir="$DEST/assets-operator-changed-$STAMP" \
+    "$ASSETS/operator/" "$DEST/assets-operator/"
+fi
+
 # Prune: keep the newest 60 of each kind. Backups only; never the live data.
 for pat in 'accounts-2*.sqlite' 'etc-2*.tgz'; do
   find "$DEST" -maxdepth 1 -type f -name "$pat" -printf '%T@ %p\n' |

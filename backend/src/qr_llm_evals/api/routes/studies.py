@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Header
 from fastapi.responses import FileResponse, StreamingResponse
@@ -292,14 +292,19 @@ async def get_prereg(study_id: str, state: State) -> FileResponse:
 
 
 @router.get("/studies/{study_id}/bundle.tar.zst", response_class=StreamingResponse)
-async def get_bundle(study_id: str, state: State) -> StreamingResponse:
+async def get_bundle(
+    study_id: str, state: State, parts: Literal["all", "slim"] = "all"
+) -> StreamingResponse:
+    """The study as an archive. ``parts=slim`` leaves out token records and Inspect logs."""
     _study(state, study_id)
+    slim = parts == "slim"
+    name = f"{study_id}-slim.tar.zst" if slim else f"{study_id}.tar.zst"
     return StreamingResponse(
-        state.store.export_bundle(study_id),
+        state.store.export_bundle(study_id, slim=slim),
         media_type="application/zstd",
         headers={
             "Cache-Control": REVALIDATE_CACHE,
-            "Content-Disposition": f'attachment; filename="{study_id}.tar.zst"',
+            "Content-Disposition": f'attachment; filename="{name}"',
         },
     )
 

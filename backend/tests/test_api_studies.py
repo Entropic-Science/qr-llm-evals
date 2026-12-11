@@ -164,8 +164,20 @@ async def test_analysis_results_bundle_and_withdrawal(tmp_path: Path) -> None:
                 '{"provider_headers":{"Authorization":"secret"},"kept":true}\n',
                 encoding="utf-8",
             )
+            slim = await client.get(f"/api/studies/{run.study_id}/bundle.tar.zst?parts=slim")
+            assert slim.status_code == 200
+            assert f'"{run.study_id}-slim.tar.zst"' in slim.headers["content-disposition"]
+            with zstandard.ZstdDecompressor().stream_reader(io.BytesIO(slim.content)) as reader:
+                slim_bytes = reader.read()
+            with tarfile.open(fileobj=io.BytesIO(slim_bytes), mode="r:") as archive:
+                slim_names = archive.getnames()
+            assert f"{run.study_id}/SLIM.md" in slim_names
+            assert not [n for n in slim_names if n.endswith(("tier0.jsonl", ".eval"))]
+            unknown = await client.get(f"/api/studies/{run.study_id}/bundle.tar.zst?parts=x")
+            assert unknown.status_code == 400
             bundle = await client.get(f"/api/studies/{run.study_id}/bundle.tar.zst")
             assert bundle.status_code == 200
+            assert f'"{run.study_id}.tar.zst"' in bundle.headers["content-disposition"]
             with zstandard.ZstdDecompressor().stream_reader(io.BytesIO(bundle.content)) as reader:
                 tar_bytes = reader.read()
             with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as archive:
