@@ -258,7 +258,7 @@ describe("TaintBanner", () => {
   });
 
   it("ties the sentence about a retried sample to the analysis's exclusion rule", () => {
-    const source = readFileSync(resolve(process.cwd(), "../../backend/src/qr_llm_evals/analysis/endpoints.py"), "utf-8");
+    const source = readFileSync(resolve(process.cwd(), "../../backend/src/qr_llm_evals/store/exclusion.py"), "utf-8");
     expect(source).toMatch(/if row\.get\("kind"\) == STREAM_ERROR and ref in completed:\s+continue/);
   });
 

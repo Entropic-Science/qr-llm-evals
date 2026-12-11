@@ -156,7 +156,7 @@ _TAINT_TEXT: Mapping[str, str] = {
     ),
     "stateless_row": "its token records could not be built from what the engine returned",
 }
-#: The one taint that a completed reply lifts (``analysis.endpoints.excluded_refs``).
+#: The one taint that a completed reply lifts (``store.exclusion.excluded_refs``).
 _LIFTED_TAINT = "stream_error"
 
 
