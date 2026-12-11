@@ -61,6 +61,11 @@ api                                   top: nothing imports api
 Where the designed-study modules sit:
 
 ```
+cards/arm_roles.py          layer 0, standard library only, no internal import: path_of, server_drawn,
+                            controls_of (same-route controls of the quantum arm's path and observer
+                            mode, else the cell's unsupervised prng_seeded arms), control_pairs; arms
+                            as dumped JSON. The built-in plan, the design rules, the runner's taints and
+                            stop rules ask it; apps/web/src/lib/roster.ts mirrors it
 cards/endpoint_meta.py      layer 0, pydantic only: what each headline endpoint is; outside the card
                             snapshot, so it never moves a cards_hash
 cards/token_limits.py       layer 0, card schema only: the standard and safe token limit of an eval and

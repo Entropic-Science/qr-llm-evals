@@ -79,7 +79,7 @@ def test_every_stop_rule_has_the_scope_and_resume_behaviour_the_design_gives_it(
 
 def test_the_thresholds_are_the_ones_the_design_states() -> None:
     """Changing one of these changes what is flagged or stopped: raise CHECKS_VERSION with it."""
-    assert rc.CHECKS_VERSION == 1
+    assert rc.CHECKS_VERSION == 2
     assert rc.JUDGE_READER_VERSION == rc.CHECKS_VERSION
     assert (rc.REPETITION_MAX_UNIT, rc.REPETITION_MIN_COPIES, rc.REPETITION_MIN_CHARS) == (
         200,
@@ -661,7 +661,7 @@ def as_halt(trip: Trip) -> Halt:
 
 def test_one_dead_arm_among_five_is_stopped_at_its_eighth_failure() -> None:
     """The dead arm's failures arrive between the other arms' successes (T1, SV-3)."""
-    breaker = Breaker(qrng_arms=["qrng"])
+    breaker = Breaker(server_arms=["qrng"])
     trips: list[Trip] = []
     for n in range(8):
         trips += feed(breaker, [failed("qrng", n)])
@@ -736,7 +736,7 @@ def test_what_is_not_a_failed_generation() -> None:
 
 
 def test_entropy_degraded_counts_tainted_samples_of_a_quantum_arm() -> None:
-    breaker = Breaker(qrng_arms=["qrng"])
+    breaker = Breaker(server_arms=["qrng"])
     tainted = [
         gen("qrng", n=n, taints=("engine_fallback",) if n % 2 else ("qrng_degraded",))
         for n in range(10)
@@ -748,24 +748,24 @@ def test_entropy_degraded_counts_tainted_samples_of_a_quantum_arm() -> None:
     halt = as_halt(trips[0])
     assert (halt.rule, halt.scope_id, halt.counts) == ("entropy_degraded", "qrng", {"in_a_row": 10})
     assert halt.causes == {"engine_fallback": 5, "qrng_degraded": 5}
-    assert "tainted for an engine fallback or a degraded quantum source" in halt.sentence
+    assert "tainted for an engine fallback or a degraded entropy server" in halt.sentence
     # A clean sample breaks the streak; a failed generation neither extends nor breaks it.
-    other = Breaker(qrng_arms=["qrng"])
+    other = Breaker(server_arms=["qrng"])
     assert not feed(other, tainted[:9] + [gen("qrng", n=9)] + tainted[:9])
-    third = Breaker(qrng_arms=["qrng"])
+    third = Breaker(server_arms=["qrng"])
     assert not feed(third, tainted[:5] + [failed("qrng", 99)] + tainted[5:9])
     assert feed(third, tainted[9:])
 
 
 def test_entropy_degraded_stops_after_three_samples_whose_probe_already_said_so() -> None:
     """Ten whole samples is hours on a thinking card; the probe knows before the request (T14)."""
-    breaker = Breaker(qrng_arms=["qrng"])
+    breaker = Breaker(server_arms=["qrng"])
     assert not feed(breaker, [gen("qrng", n=n, probe_before_bad=True) for n in range(2)])
     assert not feed(breaker, [gen("qrng", n=2)])
     trips = feed(breaker, [gen("qrng", n=n, probe_before_bad=True) for n in range(3, 6)])
     halt = as_halt(trips[0])
     assert halt.counts == {"in_a_row": 3}
-    assert "entropy check reported the quantum source degraded" in halt.sentence
+    assert "entropy check reported the entropy server degraded" in halt.sentence
     assert not feed(Breaker(), [gen("prng7", n=n, probe_before_bad=True) for n in range(9)])
 
 
@@ -1145,7 +1145,7 @@ def test_judge_phase_error_always_stops() -> None:
 
 def test_the_first_trip_latches() -> None:
     """Samples that were in flight when a rule fired must not write a second halt."""
-    breaker = Breaker(qrng_arms=["qrng"])
+    breaker = Breaker(server_arms=["qrng"])
     assert breaker.tripped is None
     first = feed(breaker, [failed(n=n) for n in range(8)])
     assert len(first) == 1 and breaker.tripped is first[0]
@@ -1183,7 +1183,7 @@ def test_feeding_from_many_threads_gives_one_trip() -> None:
 
 def test_a_resumed_run_counts_again_and_keeps_one_shot_rules_spent() -> None:
     """Built from the run's earlier halts: a second outage is still caught (T2, E3, O3)."""
-    first = Breaker(qrng_arms=["qrng"])
+    first = Breaker(server_arms=["qrng"])
     errors_halt = as_halt(feed(first, [failed(n=n) for n in range(8)])[0])
     spread = [empty(("qrng", "prng7")[n % 2], f"p{n % 3}", n) for n in range(20)]
     empty_halt = as_halt(feed(Breaker(), spread)[0])
@@ -1204,7 +1204,7 @@ def test_a_resumed_run_counts_again_and_keeps_one_shot_rules_spent() -> None:
         parsed_halt,
         judged_halt.model_dump(mode="json"),
     ]
-    resumed = Breaker(qrng_arms=["qrng"], halts=halts)
+    resumed = Breaker(server_arms=["qrng"], halts=halts)
     # Counting rule: armed, from zero.
     assert not feed(resumed, [failed(n=n) for n in range(7)])
     assert resumed.tripped is None
@@ -1220,7 +1220,7 @@ def test_a_resumed_run_counts_again_and_keeps_one_shot_rules_spent() -> None:
     other_card = [unparsed_("a", f"p{n // 15}", n, card="card_c") for n in range(30)]
     assert feed(resumed, other_card)[0].scope_id == "card_c"
     # And the counting rule that stopped the first run fires again on a second outage.
-    again = Breaker(qrng_arms=["qrng"], halts=halts)
+    again = Breaker(server_arms=["qrng"], halts=halts)
     assert feed(again, [failed(n=n) for n in range(8)])[0].rule == "generation_errors"
 
 
@@ -1231,9 +1231,12 @@ def test_every_rule_can_fire_and_every_halt_sentence_is_used() -> None:
         feed(Breaker(), [failed("a", n) if n % 2 == 0 else gen("a", n=n) for n in range(20)])[0],
         Breaker().inspect_incomplete("a", "a/novelty_bench/p0/0", "HTTP 500"),
         feed(
-            Breaker(qrng_arms=["q"]), [gen("q", n=n, taints=("qrng_degraded",)) for n in range(10)]
+            Breaker(server_arms=["q"]),
+            [gen("q", n=n, taints=("qrng_degraded",)) for n in range(10)],
         )[0],
-        feed(Breaker(qrng_arms=["q"]), [gen("q", n=n, probe_before_bad=True) for n in range(3)])[0],
+        feed(Breaker(server_arms=["q"]), [gen("q", n=n, probe_before_bad=True) for n in range(3)])[
+            0
+        ],
         feed(Breaker(), [gen(n=n, taints=("stateless_row",)) for n in range(10)])[0],
         feed(Breaker(), [gen(n=n, flags=("score_error",)) for n in range(10)])[0],
         feed(Breaker(), [empty(("a", "b")[n % 2], f"p{n % 3}", n) for n in range(20)])[0],

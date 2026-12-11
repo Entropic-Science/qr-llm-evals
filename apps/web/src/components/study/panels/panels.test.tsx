@@ -251,6 +251,16 @@ describe("the comparisons panel", () => {
     expect(screen.getByText("This study has no supervised sessions. They are switched on under Comparisons.")).toBeInTheDocument();
   });
 
+  it("starts with same-route controls, recommended, and turns them into in-engine seeded ones on request", () => {
+    const { state } = mount(["comparison"]);
+    const sameRoute = screen.getByLabelText(/Same-route: pseudo-random bytes from the entropy server/) as HTMLInputElement;
+    expect(sameRoute.checked).toBe(true);
+    expect(sameRoute.parentElement?.textContent).toContain("(recommended)");
+    fireEvent.click(screen.getByLabelText(/In-engine: seeded pseudo-random numbers/));
+    const controls = state.latest.arms.filter((arm) => arm.source === "prng_seeded" || arm.source === "prng_uniform");
+    expect(controls.map((arm) => [arm.source, arm.study_seed])).toEqual([["prng_seeded", 1], ["prng_seeded", 7], ["prng_seeded", 42]]);
+  });
+
   it("changes a seed value, and waits while the value typed is another control seed", () => {
     const { state } = mount(["comparison"]);
     const second = screen.getByLabelText("Seed 2");
@@ -258,7 +268,7 @@ describe("the comparisons panel", () => {
     expect(state.edits).toBe(0);
     fireEvent.change(second, { target: { value: "8" } });
     expect(rosterFromArms(state.latest.arms)?.seeds).toEqual([1, 8, 42]);
-    expect(state.latest.arms.map((arm) => arm.id)).toContain("prng_seed_8");
+    expect(state.latest.arms.map((arm) => arm.id)).toContain("prng_uniform_8");
   });
 
   it("shows hand-written arms read-only and rebuilds them from roles on request", () => {
@@ -278,9 +288,28 @@ describe("the arm table", () => {
 
   it("does not offer the resampled device pool as a source", () => {
     mount(["arm-table"]);
-    const picker = within(row("prng_seed_1")).getByLabelText("Source") as HTMLSelectElement;
-    expect(Array.from(picker.options).map((option) => option.value)).toEqual(["qrng", "prng_seeded", "prng_system", "prng_epsilon", "provider"]);
+    const picker = within(row("prng_uniform_1")).getByLabelText("Source") as HTMLSelectElement;
+    expect(Array.from(picker.options).map((option) => option.value)).toEqual(["qrng", "prng_uniform", "prng_seeded", "prng_system", "prng_epsilon", "provider"]);
     for (const select of screen.getAllByLabelText("Source")) expect(within(select).queryByText(/Resampled/)).toBeNull();
+  });
+
+  it("offers the same-route control first among the controls and marks it as recommended", () => {
+    mount(["arm-table"]);
+    const picker = within(row("prng_uniform_1")).getByLabelText("Source") as HTMLSelectElement;
+    const labels = Array.from(picker.options).map((option) => option.textContent);
+    expect(labels[1]).toBe("Same-route pseudo-random · control (recommended)");
+    expect(labels.filter((label) => label?.includes("(recommended)"))).toHaveLength(1);
+    // The Markov model of a device, like the resampled pool, is named only by a study file.
+    for (const select of screen.getAllByLabelText("Source")) expect(within(select).queryByText(/Markov/)).toBeNull();
+  });
+
+  it("shows a Markov-model arm from a study file as what it is", () => {
+    const initial = withPool();
+    initial.arms = initial.arms.map((arm) => (arm.id === "pool" ? { ...arm, source: "prng_markov" as const } : arm));
+    mount(["arm-table"], initial);
+    const own = within(row("pool")).getByLabelText("Source") as HTMLSelectElement;
+    expect(own.value).toBe("prng_markov");
+    expect(own.selectedOptions[0]?.textContent).toBe("Markov model of a device · matched control for raw bytes");
   });
 
   it("shows a resampled arm from a study file as what it is, and offers the source to no other arm", () => {
@@ -289,10 +318,10 @@ describe("the arm table", () => {
     const own = within(row("pool")).getByLabelText("Source") as HTMLSelectElement;
     expect(own.value).toBe("prng_resample");
     expect(own.selectedOptions[0]?.textContent).toBe("Resampled device pool · matched control for raw bytes");
-    const other = within(row("prng_seed_1")).getByLabelText("Source") as HTMLSelectElement;
+    const other = within(row("prng_uniform_1")).getByLabelText("Source") as HTMLSelectElement;
     expect(Array.from(other.options).map((option) => option.value)).not.toContain("prng_resample");
     // An edit of another arm leaves the resampled arm as the object it was.
-    fireEvent.change(within(row("prng_seed_1")).getByLabelText("Seed"), { target: { value: "77" } });
+    fireEvent.change(within(row("prng_uniform_1")).getByLabelText("Seed"), { target: { value: "77" } });
     expect(state.latest.arms.at(-1)).toBe(initial.arms.at(-1));
   });
 
@@ -300,7 +329,7 @@ describe("the arm table", () => {
     const initial = studyOneTemplate();
     const { state } = mount(["arm-table"], initial);
     const arm = () => state.latest.arms[2]!;
-    const fields = within(row("prng_seed_1"));
+    const fields = within(row("prng_uniform_1"));
     fireEvent.change(fields.getByLabelText("Model"), { target: { value: "qr-llm" } });
     fireEvent.change(fields.getByLabelText("Sampling"), { target: { value: "t1_minp" } });
     fireEvent.change(fields.getByLabelText("Source"), { target: { value: "prng_epsilon" } });
@@ -342,9 +371,9 @@ describe("the arm table", () => {
       deterministic: false, observer_mode: "unsupervised", availability: "available", unavailable_reason: null,
     });
     expect(parseStudyConfig(state.latest)).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Remove prng_seed_7" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove prng_uniform_7" }));
     expect(state.latest.arms.map((arm) => arm.id)).toEqual([
-      "qrng_supervised", "qrng_unsupervised", "prng_seed_1", "prng_seed_42", "prng_epsilon_001", "prng_epsilon_003", "prng_epsilon_010", "arm_9",
+      "qrng_supervised", "qrng_unsupervised", "prng_uniform_1", "prng_uniform_42", "prng_epsilon_001", "prng_epsilon_003", "prng_epsilon_010", "arm_9",
     ]);
   });
 

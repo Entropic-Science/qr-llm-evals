@@ -459,8 +459,8 @@ def test_designed_section_order() -> None:
             f"{_design_text(hypothesis.card_id)}.\n"
         ) in hypotheses
     assert hypotheses.count("- **Comparison:** qrng\\_unsupervised (quantum) against ") == 3
-    assert hypotheses.count("the pooled tokens of prng\\_seed\\_1, prng\\_seed\\_7,") == 2
-    assert hypotheses.count("the per\\-prompt mean of prng\\_seed\\_1, prng\\_seed\\_7,") == 1
+    assert hypotheses.count("the pooled tokens of prng\\_uniform\\_1, prng\\_uniform\\_7,") == 2
+    assert hypotheses.count("the per\\-prompt mean of prng\\_uniform\\_1, prng\\_uniform\\_7,") == 1
     assert hypotheses.count("; two\\-sided.\n") == 2
     assert hypotheses.count("; one\\-sided, upper tail") == 1
     assert "Kolmogorov–Smirnov" in hypotheses and "maximum mean discrepancy" in hypotheses
@@ -488,7 +488,10 @@ def test_designed_section_order() -> None:
     for verdict in get_args(StudyVerdict):
         assert f"`{verdict}`" in rules
     assert f'"{NOT_CONFIRMATORY_PREFIX}"' in rules
-    assert "prng\\_seed\\_1 vs prng\\_seed\\_7; prng\\_seed\\_1 vs prng\\_seed\\_42; " in rules
+    assert (
+        "prng\\_uniform\\_1 vs prng\\_uniform\\_7; prng\\_uniform\\_1 vs prng\\_uniform\\_42; "
+        in rules
+    )
     assert "- **Positive control:** None registered.\n" in rules
     assert "no hypothesis can resolve to equivalent" in rules
     # The study as a whole cannot return a null, and the document says so.
@@ -561,7 +564,7 @@ def test_designed_controls_claims_and_levels() -> None:
     assert "deliberately biased by ε = 0.10 " in rules
     assert (
         "- **Positive control:** prng\\_epsilon\\_010, biased by ε = 0.10, against "
-        "prng\\_seed\\_1, prng\\_seed\\_7, prng\\_seed\\_42.\n"
+        "prng\\_uniform\\_1, prng\\_uniform\\_7, prng\\_uniform\\_42.\n"
     ) in rules
     assert "- **The claim includes equivalence** in this study.\n" in rules
     hypotheses = _section(document, "Hypotheses")
@@ -998,8 +1001,9 @@ def test_a_designed_document_states_the_conditioning_the_study_carries() -> None
     section = _section(raw, "Arms and equivalence")
     assert "Entropy conditioning: raw." in section
     assert (
-        "Raw path: `qrng_supervised`, `qrng_unsupervised` draw the card's bytes unchanged"
-        in section
+        "Raw path: `qrng_supervised`, `qrng_unsupervised` draw the card's bytes unchanged, and "
+        "`prng_uniform_1`, `prng_uniform_7`, `prng_uniform_42` draw the keyed pseudo-random "
+        "bytes of a same-route control unchanged, by the same call" in section
     )
     assert "compared with the `sliding` reference" in section
     assert "W = 4,096" in section

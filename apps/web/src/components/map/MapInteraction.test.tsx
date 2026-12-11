@@ -174,7 +174,7 @@ describe("study map: the popover of a node", () => {
     expect(fields("study")).toEqual(["title", "design.claim", "expectations"]);
     expect(fields("arm:qrng_unsupervised")).toEqual(["roster.cells", "roster.quantum", "roster.deterministic"]);
     expect(fields("arm:qrng_supervised")).toEqual(["roster.supervised"]);
-    expect(fields(DECK)).toEqual(["roster.seeds", "roster.seed_values"]);
+    expect(fields(DECK)).toEqual(["roster.control", "roster.seeds", "roster.seed_values"]);
     expect(fields("tier0")).toEqual(["cards[].card_id"]);
     expect(fields("test:H3")).toEqual(["cards.self_referential_probe.items", "cards.self_referential_probe.k", "cards.self_referential_probe.max_tokens"]);
     expect(fields(`gate:neg:${LANE}`)).toEqual(["roster.seeds"]);
@@ -411,10 +411,10 @@ describe("study map: a popover whose node an edit takes away", () => {
   it("is closed with the node when the reader folds it away, and does not come back when the node is unfolded", async () => {
     renderMap();
     fireEvent.click(title(DECK));
-    fireEvent.click(title("arm:prng_seed_7"));
-    expect(popover()).toHaveAttribute("data-sheet", "arm:prng_seed_7");
+    fireEvent.click(title("arm:prng_uniform_7"));
+    expect(popover()).toHaveAttribute("data-sheet", "arm:prng_uniform_7");
     fireEvent.click(screen.getByRole("button", { name: "Fold all" }));
-    expect(nodeEl("arm:prng_seed_7")).toBeNull();
+    expect(nodeEl("arm:prng_uniform_7")).toBeNull();
     expect(popover()).toBeNull();
     expect(window.location.search).toBe("");
     expect(title(DECK)).toHaveAttribute("aria-expanded", "false");
@@ -423,12 +423,12 @@ describe("study map: a popover whose node an edit takes away", () => {
     expect(document.activeElement).toHaveClass("map-node__title");
 
     fireEvent.click(title(DECK));
-    expect(nodeEl("arm:prng_seed_7")).toBeInTheDocument();
+    expect(nodeEl("arm:prng_uniform_7")).toBeInTheDocument();
     expect(popover()).toBeNull();
 
     // The same when the node that holds it is folded by itself.
-    fireEvent.click(title("arm:prng_seed_7"));
-    expect(popover()).toHaveAttribute("data-sheet", "arm:prng_seed_7");
+    fireEvent.click(title("arm:prng_uniform_7"));
+    expect(popover()).toHaveAttribute("data-sheet", "arm:prng_uniform_7");
     key(title(DECK), "Escape");
     key(title(DECK), "Escape");
     expect(title(DECK)).toHaveAttribute("aria-expanded", "false");

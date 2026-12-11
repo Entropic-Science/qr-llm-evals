@@ -28,6 +28,31 @@ All notable changes to this project are documented here. The format follows
   study carries the AES block, so `STUDY1_DESIGNED_CONFIG_HASH` and
   `STUDY1_DESIGNED_PLAN_HASH` move.
 
+- Same-route control arms. The source `prng_uniform` (label
+  `server_uniform_prng`, wire type `qbert_prng_uniform`) draws keyed
+  pseudo-random bytes from the entropy server by the quantum arm's own call:
+  its envelope is the quantum arm's with the source and `qr_seed` (derived
+  from its `study_seed`) as the only differences, and it is never labelled
+  quantum. `prng_markov` (label `server_markov_prng`, wire type
+  `qbert_prng_markov`) is a raw-path control like `prng_resample`, study file
+  only; both may now take a `study_seed`, and only a keyed one is a
+  contrast's control. `cards/arm_roles.py` decides which arm is whose control:
+  a quantum arm is compared with the same-route controls of its path
+  (AES-conditioned or raw) and observer mode, or, where it has none, with the
+  seeded arms as before; two of one kind on different seeds are the
+  seed-against-seed check. A designed comparison holds one path
+  (`compare.mixed_paths`), a designed study with raw arms names its reference
+  (`compare.reference_missing`), and a comparison whose only controls are
+  in-engine is warned (`compare.in_engine_control`). The setup offers the
+  same-route control first, marks it recommended, and a new study starts with
+  same-route controls; the comparison panel switches the control runs between
+  same-route and in-engine. The entropy-health taint (`qrng_degraded`, detail
+  "entropy server") and the stop rule `entropy_degraded` now watch every arm
+  that draws from the entropy server, so `CHECKS_VERSION` is 2. The designed
+  fixture's controls are same-route, so `STUDY1_DESIGNED_CONFIG_HASH` and
+  `STUDY1_DESIGNED_PLAN_HASH` move again. Studies without the new sources and
+  without `entropy: raw` keep their plans byte for byte.
+
 - The battery's smoke test (`smoke_battery.yaml`) leaves out `novelty_bench`,
   `semantic_entropy_sqa` and `sage_consistency`: the server has neither the
   `[inspect]` nor the `[metrics]` extra. The battery's README gains "What a

@@ -577,7 +577,7 @@ def test_a_key_of_a_known_shape_is_kept_out_even_when_no_run_holds_it() -> None:
 
 
 def test_a_stop_the_breaker_writes_passes_through_the_record_unchanged() -> None:
-    breaker = rc.Breaker(qrng_arms=["qrng"])
+    breaker = rc.Breaker(server_arms=["qrng"])
     trip = None
     for n in range(rc.GENERATION_ERRORS_STREAK):
         trip = breaker.feed_generation(

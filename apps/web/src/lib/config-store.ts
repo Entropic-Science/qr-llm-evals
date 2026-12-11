@@ -84,7 +84,11 @@ export function studyOneTemplate(): WizardStudyConfig {
   source.arms = [
     { id: "qrng_supervised", model: "qr-llm", sampling: "creative", source: "qrng", deterministic: true, observer_mode: "supervised" },
     { id: "qrng_unsupervised", model: "qr-llm", sampling: "creative", source: "qrng", deterministic: true },
-    ...[1, 7, 42].map((seed) => ({ id: `prng_seed_${seed}`, model: "qr-llm", sampling: "creative", source: "prng_seeded", study_seed: seed, deterministic: true })),
+    // Same-route controls on Study 1's three seeds (R58a asks for at least two): pseudo-random bytes from the
+    // entropy server, drawn by the quantum arm's own call, so the two sides differ in the source and the seed
+    // alone. Three, as in the designed fixture, whose sample sizes are rated on three. In-engine seeded arms stay
+    // selectable in the comparison panel.
+    ...[1, 7, 42].map((seed) => ({ id: `prng_uniform_${seed}`, model: "qr-llm", sampling: "creative", source: "prng_uniform", study_seed: seed, deterministic: true })),
     ...([0.01, 0.03, 0.10] as const).map((epsilon) => ({ id: `prng_epsilon_0${String(epsilon * 100).padStart(2, "0")}`, model: "qr-llm", sampling: "creative", source: "prng_epsilon", study_seed: epsilonSeed, epsilon, deterministic: true, availability: "unavailable", unavailable_reason: "Optional DEP-2 control; enable only after epsilon readiness succeeds." })),
   ];
   source.cards = [

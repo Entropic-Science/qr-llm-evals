@@ -158,9 +158,18 @@ def entropy_paragraphs(config: StudyConfig) -> list[str]:
         )
     if raw_arms:
         reference = conditioning.reference or "ideal"
+        quantum = [a for a in raw_arms if a.source == "qrng"]
+        controls = [a for a in raw_arms if a.source != "qrng"]
+        drawn = f"{_ids(quantum)} draw the card's bytes unchanged" if quantum else ""
+        if controls:
+            served = (
+                f"{_ids(controls)} draw the keyed pseudo-random bytes of a same-route control "
+                "unchanged, by the same call"
+            )
+            drawn = f"{drawn}, and {served}" if drawn else served
         text = (
-            f"Raw path: {_ids(raw_arms)} draw the card's bytes unchanged, {_count(draw)} bytes "
-            f"per token, and are compared with the `{reference}` reference. "
+            f"Raw path: {drawn}, {_count(draw)} bytes per token, and are compared with the "
+            f"`{reference}` reference. "
         )
         if reference == "ideal":
             text += (
@@ -272,8 +281,9 @@ _TAINT_TEXT: Mapping[str, str] = {
         "sample was generated"
     ),
     "qrng_degraded": (
-        "it is a sample of a quantum arm, and while it was generated the engine's entropy "
-        "check reported the quantum source as degraded or could not be reached"
+        "it is a sample of an arm that draws from the entropy server (a quantum arm or a "
+        "same-route control), and while it was generated the engine's entropy check reported "
+        "the entropy server as degraded or could not be reached"
     ),
     "stateless_row": "its token records could not be built from what the engine returned",
 }

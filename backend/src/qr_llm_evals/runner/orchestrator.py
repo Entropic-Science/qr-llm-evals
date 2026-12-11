@@ -31,8 +31,10 @@ Taints (AGENTS.md invariant 2) exclude a sample from the clean analysis:
 * ``engine_fallback``: the engine's ``fallback_count`` rose during the sample,
   or one of the sample's token records says the engine drew from its fallback
   source.
-* ``qrng_degraded``: on a QRNG arm, the entropy health endpoint reported the
-  source degraded around the sample, or could not be reached.
+* ``qrng_degraded``: on an arm that draws from the entropy server (a quantum
+  arm or a same-route control, ``cards/arm_roles.server_drawn``), the entropy
+  health endpoint reported the source degraded around the sample, or could
+  not be reached. The kind keeps its name; its detail says "entropy server".
 * ``stateless_row``: the sample's token records could not be built from what
   the engine and the API returned.
 
@@ -66,6 +68,7 @@ from typing import Any, Protocol
 import httpx
 
 from qr_llm_evals.cards import result_checks as rc
+from qr_llm_evals.cards.arm_roles import SERVER_DRAWN
 from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.client.cancel import CancelToken
 from qr_llm_evals.client.openai_client import Completion, OpenAIClient, UpstreamError
@@ -399,7 +402,7 @@ class Orchestrator:
         # one-shot rules are spent survives a resume and a restart, every
         # count starts again.
         self._breaker = rc.Breaker(
-            qrng_arms=[arm.id for arm in study.arms if arm.source == "qrng"],
+            server_arms=[arm.id for arm in study.arms if arm.source in SERVER_DRAWN],
             judged_cards=[card.id for card in self.cards.values() if card.judge.kind == "llm"],
             halts=self.run_record.halts,
         )
@@ -1380,7 +1383,7 @@ class Orchestrator:
                     taints=frozenset(taint.kind for taint in taints),
                     flags=frozenset(flag.kind for flag in flags),
                     has_reasoning=bool(completion.thinking),
-                    probe_before_bad=is_qr and arm.source == "qrng" and _probe_bad(before),
+                    probe_before_bad=is_qr and arm.source in SERVER_DRAWN and _probe_bad(before),
                     cause=cause,
                 )
             )
@@ -1468,13 +1471,13 @@ class Orchestrator:
         excluding the sample after it was tried again and succeeded.
         """
         if before is None and after is None:
-            if arm.source == "qrng":
+            if arm.source in SERVER_DRAWN:
                 if completed:
                     taints.append(
                         Taint(
                             sample_ref=sample_ref,
                             kind="qrng_degraded",
-                            detail="entropy health probe unavailable; quantum claim withheld",
+                            detail="entropy server health probe unavailable; sample withheld",
                             at=at,
                         )
                     )
@@ -1495,12 +1498,12 @@ class Orchestrator:
                     at=at,
                 )
             )
-        if degraded and arm.source == "qrng" and completed:
+        if degraded and arm.source in SERVER_DRAWN and completed:
             taints.append(
                 Taint(
                     sample_ref=sample_ref,
                     kind="qrng_degraded",
-                    detail="engine reported currently_degraded during the sample",
+                    detail="engine reported the entropy server currently_degraded during the sample",
                     at=at,
                 )
             )

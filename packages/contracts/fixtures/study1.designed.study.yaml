@@ -27,26 +27,26 @@ arms:
     deterministic: true
     observer_mode: "unsupervised"
     availability: "available"
-  - id: "prng_seed_1"
+  - id: "prng_uniform_1"
     model: "qr-llm"
     sampling: "creative"
-    source: "prng_seeded"
+    source: "prng_uniform"
     study_seed: 1
     deterministic: true
     observer_mode: "unsupervised"
     availability: "available"
-  - id: "prng_seed_7"
+  - id: "prng_uniform_7"
     model: "qr-llm"
     sampling: "creative"
-    source: "prng_seeded"
+    source: "prng_uniform"
     study_seed: 7
     deterministic: true
     observer_mode: "unsupervised"
     availability: "available"
-  - id: "prng_seed_42"
+  - id: "prng_uniform_42"
     model: "qr-llm"
     sampling: "creative"
-    source: "prng_seeded"
+    source: "prng_uniform"
     study_seed: 42
     deterministic: true
     observer_mode: "unsupervised"

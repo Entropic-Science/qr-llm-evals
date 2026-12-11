@@ -32,10 +32,12 @@
         "source": {
           "enum": [
             "qrng",
+            "prng_uniform",
             "prng_seeded",
             "prng_system",
             "prng_epsilon",
             "prng_resample",
+            "prng_markov",
             "provider"
           ],
           "title": "Source",
@@ -53,7 +55,7 @@
             }
           ],
           "default": null,
-          "description": "Required for prng_seeded / prng_epsilon; per-request qr_seed is derived from it.",
+          "description": "Required for prng_seeded, prng_epsilon and prng_uniform; allowed for prng_resample and prng_markov, which are a contrast's control only with one. The per-request qr_seed is derived from it.",
           "title": "Study Seed"
         },
         "epsilon": {

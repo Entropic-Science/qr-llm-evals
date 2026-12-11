@@ -7,7 +7,7 @@ import { resolveConditioning } from "./conditioning";
 import type { WizardStudyConfig } from "./config-store";
 import { MAX_CONFIRMATORY, metaFor, recommendDesign, recommendK } from "./design";
 import { DEFAULT_JUDGE } from "./judge";
-import { applyRoster, DEFAULT_SEEDS, rosterFromArms, withSeedCount } from "./roster";
+import { applyRoster, DEFAULT_SEEDS, RECOMMENDED_CONTROL, RECOMMENDED_CONTROL_SEEDS, rosterFromArms, withSeedCount } from "./roster";
 
 // Every change the setup pages make to a study, as a pure function from one study to the next.
 //
@@ -195,7 +195,8 @@ export function useRecommended(path: string): (config: WizardStudyConfig, cards:
     }
     if (path === "roster.seeds") {
       const roster = rosterFromArms(config.arms, config.seeds ?? DEFAULT_SEEDS);
-      return roster === null ? config : applyRoster(config, withSeedCount(roster, Math.max(DEFAULT_SEEDS.length, roster.seeds.length)));
+      // Same-route controls, at least two of them (R58a).
+      return roster === null ? config : applyRoster(config, withSeedCount({ ...roster, control: RECOMMENDED_CONTROL }, Math.max(RECOMMENDED_CONTROL_SEEDS, roster.seeds.length)));
     }
     if (path !== "design" && !path.startsWith("design.")) return config;
 

@@ -60,7 +60,16 @@ Sha256Hex = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 ModelFamily = Literal["qr_llm", "external"]
 Provider = Literal["qr_server", "openai", "anthropic_compat", "custom"]
 Sampling = Literal["creative", "t1_minp", "greedy"]
-Source = Literal["qrng", "prng_seeded", "prng_system", "prng_epsilon", "prng_resample", "provider"]
+Source = Literal[
+    "qrng",
+    "prng_uniform",
+    "prng_seeded",
+    "prng_system",
+    "prng_epsilon",
+    "prng_resample",
+    "prng_markov",
+    "provider",
+]
 ObserverMode = Literal["supervised", "unsupervised"]
 Availability = Literal["available", "unavailable"]
 Display = Literal["single", "tiled"]
@@ -81,6 +90,8 @@ SourceLabel = Literal[
     "seeded_prng_biased",
     "resampled_prng",
     "provider_prng",
+    "server_uniform_prng",
+    "server_markov_prng",
 ]
 SOURCE_LABELS: dict[str, str] = {
     "qrng": "quantum",
@@ -89,6 +100,8 @@ SOURCE_LABELS: dict[str, str] = {
     "prng_epsilon": "seeded_prng_biased",
     "prng_resample": "resampled_prng",
     "provider": "provider_prng",
+    "prng_uniform": "server_uniform_prng",
+    "prng_markov": "server_markov_prng",
 }
 
 #: Entropy conditioning (what the entropy server does to its raw bytes before
@@ -128,8 +141,15 @@ KEY_LENGTH_MESSAGE = "conditioning.key must be exactly 128 bits (32 hexadecimal 
 #: The mode and the keys of a conditioning block from before the retirement.
 RETIRED_CONDITIONING_MODE = "hash_truncate"
 RETIRED_CONDITIONING_KEYS: tuple[str, ...] = ("hash", "in_bytes", "keep_bytes")
-#: Sources whose bytes come from the entropy server, so conditioning applies.
-CONDITIONED_SOURCES: frozenset[str] = frozenset({"qrng", "prng_resample"})
+#: Sources whose bytes come from the entropy server, so conditioning applies
+#: (``cards/arm_roles.SERVER_DRAWN``; ``test_arm_roles.py`` compares the two).
+CONDITIONED_SOURCES: frozenset[str] = frozenset(
+    {"qrng", "prng_uniform", "prng_resample", "prng_markov"}
+)
+#: Same-route controls whose seed may be left out. Such an arm is keyed by
+#: nothing the study registers, so it is the control of no contrast
+#: (``cards/arm_roles``); with a seed it is one wherever its path is.
+OPTIONALLY_SEEDED_SOURCES: frozenset[str] = frozenset({"prng_resample", "prng_markov"})
 
 #: Study 1 seeds (PRD §7.1); each seed runs the full suite.
 DEFAULT_SEEDS: tuple[int, ...] = (1, 7, 42)
@@ -140,7 +160,11 @@ EPSILON_LEVELS: tuple[float, ...] = (0.01, 0.03, 0.10, 0.50)
 #: ``qr_seed`` and study seeds are non-negative 63-bit integers (spec §2.2 derive_seed).
 SEED_MAX_EXCLUSIVE = 2**63
 #: Sources whose randomness is fixed by a study seed.
-SEEDED_SOURCES: frozenset[str] = frozenset({"prng_seeded", "prng_epsilon"})
+SEEDED_SOURCES: frozenset[str] = frozenset({"prng_seeded", "prng_epsilon", "prng_uniform"})
+#: Control sources that run on a study seed: a biased arm must not share one.
+SEEDED_CONTROL_SOURCES: frozenset[str] = frozenset(
+    {"prng_seeded", "prng_uniform", "prng_resample", "prng_markov"}
+)
 #: Significance levels a designed study may register.
 ALPHA_LEVELS: tuple[float, ...] = (0.05, 0.01, 0.005)
 #: The most a study may set as an eval's token limit. ``cards/token_limits.py``
@@ -200,7 +224,11 @@ class Arm(_Strict):
         default=None,
         ge=0,
         lt=SEED_MAX_EXCLUSIVE,
-        description="Required for prng_seeded / prng_epsilon; per-request qr_seed is derived from it.",
+        description=(
+            "Required for prng_seeded, prng_epsilon and prng_uniform; allowed for prng_resample "
+            "and prng_markov, which are a contrast's control only with one. The per-request "
+            "qr_seed is derived from it."
+        ),
     )
     epsilon: float | None = Field(
         default=None, description="prng_epsilon only; one of EPSILON_LEVELS."
@@ -230,7 +258,11 @@ class Arm(_Strict):
             )
         if self.source in SEEDED_SOURCES and self.study_seed is None:
             raise ValueError(f"arm {self.id!r}: source {self.source!r} requires study_seed")
-        if self.source not in SEEDED_SOURCES and self.study_seed is not None:
+        if (
+            self.source not in SEEDED_SOURCES
+            and self.source not in OPTIONALLY_SEEDED_SOURCES
+            and self.study_seed is not None
+        ):
             raise ValueError(
                 f"arm {self.id!r}: study_seed is meaningless for source {self.source!r}"
             )
@@ -726,6 +758,29 @@ class StudyConfig(_Strict):
                 and arm.availability == "available"
             )
 
+        conditioning = self.conditioning
+
+        def path(arm: Arm) -> str:
+            # ``cards/arm_roles.path_of`` for a server-drawn arm; models may not import cards.
+            if conditioning is None or conditioning.mode == "raw" or arm.entropy == "raw":
+                return "raw"
+            return "conditioned"
+
+        def controls(quantum: Arm, cell_arms: list[Arm]) -> list[Arm]:
+            # ``cards/arm_roles.controls_of``: keyed same-route controls of the quantum
+            # arm's path first, else the cell's seeded arms.
+            same_route = [
+                a
+                for a in cell_arms
+                if a.source in CONDITIONED_SOURCES
+                and a.source != "qrng"
+                and a.study_seed is not None
+                and a.availability == "available"
+                and a.observer_mode == quantum.observer_mode
+                and path(a) == path(quantum)
+            ]
+            return same_route or [a for a in cell_arms if compared(a, "prng_seeded")]
+
         cells = sorted({(a.model, a.sampling) for a in self.arms if compared(a, "qrng")})
         if not cells:
             problems.append(
@@ -741,11 +796,24 @@ class StudyConfig(_Strict):
                     f"{cell}: exactly one available unsupervised qrng arm is required, "
                     f"found {quantum}"
                 )
-            seeds = [a.study_seed for a in arms if compared(a, "prng_seeded")]
-            if len(seeds) < 2 or len(set(seeds)) != len(seeds):
+            paths = sorted(
+                {path(a) for a in arms if a.source == "qrng" and a.availability == "available"}
+            )
+            if len(paths) > 1:
                 problems.append(
-                    f"{cell}: at least two available unsupervised prng_seeded arms with "
-                    f"distinct seeds are required, found seeds {seeds}"
+                    f"{cell}: quantum arms on both paths ({', '.join(paths)}); a designed study "
+                    "holds one path per cell"
+                )
+            baseline = next((a for a in arms if compared(a, "qrng")), None)
+            kinds: dict[str, list[int | None]] = {}
+            for control in controls(baseline, arms) if baseline is not None else []:
+                kinds.setdefault(control.source, []).append(control.study_seed)
+            if not any(len(s) >= 2 and len(set(s)) == len(s) for s in kinds.values()):
+                found = [seed for s in kinds.values() for seed in s]
+                problems.append(
+                    f"{cell}: at least two available unsupervised control arms of one kind on "
+                    f"the quantum arm's path with distinct seeds are required, found seeds "
+                    f"{found}"
                 )
             if epsilon is None:
                 continue
@@ -764,11 +832,21 @@ class StudyConfig(_Strict):
                     f"{cell}: exactly one prng_epsilon arm at epsilon {epsilon} is required, "
                     f"found {[a.id for a in biased]}"
                 )
-            elif biased[0].study_seed in {a.study_seed for a in arms if a.source == "prng_seeded"}:
-                problems.append(
-                    f"{cell}: prng_epsilon arm {biased[0].id!r} shares study_seed "
-                    f"{biased[0].study_seed} with a prng_seeded arm"
+            else:
+                shared = next(
+                    (
+                        a
+                        for a in arms
+                        if a.study_seed == biased[0].study_seed
+                        and a.source in SEEDED_CONTROL_SOURCES
+                    ),
+                    None,
                 )
+                if shared is not None:
+                    problems.append(
+                        f"{cell}: prng_epsilon arm {biased[0].id!r} shares study_seed "
+                        f"{biased[0].study_seed} with a {shared.source} arm"
+                    )
         _settle(problems, info)
         return self
 
@@ -853,6 +931,7 @@ __all__ = [
     "MAX_TOKENS_CEILING",
     "SEED_MAX_EXCLUSIVE",
     "SEEDED_SOURCES",
+    "OPTIONALLY_SEEDED_SOURCES",
     "SOURCE_LABELS",
     "Arm",
     "ArmId",

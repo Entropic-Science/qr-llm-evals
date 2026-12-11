@@ -101,7 +101,8 @@ describe("the Study 1 template", () => {
 
   it("keeps its optional biased arms off the control seeds and every seed in the seed list", () => {
     const { arms, seeds } = studyOneTemplate();
-    const control = arms.filter((arm) => arm.source === "prng_seeded").map((arm) => arm.study_seed);
+    // Same-route controls, recommended over in-engine seeded ones (R58a).
+    const control = arms.filter((arm) => arm.source === "prng_uniform").map((arm) => arm.study_seed);
     const biased = arms.filter((arm) => arm.source === "prng_epsilon");
     expect(control).toEqual([1, 7, 42]);
     expect(biased.map((arm) => arm.epsilon)).toEqual([0.01, 0.03, 0.1]);

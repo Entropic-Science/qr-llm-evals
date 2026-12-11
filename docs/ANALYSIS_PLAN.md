@@ -155,12 +155,18 @@ study file is read:
 2. The confirmatory references are unique and name selected evals. The margin
    references are unique and are a subset of the confirmatory ones.
 3. There is at least one comparison. Each has exactly one available
-   unsupervised quantum arm and at least two available unsupervised seeded
-   arms, all on different seeds.
+   unsupervised quantum arm, and all of its quantum arms are on one path
+   (AES-conditioned or raw bytes). Its controls are at least two available
+   unsupervised control arms of one kind on the quantum arm's path, on
+   different seeds. Same-route controls (`prng_uniform`, and on the raw path
+   `prng_resample` or `prng_markov` with a `study_seed`) count first; where a
+   comparison has none, its seeded arms (`prng_seeded`) are its controls, as
+   before same-route controls existed. A comparison whose only controls are
+   seeded arms gets a warning that recommends the same-route control.
 4. The claim `difference_or_equivalence` requires `sensitivity_epsilon`.
 5. With `sensitivity_epsilon` set, every comparison has exactly one biased arm
-   at that ε, and its seed differs from the seed of every seeded arm of the
-   comparison. The arm may be marked unavailable: that is a valid study whose
+   at that ε, and its seed differs from the seed of every seeded control arm
+   (in-engine or same-route) of the comparison. The arm may be marked unavailable: that is a valid study whose
    positive control is absent.
 
 An outcome can be confirmatory only if all of the following hold
@@ -184,10 +190,13 @@ numbered H1, H2, … in the order the outcomes are declared and, within an
 outcome, in the sorted order of the comparisons. Nothing about a hypothesis is
 typed by the researcher; each field follows from the study:
 
-- **Contrast.** The quantum arm of the comparison against its seeded
-  pseudo-random arms. The contrasts are those of the built-in plan: a design
-  changes which outcomes are confirmatory and how they are decided, never
-  which arms are compared. Comparisons are never pooled.
+- **Contrast.** The quantum arm of the comparison against its control arms
+  (`cards/arm_roles.controls_of`): the same-route controls of its path and
+  observer mode, or, where it has none, its seeded pseudo-random arms. The
+  contrasts are those of the built-in plan: a design changes which outcomes
+  are confirmatory and how they are decided, never which arms are compared.
+  Comparisons are never pooled. The negative controls of a hypothesis are the
+  seed pairs among those control arms.
 - **Test.** The test the built-in plan names for the outcome: a two-sample KS
   test for the PIT residuals, the MMD-Hamming permutation test for the token
   sequences, and a paired within-prompt permutation test for every other
@@ -777,8 +786,11 @@ token records; see "Which evals the checks cover"). What it finds has one of
 three consequences. A **flag** marks a
 sample and changes nothing else. A **taint** leaves the sample out of the
 clean analysis. A **stop** pauses the run until the host, the holder of the
-run's host token, resumes it. This section describes version 1 of the checks
-(`CHECKS_VERSION`).
+run's host token, resumes it. This section describes version 2 of the checks
+(`CHECKS_VERSION`). Version 2 differs from version 1 in one rule: the entropy
+rule and the `qrng_degraded` taint watch every arm that draws from the entropy
+server, the quantum arm and its same-route controls alike, so an outage of the
+server excludes samples of both sides of a comparison.
 
 The checks are fixed by the harness and are the same for every arm and every
 study, with or without a design block. No setting of a study, no eval card and
@@ -961,9 +973,11 @@ covers:
 - `engine_fallback`: the engine's count of fallbacks rose while the sample was
   generated, or one of the sample's own token records says that the engine
   drew from its fallback source. Either one withholds the quantum label.
-- `qrng_degraded`: on a quantum arm, the engine's entropy check reported the
-  quantum source as degraded before or after the sample, or the check could
-  be reached neither before nor after it.
+- `qrng_degraded`: on an arm that draws from the entropy server (a quantum arm
+  or a same-route control), the engine's entropy check reported the entropy
+  server as degraded before or after the sample, or the check could be reached
+  neither before nor after it. The kind keeps its name; its detail says
+  "entropy server".
 - `stateless_row`: the sample's token records could not be built from what the
   engine and the API returned, or held a value that cannot be stored. No token
   records are written for the sample. Its reply, score and judgement are
@@ -1008,11 +1022,12 @@ host's Resume does after it.
   sample without a reply. *After Resume:* Nothing that was generated is lost.
   Resume tries every sample that has no completed reply again, with the keys
   the run holds at that time. This check then counts again from zero.
-- **the quantum source is degraded** (`entropy_degraded`; scope: one quantum
-  arm). On a quantum arm, 10 samples in a row were tainted for an engine
-  fallback or a degraded quantum source, or 3 samples in a row started while
-  the engine's entropy check already reported the source degraded or could not
-  be reached. *After Resume:* The tainted samples are complete. They stay in
+- **the entropy server is degraded** (`entropy_degraded`; scope: one arm that
+  draws from the entropy server). On an arm that draws from the entropy server
+  (a quantum arm or a same-route control), 10 samples in a row were tainted for
+  an engine fallback or a degraded entropy server, or 3 samples in a row
+  started while the engine's entropy check already reported the source
+  degraded or could not be reached. *After Resume:* The tainted samples are complete. They stay in
   the run, they are excluded from the analysis under the registered rule, and
   Resume does not generate them again. Resume goes on with the samples that
   are left. This check then counts again from zero.
@@ -1189,7 +1204,8 @@ A run can be stopped more than once, and `halts` keeps every stop in order.
 ### The judge reader
 
 The judge's score is read from its reply by one reader (`parse_score`, reader
-version 1), for every eval that does not read its own judge replies:
+version 2; version 1 read replies the same way), for every eval that does not
+read its own judge replies:
 
 1. The last line of the reply that is `SCORE: n` or `SCORE = n`, in any letter
    case, once markdown emphasis, backticks, the whitespace around the line and

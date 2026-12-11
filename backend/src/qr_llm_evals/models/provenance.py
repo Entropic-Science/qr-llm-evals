@@ -27,6 +27,12 @@ LABEL_TEXT: dict[SourceLabel, str] = {
     "seeded_prng_biased": "seeded PRNG with bias ε — not quantum",
     "resampled_prng": "seeded PRNG replaying windows of a recorded device pool — not quantum",
     "provider_prng": "external provider's own PRNG — not quantum",
+    "server_uniform_prng": (
+        "keyed PRNG served by the entropy server on the quantum arm's route — not quantum"
+    ),
+    "server_markov_prng": (
+        "keyed Markov model of a device, served by the entropy server — not quantum"
+    ),
 }
 
 

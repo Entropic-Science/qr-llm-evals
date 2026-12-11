@@ -8,6 +8,9 @@ export function PrimaryEndpoint({
   plan: FrozenPlan;
 }) {
   const treatment = table.comparisons.filter((row) => row.kind === "source");
+  // Every seed-against-seed contrast of the plan has to be there: three for Study 1's seeded arms, one for a pair
+  // of same-route controls.
+  const controlsComplete = table.controls.length > 0 && table.controls.every((control) => control.available);
   return (
     <article className="results-endpoint">
       <header>
@@ -32,8 +35,7 @@ export function PrimaryEndpoint({
             <p key={row.id}>
               Claim:{" "}
               {row.available &&
-              table.controls.filter((control) => control.available).length >=
-                3 &&
+              controlsComplete &&
               row.claim_supported === true
                 ? "supported by the archived analysis"
                 : "not supported / unavailable"}
@@ -44,12 +46,12 @@ export function PrimaryEndpoint({
           <h4>Seed-vs-seed controls</h4>
           <ResultsTable
             rows={table.controls}
-            caption="All three baseline contrasts"
+            caption="Every seed-against-seed contrast"
           />
-          {table.controls.filter((row) => row.available).length < 3 && (
+          {!controlsComplete && (
             <p className="results-notice">
-              One or more of the three controls is unavailable. A source-effect
-              claim is precluded.
+              One or more of the seed-against-seed controls is unavailable. A
+              source-effect claim is precluded.
             </p>
           )}
         </section>

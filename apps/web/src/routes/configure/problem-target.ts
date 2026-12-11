@@ -17,6 +17,11 @@ export function problemPath(problem: Problem): string | undefined {
   switch (problem.code) {
     case "compare.no_cell": return "roster.cells";
     case "compare.too_few_seeds": return "roster.seeds";
+    // Same-route controls are chosen with the kind of control run.
+    case "compare.in_engine_control": return "roster.control";
+    // A raw arm is made in a study file; the arm table is where it shows.
+    case "compare.mixed_paths": return "arms[].entropy";
+    case "compare.reference_missing": return "conditioning.reference";
     // Hand-written arms have no roster field; the comparison panel holds the notice and its one button.
     case "compare.custom_arms": return "arms";
     case "measure.no_eval":

@@ -81,6 +81,8 @@ SOURCE_LABELS = frozenset(
         "seeded_prng_biased",
         "resampled_prng",
         "provider_prng",
+        "server_uniform_prng",
+        "server_markov_prng",
     }
 )
 

@@ -1,4 +1,4 @@
-import type { Arm, ModelRef, SupervisedConfig } from "@qr-evals/contracts";
+import type { Arm, ModelRef, StudyConfig, SupervisedConfig } from "@qr-evals/contracts";
 import type { WizardStudyConfig } from "./config-store";
 import { DEFAULT_DISPLAY_SETTINGS } from "./supervised-settings";
 
@@ -10,14 +10,85 @@ import { DEFAULT_DISPLAY_SETTINGS } from "./supervised-settings";
 // roster back from arms, and returns `null` for an arm set that is not one roster written out, so a study
 // written by hand is never reshaped by a guess. Such a study is edited in the arm table instead.
 
+// ── arm roles: a mirror of `backend/src/qr_llm_evals/cards/arm_roles.py` ──
+//
+// Which arm is whose control. An arm's path is how the bytes it samples with reach the amplifier: drawn from the
+// entropy server and AES-conditioned there (`conditioned`), drawn from it as measured (`raw`), made inside the
+// engine (`engine`), or a provider's own (`null`). A same-route control is a pseudo-random arm whose bytes the
+// entropy server serves by the quantum arm's own call; it is a control only on a seed of its own. A quantum arm's
+// controls are the available same-route controls of its comparison, path and observer mode, and where there are
+// none, the available unobserved seeded arms of its comparison. `design.json` checks both sides.
+
+export type ArmPath = "conditioned" | "raw" | "engine";
+type Conditioning = StudyConfig["conditioning"];
+
+/** Pseudo-random sources the entropy server serves by the quantum arm's call. */
+export const SAME_ROUTE_CONTROLS: ReadonlySet<Arm["source"]> = new Set<Arm["source"]>(["prng_uniform", "prng_resample", "prng_markov"]);
+/** Sources whose bytes come from the entropy server. */
+export const SERVER_DRAWN: ReadonlySet<Arm["source"]> = new Set<Arm["source"]>(["qrng", ...SAME_ROUTE_CONTROLS]);
+const IN_ENGINE: ReadonlySet<Arm["source"]> = new Set<Arm["source"]>(["prng_seeded", "prng_system", "prng_epsilon"]);
+
+const roleMode = (arm: Arm) => arm.observer_mode ?? "unsupervised";
+const roleAvailable = (arm: Arm) => (arm.availability ?? "available") === "available";
+const sameCell = (a: Arm, b: Arm) => a.model === b.model && a.sampling === b.sampling;
+const keyed = (arm: Arm) => SAME_ROUTE_CONTROLS.has(arm.source) && (arm.study_seed ?? null) !== null && roleAvailable(arm);
+
+export function serverDrawn(arm: Arm): boolean {
+  return SERVER_DRAWN.has(arm.source);
+}
+
+export function pathOf(arm: Arm, conditioning: Conditioning): ArmPath | null {
+  if (!SERVER_DRAWN.has(arm.source)) return IN_ENGINE.has(arm.source) ? "engine" : null;
+  if (conditioning === null || conditioning === undefined || conditioning.mode === "raw" || arm.entropy === "raw") return "raw";
+  return "conditioned";
+}
+
+function keyedControls(quantum: Arm, arms: readonly Arm[], conditioning: Conditioning): Arm[] {
+  const path = pathOf(quantum, conditioning);
+  return arms.filter((arm) => keyed(arm) && sameCell(arm, quantum) && roleMode(arm) === roleMode(quantum) && pathOf(arm, conditioning) === path);
+}
+
+/** The available unobserved seeded arms of a comparison, in arm order. */
+export function inEngineControls(model: string, sampling: string, arms: readonly Arm[]): Arm[] {
+  return arms.filter((arm) => arm.source === "prng_seeded" && roleAvailable(arm) && roleMode(arm) === "unsupervised" && arm.model === model && arm.sampling === sampling);
+}
+
+/** The arms the quantum arm is compared with: its same-route controls, else the comparison's seeded arms. */
+export function controlsOf(quantum: Arm, arms: readonly Arm[], conditioning: Conditioning): Arm[] {
+  const sameRoute = keyedControls(quantum, arms, conditioning);
+  return sameRoute.length > 0 ? sameRoute : inEngineControls(quantum.model, quantum.sampling, arms);
+}
+
+export function hasSameRouteControls(quantum: Arm, arms: readonly Arm[], conditioning: Conditioning): boolean {
+  return keyedControls(quantum, arms, conditioning).length > 0;
+}
+
+/** Pairs of same-route controls of one kind, comparison, path and observer mode on different seeds, in arm order. */
+export function controlPairs(arms: readonly Arm[], conditioning: Conditioning): [Arm, Arm][] {
+  const candidates = arms.filter(keyed);
+  const pairs: [Arm, Arm][] = [];
+  candidates.forEach((a, i) => {
+    for (const b of candidates.slice(i + 1)) {
+      if (a.source === b.source && sameCell(a, b) && roleMode(a) === roleMode(b) && pathOf(a, conditioning) === pathOf(b, conditioning) && a.study_seed !== b.study_seed) pairs.push([a, b]);
+    }
+  });
+  return pairs;
+}
+
+// ── the roster ──
+
 export type RosterSampling = "creative" | "t1_minp";
+/** The control runs a roster writes: same-route (recommended) or in-engine seeded. */
+export type RosterControl = "prng_uniform" | "prng_seeded";
 export interface RosterCell { model: string; sampling: RosterSampling }
 export interface RosterEpsilon { level: number; available: boolean }
 export interface Roster {
   /** The comparisons. Each is its own; pairs are never pooled. */
   cells: RosterCell[];
-  /** Seeds of the seeded pseudo-random control runs, the same in every comparison. */
+  /** Seeds of the pseudo-random control runs, the same in every comparison. */
   seeds: number[];
+  /** Which control runs those are: same-route (`prng_uniform`, recommended) or in-engine seeded. */
+  control: RosterControl;
   /** Planned positive controls. An unavailable one is planned and switched off. */
   epsilons: RosterEpsilon[];
   /** Whether every comparison also gets an observed quantum arm. */
@@ -29,6 +100,11 @@ export const ROSTER_SAMPLINGS: readonly RosterSampling[] = ["creative", "t1_minp
 /** The registered grid of the biased-sampler positive control (`EPSILON_LEVELS` in `models/schema.py`). */
 export const EPSILON_LEVELS: readonly number[] = [0.01, 0.03, 0.10, 0.50];
 export const DEFAULT_SEEDS: readonly number[] = [1, 7, 42];
+/** The control a comparison is recommended to have (`RECOMMENDED_CONTROL_SOURCE` of `cards/design.py`). */
+export const RECOMMENDED_CONTROL: RosterControl = "prng_uniform";
+/** How many such controls, on distinct seeds (`RECOMMENDED_CONTROL_SEEDS`). */
+export const RECOMMENDED_CONTROL_SEEDS = 2;
+export const ROSTER_CONTROLS: readonly RosterControl[] = ["prng_uniform", "prng_seeded"];
 export const MIN_CONTROL_SEEDS = 2;
 export const MAX_CONTROL_SEEDS = 5;
 /** Biased arms run on the smallest seed from here up that no control run uses. */
@@ -58,14 +134,16 @@ export function epsilonSeedFor(controlSeeds: readonly number[]): number {
   return seed;
 }
 
-interface CellRoles { seeds: number[]; epsilons: RosterEpsilon[]; epsilonSeed: number | null; supervised: boolean }
+interface CellRoles { seeds: number[]; control: RosterControl | null; epsilons: RosterEpsilon[]; epsilonSeed: number | null; supervised: boolean }
 
 /** One comparison's arms as roles, or `null` if they are not the roles of a roster. */
 function rolesOf(arms: readonly Arm[]): CellRoles | null {
-  const roles: CellRoles = { seeds: [], epsilons: [], epsilonSeed: null, supervised: false };
+  const roles: CellRoles = { seeds: [], control: null, epsilons: [], epsilonSeed: null, supervised: false };
   let quantum = 0;
   for (const arm of arms) {
     const seed = seedOf(arm);
+    // Raw entropy is made by a study file only; a roster writes AES-conditioned arms.
+    if ((arm.entropy ?? null) !== null) return null;
     if (arm.source === "qrng") {
       // A quantum arm that is switched off has no role: a roster always runs it.
       if (!isAvailable(arm) || seed !== null) return null;
@@ -75,8 +153,11 @@ function rolesOf(arms: readonly Arm[]): CellRoles | null {
       } else {
         quantum += 1;
       }
-    } else if (arm.source === "prng_seeded") {
+    } else if (arm.source === "prng_seeded" || arm.source === "prng_uniform") {
       if (!isAvailable(arm) || observerMode(arm) !== "unsupervised" || seed === null || roles.seeds.includes(seed)) return null;
+      // Every control run of a roster is of one kind.
+      if (roles.control !== null && roles.control !== arm.source) return null;
+      roles.control = arm.source;
       roles.seeds.push(seed);
     } else if (arm.source === "prng_epsilon") {
       const level = arm.epsilon;
@@ -106,7 +187,7 @@ function cellsOf(arms: readonly Arm[]): Map<string, { cell: RosterCell; arms: Ar
 }
 
 /** The roles a study without arms falls back to: its seed list, and what the page remembers of its last comparisons. */
-export type RosterMemory = Pick<Roster, "seeds"> & Partial<Pick<Roster, "epsilons" | "supervised" | "deterministic">>;
+export type RosterMemory = Pick<Roster, "seeds"> & Partial<Pick<Roster, "control" | "epsilons" | "supervised" | "deterministic">>;
 
 /**
  * The roster these arms are, or `null` if they are not one.
@@ -124,6 +205,7 @@ export function rosterFromArms(arms: readonly Arm[], memory: readonly number[] |
     return {
       cells: [],
       seeds: [...kept.seeds],
+      control: kept.control ?? RECOMMENDED_CONTROL,
       epsilons: (kept.epsilons ?? []).map((epsilon) => ({ ...epsilon })),
       supervised: kept.supervised ?? false,
       deterministic: kept.deterministic ?? true,
@@ -145,6 +227,8 @@ export function rosterFromArms(arms: readonly Arm[], memory: readonly number[] |
   return {
     cells: [...cells.values()].map((entry) => entry.cell),
     seeds: shared.seeds,
+    // A comparison without control runs keeps the recommended kind for the ones it gets.
+    control: shared.control ?? RECOMMENDED_CONTROL,
     epsilons: shared.epsilons,
     supervised: shared.supervised,
     deterministic: first,
@@ -164,11 +248,15 @@ export function nearestRoster(arms: readonly Arm[], seeds: readonly number[] | R
   const cellOf = (arm: Arm): RosterCell[] => (isRosterSampling(arm.sampling) ? [{ model: arm.model, sampling: arm.sampling }] : []);
   const distinct = (cells: RosterCell[]) => unique(cells.map((cell) => JSON.stringify(cell))).map((text) => JSON.parse(text) as RosterCell);
   const quantum = distinct(arms.filter((arm) => arm.source === "qrng").flatMap(cellOf));
-  const found = unique(arms.filter((arm) => arm.source === "prng_seeded").flatMap((arm) => seedOf(arm) ?? [])).slice(0, MAX_CONTROL_SEEDS);
+  const controls = arms.filter((arm) => arm.source === "prng_seeded" || arm.source === "prng_uniform");
+  const found = unique(controls.flatMap((arm) => seedOf(arm) ?? [])).slice(0, MAX_CONTROL_SEEDS);
+  // Same-route controls where the arms have any, else seeded ones where they have only those.
+  const control: RosterControl = controls.length > 0 && controls.every((arm) => arm.source === "prng_seeded") ? "prng_seeded" : RECOMMENDED_CONTROL;
   const levels = EPSILON_LEVELS.filter((level) => arms.some((arm) => arm.source === "prng_epsilon" && sameLevel(arm.epsilon, level)));
   return withSeedCount({
     cells: quantum.length > 0 ? quantum : distinct(arms.flatMap(cellOf)),
     seeds: found,
+    control,
     epsilons: levels.map((level) => ({
       level,
       available: arms.some((arm) => arm.source === "prng_epsilon" && sameLevel(arm.epsilon, level) && isAvailable(arm)),
@@ -220,6 +308,8 @@ interface Wanted {
   id: string;
 }
 
+/** The id a control run gets: `prng_uniform_7`, `prng_seed_7`. */
+const CONTROL_ID: Record<RosterControl, string> = { prng_uniform: "prng_uniform", prng_seeded: "prng_seed" };
 const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9_]/g, "_");
 const epsilonId = (level: number) => `prng_epsilon_${String(Math.round(level * 100)).padStart(3, "0")}`;
 
@@ -228,7 +318,7 @@ function wantedArms(roster: Roster, epsilonSeed: number): Wanted[] {
   return [
     ...(roster.supervised ? [{ ...base, source: "qrng", observer: "supervised", id: "qrng_supervised" } as const] : []),
     { ...base, source: "qrng", id: "qrng_unsupervised" },
-    ...roster.seeds.map((seed): Wanted => ({ ...base, source: "prng_seeded", seed, id: `prng_seed_${seed}` })),
+    ...roster.seeds.map((seed): Wanted => ({ ...base, source: roster.control, seed, id: `${CONTROL_ID[roster.control]}_${seed}` })),
     ...roster.epsilons.map(({ level, available }): Wanted => ({ ...base, source: "prng_epsilon", seed: epsilonSeed, epsilon: level, available, id: epsilonId(level) })),
   ];
 }

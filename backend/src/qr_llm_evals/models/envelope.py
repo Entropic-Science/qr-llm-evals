@@ -188,6 +188,16 @@ SOURCE_TYPES: Final[dict[Source, str]] = {
     # dragonfly-0 pool), the matched control for raw quantum bytes. No picker
     # of the web app offers it; a study file names it.
     "prng_resample": "qbert_prng_resample",
+    # The same-route control (spec 9.2): the gRPC lane whose key is bound to
+    # Qbert0G's keyed ``prng_uniform`` control. Its envelope is the quantum
+    # arm's with two differences, this source and ``qr_seed`` (derived from the
+    # arm's study seed, the eval, the prompt and the repetition, as for a
+    # seeded arm), so the two arms share the call, the conditioning, the draw
+    # size, the amplifier and the reference.
+    "prng_uniform": "qbert_prng_uniform",
+    # The keyed Markov model of a card, a matched control for raw bytes like
+    # ``prng_resample``. No picker of the web app offers it; a study file names it.
+    "prng_markov": "qbert_prng_markov",
 }
 
 #: The only keys on which qr-llm arms of one study may differ (spec §5.2).

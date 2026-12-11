@@ -266,12 +266,17 @@ describe("useRecommended", () => {
     expect(recommendedRepetitions(template, cards, "not_in_the_registry")).toBeNull();
   });
 
-  it("brings the control seeds up to three, and never takes one away", () => {
+  it("brings the control seeds up to two same-route ones, and never takes one away", () => {
     const roster = rosterFromArms(template.arms, template.seeds)!;
-    const two = applyRoster(template, withSeedCount(roster, 2));
-    expect(rosterFromArms(recommend("roster.seeds", two).arms)?.seeds).toEqual([1, 7, 42]);
+    const one = applyRoster(template, withSeedCount(roster, 1));
+    expect(rosterFromArms(recommend("roster.seeds", one).arms)?.seeds).toEqual([1, 7]);
+    expect(recommend("roster.seeds", template)).toBe(template);
     const five = applyRoster(template, withSeedCount(roster, 5));
     expect(recommend("roster.seeds", five)).toBe(five);
+    // In-engine seeded controls become same-route ones, on the same seeds.
+    const inEngine = applyRoster(template, { ...roster, control: "prng_seeded" });
+    const recommended = rosterFromArms(recommend("roster.seeds", inEngine).arms)!;
+    expect(recommended).toMatchObject({ control: "prng_uniform", seeds: [1, 7, 42] });
     const byHand = { ...template, arms: [...template.arms, { id: "system", model: "qr-llm", sampling: "creative" as const, source: "prng_system" as const }] };
     expect(recommend("roster.seeds", byHand)).toBe(byHand);
   });

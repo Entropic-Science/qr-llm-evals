@@ -489,8 +489,13 @@ the launch; a warning does not.
 
 1. **Compare.** The models and sampling presets to compare. Each ticked pair
    is its own comparison: one quantum arm against the mean of several seeded
-   pseudo-random control runs. Pairs are never pooled. The step also sets the
-   number of control seeds, the positive control (a deliberately biased arm,
+   pseudo-random control runs. Pairs are never pooled. The control runs are
+   same-route by default and recommended so (`prng_uniform`: pseudo-random
+   bytes the entropy server serves by the quantum arm's own call, with the
+   same conditioning, draw size and amplifier, so the two arms differ in the
+   source and the seed alone); in-engine seeded runs stay selectable. The
+   step also sets the number of control seeds (two same-route seeds are the
+   recommended least), the positive control (a deliberately biased arm,
    ε) and whether the study has supervised sessions. Unticking the last
    comparison and ticking one again keeps those choices: the positive
    controls, the observed arm and its session settings come back with it.
@@ -668,22 +673,29 @@ kept for future experiments and exist in the study file only.
   are not uniform, so a raw quantum arm compared with the ideal byte differs
   from the seeded and system pseudo-random arms by the card's byte
   statistics as well as by the source.
-- *The resampled control.* An arm with the source `prng_resample` replays
-  seeded windows of a recording of the same device. It is the control
-  matched to a raw quantum arm, its provenance label is `resampled_prng`,
-  and it is never labelled quantum. It takes no `study_seed` and no
-  `epsilon`:
+- *The matched controls of raw bytes.* An arm with the source
+  `prng_resample` replays keyed windows of a recording of the same device;
+  one with `prng_markov` steps a Markov model fitted to the device. Each is
+  a control matched to a raw quantum arm, its provenance label is
+  `resampled_prng` or `server_markov_prng`, and it is never labelled
+  quantum. It takes no `epsilon`. Its `study_seed` keys it, and only a keyed
+  control is the control of a contrast:
 
   ```yaml
   arms:
-    - id: "pool"
+    - id: "pool_1"
       model: "qr-llm"
       sampling: "creative"
       source: "prng_resample"
+      study_seed: 1
+      entropy: "raw"     # in an AES study; a raw study needs no such line
   ```
 
-  The plan of a study compares the quantum arm with the seeded arms; a
-  resampled arm is run and stored, and no comparison of the plan uses it.
+  The plan compares each quantum arm with the same-route controls of its
+  path and observer mode (`cards/arm_roles.py`): a raw quantum arm with its
+  keyed `prng_resample` or `prng_markov` arms, and two of one kind on
+  different seeds are its seed-against-seed check. An arm without a seed is
+  run and stored, and no comparison of the plan uses it.
   What the box needs for it is under DEP-3 below.
 
 A file with either option loads like any other. The panel then reads "Raw:
@@ -1033,15 +1045,16 @@ ones in `run.json` and in the health summary.
   every sample without a completed reply again. A sample that then completes
   is analysed like any other, although its failed attempt left a
   `stream_error` taint.
-- **The quantum source is degraded** (`entropy_degraded`). On a quantum arm,
-  ten samples in a row were tainted for an engine fallback or a degraded
-  quantum source, or three samples in a row started while the engine's
-  entropy check reported the source degraded or could not be reached. Check
+- **The entropy server is degraded** (`entropy_degraded`). On an arm that
+  draws from the entropy server (a quantum arm or a same-route control), ten
+  samples in a row were tainted for an engine fallback or a degraded entropy
+  server, or three samples in a row started while the engine's entropy check
+  reported the source degraded or could not be reached. Check
   `curl http://127.0.0.1:8000/health/entropy` (`rpc_ok`,
-  `currently_degraded`, `fallback_count`) and the quantum device behind it.
-  The tainted samples are complete: they stay in the run, they are excluded
-  from the analysis, and Resume does not generate them again, so the quantum
-  arm has lost them. Resume only once the entropy check is healthy;
+  `currently_degraded`, `fallback_count`), the entropy server and the quantum
+  device behind it. The tainted samples are complete: they stay in the run,
+  they are excluded from the analysis, and Resume does not generate them
+  again, so the arm has lost them. Resume only once the entropy check is healthy;
   otherwise the run stops again after three samples.
 - **Token records are missing** (`tier0_failed`). Ten samples in a row on
   one arm have no usable token records. Check that `QR_TOKEN_LOG_DIR` of the

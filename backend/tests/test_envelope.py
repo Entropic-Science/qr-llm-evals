@@ -222,6 +222,8 @@ def test_source_type_table() -> None:
         "prng_system": "system",
         "prng_epsilon": "seeded_prng",
         "prng_resample": "qbert_prng_resample",
+        "prng_uniform": "qbert_prng_uniform",
+        "prng_markov": "qbert_prng_markov",
     }
 
 

@@ -1111,10 +1111,11 @@ def test_checks_version_is_set_at_the_first_start_only(tmp_path: Path) -> None:
     config, cards = h.study(seeded=0), {h.CARD: h.card()}
     fresh = h.run_store(tmp_path / "fresh", config)
     assert fresh.read_run().checks_version is None
-    assert h.orchestrator(fresh, config, cards, StubEngine()).run().checks_version == 1
-    assert rc.CHECKS_VERSION == 1
+    first = h.orchestrator(fresh, config, cards, StubEngine()).run()
+    assert first.checks_version == rc.CHECKS_VERSION
+    assert rc.CHECKS_VERSION == 2
     again = h.orchestrator(h.reopen(fresh), config, cards, StubEngine()).run()
-    assert again.checks_version == 1
+    assert again.checks_version == rc.CHECKS_VERSION
 
     # A run that was started before result checks existed keeps none when it is resumed,
     # so its summary can say that its earlier samples were never looked at.

@@ -225,13 +225,13 @@ describe("study map: the diagram", () => {
     const before = Object.fromEntries(drawnIds().map((id) => [id, nodeEl(id)!.style.transform]));
     expect(title(DECK)).toHaveAttribute("aria-expanded", "false");
     expect(nodeEl(DECK)!.querySelector(".map-node__fold")).toHaveTextContent("+3");
-    expect(nodeEl("arm:prng_seed_7")).toBeNull();
+    expect(nodeEl("arm:prng_uniform_7")).toBeNull();
 
     fireEvent.click(title(DECK));
     expect(title(DECK)).toHaveAttribute("aria-expanded", "true");
     expect(nodeEl(DECK)).toHaveClass("is-expanded");
-    for (const id of ["arm:prng_seed_1", "arm:prng_seed_7", "arm:prng_seed_42"]) expect(nodeEl(id)).toBeInTheDocument();
-    expect(document.querySelector(".map-status")).toHaveTextContent("Seeded controls unfolded: 3 parts.");
+    for (const id of ["arm:prng_uniform_1", "arm:prng_uniform_7", "arm:prng_uniform_42"]) expect(nodeEl(id)).toBeInTheDocument();
+    expect(document.querySelector(".map-status")).toHaveTextContent("Same-route controls unfolded: 3 parts.");
     // The deck stays where it was; the arm under it has moved down; the question has not moved at all.
     expect(nodeEl(DECK)!.style.transform).toBe(before[DECK]);
     expect(nodeEl("study")!.style.transform).toBe(before["study"]);
@@ -239,7 +239,7 @@ describe("study map: the diagram", () => {
 
     fireEvent.click(title(DECK));
     expect(title(DECK)).toHaveAttribute("aria-expanded", "false");
-    expect(nodeEl("arm:prng_seed_7")).toBeNull();
+    expect(nodeEl("arm:prng_uniform_7")).toBeNull();
     expect(Object.fromEntries(drawnIds().map((id) => [id, nodeEl(id)!.style.transform]))).toEqual(before);
   });
 
@@ -295,15 +295,15 @@ describe("study map: the diagram", () => {
     // Enter unfolds a node that holds others (a button's own click); Escape folds it.
     focus(title(DECK));
     fireEvent.click(title(DECK));
-    expect(nodeEl("arm:prng_seed_1")).toBeInTheDocument();
+    expect(nodeEl("arm:prng_uniform_1")).toBeInTheDocument();
     key(title(DECK), "Escape");
-    expect(nodeEl("arm:prng_seed_1")).toBeNull();
+    expect(nodeEl("arm:prng_uniform_1")).toBeNull();
     expect(title(DECK)).toHaveAttribute("aria-expanded", "false");
     // Escape on a node that was unfolded out of another folds it back in and returns to its parent.
     fireEvent.click(title(DECK));
-    focus(title("arm:prng_seed_7"));
-    key(title("arm:prng_seed_7"), "Escape");
-    expect(nodeEl("arm:prng_seed_7")).toBeNull();
+    focus(title("arm:prng_uniform_7"));
+    key(title("arm:prng_uniform_7"), "Escape");
+    expect(nodeEl("arm:prng_uniform_7")).toBeNull();
     expect(document.activeElement).toBe(title(DECK));
   });
 
@@ -493,9 +493,9 @@ describe("study map: an open node", () => {
   });
 
   it("opens the node the address names, unfolding what holds it", () => {
-    window.history.replaceState({}, "", "/?view=map&open=arm%3Aprng_seed_7");
+    window.history.replaceState({}, "", "/?view=map&open=arm%3Aprng_uniform_7");
     renderMap();
-    expect(nodeEl("arm:prng_seed_7")).toHaveClass("is-open");
+    expect(nodeEl("arm:prng_uniform_7")).toHaveClass("is-open");
     expect(title(DECK)).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("dialog", { name: "Seed 7" })).toBeInTheDocument();
   });
@@ -523,7 +523,7 @@ describe("study map: what it keeps", () => {
     expect(storedDraft().title).toBe("Renamed on the way");
     expect(camera()).toEqual(before);
     expect(title(DECK)).toHaveAttribute("aria-expanded", "true");
-    expect(nodeEl("arm:prng_seed_7")).toBeInTheDocument();
+    expect(nodeEl("arm:prng_uniform_7")).toBeInTheDocument();
   });
 
   it("comes back as it was left after the steps were on screen", () => {
@@ -532,7 +532,7 @@ describe("study map: what it keeps", () => {
     fireEvent.click(toolbar().getByRole("button", { name: "Zoom in" }));
     key(viewport(), "ArrowDown");
     fireEvent.click(title(DECK));
-    focus(title("arm:prng_seed_42"));
+    focus(title("arm:prng_uniform_42"));
     const before = camera();
     expect(map()).toHaveAttribute("data-zoom", "detail");
 
@@ -542,7 +542,7 @@ describe("study map: what it keeps", () => {
     expect(camera()).toEqual(before);
     expect(map()).toHaveAttribute("data-zoom", "detail");
     expect(title(DECK)).toHaveAttribute("aria-expanded", "true");
-    expect(title("arm:prng_seed_42").tabIndex).toBe(0);
+    expect(title("arm:prng_uniform_42").tabIndex).toBe(0);
   });
 
   it("stays under the study bar in the setup, with Save and the gear, across both views", async () => {
@@ -781,7 +781,7 @@ describe("study map: motion", () => {
     expect(world()).not.toHaveClass("is-gliding");
     expect(document.querySelector(".is-gliding, .is-animated")).toBeNull();
     // The diagram is all there: nothing waits on an animation to be drawn.
-    expect(nodeEl("arm:prng_seed_7")).toBeInTheDocument();
+    expect(nodeEl("arm:prng_uniform_7")).toBeInTheDocument();
   });
 });
 
@@ -816,7 +816,7 @@ describe("study map: the outline", () => {
     }
     // By station and by comparison, a seeded run nested under its deck.
     expect([...document.querySelectorAll(".map-outline__station > h3")].map((heading) => heading.textContent)).toEqual(STATIONS.map((station) => station.label));
-    expect(document.querySelector(`.map-outline__node[data-node="${DECK}"] .map-outline__node[data-node="arm:prng_seed_7"]`)).toBeInTheDocument();
+    expect(document.querySelector(`.map-outline__node[data-node="${DECK}"] .map-outline__node[data-node="arm:prng_uniform_7"]`)).toBeInTheDocument();
     expect(document.querySelector(".map-outline__lane > h4")).toHaveTextContent("qr-llm · Creative sampling");
     expect(document.querySelector(".map-outline__node[data-node='study'] [data-code='review.contact_placeholder']")).toHaveTextContent("Blocks launch");
 

@@ -150,9 +150,17 @@ export interface Arm {
    */
   model: string;
   sampling: "creative" | "t1_minp" | "greedy";
-  source: "qrng" | "prng_seeded" | "prng_system" | "prng_epsilon" | "prng_resample" | "provider";
+  source:
+    | "qrng"
+    | "prng_uniform"
+    | "prng_seeded"
+    | "prng_system"
+    | "prng_epsilon"
+    | "prng_resample"
+    | "prng_markov"
+    | "provider";
   /**
-   * Required for prng_seeded / prng_epsilon; per-request qr_seed is derived from it.
+   * Required for prng_seeded, prng_epsilon and prng_uniform; allowed for prng_resample and prng_markov, which are a contrast's control only with one. The per-request qr_seed is derived from it.
    */
   study_seed?: number | null;
   /**
@@ -845,7 +853,9 @@ export interface Provenance {
     | "system_prng"
     | "seeded_prng_biased"
     | "resampled_prng"
-    | "provider_prng";
+    | "provider_prng"
+    | "server_uniform_prng"
+    | "server_markov_prng";
   quantum: boolean;
   study_seed?: number | null;
   qr_seed?: number | null;

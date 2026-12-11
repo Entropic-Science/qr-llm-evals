@@ -69,8 +69,15 @@ STUDY1_CONFIG_HASH = "2d17abd8a998e06ffa95c3bba98d248a8b49f2cd886e03a270cdb55ee5
 #: Both moved again when the template gained the AES-128 conditioning block a
 #: new study is made with (zero key, 80 bits discarded, 4,800-byte draw). The
 #: config: the block itself. The plan: it names the config hash.
-STUDY1_DESIGNED_CONFIG_HASH = "f56042aa04eb2ca99262e0731ea7b0005e0b69c7d4d00e276b4c78ecd3bc2899"
-STUDY1_DESIGNED_PLAN_HASH = "c3adc32360c5c0bdbade2acc1557256e7e39bc3f05cb2b17d39c6d68ab303ba4"
+#:
+#: Both moved again when the template's three seeded control arms became
+#: same-route controls (``prng_uniform_1``, ``_7``, ``_42``, the same seeds):
+#: the recommended comparison draws its controls by the quantum arm's own call.
+#: The config: the arms. The plan: its contrasts name the new arm ids, and it
+#: names the config hash. With the seeded arms back (the ``in_engine_controls``
+#: case of ``design.json``), the plan hash is the previous one.
+STUDY1_DESIGNED_CONFIG_HASH = "f51d56edcc5edc9e295faa5b371bf79371126b53ef767117380870ddf73318e6"
+STUDY1_DESIGNED_PLAN_HASH = "3caea80299fec8e8c8b5e79f63fd103d3c84728310e19d72f1a75a789684bfd6"
 VECTOR_IN: dict[str, Any] = {"b": 1, "a": [1.5, "é", None, True], "c": {"z": 0, "y": "x"}}
 VECTOR_CANONICAL = '{"a":[1.5,"é",null,true],"b":1,"c":{"y":"x","z":0}}'
 VECTOR_HASH = "4f803db5b8386ed36f104e25faf1c1573685235b2ebc255251526df9ded94836"
@@ -435,7 +442,7 @@ def _second_epsilon_arm(raw: dict[str, Any]) -> None:
         ),
         ({}, _no_quantum_arm, "at least one \\(model, sampling\\) cell"),
         ({}, _two_quantum_arms, "exactly one available unsupervised qrng arm"),
-        ({}, _one_seed_left, "at least two available unsupervised prng_seeded arms"),
+        ({}, _one_seed_left, "at least two available unsupervised control arms of one kind"),
         (
             {},
             lambda d: _arm_by_id(d, "prng_seed_7").__setitem__("study_seed", 1),
@@ -505,9 +512,13 @@ def test_study1_designed_hash_pinned(study1: StudyConfig, study1_raw: dict[str, 
     # It is Study 1 with a design block, the biased arm on a seed of its own, the
     # recommended repetitions for the one eval whose own k leaves its prompts
     # too few (the probe: k = 24 where its card says 20), and the AES-128
-    # conditioning block of a new study. Nothing else differs, and the legacy
-    # fixture is the file it always was.
+    # conditioning block of a new study, and same-route controls on Study 1's
+    # three seeds in place of its seeded arms. Nothing else differs, and the
+    # legacy fixture is the file it always was.
     expected = _designed(study1_raw, **raw["design"])
+    for arm in expected["arms"]:
+        if arm["source"] == "prng_seeded":
+            arm.update(source="prng_uniform", id=f"prng_uniform_{arm['study_seed']}")
     expected["conditioning"] = {
         "mode": "aes128",
         "key": "00000000000000000000000000000000",
@@ -777,13 +788,25 @@ def test_the_raw_keys_belong_to_a_study_with_a_raw_arm(study1_raw: dict[str, Any
         Arm.model_validate(_arm(id="s", source="prng_system", entropy="raw"))
 
 
-def test_a_resample_arm_takes_no_seed_and_is_never_quantum() -> None:
-    arm = Arm.model_validate(_arm(id="resample", source="prng_resample"))
-    assert arm.source_label == "resampled_prng"
+@pytest.mark.parametrize(
+    ("source", "label"),
+    [("prng_resample", "resampled_prng"), ("prng_markov", "server_markov_prng")],
+)
+def test_a_raw_control_may_take_a_seed_and_is_never_quantum(source: str, label: str) -> None:
+    arm = Arm.model_validate(_arm(id="raw_control", source=source))
+    assert arm.source_label == label and arm.study_seed is None
+    # A seed keys it, and only a keyed control is the control of a contrast.
+    keyed = Arm.model_validate(_arm(id="raw_control", source=source, study_seed=1))
+    assert keyed.study_seed == 1
     with pytest.raises(ValidationError):
-        Arm.model_validate(_arm(id="resample", source="prng_resample", study_seed=1))
-    with pytest.raises(ValidationError):
-        Arm.model_validate(_arm(id="resample", source="prng_resample", epsilon=0.03))
+        Arm.model_validate(_arm(id="raw_control", source=source, epsilon=0.03))
+
+
+def test_the_same_route_control_needs_its_seed_and_is_never_quantum() -> None:
+    with pytest.raises(ValidationError, match="requires study_seed"):
+        Arm.model_validate(_arm(id="uniform", source="prng_uniform"))
+    arm = Arm.model_validate(_arm(id="uniform", source="prng_uniform", study_seed=7))
+    assert arm.source_label == "server_uniform_prng"
 
 
 def test_a_study_file_may_name_raw_entropy_and_the_resampled_control(

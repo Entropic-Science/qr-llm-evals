@@ -1,5 +1,5 @@
 import {
-  ArmTable, CellGridField, ControlSeedsField, CustomArmsNotice, DeterministicField, EpsilonArmsField, QuantumArmField,
+  ArmTable, CellGridField, ControlSeedsField, ControlSourceField, CustomArmsNotice, DeterministicField, EpsilonArmsField, QuantumArmField,
   SeedValuesField, SupervisedToggleField, rosterOf,
 } from "../../../routes/configure/fields/compare";
 import {
@@ -18,6 +18,7 @@ export const comparisonPanel = definePanel(
     return <>
       <CellGridField {...props} />
       <QuantumArmField {...props} />
+      <ControlSourceField {...props} />
       <ControlSeedsField {...props} />
       <EpsilonArmsField {...props} />
       <SupervisedToggleField {...props} />

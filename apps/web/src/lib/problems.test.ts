@@ -106,7 +106,7 @@ describe("problems, one case per code", () => {
   });
 
   it("compare.too_few_seeds", () => {
-    const problem = find(study(withArms((arms) => arms.filter((arm) => arm.id !== "prng_seed_7" && arm.id !== "prng_seed_42"))), "compare.too_few_seeds");
+    const problem = find(study(withArms((arms) => arms.filter((arm) => arm.id !== "prng_uniform_7" && arm.id !== "prng_uniform_42"))), "compare.too_few_seeds");
     expect(problem).toMatchObject({ severity: "error", message: "Each comparison needs at least 2 control seeds.", stepId: "compare", nodeId: "deck:qr-llm/creative" });
   });
 
@@ -458,7 +458,7 @@ describe("draft.invalid: a setting outside what a study can hold", () => {
   });
 
   it("names a seed too large for a browser to keep exactly, on the arm that carries it", () => {
-    const found = invalid(withArms((arms) => arms.map((arm) => (arm.id === "prng_seed_7" ? { ...arm, study_seed: 2 ** 53 } : arm))));
+    const found = invalid(withArms((arms) => arms.map((arm) => (arm.id === "prng_uniform_7" ? { ...arm, study_seed: 2 ** 53 } : arm))));
     expect(found.map((problem) => problem.message)).toContain("The setting arms[3].study_seed is larger than 9007199254740991, the largest whole number this page can keep exactly.");
   });
 
@@ -542,14 +542,14 @@ describe("the cross-references the server checks", () => {
 
     const unlisted = study((config) => ({ ...config, seeds: (config.seeds ?? []).filter((seed) => seed !== 42) }));
     const problem = find(unlisted, "compare.seed_not_listed");
-    expect(problem).toMatchObject({ severity: "error", message: "Arm prng_seed_42 runs on seed 42, which is not in the study's seed list.", path: "seeds[]" });
+    expect(problem).toMatchObject({ severity: "error", message: "Arm prng_uniform_42 runs on seed 42, which is not in the study's seed list.", path: "seeds[]" });
     expect(problem.fix?.label).toBe("Add the seed to the list");
     expect(codes(problem.fix!.apply(unlisted, cards))).toEqual([]);
   });
 
   it("names ids used twice, a seed listed twice and an observed arm without session settings", () => {
     const twins = study(withArms((arms) => [...arms, { ...arms[2]!, study_seed: 7 }]));
-    expect(find(twins, "compare.duplicate_arm").message).toBe("Two arms have the id prng_seed_1. Every arm needs an id of its own.");
+    expect(find(twins, "compare.duplicate_arm").message).toBe("Two arms have the id prng_uniform_1. Every arm needs an id of its own.");
     const repeated = study((config) => ({ ...config, seeds: [...(config.seeds ?? []), 7] }));
     const seed = find(repeated, "compare.duplicate_seed");
     expect(seed.message).toBe("The seed list names 7 twice. Each seed is listed once.");
@@ -561,12 +561,12 @@ describe("the cross-references the server checks", () => {
 
   it.each([
     // What the arm table can be made to say, and the server's `Arm` refuses: each is a 400 on launch and on load.
-    ["a seeded arm without its seed", "prng_seed_7", { study_seed: null }, "Arm prng_seed_7 is a seeded pseudo-random arm and has no seed. Give it one.", "arms[].study_seed"],
+    ["a same-route arm without its seed", "prng_uniform_7", { study_seed: null }, "Arm prng_uniform_7 is a same-route pseudo-random arm and has no seed. Give it one.", "arms[].study_seed"],
     ["a biased arm without its seed", "prng_epsilon_010", { study_seed: null }, "Arm prng_epsilon_010 is a biased pseudo-random arm and has no seed. Give it one.", "arms[].study_seed"],
-    ["a quantum arm with a seed", "qrng_unsupervised", { study_seed: 7 }, "Arm qrng_unsupervised has the seed 7, and only a seeded or a biased pseudo-random arm runs on a seed. Clear the seed, or change the source.", "arms[].study_seed"],
+    ["a quantum arm with a seed", "qrng_unsupervised", { study_seed: 7 }, "Arm qrng_unsupervised has the seed 7, and only a pseudo-random arm runs on a seed. Clear the seed, or change the source.", "arms[].study_seed"],
     ["a biased arm without a bias", "prng_epsilon_010", { epsilon: null }, "Arm prng_epsilon_010 is a biased pseudo-random arm and needs a bias ε of 0.01, 0.03, 0.10 or 0.50.", "arms[].epsilon"],
     ["a biased arm with a bias off the grid", "prng_epsilon_010", { epsilon: 0.2 }, "Arm prng_epsilon_010 is a biased pseudo-random arm and needs a bias ε of 0.01, 0.03, 0.10 or 0.50.", "arms[].epsilon"],
-    ["a seeded arm with a bias", "prng_seed_7", { epsilon: 0.1 }, "Arm prng_seed_7 has a bias ε, and only a biased pseudo-random arm has one. Set the bias to None, or change the source.", "arms[].epsilon"],
+    ["a same-route arm with a bias", "prng_uniform_7", { epsilon: 0.1 }, "Arm prng_uniform_7 has a bias ε, and only a biased pseudo-random arm has one. Set the bias to None, or change the source.", "arms[].epsilon"],
     ["a quantum arm that decodes greedily", "qrng_unsupervised", { sampling: "greedy" as const }, "Arm qrng_unsupervised decodes greedily, which draws no randomness, so its source cannot be Quantum.", "arms[].sampling"],
     ["an arm switched off without a reason", "prng_epsilon_010", { unavailable_reason: null }, "Arm prng_epsilon_010 is switched off and gives no reason. An arm that is listed and does not run has to say why.", "arms[].unavailable_reason"],
   ])("names an arm that contradicts itself: %s", (_what, id, patch, message, path) => {
@@ -590,7 +590,7 @@ describe("the cross-references the server checks", () => {
   });
 
   it("names a comparison whose roles are filled twice: control runs on one seed, two quantum arms, two arms at the registered ε", () => {
-    const sameSeed = study(withArms((arms) => arms.map((arm) => (arm.id === "prng_seed_7" ? { ...arm, study_seed: 1 } : arm))));
+    const sameSeed = study(withArms((arms) => arms.map((arm) => (arm.id === "prng_uniform_7" ? { ...arm, study_seed: 1 } : arm))));
     expect(find(sameSeed, "compare.repeated_control_seed")).toMatchObject({
       severity: "error", message: "Two control runs of qr-llm · creative use the seed 1. Each control run needs a seed of its own.", nodeId: "deck:qr-llm/creative",
     });
@@ -620,14 +620,14 @@ describe("the cross-references the server checks", () => {
 
   it("asks none of the roles of a study on the built-in plan, and does not block it for a comparison the server does not ask of it", () => {
     const legacy = study((config) => ({ ...config, design: null }));
-    const oneSeed = withArms((arms) => arms.filter((arm) => arm.id !== "prng_seed_7" && arm.id !== "prng_seed_42"))(legacy);
+    const oneSeed = withArms((arms) => arms.filter((arm) => arm.id !== "prng_uniform_7" && arm.id !== "prng_uniform_42"))(legacy);
     expect(find(oneSeed, "compare.too_few_seeds").severity).toBe("warning");
     const noQuantum = withArms((arms) => arms.filter((arm) => arm.source !== "qrng"))({ ...legacy, supervised: null });
     expect(find(noQuantum, "compare.no_cell").severity).toBe("warning");
     expect(hasErrors(problems(oneSeed, cards))).toBe(false);
     expect(hasErrors(problems(noQuantum, cards))).toBe(false);
     // With a design block both block, as the server refuses them; and a study with no arm at all is refused whatever its plan.
-    expect(find(withArms((arms) => arms.filter((arm) => arm.id !== "prng_seed_7" && arm.id !== "prng_seed_42"))(study()), "compare.too_few_seeds").severity).toBe("error");
+    expect(find(withArms((arms) => arms.filter((arm) => arm.id !== "prng_uniform_7" && arm.id !== "prng_uniform_42"))(study()), "compare.too_few_seeds").severity).toBe("error");
     expect(find({ ...legacy, arms: [] }, "compare.no_cell").severity).toBe("error");
   });
 });

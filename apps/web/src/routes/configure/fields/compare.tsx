@@ -2,9 +2,9 @@ import type { Arm, ModelRef } from "@qr-evals/contracts";
 import { OBSERVED_ARM_IN_DESIGN, OBSERVED_ARM_IN_FIXED_PLAN } from "../../../lib/map/fixed-plan";
 import { recFor } from "../../../lib/recommendations";
 import {
-  DEFAULT_SEEDS, EPSILON_LEVELS, MAX_CONTROL_SEEDS, MIN_CONTROL_SEEDS, ROSTER_SAMPLINGS, applyRoster, epsilonState,
-  nearestRoster, rosterFromArms, withCell, withEpsilon, withSeedCount, type EpsilonState, type Roster, type RosterMemory,
-  type RosterSampling,
+  DEFAULT_SEEDS, EPSILON_LEVELS, MAX_CONTROL_SEEDS, MIN_CONTROL_SEEDS, RECOMMENDED_CONTROL, ROSTER_CONTROLS, ROSTER_SAMPLINGS,
+  applyRoster, epsilonState, nearestRoster, rosterFromArms, withCell, withEpsilon, withSeedCount, type EpsilonState, type Roster,
+  type RosterControl, type RosterMemory, type RosterSampling,
 } from "../../../lib/roster";
 import { Field, FieldGroup, FieldState, NumberInput, useFieldId, type FieldProps } from "./Field";
 
@@ -18,23 +18,35 @@ export const SAMPLING_LABELS: Record<Arm["sampling"], string> = {
   t1_minp: "Temperature 1 + min-p 0.10",
   greedy: "Greedy",
 };
+// In picker order: the quantum arm, then the recommended control first.
 export const SOURCE_LABELS: Record<Arm["source"], string> = {
   qrng: "Quantum",
-  prng_seeded: "Seeded pseudo-random · control",
+  prng_uniform: "Same-route pseudo-random · control",
+  prng_seeded: "Seeded pseudo-random · in-engine control",
   prng_system: "System pseudo-random · control",
   prng_epsilon: "Biased pseudo-random · positive control",
   prng_resample: "Resampled device pool · matched control for raw bytes",
+  prng_markov: "Markov model of a device · matched control for raw bytes",
   provider: "Provider's own (opaque)",
 };
+/** The control every picker marks as recommended (R58a): pseudo-random bytes from the entropy server, by the quantum arm's call. */
+export const RECOMMENDED_SOURCE: Arm["source"] = RECOMMENDED_CONTROL;
+/** A source as a picker names it: the recommended control says so. */
+export const sourceOptionLabel = (source: Arm["source"]) => (source === RECOMMENDED_SOURCE ? `${SOURCE_LABELS[source]} (recommended)` : SOURCE_LABELS[source]);
 /**
  * Sources that only a study file names. They are shown wherever an arm has one and offered in no picker:
- * the resampled device pool is the control matched to raw entropy, which the page does not make either.
+ * the resampled device pool and the Markov model are the controls matched to raw entropy, which the page does
+ * not make either.
  */
-export const FILE_ONLY_SOURCES: ReadonlySet<Arm["source"]> = new Set<Arm["source"]>(["prng_resample"]);
+export const FILE_ONLY_SOURCES: ReadonlySet<Arm["source"]> = new Set<Arm["source"]>(["prng_resample", "prng_markov"]);
 /** The sources the arm table offers for an arm: every source of the page, and the arm's own if its file named another. */
 export function sourceOptions(current: Arm["source"]): Arm["source"][] {
   return (Object.keys(SOURCE_LABELS) as Arm["source"][]).filter((source) => !FILE_ONLY_SOURCES.has(source) || source === current);
 }
+const CONTROL_TEXT: Record<RosterControl, string> = {
+  prng_uniform: "Same-route: pseudo-random bytes from the entropy server, by the quantum arm's own call",
+  prng_seeded: "In-engine: seeded pseudo-random numbers made inside the engine",
+};
 const EPSILON_STATE_TEXT: Record<EpsilonState, string> = { absent: "absent", off: "planned, off", on: "on" };
 const NEXT_EPSILON_STATE: Record<EpsilonState, EpsilonState> = { absent: "off", off: "on", on: "absent" };
 
@@ -42,7 +54,7 @@ const NEXT_EPSILON_STATE: Record<EpsilonState, EpsilonState> = { absent: "off", 
 function memoryOf(config: FieldProps["config"], lastRoster: Roster | null | undefined): RosterMemory {
   const seeds = config.seeds ?? [...DEFAULT_SEEDS];
   if (lastRoster === null || lastRoster === undefined) return { seeds };
-  return { seeds, epsilons: lastRoster.epsilons, supervised: lastRoster.supervised, deterministic: lastRoster.deterministic };
+  return { seeds, control: lastRoster.control, epsilons: lastRoster.epsilons, supervised: lastRoster.supervised, deterministic: lastRoster.deterministic };
 }
 
 /** The study's roster and the way to change it, or `null` for arms written by hand. */
@@ -83,6 +95,18 @@ export function QuantumArmField(props: FieldProps) {
   </div>;
 }
 
+export function ControlSourceField(props: FieldProps) {
+  const held = rosterOf(props);
+  if (held === null) return null;
+  const { roster, setRoster } = held;
+  return <FieldGroup path="roster.control" className="role-row" label="Control runs" note="Same-route controls draw by the quantum arm's own call, with the same conditioning, draw size and amplifier, so the two sides differ in the source and the seed alone.">
+    {ROSTER_CONTROLS.map((control) => <label className="toggle-line" key={control}>
+      <input type="radio" name="roster.control" checked={roster.control === control} onChange={() => setRoster({ ...roster, control })} />
+      {CONTROL_TEXT[control]}{control === RECOMMENDED_CONTROL ? " (recommended)" : ""}
+    </label>)}
+  </FieldGroup>;
+}
+
 export function ControlSeedsField(props: FieldProps) {
   const held = rosterOf(props);
   if (held === null) return null;
@@ -90,7 +114,7 @@ export function ControlSeedsField(props: FieldProps) {
   return <Field
     path="roster.seeds"
     label="Control seeds"
-    note="Seeded pseudo-random runs. Their mean is the comparison side; pairs of them are the negative control."
+    note="Pseudo-random control runs, one per seed. Their mean is the comparison side; pairs of them are the negative control."
     state={<FieldState rec={recFor(props.recs, "roster.seeds")} {...props} />}
   >
     <NumberInput

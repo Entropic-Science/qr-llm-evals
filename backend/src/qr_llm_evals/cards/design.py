@@ -45,7 +45,7 @@ from typing import Any, Literal, TypedDict, cast, get_args
 
 from pydantic import BaseModel, ConfigDict
 
-from qr_llm_evals.cards import power
+from qr_llm_evals.cards import arm_roles, power
 from qr_llm_evals.cards.design_schema import (
     FamilySizes,
     HypothesisPlan,
@@ -329,8 +329,56 @@ def _epsilon_arms(data: Mapping[str, Any], cell: Cell, epsilon: float) -> list[M
     ]
 
 
+#: Control sources that run on a study seed. A biased arm on one of their seeds
+#: would share that arm's random stream.
+SEEDED_CONTROLS: frozenset[str] = frozenset({"prng_seeded", *arm_roles.SAME_ROUTE_CONTROLS})
+#: The control a comparison is recommended to have (R58a): two same-route arms
+#: on distinct study seeds, so the quantum arm and its controls share the call
+#: and the seed pair gives the noise floor.
+RECOMMENDED_CONTROL_SOURCE = "prng_uniform"
+RECOMMENDED_CONTROL_SEEDS = 2
+
+
 def _control_seeds(data: Mapping[str, Any], cell: Cell) -> list[int]:
-    return [a["study_seed"] for a in _cell_arms(data, cell) if a["source"] == "prng_seeded"]
+    """The seeds of every seeded control arm of a cell, available or not."""
+    return [
+        a["study_seed"]
+        for a in _cell_arms(data, cell)
+        if a["source"] in SEEDED_CONTROLS and a.get("study_seed") is not None
+    ]
+
+
+def _baselines(data: Mapping[str, Any], cell: Cell) -> list[Mapping[str, Any]]:
+    """The available unsupervised quantum arms of a cell, in arm order."""
+    return [a for a in _cell_arms(data, cell) if _compared(a, "qrng")]
+
+
+def cell_controls(data: Mapping[str, Any], cell: Cell) -> list[Mapping[str, Any]]:
+    """The controls of the cell's first unsupervised quantum arm (``arm_roles.controls_of``)."""
+    baselines = _baselines(data, cell)
+    if not baselines:
+        return []
+    return arm_roles.controls_of(baselines[0], data["arms"], data.get("conditioning"))
+
+
+def _seed_pair_possible(controls: Sequence[Mapping[str, Any]]) -> bool:
+    """Controls of one kind on at least two distinct seeds. A repeated seed is the
+    study's own refusal (``StudyConfig._check_design``), not this warning's."""
+    kinds: dict[str, set[Any]] = {}
+    for arm in controls:
+        kinds.setdefault(arm["source"], set()).add(arm.get("study_seed"))
+    return any(len(seeds) >= 2 for seeds in kinds.values())
+
+
+def follows_control_recommendation(data: Mapping[str, Any], cell: Cell) -> bool:
+    """Whether a cell's quantum arm is compared with at least two ``prng_uniform``
+    controls on distinct seeds (:data:`RECOMMENDED_CONTROL_SOURCE`)."""
+    seeds = {
+        a.get("study_seed")
+        for a in cell_controls(data, cell)
+        if a["source"] == RECOMMENDED_CONTROL_SOURCE
+    }
+    return len(seeds) >= RECOMMENDED_CONTROL_SEEDS
 
 
 def _lane(cell: Cell) -> str:
@@ -624,12 +672,21 @@ def _hypotheses(
             if contrast.kind == kind and (contrast.model, contrast.sampling) == cell
         ]
 
+    def seed_pairs(cell: Cell) -> list[int]:
+        # The seed pairs among the arms the quantum arm is compared with.
+        compared_with = set(contrasts[index("source", cell)[0]].b)
+        return [
+            i
+            for i in index("seed_vs_seed", cell)
+            if set(contrasts[i].a) | set(contrasts[i].b) <= compared_with
+        ]
+
     # A cell is tested only where there is something to compare the quantum arm with.
     cells = [cell for cell in source_cells(data) if index("source", cell)]
     m = len(refs) * len(cells)
     m_e = sum(margins[ref][0] is not None for ref in refs) * len(cells)
     # Every seed pair of every hypothesis: the family the negative control is corrected over.
-    m_control = len(refs) * sum(len(index("seed_vs_seed", cell)) for cell in cells)
+    m_control = len(refs) * sum(len(seed_pairs(cell)) for cell in cells)
     generations = _generations_per_arm(data, cards)
 
     hypotheses: list[HypothesisPlan] = []
@@ -662,7 +719,7 @@ def _hypotheses(
                     test=cast(HypothesisTest, test),
                     sided="one_sided_upper" if test == "mmd_hamming_permutation" else "two_sided",
                     contrast=source,
-                    negative_controls=tuple(index("seed_vs_seed", cell)),
+                    negative_controls=tuple(seed_pairs(cell)),
                     positive_control=positive[0] if positive else None,
                     margin=margin,
                     margin_source=margin_source,
@@ -951,14 +1008,62 @@ def problems(data: Mapping[str, Any], cards: Mapping[str, EvalCard]) -> list[Pro
     cells = source_cells(data)
     if not cells:
         add("compare.no_cell", comparison, "Tick at least one model and sampling preset.", "study")
+    conditioning = data.get("conditioning")
     for cell in cells:
-        seeds = [a["study_seed"] for a in _cell_arms(data, cell) if _compared(a, "prng_seeded")]
-        if len(set(seeds)) < 2:
+        node = f"deck:{_lane(cell)}"
+        baselines = _baselines(data, cell)
+        controls = [
+            arm_roles.controls_of(quantum, data["arms"], conditioning) for quantum in baselines
+        ]
+        if not all(_seed_pair_possible(found) for found in controls):
             add(
                 "compare.too_few_seeds",
                 comparison,
                 "Each comparison needs at least 2 control seeds.",
-                f"deck:{_lane(cell)}",
+                node,
+            )
+        paths = {
+            arm_roles.path_of(a, conditioning)
+            for a in _cell_arms(data, cell)
+            if a["source"] == "qrng" and a["availability"] == "available"
+        }
+        if data.get("design") is not None and len(paths) > 1:
+            add(
+                "compare.mixed_paths",
+                "error",
+                f"{_cell_text(cell)} has quantum arms on AES-conditioned and on raw bytes. A "
+                "designed study holds one path per comparison.",
+                node,
+            )
+        raw = [
+            a
+            for a in _cell_arms(data, cell)
+            if arm_roles.server_drawn(a) and arm_roles.path_of(a, conditioning) == "raw"
+        ]
+        if (
+            data.get("design") is not None
+            and conditioning is not None
+            and raw
+            and conditioning.get("reference") is None
+        ):
+            add(
+                "compare.reference_missing",
+                "error",
+                "Arms that draw raw bytes need the study to name their reference "
+                "(ideal, frozen or sliding).",
+                node,
+            )
+        if any(
+            found and not arm_roles.has_same_route_controls(quantum, data["arms"], conditioning)
+            for quantum, found in zip(baselines, controls, strict=True)
+        ):
+            add(
+                "compare.in_engine_control",
+                "warning",
+                f"{_cell_text(cell)} compares the quantum arm with in-engine pseudo-random arms "
+                "only. Same-route controls (pseudo-random bytes from the entropy server, by the "
+                "quantum arm's own call) are recommended: two on distinct seeds.",
+                node,
             )
 
     if not data["cards"]:
@@ -1160,7 +1265,7 @@ def problems(data: Mapping[str, Any], cards: Mapping[str, EvalCard]) -> list[Pro
         # nothing rates that: the size of its effect is unknown before a run.
         if claims_absence and reachable_verdicts(h, design["claim"])["equivalent"] is None:
             cell = (h.model, h.sampling)
-            pooled = sum(_compared(arm, "prng_seeded") for arm in _cell_arms(data, cell))
+            pooled = len(cell_controls(data, cell))
             shift = positive_control_shift(h, k=k, pooled_seeds=pooled, alpha=alpha)
             needs = (
                 "the biased arm to be detected on the same outcome"
@@ -1230,6 +1335,9 @@ def problems(data: Mapping[str, Any], cards: Mapping[str, EvalCard]) -> list[Pro
 PROBLEM_CODES: tuple[str, ...] = (
     "compare.no_cell",
     "compare.too_few_seeds",
+    "compare.mixed_paths",
+    "compare.reference_missing",
+    "compare.in_engine_control",
     "measure.no_eval",
     "measure.out_of_bounds",
     "design.legacy_plan",
@@ -1263,15 +1371,20 @@ __all__ = [
     "PERMUTATIONS_PER_LEVEL",
     "PREFERRED_EPSILON",
     "PROBLEM_CODES",
+    "RECOMMENDED_CONTROL_SEEDS",
+    "RECOMMENDED_CONTROL_SOURCE",
+    "SEEDED_CONTROLS",
     "VERDICT_RULES",
     "Problem",
     "VerdictRule",
     "card_margin",
+    "cell_controls",
     "control_can_fail",
     "control_permutations",
     "draft_hypotheses",
     "eligible",
     "family_sizes",
+    "follows_control_recommendation",
     "in_planned_stream",
     "ineligible_reason",
     "margin_refusal",

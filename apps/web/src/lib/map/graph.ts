@@ -1,7 +1,7 @@
 import type { Arm, EvalCard, HypothesisPlan } from "@qr-evals/contracts";
 import type { WizardStudyConfig } from "../config-store";
 import {
-  cardMargin, cellArms, compared, draftHypotheses, formatG, ineligibleReason, laneKey, metaFor, plannedTest,
+  cardMargin, cellArms, cellControls, compared, draftHypotheses, formatG, ineligibleReason, laneKey, metaFor, plannedTest,
   positiveControlShift, reachableVerdicts, sourceCells, type Cell, type Unreachable, type Verdict,
 } from "../design";
 import type { Problem, StepId } from "../problems";
@@ -217,6 +217,7 @@ const SAMPLING_LABELS: Readonly<Record<string, string>> = {
 const OTHER_SOURCE_LABELS: Readonly<Record<string, string>> = {
   prng_system: "System pseudo-random",
   prng_resample: "Resampled device pool",
+  prng_markov: "Markov model of a device",
   provider: "Provider's own sampling",
 };
 const LEVEL_TEXT: Readonly<Record<string, string>> = {
@@ -408,12 +409,13 @@ export function buildStudyGraph(
         label: "Quantum", sub: "fresh randomness for every token", tone: "quantum", zoom: "story", hypotheses: hids,
         facts: { story: "The quantum arm draws fresh quantum randomness for every token.", design: [`In ${lane.label}.`], detail: [] },
       });
-      if (node && compared(arm, "qrng")) feeds.push({ id: node.id, tone: "quantum" });
+      // A comparison's tests take its first unobserved quantum arm (a designed study has one; a second is a problem).
+      if (node && compared(arm, "qrng") && !feeds.some((feed) => feed.tone === "quantum")) feeds.push({ id: node.id, tone: "quantum" });
     }
     for (const arm of arms.filter((item) => item.source === "qrng" && isObserved(item))) {
       // Observed against unobserved is exploratory in a designed study. The fixed Study 1 plan registers that
       // contrast, so on a study without a design the node says what that plan does with the arm.
-      const fixed = design === null ? observedArmInFixedPlan(arm, arms) : null;
+      const fixed = design === null ? observedArmInFixedPlan(arm, arms, config.conditioning) : null;
       armNode(arm, "supervised_arm", {
         label: "Observed quantum", sub: fixed?.sub ?? "exploratory, no verdict", tone: "quantum", settings: ["supervised", "supervised.display"],
         facts: {
@@ -424,19 +426,24 @@ export function buildStudyGraph(
       });
     }
 
-    const seeded = arms.filter((item) => item.source === "prng_seeded");
+    // The control runs of the deck: same-route ones (the entropy server's keyed pseudo-random bytes, by the
+    // quantum arm's call) and in-engine seeded ones. The matched controls of raw bytes that a study file names
+    // are shown with the other arms.
+    const seeded = arms.filter((item) => item.source === "prng_seeded" || item.source === "prng_uniform");
+    const sameRoute = seeded.length > 0 && seeded.every((arm) => arm.source === "prng_uniform");
+    const kindText = sameRoute ? "same-route pseudo-random run" : seeded.some((arm) => arm.source === "prng_uniform") ? "pseudo-random control run" : "seeded pseudo-random run";
     if (seeded.length > 0 || lane.compared) {
-      const running = seeded.filter((arm) => compared(arm, "prng_seeded"));
+      const running = seeded.filter((arm) => compared(arm, arm.source));
       const seeds = unique(running.map((arm) => arm.study_seed ?? null));
       const pairs = (seeds.length * (seeds.length - 1)) / 2;
       const deckId = `deck:${lane.key}`;
       add({
         id: deckId, kind: "control_deck", station: "arms", lane: lane.key, stepId: "compare", tone: "control", zoom: "story", hypotheses: hids,
-        label: "Seeded controls",
+        label: sameRoute ? "Same-route controls" : "Seeded controls",
         sub: seeds.length === 0 ? "no seeded run" : `${plural(seeds.length, "seed")}: ${seeds.map((seed) => seed ?? "none").join(", ")}`,
         ghost: seeded.length === 0 ? "This comparison has no seeded control run." : null,
         facts: {
-          story: `${plural(seeds.length, "seeded pseudo-random run")}. Their mean is the comparison side; pairs of them are the negative control.`,
+          story: `${plural(seeds.length, kindText)}. Their mean is the comparison side; pairs of them are the negative control.${sameRoute ? " Their bytes come from the entropy server by the quantum arm's own call, so the two sides differ in the source and the seed alone." : ""}`,
           design: [`In ${lane.label}.`, `${plural(pairs, "seed pair")} for the negative control.`],
           detail: seeded.length > running.length ? [`${plural(seeded.length - running.length, "seeded arm")} of this comparison ${seeded.length - running.length === 1 ? "is" : "are"} switched off.`] : [],
         },
@@ -445,9 +452,9 @@ export function buildStudyGraph(
       if (running.length > 0) feeds.push({ id: deckId, tone: "control" });
       for (const arm of seeded) {
         armNode(arm, "seeded_arm", {
-          parent: deckId, tone: "control", hypotheses: compared(arm, "prng_seeded") ? hids : [],
-          label: `Seed ${arm.study_seed ?? "none"}`, sub: "seeded pseudo-random run",
-          facts: { story: "One seeded pseudo-random run of the control deck.", design: [`In ${lane.label}.`], detail: [] },
+          parent: deckId, tone: "control", hypotheses: compared(arm, arm.source) ? hids : [],
+          label: `Seed ${arm.study_seed ?? "none"}`, sub: arm.source === "prng_uniform" ? "same-route pseudo-random run" : "seeded pseudo-random run",
+          facts: { story: `One ${arm.source === "prng_uniform" ? "same-route" : "seeded"} pseudo-random run of the control deck.`, design: [`In ${lane.label}.`], detail: [] },
         });
       }
     }
@@ -469,10 +476,15 @@ export function buildStudyGraph(
         },
       });
     }
-    for (const arm of arms.filter((item) => item.source === "prng_system" || item.source === "prng_resample" || item.source === "provider")) {
+    for (const arm of arms.filter((item) => !seeded.includes(item) && !["qrng", "prng_seeded", "prng_epsilon"].includes(item.source))) {
+      // A keyed raw-path control of a study file is a control of the raw quantum arm of its comparison.
+      const rawControl = arm.source !== "provider" && arm.source !== "prng_system" && (arm.study_seed ?? null) !== null;
       armNode(arm, "other_arm", {
-        label: OTHER_SOURCE_LABELS[arm.source] ?? arm.source, sub: "not part of a comparison",
-        facts: { story: "This arm is run, but no comparison of the plan uses it.", design: [`In ${lane.label}.`], detail: [] },
+        label: OTHER_SOURCE_LABELS[arm.source] ?? arm.source, sub: rawControl ? "control of the raw quantum arm" : "not part of a comparison",
+        facts: {
+          story: rawControl ? "This arm is a control of the quantum arm that draws raw bytes in this comparison." : "This arm is run, but no comparison of the plan uses it.",
+          design: [`In ${lane.label}.`], detail: [],
+        },
       });
     }
   }
@@ -778,7 +790,7 @@ export function buildStudyGraph(
         });
       }
 
-      const seeds = unique(cellArms(config, [lane.model, lane.sampling]).filter((arm) => compared(arm, "prng_seeded")).map((arm) => arm.study_seed ?? null)).length;
+      const seeds = unique(cellControls(config, [lane.model, lane.sampling]).map((arm) => arm.study_seed ?? null)).length;
       const pairs = (seeds * (seeds - 1)) / 2;
       // With too few prompts it is not certain that a seed pair could fail, so the analysis does not count the
       // control as passed whatever the data: the control gate then makes the
@@ -807,7 +819,7 @@ export function buildStudyGraph(
       });
       // How far the biased arm has to move an outcome to be detected on it: the number the Design step's
       // `design.control_not_rated` warning states, for the same hypotheses (`positiveControlShift`).
-      const pooledSeeds = cellArms(config, [lane.model, lane.sampling]).filter((arm) => compared(arm, "prng_seeded")).length;
+      const pooledSeeds = cellControls(config, [lane.model, lane.sampling]).length;
       const shifts = design.claim !== "difference_or_equivalence" || epsilon === null ? [] : own.flatMap((hypothesis) => {
         if (reachableVerdicts(hypothesis, design.claim).equivalent !== null) return [];
         const k = selections.get(hypothesis.card_id)?.overrides?.k ?? registry.get(hypothesis.card_id)?.k ?? null;
@@ -977,7 +989,7 @@ function describe(node: MapNode, edges: readonly MapEdge[], byId: ReadonlyMap<st
   if (node.ghost !== null) parts.push(node.ghost);
   if (node.kind === "family" && node.ghost === null) parts.push("Applies to every test of the study.");
   if (node.id === "gate:completeness") parts.push("Applies to every test before its verdict.");
-  if (node.kind === "seeded_arm") parts.push("One run of the seeded controls.");
+  if (node.kind === "seeded_arm") parts.push("One run of the control deck.");
   if (node.kind === "positive_control" && to.length === 0) parts.push("No gate of this design depends on it.");
   if (from.length > 0) parts.push(`Comes from ${names(from)}.`);
   if (to.length > 0) parts.push(`Leads to ${names(to)}.`);

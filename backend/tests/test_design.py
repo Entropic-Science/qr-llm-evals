@@ -76,7 +76,7 @@ def _add_cell(config: Config, sampling: str, seeds: tuple[int, ...], model: str 
     for seed in seeds:
         config["arms"].append(
             {
-                **_arm(config, "prng_seed_1"),
+                **_arm(config, "prng_uniform_1"),
                 "id": f"prng_{tag}_{seed}",
                 "model": model,
                 "sampling": sampling,
@@ -94,7 +94,7 @@ def _add_epsilon(
     arm_id = f"prng_epsilon_{round(epsilon * 100):03d}_{sampling}"
     config["arms"].append(
         {
-            **_arm(config, "prng_seed_1"),
+            **_arm(config, "prng_uniform_1"),
             "id": arm_id,
             "sampling": sampling,
             "source": "prng_epsilon",
@@ -225,11 +225,11 @@ def test_epsilon_never_on_quantum_side(designed: Config, cards: dict[str, EvalCa
         source = plan.contrasts[h.contrast]
         assert source.kind == "source"
         assert [arms[a]["source"] for a in source.a] == ["qrng"]
-        assert {arms[b]["source"] for b in source.b} == {"prng_seeded"}
+        assert {arms[b]["source"] for b in source.b} == {"prng_uniform"}
         assert not biased & _arm_ids(plan, h.contrast)
         for index in h.negative_controls:
             assert plan.contrasts[index].kind == "seed_vs_seed"
-            assert {arms[a]["source"] for a in _arm_ids(plan, index)} == {"prng_seeded"}
+            assert {arms[a]["source"] for a in _arm_ids(plan, index)} == {"prng_uniform"}
         assert h.positive_control is not None
         control = plan.contrasts[h.positive_control]
         assert (control.kind, control.epsilon) == ("epsilon", 0.10)
@@ -280,10 +280,10 @@ def test_seed_count_agnostic(
     designed: Config, cards: dict[str, EvalCard], seeds: tuple[int, ...]
 ) -> None:
     config = copy.deepcopy(designed)
-    config["arms"] = [a for a in config["arms"] if a["source"] != "prng_seeded"]
+    config["arms"] = [a for a in config["arms"] if a["source"] != "prng_uniform"]
     config["seeds"] = sorted({*config["seeds"], *seeds})
-    template = _arm(designed, "prng_seed_1")
-    config["arms"] += [{**template, "id": f"prng_seed_{s}", "study_seed": s} for s in seeds]
+    template = _arm(designed, "prng_uniform_1")
+    config["arms"] += [{**template, "id": f"prng_uniform_{s}", "study_seed": s} for s in seeds]
     plan = _plan(config, cards)
     pairs = len(list(combinations(seeds, 2)))
 
@@ -313,7 +313,7 @@ def test_positive_control_seed_distinct(designed: Config, cards: dict[str, EvalC
     arm_id = _add_epsilon(config, 0.10, seed=1001)
     config["design"].update(claim="difference_or_equivalence", sensitivity_epsilon=0.10)
     plan = _plan(config, cards)
-    control_seeds = {a["study_seed"] for a in config["arms"] if a["source"] == "prng_seeded"}
+    control_seeds = {a["study_seed"] for a in config["arms"] if a["source"] == "prng_uniform"}
     for h in _hypotheses(plan):
         assert h.positive_control is not None
         control = plan.contrasts[h.positive_control]
@@ -332,7 +332,7 @@ def test_positive_control_seed_distinct(designed: Config, cards: dict[str, EvalC
     # The same arm on a control arm's seed draws that arm's random stream.
     shared = copy.deepcopy(config)
     _arm(shared, arm_id)["study_seed"] = 42
-    with pytest.raises(ValidationError, match="shares study_seed 42 with a prng_seeded arm"):
+    with pytest.raises(ValidationError, match="shares study_seed 42 with a prng_uniform arm"):
         StudyConfig.model_validate(shared)
     assert "design.epsilon_seed_shared" in _codes(shared, cards)
     # Such an arm is never recommended as the positive control.
@@ -727,7 +727,7 @@ def test_project_needs_a_design_and_something_to_test(
 
     # A dumped draft (not a valid study) whose only cell has no control arms.
     draft = copy.deepcopy(designed)
-    draft["arms"] = [a for a in draft["arms"] if a["source"] != "prng_seeded"]
+    draft["arms"] = [a for a in draft["arms"] if a["source"] != "prng_uniform"]
     with pytest.raises(ValueError, match="design has nothing to test"):
         design.project(StatisticalPlan, draft, cards)
     assert design.draft_hypotheses(draft, cards) == ()
@@ -1012,7 +1012,9 @@ def _no_cell(config: Config) -> None:
 
 
 def _one_seed(config: Config) -> None:
-    config["arms"] = [a for a in config["arms"] if a["id"] not in {"prng_seed_7", "prng_seed_42"}]
+    config["arms"] = [
+        a for a in config["arms"] if a["id"] not in {"prng_uniform_7", "prng_uniform_42"}
+    ]
 
 
 def _missing_epsilon(config: Config) -> None:
@@ -1415,9 +1417,9 @@ def test_token_stream_outcomes_with_no_planned_data_are_a_problem(
 
 def _seeds(config: Config, seeds: tuple[int, ...]) -> None:
     """Replace the control arms of the one cell with one arm per seed."""
-    template = _arm(config, "prng_seed_1")
-    config["arms"] = [a for a in config["arms"] if a["source"] != "prng_seeded"]
-    config["arms"] += [{**template, "id": f"prng_seed_{s}", "study_seed": s} for s in seeds]
+    template = _arm(config, "prng_uniform_1")
+    config["arms"] = [a for a in config["arms"] if a["source"] != "prng_uniform"]
+    config["arms"] += [{**template, "id": f"prng_uniform_{s}", "study_seed": s} for s in seeds]
     config["seeds"] = sorted({*config["seeds"], *seeds})
 
 
