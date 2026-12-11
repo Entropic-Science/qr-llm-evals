@@ -119,7 +119,19 @@ def test_a_reply_the_card_cannot_read_is_kept_without_a_score_and_not_asked_agai
     counts = phase.judge_card(ARMS, card, _task(judge_fields))
     assert counts == {"judged": 2 * PER_ARM_TOTAL - 2, "skipped": 0, "failed": 2}
     failed = [row for row in _rows(phase) if row.score is None]
-    assert len(failed) == 2 and all(row.fields == {} for row in failed)
+    # The named values of a reading without a score are kept beside the empty score, so
+    # an outcome that needs only them (a graded answer whose reply states no confidence,
+    # ``verbalized_confidence/answer_correct``) is not lost with the score.
+    assert sorted(map(str, (row.fields for row in failed))) == ["{'raw_number': 3.0}", "{}"]
+    data = load_data(phase._store.run_dir.arms_dir.parent)
+    kept = next(row for row in failed if row.fields)
+    merged = next(
+        row
+        for arm in ARMS
+        for row in data.scores[CARD][arm]
+        if row["sample_ref"] == kept.sample_ref
+    )
+    assert merged["raw_number"] == 3.0 and JUDGE_SCORE_FIELD not in merged
     assert all(row.raw.startswith("Reasoning.") for row in failed), "the reply is kept"
     assert [row.status for row in failed] == ["unreadable", "unreadable"]
     # A reply that was received is final. A resumed phase used to ask these two
