@@ -358,6 +358,17 @@ run's tainted samples and its taints by kind). A run whose folder cannot be
 summarised has no entry. Each entry of `runs` carries the run's `halts` and
 `checks_version`.
 
+A study frozen with the retired hash conditioning (`conditioning.mode:
+hash_truncate`, or the keys `hash`, `in_bytes`, `keep_bytes`) no longer
+validates. `GET /studies/{study_id}` still answers for it, with `unreadable:
+"cannot be read: made with retired hash conditioning"`, the stored study as
+it is and its runs; a route that needs the study itself (analysis, resume)
+refuses it with the retirement message. Its files are never rewritten or
+removed. A study file sent to `/config/parse`, `/prereg/render` or `/runs`
+with that block is refused with "`hash_truncate` conditioning (SHA-256,
+SHA-512, SHA3-256, BLAKE2b) was retired. Use mode `aes128` with a key and the
+bits discarded."
+
 `GET /studies/{study_id}/analysis/{analysis_id}/index` returns the same four
 counts for the analysed run as `health` (`null` when the run cannot be
 summarised). Each row of its `provenance` list is `{arm_id, source_label,

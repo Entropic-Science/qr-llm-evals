@@ -8,10 +8,10 @@ every token, in requests of the same size (10,000 bytes) and with the same
 conditioning as the study's quantum arm, so the dump is what the sampler would
 have been given.
 
-By default the bytes are hashed the way ``study.yaml`` asks for them: the
-server cuts its raw read into 128-byte blocks, hashes each with SHA-256 and
-serves the first 16 bytes of each digest, so every 10,000 bytes served cost
-80,000 raw ones. The server confirms what it applied in the reply's initial
+By default the bytes are AES-conditioned the way ``study.yaml`` asks for
+them: the server cuts its raw read into 16-byte blocks, encrypts each on its
+own with AES-128 under the public zero key and serves the first 6 bytes (48
+bits) of each result, so every 10,000 bytes served cost 26,672 raw ones. The server confirms what it applied in the reply's initial
 metadata (``qr-conditioning-applied``), and the dump stops at once if it does
 not. ``--raw`` dumps the device's own bytes instead, which characterises the
 device rather than what the study samples from. One file holds one kind:
@@ -41,7 +41,7 @@ run with the same ``--out`` carries on to ``--bytes``. When the target is
 reached the script writes ``<out>.json`` with the SHA-256 of the file, the
 request size, the conditioning, the number of requests, the raw bytes they
 cost and the device ids the server named. Two gigabytes are 200,000 requests:
-16 GB of raw reads when hashed, 2 GB when raw; the server's default daily
+about 5.3 GB of raw reads when AES-conditioned, 2 GB when raw; the server's default daily
 allowance is 100 GiB.
 
 This is the one place where the study talks to the entropy server directly.
@@ -73,14 +73,15 @@ MAX_RETRIES = 5
 #: ``config/conditioning.py``): request metadata asks for a conditioning, and
 #: the reply's initial metadata names the one applied, as a canonical string.
 MODE_HEADER = "qr-conditioning"
-HASH_HEADER = "qr-conditioning-hash"
-IN_BYTES_HEADER = "qr-conditioning-in-bytes"
-KEEP_BYTES_HEADER = "qr-conditioning-keep-bytes"
+KEY_HEADER_AES = "qr-conditioning-key"
+DISCARD_BITS_HEADER = "qr-conditioning-discard-bits"
 APPLIED_HEADER = "qr-conditioning-applied"
 RAW = "raw"
 #: The conditioning of the study's quantum arm (``study.yaml``, ``conditioning``;
 #: ``test_thesis_tools.py`` holds the two equal).
-HASHED = "hash_truncate;sha256;128;16"
+AES = "aes128;00000000000000000000000000000000;80"
+#: Bytes of one AES block.
+AES_BLOCK_BYTES = 16
 
 #: ``fetch(n) -> (payload, device_id)``
 Fetch = Callable[[int], tuple[bytes, str]]
@@ -98,12 +99,11 @@ def conditioning_metadata(conditioning: str) -> tuple[tuple[str, str], ...]:
     """
     if conditioning == RAW:
         return ()
-    mode, hash_name, in_bytes, keep_bytes = conditioning.split(";")
+    mode, key, discard_bits = conditioning.split(";")
     return (
         (MODE_HEADER, mode),
-        (HASH_HEADER, hash_name),
-        (IN_BYTES_HEADER, in_bytes),
-        (KEEP_BYTES_HEADER, keep_bytes),
+        (KEY_HEADER_AES, key),
+        (DISCARD_BITS_HEADER, discard_bits),
     )
 
 
@@ -111,8 +111,9 @@ def raw_bytes_per_request(conditioning: str, request_bytes: int) -> int:
     """Raw bytes the server reads to serve one request (qr-sampler ``raw_bytes_needed``)."""
     if conditioning == RAW:
         return request_bytes
-    _mode, _hash, in_bytes, keep_bytes = conditioning.split(";")
-    return -(-request_bytes // int(keep_bytes)) * int(in_bytes)
+    _mode, _key, discard_bits = conditioning.split(";")
+    kept = AES_BLOCK_BYTES - int(discard_bits) // 8
+    return -(-request_bytes // kept) * AES_BLOCK_BYTES
 
 
 def applied_conditioning(
@@ -219,7 +220,7 @@ def grpc_fetch(address: str, api_key: str, timeout_s: float, conditioning: str =
             applied = applied_conditioning(call.initial_metadata())
             if applied != conditioning:
                 # A server that predates conditioning ignores the request and
-                # serves raw bytes; taking them as hashed would change the dump.
+                # serves raw bytes; taking them as conditioned would change the dump.
                 raise ConditioningNotApplied(
                     f"the entropy server did not apply {conditioning!r} (it reported "
                     f"{applied!r}); refusing the bytes"
@@ -346,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--raw",
         action="store_true",
-        help="dump the device's own bytes instead of the hashed bytes the quantum arm reads",
+        help="dump the device's own bytes instead of the AES-conditioned bytes the quantum arm reads",
     )
     parser.add_argument("--env-file", type=Path, default=DEFAULT_ENV_FILE)
     parser.add_argument("--address", help="server address (default: from the environment file)")
@@ -362,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
     if not api_key or api_key.startswith("CHANGEME"):
         raise SystemExit(f"error: {args.env_file} has no QR_GRPC_API_KEY")
     address = args.address or env.get("QR_GRPC_SERVER_ADDRESS") or DEFAULT_ADDRESS
-    conditioning = RAW if args.raw else HASHED
+    conditioning = RAW if args.raw else AES
     print(
         f"entropy server: {address}; request size {args.request_bytes:,} bytes; "
         f"conditioning {conditioning}"

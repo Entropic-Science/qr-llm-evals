@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
+import pytest
 import yaml
 import zstandard
 
@@ -20,9 +21,13 @@ from qr_llm_evals.api.deps import sha256_hex
 from qr_llm_evals.cards import load_cards
 from qr_llm_evals.config import load_settings
 from qr_llm_evals.keys.verify import FileKeyVerifier
-from qr_llm_evals.models.schema import StudyConfig, config_hash
+from qr_llm_evals.models.schema import RETIREMENT_MESSAGE, StudyConfig, config_hash
 from qr_llm_evals.store import Run, Store
-from qr_llm_evals.store.bundle import load_frozen_study
+from qr_llm_evals.store.bundle import (
+    RETIRED_CONDITIONING_NOTE,
+    UnreadableStudyError,
+    load_frozen_study,
+)
 
 FIXTURE = Path(__file__).parent / "fixtures" / "bundle_mini"
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -249,7 +254,7 @@ async def test_a_study_frozen_with_a_resampled_arm_is_read_like_any_other(tmp_pa
     frozen["config"]["arms"].append(
         {"id": "pool", "model": "qr-llm", "sampling": "creative", "source": "prng_resample"}
     )
-    frozen["config"]["conditioning"] = {"mode": "raw"}
+    frozen["config"]["conditioning"] = {"mode": "raw", "reference": "sliding"}
     frozen["config_hash"] = config_hash(StudyConfig.model_validate(frozen["config"]))
     study_dir.study_json.write_text(json.dumps(frozen), encoding="utf-8")
 
@@ -290,3 +295,58 @@ async def test_a_study_frozen_with_a_resampled_arm_is_read_like_any_other(tmp_pa
         assert [(row["source_label"], row["quantum"]) for row in ledger] == [
             ("resampled_prng", False)
         ]
+
+
+async def test_a_study_stored_with_retired_hash_conditioning_is_listed_not_read(
+    tmp_path: Path,
+) -> None:
+    """Requirements 5.14: one unreadable stored study does not break the pages; nothing moves."""
+    store, run, app = _setup(tmp_path)
+    # A second study, frozen and run before the retirement, with the old block written in place.
+    old_config = yaml.safe_load((REPO_ROOT / "studies" / "study1.yaml").read_text(encoding="utf-8"))
+    old_config["title"] = "A study from the hash era"
+    old_dir = store.freeze_study(StudyConfig.model_validate(old_config), "# Old preregistration\n")
+    old_run = store.create_run(
+        run.model_copy(update={"run_id": "run_hash_era", "study_id": old_dir.study_id})
+    ).read_run()
+    frozen = json.loads(old_dir.study_json.read_text(encoding="utf-8"))
+    frozen["config"]["conditioning"] = {
+        "mode": "hash_truncate",
+        "hash": "sha256",
+        "in_bytes": 128,
+        "keep_bytes": 16,
+    }
+    old_dir.study_json.write_text(json.dumps(frozen), encoding="utf-8")
+    before = {p: p.read_bytes() for p in old_dir.path.rglob("*") if p.is_file()}
+
+    with pytest.raises(UnreadableStudyError) as refused:
+        load_frozen_study(old_dir)
+    assert RETIRED_CONDITIONING_NOTE in str(refused.value)
+    assert RETIREMENT_MESSAGE in str(refused.value)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        old = await client.get(f"/api/studies/{old_dir.study_id}")
+        assert old.status_code == 200, old.text
+        assert old.json()["unreadable"] == "cannot be read: made with retired hash conditioning"
+        assert [r["run_id"] for r in old.json()["runs"]] == [old_run.run_id]
+        health = await client.get(f"/api/runs/{old_run.run_id}/health")
+        assert health.status_code == 200, health.text
+        good = await client.get(f"/api/studies/{run.study_id}")
+        assert good.status_code == 200, good.text
+        assert good.json()["unreadable"] is None
+
+    # Every run is still listed, and the old study's files are the bytes they were.
+    assert {r.run_id for r in store.list_runs()} == {run.run_id, old_run.run_id}
+    assert {p: p.read_bytes() for p in old_dir.path.rglob("*") if p.is_file()} == before
+
+
+def test_a_run_row_that_cannot_be_read_is_left_out_of_the_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, run, _app = _setup(tmp_path)
+    rows = store.index.list_runs()
+    bad = {**rows[0], "run_id": "run_unreadable", "kind": "retired"}
+    monkeypatch.setattr(store.index, "list_runs", lambda **_kw: [*rows, bad])
+    assert [r.run_id for r in store.list_runs()] == [run.run_id]

@@ -663,6 +663,16 @@ mirrors are checked against vectors the backend writes
 (`.\packages\contracts\fixtures\power.json` and `design.json`, written by
 `.\scripts\gen_design_fixtures.py`), to a tolerance of 1e-9.
 
+### The entropy a study registers
+
+A study with a conditioning block registers it in its pre-registration: for
+AES-conditioned arms the key, the bits kept and discarded, the draw size and
+the raw bytes read; for raw arms the reference (ideal, frozen or sliding),
+the window or the fingerprint hashes, and the card. The references are
+computed by the entropy server; Qbert0G's `docs/INSTRUMENT.md` describes
+them, what each can and cannot see, and how a card is characterised. No
+analysis reads the conditioning: arms are compared as they were registered.
+
 ### Limits of designed studies
 
 These are things the harness does not do. No document or page may promise

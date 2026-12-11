@@ -252,6 +252,7 @@ def get_study(study_id: str, state: State) -> StudyView:
         },
         analyses=analyses,
         withdrawn=bool(runs) and all(run.withdrawn for run in runs),
+        unreadable=state.store.study_note(study_id),
     )
 
 

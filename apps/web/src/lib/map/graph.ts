@@ -6,6 +6,7 @@ import {
 } from "../design";
 import type { Problem, StepId } from "../problems";
 import type { Rec, RecState } from "../recommendations";
+import { drawBytes } from "../conditioning";
 import { observedArmInFixedPlan } from "./fixed-plan";
 import type { ZoomTier } from "./viewport";
 
@@ -235,17 +236,19 @@ const CLAIM_STORY: Readonly<Record<string, string>> = {
   difference: "Does quantum sampling differ from seeded pseudo-random sampling?",
   difference_or_equivalence: "Does quantum sampling differ from seeded pseudo-random sampling, or is any difference smaller than a stated margin?",
 };
-const ENVELOPE_PINS = "amplifier zscore_mean, calibration 0, prefetch off, 10,000 entropy bytes per token";
+/** The pins of `amplifier_pins` in `models/envelope.py`, with the study's own draw size. */
+const envelopePins = (draw: number) => `amplifier zscore_mean, calibration 0, prefetch off, ${draw.toLocaleString("en-US")} entropy bytes per token`;
 /** Whether an arm samples through the amplifier the harness pins (`models/envelope.py`): not a provider's own sampling, not greedy. */
 const throughAmplifier = (arm: Arm) => arm.source !== "provider" && arm.sampling !== "greedy";
 /** What holds of one arm's sampling envelope. Only the arms that are compared share it. */
-function envelopeFact(arm: Arm): string {
+function envelopeFact(arm: Arm, draw: number): string {
+  const pins = envelopePins(draw);
   if (arm.source === "provider") return "The provider samples this arm itself: the sampling envelope the harness pins does not apply to it.";
   if (arm.sampling === "greedy") return "A greedy arm takes the most likely token and draws no randomness: the sampling envelope does not apply to it.";
   if (arm.source === "prng_epsilon") {
-    return `It has the sampling envelope of the compared arms (${ENVELOPE_PINS}), with one change: the amplifier's reference mean is lowered by ε standard errors. That is the bias.`;
+    return `It has the sampling envelope of the compared arms (${pins}), with one change: the amplifier's reference mean is lowered by ε standard errors. That is the bias.`;
   }
-  return `Its sampling envelope is the one every compared arm has: ${ENVELOPE_PINS}.`;
+  return `Its sampling envelope is the one every compared arm has: ${pins}.`;
 }
 const PREVIEW = "These numbers are a preview; the registered ones are the server's.";
 
@@ -394,7 +397,7 @@ export function buildStudyGraph(
           `Arm ${arm.id} in ${lane.label}.`,
           ...(isAvailable(arm) ? [] : [arm.unavailable_reason ? `Switched off: ${arm.unavailable_reason}` : "Switched off."]),
           `The deterministic setting is ${arm.deterministic ? "on" : "off"}.`,
-          envelopeFact(arm),
+          envelopeFact(arm, drawBytes(config.conditioning)),
         ],
       },
       ref: { type: "arm", armId: arm.id, source: arm.source, seed: arm.study_seed ?? null, epsilon: arm.epsilon ?? null, available: isAvailable(arm), observed: isObserved(arm) },

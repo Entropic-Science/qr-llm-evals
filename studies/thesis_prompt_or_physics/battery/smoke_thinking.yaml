@@ -31,10 +31,10 @@ arms:
     study_seed: 42
     deterministic: true
 conditioning:
-  mode: hash_truncate
-  hash: sha256
-  in_bytes: 128
-  keep_bytes: 16
+  mode: aes128
+  key: "00000000000000000000000000000000"
+  discard_bits: 80
+  draw_bytes: 4800
 cards:
   - card_id: tier0_pit_residuals
   - card_id: tier0_mmd_hamming

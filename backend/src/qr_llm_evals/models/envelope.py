@@ -11,19 +11,24 @@ Invariants enforced here (AGENTS.md invariant 1):
 * **The harness owns the envelope.** Nothing from the browser or a card can
   set an infrastructure key (:data:`REFUSED_QR_KEYS`), the entropy source, the
   preset or the seed; :func:`validate_overrides` refuses them up front.
-* **All arms pin the same amplifier and draw size** (:data:`AMPLIFIER_PINS`,
+* **All arms pin the same amplifier and draw size** (:func:`amplifier_pins`,
   D-7), so nothing is left to the engine's process defaults: without the pins
   the QRNG arm and the seeded arm could sample through different pipelines,
-  and a token could draw another number of bytes than the study states.
+  and a token could draw another number of bytes than the study states. The
+  draw size belongs to the study (:func:`sample_count`): the block's
+  ``draw_bytes`` (4,800 by default), and 10,000 for a study without the block.
 * **Arms differ only in the entropy keys** (:data:`EQUIVALENCE_KEYS`);
   :func:`equivalence_violations` is what the readiness check asserts.
 * **Conditioning belongs to the study, and every arm says its mode.** A
-  study's ``hash_truncate`` conditioning is sent on every arm whose source
-  draws from the entropy server (:data:`CONDITIONED_SOURCES`) and on no other:
-  a seeded or system PRNG is uniform already and the engine refuses hashing on
-  it. Every other arm, and every arm of a raw study or of a study without the
-  block, sends ``qr_conditioning_mode: "raw"``, so the engine's process default
-  never decides the mode. The four keys are therefore entropy keys.
+  study's ``aes128`` conditioning (mode, key, bits discarded) is sent on every
+  arm whose source draws from the entropy server (:data:`CONDITIONED_SOURCES`)
+  and is not put on the raw path (``entropy: raw``); a seeded or system PRNG
+  is made inside the engine and is never conditioned. A server-drawn arm on
+  the raw path of a study with the block sends ``qr_conditioning_mode: "raw"``
+  with its reference (and the card pin on a quantum arm). Every other arm, and
+  every arm of a study without the block, sends ``qr_conditioning_mode:
+  "raw"`` alone, which means the ideal byte, so the engine's process default
+  never decides the mode. These keys are therefore entropy keys.
 * **Biased (epsilon) arms bend the numbers, nothing else.** The engine has no
   ``qr_bias_epsilon`` hook (DEP-2), so a ``prng_epsilon`` arm shifts the
   z-score amplifier's reference mean instead (:func:`bent_population_mean`):
@@ -41,6 +46,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Final
@@ -49,6 +55,9 @@ from qr_llm_evals.config import DEFAULT_TOP_LOGPROBS, MAX_TOP_LOGPROBS
 from qr_llm_evals.models.providers import UNKNOWN_PROFILE, ProviderProfile
 from qr_llm_evals.models.schema import (
     CONDITIONED_SOURCES,
+    RETIRED_CONDITIONING_MODE,
+    RETIREMENT_MESSAGE,
+    STANDARD_DRAW_BYTES,
     Arm,
     Conditioning,
     ModelRef,
@@ -74,34 +83,48 @@ DETERMINISTIC_ENVELOPE: Final[dict[str, Any]] = {
 }
 
 #: SOURCE: qr-sampler ``src/qr_sampler/config/model.py`` defaults
-#: (``population_mean``, ``population_std``, ``sample_count``): the z-score
-#: amplifier's reference mean and standard deviation of one byte, and the bytes
-#: drawn per token. The harness sends the draw size with every request, and the
+#: (``population_mean``, ``population_std``): the z-score amplifier's
+#: reference mean and standard deviation of one byte. The harness sends the
 #: reference mean only to bend an epsilon arm.
 POPULATION_MEAN: Final[float] = 127.5
 POPULATION_STD: Final[float] = 73.61215932167728
-SAMPLE_COUNT: Final[int] = 10_000
-#: Standard error of one token's byte mean, ``POPULATION_STD / sqrt(SAMPLE_COUNT)``.
-SAMPLE_MEAN_SE: Final[float] = POPULATION_STD / SAMPLE_COUNT**0.5
-
-#: D-7: every qr-llm arm pins the deterministic envelope's amplifier triple and
-#: the draw size, including the QRNG arm, so all arms share one pipeline up to
-#: the source and :func:`bent_population_mean` bends by the standard error the
-#: engine really has.
-AMPLIFIER_PINS: Final[dict[str, Any]] = {
-    **DETERMINISTIC_ENVELOPE,
-    "qr_sample_count": SAMPLE_COUNT,
-}
+#: Bytes drawn per token by a study without a conditioning block (it keeps its
+#: bytes, AGENTS.md invariant 9).
+LEGACY_SAMPLE_COUNT: Final[int] = 10_000
+#: SOURCE: qr-sampler ``sample_count`` default: the standard draw of a study
+#: with the block, 800 AES blocks at the default discard (spec 4).
+STANDARD_SAMPLE_COUNT: Final[int] = STANDARD_DRAW_BYTES
 
 
-def bent_population_mean(epsilon: float) -> float:
-    """Reference mean that turns every ``u = Φ(z)`` into ``Φ(z + epsilon)``.
+def sample_count(conditioning: Conditioning | None) -> int:
+    """Bytes the amplifier draws per token in a study with this conditioning."""
+    return LEGACY_SAMPLE_COUNT if conditioning is None else conditioning.draw_bytes
+
+
+def sample_mean_se(count: int) -> float:
+    """Standard error of one token's byte mean at ``count`` bytes, ``POPULATION_STD / sqrt(count)``."""
+    return POPULATION_STD / math.sqrt(count)
+
+
+def amplifier_pins(conditioning: Conditioning | None) -> dict[str, Any]:
+    """D-7: the amplifier triple and the study's draw size, pinned on every qr-llm arm.
+
+    Including the QRNG arm, so all arms share one pipeline up to the source
+    and :func:`bent_population_mean` bends by the standard error the engine
+    really has.
+    """
+    return {**DETERMINISTIC_ENVELOPE, "qr_sample_count": sample_count(conditioning)}
+
+
+def bent_population_mean(epsilon: float, count: int) -> float:
+    """Reference mean that turns every ``u = Φ(z)`` into ``Φ(z + epsilon)`` at a draw of ``count`` bytes.
 
     The amplifier computes ``z = (M − μ0) / SE``; lowering ``μ0`` by
     ``epsilon · SE`` adds ``epsilon`` to every ``z``. The bend is meaning-blind
-    and identical for every token, which is what a biased device would do.
+    and identical for every token, which is what a biased device would do. It
+    is defined in standard errors, so it means the same at every draw size.
     """
-    return POPULATION_MEAN - float(epsilon) * SAMPLE_MEAN_SE
+    return POPULATION_MEAN - float(epsilon) * sample_mean_se(count)
 
 
 #: SOURCE: qr-llm-research ``client/qr_args.py`` ``REFUSED_QR_KEYS`` /
@@ -126,9 +149,10 @@ REFUSED_QR_KEYS: Final[frozenset[str]] = frozenset(
         "qr_zscore_calibration_samples",
         "qr_entropy_prefetch",
         "qr_conditioning_mode",
-        "qr_conditioning_hash",
-        "qr_conditioning_in_bytes",
-        "qr_conditioning_keep_bytes",
+        "qr_conditioning_key",
+        "qr_conditioning_discard_bits",
+        "qr_reference",
+        "qr_entropy_card",
         # diagnostic / draw-size knobs
         "qr_diagnostic_mode",
         "qr_log_level",
@@ -137,6 +161,11 @@ REFUSED_QR_KEYS: Final[frozenset[str]] = frozenset(
     }
 )
 REFUSED_QR_PREFIXES: Final[tuple[str, ...]] = ("qr_grpc_", "qr_cb_", "qr_qrng_max_")
+#: SOURCE: qr-sampler ``config/conditioning.py`` ``RETIRED_KEYS``: the keys of
+#: the retired ``hash_truncate`` conditioning, refused with its message.
+RETIRED_QR_KEYS: Final[frozenset[str]] = frozenset(
+    {"qr_conditioning_hash", "qr_conditioning_in_bytes", "qr_conditioning_keep_bytes"}
+)
 
 # ── the sampling / source tables (spec §2.2) ─────────────────────────────────
 
@@ -169,30 +198,51 @@ EQUIVALENCE_KEYS: Final[frozenset[str]] = frozenset(
         "qr_bias_epsilon",
         "qr_population_mean",
         "qr_conditioning_mode",
-        "qr_conditioning_hash",
-        "qr_conditioning_in_bytes",
-        "qr_conditioning_keep_bytes",
+        "qr_conditioning_key",
+        "qr_conditioning_discard_bits",
+        "qr_reference",
+        "qr_entropy_card",
     }
 )
 
 
-def conditioning_xargs(arm: Arm, conditioning: Conditioning | None) -> dict[str, Any]:
-    """The ``qr_conditioning_*`` keys of ``arm`` under the study's conditioning.
+def on_raw_path(arm: Arm, conditioning: Conditioning | None) -> bool:
+    """Whether ``arm`` draws raw bytes from the entropy server in a study with the block."""
+    return (
+        conditioning is not None
+        and arm.source in CONDITIONED_SOURCES
+        and (conditioning.mode == "raw" or arm.entropy == "raw")
+    )
 
-    The four keys of a hashed study for a source that draws from the entropy
-    server; the mode ``raw`` alone in every other case (a raw study, a study
-    without the block, a seeded or system source). The mode is always sent, so
-    an engine whose own default is hashed cannot hash a raw arm or refuse a
-    pseudo-random one.
+
+def conditioning_xargs(arm: Arm, conditioning: Conditioning | None) -> dict[str, Any]:
+    """The conditioning keys of ``arm`` under the study's conditioning (spec 3.6).
+
+    * a server-drawn arm on the conditioned path: ``qr_conditioning_mode:
+      aes128``, ``qr_conditioning_key``, ``qr_conditioning_discard_bits``;
+    * a server-drawn arm on the raw path of a study that has the block:
+      ``qr_conditioning_mode: raw``, ``qr_reference`` and, on a quantum arm of
+      a study that pins a card, ``qr_entropy_card``;
+    * every other case (a study without the block, a seeded or system
+      source): ``qr_conditioning_mode: raw`` alone, which means the ideal byte.
+
+    The mode is always sent, so no process default of the engine decides it.
     """
-    if conditioning is None or conditioning.mode == "raw" or arm.source not in CONDITIONED_SOURCES:
+    if conditioning is None or arm.source not in CONDITIONED_SOURCES:
         return {"qr_conditioning_mode": "raw"}
-    return {
-        "qr_conditioning_mode": conditioning.mode,
-        "qr_conditioning_hash": conditioning.hash,
-        "qr_conditioning_in_bytes": conditioning.in_bytes,
-        "qr_conditioning_keep_bytes": conditioning.keep_bytes,
+    if not on_raw_path(arm, conditioning):
+        return {
+            "qr_conditioning_mode": "aes128",
+            "qr_conditioning_key": conditioning.key,
+            "qr_conditioning_discard_bits": conditioning.discard_bits,
+        }
+    out: dict[str, Any] = {
+        "qr_conditioning_mode": "raw",
+        "qr_reference": conditioning.reference or "ideal",
     }
+    if arm.source == "qrng" and conditioning.card is not None:
+        out["qr_entropy_card"] = conditioning.card
+    return out
 
 
 GREEDY_QRNG_REASON: Final[str] = "greedy consults no randomness"
@@ -253,6 +303,10 @@ def check_top_logprobs(depth: int) -> int:
 def validate_overrides(overrides: Mapping[str, Any] | None) -> dict[str, Any]:
     """Refuse infrastructure / owned ``qr_*`` keys and non-``qr_*`` keys (fail before the first request)."""
     out = dict(overrides or {})
+    if any(k in RETIRED_QR_KEYS for k in out) or out.get("qr_conditioning_mode") == (
+        RETIRED_CONDITIONING_MODE
+    ):
+        raise EnvelopeError(RETIREMENT_MESSAGE)
     bad = sorted(
         k
         for k in out
@@ -305,11 +359,13 @@ def build_envelope(
     seed = request_seed(arm, ctx)
     if seed is not None:
         envelope["qr_seed"] = seed
-    envelope.update(AMPLIFIER_PINS)
+    envelope.update(amplifier_pins(conditioning))
     if arm.source == "prng_epsilon":
         # The engine has no epsilon hook (DEP-2); the bend is the amplifier's reference
         # mean, a per-request field. The arm stays `unavailable` until readiness sees it accepted.
-        envelope["qr_population_mean"] = bent_population_mean(float(arm.epsilon or 0.0))
+        envelope["qr_population_mean"] = bent_population_mean(
+            float(arm.epsilon or 0.0), sample_count(conditioning)
+        )
     envelope.update(conditioning_xargs(arm, conditioning))
     envelope.update(extra)
     return envelope
@@ -450,24 +506,25 @@ def build_request_body(
 
 
 __all__ = [
-    "AMPLIFIER_PINS",
     "CREATIVE_GUARD",
     "DETERMINISTIC_ENVELOPE",
     "EQUIVALENCE_KEYS",
     "GREEDY_QRNG_REASON",
+    "LEGACY_SAMPLE_COUNT",
     "MAX_TOP_LOGPROBS",
     "POPULATION_MEAN",
     "POPULATION_STD",
     "PROVIDER_SAMPLING",
     "REFUSED_QR_KEYS",
     "REFUSED_QR_PREFIXES",
-    "SAMPLE_COUNT",
-    "SAMPLE_MEAN_SE",
+    "RETIRED_QR_KEYS",
     "SAMPLING_TABLE",
     "SOURCE_TYPES",
+    "STANDARD_SAMPLE_COUNT",
     "TOP_LOGPROBS",
     "EnvelopeError",
     "SampleContext",
+    "amplifier_pins",
     "bent_population_mean",
     "build_envelope",
     "build_request_body",
@@ -476,8 +533,11 @@ __all__ = [
     "envelope_hash",
     "envelope_json",
     "equivalence_violations",
+    "on_raw_path",
     "pipeline_signature",
     "request_seed",
+    "sample_count",
+    "sample_mean_se",
     "token_log_xargs",
     "validate_overrides",
 ]

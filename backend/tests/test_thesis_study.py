@@ -105,21 +105,20 @@ def test_thesis_prereg_renders_with_expectations() -> None:
     assert "Decision rules" in first
 
 
-def test_the_quantum_arm_reads_hashed_entropy() -> None:
+def test_the_quantum_arm_reads_aes_conditioned_entropy() -> None:
     """A study file without a ``conditioning`` block runs on raw bytes; the template must not."""
     study = _study()
     arms = {arm.id: arm for arm in study.arms}
     assert conditioning_xargs(arms[QUANTUM], study.conditioning) == {
-        "qr_conditioning_mode": "hash_truncate",
-        "qr_conditioning_hash": "sha256",
-        "qr_conditioning_in_bytes": 128,
-        "qr_conditioning_keep_bytes": 16,
+        "qr_conditioning_mode": "aes128",
+        "qr_conditioning_key": "00000000000000000000000000000000",
+        "qr_conditioning_discard_bits": 80,
     }
     for arm_id in (*SEEDS, *BENT):
         assert conditioning_xargs(arms[arm_id], study.conditioning) == {
             "qr_conditioning_mode": "raw"
         }
-    assert "hash_truncate" in render(study)
+    assert '"qr_conditioning_mode":"aes128"' in render(study)
 
 
 # ── the new derived card ─────────────────────────────────────────────────────

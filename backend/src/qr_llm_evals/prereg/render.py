@@ -44,8 +44,13 @@ from qr_llm_evals.cards.loader import REPO_ROOT, load_cards
 from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.cards.statistical_plan import Contrast, StatisticalPlan
 from qr_llm_evals.cards.token_limits import effective_max_tokens
-from qr_llm_evals.models.envelope import SampleContext, build_envelope
-from qr_llm_evals.models.schema import StudyConfig, canonical_json, config_hash
+from qr_llm_evals.models.envelope import SampleContext, build_envelope, sample_count
+from qr_llm_evals.models.schema import (
+    CONDITIONED_SOURCES,
+    StudyConfig,
+    canonical_json,
+    config_hash,
+)
 from qr_llm_evals.prereg.hashes import normalize_lf, prereg_hash
 
 _MARKDOWN_PUNCTUATION = "\\`*_{}[]()#+-!|"
@@ -82,6 +87,122 @@ def _fence(value: str, language: str = "json") -> str:
         3, longest + 1, max((len(p) for p in re.findall(r"`+", value)), default=0) + 1
     )
     return f"{fence}{language}\n{value}\n{fence}"
+
+
+# ── the entropy a designed study registered (spec 3.6, R40) ──────────────────
+
+#: R38, verbatim wherever the reference is chosen or registered.
+REFERENCE_CHOICE = (
+    "A frozen baseline sees a sustained push, and it also reads the card's drift as a push. "
+    "A sliding baseline removes drift, and with it any push that lasts longer than the window."
+)
+
+
+def _ids(arms: Sequence[Any]) -> str:
+    return ", ".join(f"`{arm.id}`" for arm in arms)
+
+
+def _count(value: int) -> str:
+    return f"{value:,}"
+
+
+def entropy_paragraphs(config: StudyConfig) -> list[str]:
+    """What the pre-registration of a designed study says about its entropy.
+
+    Empty for a study without a conditioning block: it runs against the ideal
+    byte as it always did and its envelope lines say so. Otherwise the
+    AES-128 conditioning in full (key, bits kept and discarded, what is not
+    done, draw size and raw bytes read), and for raw arms the reference, the
+    window or the fingerprint hashes, and the card.
+    """
+    conditioning = config.conditioning
+    if conditioning is None:
+        return []
+    draw = conditioning.draw_bytes
+    raw_arms = config.raw_arms()
+    raw_ids = {arm.id for arm in raw_arms}
+    server = [a for a in config.arms if a.source in CONDITIONED_SOURCES]
+    conditioned = [a for a in server if a.id not in raw_ids]
+    out: list[str] = []
+    if conditioning.mode == "aes128":
+        arms_text = (
+            f"The arms that draw from the entropy server on the conditioned path ({_ids(conditioned)})"
+            if conditioned
+            else "Arms that draw from the entropy server on the conditioned path (this study has none)"
+        )
+        out.append(
+            f"Entropy conditioning: AES-128. {arms_text} sample from AES-conditioned bytes. "
+            "The entropy server reads fresh raw bytes from the card, cuts them into 16-byte "
+            "blocks, encrypts every block on its own with AES-128 under the key "
+            f"`{conditioning.key}`, serves the first {conditioning.kept_bits} bits "
+            f"({conditioning.kept_bytes} bytes) of each result and discards the last "
+            f"{conditioning.discard_bits} bits. Each token draws {_count(draw)} bytes, so "
+            f"{_count(conditioning.raw_bytes_read())} raw bytes are read from the card for one "
+            "token. The key is public: it is printed here and echoed by the server with every "
+            f"request as `{conditioning.canonical()}`, and a token served without that "
+            "confirmation is a labelled fallback, which taints its sample."
+        )
+        out.append(
+            "Four things the extractor of the ANU quantum random number service does are not "
+            "done: there is no chaining (the output of a block depends on that block and the "
+            "key only), no key renewal (one key for every block; the discarded bits are never "
+            "fed back), no secret (the key is a published setting), and no dropping of the top "
+            "bits of each sample (the card already does that in its own mode). Seeded and "
+            "system pseudo-random arms are made inside the engine and are not conditioned; the "
+            "conditioning keys are therefore among the intended differences in the envelope."
+        )
+    else:
+        out.append(
+            "Entropy conditioning: raw. Every arm that draws from the entropy server samples "
+            "from the bytes as the card measured them."
+        )
+    if raw_arms:
+        reference = conditioning.reference or "ideal"
+        text = (
+            f"Raw path: {_ids(raw_arms)} draw the card's bytes unchanged, {_count(draw)} bytes "
+            f"per token, and are compared with the `{reference}` reference. "
+        )
+        if reference == "ideal":
+            text += (
+                "That is a fair byte (mean 127.5): a card whose bytes are not uniform gives "
+                "these arms a different draw distribution from a seeded control."
+            )
+        elif reference == "frozen":
+            text += (
+                "That is the serving card's characterised baseline, from its fingerprint file, "
+                "computed by the entropy server and never adapted during the run."
+            )
+        else:
+            window = (
+                f"W = {_count(conditioning.window_draws)}"
+                if conditioning.window_draws is not None
+                else "W as configured on the entropy server (not registered here)"
+            )
+            text += (
+                "That is the serving card's own recent draws: the last "
+                f"{window} draws of that card before this one, computed by the entropy server. "
+                "Until the window is full the frozen baseline is applied, and the engine's token "
+                "record says which was applied."
+            )
+        if reference != "ideal":
+            text += f" {REFERENCE_CHOICE}"
+            if conditioning.fingerprints:
+                pins = "; ".join(
+                    f"`{card}`: `{digest}`"
+                    for card, digest in sorted(conditioning.fingerprints.items())
+                )
+                text += f" Fingerprint files (SHA-256): {pins}."
+            else:
+                text += " No fingerprint hash is registered."
+        if any(a.source == "qrng" for a in raw_arms):
+            text += (
+                f" Every raw quantum draw is pinned to card `{conditioning.card}`."
+                if conditioning.card is not None
+                else " No card is pinned: the entropy server chooses the card of each reply, "
+                "and the engine's token record names it."
+            )
+        out.append(text)
+    return out
 
 
 # ── what a designed study registered, in a reader's words ────────────────────
@@ -781,6 +902,8 @@ class Renderer:
         environment.filters["jsonblock"] = lambda value: Markup(_fence(value))  # nosec B704 - fenced JSON
         markdown = environment.from_string(template).render(
             config=config,
+            draw_bytes=sample_count(config.conditioning),
+            entropy=[Markup(p) for p in entropy_paragraphs(config)],  # nosec B704 - harness text
             config_json=canonical_json(config),
             config_hash=config_hash(config),
             readiness_json=canonical_json(readiness) if readiness else "null",

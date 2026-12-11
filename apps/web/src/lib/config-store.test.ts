@@ -254,7 +254,7 @@ describe("the saved draft", () => {
     const template = studyOneTemplate();
     const pooled = {
       ...template,
-      conditioning: { mode: "raw", hash: "sha256", in_bytes: 128, keep_bytes: 16 },
+      conditioning: { mode: "raw", key: "00000000000000000000000000000000", discard_bits: 80, draw_bytes: 4800, reference: "sliding" },
       arms: [...template.arms, { id: "pool", model: "qr-llm", sampling: "creative", source: "prng_resample" }],
     };
     window.localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(pooled));

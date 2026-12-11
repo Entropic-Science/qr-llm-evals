@@ -166,6 +166,10 @@ export interface Arm {
    */
   availability?: "available" | "unavailable";
   unavailable_reason?: string | null;
+  /**
+   * 'raw' puts this arm on the raw path in a study whose conditioning mode is aes128. Server-drawn sources only. Never serialized as null, so an arm without it keeps its bytes.
+   */
+  entropy?: "raw" | null;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -239,25 +243,59 @@ export interface MarginDecl {
   margin: number;
 }
 /**
- * How entropy-server bytes are conditioned for every arm that draws them.
+ * How entropy-server bytes reach every arm that draws them (spec 2.1, 3.6).
  *
- * ``hash_truncate`` (the default of a new study): the server cuts its raw
- * read into ``in_bytes`` blocks, hashes each on its own and serves the first
- * ``keep_bytes`` of each digest, so the amplifier sees uniform bytes whatever
- * the device's own byte distribution is. ``raw`` serves the measured bytes
- * untouched; the parameters are then unused and keep their defaults.
+ * ``aes128`` (the default of a new study): the server reads fresh raw bytes,
+ * cuts them into 16-byte blocks, encrypts every block on its own with
+ * AES-128 under ``key`` and serves the first ``16 - discard_bits / 8`` bytes
+ * of each result. No chaining, no key renewal, no secret: the key is public.
+ * ``raw`` serves the measured bytes untouched; the AES parameters are then
+ * unused and keep their defaults.
  *
- * Two rules are fixed and mirror the server's: at most half of every digest
- * is kept, and every block holds at least twice the bytes it yields.
+ * ``draw_bytes`` is what the amplifier draws per token, on both paths.
+ * ``reference``, ``window_draws``, ``fingerprints`` and ``card`` describe the
+ * raw path (spec 5) and are allowed only in a study that has a raw arm;
+ * they are never serialized as null, so a study without them keeps its bytes.
  *
  * This interface was referenced by `Contracts`'s JSON-Schema
  * via the `definition` "Conditioning".
  */
 export interface Conditioning {
-  mode?: "raw" | "hash_truncate";
-  hash?: "sha256" | "sha512" | "sha3_256" | "blake2b";
-  in_bytes?: number;
-  keep_bytes?: number;
+  mode?: "raw" | "aes128";
+  /**
+   * AES-128 key: 32 hexadecimal characters, stored lower case. Public.
+   */
+  key?: string;
+  /**
+   * Bits thrown away of each 128-bit block: one of [64, 72, 80, 88, 96, 104, 112, 120].
+   */
+  discard_bits?: number;
+  /**
+   * Bytes the amplifier draws per token (qr_sample_count).
+   */
+  draw_bytes?: number;
+  /**
+   * What a raw draw is compared with. Raw arms only.
+   */
+  reference?: ("ideal" | "frozen" | "sliding") | null;
+  /**
+   * The entropy server's sliding window W this study registers. Sliding only.
+   */
+  window_draws?: number | null;
+  /**
+   * Fingerprint file hash per card: the frozen reference and sliding's cold start.
+   */
+  fingerprints?: {
+    /**
+     * This interface was referenced by `undefined`'s JSON-Schema definition
+     * via the `patternProperty` "^[A-Za-z0-9][A-Za-z0-9_.-]*$".
+     */
+    [k: string]: string | undefined;
+  } | null;
+  /**
+   * The card every raw quantum draw is pinned to.
+   */
+  card?: string | null;
 }
 /**
  * The study's shared judge: an Anthropic Messages API call on the user's own key.
@@ -1666,6 +1704,10 @@ export interface StudyView {
    * True when every archived run is withdrawn.
    */
   withdrawn: boolean;
+  /**
+   * Set when the frozen study cannot be read any more, with the reason (a study made with the retired hash conditioning). Its files and runs are listed as they are.
+   */
+  unreadable?: string | null;
 }
 /**
  * The sample counts of one run, read off its health summary (``GET /runs/{id}/health``).

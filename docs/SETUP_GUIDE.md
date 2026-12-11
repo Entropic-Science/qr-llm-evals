@@ -630,23 +630,44 @@ step. The footer has the file state, "Load study file", "Save study file"
 and "Done".
 
 **Options of the study file that the app does not offer.** A study made in
-the app runs on hashed entropy: the "Entropy conditioning" panel shows the
-mode as a statement and edits the hash, the block size and the bytes kept.
-Two options are kept for future experiments and exist in the study file
-only.
+the app runs on AES-conditioned entropy: the entropy server encrypts every
+16-byte raw block on its own with AES-128 under a public key and serves the
+first 48 of its 128 bits. The "Entropy conditioning" panel shows the mode as
+a statement, edits the key (32 hexadecimal characters, zeros by default) and
+the bits discarded (64 to 120 in whole bytes, 80 by default; less is
+refused: "Bits discarded must be a whole number of bytes between 64 and 120.
+Serving more than half of each block may compromise the integrity of the
+signal."), and states the draw size (`draw_bytes`, 4,800 bytes a token) and
+the raw bytes it reads (12,800 a token at the defaults). Two options are
+kept for future experiments and exist in the study file only.
 
-- *Raw conditioning.* The quantum arm samples from the bytes as the device
-  measured them. Write the block by hand:
+- *Raw conditioning.* The arms that draw from the entropy server sample from
+  the bytes as the card measured them, compared with the reference the
+  study names. Write the block by hand:
 
   ```yaml
   conditioning:
     mode: "raw"
+    reference: "sliding"        # ideal | frozen | sliding
+    window_draws: 4096          # sliding: the server's window W
+    fingerprints:               # frozen, and sliding's cold start
+      dragonfly-0: "<sha256 of the fingerprint file>"
+    card: "dragonfly-0"         # optional: pin the raw quantum arm to a card
   ```
 
-  A study file without a `conditioning` block is from before the setting and
-  also runs on raw bytes. Raw device bytes are not uniform, so a raw quantum
-  arm differs from the seeded and system pseudo-random arms by the device's
-  byte statistics as well as by the source.
+  In an AES-conditioned study one server-drawn arm can be put on the raw
+  path with `entropy: "raw"` on the arm; the block's `reference`,
+  `window_draws`, `fingerprints` and `card` then apply to it. A raw arm
+  must have a `reference`. A frozen baseline sees a sustained push, and it
+  also reads the card's drift as a push. A sliding baseline removes drift,
+  and with it any push that lasts longer than the window. How the entropy
+  server computes the references, and how a card is characterised, is in
+  Qbert0G's `docs/INSTRUMENT.md`. A study file without a `conditioning`
+  block is from before the setting: it runs on raw bytes against a fair
+  byte (the ideal reference) and draws 10,000 bytes a token. Raw card bytes
+  are not uniform, so a raw quantum arm compared with the ideal byte differs
+  from the seeded and system pseudo-random arms by the card's byte
+  statistics as well as by the source.
 - *The resampled control.* An arm with the source `prng_resample` replays
   seeded windows of a recording of the same device. It is the control
   matched to a raw quantum arm, its provenance label is `resampled_prng`,
@@ -666,13 +687,21 @@ only.
   What the box needs for it is under DEP-3 below.
 
 A file with either option loads like any other. The panel then reads "Raw:
-the device's measured bytes" with the caution above and the sentence "Raw
-entropy is set in the study file only; this page makes hashed studies and
-has no setting for it." The hash fields are switched off, and editing any
-other setting leaves the study raw; a study without the block stays without
-one. "Use hashed entropy" changes the study to hashed entropy with the
-standard parameters, and the page has no way back to raw: load the file
-again, or edit it by hand. A resampled arm is listed in the arm table as
+the card's measured bytes" with the sentence "Raw entropy is set in the
+study file only; this page makes AES-conditioned studies and has no setting
+for it.", and shows the reference, the window, the fingerprint hashes and
+the card as statements. The key and the bits discarded are switched off, and
+editing any other setting leaves the study raw; a study without the block
+stays without one. "Use AES-conditioned entropy" changes the study to
+AES-conditioned entropy with its AES settings (the defaults for a study
+without the block), and the page has no way back to raw: load the file
+again, or edit it by hand. A study file that still names the retired hash
+conditioning (`mode: hash_truncate`, `hash`, `in_bytes`, `keep_bytes`) is
+refused with "`hash_truncate` conditioning (SHA-256, SHA-512, SHA3-256,
+BLAKE2b) was retired. Use mode `aes128` with a key and the bits discarded."
+A study stored on the box with it cannot be read any more; its page says
+"cannot be read: made with retired hash conditioning" and its files and runs
+are kept as they are. A resampled arm is listed in the arm table as
 "Resampled device pool · matched control for raw bytes" and drawn on the
 map as an arm outside the comparison. Because the arm list is then written
 by hand, the comparison panel shows "These arms were written by hand", as
@@ -1134,26 +1163,34 @@ apply to it.
   discards the result. The harness keeps the rows for the reply's tokens.
 - **DEP-2**: epsilon-biased seeded PRNG also belongs in qr-sampler. Unsupported
   arms remain unavailable; record the missing positive control in the prereg.
-- **DEP-3**: entropy conditioning and the resampled control are served by
-  Qbert0G and requested through qr-sampler. A study with
-  `conditioning.mode: hash_truncate` needs `conditioning.allow_request: true`
-  in `/etc/qbert0g/qbert0g.config.yaml` and a qr-sampler that knows the
-  `qr_conditioning_*` keys. An arm with the source `prng_resample` (a study
-  file names it; the app does not offer it) needs the `prng_resample` control
-  in the same file, with its recorded pool, and the `qbert_prng_resample`
-  instance in `QR_ENTROPY_SOURCE_INSTANCES` and `QR_PREINIT_ENTROPY_SOURCES`
-  of `/etc/qr-server/qr-server.env`. qr-sampler's
-  `deployments/qr-server/README.md` describes all of it. Every envelope
-  carries `qr_conditioning_mode` (`raw` on every arm that is not a quantum or
-  resampled arm of a hashed study), so the engine's own default mode decides
-  nothing, and every study, raw ones included, needs a qr-sampler that knows
-  the key. Readiness sends every arm's real envelope, so an engine that lacks
-  any of this refuses the arm there and not in the run. A hashed token reads eight times the raw bytes of
-  a raw one at the default parameters; the request must stay within the
-  entropy key's `max_bytes_per_request`. The harness sends the draw size
-  itself: every envelope carries `qr_sample_count: 10000`, so a token draws
-  10,000 bytes whatever the engine's process defaults are, and the engine's
-  environment no longer carries `QR_PRESET`.
+- **DEP-3**: entropy conditioning, the raw references and the resampled
+  control are served by Qbert0G and requested through qr-sampler. A study
+  with `conditioning.mode: aes128` needs a Qbert0G whose `conditioning`
+  section allows `aes128` with the study's key and bits discarded (the
+  default section does), and a qr-sampler that knows
+  `qr_conditioning_key` and `qr_conditioning_discard_bits`. A raw arm of a
+  study with the block sends `qr_reference` (and `qr_entropy_card` when the
+  study pins a card); a `frozen` or `sliding` reference needs the serving
+  card listed in Qbert0G's `reference.sources` with a version 2 fingerprint
+  (Qbert0G's `docs/INSTRUMENT.md`). An arm with the source `prng_resample`
+  (a study file names it; the app does not offer it) needs the
+  `prng_resample` control in the same file, with its recorded pool, and the
+  `qbert_prng_resample` instance in `QR_ENTROPY_SOURCE_INSTANCES` and
+  `QR_PREINIT_ENTROPY_SOURCES` of `/etc/qr-server/qr-server.env`.
+  qr-sampler's `deployments/qr-server/README.md` describes all of it. Every
+  envelope carries `qr_conditioning_mode` (`raw` on every arm that is not on
+  the conditioned path of an `aes128` study), so the engine's own default
+  mode decides nothing, and every study, raw ones included, needs a
+  qr-sampler that knows the key. Readiness sends every arm's real envelope,
+  so an engine that lacks any of this refuses the arm there and not in the
+  run. An AES-conditioned token reads 16 raw bytes for every 6 it serves at
+  the default discard: 12,800 raw bytes for a 4,800-byte draw. The request
+  must stay within the entropy key's `max_bytes_per_request` (16,384 by
+  default). The harness sends the draw size itself: every envelope carries
+  `qr_sample_count` (the study's `draw_bytes`, 4,800 by default, and 10,000
+  for a study without the block), so a token draws that many bytes whatever
+  the engine's process defaults are, and the engine's environment no longer
+  carries `QR_PRESET`.
 - **Stop/go**: absent primary measurements or required dependencies require a
   documented protocol decision before preregistration. Never silently count
   missing tests as evidence for a null effect. Do not claim consciousness

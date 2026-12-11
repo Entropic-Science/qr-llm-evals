@@ -60,6 +60,7 @@ export function ArmTableField({ config, updateConfig }: FieldProps) {
             <option value="available">Yes</option><option value="unavailable">No: listed, switched off</option>
           </select></label>
           <label data-path="arms[].unavailable_reason">Reason it is switched off<input value={arm.unavailable_reason ?? ""} onChange={(event) => change(index, { unavailable_reason: text(event.target.value) })} /></label>
+          <p className="field-note field--readonly" data-path="arms[].entropy">{arm.entropy === "raw" ? "Entropy: raw, set in the study file and compared with the study's reference." : "Entropy: as the study's conditioning says."}</p>
           <label className="toggle-line" data-path="arms[].deterministic"><input type="checkbox" checked={arm.deterministic ?? false} onChange={(event) => change(index, { deterministic: event.target.checked })} /> Deterministic</label>
           <button type="button" className="text-button" onClick={() => updateConfig(setArms(config, arms.filter((_, at) => at !== index)))}>Remove {arm.id || `arm ${index + 1}`}</button>
         </fieldset>;

@@ -32,6 +32,7 @@ from qr_llm_evals.store.artifacts import (
     write_json,
 )
 from qr_llm_evals.store.bundle import (
+    frozen_study_note,
     iter_bundle,
     load_frozen_study,
     write_bundle,
@@ -414,7 +415,19 @@ class Store:
         return None
 
     def list_runs(self, *, study_id: str | None = None, state: str | None = None) -> list[Run]:
-        return [Run.model_validate(r) for r in self.index.list_runs(study_id=study_id, state=state)]
+        """The indexed runs. A row that no longer validates is logged and left out, so one
+        unreadable record never breaks a page that lists the others; its files stay."""
+        runs: list[Run] = []
+        for row in self.index.list_runs(study_id=study_id, state=state):
+            try:
+                runs.append(Run.model_validate(row))
+            except ValueError as exc:
+                log.warning("run %r cannot be read and is not listed: %s", row.get("run_id"), exc)
+        return runs
+
+    def study_note(self, study_id: str) -> str | None:
+        """Why a frozen study cannot be read (``RETIRED_CONDITIONING_NOTE``), else ``None``."""
+        return frozen_study_note(self.root.study(study_id))
 
     def reindex_run(self, study_id: str, run_id: str) -> RunStore:
         """Rebuild every index row of a run from its files (the files are canonical)."""

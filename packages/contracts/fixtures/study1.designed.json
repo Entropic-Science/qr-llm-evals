@@ -239,6 +239,12 @@
     "sensitivity_epsilon": null,
     "margins": []
   },
+  "conditioning": {
+    "mode": "aes128",
+    "key": "00000000000000000000000000000000",
+    "discard_bits": 80,
+    "draw_bytes": 4800
+  },
   "judge": {
     "provider": "anthropic",
     "model": "claude-haiku-5-5",

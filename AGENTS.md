@@ -142,29 +142,36 @@ package must be side-effect free (no network, no writes, no downloads).
 1. **The harness owns the sampling envelope.** `qr_*` keys come from
    `models/envelope.py` per arm; never forward client-supplied `qr_*` from the
    browser. All arms pin the same amplifier (`zscore_mean`, calibration 0,
-   prefetch off) and the same draw size (`qr_sample_count`, 10,000 bytes per
-   token), so no process default of the engine decides either; arms differ
-   only in `qr_entropy_source_type` / `qr_seed` / `qr_population_mean` and
-   the conditioning keys. `qr_population_mean` is set only on a biased (ε) control arm:
+   prefetch off) and the same draw size (`qr_sample_count`: the study's
+   `conditioning.draw_bytes`, 4,800 by default, and 10,000 for a study
+   without the block), so no process default of the engine decides either.
+   Arms differ only in `qr_entropy_source_type`, `qr_seed`,
+   `qr_population_mean`, the conditioning keys (`qr_conditioning_mode`,
+   `qr_conditioning_key`, `qr_conditioning_discard_bits`) and, on a raw arm
+   of a study that has the block, the reference keys (`qr_reference`,
+   `qr_entropy_card`). `qr_population_mean` is set only on a biased (ε) control arm:
    it lowers the amplifier's reference mean by ε standard errors, so every
    `u` becomes `Φ(z + ε)`. No arm that is compared as quantum against
-   pseudo-random may carry it. The study's entropy conditioning
-   (`StudyConfig.conditioning`) reaches only the arms that draw from the
-   entropy server (`qrng`, `prng_resample`), as the four `qr_conditioning_*`
-   keys of a hashed study. Every other arm, and every arm of a raw study or
-   of a study without the block, sends `qr_conditioning_mode: "raw"`, so no
-   process default of the engine decides the mode either. The field is never
+   pseudo-random may carry it. The study's conditioning reaches only the
+   arms that draw from the entropy server (`qrng`, `prng_uniform`,
+   `prng_resample`). A raw arm names its reference; the reference is
+   computed by the entropy server from the card that served the draw, and
+   the amplifier is still `zscore_mean`. Every other arm, and every arm of a
+   study without the block, sends `qr_conditioning_mode: "raw"` and no
+   reference key, which means the ideal byte. The field is never
    serialized when absent, so older studies keep their config hash.
    **Raw conditioning and the `prng_resample` arm are study-file-only.** The
    backend, the schema, the envelope and the pre-registration support both,
-   and they are kept for future experiments. The web app makes hashed
-   studies only: it has no control that sets `conditioning.mode: raw` and no
-   picker that offers `prng_resample` (`FILE_ONLY_SOURCES` in
+   and they are kept for future experiments. The web app makes
+   AES-conditioned studies only: it has no control that sets
+   `conditioning.mode: raw`, no control that sets `entropy: raw` on an arm
+   and no picker that offers `prng_resample` (`FILE_ONLY_SOURCES` in
    `apps/web/src/routes/configure/fields/compare.tsx`). It must still load,
    show and run a study file that names either, and must never turn a raw
-   study (or a study without the block) into a hashed one unless the user
-   presses "Use hashed entropy". Do not add a way from hashed to raw to the
-   page, and do not remove either option from the backend.
+   study (or a study without the block) into an AES-conditioned one unless
+   the user presses "Use AES-conditioned entropy". Do not add a way from
+   AES-conditioned to raw to the page, and do not remove either option from
+   the backend.
 2. **Never label PRNG output as quantum.** Provenance `quantum=true` only for
    the `qrng` source with zero engine fallbacks; any fallback taints the sample.
 3. **Never persist keys.** The launch bearer key only gates; BYO provider/judge

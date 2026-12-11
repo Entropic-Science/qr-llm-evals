@@ -60,7 +60,7 @@ comparisons and cannot promise the identical pinned local pipeline.
 | D-4 | SQLite index plus append-only JSONL artifacts; no Postgres. | [Storage and secrets](#storage-and-secrets) |
 | D-5 | Thin runner primary; custom Inspect `qrllm` provider for Inspect cards. | [Execution](#execution) |
 | D-6 | Per-request derived seed `H(study_seed, card_id, prompt_id, epoch)`; study seeds 1, 7, 42. | [Equivalence](#equivalence-and-provenance) |
-| D-7 | Identical stateless `zscore_mean`, calibration 0, prefetch off, 10,000 entropy bytes per token; creative sampling with top-p 0.95. | [Equivalence](#equivalence-and-provenance) |
+| D-7 | Identical stateless `zscore_mean`, calibration 0, prefetch off, the study's draw size per token (4,800 entropy bytes; 10,000 for a study without a conditioning block); creative sampling with top-p 0.95. | [Equivalence](#equivalence-and-provenance) |
 | D-8 | Engine token-log Tier 0 when available; explicit degraded API-logprob path otherwise, T0-a unavailable. | [Dependencies](#serving-contract) |
 | D-9 | Native Anthropic Messages judge with BYO key; OpenAI-compatible external targets via httpx, no OpenAI SDK. | [Execution](#execution) |
 | D-10 | Script-generated matplotlib SVG figures and JSON tables, not LLM-generated numbers. | [Analysis](#preregistration-and-analysis) |
@@ -119,8 +119,9 @@ The harness owns `.\backend\src\qr_llm_evals\models\envelope.py`; browser-suppli
 `qr_*` parameters are never forwarded. Study 1 compares QRNG supervised,
 QRNG unsupervised, and three seeded PRNG arms, with the same model, prompts,
 sampling, amplifier, draw size, and acquisition path. The envelope states how
-many entropy bytes a token draws (`qr_sample_count`, 10,000), so no default of
-the engine decides it. Derived per-request seeds prevent
+many entropy bytes a token draws (`qr_sample_count`: the study's
+`conditioning.draw_bytes`, 4,800 by default, and 10,000 for a study without the
+block), so no default of the engine decides it. Derived per-request seeds prevent
 restarting the same PRNG uniform stream for every prompt. The arms differ only
 in entropy source, derived seed, and optional epsilon; exceptions are explicit
 in cards and frozen in preregistration.
@@ -128,32 +129,49 @@ in cards and frozen in preregistration.
 The bytes of a hardware device are not uniform, and the amplifier turns a
 skewed byte mean into a skewed draw. A study therefore says how the bytes of
 the entropy server are conditioned (`StudyConfig.conditioning`). With
-`hash_truncate`, the default of a new study, the server hashes its raw read
-block by block and serves only part of each digest, so the quantum arm samples
-from uniform bytes like the seeded controls do. The hash, the block size and
-the bytes kept are frozen with the study, and the server records them and the
-sha256 of the raw block with every request. With `raw` the quantum arm samples
-from the measured bytes. It then differs from the seeded and system
+`aes128`, the default of a new study, the server reads fresh raw bytes, cuts
+them into 16-byte blocks, encrypts every block on its own with AES-128 under a
+public key (all zeros by default) and serves only the first part of each
+result: 48 of every 128 bits by default, 80 discarded. At least half of every
+block is always discarded (64 to 120 bits, in whole bytes). There is no
+chaining, no key renewal and no secret, and the card already drops the top
+bits of its samples. The quantum arm then samples from uniform bytes like the
+seeded controls do. The key, the bits discarded and the draw size are frozen
+with the study, and the server echoes the conditioning it applied
+(`aes128;<key>;<bits>`) with every request; a token without that
+confirmation is a labelled fallback. With `raw` the quantum arm samples from
+the measured bytes, compared with a reference the study names: the ideal
+byte, the serving card's frozen characterised baseline, or its sliding
+window of recent draws (`conditioning.reference`, with the window, the
+fingerprint hashes and an optional card pin). An `aes128` study can put a
+single server-drawn arm on the raw path with `entropy: raw`. A raw arm
+compared with the ideal byte differs from the seeded and system
 pseudo-random arms by the device's byte statistics as well as by the source.
 The control that matches it is a `prng_resample` arm (provenance label
 `resampled_prng`, never quantum): a seeded replay of windows of a recording
 of the same device, served by the entropy server, so it has the device's
 byte statistics and none of its fresh measurements. A seeded or system PRNG
-arm is never hashed, so the `qr_conditioning_*` keys are among the keys on
-which arms may differ. A study without the block is from before the setting
-and runs on raw bytes. Every envelope states its mode: in a hashed study the
-arms that draw from the entropy server (the quantum arm, and a `prng_resample`
-arm if the study has one) send the four keys, and every other arm of any
-study sends `qr_conditioning_mode: "raw"`, so no default of the engine
-decides whether an arm's bytes are hashed.
+arm is made inside the engine and never conditioned, so the conditioning keys
+are among the keys on which arms may differ. A study without the block is
+from before the setting: it runs on raw bytes against the ideal byte and
+draws 10,000 bytes a token. Every envelope states its mode: in an `aes128`
+study the arms that draw from the entropy server on the conditioned path send
+the mode, the key and the bits discarded, a raw arm of a study with the block
+sends `raw` and its reference, and every other arm of any study sends
+`qr_conditioning_mode: "raw"` alone, so no default of the engine decides
+whether an arm's bytes are conditioned. The hash conditioning of earlier
+versions (`hash_truncate`) was retired: a study file or stored study that
+names it is refused with a message that names the replacement, and its files
+are kept.
 
-A study made in the web app is hashed. Raw conditioning and the resampled
-control are kept for future experiments and are options of the study file
-only: the app has no control that sets `conditioning.mode: raw` and no
-picker that offers the source `prng_resample`. A study file that names
-either loads, is shown as what it is, and runs. The app states that a raw
-study runs on raw bytes and leaves it raw through every other edit; the one
-change it offers is to hashed entropy, and it offers no way back.
+A study made in the web app is AES-conditioned. Raw conditioning and the
+resampled control are kept for future experiments and are options of the
+study file only: the app has no control that sets `conditioning.mode: raw` or
+`entropy: raw`, and no picker that offers the source `prng_resample`. A study
+file that names either loads, is shown as what it is, and runs. The app states
+that a raw study runs on raw bytes, shows its reference, and leaves it raw
+through every other edit; the one change it offers is to AES-conditioned
+entropy, and it offers no way back.
 `docs/SETUP_GUIDE.md` ("Options of the study file that the app does not
 offer") shows how to write both.
 

@@ -44,7 +44,7 @@ from typing import Any
 
 from qr_llm_evals.cards import design, load_cards, power
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
-from qr_llm_evals.models.schema import StudyConfig
+from qr_llm_evals.models.schema import Conditioning, StudyConfig
 from qr_llm_evals.prereg.render import load_renderer
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -124,12 +124,15 @@ def designed_study() -> Config:
     where an eval's own k leaves its prompts too few for a deciding outcome,
     the template takes the recommended k (``design.recommend_k``). That is the
     self-referential probe, whose 30 prompts need k = 24 once the told cells of
-    a seeded run are counted as one value.
+    a seeded run are counted as one value. Its conditioning block is the AES
+    default (zero key, 80 bits discarded, a 4,800-byte draw).
     """
     cards = load_cards()
     config = _study1()
     config["seeds"] = [*config["seeds"], EPSILON_SEED]
     _arm(config, "prng_epsilon_003")["study_seed"] = EPSILON_SEED
+    # A new study is AES-conditioned with the defaults, as the setup pages make it.
+    config["conditioning"] = Conditioning().model_dump(mode="json")
     config["design"] = design.recommend(config, cards)
     for card_id, k in design.recommend_k(config, cards).items():
         next(c for c in config["cards"] if c["card_id"] == card_id)["overrides"]["k"] = k

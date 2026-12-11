@@ -3,7 +3,7 @@ import {
   SeedValuesField, SupervisedToggleField, rosterOf,
 } from "../../../routes/configure/fields/compare";
 import {
-  ConditioningHashField, ConditioningInBytesField, ConditioningKeepBytesField, ConditioningModeField, ConditioningSummary,
+  ConditioningDiscardField, ConditioningKeyField, ConditioningModeField, ConditioningReferenceField, ConditioningSummary,
 } from "../../../routes/configure/fields/conditioning";
 import { definePanel } from "./Panel";
 
@@ -32,20 +32,24 @@ export const comparisonPanel = definePanel(
 );
 
 /**
- * How the entropy server's bytes reach the arms that draw from it. The page edits the parameters of hashed
- * entropy and states the mode: raw is written in a study file, never chosen here.
+ * How the entropy server's bytes reach the arms that draw from it. The page edits the key and the bits
+ * discarded of AES-conditioned entropy and states the mode, the draw size and, for a raw study from a file, its
+ * reference, window, fingerprints and card: raw is written in a study file, never chosen here.
  * It belongs with the comparison because it decides what the quantum arm is compared on.
  */
 export const conditioningPanel = definePanel(
   {
     id: "conditioning", section: "arms", label: "Entropy conditioning",
-    paths: ["conditioning.mode", "conditioning.hash", "conditioning.in_bytes", "conditioning.keep_bytes"],
+    paths: [
+      "conditioning.mode", "conditioning.key", "conditioning.discard_bits", "conditioning.draw_bytes",
+      "conditioning.reference", "conditioning.window_draws", "conditioning.fingerprints", "conditioning.card",
+    ],
   },
   (props) => <>
     <ConditioningModeField {...props} />
-    <ConditioningHashField {...props} />
-    <ConditioningInBytesField {...props} />
-    <ConditioningKeepBytesField {...props} />
+    <ConditioningKeyField {...props} />
+    <ConditioningDiscardField {...props} />
+    <ConditioningReferenceField {...props} />
     <ConditioningSummary {...props} />
   </>,
 );

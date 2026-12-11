@@ -11,7 +11,7 @@
 # (marked as an estimate); the totals are actual. Engine time was not recorded.
 tests:
   - id: test1
-    title: "Test 1: hashed quantum draws and the bent arm"
+    title: "Test 1: AES-conditioned quantum draws and the bent arm"
     study_file: test1_entropy_and_bent.yaml
     arms: [qrng, prng_seed_42, prng_bent_050]
     cards:

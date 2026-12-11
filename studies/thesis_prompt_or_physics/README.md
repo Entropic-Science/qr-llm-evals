@@ -36,12 +36,12 @@ from uniform). The engine has no `qr_bias_epsilon` hook (DEP-2); the reference
 mean is a per-request field it already accepts, and readiness checks that it
 does. Sampling profile `creative`, as in Study 1: dynamic temperature around
 1.3, dynamic min-p and top-p 0.95, the same on every arm. Ordinary and quantum
-numbers take the same route (10,000 bytes per token → `zscore_mean` → CDF
-selector); only the byte source differs. The quantum arm reads hashed bytes
-(the template's `conditioning` block: SHA-256 over each 128 raw bytes, the
-first 16 bytes of the digest kept, so 80,000 raw bytes per token). The
-device's raw bytes are not uniform, and a study file without the block runs on
-them (`docs/SETUP_GUIDE.md`).
+numbers take the same route (4,800 bytes per token → `zscore_mean` → CDF
+selector); only the byte source differs. The quantum arm reads AES-conditioned
+bytes (the template's `conditioning` block: each 16-byte raw block encrypted
+with AES-128 under the public zero key, the first 48 bits kept, so 12,800 raw
+bytes per token). The device's raw bytes are not uniform, and a study file
+without the block runs on them (`docs/SETUP_GUIDE.md`).
 
 | Card | Items × k × told cells | Replies per arm | Generated tokens per arm |
 |---|---|---|---|
@@ -117,14 +117,14 @@ the evals and the cost planner. The smoke test's seeded arms answer the pilot's 
 
 1. **Characterise the device alone.** Dump about 2 GB from the entropy server
    with the same `GetEntropy` call qr-sampler makes, in requests of the size it
-   draws per token and with the quantum arm's hashed conditioning (the server
+   draws per token and with the quantum arm's AES conditioning (the server
    confirms it on every reply; the dump stops if it does not). Run this on the
    box while no study is generating; it reads the server address and key from
    the engine's environment file and can be interrupted and continued:
    ```bash
    sudo /opt/vllm-venv/bin/python studies/thesis_prompt_or_physics/thesis_device_dump.py --out /var/lib/qr-llm-evals/device/device.bin --bytes 2000000000
    ```
-   Hashed, 2 GB cost 16 GB of raw reads. `--raw` with another `--out` dumps the
+   AES-conditioned, 2 GB cost about 5.3 GB of raw reads. `--raw` with another `--out` dumps the
    device's own bytes, which describe the device rather than what the study
    samples from. It writes `device.bin.json` with the file's SHA-256 and its
    conditioning. Then run

@@ -41,7 +41,7 @@ function withPool(): WizardStudyConfig {
   const config = studyOneTemplate();
   return {
     ...config,
-    conditioning: { mode: "raw", hash: "sha256", in_bytes: 128, keep_bytes: 16 },
+    conditioning: { mode: "raw", key: "00000000000000000000000000000000", discard_bits: 80, draw_bytes: 4800, reference: "sliding" },
     arms: [...config.arms, { id: "pool", model: "qr-llm", sampling: "creative", source: "prng_resample" }],
   };
 }
@@ -109,7 +109,13 @@ describe("every key a panel claims", () => {
     template: "the file the study started from",
     data_licence: "one licence for every study on the harness",
     "design.version": "the version of the design block, set by the harness",
-    "conditioning.mode": "the page makes hashed studies; raw is written in a study file, and a raw study is only offered hashed",
+    "conditioning.mode": "the page makes AES-conditioned studies; raw is written in a study file, and a raw study is only offered AES",
+    "conditioning.draw_bytes": "the draw size of a study; the page states it and its cost in card bytes",
+    "conditioning.reference": "the reference of raw arms, written in a study file and shown as a statement",
+    "conditioning.window_draws": "the sliding window of raw arms, written in a study file and shown as a statement",
+    "conditioning.fingerprints": "the fingerprint hashes of raw arms, written in a study file and shown as a statement",
+    "conditioning.card": "the card of a raw quantum arm, written in a study file and shown as a statement",
+    "arms[].entropy": "raw entropy on one arm is written in a study file; the page has no control that sets it",
     "judge.provider": "the judge is always a Claude model",
     "judge.rubric_hash": "each eval's rubric has its own hash, recorded with every judgement",
     "supervised.target_pool_hash": "the server's asset hashes are not offered to the page",
@@ -310,7 +316,8 @@ describe("the arm table", () => {
       deterministic: false, observer_mode: "supervised", availability: "unavailable", unavailable_reason: "not ready",
     };
     expect(arm()).toEqual(expected);
-    expect(Object.keys(expected).sort()).toEqual(panel("arm-table").paths.map((path) => path.replace("arms[].", "")).sort());
+    // Every field but the arm's raw entropy, which a study file sets and the table only states.
+    expect(Object.keys(expected).sort()).toEqual(panel("arm-table").paths.map((path) => path.replace("arms[].", "")).filter((key) => key !== "entropy").sort());
     // The other arms are the objects they were.
     expect(state.latest.arms.filter((_, index) => index !== 2)).toEqual(initial.arms.filter((_, index) => index !== 2));
     expect(state.latest.arms[0]).toBe(initial.arms[0]);
@@ -598,39 +605,48 @@ describe("the token limits panel", () => {
 });
 
 describe("the conditioning panel", () => {
-  const RAW = /This study runs on raw entropy: the quantum arm samples from the bytes exactly as the device measured them\. Raw device bytes are not uniform, so a raw quantum arm differs from the pseudo-random arms by the device’s byte statistics as well as by the source\. Raw entropy is set in the study file only; this page makes hashed studies and has no setting for it\./;
-  const raw = (): WizardStudyConfig => ({ ...studyOneTemplate(), conditioning: { mode: "raw", hash: "sha256", in_bytes: 128, keep_bytes: 16 } });
+  const RAW = /This study runs on raw entropy: the quantum arm samples from the bytes exactly as the card measured them, compared with the reference the study names\. Raw entropy is set in the study file only; this page makes AES-conditioned studies and has no setting for it\./;
+  const RAW_BLOCK = { mode: "raw", key: "00000000000000000000000000000000", discard_bits: 80, draw_bytes: 4800, reference: "sliding", window_draws: 4096, fingerprints: { "dragonfly-0": "a".repeat(64) }, card: "dragonfly-0" } as const;
+  const raw = (): WizardStudyConfig => ({ ...studyOneTemplate(), conditioning: { ...RAW_BLOCK, fingerprints: { ...RAW_BLOCK.fingerprints } } });
 
-  it("has no control that sets raw on a hashed study", () => {
+  it("has no control that sets raw on an AES-conditioned study", () => {
     const { state, container } = mount(["conditioning"]);
-    expect(screen.getByText("Hashed: uniform bytes")).toBeInTheDocument();
+    expect(screen.getByText("AES-128: uniform bytes, 48 of 128 bits kept")).toBeInTheDocument();
+    expect(screen.getByText(/Each token draws 4,800 bytes, so 12,800 raw bytes are read from the card for one token\./)).toBeInTheDocument();
     expect(container.querySelectorAll('input[type="radio"]')).toHaveLength(0);
-    expect(screen.queryByText(/Raw: the device's measured bytes/)).toBeNull();
+    expect(screen.queryByText(/Raw: the card's measured bytes/)).toBeNull();
     expect(screen.queryByText(RAW)).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
-    // Every control the panel has, used once: none of them leaves hashed.
-    fireEvent.change(screen.getByLabelText("Hash"), { target: { value: "sha512" } });
-    fireEvent.change(screen.getByLabelText("Raw bytes hashed per block"), { target: { value: "256" } });
-    fireEvent.change(screen.getByLabelText("Bytes kept from each digest"), { target: { value: "8" } });
-    expect(state.latest.conditioning).toEqual({ mode: "hash_truncate", hash: "sha512", in_bytes: 256, keep_bytes: 8 });
+    // Every control the panel has, used once: none of them leaves AES.
+    fireEvent.change(screen.getByLabelText("AES-128 key"), { target: { value: "000102030405060708090a0b0c0d0e0f" } });
+    fireEvent.change(screen.getByLabelText("Bits discarded of each block"), { target: { value: "64" } });
+    expect(state.latest.conditioning).toEqual({ mode: "aes128", key: "000102030405060708090a0b0c0d0e0f", discard_bits: 64, draw_bytes: 4800 });
+    expect(screen.getByText("AES-128: uniform bytes, 64 of 128 bits kept")).toBeInTheDocument();
     for (const option of Array.from(container.querySelectorAll("option"))) expect(option.value).not.toBe("raw");
+    // No discard below half of the block is offered.
+    expect(Array.from(container.querySelectorAll("option")).map((option) => Number(option.value))).toEqual([64, 72, 80, 88, 96, 104, 112, 120]);
   });
 
-  it("states that a raw study runs on raw bytes, with no way to edit its parameters", () => {
+  it("states a raw study's reference, window, fingerprints and card, with no way to edit them", () => {
     const { state } = mount(["conditioning"], raw());
-    expect(screen.getByText("Raw: the device's measured bytes")).toBeInTheDocument();
+    expect(screen.getByText("Raw: the card's measured bytes")).toBeInTheDocument();
     expect(screen.getByRole("note")).toHaveTextContent(RAW);
     expect(screen.getByRole("note")).not.toHaveTextContent("no conditioning block");
-    expect(screen.getByLabelText("Hash")).toBeDisabled();
-    expect(screen.getByLabelText("Raw bytes hashed per block")).toBeDisabled();
-    expect(screen.getByLabelText("Bytes kept from each digest")).toBeDisabled();
+    expect(screen.getByText("Sliding: the serving card's own recent draws")).toBeInTheDocument();
+    expect(screen.getByText(/A frozen baseline sees a sustained push, and it also reads the card's drift as a push\./)).toBeInTheDocument();
+    expect(screen.getByText("4,096 draws")).toBeInTheDocument();
+    expect(screen.getByText(`dragonfly-0: ${"a".repeat(64)}`)).toBeInTheDocument();
+    expect(screen.getByText("dragonfly-0")).toBeInTheDocument();
+    expect(screen.getByLabelText("AES-128 key")).toBeDisabled();
+    expect(screen.getByLabelText("Bits discarded of each block")).toBeDisabled();
     expect(state.edits).toBe(0);
   });
 
   it("says of a study without the block that it is from before the setting, and leaves it without one", () => {
     const { state } = mount(["conditioning", "title"], legacy());
     expect(screen.getByRole("note")).toHaveTextContent(RAW);
-    expect(screen.getByRole("note")).toHaveTextContent("This study has no conditioning block: it is from before the setting, and it runs on raw bytes.");
+    expect(screen.getByRole("note")).toHaveTextContent("This study has no conditioning block: it is from before the setting, and it runs on raw bytes compared with a fair byte.");
+    expect(screen.getByText(/Each token draws 10,000 bytes from the card and uses them as they are\./)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Study title"), { target: { value: "Edited" } });
     expect(state.latest.title).toBe("Edited");
     expect(state.latest.conditioning ?? null).toBeNull();
@@ -645,26 +661,38 @@ describe("the conditioning panel", () => {
     expect(screen.getByRole("note")).toHaveTextContent(RAW);
   });
 
-  it("takes a raw study to hashed only when asked, and offers no way back", () => {
+  it("takes a raw study to AES only when asked, and offers no way back", () => {
     const { state, container } = mount(["conditioning"], raw());
-    fireEvent.click(screen.getByRole("button", { name: "Use hashed entropy" }));
-    expect(state.latest.conditioning).toEqual({ mode: "hash_truncate", hash: "sha256", in_bytes: 128, keep_bytes: 16 });
+    fireEvent.click(screen.getByRole("button", { name: "Use AES-conditioned entropy" }));
+    expect(state.latest.conditioning).toEqual({ mode: "aes128", key: "00000000000000000000000000000000", discard_bits: 80, draw_bytes: 4800 });
     expect(screen.queryByRole("note")).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
     expect(container.querySelectorAll('input[type="radio"]')).toHaveLength(0);
-    expect(screen.getByLabelText("Hash")).toBeEnabled();
+    expect(screen.getByLabelText("AES-128 key")).toBeEnabled();
   });
 
-  it("says before the study is submitted that more than half of a digest may not be served", () => {
+  it("gives a study without the block the AES defaults when asked", () => {
+    const { state } = mount(["conditioning"], legacy());
+    fireEvent.click(screen.getByRole("button", { name: "Use AES-conditioned entropy" }));
+    expect(state.latest.conditioning).toEqual({ mode: "aes128", key: "00000000000000000000000000000000", discard_bits: 80, draw_bytes: 4800 });
+  });
+
+  it("refuses a key of the wrong length before the study is submitted", () => {
     const { state } = mount(["conditioning"]);
     expect(screen.queryByRole("alert")).toBeNull();
-    fireEvent.change(screen.getByLabelText("Bytes kept from each digest"), { target: { value: "17" } });
-    expect(state.latest.conditioning?.keep_bytes).toBe(17);
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Serving more than half of each digest may compromise the integrity of the signal; keep at most 16 bytes of a SHA-256 digest.",
-    );
-    fireEvent.change(screen.getByLabelText("Bytes kept from each digest"), { target: { value: "16" } });
+    fireEvent.change(screen.getByLabelText("AES-128 key"), { target: { value: "0123" } });
+    expect(state.latest.conditioning?.key).toBe("0123");
+    expect(screen.getByRole("alert")).toHaveTextContent("conditioning.key must be exactly 128 bits (32 hexadecimal characters).");
+    fireEvent.change(screen.getByLabelText("AES-128 key"), { target: { value: "0".repeat(32) } });
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("refuses a discard below 64 bits from a study file before the study is submitted", () => {
+    const initial: WizardStudyConfig = { ...studyOneTemplate(), conditioning: { mode: "aes128", key: "0".repeat(32), discard_bits: 56, draw_bytes: 4800 } };
+    mount(["conditioning"], initial);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Bits discarded must be a whole number of bytes between 64 and 120. Serving more than half of each block may compromise the integrity of the signal.",
+    );
   });
 });
 

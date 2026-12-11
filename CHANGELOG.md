@@ -6,6 +6,28 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Entropy conditioning is AES-128 as in the ANU quantum random number
+  service, and the hash conditioning is retired. A study's `conditioning`
+  block names `mode` (`aes128` or `raw`), the public `key` (32 hexadecimal
+  characters, zeros by default), `discard_bits` (64 to 120 in whole bytes, 80
+  by default: 48 of every 128 bits are served) and `draw_bytes` (4,800 bytes a
+  token, 12,800 raw bytes read at the defaults). A raw study names its
+  `reference` (`ideal`, `frozen` or `sliding`) and may register the window,
+  the fingerprint hashes and a card; an arm of an AES study can be put on the
+  raw path with `entropy: raw` (study file only). AES arms send
+  `qr_conditioning_key` and `qr_conditioning_discard_bits`; raw arms of a
+  study with the block send `qr_reference` and, when pinned,
+  `qr_entropy_card`. A study without the block still draws 10,000 bytes
+  against the ideal byte and keeps its bytes. A study file or stored study
+  that names `hash_truncate` is refused with a message that names the
+  replacement; a stored one is listed as "cannot be read: made with retired
+  hash conditioning" and its files are kept. The web panel edits the key and
+  the bits discarded, states the draw size and its cost, shows a raw study's
+  reference, and its button is "Use AES-conditioned entropy". The designed
+  pre-registration states the conditioning in full. The designed fixture
+  study carries the AES block, so `STUDY1_DESIGNED_CONFIG_HASH` and
+  `STUDY1_DESIGNED_PLAN_HASH` move.
+
 - The battery's smoke test (`smoke_battery.yaml`) leaves out `novelty_bench`,
   `semantic_entropy_sqa` and `sage_consistency`: the server has neither the
   `[inspect]` nor the `[metrics]` extra. The battery's README gains "What a

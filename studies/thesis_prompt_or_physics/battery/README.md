@@ -142,7 +142,7 @@ installed, or `novelty_bench` is taken out of it.
 | Requirement | State on 11 December | To do |
 | --- | --- | --- |
 | The server runs a release that has every card of the four smoke files | Yes: `3487d9f` has the eight new benchmarks. | Do not deploy between the first launch and the end of the last part: a deploy builds a new environment and restarts the service, and a restart drops the judge key from memory (the run then waits in `needs_keys`). |
-| Hashed entropy | Yes: `conditioning.allow_request: true` with `sha256` in `/etc/qbert0g/qbert0g.config.yaml`. | Keep as in test 1. |
+| AES-conditioned entropy | To check: Qbert0G's `conditioning` section allows `aes128` with the zero key and 80 bits discarded (the default section does). | Keep as in test 1. |
 | The engine's token log | On (`/var/lib/qr-sampler/token-log`); Tier 0 reads it. | Keep on. A `tmpfiles` rule on the server clears engine logs older than 30 days; the run keeps its own Tier 0 rows. |
 | The entropy device | Both devices present, no fallback recorded. | Any fallback taints the sample and leaves it out of the clean analysis. |
 | Datasets | 18 evals of the smoke files download their prompts from Hugging Face or GitHub when a run starts, at a pinned revision checked by SHA-256. All 18 downloads worked from a laptop on 11 December (and those of the two evals left out). The server reaches both hosts, but the server keeps no copy of any dataset. | A run that starts while a host is down fails on that eval. Start each part without `--start`, read the readiness result, then start it. Not tested from the server itself, eval by eval. |
@@ -219,7 +219,7 @@ smoke files and the battery options are.
 - Each dataset download from the server itself.
 - The throughput of the engine under three arms, and the tokens per reply of every eval
   that tests 1 and 2 did not cover: the smoke test measures both.
-- Whether the quantum arm's draws are uniform under hashed entropy: the sampler check of
+- Whether the quantum arm's draws are uniform under AES-conditioned entropy: the sampler check of
   part 1 shows it, and it is blind to the quantum question.
 
 ## Proposed benchmarks

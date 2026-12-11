@@ -356,6 +356,13 @@ class StudyView(_Strict):
         description="Completed or in-progress analysis ids keyed by run id."
     )
     withdrawn: bool = Field(description="True when every archived run is withdrawn.")
+    unreadable: str | None = Field(
+        default=None,
+        description=(
+            "Set when the frozen study cannot be read any more, with the reason (a study made "
+            "with the retired hash conditioning). Its files and runs are listed as they are."
+        ),
+    )
 
 
 class WithdrawRequest(_Strict):

@@ -1,6 +1,6 @@
 import { StudyConfigSchema, type StudyConfig } from "@qr-evals/contracts";
 import studyOneDesignedJson from "../../../../packages/contracts/fixtures/study1.designed.json";
-import { HASHED_DEFAULT } from "./conditioning";
+import { AES_DEFAULT } from "./conditioning";
 import { DEFAULT_JUDGE } from "./judge";
 
 export type WizardStudyConfig = StudyConfig & { title: string };
@@ -41,6 +41,12 @@ export function parseStudyConfig(value: unknown): WizardStudyConfig | null {
   // no limit is stored and shared with the bytes it had before the setting existed.
   for (const selection of config.cards) {
     if (selection.overrides && (selection.overrides.max_tokens ?? null) === null) delete selection.overrides.max_tokens;
+  }
+  // The same holds of an arm's raw entropy and of the raw path's keys of the conditioning block.
+  for (const arm of config.arms) if ((arm.entropy ?? null) === null) delete arm.entropy;
+  const block = config.conditioning;
+  if (block) {
+    for (const key of ["reference", "window_draws", "fingerprints", "card"] as const) if ((block[key] ?? null) === null) delete block[key];
   }
   return config;
 }
@@ -92,9 +98,9 @@ export function studyOneTemplate(): WizardStudyConfig {
     { card_id: "self_reported_coincidence", overrides: { k: 10 } },
   ];
   source.judge = { ...DEFAULT_JUDGE };
-  // A new study samples its quantum arm from hashed, uniform bytes. The fixture is the pinned Study 1, which
-  // has no conditioning block and ran on raw bytes.
-  source.conditioning = { ...HASHED_DEFAULT };
+  // A new study samples its quantum arm from AES-conditioned, uniform bytes. The fixture is the pinned Study 1,
+  // which has no conditioning block and ran on raw bytes.
+  source.conditioning = { ...AES_DEFAULT };
   const parsed = parseStudyConfig(source);
   if (!parsed) throw new Error("The bundled Study 1 template does not match StudyConfig.");
   return parsed;

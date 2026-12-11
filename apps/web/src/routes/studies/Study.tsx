@@ -157,6 +157,7 @@ export function StudyPage({
           (page === "results" && selected?.run.withdrawn === true)
         }
       />
+      {study.unreadable ? <p className="validation-note" role="note">The frozen study {study.unreadable}. Its files and runs are kept as they are.</p> : null}
       <HashPanel
         prereg={study.study.prereg_hash}
         config={study.study.config_hash}

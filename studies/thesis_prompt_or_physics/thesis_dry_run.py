@@ -62,7 +62,7 @@ from thesis import load_settings  # noqa: E402
 from qr_llm_evals.cards import load_cards  # noqa: E402
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan  # noqa: E402
 from qr_llm_evals.keys.secrets import SecretBag  # noqa: E402
-from qr_llm_evals.models.envelope import POPULATION_MEAN, SAMPLE_MEAN_SE  # noqa: E402
+from qr_llm_evals.models.envelope import POPULATION_MEAN, sample_mean_se  # noqa: E402
 from qr_llm_evals.models.schema import StudyConfig, config_hash  # noqa: E402
 from qr_llm_evals.prereg.hashes import prereg_hash  # noqa: E402
 from qr_llm_evals.prereg.render import render  # noqa: E402
@@ -103,7 +103,9 @@ def _bend(body: dict[str, Any]) -> float:
     """``ε`` from a bent reference mean (``u' = Φ(z + ε)``), 0 for every other arm."""
     xargs = body.get("vllm_xargs") or {}
     mean = xargs.get("qr_population_mean")
-    return 0.0 if mean is None else (POPULATION_MEAN - float(mean)) / SAMPLE_MEAN_SE
+    if mean is None:
+        return 0.0
+    return (POPULATION_MEAN - float(mean)) / sample_mean_se(int(xargs["qr_sample_count"]))
 
 
 def _temperature(body: dict[str, Any]) -> float:

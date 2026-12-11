@@ -65,8 +65,12 @@ STUDY1_CONFIG_HASH = "2d17abd8a998e06ffa95c3bba98d248a8b49f2cd886e03a270cdb55ee5
 #: The plan: the probe's sample size under the corrected bound, the two new
 #: sample-size fields (``control_floor``, ``k_recommended``) and the planned
 #: generations that follow from k = 24.
-STUDY1_DESIGNED_CONFIG_HASH = "ed46b3ad02fb2817212222dd34c390fc4204b5abc8223e3525bc5fd4186c8126"
-STUDY1_DESIGNED_PLAN_HASH = "cbe1e912ddb85fc881fad8e600e76ef80b7a585c59f7a1fd4945ed4075edd02c"
+#:
+#: Both moved again when the template gained the AES-128 conditioning block a
+#: new study is made with (zero key, 80 bits discarded, 4,800-byte draw). The
+#: config: the block itself. The plan: it names the config hash.
+STUDY1_DESIGNED_CONFIG_HASH = "f56042aa04eb2ca99262e0731ea7b0005e0b69c7d4d00e276b4c78ecd3bc2899"
+STUDY1_DESIGNED_PLAN_HASH = "c3adc32360c5c0bdbade2acc1557256e7e39bc3f05cb2b17d39c6d68ab303ba4"
 VECTOR_IN: dict[str, Any] = {"b": 1, "a": [1.5, "é", None, True], "c": {"z": 0, "y": "x"}}
 VECTOR_CANONICAL = '{"a":[1.5,"é",null,true],"b":1,"c":{"y":"x","z":0}}'
 VECTOR_HASH = "4f803db5b8386ed36f104e25faf1c1573685235b2ebc255251526df9ded94836"
@@ -498,11 +502,18 @@ def test_study1_designed_hash_pinned(study1: StudyConfig, study1_raw: dict[str, 
     assert designed.model_dump(mode="json") == raw
     assert StudyConfig.model_validate(json.loads(canonical_json(designed))) == designed
 
-    # It is Study 1 with a design block, the biased arm on a seed of its own, and
-    # the recommended repetitions for the one eval whose own k leaves its prompts
-    # too few (the probe: k = 24 where its card says 20). Nothing else differs,
-    # and the legacy fixture is the file it always was.
+    # It is Study 1 with a design block, the biased arm on a seed of its own, the
+    # recommended repetitions for the one eval whose own k leaves its prompts
+    # too few (the probe: k = 24 where its card says 20), and the AES-128
+    # conditioning block of a new study. Nothing else differs, and the legacy
+    # fixture is the file it always was.
     expected = _designed(study1_raw, **raw["design"])
+    expected["conditioning"] = {
+        "mode": "aes128",
+        "key": "00000000000000000000000000000000",
+        "discard_bits": 80,
+        "draw_bytes": 4800,
+    }
     probe = next(c for c in expected["cards"] if c["card_id"] == PROBE["card_id"])
     assert probe["overrides"] == {"k": None, "items": None}
     probe["overrides"]["k"] = 24
@@ -711,17 +722,59 @@ def test_a_study_without_conditioning_keeps_its_bytes_and_hash(study1_raw: dict[
     assert "conditioning" not in study.model_dump(mode="json")
     assert "conditioning" not in canonical_json(study)
 
-    hashed = StudyConfig.model_validate({**study1_raw, "conditioning": {}})
-    assert hashed.model_dump(mode="json")["conditioning"] == {
-        "mode": "hash_truncate",
-        "hash": "sha256",
-        "in_bytes": 128,
-        "keep_bytes": 16,
+    aes = StudyConfig.model_validate({**study1_raw, "conditioning": {}})
+    assert aes.model_dump(mode="json")["conditioning"] == {
+        "mode": "aes128",
+        "key": "00000000000000000000000000000000",
+        "discard_bits": 80,
+        "draw_bytes": 4800,
     }
-    assert config_hash(hashed) != config_hash(study)
-    assert StudyConfig.model_validate_json(hashed.model_dump_json()) == hashed
+    assert config_hash(aes) != config_hash(study)
+    assert StudyConfig.model_validate_json(aes.model_dump_json()) == aes
     with pytest.raises(ValidationError, match="may compromise the integrity of the signal"):
-        StudyConfig.model_validate({**study1_raw, "conditioning": {"keep_bytes": 17}})
+        StudyConfig.model_validate({**study1_raw, "conditioning": {"discard_bits": 56}})
+    # An arm without `entropy` keeps its bytes.
+    assert all("entropy" not in arm for arm in aes.model_dump(mode="json")["arms"])
+
+
+@pytest.mark.parametrize(
+    ("block", "message"),
+    [
+        ({"discard_bits": 56}, "whole number of bytes between 64 and 120"),
+        ({"discard_bits": 84}, "whole number of bytes between 64 and 120"),
+        ({"key": "00" * 15}, r"exactly 128 bits \(32 hexadecimal characters\)"),
+        ({"key": "z" * 32}, r"exactly 128 bits \(32 hexadecimal characters\)"),
+        ({"mode": "hash_truncate"}, "was retired. Use mode `aes128`"),
+        ({"hash": "sha256", "in_bytes": 128, "keep_bytes": 16}, "was retired. Use mode `aes128`"),
+    ],
+)
+def test_a_study_file_with_a_refused_conditioning_is_refused(
+    study1_raw: dict[str, Any], block: dict[str, Any], message: str
+) -> None:
+    """Acceptance 4 on the study file: the server refuses it, with the shared text."""
+    with pytest.raises(ValidationError, match=message):
+        StudyConfig.model_validate({**study1_raw, "conditioning": block})
+
+
+def test_the_raw_keys_belong_to_a_study_with_a_raw_arm(study1_raw: dict[str, Any]) -> None:
+    aes = {**study1_raw, "conditioning": {"reference": "sliding"}}
+    with pytest.raises(ValidationError, match="applies only to a study with a raw arm"):
+        StudyConfig.model_validate(aes)
+    raw_arm = {"id": "raw_q", "model": "qr-llm", "sampling": "creative", "source": "qrng"}
+    unnamed = {**study1_raw, "arms": [*study1_raw["arms"], {**raw_arm, "entropy": "raw"}]}
+    with pytest.raises(ValidationError, match="conditioning.reference is required"):
+        StudyConfig.model_validate({**unnamed, "conditioning": {}})
+    named = StudyConfig.model_validate(
+        {**unnamed, "conditioning": {"reference": "frozen", "card": "dragonfly-0"}}
+    )
+    assert [a.id for a in named.raw_arms()] == ["raw_q"]
+    assert named.model_dump(mode="json")["arms"][-1]["entropy"] == "raw"
+    # `entropy: raw` needs an AES study: in a study without the block, or a raw one, it means nothing.
+    with pytest.raises(ValidationError, match="needs a conditioning block with mode 'aes128'"):
+        StudyConfig.model_validate(unnamed)
+    # And it is refused on a source the entropy server does not draw.
+    with pytest.raises(ValidationError, match="applies only to a source that draws"):
+        Arm.model_validate(_arm(id="s", source="prng_system", entropy="raw"))
 
 
 def test_a_resample_arm_takes_no_seed_and_is_never_quantum() -> None:
@@ -738,7 +791,8 @@ def test_a_study_file_may_name_raw_entropy_and_the_resampled_control(
 ) -> None:
     """Neither is offered by the web app; both are valid in a study file and round-trip."""
     pool = {"id": "pool", "model": "qr-llm", "sampling": "creative", "source": "prng_resample"}
-    raw = {**study1_raw, "arms": [*study1_raw["arms"], pool], "conditioning": {"mode": "raw"}}
+    block = {"mode": "raw", "reference": "sliding"}
+    raw = {**study1_raw, "arms": [*study1_raw["arms"], pool], "conditioning": block}
     study = StudyConfig.model_validate(raw)
     assert study.arms[-1].source == "prng_resample"
     assert study.conditioning is not None and study.conditioning.mode == "raw"
@@ -746,8 +800,7 @@ def test_a_study_file_may_name_raw_entropy_and_the_resampled_control(
     dumped = json.loads(canonical_json(study))
     assert dumped["conditioning"]["mode"] == "raw"
     assert dumped["arms"][-1]["source"] == "prng_resample"
-    # The same arm in a hashed study, and in a study from before the setting.
-    assert (
-        StudyConfig.model_validate({**raw, "conditioning": {}}).conditioning.mode == "hash_truncate"
-    )
+    # The same arm in an AES study, and in a study from before the setting.
+    aes = StudyConfig.model_validate({**raw, "conditioning": {}})
+    assert aes.conditioning is not None and aes.conditioning.mode == "aes128"
     assert StudyConfig.model_validate({**study1_raw, "arms": raw["arms"]}).conditioning is None

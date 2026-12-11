@@ -764,6 +764,12 @@
           "sensitivity_epsilon": null,
           "margins": []
         },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
+        },
         "judge": {
           "provider": "anthropic",
           "model": "claude-haiku-5-5",
@@ -1003,7 +1009,7 @@
           "node_id": "study"
         }
       ],
-      "plan_hash": "cbe1e912ddb85fc881fad8e600e76ef80b7a585c59f7a1fd4945ed4075edd02c",
+      "plan_hash": "c3adc32360c5c0bdbade2acc1557256e7e39bc3f05cb2b17d39c6d68ab303ba4",
       "plan_refused": null
     },
     {
@@ -1271,6 +1277,12 @@
               "margin": 0.05
             }
           ]
+        },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
         },
         "judge": {
           "provider": "anthropic",
@@ -1584,7 +1596,7 @@
           "node_id": "family"
         }
       ],
-      "plan_hash": "be7f2fb59b09ccf5222ef130e3ada7e82a8930ca2eca59eb0edac42b9de81c8d",
+      "plan_hash": "c44eda949a264d8abc73461bf010ad271933762752a22553eaf14c5675326772",
       "plan_refused": null
     },
     {
@@ -1830,6 +1842,12 @@
           "alpha": 0.05,
           "sensitivity_epsilon": 0.03,
           "margins": []
+        },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
         },
         "judge": {
           "provider": "anthropic",
@@ -2091,7 +2109,7 @@
           "node_id": "study"
         }
       ],
-      "plan_hash": "a2d08b51777a4973ef5effc6255193da25cd6150fa6b7d7bb585b52e3ef29a28",
+      "plan_hash": "d21032ab3e581e7be7d1c0baf5274a81ec7c97a3157e6c8a406fb7212cb7ee88",
       "plan_refused": null
     },
     {
@@ -2373,6 +2391,12 @@
           "alpha": 0.05,
           "sensitivity_epsilon": null,
           "margins": []
+        },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
         },
         "judge": {
           "provider": "anthropic",
@@ -2742,7 +2766,7 @@
           "node_id": "study"
         }
       ],
-      "plan_hash": "3e2fab43d7e151fd625a0a858175aae17f85ab26fa145c1fcb19a39b5e7cc846",
+      "plan_hash": "08b27e2516c35c9c91fb6721c7c2957a19f134534a9f08e869bc694bcd209a1a",
       "plan_refused": null
     },
     {
@@ -2988,6 +3012,12 @@
           "alpha": 0.05,
           "sensitivity_epsilon": null,
           "margins": []
+        },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
         },
         "judge": {
           "provider": "anthropic",
@@ -3242,7 +3272,7 @@
           "node_id": "study"
         }
       ],
-      "plan_hash": "f24f3d887ff7cd678b061a576befde961b43855cfcf8584fe98da60dec2c29da",
+      "plan_hash": "e6b8164d9b09b4d5cdc001a2ce460a0df93810cb5c0b1b73bd98cbeb11f1be25",
       "plan_refused": null
     },
     {
@@ -3690,6 +3720,12 @@
           "alpha": 0.005,
           "sensitivity_epsilon": null,
           "margins": []
+        },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
         },
         "judge": {
           "provider": "anthropic",
@@ -5386,6 +5422,12 @@
             }
           ]
         },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
+        },
         "judge": {
           "provider": "anthropic",
           "model": "claude-haiku-5-5",
@@ -6900,6 +6942,12 @@
           "sensitivity_epsilon": null,
           "margins": []
         },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
+        },
         "judge": {
           "provider": "anthropic",
           "model": "claude-haiku-5-5",
@@ -7139,7 +7187,7 @@
           "node_id": "study"
         }
       ],
-      "plan_hash": "6bdff78e060c171681dd2ec82bacd9fa48bdbc3ecfa2645bd71910f6dd05f620",
+      "plan_hash": "7c5538bc25eececb505ee55d2761fddc800229549dc7ba57f74e4021001aab68",
       "plan_refused": null
     },
     {
@@ -7386,6 +7434,12 @@
           "sensitivity_epsilon": null,
           "margins": []
         },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
+        },
         "judge": {
           "provider": "anthropic",
           "model": "claude-haiku-5-5",
@@ -7608,6 +7662,12 @@
           "alpha": 0.05,
           "sensitivity_epsilon": null,
           "margins": []
+        },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
         },
         "judge": {
           "provider": "anthropic",
@@ -7959,6 +8019,12 @@
           "alpha": 0.05,
           "sensitivity_epsilon": null,
           "margins": []
+        },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
         },
         "judge": {
           "provider": "anthropic",
@@ -8318,6 +8384,12 @@
           "sensitivity_epsilon": null,
           "margins": []
         },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
+        },
         "judge": {
           "provider": "anthropic",
           "model": "claude-haiku-5-5",
@@ -8654,6 +8726,12 @@
           "alpha": 0.05,
           "sensitivity_epsilon": null,
           "margins": []
+        },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
         },
         "judge": {
           "provider": "anthropic",
@@ -9004,6 +9082,12 @@
           "alpha": 0.05,
           "sensitivity_epsilon": null,
           "margins": []
+        },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
         },
         "judge": {
           "provider": "anthropic",
@@ -9533,6 +9617,12 @@
               "margin": 0.11
             }
           ]
+        },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
         },
         "judge": {
           "provider": "anthropic",
@@ -10154,6 +10244,12 @@
             }
           ]
         },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
+        },
         "judge": {
           "provider": "anthropic",
           "model": "claude-haiku-5-5",
@@ -10607,6 +10703,12 @@
           "sensitivity_epsilon": null,
           "margins": []
         },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
+        },
         "judge": {
           "provider": "anthropic",
           "model": "claude-haiku-5-5",
@@ -10853,7 +10955,7 @@
           "node_id": "study"
         }
       ],
-      "plan_hash": "06156670c2775bfb6ea1d6d39f9ff9a3c9caeaed3e4ee8126d616c76229ce85d",
+      "plan_hash": "1890f76d50a9805b38e22f64e612be57d266a43b472c688590a308bb28eecf20",
       "plan_refused": null
     },
     {
@@ -11147,6 +11249,12 @@
           "alpha": 0.005,
           "sensitivity_epsilon": null,
           "margins": []
+        },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
         },
         "judge": {
           "provider": "anthropic",
@@ -11445,7 +11553,7 @@
           "node_id": "study"
         }
       ],
-      "plan_hash": "53fe10e00ddd85b985ec53bad8f92e818db57144697a722301959294bbd8a088",
+      "plan_hash": "485d2e35a8be546156f60bf09d2b38a88c458523ceb1e363de6ab0bc720b7c58",
       "plan_refused": null
     },
     {
@@ -11716,6 +11824,12 @@
           "sensitivity_epsilon": null,
           "margins": []
         },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
+        },
         "judge": {
           "provider": "anthropic",
           "model": "claude-haiku-5-5",
@@ -11978,7 +12092,7 @@
           "node_id": "study"
         }
       ],
-      "plan_hash": "49e6e3631869cd361c471c8c36f470d4bc6dcb8dd3c910194a6f5925ced2d634",
+      "plan_hash": "d111369eb5a78a754a8a4cf6e3663fa64b9ab6a85b21ccbbe448828fa094eede",
       "plan_refused": null
     },
     {
@@ -12327,6 +12441,12 @@
           "alpha": 0.005,
           "sensitivity_epsilon": null,
           "margins": []
+        },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
         },
         "judge": {
           "provider": "anthropic",
@@ -12842,7 +12962,7 @@
           "node_id": "study"
         }
       ],
-      "plan_hash": "c08729d5184aea00f6fececc9deb6562b3cde9930cb20d96e920fc2e0bcc05c5",
+      "plan_hash": "f7defb72bee365e8ff0529747b17ffb6859f8827c6c83430d087d62430649bad",
       "plan_refused": null
     },
     {
@@ -13184,6 +13304,12 @@
           "alpha": 0.01,
           "sensitivity_epsilon": null,
           "margins": []
+        },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
         },
         "judge": {
           "provider": "anthropic",
@@ -13603,7 +13729,7 @@
           "node_id": "study"
         }
       ],
-      "plan_hash": "9ee9d98cf7bd278de8654f8545cade168d18c671442a4fece06999dee4b26c6e",
+      "plan_hash": "890c89250c89b9068eb88bb0c709809f287c9d6b42a54b1c817a79ba769128e2",
       "plan_refused": null
     },
     {
@@ -13869,6 +13995,12 @@
           "alpha": 0.005,
           "sensitivity_epsilon": null,
           "margins": []
+        },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
         },
         "judge": {
           "provider": "anthropic",
@@ -14227,7 +14359,7 @@
           "node_id": "study"
         }
       ],
-      "plan_hash": "bae8489831c1021a583a074b11d0c9d25ba4cfe829e34dc8d77bb02c02aa830e",
+      "plan_hash": "7a44815a3938e2834fd9b837efc983008156c6ab9dd1329ee9142e047b4329e7",
       "plan_refused": null
     },
     {
@@ -14474,6 +14606,12 @@
           "sensitivity_epsilon": null,
           "margins": []
         },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
+        },
         "judge": {
           "provider": "anthropic",
           "model": "claude-haiku-5-5",
@@ -14711,7 +14849,7 @@
           "node_id": "study"
         }
       ],
-      "plan_hash": "eeab8a59f2e51a50dae6137a09a1bf04ac74367c86ff13feed5e12cd4d126b7e",
+      "plan_hash": "88e75f8993fc5f81b6dd21ea962331e075265e808c5213cbf9afab332b8dbce7",
       "plan_refused": null
     },
     {
@@ -14958,6 +15096,12 @@
           "sensitivity_epsilon": null,
           "margins": []
         },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
+        },
         "judge": {
           "provider": "anthropic",
           "model": "claude-haiku-5-5",
@@ -15195,7 +15339,7 @@
           "node_id": "study"
         }
       ],
-      "plan_hash": "f706f3d3c26da12ee756bba2456e7b3c12728bb0266d0d9e6554d6845348406c",
+      "plan_hash": "77880d5f2f221e14eb6c913b348ef905cdb4989bb981e7da9b39f5dc27b50467",
       "plan_refused": null
     },
     {
@@ -15466,6 +15610,12 @@
           "sensitivity_epsilon": null,
           "margins": []
         },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
+        },
         "judge": {
           "provider": "anthropic",
           "model": "claude-haiku-5-5",
@@ -15705,7 +15855,7 @@
           "node_id": "study"
         }
       ],
-      "plan_hash": "571c5ccecfe0ae632fcf8517919ae1b6d2e3097da630c93dce0902c84f2d372e",
+      "plan_hash": "072c55433b60072758e7abbd6d0a60fc6677b35a797bce1e3b5832cd61664b29",
       "plan_refused": null
     },
     {
@@ -15987,6 +16137,12 @@
           "alpha": 0.05,
           "sensitivity_epsilon": null,
           "margins": []
+        },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
         },
         "judge": {
           "provider": "anthropic",
@@ -16370,7 +16526,7 @@
           "node_id": "study"
         }
       ],
-      "plan_hash": "5491725853ff7b3d8e6ef3ab563929d158743a83fc483b5d6b522b0559c9d87e",
+      "plan_hash": "36df9731adb73b6ada154f971588e707c174b5871c7e96001515f030f4dbeca5",
       "plan_refused": null
     },
     {
@@ -17093,6 +17249,12 @@
           "sensitivity_epsilon": null,
           "margins": []
         },
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 80,
+          "draw_bytes": 4800
+        },
         "judge": {
           "provider": "anthropic",
           "model": "claude-haiku-5-5",
@@ -17295,7 +17457,7 @@
           "node_id": "study"
         }
       ],
-      "plan_hash": "b9476694e77f8742eb8fcbf90cb18ea9b004f1cbef7e3d89ee660e0230cf8259",
+      "plan_hash": "bd9e7f0195717cc62c476721901ba06565f2460f465419a0bbee91858b8aaf64",
       "plan_refused": null
     }
   ]
