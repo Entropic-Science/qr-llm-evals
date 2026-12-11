@@ -8,7 +8,10 @@ times and checked by AI2's verifier. No judge is involved.
   The prompts are `ifbench/data/IFBench_test.jsonl` at that commit, read when a
   run builds the task and refused unless the SHA-256 matches. Its 300 rows
   equal the Hugging Face copy `allenai/IFBench_test` (ODC-BY 1.0).
-- **Install the verifier before scoring.** It is not on PyPI:
+- **The verifier must be installed before scoring.** It is not on PyPI. On the
+  server `scripts/deploy.sh` installs it from the commit in
+  `requirements-git.lock`, and `python -m qr_llm_evals.assets fetch` stores its
+  NLTK data. On a development machine:
 
   ```bash
   pip install -e ".[ifbench]"

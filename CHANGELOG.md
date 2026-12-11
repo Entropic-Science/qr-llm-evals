@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Add lock files for the `[inspect]`, `[metrics]` and `[ifbench]` extras, so a
+  deploy installs them and nothing is installed by hand any more.
+  `requirements-git.lock` lists the three packages that come from a git commit
+  (inspect-evals, the IFBench verifier, model_equality_testing);
+  `scripts/install-extras.sh` installs each without dependencies and stops the
+  deploy when the commit differs. torch is the CPU build. All five extra locks
+  are now written together by `scripts/gen_extra_locks.py` and agree on every
+  shared pin, which moved `python-dateutil` in `requirements-analysis.lock`
+  from 4.0.0 to 2.9.0.post0 (botocore, which Inspect AI needs, does not accept
+  4). A release's environment grows to about 2 GB.
+
 - Add the asset store. The 17 evals whose prompts are a file outside the
   repository, and the three checkpoints of the `[metrics]` extra, are read from
   a folder on the server (`QR_EVALS_ASSETS_DIR`, default
