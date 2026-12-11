@@ -651,15 +651,15 @@ export interface MissingPrerequisite {
    * The eval that needs it.
    */
   card: string;
-  kind: "dataset" | "operator_file" | "nltk_data" | "package" | "sandbox";
+  kind: "dataset" | "operator_file" | "nltk_data" | "checkpoint" | "package" | "sandbox";
   /**
    * The asset id, the module name or the socket path.
    */
   name: string;
   /**
-   * prompts: a run stops when it reaches the eval. scores: the eval generates and every score is empty.
+   * prompts: a run stops when it reaches the eval. scores: the eval generates and every score is empty. group_scores: the replies are scored one by one, and the outcomes over several replies wait until the piece is there.
    */
-  needed_for: "prompts" | "scores";
+  needed_for: "prompts" | "scores" | "group_scores";
   /**
    * What the operator does about it, in one sentence.
    */

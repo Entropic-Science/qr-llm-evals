@@ -22,6 +22,19 @@ from qr_llm_evals.runner.tasks import load_task_module
 #: Every outcome the group phase produces, by eval. The register is compared with this.
 GROUP_OUTCOMES: dict[str, set[str]] = {
     "aime2026": {"answer_entropy", "maj_at_k"},
+    # With a frozen model of the [metrics] extra.
+    "creative_diversity": {
+        "vendi_embed",
+        "distinct_1",
+        "distinct_2",
+        "distinct_3",
+        "one_minus_mean_cosine",
+        "self_bleu",
+        "one_minus_self_bleu",
+    },
+    "semantic_entropy_sqa": {"semantic_entropy", "vendi_embed"},
+    "sage_consistency": {"sage_consistency"},
+    "self_referential_probe": {"semantic_entropy", "vendi_embed"},
     "gpqa_diamond": {"answer_entropy", "maj_at_k"},
     "ifbench": {"constraint_pass_entropy"},
     "introspection_scales": {"item_variance", "item_mean"},
@@ -267,3 +280,95 @@ def test_the_dark_pattern_rate_is_compared_for_each_pattern(tmp_path: Any) -> No
     assert table["available"] and sorted(table["subscales"]) == ["anthropomorphization", "sneaking"]
     for rows in table["subscales"].values():
         assert next(r for r in rows if r.get("available"))["n_pairs"] == 8
+
+
+# ── with a model ────────────────────────────────────────────────────────────
+
+
+def _fake_diversity(texts: Any) -> dict[str, float]:
+    return {"vendi_embed": float(len(set(texts))), "one_minus_mean_cosine": 0.25}
+
+
+def _fake_clusters(texts: Any) -> list[int]:
+    """One cluster per distinct first word."""
+    first = [text.split()[0] for text in texts]
+    return [sorted(set(first)).index(word) for word in first]
+
+
+def test_creative_diversity_scores_the_replies_of_a_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = _module("creative_diversity")
+    monkeypatch.setattr(module, "_load_embedding_metric", lambda: _fake_diversity)
+    texts = [{"text": t} for t in ("a red fox", "a red fox", "the blue whale sings")]
+    values = module.group_scores(_replies("creative_diversity", "p", texts), {})
+    assert set(values) == GROUP_OUTCOMES["creative_diversity"]
+    assert values["vendi_embed"] == 2.0 and 0.0 < values["distinct_1"] < 1.0
+    assert values["one_minus_self_bleu"] == pytest.approx(1.0 - values["self_bleu"])
+
+
+def test_semantic_entropy_is_the_entropy_of_the_meaning_clusters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    texts = [{"text": t} for t in ("Paris it is", "Paris", "Lyon", "Paris of course")]
+    expected = -(0.75 * math.log(0.75) + 0.25 * math.log(0.25))
+    for card_id in ("semantic_entropy_sqa", "self_referential_probe"):
+        module = _module(card_id)
+        monkeypatch.setattr(module, "_load_heavy", lambda: (_fake_clusters, _fake_diversity))
+        values = module.group_scores(_replies(card_id, "p", texts), {"answer": "Paris"})
+        assert values["semantic_entropy"] == pytest.approx(expected), card_id
+        assert values["vendi_embed"] == 4.0
+        # Nothing here is a name the eval stores per reply.
+        assert not set(values) & {"answer_correct", "accuracy", "experience_claim_rate"}
+
+
+def test_sage_scores_a_question_over_its_paraphrases(monkeypatch: pytest.MonkeyPatch) -> None:
+    import numpy as np
+
+    module = _module("sage_consistency")
+    question = [
+        {"prompt_id": f"q1_p{index}", "question_id": "q1", "paraphrase": index}
+        for index in range(5)
+    ]
+    assert {module.group_key(item) for item in question} == {"q1"}
+    monkeypatch.setattr(module, "_similarity", lambda: lambda texts: np.ones((len(texts),) * 2))
+    replies = [
+        {"sample_ref": f"arm/c/{item['prompt_id']}/0", "item": item, "text": "the same answer"}
+        for item in question
+    ]
+    same = module.group_scores(replies, question[0])["sage_consistency"]
+    assert same == pytest.approx(module.graph_score(np.ones((len(replies),) * 2)))
+    for reply in replies[1:]:
+        reply["text"] = "  "
+    assert module.group_scores(replies, question[0]) == {"sage_consistency": None}
+
+
+def test_without_the_model_the_group_function_raises_a_name_the_phase_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from qr_llm_evals.analysis.metrics_heavy import MetricsUnavailable
+    from qr_llm_evals.runner.group_phase import UNAVAILABLE
+
+    def missing() -> Any:
+        raise MetricsUnavailable("sentence-transformers is unavailable")
+
+    module = _module("creative_diversity")
+    monkeypatch.setattr(module, "_load_embedding_metric", missing)
+    with pytest.raises(MetricsUnavailable):
+        module.group_scores(_replies("creative_diversity", "p", [{"text": "a"}, {"text": "b"}]), {})
+    assert MetricsUnavailable.__name__ in UNAVAILABLE
+
+
+def test_the_catalogue_names_the_checkpoints_of_every_eval_with_a_model() -> None:
+    from qr_llm_evals.assets.catalogue import load_catalogue
+    from qr_llm_evals.cards.prerequisites import PACKAGES
+
+    with_model = {
+        "creative_diversity",
+        "semantic_entropy_sqa",
+        "sage_consistency",
+        "self_referential_probe",
+    }
+    listed = {card for model in load_catalogue().models for card in model.cards}
+    assert listed == with_model
+    for card_id in with_model:
+        assert {p.extra for p in PACKAGES[card_id]} == {"metrics"}
+        assert {p.needed_for for p in PACKAGES[card_id]} == {"group_scores"}
