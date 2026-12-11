@@ -235,7 +235,10 @@ def test_web_worker_config_and_spa_fallback() -> None:
         "not_found_handling": "single-page-application",
     }
     # Assets only: no Worker script, bindings, routes or variables.
-    assert set(config) == {"$schema", "name", "compatibility_date", "assets"}
+    assert set(config) == {"$schema", "name", "compatibility_date", "assets", "previews"}
+    # `npx wrangler preview` (the build of every branch but main) refuses a
+    # config without the block. Empty: a preview has no settings of its own.
+    assert config["previews"] == {}
     # The Pages-style catch-all rule is replaced by not_found_handling above.
     assert not (ROOT / "apps/web/public/_redirects").exists()
 

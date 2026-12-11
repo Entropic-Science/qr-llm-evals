@@ -421,6 +421,10 @@ In the dashboard, create the application from the GitHub repository (Workers
   or the build refuses to deploy.
 - **Build command**: `pnpm install --frozen-lockfile && pnpm build`.
 - **Deploy command**: `npx wrangler deploy` (the default).
+- **Preview command** (branches other than `main`): `npx wrangler preview`
+  (the default). It needs the `previews` block of `.\wrangler.jsonc`, which
+  is empty because a preview uses the top-level settings; without the block
+  the build of every pull request fails at this step.
 - **Path** (root directory): `/`, the repo root. The pnpm workspace spans more
   than the web app, and `.\wrangler.jsonc` lives there.
 - **Build variables**: `NODE_VERSION=24`; `PNPM_VERSION=10.34.5`, matching the

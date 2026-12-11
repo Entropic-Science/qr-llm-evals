@@ -14,5 +14,9 @@
 		// Client-side routes: any path that is not a file gets index.html
 		// with 200. This replaces the Pages `_redirects` fallback rule.
 		"not_found_handling": "single-page-application"
-	}
+	},
+	// Required by `npx wrangler preview`, the command Workers Builds runs for
+	// every branch other than main. Empty: a preview uses the top-level
+	// settings above and has nothing of its own.
+	"previews": {}
 }
