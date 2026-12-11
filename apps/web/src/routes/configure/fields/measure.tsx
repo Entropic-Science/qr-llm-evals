@@ -36,7 +36,8 @@ const setK = (config: WizardStudyConfig, cardId: string) => setCardK(config, car
 function standing(card: EvalCard): { text: string; decides: boolean } {
   const endpoint = headline(card);
   if (eligible(card, endpoint)) return { text: "Can decide a study", decides: true };
-  if (metaFor(card.id, endpoint).level === "prompt_group") return { text: "Not computable yet: scored per prompt group", decides: false };
+  const meta = metaFor(card.id, endpoint);
+  if (meta.level === "prompt_group" && !meta.descriptive) return { text: "Not computable yet: scored per prompt group", decides: false };
   return { text: "Descriptive only", decides: false };
 }
 

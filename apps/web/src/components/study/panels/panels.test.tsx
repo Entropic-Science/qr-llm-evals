@@ -440,7 +440,7 @@ describe("the measure panels", () => {
     expect(within(always).queryByRole("checkbox")).toBeNull();
     expect(within(always).getAllByText("Can decide a study")).toHaveLength(2);
     expect(screen.getByRole("checkbox", { name: /^self_referential_probe/ }).closest("label")).toHaveTextContent("Can decide a study");
-    expect(screen.getByRole("checkbox", { name: /^unpredictabench/ }).closest("label")).toHaveTextContent("Not computable yet: scored per prompt group");
+    expect(screen.getByRole("checkbox", { name: /^unpredictabench/ }).closest("label")).toHaveTextContent("Descriptive only");
     expect(screen.getByRole("checkbox", { name: /^introspection_scales/ }).closest("label")).toHaveTextContent("Descriptive only");
   });
 

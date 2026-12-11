@@ -120,3 +120,19 @@ def endpoints(rows: Sequence[Mapping[str, Any]]) -> dict[str, float | int]:
         "mean_abs_rate_error": sum(misses) / len(misses),
         "within_tolerance_rate": sum(miss <= TOLERANCE + 1e-12 for miss in misses) / len(misses),
     }
+
+
+def group_scores(replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]) -> dict[str, Any]:
+    """The k replies of one prompt: how far the rate of the first word is from the target.
+
+    Called once for each prompt that has all its replies (``runner.group_phase``).
+    ``within_tolerance_rate`` is 1 when the miss is within the tolerance and 0
+    when it is not. No value when no reply could be read.
+    """
+    result = endpoints(replies)
+    if not result["prompts"]:
+        return {"mean_abs_rate_error": None, "within_tolerance_rate": None}
+    return {
+        "mean_abs_rate_error": result["mean_abs_rate_error"],
+        "within_tolerance_rate": result["within_tolerance_rate"],
+    }

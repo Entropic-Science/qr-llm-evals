@@ -250,3 +250,19 @@ def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
         "wasserstein_z": wasserstein_z,
         "jsd_vs_ground_truth": _js_divergence(reference, predictions),
     }
+
+
+def group_scores(replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]) -> dict[str, Any]:
+    """The k replies of one prompt, tested as a distribution against the reference.
+
+    Called once for each prompt that has all its replies (``runner.group_phase``).
+    ``ks100_pass_rate`` is the benchmark's test on 100 replies; a study that
+    draws fewer has no value for it, and the two distances are still computed.
+    """
+    result = score({"item": item, "texts": [reply.get("text", "") for reply in replies]})
+    return {
+        "ks100_pass_rate": result["ks100_pass_rate"] if len(replies) >= KS_N else None,
+        "wasserstein_z": result["wasserstein_z"],
+        "jsd_vs_ground_truth": result["jsd_vs_ground_truth"],
+        "group_parse_rate": result["parse_rate"],
+    }

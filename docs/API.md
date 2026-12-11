@@ -262,7 +262,7 @@ keys.
 | `session.state`, `session.timer`, `observer.presence` | supervised mode |
 | `check.stopped` | `{run_id, rule, scope, scope_id, phase, at, sentence, recovery, counts, causes, sample_refs, resumed_at}`: a result check stopped the run. The data are the stored stop (a `Halt`, see "Result checks" below) plus `run_id`; `resumed_at` is `null`. Sent once per stop, at the moment the rule fires. The `run.state` event with `paused` follows when the requests under way have finished |
 | `quota.exhausted` | `{run_id, limit, used}` — the owner's token quota ran out and the run was paused; resuming needs a higher quota |
-| `analysis.progress` | analysis phase |
+| `analysis.progress` | analysis phase; also the judge phase and the group phase of a run (`phase` is `judge` or `group`, with the arm, the eval and the counts) |
 | `error` | `{sample_ref?, message, code?}` |
 | `resync` | `{dropped}` — the per-subscriber queue (2 000 events, drop-oldest) overflowed; refetch `GET /runs/{id}` |
 

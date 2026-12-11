@@ -104,6 +104,23 @@ runner/judge_phase.py       store the Halt and pause; a resume builds a new orch
 api/routes/run_health.py    GET /runs/{id}/health and the per-run counts, kept until a file changes
 ```
 
+Where the group phase sits (`docs/ANALYSIS_PLAN.md`, "Limits of designed
+studies"; `docs/add-an-eval.md`, "An outcome over several replies"):
+
+```
+store/exclusion.py          layer 1: the exclusion rule (excluded_refs). The analysis and the group
+                            phase both read it, so a group is formed from the replies the analysis keeps
+runner/group_phase.py       layer 2: after the judge phase, calls group_scores() and arm_scores() of the
+                            task modules that have them; writes scores/group.jsonl (one row per group,
+                            on the sample ref of the group's first reply) and group_summary.json (one
+                            file per arm and card). A group with values is never computed again
+analysis/endpoints.py       reads both like any stored value; it never imports a task module
+cards/endpoint_meta.py      `descriptive` marks a headline outcome that is computed this way (or from the
+                            token records) and that a designed study cannot register
+```
+
+The group phase raises no flag, feeds no stop rule and excludes no sample.
+
 Nothing under `analysis/` reads a flag, a caution or a stop, and
 `backend/tests/test_docs_result_checks.py` fails if a module there starts to.
 A change to the catalogue (a kind, a rule, a threshold, a sentence, a list of
@@ -226,8 +243,9 @@ package must be side-effect free (no network, no writes, no downloads).
    of `golden.md` and the six pre-registration hashes, and nothing else.
 10. **Never promise what the harness does not do.** No UI copy, document or
     pre-registration text may describe a feature that does not exist. Today
-    that means pilot subsampling, pilot-derived margins, grouped per-prompt
-    scoring, arm interleaving, a replay control arm, a registration lock, a
+    that means pilot subsampling, pilot-derived margins, grouped scoring that
+    needs a model, a confirmatory test on an outcome over several replies,
+    arm interleaving, a replay control arm, a registration lock, a
     rating of the positive control, a claim of absence or an effect-size
     threshold on a token-stream outcome, and a narrative that is held to the
     verdicts. For the result checks it means a check that asks a model

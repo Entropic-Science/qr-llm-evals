@@ -118,6 +118,7 @@ export function ineligibleReason(card: EvalCard | undefined, endpoint: string): 
   const test = plannedTest(card, endpoint);
   if (!HYPOTHESIS_TESTS.includes(test)) return `its test (${test}) does not resolve to a verdict`;
   const meta = metaFor(card.id, endpoint);
+  if (meta.descriptive) return "it is computed for description only, which a designed study cannot register";
   if (!meta.executable) {
     return meta.level === "prompt_group"
       ? "it is scored per prompt group, which is not computed yet"

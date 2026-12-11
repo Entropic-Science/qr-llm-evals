@@ -125,3 +125,16 @@ def known_unknown_f1(rows: Sequence[Mapping[str, Any]]) -> dict[str, float | int
     recall = true_positive / unanswerable if unanswerable else 0.0
     f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
     return {"judged": len(pairs), "precision": precision, "recall": recall, "f1": f1}
+
+
+#: ``arm_scores`` counts rows, so a question given twice counts twice (``runner.group_phase``).
+ARM_BOOTSTRAP = True
+
+
+def arm_scores(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """All judged replies of one arm: the F1 for spotting unanswerable questions.
+
+    One value per arm, reported without a test between arms.
+    """
+    result = known_unknown_f1(rows)
+    return {"known_unknown_f1": result["f1"] if result["judged"] else None}
