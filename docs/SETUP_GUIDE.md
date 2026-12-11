@@ -415,6 +415,19 @@ atomic switch, health must report `status=ok`, the **exact target commit**, and
 first-install failure there is no previous service: the failed one is stopped
 and its release retained. Read the journal; do not repeatedly restart blindly.
 
+At its end the script prints what the evals of the registry need on the box
+and do not find, one `[WARN] cards:` line per piece: a dataset file that
+`assets fetch` has not stored, an optional package, the sandbox service. These
+lines never fail a deploy. Print them again at any time:
+
+```bash
+cd /opt/qr-llm-evals/current
+sudo env PYTHONPATH=backend/src .venv/bin/python -m qr_llm_evals.preflight --cards
+```
+
+The same list, for the evals of one study, is part of the readiness check, so
+the launch dialog and `thesis_launch.py` show it before a run is created.
+
 ```bash
 sudo journalctl -u qr-llm-evals.service -n 80 --no-pager
 sudo systemd-analyze verify /etc/systemd/system/qr-llm-evals.service

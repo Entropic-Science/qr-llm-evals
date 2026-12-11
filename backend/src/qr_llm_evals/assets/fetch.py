@@ -176,14 +176,9 @@ def fetch_model(asset: ModelAsset, root: Path) -> str:
     return "fetched"
 
 
-def _nltk_present(asset: NltkAsset, root: Path) -> bool:
-    base = store.nltk_dir(root=root)
-    return any(base.glob(f"*/{asset.id}")) or any(base.glob(f"*/{asset.id}.zip"))
-
-
 def fetch_nltk(asset: NltkAsset, root: Path) -> str:
     """Store one NLTK resource."""
-    if _nltk_present(asset, root):
+    if store.nltk_present(asset.id, root=root):
         return "already stored"
     try:
         import nltk  # noqa: PLC0415 - optional dependency
@@ -245,7 +240,7 @@ def verify(catalogue: Catalogue, root: Path, ids: Iterable[str] | None = None) -
             add(model, "model", _model_state(model, root))
     for resource in catalogue.nltk:
         if wanted is None or resource.id in wanted:
-            present = _nltk_present(resource, root)
+            present = store.nltk_present(resource.id, root=root)
             add(
                 resource,
                 "nltk",
