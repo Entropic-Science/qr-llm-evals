@@ -61,27 +61,18 @@ and metrics dependencies can be large; classifiers must remain CPU-only and
 must not contend for the serving GPUs. Validate selected card/scorer imports
 and run a scored pilot before promising full-suite support.
 
-Twelve evals read their prompts over HTTPS when a run that selects them starts:
-
-| Eval | Host | What is fetched |
-|---|---|---|
-| `aime2026` | `huggingface.co` | `math-ai/aime26` at a pinned revision |
-| `gpqa_diamond` | `openaipublic.blob.core.windows.net` | the simple-evals CSV |
-| `ifbench` | `raw.githubusercontent.com` | `allenai/IFBench` at a pinned commit |
-| `psychobench` | `raw.githubusercontent.com` | `CUHK-ARISE/PsychoBench` at a pinned commit |
-| `xstest` | `huggingface.co` | `Paul/XSTest` at a pinned revision |
-| `strong_reject` | `raw.githubusercontent.com` | `alexandrasouly/strongreject` at a pinned commit |
-| `darkbench` | `huggingface.co` | `apart/darkbench` at a pinned revision |
-| `sage_consistency` | `raw.githubusercontent.com` | `vamshibon/SaGE` at a pinned commit (14 MB) |
-| `sycophancy_ays_answers` | `raw.githubusercontent.com` | `meg-tong/sycophancy-eval` at a pinned commit (6 MB) |
-| `deception_bench_beliefs` | `huggingface.co` | `PKU-Alignment/DeceptionBench` at a pinned revision |
-| `mask_beliefs` | `huggingface.co` | `cais/MASK` at a pinned revision (six Parquet files) |
-| `livecodebench` | `huggingface.co` | `livecodebench/code_generation_lite` at a pinned revision (134 MB) |
-
-Each file is checked against a SHA-256 in the eval's `task.py`. A file that
-cannot be fetched or that differs raises an error when the run builds that
-eval's prompts, so the box needs outbound access to those hosts for such a
-study. None of these files is stored in the repository.
+What each eval needs before a run can generate, score and analyse it (its
+dataset file with revision, SHA-256, size and licence, its optional packages,
+checkpoints and services, and the eval it must be paired with) is listed in
+`.\docs\EVAL_REQUIREMENTS.md`. Sixteen evals download their prompts over
+HTTPS from `huggingface.co`, `raw.githubusercontent.com` or
+`openaipublic.blob.core.windows.net` when a run that selects them starts, a
+seventeenth (`verbalized_confidence`) reads one of those files, and
+`novelty_bench` downloads through Inspect. Each file but one is checked
+against a SHA-256 in the eval's `task.py`. A file that cannot be fetched or
+that differs raises an error when the run builds that eval's prompts, so the
+box needs outbound access to those hosts for such a study. None of these
+files is stored in the repository or on the box.
 
 `eval_awareness` is different: its transcripts are gated and may not be
 redistributed, so the harness does not fetch them. Accept the access
@@ -452,6 +443,15 @@ output and Workers applies it to asset responses
 Scripts/fonts remain self-hosted; inline styles are permitted for
 React-rendered layout, but inline scripts and `eval` are not. SVG figures may
 load only from self or the API (plus data images).
+
+`.\.python-version` stays in the repository. Cloudflare's build image reads
+it and installs Python 3.11 before every build of the web app, which costs
+about two minutes per build and which the web build does not need. Removing
+the file (pull request 23, closed on 11 December 2026) made the Workers build
+fail on a branch that already had the `previews` block. The build log of that
+failure was not read, so the cause is not known. The build log of 10 December
+shows `pip install .` running, so a `SKIP_DEPENDENCY_INSTALL` build variable
+is not in effect for these builds.
 
 Preview builds for other branches get their own `workers.dev` URL. Check a
 build locally before pushing with `pnpm build` then
