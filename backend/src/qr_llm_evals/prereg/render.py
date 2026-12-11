@@ -465,9 +465,10 @@ def _design_endpoints(
     """The endpoints of one card as a designed study registers them.
 
     The legacy list calls every endpoint of an implemented card "available".
-    A designed document may not: the harness reads one value per reply, and an
-    endpoint that needs several replies scored together is not computed at
-    all (``EndpointMeta.executable``). So each endpoint is given its role, and
+    A designed document may not: a hypothesis reads one value per reply, an
+    endpoint that needs several replies scored together is computed for
+    description only where the eval has a group function
+    (``EndpointMeta.descriptive``), and some are not computed at all. So each endpoint is given its role, and
     a headline endpoint the harness does not compute says so. The registry
     table covers headline endpoints only; nothing is asserted about whether a
     secondary endpoint is computed.
@@ -490,6 +491,10 @@ def _design_endpoints(
         elif needs_tokens and verified and not met:
             group = _NO_TOKENS
         elif endpoint not in card.endpoints.primary:
+            group = _SECONDARY
+        elif meta_for(card.id, endpoint).descriptive:
+            # Computed over several replies or from the token records: it has a value
+            # only where a group is complete or the records exist.
             group = _SECONDARY
         elif meta_for(card.id, endpoint).executable:
             group = "Exploratory"

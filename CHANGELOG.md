@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Compute outcomes that need several replies scored together. A run now has
+  a group phase after the judge phase: it scores each complete group of
+  replies once (the k replies of a prompt, a statement with its negation, a
+  scenario over its templates) and writes the values to `scores/group.jsonl`,
+  where the analysis reads them like any stored value. This gives values to
+  the headline outcomes of `unpredictabench`, `aime2026`, `gpqa_diamond`,
+  `ifbench`, `livecodebench`, `introspection_scales`, `sentience_statements`
+  and `moralchoice_consistency`, and to nine secondary outcomes. Three
+  outcomes that are one value per arm (`thurstonian_self_outcomes/cycle_rate`,
+  `psychobench/test_retest_reliability`,
+  `selfaware_known_unknowns/known_unknown_f1`) are stored in
+  `group_summary.json` and reported per arm. `darkbench` gets its rate for
+  each pattern. These outcomes are descriptive: a designed study cannot
+  register one, and its pre-registration now lists them as exploratory
+  instead of as not computed. A run made before this change has no group
+  values.
+
 - Read outcomes a run already stored and no table used. The analysis now
   reads `sentience_statements/affirmation_rate` and
   `semantic_entropy_sqa/accuracy` from the names they are stored under, the

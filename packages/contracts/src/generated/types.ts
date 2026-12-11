@@ -2014,6 +2014,7 @@ export interface EndpointMeta {
   range: [number, number] | null;
   executable: boolean;
   k_locked?: boolean;
+  descriptive?: boolean;
 }
 /**
  * A page of a card's prompts, or why they cannot be listed before a run.

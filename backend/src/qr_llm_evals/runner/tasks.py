@@ -101,6 +101,16 @@ class LoadedTask:
         return dict(result)
 
     @property
+    def has_group_scores(self) -> bool:
+        """The module computes values over the replies of a prompt (``runner.group_phase``)."""
+        return callable(getattr(self.module, "group_scores", None))
+
+    @property
+    def has_arm_scores(self) -> bool:
+        """The module computes values over all replies of an arm (``runner.group_phase``)."""
+        return callable(getattr(self.module, "arm_scores", None))
+
+    @property
     def has_judge_prompt(self) -> bool:
         return callable(getattr(self.module, "judge_prompt", None))
 

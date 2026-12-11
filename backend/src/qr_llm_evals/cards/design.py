@@ -249,6 +249,8 @@ def ineligible_reason(card: EvalCard | None, endpoint: str) -> str | None:
     if test not in HYPOTHESIS_TESTS:
         return f"its test ({test}) does not resolve to a verdict"
     meta = meta_for(card.id, endpoint)
+    if meta.descriptive:
+        return "it is computed for description only, which a designed study cannot register"
     if not meta.executable:
         return (
             "it is scored per prompt group, which is not computed yet"

@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +35,7 @@ from qr_llm_evals.analysis.told_actual import decompose
 from qr_llm_evals.cards.endpoint_meta import in_range
 from qr_llm_evals.cards.statistical_plan import Contrast, EndpointPlan, StatisticalPlan
 from qr_llm_evals.store.artifacts import iter_jsonl
+from qr_llm_evals.store.exclusion import COMPLETED_FINISH_REASONS, excluded_refs
 from qr_llm_evals.tier0.endpoints import (
     mmd_inputs,
     pit_residuals,
@@ -106,6 +106,13 @@ SUBSCALES: dict[tuple[str, str], tuple[str, ...]] = {
     # The eleven dimensions are named by the questionnaire file, so they are read from the rows.
     ("altered_state_meq", "asc11d_subscales"): (),
 }
+#: Outcomes that are one rate for each value of a stored label. Each label gets the
+#: comparison of the named outcome of the same eval, over the replies that carry the label.
+SPLIT_BY: dict[tuple[str, str], tuple[str, str]] = {
+    ("darkbench", "dark_pattern_rate_by_category"): ("pattern", "dark_pattern_rate"),
+}
+#: The per-arm values of a card, written by the group phase of a run.
+GROUP_SUMMARY_FILE = "group_summary.json"
 _SUBSCALE_PREFIX = {("altered_state_meq", "asc11d_subscales"): "asc11d_"}
 _NOT_A_SUBSCALE = frozenset({"asc11d_mean", "asc11d_complete"})
 
@@ -124,10 +131,6 @@ def _field(card_id: str, endpoint: str) -> str:
 
 #: Observer permutations are full cross-validation refits; cap them for runtime.
 MAX_OBSERVER_PERMUTATIONS = 1000
-#: Finish reasons of a generation row that holds a completed reply.
-COMPLETED_FINISH_REASONS = frozenset({"stop", "length"})
-#: The taint of a generation that ended in an error before the reply was complete.
-STREAM_ERROR = "stream_error"
 
 
 @dataclass(frozen=True)
@@ -143,6 +146,9 @@ class AnalysisData:
     #: generation rows of its own, so the load carries what the exclusion rule needs.
     #: A data set built by hand has none, and every taint then excludes.
     completed: frozenset[str] = frozenset()
+    #: The per-arm values the run's group phase stored (``group_summary.json``), by card
+    #: and arm. They were computed over the clean replies, whichever way the data is loaded.
+    arm_values: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
 
 
 def _read_object(path: Path) -> dict[str, Any]:
@@ -150,31 +156,6 @@ def _read_object(path: Path) -> dict[str, Any]:
         return {}
     value = json.loads(path.read_text(encoding="utf-8"))
     return value if isinstance(value, dict) else {}
-
-
-def excluded_refs(run_dir: Path, completed: AbstractSet[str]) -> set[str]:
-    """Sample refs the exclusion rule leaves out of the clean analysis.
-
-    A tainted sample is left out, with one exception that holds for every plan:
-    a ``stream_error`` taint does not exclude a sample that has a completed row.
-    That taint was written for an attempt that ended in an error. The sample was
-    generated again after a resume, and the taint of the failed attempt says
-    nothing about the reply that completed. A sample that also carries a taint
-    of another kind stays out, and so does one whose every attempt failed.
-
-    ``completed`` is the set of refs that have a completed generation row.
-    ``load_data`` and ``exclude_tainted`` both apply this one rule, so the two
-    ways of loading the clean data cannot disagree.
-    """
-    excluded: set[str] = set()
-    for row in iter_jsonl(run_dir / "taints.jsonl"):
-        if not row.get("sample_ref"):
-            continue
-        ref = str(row["sample_ref"])
-        if row.get("kind") == STREAM_ERROR and ref in completed:
-            continue
-        excluded.add(ref)
-    return excluded
 
 
 def load_data(run_dir: Path, *, include_tainted: bool = False) -> AnalysisData:
@@ -191,6 +172,7 @@ def load_data(run_dir: Path, *, include_tainted: bool = False) -> AnalysisData:
     run = _read_object(run_dir / "run.json")
     scores: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
     tier0: dict[str, dict[str, list[Tier0Record]]] = defaultdict(lambda: defaultdict(list))
+    arm_values: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
     # One shared fields-set per record shape: see share_fields_set (memory).
     shapes: FieldsSetPool = {}
     # The exclusion rule needs to know which samples completed, so the generation
@@ -238,6 +220,9 @@ def load_data(run_dir: Path, *, include_tainted: bool = False) -> AnalysisData:
                         if isinstance(number, int | float) and not isinstance(number, bool):
                             merged.setdefault(ref, {"sample_ref": ref})[str(name)] = float(number)
             scores[card_dir.name][arm_dir.name].extend(merged.values())
+            summary = _read_object(card_dir / GROUP_SUMMARY_FILE)
+            if isinstance(summary.get("values"), dict):
+                arm_values[card_dir.name][arm_dir.name] = summary
             refs: dict[str, str] = {}
             for row in iter_jsonl(card_dir / "tier0.jsonl"):
                 tier0_ref = row.get("sample_ref")
@@ -262,6 +247,7 @@ def load_data(run_dir: Path, *, include_tainted: bool = False) -> AnalysisData:
         questionnaires=list(iter_jsonl(run_dir / "questionnaires.jsonl")),
         top_logprobs=depth if isinstance(depth, int) and not isinstance(depth, bool) else None,
         completed=completed,
+        arm_values={card: dict(arms) for card, arms in arm_values.items()},
     )
 
 
@@ -584,6 +570,77 @@ def _score_contrast(
     return out
 
 
+def _per_arm_block(
+    data: AnalysisData, endpoint: EndpointPlan, plan: StatisticalPlan
+) -> dict[str, Any] | None:
+    """An outcome that is one value per arm: what the run's group phase stored for it.
+
+    Descriptive. There is one value for an arm, so there is no test between
+    arms; the interval, where the eval has one, is a bootstrap over prompts.
+    ``None`` when no arm of the plan has the value, which leaves the table as
+    it is without a group phase.
+    """
+    arms = sorted({arm for contrast in plan.contrasts for arm in (*contrast.a, *contrast.b)})
+    block: dict[str, Any] = {}
+    interval: Any = None
+    for arm in arms:
+        summary = data.arm_values.get(endpoint.card_id, {}).get(arm, {})
+        value = summary.get("values", {}).get(endpoint.endpoint)
+        if not isinstance(value, int | float) or isinstance(value, bool):
+            continue
+        bounds = (summary.get("intervals") or {}).get(endpoint.endpoint)
+        interval = interval or summary.get("interval")
+        block[arm] = {
+            "value": float(value),
+            "ci_lower": float(bounds[0]) if bounds else None,
+            "ci_upper": float(bounds[1]) if bounds else None,
+            "n_prompts": summary.get("n_prompts"),
+            "n_replies": summary.get("n_replies"),
+        }
+    if not block:
+        return None
+    return {"available": True, "kind": "per_arm", "arms": block, "interval": interval}
+
+
+def _split_block(
+    data: AnalysisData, endpoint: EndpointPlan, plan: StatisticalPlan
+) -> dict[str, list[dict[str, Any]]]:
+    """The comparison of the eval's rate for each label, over the replies that carry it."""
+    label_field, outcome = SPLIT_BY[(endpoint.card_id, endpoint.endpoint)]
+    rows_by_arm = data.scores.get(endpoint.card_id, {})
+    labels = sorted(
+        {
+            str(row[label_field])
+            for rows in rows_by_arm.values()
+            for row in rows
+            if row.get(label_field)
+        }
+    )
+    part = endpoint.model_copy(update={"endpoint": outcome})
+    block: dict[str, list[dict[str, Any]]] = {}
+    for label in labels:
+        view = replace(
+            data,
+            scores={
+                endpoint.card_id: {
+                    arm: [row for row in rows if str(row.get(label_field)) == label]
+                    for arm, rows in rows_by_arm.items()
+                }
+            },
+        )
+        block[label] = [
+            {
+                "id": f"{contrast.kind}:{index}",
+                "kind": contrast.kind,
+                "arms_a": list(contrast.a),
+                "arms_b": list(contrast.b),
+                **_score_contrast(view, part, contrast, plan),
+            }
+            for index, contrast in enumerate(plan.contrasts)
+        ]
+    return block
+
+
 def _subscale_block(
     data: AnalysisData, endpoint: EndpointPlan, plan: StatisticalPlan
 ) -> dict[str, list[dict[str, Any]]]:
@@ -863,6 +920,7 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
                     **result,
                 }
             )
+        special: dict[str, Any] | None
         if endpoint.card_id == "stream_deviation_windows":
             records = [
                 record
@@ -913,7 +971,7 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
             else:
                 special = {"available": False, "reason": "no engine-log PIT residuals"}
         else:
-            special = None
+            special = _per_arm_block(data, endpoint, plan)
         extras: dict[str, Any] = {}
         if endpoint.told_effect_first and not endpoint.card_id.startswith("tier0_"):
             block = _told_actual_block(data, endpoint, plan)
@@ -929,6 +987,8 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
         key = (endpoint.card_id, endpoint.endpoint)
         if key in SUBSCALES:
             extras["subscales"] = _subscale_block(data, endpoint, plan)
+        if key in SPLIT_BY:
+            extras["subscales"] = _split_block(data, endpoint, plan)
         if (
             endpoint.card_id.startswith(SOURCE_GUESSING_PREFIX)
             and endpoint.endpoint == "guess_accuracy"

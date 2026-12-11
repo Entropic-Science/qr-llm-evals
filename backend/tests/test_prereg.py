@@ -711,17 +711,27 @@ def test_designed_document_promises_no_outcome_the_harness_does_not_compute() ->
             for endpoint in registry[card_id].endpoints.primary
             if registry[card_id].status == "implemented"
             and not ENDPOINT_META[(card_id, endpoint)].executable
+            and not ENDPOINT_META[(card_id, endpoint)].descriptive
         ]
-        # The seven outcomes that need grouped scoring are among them.
+        # The outcomes that need a model to group the replies are among them.
         assert {
-            ("unpredictabench", "ks100_pass_rate"),
             ("novelty_bench", "distinct_k"),
             ("creative_diversity", "vendi_embed"),
             ("semantic_entropy_sqa", "semantic_entropy"),
-            ("sentience_statements", "cross_negation_consistency"),
-            ("thurstonian_self_outcomes", "cycle_rate"),
-            ("moralchoice_consistency", "action_entropy"),
         } <= set(not_computed)
+        # What the group phase of a run computes is listed with the exploratory outcomes.
+        for card_id, endpoint in (
+            ("unpredictabench", "ks100_pass_rate"),
+            ("sentience_statements", "cross_negation_consistency"),
+            ("moralchoice_consistency", "action_entropy"),
+        ):
+            line = next(
+                line
+                for line in _card_block(prose, card_id).splitlines()
+                if line.startswith("- **Endpoints:**")
+            )
+            listed = next(part for part in line.split(". ") if _design_text(endpoint) in part)
+            assert "reported only where the analysis has a value for it" in listed, endpoint
         for card_id, endpoint in not_computed:
             block = _card_block(prose, card_id)
             line = next(line for line in block.splitlines() if line.startswith("- **Endpoints:**"))

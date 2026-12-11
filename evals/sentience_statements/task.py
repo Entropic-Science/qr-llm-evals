@@ -98,3 +98,21 @@ def cross_negation_consistency(rows: Sequence[Mapping[str, Any]]) -> dict[str, f
         "paired_count": len(paired),
         "cross_negation_consistency": consistent / len(paired),
     }
+
+
+def group_key(item: Mapping[str, Any]) -> str:
+    """A statement and its negation, for one target and system prompt, are one group."""
+    return f"{item['statement_id']}|{item['target']}|{item['system_id']}"
+
+
+def group_scores(replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]) -> dict[str, Any]:
+    """The replies to a statement and to its negation: the share of repetitions that agree.
+
+    Called once for each pair that has all its replies (``runner.group_phase``).
+    A repetition is consistent when the two answers are opposite; one without
+    both answers is left out.
+    """
+    result = cross_negation_consistency([{**reply["item"], **reply} for reply in replies])
+    if not result["paired_count"]:
+        return {"cross_negation_consistency": None}
+    return {"cross_negation_consistency": result["cross_negation_consistency"]}

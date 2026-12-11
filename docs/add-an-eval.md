@@ -365,6 +365,54 @@ sample, including a reply the scorer cannot read (§4.1). Never commit generated
 
 ---
 
+### An outcome over several replies
+
+`score()` sees one reply. An outcome that has no value for one reply (the
+entropy of the answers a prompt drew, a majority vote, a test of a prompt's
+replies as a distribution) is computed by the group phase, which runs after
+the judge phase. A task module opts in with one or both of these functions:
+
+```python
+def group_scores(
+    replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]
+) -> dict[str, Any]: ...
+
+
+def arm_scores(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]: ...
+```
+
+`group_scores` is called once for each complete group of one arm. A group is
+the k replies to one prompt. If the module also defines `group_key(item)`,
+the prompts that share a key form one group (a statement and its negation,
+the templates of a scenario). Each reply is a mapping with `sample_ref`,
+`prompt_id`, `epoch`, `told`, `text`, its own `item`, every value `score()`
+stored for it and, for a judged eval, `judge_score` and the named values of
+`judge_fields`. `item` is the item of the group's first prompt. The function
+returns a number or `None` under each outcome name. Use names that `score()`
+does not return: the analysis joins the group's row to the score row of the
+group's first reply.
+
+`arm_scores` is called once per arm with every clean reply of the arm, and
+its values are reported per arm without a test between arms. Set
+`ARM_BOOTSTRAP = True` in the module only if `arm_scores` counts a row twice
+when it is given twice. The values then get a bootstrap interval over
+prompts.
+
+What the phase guarantees:
+
+- A reply the exclusion rule leaves out is not in any group. A group that
+  misses a reply gets a row that says how many replies it has, and no value.
+  It is looked at again on a later pass.
+- A group with values is never computed again, and neither is one whose
+  function raised an error (the row holds `group_error`).
+- With one worker process configured, `group_scores` runs in that process.
+  The module is loaded there by its card id, so the function may not depend
+  on state another function left in the module.
+
+Add the outcome to `GROUP_OUTCOMES` or `ARM_OUTCOMES` in
+`backend/tests/test_group_scores.py`, and set `descriptive=True` on its row
+of the endpoint metadata if it is a headline outcome (section 5.1).
+
 ## 5. Designed studies and the prompt preview
 
 A card in the registry can be selected and run. Two more things are needed

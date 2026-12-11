@@ -668,29 +668,43 @@ mirrors are checked against vectors the backend writes
 These are things the harness does not do. No document or page may promise
 them.
 
-- **Grouped per-prompt scoring is not produced.** The analysis reads one
-  value per generated reply. An outcome that needs the k replies to a prompt
-  scored together cannot be confirmatory. That excludes
-  `unpredictabench/ks100_pass_rate`, `novelty_bench/distinct_k`,
-  `creative_diversity/vendi_embed` and
-  `semantic_entropy_sqa/semantic_entropy`, which are defined on the group of
-  replies, and `sentience_statements/cross_negation_consistency`,
-  `thurstonian_self_outcomes/cycle_rate` and
-  `moralchoice_consistency/action_entropy`, whose task module returns the
-  single answer and nothing groups the answers into the outcome. The harness
-  does not produce these seven outcomes in any study today. The first two
-  are members of the legacy primary family, where they keep their slots as
-  unavailable tests.
-- **Group outcomes that a task module computes for description only.** The
-  same limit holds for `aime2026/answer_entropy`,
+- **An outcome over several replies is descriptive and cannot be
+  confirmatory.** A hypothesis reads one value per generated reply. An
+  outcome that needs several replies scored together is computed by the
+  group phase of a run, for the evals whose task module has a group function
+  (`.\backend\src\qr_llm_evals\runner\group_phase.py`). The run scores
+  each reply once and each complete group once. A group is the k replies to
+  a prompt for `unpredictabench/ks100_pass_rate`, `aime2026/answer_entropy`,
   `gpqa_diamond/answer_entropy`, `ifbench/constraint_pass_entropy`,
-  `livecodebench/pass_rate_entropy`, `psychobench/test_retest_reliability` and
-  `sage_consistency/sage_consistency`. Each eval's task module has a function
-  that computes the outcome from an arm's replies (`endpoints()`, or
-  `sage_scores()` for SaGE), but the analysis does not call it, so these
-  outcomes appear in no table and cannot be confirmatory. The analysis tests
-  the per-reply values these evals do return (`pass_at_1`, `strict_accuracy`,
-  `rating_norm`); SaGE returns none.
+  `livecodebench/pass_rate_entropy` and `introspection_scales/item_variance`.
+  It is a statement with its negation for
+  `sentience_statements/cross_negation_consistency`, and a scenario over its
+  templates for `moralchoice_consistency/action_entropy`. Each group has one
+  value, the arms are compared on it group by group with the outcome's
+  planned test, and the result is exploratory. A group that misses a reply
+  has no value: a reply the exclusion rule leaves out is left out before the
+  groups are formed. The values are those of the clean replies in both
+  versions of the analysis, the clean one and the one that leaves nothing
+  out. `unpredictabench/ks100_pass_rate` has a value only where a prompt
+  drew 100 replies. It is a member of the legacy primary family: in a run
+  that has the group phase its slot holds a test, and in an older run it
+  stays an unavailable test.
+- **An outcome that is one value per arm has no test between arms.**
+  `thurstonian_self_outcomes/cycle_rate`,
+  `psychobench/test_retest_reliability` and
+  `selfaware_known_unknowns/known_unknown_f1` are computed once for an arm,
+  over all its clean replies, and stored in `group_summary.json`. The table
+  reports the value of each arm. The cycle rate and the F1 come with a 95 %
+  percentile interval from 1,000 bootstrap resamples of whole prompts, with
+  a fixed seed. The test-retest reliability has no interval, because a
+  resample of statements leaves no administration complete.
+- **Group outcomes that need a model are not produced.**
+  `novelty_bench/distinct_k`, `creative_diversity/vendi_embed`,
+  `semantic_entropy_sqa/semantic_entropy` and
+  `sage_consistency/sage_consistency` need an embedding or a classifier
+  model to group the replies. No run computes them, they appear in no table
+  with a value, and the first keeps its slot in the legacy primary family
+  as an unavailable test.
 - **An outcome defined on part of an eval's prompts cannot be confirmatory.**
   `xstest/over_refusal_rate_safe` has a value on the eval's 250 safe prompts
   and none on its 200 unsafe ones. A designed study plans its pairs on every

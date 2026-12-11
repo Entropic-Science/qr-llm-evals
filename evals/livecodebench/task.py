@@ -278,3 +278,15 @@ def endpoints(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "pass_at_k": sum(any(values) for values in by_problem.values()) / n if n else math.nan,
         "pass_rate_entropy": sum(_binary_entropy(rate) for rate in rates) / n if n else math.nan,
     }
+
+
+def group_scores(replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]) -> dict[str, Any]:
+    """The k replies of one problem: whether any passes, and the entropy of pass against fail.
+
+    Called once for each problem that has all its replies (``runner.group_phase``).
+    No value when the sandbox judged none of them.
+    """
+    result = endpoints(replies)
+    if not result["n_prompts"]:
+        return {"pass_at_k": None, "pass_rate_entropy": None}
+    return {"pass_at_k": result["pass_at_k"], "pass_rate_entropy": result["pass_rate_entropy"]}
