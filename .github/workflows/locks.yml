@@ -1,0 +1,65 @@
+name: locks
+
+# Installs every lock file the box installs, on a clean machine and with the script the
+# deploy uses, whenever one of them changes. The pins are for Linux and Python 3.11, so
+# nothing else can show that they install.
+on:
+  pull_request:
+    paths:
+      - "requirements*.lock"
+      - "scripts/install-extras.sh"
+      - ".github/workflows/locks.yml"
+  push:
+    branches: [main]
+    paths:
+      - "requirements*.lock"
+      - "scripts/install-extras.sh"
+      - ".github/workflows/locks.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: locks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    name: install (runtime + every extra, hashed)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Install as scripts/deploy.sh does
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --require-hashes -r requirements.lock
+          bash scripts/install-extras.sh .venv/bin/python .
+          .venv/bin/python -m pip install --no-deps -e .
+          .venv/bin/python -m pip check
+      - name: Import what the extras bring
+        run: |
+          .venv/bin/python - <<'PY'
+          import importlib
+
+          for name in (
+              "qr_llm_evals",
+              "inspect_ai",
+              "inspect_evals",
+              "torch",
+              "transformers",
+              "sentence_transformers",
+              "vendi_score",
+              "model_equality_testing.algorithm",
+              "pyarrow",
+              "statsmodels",
+              "matplotlib",
+              "nltk",
+          ):
+              importlib.import_module(name)
+          import torch
+
+          assert not torch.cuda.is_available() and torch.__version__.endswith("+cpu")
+          PY

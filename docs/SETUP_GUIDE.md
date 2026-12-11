@@ -100,11 +100,10 @@ HTTPS to `huggingface.co`, `raw.githubusercontent.com` and
 `openaipublic.blob.core.windows.net`, continues a partial file, tries a failed
 download five times, and stores a file only when its size and SHA-256 are the
 catalogue's. Name ids to fetch some assets only (`fetch aime2026 xstest`);
-`list` prints every id with its state. The dataset files come to 161 MB. The
-three checkpoints (2.4 GB) need `huggingface_hub` and the four NLTK resources
-need `nltk`, which come with the `[metrics]` and `[ifbench]` extras; without
-those packages `fetch` stops at the first such asset and says which extra is
-missing, so fetch the dataset files by id until the extras are installed.
+`list` prints every id with its state. The dataset files come to 161 MB and the
+three checkpoints to 2.4 GB. Fetching a checkpoint uses `huggingface_hub` and
+fetching the four NLTK resources uses `nltk`; both are in the release's
+environment (`requirements-metrics.lock`, `requirements-ifbench.lock`).
 
 `verify` reads every stored file again and exits 1 when one is missing or
 differs. Run it after a deploy and fetch again only when it reports
@@ -185,9 +184,10 @@ unscored (`verifier_status: unavailable`). The worker file is read from
 copied and must be installed again when they change. Its 134 MB problem file
 is read from the asset store.
 
-`ifbench` is scored by AI2's verifier, which is not on PyPI and is not in
-`requirements.lock`. Install it and its NLTK data before a study that selects
-the eval, as the service user and in the service's virtual environment:
+`ifbench` is scored by AI2's verifier, which is not on PyPI. On the box
+`scripts/deploy.sh` installs it with every release, from the commit named in
+`requirements-git.lock`, and its NLTK data is in the asset store
+(`assets fetch`). On a development machine:
 
 ```bash
 pip install -e '.[ifbench]'
@@ -197,6 +197,40 @@ python -m nltk.downloader punkt punkt_tab stopwords averaged_perceptron_tagger_e
 Without the package or the data the eval still generates and stores its
 replies, but every score is `null` with `verifier_status` giving the reason
 (`evals/ifbench/README.md`).
+
+### The optional packages
+
+Every optional package group of `pyproject.toml` but the development tools has
+a lock file for the box, and `scripts/deploy.sh` installs all of them into the
+release's environment with `scripts/install-extras.sh`:
+
+| Lock file | Brings | For |
+|---|---|---|
+| `requirements-analysis.lock` | matplotlib, statsmodels | the analysis figures |
+| `requirements-mask.lock` | pyarrow | `mask_beliefs`, `mask` |
+| `requirements-inspect.lock` | Inspect AI and the dependencies of inspect-evals | `novelty_bench` |
+| `requirements-metrics.lock` | torch (CPU build), transformers, sentence-transformers, vendi-score | the text metrics of `creative_diversity`, `semantic_entropy_sqa` and `sage_consistency` |
+| `requirements-ifbench.lock` | the dependencies of the IFBench verifier | `ifbench` |
+| `requirements-git.lock` | inspect-evals, the IFBench verifier and model_equality_testing, each at one git commit | the three above |
+
+A package from PyPI is checked against the hashes of its lock file. pip cannot
+check a git commit against a hash, so the three packages of
+`requirements-git.lock` are installed one by one without their dependencies,
+after the lock file of their extra, and the deploy stops when the commit pip
+recorded is not the one named. The environment grows from about 0.2 GB to
+about 2 GB, and a deploy takes a few minutes longer.
+
+The files are generated together, because the extras share one environment
+and must agree on every package two of them need:
+
+```bash
+python scripts/gen_extra_locks.py            # keeps the pins the files hold
+python scripts/gen_extra_locks.py --upgrade  # takes the newest that resolves
+```
+
+`requirements-git.lock` is written by hand, and a test compares it with
+`pyproject.toml`. The `locks` workflow installs all of it on a clean Linux
+machine whenever a lock file changes.
 
 ## 2. Service identity, state, and environment
 
