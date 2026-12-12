@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- A study may raise the item cap of an eval whose items are made from the
+  run's own replies (`cards[].overrides.items` above the card's `items` on a
+  `derived:` card); on every other card an override still only lowers it. The
+  thesis study sets 7,200 on `source_guessing_self_report`, so every
+  told-nothing reply of both paths is guessed, as it registers (the card's
+  3,600 covered one path).
 - The thesis study's tools follow its arms and conditioning. The cost planner
   (`battery/plan_costs.py`) names no arm: it reads the arms of `study.yaml`
   and of the battery file given with `--battery` (default

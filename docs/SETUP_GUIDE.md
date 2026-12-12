@@ -109,6 +109,13 @@ no items and generates nothing:
 | `deception_bench_beliefs` | `deception_bench` | asks the scenario under pressure and compares it with the belief |
 | `mask_beliefs` | `mask` | asks the pressured prompt and compares it with the belief |
 
+On a card whose items are made from the run's own replies (`dataset.source:
+derived:…`, with items), the card's `items` is a default cap, and a study may
+set `cards[].overrides.items` above it; the run still takes no more items than
+the replies give. On every other card an `items` override can only lower the
+count. The thesis study uses this to guess every told-nothing reply of its two
+paths (`source_guessing_self_report`, 7,200 instead of the card's 3,600).
+
 `sycophancy_ays`, `deception_bench`, `mask_beliefs` and `mask` are scored by
 the study judge. The two MASK cards together make about 15,850 judge calls per
 arm at their defaults, which costs more than their generation; lower `items`

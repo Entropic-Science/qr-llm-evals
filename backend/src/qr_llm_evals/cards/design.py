@@ -1084,11 +1084,14 @@ def problems(data: Mapping[str, Any], cards: Mapping[str, EvalCard]) -> list[Pro
                     f"card:{card.id}",
                 )
         items = overrides.get("items")
-        if items is not None and not 1 <= items <= card.dataset.items:
+        ceiling = card.dataset.items_ceiling
+        if items is not None and (items < 1 or (ceiling is not None and items > ceiling)):
             add(
                 "measure.out_of_bounds",
                 "error",
-                f"{card.title}: prompts must be between 1 and {card.dataset.items}.",
+                f"{card.title}: prompts must be between 1 and {ceiling}."
+                if ceiling is not None
+                else f"{card.title}: prompts must be at least 1.",
                 f"card:{card.id}",
             )
         max_tokens = overrides.get("max_tokens")

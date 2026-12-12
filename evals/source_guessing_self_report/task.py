@@ -52,7 +52,8 @@ TOLD_CELL = "told_nothing"
 VARIANTS = ("self_judgement", "in_context")
 #: Completions judged per true source and path, at most: all 900 told-nothing replies of
 #: a quantum arm and 900 of its controls (one path: the card's 3,600 items = 2 × 900 × 2
-#: variants). A ceiling; the card's ``dataset.items`` caps the item list as a whole.
+#: variants). A ceiling; the card's ``dataset.items`` caps the item list as a whole, and
+#: a study may raise that cap (the thesis study sets 7,200 for its two paths).
 PER_SOURCE = 900
 #: The order in which the paths take turns in the item list.
 PATH_ORDER = ("conditioned", "raw")

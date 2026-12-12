@@ -84,6 +84,18 @@ class Dataset(_Strict):
     def scheme(self) -> str:
         return self.source.split(":", 1)[0]
 
+    @property
+    def items_ceiling(self) -> int | None:
+        """The largest ``items`` override a study may set; ``None`` = no ceiling.
+
+        A derived card's items are made from the run's own replies, so its
+        ``items`` is a default cap, not a list: a study may raise it (the
+        thesis study guesses every told-nothing reply of two paths). Every
+        other card has exactly ``items`` prompts, and a derived card with no
+        items (one that reads every token) takes no prompt count at all.
+        """
+        return None if self.scheme == "derived" and self.items > 0 else self.items
+
 
 class Judge(_Strict):
     kind: JudgeKind = "none"

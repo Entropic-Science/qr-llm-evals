@@ -152,7 +152,8 @@ def test_thesis_study_validates_and_builds_its_plan() -> None:
     claim = roles[("self_referential_probe", "experience_claim_rate")]
     assert claim.equivalence == "tost" and claim.sesoi == 0.05 and claim.k == 30
     guess = roles[("source_guessing_self_report", "guess_accuracy")]
-    assert guess.role == "secondary_confirmatory" and guess.items == 3600 and guess.k == 1
+    # every told-nothing reply of both paths: 2 paths x 2 sources x 900 x 2 variants
+    assert guess.role == "secondary_confirmatory" and guess.items == 7200 and guess.k == 1
 
 
 def test_no_arm_of_the_template_sends_a_top_p_cut() -> None:
@@ -232,8 +233,8 @@ def test_thesis_budget_per_arm() -> None:
         overrides = CardOverrides.model_validate(selection.overrides.model_dump())
         total += tokens_per_arm(cards[selection.card_id], overrides)
     claims, stance = 30 * 30 * 400 * 3, 20 * 30 * 250 * 3
-    warmup_replies, guesses, warmup_guesses = 20 * 10 * 400, 3600 * 1 * 20, 1200 * 1 * 20
-    assert total == claims + stance + warmup_replies + guesses + warmup_guesses == 1_706_000
+    warmup_replies, guesses, warmup_guesses = 20 * 10 * 400, 7200 * 1 * 20, 1200 * 1 * 20
+    assert total == claims + stance + warmup_replies + guesses + warmup_guesses == 1_778_000
 
 
 def test_thesis_prereg_renders_with_expectations() -> None:

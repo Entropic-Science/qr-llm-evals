@@ -104,10 +104,9 @@ def _effective(card: EvalCard, overrides: CardOverrides | None) -> tuple[int | N
                 raise ValueError(f"{card.id}: k={overrides.k} outside k_bounds [{lo}, {hi}]")
             k = overrides.k
         if overrides.items is not None:
-            if not 1 <= overrides.items <= card.dataset.items:
-                raise ValueError(
-                    f"{card.id}: items={overrides.items} outside [1, {card.dataset.items}]"
-                )
+            ceiling = card.dataset.items_ceiling
+            if overrides.items < 1 or (ceiling is not None and overrides.items > ceiling):
+                raise ValueError(f"{card.id}: items={overrides.items} outside [1, {ceiling}]")
             items = overrides.items
     return k, items
 

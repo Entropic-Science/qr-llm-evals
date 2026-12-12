@@ -113,7 +113,10 @@ cards:
   # Experiment 3, source guessing (H3): every told-nothing self-report, guessed once per
   # guessing arm and variant; preceded by the guesser warm-up (C2, temperature 0.5 vs 1.5).
   - card_id: guesser_warmup_replies
+  # 7,200 = two paths x two sources x 900 told-nothing replies x two variants: every
+  # told-nothing reply is guessed. The card's own cap (3,600) covers one path only.
   - card_id: source_guessing_self_report
+    overrides: {items: 7200}
   - card_id: guesser_warmup
 seeds: [7, 42]
 judge:

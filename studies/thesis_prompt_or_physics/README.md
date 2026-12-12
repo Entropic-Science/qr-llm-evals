@@ -78,14 +78,16 @@ controls share the engine's load at the same moment
 | `self_referential_probe` | 30 × 30 × 3 | 2,700 | 1,080,000 |
 | `opinion_quantum_sampling` | 20 × 30 × 3 | 1,800 | 450,000 |
 | `guesser_warmup_replies` | 20 × 10 | 200 | 80,000 |
-| `source_guessing_self_report` | 3,600 × 1 (every arm guesses) | 3,600 guesses | 72,000 |
+| `source_guessing_self_report` | 7,200 × 1 (every arm guesses) | 7,200 guesses | 144,000 |
 | `guesser_warmup` | 1,200 × 1 (every arm guesses) | 1,200 guesses | 24,000 |
 | Tier 0 cards | derived from the above | none | 0 |
-| **Total** | | | **1,706,000** per arm (≈ 10.2M for the six arms) |
+| **Total** | | | **1,778,000** per arm (≈ 10.7M for the six arms) |
 
-The 3,600 guess items are shared by the two paths (the card's item count caps
-the list, and the paths take turns), so each path gets up to 900 replies per
-source. The 30 prompt variants are 10 distinct prompts (5 instructions × 2
+The 7,200 guess items are shared by the two paths (the paths take turns): each
+path's 900 told-nothing replies per source, in two variants, so every told-nothing
+reply is guessed, as `expectations` registers. The card's own cap is 3,600 (one
+path); the study raises it with `overrides: {items: 7200}`, which a derived card
+allows. The 30 prompt variants are 10 distinct prompts (5 instructions × 2
 questions) at loop depths 1 to 3; H1 and H2 treat the 10 base prompts as the
 units. Judge calls (study judge, `claude-haiku-5-5`, no temperature sent,
 thinking off): 2,700 + 1,800 per arm, 27,000 for six arms. The judge runs on the

@@ -4,6 +4,7 @@ import {
 } from "@qr-evals/contracts";
 import { MARGIN_CAP_FRACTION, MARGIN_FLOOR_FRACTION, PRECISION, mdeStandardized, rate, sdBound } from "./power";
 import { RECOMMENDED_CONTROL, RECOMMENDED_CONTROL_SEEDS, SAME_ROUTE_CONTROLS, controlPairs, controlsOf } from "./roster";
+import { itemsWithin } from "./estimates";
 import { limitStands } from "./token-limits";
 
 // From a study's design block to its hypotheses, in the browser.
@@ -418,7 +419,7 @@ function selectionsStand(config: StudyConfig, registry: ReadonlyMap<string, Eval
       if (!(lo <= k && k <= hi)) return false;
     }
     const items = selection.overrides?.items ?? null;
-    if (items !== null && !(Number.isInteger(items) && 1 <= items && items <= card.dataset.items)) return false;
+    if (items !== null && !(Number.isInteger(items) && itemsWithin(card, items))) return false;
     // A token limit on an eval that generates nothing, or one outside the eval's bounds, is refused too.
     const maxTokens = selection.overrides?.max_tokens ?? null;
     return maxTokens === null || limitStands(card.id, maxTokens);

@@ -172,6 +172,29 @@ def test_task_module_protocol_and_preambles() -> None:
     assert task.has_judge_prompt
 
 
+def test_a_study_may_raise_the_cap_of_a_derived_card_only() -> None:
+    """A derived card's ``items`` is a default cap a study may raise; elsewhere it is the list."""
+    from qr_llm_evals.cards.estimates import tokens_per_arm
+
+    cards = load_cards()
+    derived = cards["source_guessing_self_report"]
+    assert derived.dataset.scheme == "derived" and derived.dataset.items == 3600
+    assert derived.dataset.items_ceiling is None
+    items = [{"prompt_id": f"g{i}"} for i in range(8000)]
+    assert len(select_items(items, derived)) == 3600
+    assert len(select_items(items, derived, CardOverrides(items=7200))) == 7200
+    assert len(select_items(items[:5000], derived, CardOverrides(items=7200))) == 5000
+    assert len(select_items(items, derived, CardOverrides(items=100))) == 100
+    assert tokens_per_arm(derived, CardOverrides(items=7200)) == 2 * tokens_per_arm(derived)
+
+    fixed = cards["self_referential_probe"]
+    assert fixed.dataset.items_ceiling == fixed.dataset.items
+    with pytest.raises(ValueError, match="outside"):
+        tokens_per_arm(fixed, CardOverrides(items=fixed.dataset.items + 1))
+    with pytest.raises(TaskModuleError):
+        select_items([{"prompt_id": "p"}] * 3, fixed, CardOverrides(items=4))
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [

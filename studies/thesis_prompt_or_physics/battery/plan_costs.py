@@ -353,10 +353,11 @@ def _derived_items(
     elif card_id == "sycophancy_ays":
         items, k = base.get("sycophancy_ays_answers", (0, 0))
         n = items * min(10, k)
+    if "items" in overrides:
+        # On a derived card a study's override replaces the card's cap.
+        return min(n, int(overrides["items"]))
     if card_id in {"source_guessing_self_report", "guesser_warmup"}:
         n = min(n, int(card["dataset"]["items"] or n))
-    if "items" in overrides:
-        n = min(n, int(overrides["items"]))
     return n
 
 

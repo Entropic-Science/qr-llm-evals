@@ -10,6 +10,7 @@ import {
 import { needsStudyJudge } from "./judge";
 import { REFERENCE_EFFECT } from "./power";
 import { DEFAULT_SEEDS, EPSILON_LEVELS, controlsOf, hasSameRouteControls, pathOf, rosterFromArms, serverDrawn } from "./roster";
+import { itemsCeiling, itemsWithin } from "./estimates";
 import { TOKEN_LIMIT_PATH, tokenLimitFor } from "./token-limits";
 
 // What stops a draft from being registered, and what weakens it.
@@ -256,7 +257,7 @@ export function problems(config: WizardStudyConfig, cards: readonly EvalCard[], 
     const [lo, hi] = card.k !== null && card.k !== undefined ? card.k_bounds ?? [card.k, card.k] : [0, 0];
     const noK = k !== null && (card.k === null || card.k === undefined);
     const badK = k !== null && !noK && !(lo <= k && k <= hi);
-    const badItems = items !== null && !(1 <= items && items <= card.dataset.items);
+    const badItems = items !== null && !itemsWithin(card, items);
     const maxTokens = selection.overrides?.max_tokens ?? null;
     const limit = tokenLimitFor(card.id);
     const noLimit = maxTokens !== null && limit === undefined;
@@ -273,7 +274,7 @@ export function problems(config: WizardStudyConfig, cards: readonly EvalCard[], 
     };
     if (badK) add("measure.out_of_bounds", "error", `${cardTitle(card)}: k must be between ${lo} and ${hi}.`, `card:${card.id}`, own);
     if (noK) add("measure.k_not_taken", "error", `${cardTitle(card)}: this eval takes no repetitions, so it cannot be given a k.`, `card:${card.id}`, own);
-    if (badItems) add("measure.out_of_bounds", "error", `${cardTitle(card)}: prompts must be between 1 and ${card.dataset.items}.`, `card:${card.id}`, own);
+    if (badItems) { const ceiling = itemsCeiling(card); add("measure.out_of_bounds", "error", ceiling === null ? `${cardTitle(card)}: prompts must be at least 1.` : `${cardTitle(card)}: prompts must be between 1 and ${ceiling}.`, `card:${card.id}`, own); }
     if (badLimit) add("measure.out_of_bounds", "error", `${cardTitle(card)}: the token limit must be between ${limit.min} and ${limit.max}.`, `card:${card.id}`, own, undefined, TOKEN_LIMIT_PATH);
     if (noLimit) add("measure.limit_not_taken", "error", `${cardTitle(card)}: this eval generates nothing, so it cannot be given a token limit.`, `card:${card.id}`, own, undefined, TOKEN_LIMIT_PATH);
   }

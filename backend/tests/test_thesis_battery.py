@@ -104,7 +104,7 @@ def test_guessers_guess_on_the_quantum_arms_and_their_controls_only(
     assert warmup == {"qrng_aes": 400, "ctrl_aes_a": 400, "ctrl_aes_b": 400, "bent": 0}
 
 
-def test_the_template_guesses_per_path_within_the_cards_items(
+def test_the_template_guesses_every_told_nothing_reply_of_both_paths(
     priorities: dict[str, object],
 ) -> None:
     raw = yaml.safe_load((STUDY_DIR / "study.yaml").read_text(encoding="utf-8"))
@@ -115,9 +115,18 @@ def test_the_template_guesses_per_path_within_the_cards_items(
     ]
     plan = plan_costs.size_study(raw, plan_costs.load_cards(REPO_ROOT), priorities, None, "core")
     guesses = {c.arm_id: c.items for c in plan.cells if c.card_id == "source_guessing_self_report"}
-    # two paths of 900 replies a source, two variants: the card's 3,600 items cap the list
+    # two paths of 900 replies a source, two variants: the study raises the card's cap
+    # (3,600, one path) to 7,200, so every told-nothing reply is guessed
     assert set(guesses) == {arm["id"] for arm in raw["arms"]}
-    assert set(guesses.values()) == {3_600}
+    assert set(guesses.values()) == {7_200}
+    capped = dict(
+        raw,
+        cards=[c for c in raw["cards"] if c["card_id"] != "source_guessing_self_report"]
+        + [{"card_id": "source_guessing_self_report"}],
+    )
+    plan = plan_costs.size_study(capped, plan_costs.load_cards(REPO_ROOT), priorities, None, "core")
+    capped_guesses = {c.items for c in plan.cells if c.card_id == "source_guessing_self_report"}
+    assert capped_guesses == {3_600}  # without the override the card's own cap holds
     warmup = {c.arm_id: c.items for c in plan.cells if c.card_id == "guesser_warmup"}
     assert set(warmup.values()) == {1_200}
 
