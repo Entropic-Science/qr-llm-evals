@@ -649,6 +649,14 @@ export interface ReadinessReport {
   tier0_source: "engine_log" | "api_logprobs";
   epsilon_supported: boolean;
   measured_tps?: number | null;
+  /**
+   * Checks of the entropy server's route; absent when the study needs none.
+   */
+  checks?: ReadinessCheck[];
+  /**
+   * Findings that leave every arm available.
+   */
+  warnings?: string[];
 }
 /**
  * Snapshot of ``GET /health/entropy`` (spec §2.7 step 1).
@@ -681,6 +689,25 @@ export interface ArmReadiness {
   resolved_qr_args?: {
     [k: string]: unknown | undefined;
   };
+}
+/**
+ * One check of the entropy server's route, for one arm (spec 9.3).
+ *
+ * A check that fails makes its arm unavailable with the same text as reason.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "ReadinessCheck".
+ */
+export interface ReadinessCheck {
+  name:
+    | "server_control"
+    | "same_route_equivalence"
+    | "route_test"
+    | "raw_reference"
+    | "conditioning_applied";
+  arm_id: string;
+  ok: boolean;
+  detail: string;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -865,6 +892,14 @@ export interface Provenance {
   engine_last_source?: string | null;
   determinism_tier: "none" | "sampling_deterministic" | "serialized_replay" | "load_invariant";
   pipeline_pinned: boolean;
+  /**
+   * What the request asked of the entropy: the canonical conditioning string (aes128;<key>;<discard_bits>) or raw:<reference>. Absent on older rows.
+   */
+  conditioning?: string | null;
+  /**
+   * The distinct cards or controls that served the sample's tokens, in order of first use, from the engine's token log. Absent when the log names none.
+   */
+  entropy_devices?: string[] | null;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -952,6 +987,46 @@ export interface Tier0Record {
   window?: "supervised" | "break" | "unsupervised";
   entropy_source_used?: string | null;
   is_fallback?: boolean | null;
+  /**
+   * The card or control that served the draw.
+   */
+  entropy_device?: string | null;
+  /**
+   * Canonical string of the conditioning applied (conditioned draws only).
+   */
+  conditioning?: string | null;
+  /**
+   * How a control keyed its bytes: seed, reply, nonce.
+   */
+  keying?: string | null;
+  /**
+   * Mean of the draw's bytes, the amplifier's input.
+   */
+  sample_mean?: number | null;
+  /**
+   * Reference asked.
+   */
+  ref_kind?: string | null;
+  /**
+   * Reference that drove u (cold start: frozen).
+   */
+  ref_applied?: string | null;
+  ref_mean?: number | null;
+  ref_se?: number | null;
+  z_frozen?: number | null;
+  z_sliding?: number | null;
+  /**
+   * SHA-256 of the serving source's fingerprint.
+   */
+  ref_fingerprint?: string | null;
+  /**
+   * The server's window W.
+   */
+  ref_window?: number | null;
+  /**
+   * Draws in the window.
+   */
+  ref_fill?: number | null;
 }
 /**
  * ``runs/<run_id>/sessions/<session_id>.json``.

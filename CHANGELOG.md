@@ -53,6 +53,26 @@ All notable changes to this project are documented here. The format follows
   `STUDY1_DESIGNED_PLAN_HASH` move again. Studies without the new sources and
   without `entropy: raw` keep their plans byte for byte.
 
+- The entropy server's route is recorded and checked. Every request to the
+  engine names its reply (`qr_request_id`, outside the envelope and every
+  hash). A token record carries the card or control that served it, the
+  applied conditioning, a control's keying, the draw's mean and the raw
+  reference (`ref_kind`, `ref_applied`, `ref_mean`, `ref_se`, `z_frozen`,
+  `z_sliding`, the fingerprint hash, the window and its fill); a sample's
+  provenance carries what it asked of the entropy and which sources served
+  it. Readiness confirms from the token log that a same-route control is
+  served by its control and keyed by the seed, that a conditioned arm gets the
+  registered conditioning, that a raw arm gets the registered fingerprint and
+  window on every registered card, that a quantum arm and its same-route
+  controls differ only in source and seed (and a pinned card), and that the
+  in-engine and the server route draw the same bytes for one seed (the route
+  test); a failure makes the arm unavailable with the reason. It warns when
+  `max_inflight` is below the number of arms. An analysis of a raw run reports
+  per arm the tokens that do not carry the registered fingerprint and window,
+  and the cold starts. The readiness panel lists the checks and the results
+  ledger shows the asked entropy and the serving sources. Older records and
+  reports read as before and keep their bytes.
+
 - The battery's smoke test (`smoke_battery.yaml`) leaves out `novelty_bench`,
   `semantic_entropy_sqa` and `sage_consistency`: the server has neither the
   `[inspect]` nor the `[metrics]` extra. The battery's README gains "What a

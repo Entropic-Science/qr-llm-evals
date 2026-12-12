@@ -324,6 +324,15 @@ def _wait_for_file(path: Path, timeout_s: float) -> bool:
     return True
 
 
+def _entropy_devices(records: Sequence[Tier0Record]) -> list[str] | None:
+    """The distinct cards or controls that served the sample, in order of first use."""
+    seen: dict[str, None] = {}
+    for record in records:
+        if record.entropy_device is not None:
+            seen.setdefault(record.entropy_device, None)
+    return list(seen) or None
+
+
 def _asked_for_token_log(body: Mapping[str, Any]) -> bool:
     """True when this request asked the engine for its per-token log.
 
@@ -1310,6 +1319,7 @@ class Orchestrator:
                 engine_fallback_delta=fallback_delta,
                 engine_degraded=degraded,
                 engine_last_source=last_source,
+                entropy_devices=_entropy_devices(tier0_records),
             )
         )
         usage = self._usage(completion)

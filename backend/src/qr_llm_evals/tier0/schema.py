@@ -51,6 +51,39 @@ class Tier0Record(BaseModel):
     window: Window = "unsupervised"
     entropy_source_used: str | None = None
     is_fallback: bool | None = None
+    # What the entropy server reported for the token's draw (spec 5.6, 9.5). All
+    # optional: absent on records written before them, on the API path, on a
+    # fallback token, and, for the reference fields, on every draw that was not
+    # a raw read of a source with a characterised card or control.
+    entropy_device: str | None = Field(
+        default=None, max_length=128, description="The card or control that served the draw."
+    )
+    conditioning: str | None = Field(
+        default=None,
+        max_length=128,
+        description="Canonical string of the conditioning applied (conditioned draws only).",
+    )
+    keying: str | None = Field(
+        default=None,
+        max_length=16,
+        description="How a control keyed its bytes: seed, reply, nonce.",
+    )
+    sample_mean: float | None = Field(
+        default=None, ge=0, le=255, description="Mean of the draw's bytes, the amplifier's input."
+    )
+    ref_kind: str | None = Field(default=None, max_length=16, description="Reference asked.")
+    ref_applied: str | None = Field(
+        default=None, max_length=16, description="Reference that drove u (cold start: frozen)."
+    )
+    ref_mean: float | None = None
+    ref_se: float | None = Field(default=None, ge=0)
+    z_frozen: float | None = None
+    z_sliding: float | None = None
+    ref_fingerprint: str | None = Field(
+        default=None, max_length=128, description="SHA-256 of the serving source's fingerprint."
+    )
+    ref_window: int | None = Field(default=None, ge=0, description="The server's window W.")
+    ref_fill: int | None = Field(default=None, ge=0, description="Draws in the window.")
 
     @model_validator(mode="after")
     def _check_interval(self) -> Tier0Record:

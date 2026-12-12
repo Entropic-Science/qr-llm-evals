@@ -251,7 +251,49 @@ def _engine_record(
         is_fallback=(
             None if row.get("entropy_is_fallback") is None else bool(row["entropy_is_fallback"])
         ),
+        **_server_fields(row),
     )
+
+
+#: Token-log keys (spec 5.6) copied as text into the record of the same name.
+SERVER_TEXT_FIELDS: tuple[str, ...] = (
+    "entropy_device",
+    "conditioning",
+    "keying",
+    "ref_kind",
+    "ref_applied",
+    "ref_fingerprint",
+)
+#: Token-log keys copied as numbers.
+SERVER_FLOAT_FIELDS: tuple[str, ...] = (
+    "sample_mean",
+    "ref_mean",
+    "ref_se",
+    "z_frozen",
+    "z_sliding",
+)
+SERVER_INT_FIELDS: tuple[str, ...] = ("ref_window", "ref_fill")
+
+
+def _server_fields(row: Mapping[str, Any]) -> dict[str, Any]:
+    """What the entropy server reported for one token, as far as the row carries it.
+
+    A key the row does not have, and a ``null``, stay unset, so a record built
+    from an older log keeps the shape it always had.
+    """
+    out: dict[str, Any] = {}
+    for key in SERVER_TEXT_FIELDS:
+        if row.get(key) is not None:
+            out[key] = str(row[key])
+    for key in SERVER_FLOAT_FIELDS:
+        value = _optional_float(row, key)
+        if value is not None:
+            out[key] = value
+    for key in SERVER_INT_FIELDS:
+        number = _optional_int(row, key)
+        if number is not None:
+            out[key] = number
+    return out
 
 
 def _non_finite(record: Tier0Record) -> list[str]:

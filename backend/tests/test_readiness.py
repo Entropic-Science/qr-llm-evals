@@ -214,7 +214,8 @@ def test_probe_bodies_are_harness_owned() -> None:
     # qr-sampler names the log file after qr_request_id, so it is the dispatched id
     assert with_extra["vllm_xargs"]["qr_request_id"] == with_extra["request_id"] == "r"
     assert "qr_token_log" not in body["vllm_xargs"]
-    assert "qr_request_id" not in body["vllm_xargs"]
+    # every request names its reply (spec 6.1), with the id actually dispatched
+    assert body["vllm_xargs"]["qr_request_id"] == body["request_id"] == "readiness/x"
 
 
 def OpenAIClientFor(engine: StubEngine) -> Any:  # noqa: N802 - test helper reads as a factory
@@ -672,7 +673,15 @@ def test_probe_ids_are_unique_without_changing_sampling_context() -> None:
             )
             assert result.accepted and result.request_id == engine.request_ids[-1]
     assert len(set(engine.request_ids)) == 4
-    bodies = [{k: v for k, v in body.items() if k != "request_id"} for body in engine.requests]
+    # the dispatched id is also the reply's id in vllm_xargs; nothing else differs
+    assert all(b["vllm_xargs"]["qr_request_id"] == b["request_id"] for b in engine.requests)
+    bodies = [
+        {
+            **{k: v for k, v in body.items() if k != "request_id"},
+            "vllm_xargs": {k: v for k, v in body["vllm_xargs"].items() if k != "qr_request_id"},
+        }
+        for body in engine.requests
+    ]
     assert all(body == bodies[0] for body in bodies)
 
 

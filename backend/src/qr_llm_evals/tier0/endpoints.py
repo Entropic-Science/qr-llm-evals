@@ -54,6 +54,7 @@ NS_PER_SECOND = 1_000_000_000
 
 __all__ = [
     "PAD_TOKEN",
+    "RAW_REFERENCE_TABLE",
     "RANK_HIST_MAX",
     "TAIL_P",
     "MmdInputs",
@@ -65,6 +66,7 @@ __all__ = [
     "pit_residuals",
     "prompt_feature_rows",
     "rank_histogram",
+    "raw_reference_table",
     "sample_feature_rows",
     "sample_features",
     "second_bins",
@@ -726,3 +728,89 @@ def stream_deviation_table(
         "seed": seed,
         "sessions": sessions,
     }
+
+
+# --------------------------------------------------------------------------- #
+# Raw-reference check (spec 9.5): reports, excludes nothing
+# --------------------------------------------------------------------------- #
+
+#: References the entropy server computes; a token asked for one is "referenced".
+SERVER_REFERENCES = frozenset({"frozen", "sliding"})
+#: The name of the descriptive table :func:`raw_reference_table` builds.
+RAW_REFERENCE_TABLE = "tier0_raw_reference"
+
+
+def raw_reference_table(
+    records_by_arm: RecordsByArm,
+    *,
+    fingerprints: Mapping[str, str] | None = None,
+    window_draws: int | None = None,
+) -> Table | None:
+    """Per arm: do the referenced tokens carry the registered fingerprint and window?
+
+    A token is referenced when it asked for the ``frozen`` or ``sliding``
+    reference (``ref_kind``). For every arm that has such tokens the table
+    counts them, the tokens whose ``ref_applied`` differs from ``ref_kind`` (the
+    window was still filling, so ``frozen`` served a ``sliding`` request), and
+    the tokens that do not carry the fingerprint hash registered for their
+    serving source or the registered window. The table describes; it tests
+    nothing and excludes no token or sample. ``None`` when no arm has a
+    referenced token, so a run without raw references has no such table.
+    """
+    arms: dict[str, dict[str, Any]] = {}
+    for arm, records in sorted(records_by_arm.items()):
+        referenced = [r for r in records if r.ref_kind in SERVER_REFERENCES]
+        if not referenced:
+            continue
+        missing = sum(1 for r in referenced if r.ref_fingerprint is None)
+        if fingerprints is None:
+            unregistered = 0
+        else:
+            unregistered = sum(
+                1
+                for r in referenced
+                if r.ref_fingerprint is not None
+                and fingerprints.get(r.entropy_device or "") != r.ref_fingerprint
+            )
+        other_window = (
+            0
+            if window_draws is None
+            else sum(1 for r in referenced if r.ref_window != window_draws)
+        )
+        arms[arm] = {
+            "n_tokens": len(referenced),
+            "ref_kind": dict(sorted(_count(r.ref_kind for r in referenced).items())),
+            "applied_differs": sum(1 for r in referenced if r.ref_applied != r.ref_kind),
+            "fingerprint_missing": missing,
+            "fingerprint_unregistered": unregistered,
+            "window_unregistered": other_window,
+            "devices": sorted({r.entropy_device for r in referenced if r.entropy_device}),
+            "windows": sorted({r.ref_window for r in referenced if r.ref_window is not None}),
+            "carries_registration": missing == 0 and unregistered == 0 and other_window == 0,
+        }
+    if not arms:
+        return None
+    return {
+        "schema_version": 1,
+        "endpoint": RAW_REFERENCE_TABLE,
+        "precision": 6,
+        "available": True,
+        "label": (
+            "raw tokens under the frozen or sliding reference: whether each carries the "
+            "registered fingerprint hash and window, and how many were served the frozen "
+            "reference while the sliding window filled (cold start); a report, nothing is excluded"
+        ),
+        "registered": {
+            "fingerprints": None if fingerprints is None else dict(sorted(fingerprints.items())),
+            "window_draws": window_draws,
+        },
+        "arms": arms,
+    }
+
+
+def _count(values: Iterable[str | None]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for value in values:
+        key = str(value)
+        out[key] = out.get(key, 0) + 1
+    return out

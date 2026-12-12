@@ -132,6 +132,10 @@ def _provenance(run_dir: Path) -> list[dict[str, object]]:
         run_dir, {ref for (_, ref), (completed, _) in samples.items() if completed}
     )
     counts: dict[tuple[str, str], list[int]] = {}
+    # What the requests asked of the entropy and which cards or controls served them,
+    # from the rows that record it (spec 9.5); rows written before have neither.
+    asked: dict[tuple[str, str], dict[str, None]] = {}
+    served: dict[tuple[str, str], dict[str, None]] = {}
     for (arm_id, ref), (completed, provenance) in samples.items():
         recorded = provenance.get("source_label")
         label = (
@@ -150,6 +154,13 @@ def _provenance(run_dir: Path) -> list[dict[str, object]]:
         if label == "quantum" and not clean:
             label = "unverified"
         values = counts.setdefault((arm_id, label), [0, 0, 0, 0])
+        conditioning = provenance.get("conditioning")
+        if isinstance(conditioning, str):
+            asked.setdefault((arm_id, label), {})[conditioning] = None
+        devices = provenance.get("entropy_devices")
+        for device in devices if isinstance(devices, list) else ():
+            if isinstance(device, str):
+                served.setdefault((arm_id, label), {})[device] = None
         values[0] += 1
         values[1] += int(ref in tainted_refs or row_reports_fallback)
         values[2] += int(ref in excluded)
@@ -163,6 +174,14 @@ def _provenance(run_dir: Path) -> list[dict[str, object]]:
             "tainted_samples": values[1],
             "excluded_samples": values[2],
             "failed_samples": values[3],
+            **(
+                {"conditioning": sorted(asked[(arm_id, label)])} if (arm_id, label) in asked else {}
+            ),
+            **(
+                {"entropy_devices": sorted(served[(arm_id, label)])}
+                if (arm_id, label) in served
+                else {}
+            ),
         }
         for (arm_id, label), values in sorted(counts.items())
     ]

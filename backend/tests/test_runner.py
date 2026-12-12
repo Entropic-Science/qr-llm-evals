@@ -615,4 +615,6 @@ def test_without_a_log_directory_no_request_asks_for_a_log(tmp_path: Path) -> No
     _orchestrator(
         _run_store(tmp_path), StubEngine(on_request=record), max_inflight=1
     ).run_generation()
-    assert seen and not any("qr_token_log" in x or "qr_request_id" in x for x in seen)
+    assert seen and not any("qr_token_log" in x for x in seen)
+    # the reply's id is sent all the same (spec 6.1)
+    assert all(isinstance(x["qr_request_id"], str) for x in seen)

@@ -393,6 +393,15 @@ def token_log_xargs(request_id: str) -> dict[str, Any]:
     return {"qr_token_log": True, "qr_request_id": request_id}  # nosec B105 - flags, no secret
 
 
+def reply_id_xargs(request_id: str) -> dict[str, Any]:
+    """``qr_request_id`` alone: the reply's identity, sent on every qr-llm request (spec 6.1).
+
+    qr-sampler forwards it to the entropy server as the reply id, which keeps
+    the reply on one card. It is a log argument, never part of the envelope.
+    """
+    return {"qr_request_id": request_id}
+
+
 def envelope_json(envelope: Mapping[str, Any]) -> str:
     """Canonical bytes (sorted keys, no whitespace) — what :func:`envelope_hash` hashes."""
     return json.dumps(dict(envelope), sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -492,8 +501,13 @@ def build_request_body(
         envelope = build_envelope(arm, ctx, overrides, conditioning=conditioning)
         if arm.sampling == "greedy":
             body["temperature"] = 0.0
-        elif token_log:
+        if token_log and arm.sampling != "greedy":
             envelope = {**envelope, **token_log_xargs(ctx.sample_ref(arm.id))}
+        else:
+            # The reply's identity (spec 6.1): the entropy server keeps one card
+            # per reply by it. Like the log flag it is not configuration, so it
+            # stays outside the envelope and every hash.
+            envelope = {**envelope, **reply_id_xargs(ctx.sample_ref(arm.id))}
         body.update(
             {
                 "logprobs": True,
@@ -545,6 +559,7 @@ __all__ = [
     "equivalence_violations",
     "on_raw_path",
     "pipeline_signature",
+    "reply_id_xargs",
     "request_seed",
     "sample_count",
     "sample_mean_se",

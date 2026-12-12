@@ -149,6 +149,36 @@
         "pipeline_pinned": {
           "title": "Pipeline Pinned",
           "type": "boolean"
+        },
+        "conditioning": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the request asked of the entropy: the canonical conditioning string (aes128;<key>;<discard_bits>) or raw:<reference>. Absent on older rows.",
+          "title": "Conditioning"
+        },
+        "entropy_devices": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The distinct cards or controls that served the sample's tokens, in order of first use, from the engine's token log. Absent when the log names none.",
+          "title": "Entropy Devices"
         }
       },
       "required": [

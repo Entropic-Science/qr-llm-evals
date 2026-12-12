@@ -464,6 +464,47 @@ def test_a_cancelled_sample_is_failed_and_never_a_clean_quantum_sample(tmp_path:
     }
 
 
+def test_the_ledger_names_the_asked_entropy_and_the_serving_sources(tmp_path: Path) -> None:
+    card = tmp_path / "arms" / "qrng" / "cards" / CARD
+    card.mkdir(parents=True)
+    aes = "aes128;" + "0" * 32 + ";80"
+    rows = [
+        {
+            "sample_ref": f"qrng/c/p{i}/0",
+            "finish_reason": "stop",
+            "provenance": {
+                "source_label": "quantum",
+                "quantum": True,
+                "conditioning": aes,
+                "entropy_devices": devices,
+            },
+        }
+        for i, devices in enumerate((["dragonfly-1"], ["dragonfly-0"], ["dragonfly-0"]))
+    ]
+    old = tmp_path / "arms" / "prng_seed_7" / "cards" / CARD
+    old.mkdir(parents=True)
+    (old / "generations.jsonl").write_text(
+        json.dumps(
+            {
+                "sample_ref": "prng_seed_7/c/p0/0",
+                "finish_reason": "stop",
+                "provenance": {"source_label": "seeded_prng"},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (card / "generations.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
+    )
+    by_arm = {row["arm_id"]: row for row in _provenance(tmp_path)}
+    assert by_arm["qrng"]["conditioning"] == [aes]
+    assert by_arm["qrng"]["entropy_devices"] == ["dragonfly-0", "dragonfly-1"]
+    # a row written before the fields has neither key in the ledger
+    assert "conditioning" not in by_arm["prng_seed_7"]
+    assert "entropy_devices" not in by_arm["prng_seed_7"]
+
+
 # ── a halt holds no key (AGENTS.md invariant 3) ───────────────────────────────
 
 

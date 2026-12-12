@@ -53,6 +53,23 @@ def quantum_claim(
     return is_quantum_source(source) and engine_fallback_delta == 0 and not engine_degraded
 
 
+def envelope_conditioning(envelope: Mapping[str, Any]) -> str | None:
+    """What ``envelope`` asks of the entropy, as ``Provenance.conditioning`` records it.
+
+    ``aes128;<key>;<discard_bits>`` (the canonical string of spec 2.1) on the
+    conditioned path, ``raw:<reference>`` on the raw path (``raw:ideal`` when no
+    reference is named, which means the ideal byte), and ``None`` for a request
+    that names no mode: a greedy arm, a provider arm.
+    """
+    mode = envelope.get("qr_conditioning_mode")
+    if mode == "aes128":
+        key = str(envelope.get("qr_conditioning_key", "")).lower()
+        return f"aes128;{key};{envelope.get('qr_conditioning_discard_bits')}"
+    if mode == "raw":
+        return f"raw:{envelope.get('qr_reference') or 'ideal'}"
+    return None
+
+
 def provenance_fields(
     arm: Arm,
     model: ModelRef,
@@ -64,8 +81,13 @@ def provenance_fields(
     engine_fallback_delta: int = 0,
     engine_degraded: bool = False,
     engine_last_source: str | None = None,
+    entropy_devices: list[str] | None = None,
 ) -> dict[str, Any]:
-    """The ``Provenance`` field dict for one generation (validated by ``store.schema.Provenance``)."""
+    """The ``Provenance`` field dict for one generation (validated by ``store.schema.Provenance``).
+
+    ``entropy_devices`` are the distinct cards or controls the token records
+    name, in order of first use (``None`` when they name none).
+    """
     if engine_fallback_delta < 0:
         raise ValueError("engine_fallback_delta must be >= 0")
     if model.provider != "qr_server" and pipeline_pinned:
@@ -92,11 +114,14 @@ def provenance_fields(
         "engine_last_source": engine_last_source,
         "determinism_tier": determinism_tier,
         "pipeline_pinned": pipeline_pinned,
+        "conditioning": envelope_conditioning(envelope),
+        "entropy_devices": list(entropy_devices) if entropy_devices else None,
     }
 
 
 __all__ = [
     "LABEL_TEXT",
+    "envelope_conditioning",
     "is_quantum_source",
     "label_for_source",
     "provenance_fields",

@@ -84,7 +84,7 @@ validation, has the OpenAI-style shape:
 | GET | `/cards/{id}/items` | none | `?offset=0&limit=50&told=` → `CardItemsResponse {card_id, listable, source, reason, total, offset, limit, told, items[]}` | A page of the card's prompts as the target model receives them, or why they cannot be listed before a run. See "Card prompts" below. `limit` is 1 to 100; `400` outside that, for a negative `offset` or an unknown `told`; `404` for unknown ids. |
 | GET | `/models` | none | → `ModelsResponse` | Catalogue rows (`pipeline_pinned`, `tps`, `key_slot`) + provider profiles + `default_tps_by_model`. |
 | POST | `/estimates` | none (IP bucket) | `StudyConfig` → `EstimatesResponse` | `by_arm[arm_id]` = `SelectionEstimate`; `totals`; `supervised` (observer hours, sessions, wall-clock incl. breaks) for supervised arms. Unknown card → `400 param=cards`. |
-| POST | `/readiness` | session or key | `ReadinessRequest {config, run_id?, throughput_probe?}` → `ReadinessReport` | Runs spec §2.7 in a worker thread. Equivalence refusal → `409 readiness_error`; engine unusable → `502`. With `run_id` the report is persisted on the run. |
+| POST | `/readiness` | session or key | `ReadinessRequest {config, run_id?, throughput_probe?}` → `ReadinessReport` | Runs spec §2.7 in a worker thread, and the checks of the entropy server's route (`checks`, below). Equivalence refusal → `409 readiness_error`; engine unusable → `502`. With `run_id` the report is persisted on the run. |
 | POST | `/config/parse` | none (IP bucket) | `ConfigParseRequest {text}` → `ConfigParseResponse {config, config_hash, unknown_cards, problems}` | Parses a study file (YAML or JSON, 1 to 200 000 characters) into a full `StudyConfig` with defaults filled in; used by "Load study file" on the setup page, and by every save there: after the page has written a study file it sends the same text to this route to learn whether the file will load back. The text holds no key. Text that opens with `{` is read as JSON first and as YAML only if it is not JSON. A file without a `design` block comes back without one. The setup page saves a study as it stands, so a file may hold a draft: a file that is well formed and only breaks rules that span several fields (references between models, arms, seeds and evals, and the `design` block checked against the arms and evals) is answered with `200`, the study, and those rules in `problems`, one entry per broken rule in the wording of the server's own check. `problems` is empty for a study that can be launched. Only this route accepts a draft; `/runs`, `/prereg/render` and every other route refuse one. A file saved by the web app's "Save study file" is read back unchanged: the returned `config_hash` is the hash of the study that was saved. `unknown_cards` lists the selected evals this registry does not have; they do not make the file invalid. Stores nothing and calls no engine. `400 param=text` for text that is not YAML or JSON, that holds a value no parser can build (a date that does not exist) or is nested too deeply, that does not hold an object, or that is not a study configuration (a missing or mistyped field, an unknown setting, an arm whose own settings contradict each other); the message of the last names the first problem as `<location>: <message>` (for example `arms.0.sampling: …`) and the number of problems in all. See "Study files with problems" below. |
 | POST | `/prereg/render` | none (IP bucket) | `PreregRenderRequest {config, readiness?, expectations?}` → `PreregRenderResponse {markdown, prereg_hash, config_hash, plan_hash, plan}` | Renders the pre-registration of the study as it stands and returns the statistical plan it was built with. Stores nothing and calls no engine. A study with a `design` block is rendered from the designed template and its `plan.design` holds the generated hypotheses, the Holm family sizes and each hypothesis's sample-size rating; a study without one is rendered from the legacy template and its plan has no `design` key. `expectations`, when sent, must equal `config.expectations` (`400 param=expectations`). `400 param=config` with the reason when the plan refuses the study, for example a confirmatory outcome the harness cannot compute, a margin that cannot stand, or more tests than the permutation cap allows. The setup page's Review step calls this route to show the three hashes. |
 | POST | `/judge/check` | session (IP bucket) | `JudgeCheckRequest {judge, api_key}` → `JudgeCheckResponse {ok, status, model, detail}` | One short Messages API call with the study's judge settings and the caller's own Anthropic key, to catch a wrong key, an unknown model id or a refused parameter before launch. The key is used for that call and dropped; it is never stored or logged. A provider refusal is a `200` with `ok: false`, the provider's status and its error text. |
@@ -379,7 +379,51 @@ of its completed reply, or of its last attempt when none completed.
 `excluded_samples` counts the samples the clean analysis leaves out. The two
 differ for a sample whose failed attempt was tried again and completed: it is
 tainted and not excluded. `failed_samples` counts the samples without a
-completed reply.
+completed reply. A row also has `conditioning`, the distinct values of what
+its samples asked of the entropy (`aes128;<key>;<discard_bits>` or
+`raw:<reference>`), and `entropy_devices`, the cards or controls that served
+them, when the generation rows record them; rows written before have neither
+key.
+
+### Records of the entropy server's route
+
+- Every request to the qr-llm engine carries `vllm_xargs.qr_request_id`, the
+  sample's join key (spec 6.1): the entropy server keeps a reply on one card
+  by it. Like `qr_token_log` it is outside the envelope, so it moves no
+  envelope, config or plan hash.
+- A line of `tier0.jsonl` may carry what the entropy server reported for the
+  token's draw: `entropy_device` (the card or control that served it),
+  `conditioning` (the canonical string applied, conditioned draws only),
+  `keying` (`seed`, `reply` or `nonce`, controls only), `sample_mean` (the
+  draw's byte mean) and, for the reference, `ref_kind` (asked), `ref_applied`
+  (what drove `u`; `frozen` for a `sliding` request while the window fills),
+  `ref_mean`, `ref_se`, `z_frozen`, `z_sliding`, `ref_fingerprint`,
+  `ref_window` and `ref_fill`. Each key is left out when the engine's token
+  log has no value for it, so lines written before have none of them.
+- `Provenance` (in each generation row) may carry `conditioning`, what the
+  request asked of the entropy, and `entropy_devices`, the distinct sources
+  that served the sample's tokens in order of first use. Both are left out
+  when empty.
+- `ReadinessReport.checks` lists the checks of the entropy server's route,
+  `{name, arm_id, ok, detail}`: `server_control` (a keyed same-route control's
+  token rows name the control and `keying: seed`), `same_route_equivalence`
+  (a quantum arm's envelope and each same-route control's differ only in
+  `qr_entropy_source_type`, `qr_seed` and, on a pinned raw quantum arm,
+  `qr_entropy_card`), `route_test` (the in-engine `seeded_prng` and the
+  server's `qbert_prng_uniform` give equal `sample_mean` and `u_value` at
+  every shared token position for one seed, raw, ideal reference),
+  `raw_reference` (a raw arm's tokens carry the registered fingerprint and
+  window, a probe per registered card) and `conditioning_applied` (a
+  conditioned arm's tokens carry the registered canonical string). A failed
+  check makes its arm unavailable with the same text as reason.
+  `ReadinessReport.warnings` holds findings that leave the arms available,
+  for now a `max_inflight` below the number of arms. Both keys are left out
+  when empty.
+- An analysis of a run whose tokens asked for the `frozen` or `sliding`
+  reference writes the descriptive table `tier0_raw_reference`: per arm the
+  referenced tokens, those served another reference than they asked (the
+  cold start), and those that do not carry the fingerprint hash or window the
+  study registers. It tests nothing and leaves nothing out.
 
 ### Records in the run folder and the bundle
 

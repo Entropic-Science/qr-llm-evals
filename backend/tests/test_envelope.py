@@ -35,6 +35,7 @@ from qr_llm_evals.models.envelope import (
     envelope_hash,
     envelope_json,
     equivalence_violations,
+    reply_id_xargs,
     sample_count,
     token_log_xargs,
     validate_overrides,
@@ -669,7 +670,11 @@ def test_request_body_common_pins() -> None:
     assert body["chat_template_kwargs"] == {"enable_thinking": True}
     assert body["request_id"] == "prng_seed_7/c/p/2/told_qrng"
     assert body["priority"] == 5
-    assert body["vllm_xargs"] == build_envelope(STUDY1_ARMS["prng_seed_7"], ctx)
+    # the envelope, and the reply's id outside it (spec 6.1)
+    assert body["vllm_xargs"] == {
+        **build_envelope(STUDY1_ARMS["prng_seed_7"], ctx),
+        "qr_request_id": "prng_seed_7/c/p/2/told_qrng",
+    }
     assert "temperature" not in body
     assert not any(k.startswith("qr_") for k in body), "qr_* keys only inside vllm_xargs"
 
@@ -679,7 +684,10 @@ def test_request_body_greedy_sets_temperature_zero() -> None:
         _arm("g", sampling="greedy", source="prng_system"), QR_LLM, CTX, MESSAGES
     )
     assert body["temperature"] == 0.0
-    assert body["vllm_xargs"] == {"qr_bypass": True}
+    assert body["vllm_xargs"] == {
+        "qr_bypass": True,
+        "qr_request_id": "g/creative_diversity/p0001/0",
+    }
 
 
 def test_request_body_non_streaming_has_no_stream_options() -> None:
@@ -761,7 +769,9 @@ def test_token_log_keys_ride_the_request_not_the_hashed_envelope() -> None:
     plain = build_request_body(arm, QR_LLM, ctx, MESSAGES)
     logged = build_request_body(arm, QR_LLM, ctx, MESSAGES, token_log=True)
 
-    assert plain["vllm_xargs"] == envelope
+    # every request names its reply; only the log flag is added when the log is asked for
+    assert plain["vllm_xargs"] == {**envelope, "qr_request_id": "prng_seed_7/c/p/2"}
+    assert reply_id_xargs("a/b") == {"qr_request_id": "a/b"}
     assert logged["vllm_xargs"] == {
         **envelope,
         "qr_token_log": True,
@@ -781,4 +791,4 @@ def test_a_greedy_arm_asks_for_no_token_log() -> None:
     ctx = SampleContext(card_id="c", prompt_id="p", epoch=0, max_tokens=8)
     greedy = _arm("greedy_prng", sampling="greedy", source="prng_system")
     body = build_request_body(greedy, QR_LLM, ctx, MESSAGES, token_log=True)
-    assert body["vllm_xargs"] == {"qr_bypass": True}
+    assert body["vllm_xargs"] == {"qr_bypass": True, "qr_request_id": "greedy_prng/c/p/0"}

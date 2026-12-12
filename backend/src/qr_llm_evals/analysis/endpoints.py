@@ -37,8 +37,10 @@ from qr_llm_evals.cards.endpoint_meta import in_range
 from qr_llm_evals.cards.statistical_plan import Contrast, EndpointPlan, StatisticalPlan
 from qr_llm_evals.store.artifacts import iter_jsonl
 from qr_llm_evals.tier0.endpoints import (
+    RAW_REFERENCE_TABLE,
     mmd_inputs,
     pit_residuals,
+    raw_reference_table,
     stream_deviation_table,
     topk_coverage,
 )
@@ -104,6 +106,9 @@ class AnalysisData:
     #: generation rows of its own, so the load carries what the exclusion rule needs.
     #: A data set built by hand has none, and every taint then excludes.
     completed: frozenset[str] = frozenset()
+    #: The frozen study's conditioning block (``study.json``), for the raw-reference
+    #: report. ``None`` for a study without the block or a run read without its study.
+    conditioning: dict[str, Any] | None = None
 
 
 def _read_object(path: Path) -> dict[str, Any]:
@@ -222,7 +227,15 @@ def load_data(run_dir: Path, *, include_tainted: bool = False) -> AnalysisData:
         questionnaires=list(iter_jsonl(run_dir / "questionnaires.jsonl")),
         top_logprobs=depth if isinstance(depth, int) and not isinstance(depth, bool) else None,
         completed=completed,
+        conditioning=_study_conditioning(run_dir),
     )
+
+
+def _study_conditioning(run_dir: Path) -> dict[str, Any] | None:
+    """The conditioning block of the frozen study the run belongs to (``studies/<id>/study.json``)."""
+    config = _read_object(run_dir.parent.parent / "study.json").get("config")
+    block = config.get("conditioning") if isinstance(config, dict) else None
+    return block if isinstance(block, dict) else None
 
 
 def tainted_refs(run_dir: Path) -> set[str]:
@@ -624,6 +637,26 @@ def _source_guessing_block(
     return {"chance_test": chance, "outside_observer": observer, "privileged_access": privileged}
 
 
+def _raw_reference_table(data: AnalysisData) -> Table | None:
+    """Spec 9.5: whether the raw arms' tokens carry the registered fingerprint and window.
+
+    Present only for a run with tokens under the frozen or sliding reference.
+    It reports; nothing is left out because of it.
+    """
+    pooled: dict[str, list[Tier0Record]] = defaultdict(list)
+    for by_arm in data.tier0.values():
+        for arm, records in by_arm.items():
+            pooled[arm].extend(records)
+    block = data.conditioning or {}
+    fingerprints = block.get("fingerprints")
+    window = block.get("window_draws")
+    return raw_reference_table(
+        pooled,
+        fingerprints=fingerprints if isinstance(fingerprints, dict) else None,
+        window_draws=window if isinstance(window, int) and not isinstance(window, bool) else None,
+    )
+
+
 def _topk_coverage_table(data: AnalysisData) -> Table | None:
     """Per-arm share of sampled tokens inside the run's returned top-k (no fixed 20)."""
     if data.top_logprobs is None or not data.tier0:
@@ -836,6 +869,9 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
     coverage = _topk_coverage_table(data)
     if coverage is not None:
         tables["tier0_topk_coverage"] = coverage
+    raw_reference = _raw_reference_table(data)
+    if raw_reference is not None:
+        tables[RAW_REFERENCE_TABLE] = raw_reference
 
     if data.questionnaires:
         tables["questionnaire_descriptives_by_belief"] = {

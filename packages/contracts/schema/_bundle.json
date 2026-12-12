@@ -4516,6 +4516,36 @@
         "pipeline_pinned": {
           "title": "Pipeline Pinned",
           "type": "boolean"
+        },
+        "conditioning": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the request asked of the entropy: the canonical conditioning string (aes128;<key>;<discard_bits>) or raw:<reference>. Absent on older rows.",
+          "title": "Conditioning"
+        },
+        "entropy_devices": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The distinct cards or controls that served the sample's tokens, in order of first use, from the engine's token log. Absent when the log names none.",
+          "title": "Entropy Devices"
         }
       },
       "required": [
@@ -4710,6 +4740,47 @@
       "title": "QuotaView",
       "type": "object"
     },
+    "ReadinessCheck": {
+      "additionalProperties": false,
+      "description": "One check of the entropy server's route, for one arm (spec 9.3).\n\nA check that fails makes its arm unavailable with the same text as reason.",
+      "properties": {
+        "name": {
+          "enum": [
+            "server_control",
+            "same_route_equivalence",
+            "route_test",
+            "raw_reference",
+            "conditioning_applied"
+          ],
+          "title": "Name",
+          "type": "string"
+        },
+        "arm_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9_]+$",
+          "title": "Arm Id",
+          "type": "string"
+        },
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "detail": {
+          "maxLength": 4000,
+          "title": "Detail",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "arm_id",
+        "ok",
+        "detail"
+      ],
+      "title": "ReadinessCheck",
+      "type": "object"
+    },
     "ReadinessReport": {
       "additionalProperties": false,
       "description": "Result of ``POST /api/readiness`` (spec §2.7).",
@@ -4774,6 +4845,22 @@
           ],
           "default": null,
           "title": "Measured Tps"
+        },
+        "checks": {
+          "description": "Checks of the entropy server's route; absent when the study needs none.",
+          "items": {
+            "$ref": "#/$defs/ReadinessCheck"
+          },
+          "title": "Checks",
+          "type": "array"
+        },
+        "warnings": {
+          "description": "Findings that leave every arm available.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
         }
       },
       "required": [
@@ -6988,6 +7075,182 @@
           ],
           "default": null,
           "title": "Is Fallback"
+        },
+        "entropy_device": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The card or control that served the draw.",
+          "title": "Entropy Device"
+        },
+        "conditioning": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Canonical string of the conditioning applied (conditioned draws only).",
+          "title": "Conditioning"
+        },
+        "keying": {
+          "anyOf": [
+            {
+              "maxLength": 16,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How a control keyed its bytes: seed, reply, nonce.",
+          "title": "Keying"
+        },
+        "sample_mean": {
+          "anyOf": [
+            {
+              "maximum": 255,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Mean of the draw's bytes, the amplifier's input.",
+          "title": "Sample Mean"
+        },
+        "ref_kind": {
+          "anyOf": [
+            {
+              "maxLength": 16,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Reference asked.",
+          "title": "Ref Kind"
+        },
+        "ref_applied": {
+          "anyOf": [
+            {
+              "maxLength": 16,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Reference that drove u (cold start: frozen).",
+          "title": "Ref Applied"
+        },
+        "ref_mean": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ref Mean"
+        },
+        "ref_se": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ref Se"
+        },
+        "z_frozen": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Z Frozen"
+        },
+        "z_sliding": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Z Sliding"
+        },
+        "ref_fingerprint": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "SHA-256 of the serving source's fingerprint.",
+          "title": "Ref Fingerprint"
+        },
+        "ref_window": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The server's window W.",
+          "title": "Ref Window"
+        },
+        "ref_fill": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Draws in the window.",
+          "title": "Ref Fill"
         }
       },
       "required": [

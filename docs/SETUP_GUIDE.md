@@ -1154,7 +1154,8 @@ apply to it.
 
   The harness only reads the directory; do not give it write access. With the
   directory set, every generation on the engine asks for its log
-  (`qr_token_log`, `qr_request_id`), and readiness reports `tier0_source:
+  (`qr_token_log`; the log is named after `qr_request_id`, which every
+  request carries), and readiness reports `tier0_source:
   engine_log` once a probe's file appears. Without the records the acquisition
   path is `api_logprobs`: label it degraded; PIT residuals (T0-a) and
   stream-deviation T4-l are unavailable, not approximated.
@@ -1204,6 +1205,25 @@ apply to it.
   for a study without the block), so a token draws that many bytes whatever
   the engine's process defaults are, and the engine's environment no longer
   carries `QR_PRESET`.
+- **DEP-4**: the checks of the entropy server's route read the engine's token
+  log, so they need DEP-1. Readiness probes every arm that draws from the
+  entropy server and has something to confirm: a keyed same-route control
+  must be served by its control with `keying: seed` (a Qbert0G and a
+  qr-sampler of the keyed controls); a conditioned arm's tokens must carry the
+  canonical string of the study's block; a raw arm with a `frozen` or
+  `sliding` reference is probed once per registered card, pinned, and its
+  tokens must carry the fingerprint hash and window the study registers. A
+  study with a `prng_uniform` arm also runs the route test: one reply on the
+  in-engine `seeded_prng` and one on `qbert_prng_uniform`, with one seed, raw
+  and the ideal reference, whose draws must be equal at every token position.
+  That needs the `qbert_prng_uniform` instance in `QR_ENTROPY_SOURCE_INSTANCES`
+  and `QR_PREINIT_ENTROPY_SOURCES`, bound to a key of Qbert0G's `prng_uniform`
+  control. A failed check makes the arm unavailable and the readiness panel
+  shows why. What the server computes, how a card is characterised and how
+  `u` is recomputed from a token's record is Qbert0G's `docs/INSTRUMENT.md`;
+  this guide does not repeat it. Set `QR_EVALS_MAX_INFLIGHT` to at least the
+  number of arms, or readiness warns that the arms of a matched set cannot
+  all be in flight together.
 - **Stop/go**: absent primary measurements or required dependencies require a
   documented protocol decision before preregistration. Never silently count
   missing tests as evidence for a null effect. Do not claim consciousness

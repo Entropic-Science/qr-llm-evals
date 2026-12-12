@@ -18,6 +18,13 @@ Six steps, in order, against the shared vLLM + qr-sampler on loopback:
    degraded ``api_logprobs``; a bent ``qr_population_mean`` accepted on the seeded
    source ⇒ ε arms available (the stand-in for the DEP-2 epsilon hook).
 6. Throughput probe (opt-in) — :mod:`~qr_llm_evals.readiness.throughput`.
+7. The entropy server's route (spec 8.5, 9.3) —
+   :mod:`~qr_llm_evals.readiness.server_route`: what the token rows of the
+   server-drawn arms say (the serving control and its keying, the applied
+   conditioning, a raw arm's reference), the stricter equivalence of a quantum
+   arm and its same-route controls, and the route test. A failure makes the
+   arm unavailable; every result is in ``ReadinessReport.checks``. The report
+   also warns when ``max_inflight`` is below the number of arms.
 
 The report is persisted through the store when a ``RunStore`` is given
 (``readiness.json`` plus the ``readiness`` / ``tier0_source`` /
@@ -71,13 +78,22 @@ from qr_llm_evals.readiness.determinism import (
 from qr_llm_evals.readiness.probe import (
     REQUEST_ID_PREFIX,
     EngineProbe,
+    ProbeResult,
     probe_context,
     request_id,
+)
+from qr_llm_evals.readiness.server_route import (
+    RouteFindings,
+    check_equivalence,
+    check_raw_references,
+    check_route,
+    check_server_arms,
+    inflight_warning,
 )
 from qr_llm_evals.readiness.throughput import DEFAULT_STREAMS, DEFAULT_TOKENS, measure_throughput
 from qr_llm_evals.store.schema import ArmReadiness, EntropyHealth, ReadinessReport
 from qr_llm_evals.store.store import RunStore
-from qr_llm_evals.tier0.acquire import engine_log_path
+from qr_llm_evals.tier0.acquire import AcquisitionError, engine_log_path, parse_engine_log
 
 logger = logging.getLogger("qr_llm_evals.readiness")
 
@@ -130,6 +146,8 @@ class ReadinessConfig:
     request_timeout_s: float = 120.0
     health_timeout_s: float = 5.0
     token_log_wait_s: float = 2.0
+    #: The run's in-flight cap; below the number of arms the report warns (spec 9.3).
+    max_inflight: int | None = None
 
     @classmethod
     def from_settings(
@@ -142,6 +160,7 @@ class ReadinessConfig:
             tier2_replay_active=settings.tier2_replay_active,
             top_logprobs=settings.top_logprobs,
             throughput_probe=throughput_probe,
+            max_inflight=settings.max_inflight,
         )
 
 
@@ -377,7 +396,17 @@ def run_readiness(
                 None if measured_tps is None else f"{measured_tps:.1f}",
             )
 
-    arms = _annotate(arms, study, outcome.tier, epsilon_supported)
+    # 7. the entropy server's route (spec 8.5, 9.3): only arms that are still available
+    route = RouteFindings()
+    if equivalence_ok:
+        route = check_server_route(
+            probe, study, config, envelopes, accepted, outcome.tier, sleep=sleep, perf=perf
+        )
+    warning = inflight_warning(study, config.max_inflight)
+    if warning is not None:
+        logger.warning("readiness: %s", warning)
+
+    arms = route.apply(_annotate(arms, study, outcome.tier, epsilon_supported))
     report = ReadinessReport(
         at=now(),
         entropy=entropy,
@@ -387,12 +416,49 @@ def run_readiness(
         tier0_source=tier0_source,
         epsilon_supported=epsilon_supported,
         measured_tps=measured_tps,
+        checks=route.checks,
+        warnings=[] if warning is None else [warning],
     )
     if run_store is not None:
         persist(report, run_store)
     if violations:
         raise EquivalenceError(violations, report)
     return report
+
+
+def check_server_route(
+    probe: EngineProbe,
+    study: StudyConfig,
+    config: ReadinessConfig,
+    envelopes: dict[str, dict[str, Any]],
+    accepted: dict[str, bool],
+    tier: str,
+    *,
+    sleep: Sleep = time.sleep,
+    perf: Callable[[], float] = time.perf_counter,
+) -> RouteFindings:
+    """The checks of :mod:`~qr_llm_evals.readiness.server_route`, on the accepted arms."""
+
+    def read_rows(result: ProbeResult) -> tuple[list[dict[str, Any]], str | None]:
+        if config.token_log_dir is None:
+            return [], "QR_EVALS_TOKEN_LOG_DIR is unset, so the engine's token log is not read"
+        path = engine_log_path(Path(config.token_log_dir), result.request_id)
+        if not _wait_for(path, timeout_s=config.token_log_wait_s, sleep=sleep, perf=perf):
+            return [], f"no token log appeared at {path}"
+        try:
+            return parse_engine_log(path), None
+        except AcquisitionError as err:
+            return [], str(err)
+
+    findings = RouteFindings()
+    check_equivalence(study, envelopes, findings)
+    check_server_arms(probe, study, accepted, read_rows, findings)
+    check_raw_references(probe, study, accepted, read_rows, findings)
+    check_route(probe, study, accepted, read_rows, findings, tier=tier)
+    for check in findings.checks:
+        log = logger.info if check.ok else logger.warning
+        log("readiness: %s %s ok=%s (%s)", check.name, check.arm_id, check.ok, check.detail)
+    return findings
 
 
 def _accepted_probe_arm(
@@ -516,6 +582,7 @@ __all__ = [
     "ReadinessError",
     "detect_epsilon_support",
     "detect_tier0_source",
+    "check_server_route",
     "fetch_entropy_health",
     "persist",
     "run_readiness",

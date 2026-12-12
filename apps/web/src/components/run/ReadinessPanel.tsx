@@ -1,6 +1,17 @@
 import type { ReadinessReport } from "@qr-evals/contracts";
 import { Badge } from "../Badge";
 
+type ReadinessCheck = NonNullable<ReadinessReport["checks"]>[number];
+
+/** What each check of the entropy server's route confirms (spec 8.5, 9.3). */
+export const CHECK_LABELS: Record<ReadinessCheck["name"], string> = {
+  server_control: "Server reports keyed pseudo-random bytes",
+  same_route_equivalence: "Same envelope as the quantum arm but for source and seed",
+  route_test: "Route test: engine and server draw the same bytes",
+  raw_reference: "Registered fingerprint and window",
+  conditioning_applied: "Registered conditioning applied",
+};
+
 export function ReadinessPanel({ readiness, tier0Source, determinismTier }: { readiness: ReadinessReport | null | undefined; tier0Source: string | null | undefined; determinismTier: string | null | undefined }) {
   const arms = Object.entries(readiness?.arms ?? {});
   return <section className="run-panel readiness-panel" aria-labelledby="readiness-title">
@@ -11,6 +22,8 @@ export function ReadinessPanel({ readiness, tier0Source, determinismTier }: { re
       <div><dt>Entropy RPC</dt><dd>{readiness ? (readiness.entropy.rpc_ok ? "reachable" : "unavailable") : "unavailable"}</dd></div>
       <div><dt>Engine fallbacks</dt><dd className="data-value">{readiness?.entropy.fallback_count ?? "unavailable"}</dd></div>
     </dl>
+    {(readiness?.warnings ?? []).map((warning) => <p key={warning} className="run-alert run-alert--warning" role="note">{warning}</p>)}
+    {(readiness?.checks?.length ?? 0) > 0 && <ul className="readiness-arms readiness-checks" aria-label="Entropy server route checks">{readiness?.checks?.map((check, i) => <li key={`${check.name}-${check.arm_id}-${i}`}><code>{check.arm_id}</code><span>{CHECK_LABELS[check.name] ?? check.name}: {check.ok ? "passed" : "failed"} — {check.detail}</span></li>)}</ul>}
     {arms.length > 0 ? <ul className="readiness-arms">{arms.map(([armId, arm]) => <li key={armId}><code>{armId}</code><span>{arm?.available ? "available" : `unavailable${arm?.reason ? ` — ${arm.reason}` : ""}`}</span></li>)}</ul> : <p className="run-unavailable">Per-arm readiness unavailable.</p>}
   </section>;
 }

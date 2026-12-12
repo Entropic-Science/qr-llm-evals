@@ -273,8 +273,32 @@ class ArmReadiness(_Record):
     )
 
 
+#: The checks of the entropy server's route (spec 8.5, 9.3), by name.
+ReadinessCheckName = Literal[
+    "server_control",
+    "same_route_equivalence",
+    "route_test",
+    "raw_reference",
+    "conditioning_applied",
+]
+
+
+class ReadinessCheck(_Record):
+    """One check of the entropy server's route, for one arm (spec 9.3).
+
+    A check that fails makes its arm unavailable with the same text as reason.
+    """
+
+    name: ReadinessCheckName
+    arm_id: ArmId
+    ok: bool
+    detail: str = Field(max_length=4000)
+
+
 class ReadinessReport(_Record):
     """Result of ``POST /api/readiness`` (spec §2.7)."""
+
+    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset({"checks", "warnings"})
 
     at: AwareDatetime
     entropy: EntropyHealth
@@ -286,10 +310,19 @@ class ReadinessReport(_Record):
     tier0_source: Tier0Source
     epsilon_supported: bool
     measured_tps: float | None = Field(default=None, gt=0)
+    checks: list[ReadinessCheck] = Field(
+        default_factory=list,
+        description="Checks of the entropy server's route; absent when the study needs none.",
+    )
+    warnings: list[str] = Field(
+        default_factory=list, description="Findings that leave every arm available."
+    )
 
 
 class Provenance(_Record):
     """Where a sample's randomness came from (spec §4.4, AGENTS.md invariant 2)."""
+
+    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset({"conditioning", "entropy_devices"})
 
     model_id: ModelId
     served_name: str
@@ -307,6 +340,21 @@ class Provenance(_Record):
     engine_last_source: str | None = None
     determinism_tier: DeterminismTier
     pipeline_pinned: bool
+    conditioning: str | None = Field(
+        default=None,
+        max_length=160,
+        description=(
+            "What the request asked of the entropy: the canonical conditioning string "
+            "(aes128;<key>;<discard_bits>) or raw:<reference>. Absent on older rows."
+        ),
+    )
+    entropy_devices: list[str] | None = Field(
+        default=None,
+        description=(
+            "The distinct cards or controls that served the sample's tokens, in order of "
+            "first use, from the engine's token log. Absent when the log names none."
+        ),
+    )
 
     @model_validator(mode="after")
     def _never_label_prng_as_quantum(self) -> Provenance:
@@ -485,6 +533,8 @@ __all__ = [
     "JudgeRow",
     "Progress",
     "Provenance",
+    "ReadinessCheck",
+    "ReadinessCheckName",
     "ReadinessReport",
     "ResultFlag",
     "Run",
