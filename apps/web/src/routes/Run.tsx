@@ -75,8 +75,13 @@ export function controlAccepted(action: RunControlRequest["action"], state: stri
   return `Run is ${state}.`;
 }
 
+/** The page of one run. Another run in the address is another page: nothing the stream said of the first stays. */
 export function Run({ params }: RouteProps) {
   const runId = decodeURIComponent(params.runId);
+  return <RunRecord key={runId} runId={runId} />;
+}
+
+function RunRecord({ runId }: { runId: string }) {
   const queryClient = useQueryClient();
   const hostToken = useMemo(() => getHostToken(runId), [runId]);
   const queryKey = ["run", runId] as const;

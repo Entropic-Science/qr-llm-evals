@@ -273,6 +273,25 @@ describe("Run page: the event stream", () => {
     expect(screen.getByText("2 of 300 tokens fell back")).toBeInTheDocument();
   });
 
+  it("starts afresh for another run in the address: nothing the stream said of the first one stays", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const page = (runId: string) => <QueryClientProvider client={client}><Run params={{ runId }} /></QueryClientProvider>;
+    const view = render(page(RUN_ID));
+    expect(await screen.findByText("running")).toBeInTheDocument();
+    act(() => source().emit("run.progress", { done: 3, total: 8, ...counts(3) }));
+    act(() => source().emit("taint", { kind: "engine_fallback", sample_ref: "qrng/poetry/p1/0", detail: "2 of 300 tokens fell back", at: "2026-11-22T13:00:00Z" }));
+    expect(cell()).toBe("3 / 8");
+    const first = source();
+    served.view = runView({ run_id: "run-other", state: "paused" });
+    view.rerender(page("run-other"));
+    expect(await screen.findByText("run-other")).toBeInTheDocument();
+    expect(first.closed).toBe(true);
+    await waitFor(() => expect(String(source().url)).toContain("/runs/run-other/events"));
+    expect(screen.getByText("Progress is unavailable until the runner reports its first work unit.")).toBeInTheDocument();
+    expect(screen.queryByText("1 taint recorded")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Recent activity" })).queryAllByRole("listitem")).toHaveLength(0);
+  });
+
   it("lists no reply text under way among the recent activity", async () => {
     renderRun();
     expect(await screen.findByText("running")).toBeInTheDocument();
