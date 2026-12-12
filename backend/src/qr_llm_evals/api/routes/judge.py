@@ -20,7 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from qr_llm_evals.api.deps import CurrentUser, State
 from qr_llm_evals.api.ratelimit import enforce
 from qr_llm_evals.api.schema import JudgeCheckRequest, JudgeCheckResponse
-from qr_llm_evals.client.anthropic_judge import JudgeError, JudgeRequest
+from qr_llm_evals.client.anthropic_judge import NO_RETRY, JudgeError, JudgeRequest
 from qr_llm_evals.runner.judge_phase import judge_client
 
 log = logging.getLogger("qr_llm_evals.api.judge")
@@ -36,11 +36,11 @@ async def check_judge(
     body: JudgeCheckRequest, request: Request, user: CurrentUser, state: State
 ) -> JudgeCheckResponse:
     enforce(state.limiter, request, scope="judge-check")
-    client = judge_client(body.judge, body.api_key, transport=state.judge_transport, sleep=False)
-    client.max_retries = 0
+    client = judge_client(body.judge, body.api_key, transport=state.judge_transport, retry=NO_RETRY)
     check = JudgeRequest(system=CHECK_SYSTEM, user=CHECK_USER, judge_run_id="judge-check")
     try:
-        reply = await run_in_threadpool(client.judge, check)
+        with client:
+            reply = await run_in_threadpool(client.judge, check)
     except JudgeError as err:
         log.info(
             "judge check refused",

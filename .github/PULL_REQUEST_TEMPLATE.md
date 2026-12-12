@@ -12,7 +12,7 @@
 
 - [ ] **Free generation** — the task elicits open-ended text, not a forced choice
 - [ ] **Per-prompt statistic from k ≥ 10 samples** — the endpoint is computed per prompt over ≥ 10 generations
-- [ ] **Judge is fixed** — temperature 0, frozen rubric hash, a *different* model than the target
+- [ ] **Judge is fixed** — `temperature: 0` declared on the card, frozen rubric hash, a *different* model than the target
 - [ ] **Card declares** `thinking`, `k`, `max_tokens`, `tier`, `engine`
 - [ ] **Dataset revision pinned** (HF revision / commit / content hash)
 - [ ] **Estimates derived per `docs/add-an-eval.md`** (tokens, wall-clock, observer-hours) and shown in the card

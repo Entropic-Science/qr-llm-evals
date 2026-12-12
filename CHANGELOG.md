@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- The judge phase judges an eval matched set by matched set, in the order of
+  the schedule, and no longer arm by arm, so a change at the judge's provider
+  during the hours of judging reaches every arm alike. Several judge calls run
+  at a time (`QR_EVALS_JUDGE_CONCURRENCY`, default 4); they are started and
+  stored in schedule order whatever the number is. A rate limit is waited out
+  as the provider's `retry-after` asks, by all calls together, and a failing
+  provider is asked again with a wait that doubles (six times, about two
+  minutes) before a judgement is stored as failed; before, the retries went
+  out at once. Every judge row stores the model id the judge's API named in
+  its reply (`served_model`). A study with a `design` or a `conditioning`
+  block must name a judge model that cannot move: a dated snapshot or an id
+  the provider publishes as fixed (`claude-haiku-5-5`, the default, is one).
+  The documents no longer say that the study judge runs at temperature 0:
+  current Claude models refuse the parameter and none is sent unless the
+  study sets one.
 - The raw path is shelved: the thesis template runs the AES trio only, and no raw arm runs
   in the study or its smoke tests (the harness still reads a study file with raw arms).
   Study 1 is archived unchanged as the pinned legacy record (never run);

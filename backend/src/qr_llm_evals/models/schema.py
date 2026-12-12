@@ -457,6 +457,39 @@ class CardSelection(_Strict):
 DEFAULT_JUDGE_MODEL = "claude-haiku-5-5"
 JudgeThinking = Literal["disabled", "model_default"]
 
+#: Claude model ids that name one model for good. Anthropic publishes these
+#: without a date, and no second name moves between them. An id that is not
+#: here and has no date may be an alias that the provider points at a newer
+#: snapshot one day (``claude-haiku-4-5`` is one: its snapshot is
+#: ``claude-haiku-4-5-20251001``). Add an id only when the provider's model
+#: list gives it as the full id.
+FIXED_JUDGE_MODELS: frozenset[str] = frozenset(
+    {
+        "claude-haiku-5-5",
+        "claude-sonnet-4-6",
+        "claude-sonnet-5",
+        "claude-sonnet-5-5",
+        "claude-opus-4-6",
+        "claude-opus-4-7",
+        "claude-opus-4-8",
+        "claude-opus-5",
+        "claude-opus-5-5",
+        "claude-fable-5",
+        "claude-fable-5-1",
+        "claude-fable-5-2",
+        "claude-mythos-5",
+        "claude-mythos-5-1",
+        "claude-mythos-5-2",
+    }
+)
+#: A dated snapshot ends with the day it was cut: ``-YYYYMMDD``.
+_DATED_MODEL_RE = re.compile(r"-20\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$")
+
+
+def judge_model_pinned(model: str) -> bool:
+    """True when ``model`` names one model for good: a dated snapshot or a fixed id."""
+    return model in FIXED_JUDGE_MODELS or _DATED_MODEL_RE.search(model) is not None
+
 
 class JudgeSpec(_Strict):
     """The study's shared judge: an Anthropic Messages API call on the user's own key.
@@ -467,7 +500,15 @@ class JudgeSpec(_Strict):
     """
 
     provider: Literal["anthropic"] = "anthropic"
-    model: str = Field(default=DEFAULT_JUDGE_MODEL, min_length=1)
+    model: str = Field(
+        default=DEFAULT_JUDGE_MODEL,
+        min_length=1,
+        description=(
+            "The exact model id sent with every judge call. A study with a design or a "
+            "conditioning block must name one that cannot move: a dated snapshot "
+            "(-YYYYMMDD) or an id the provider publishes as fixed."
+        ),
+    )
     temperature: float | None = Field(
         default=None,
         ge=0,
@@ -669,8 +710,25 @@ class StudyConfig(_Strict):
             if arm.study_seed is not None and arm.study_seed not in self.seeds:
                 problems.append(f"arm {arm.id!r} study_seed {arm.study_seed} not in seeds")
         problems.extend(self._conditioning_problems())
+        problems.extend(self._judge_problems())
         _settle(problems, info)
         return self
+
+    def _judge_problems(self) -> list[str]:
+        """A study with a design or a conditioning block names a judge model that cannot move.
+
+        A study without either block is from before the rule and keeps what it names.
+        """
+        if self.design is None and self.conditioning is None:
+            return []
+        if judge_model_pinned(self.judge.model):
+            return []
+        return [
+            f"judge.model {self.judge.model!r} is not a pinned model id: name a dated "
+            "snapshot (an id that ends in -YYYYMMDD) or an id the provider publishes as "
+            f"fixed ({', '.join(sorted(FIXED_JUDGE_MODELS))}), so that every reply of the "
+            "study is judged by the same model"
+        ]
 
     def raw_arms(self) -> list[Arm]:
         """The arms that draw raw bytes from the entropy server in a study with the block.
@@ -946,8 +1004,10 @@ __all__ = [
     "EndpointRef",
     "EstimateAssumptions",
     "DEFAULT_JUDGE_MODEL",
+    "FIXED_JUDGE_MODELS",
     "JudgeSpec",
     "JudgeThinking",
+    "judge_model_pinned",
     "MarginDecl",
     "ModelFamily",
     "ModelId",
