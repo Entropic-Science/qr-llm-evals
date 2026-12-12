@@ -8,6 +8,7 @@ import type { WizardStudyConfig } from "./config-store";
 import { MAX_CONFIRMATORY, metaFor, recommendDesign, recommendK } from "./design";
 import { DEFAULT_JUDGE } from "./judge";
 import { applyRoster, DEFAULT_SEEDS, RECOMMENDED_CONTROL, RECOMMENDED_CONTROL_SEEDS, rosterFromArms, withSeedCount } from "./roster";
+import { measuredLimitFor } from "./token-limits";
 
 // Every change the setup pages make to a study, as a pure function from one study to the next.
 //
@@ -48,10 +49,16 @@ export function setExpectations(config: WizardStudyConfig, expectations: string)
 
 // ── evals ────────────────────────────────────────────────────────────────────
 
-/** Selects an eval, or deselects it. The design block is left alone: an outcome that lost its eval is a problem with a fix, not a silent rewrite. */
+/**
+ * Selects an eval, or deselects it. The design block is left alone: an outcome that lost its eval is a problem with a fix, not a silent rewrite.
+ * An eval whose own token limit a run showed to be too low is selected with the measured limit as the study's own.
+ */
 export function toggleCard(config: WizardStudyConfig, cardId: string): WizardStudyConfig {
   const selected = config.cards.some((selection) => selection.card_id === cardId);
-  return { ...config, cards: selected ? config.cards.filter((selection) => selection.card_id !== cardId) : [...config.cards, { card_id: cardId }] };
+  if (selected) return { ...config, cards: config.cards.filter((selection) => selection.card_id !== cardId) };
+  const measured = measuredLimitFor(cardId);
+  const selection: CardSelection = measured === undefined ? { card_id: cardId } : { card_id: cardId, overrides: { max_tokens: measured } };
+  return { ...config, cards: [...config.cards, selection] };
 }
 
 function setOverride(config: WizardStudyConfig, cardId: string, key: "k" | "items", value: number | null): WizardStudyConfig {

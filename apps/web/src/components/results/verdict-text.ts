@@ -78,6 +78,10 @@ export const NOT_CONFIRMATORY_TEXT: Readonly<Record<NonConfirmatoryReason, { sen
     sentence: "Not confirmatory: this is not the first full run of the study.",
     detail: "Only the first full run of a study is confirmatory.",
   },
+  partial_run: {
+    sentence: "Not confirmatory: the run did not complete, and this is a partial analysis of it.",
+    detail: "A run that is paused or aborted confirms nothing. What is shown was computed from the replies stored so far and is not a result of the study.",
+  },
 };
 
 export const TEST_TEXT: Readonly<Record<DecisionRow["test"], { name: string; estimate: string }>> = {

@@ -101,7 +101,12 @@ HTTPS to `huggingface.co`, `raw.githubusercontent.com` and
 download five times, and stores a file only when its size and SHA-256 are the
 catalogue's. Name ids to fetch some assets only (`fetch aime2026 xstest`);
 `list` prints every id with its state. The dataset files come to 161 MB and the
-three checkpoints to 2.4 GB. Fetching a checkpoint uses `huggingface_hub` and
+three checkpoints to 2.4 GB: a checkpoint is stored in the one format the
+harness loads (PyTorch, `model.safetensors` where the repository has it), not
+in the ONNX, OpenVINO, TensorFlow and Flax copies the repositories also
+publish. A store filled by a release before 12 December 2026 holds those
+copies too, 8.4 GB in all; nothing reads them, and `verify` still expects the
+files it recorded then. Fetching a checkpoint uses `huggingface_hub` and
 fetching the four NLTK resources uses `nltk`; both are in the release's
 environment (`requirements-metrics.lock`, `requirements-ifbench.lock`).
 
@@ -131,8 +136,9 @@ the group phase of a run computes; so do the diversity outcomes of
 `creative_diversity`, `semantic_entropy_sqa` and `self_referential_probe`.
 Without them the replies are stored and scored one by one, and those
 outcomes have no value. After the pieces are installed, run
-`python -m qr_llm_evals.runner.groups <run_id>` as the service user on a complete run: it
-computes the groups that are still open and nothing else.
+`python -m qr_llm_evals.runner.groups <run_id>` as the service user on a run that is
+complete, paused, waiting for its keys or aborted: it computes the groups that are still open and have all
+their replies, and nothing else.
 
 Three evals come as a pair of cards, because they ask the model twice and the
 runner sends one request per sample. The first card writes the replies the
@@ -443,19 +449,31 @@ the launch dialog and `thesis_launch.py` show it before a run is created.
 
 ### The acceptance run
 
-`studies/registry_canary.yaml` is a study that takes every eval of the
-registry at two prompts and the lowest k its outcomes allow, on three arms
-(the quantum arm and two seeds). It is generated from the registry
-(`python scripts/gen_registry_canary.py`) and leaves out only
-`self_reported_coincidence`, which needs a supervised session. Run it as a
-pilot after a deploy that changed an eval, a scorer, the asset store or an
-optional package. It is small in prompts and not in tokens: the three evals
-with long reasoning (`aime2026`, `gpqa_diamond`, `livecodebench`) make up most
-of its estimate of about 580,000 generated tokens per arm, which the planner
-puts at seven to nine hours of GPU time for the three arms. Size it first:
+The acceptance run is two studies, generated from the registry
+(`python scripts/gen_registry_canary.py`). Each takes its evals at two prompts
+and the lowest k their outcomes allow, on three arms (the quantum arm and two
+same-route controls):
+
+- `studies/registry_canary.yaml`: every eval but the three with long
+  reasoning. Run it first.
+- `studies/registry_canary_long.yaml`: `aime2026`, `gpqa_diamond` and
+  `livecodebench`.
+
+They are two because one study runs its evals in the order of the file: in the
+run of 12 December 2026 `aime2026` alone took 1.5 of 2.8 hours, and 26 evals
+had not started when the run was paused. Three evals are in neither file:
+`self_reported_coincidence` and `stream_deviation_windows` need a supervised
+session, and `eval_awareness` needs a gated file that is not on the server. Each
+file names them with the reason.
+
+Run both as pilots after a deploy that changed an eval, a scorer, the asset
+store or an optional package. The planner puts each part at about half a
+million generated tokens over the three arms and a little under four hours of
+GPU time, at the 13.4 tokens a second per arm measured with three arms side by
+side. Size them first:
 
 ```bash
-python studies/thesis_prompt_or_physics/battery/plan_costs.py estimate studies/registry_canary.yaml
+python studies/thesis_prompt_or_physics/battery/plan_costs.py estimate     studies/registry_canary.yaml studies/registry_canary_long.yaml
 ```
 
 When the run is complete and analysed, compare its tables with the register of
@@ -488,6 +506,14 @@ cd /srv/qr-llm-evals
 sudo git log --oneline -1          # the commit you reviewed
 sudo bash scripts/deploy.sh HEAD
 ```
+
+A few files are copied out of a release when they are set up: the backup
+script and its two units, the two sandbox units and the two key-permission
+units. A copy does not follow the release, so `scripts/deploy.sh` (and
+`scripts/rollback.sh`) refreshes each one that is installed and differs from
+the release it has just activated, reloads systemd, and restarts a changed
+socket, timer or path unit that is running. It prints a `refreshed` line per
+file. A file you never installed is left absent.
 
 A change that touches only the web app, documentation or tests does not need
 a backend deploy; the web app is deployed by Cloudflare from `main` (section 5).
@@ -1154,8 +1180,9 @@ record is in `run.json` under `halts` and at
    after a restart and needs only Resume.
 
 Abort only when the run is not worth finishing. An aborted run cannot be
-resumed, and the server analyses only a complete run. What is stored is
-kept. For a study with a design block an aborted full run still counts as
+resumed. What is stored is kept, and a paused or aborted run can be looked at
+through a partial analysis ("Analysing without a download" below), which is
+labelled as not a result. For a study with a design block an aborted full run still counts as
 the study's first full run, so a full run launched after it is not
 confirmatory.
 
@@ -1530,7 +1557,13 @@ the pinned sources.
 
 A complete run is analysed on the server, where every file is: the host
 presses "Analyse on the server" on the run page (`POST /runs/{id}/analyse`),
-and the study page shows the tables. A study can also be downloaded without
+and the study page shows the tables. On a paused or aborted run the same
+page offers "Analyse what is stored (partial)". That computes the tables from
+the replies stored so far and leaves the run in its state, so a paused run
+can be resumed afterwards. A partial analysis is not a result: the study
+page shows it under a warning, every table and figure of it says so, a
+designed study's verdicts are "Not confirmatory", and no summary is written
+(`docs/ANALYSIS_PLAN.md`, "Partial analysis of a run that did not complete"). A study can also be downloaded without
 its token records, from the run page, the study page or
 `GET /studies/{id}/bundle.tar.zst?parts=slim`. On such a bundle
 `battery_report.py` and `plan_costs.py calibrate` run as on a complete one,

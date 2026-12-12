@@ -148,6 +148,7 @@ from qr_llm_evals.tier0.acquire import (
     engine_log_path,
     read_freezes,
 )
+from qr_llm_evals.tier0.records import records_to_rows
 from qr_llm_evals.tier0.schema import Tier0Record
 
 logger = logging.getLogger("qr_llm_evals.runner")
@@ -155,6 +156,8 @@ logger = logging.getLogger("qr_llm_evals.runner")
 ENTROPY_HEALTH_PATH = "/health/entropy"
 #: ``sample.delta`` events are coalesced to at most this rate per stream (spec §4.8).
 DELTA_MIN_INTERVAL_S = 0.05
+#: Seconds between two writes of the counters to ``run.json`` while generating.
+PROGRESS_SAVE_INTERVAL_S = 30.0
 #: Scorer id under ``scores/`` for the task module's own ``score()``.
 TASK_SCORER = "task"
 #: A flag's detail is harness-written and short; the record refuses more.
@@ -454,7 +457,10 @@ class Orchestrator:
         self._inspect_rows: dict[tuple[str, str], dict[str, GenerationRow]] = {}
         self._needs_keys: NeedsKeysError | None = None
         self._first_error: BaseException | None = None
-        self.progress = ProgressTracker(run_store, self.sink, perf=self.perf)
+        self.progress = ProgressTracker(
+            run_store, self.sink, perf=self.perf, on_sample=self._save_progress
+        )
+        self._progress_saved: float | None = None
         self.run_record: Run = run_store.read_run()
         # A run that was never started gets the version of the checks it starts
         # under. A run made before result checks keeps none, so its summary can
@@ -493,6 +499,32 @@ class Orchestrator:
             self.sink.emit(RunEvent(type_, data))
         except Exception:  # noqa: BLE001 - a broken observer must never change results
             logger.warning("event sink raised on %s; ignoring", type_, exc_info=True)
+
+    def _save_progress(self, force: bool = False) -> None:
+        """Write the counters to ``run.json`` while generating.
+
+        A state change writes them too, but a run stays ``running`` for hours:
+        without this the file said nothing was planned or done until the run
+        paused or ended. Written when ``force`` is set (the plan of a phase is
+        known, a card of an arm is through) and otherwise at most every
+        :data:`PROGRESS_SAVE_INTERVAL_S` seconds. Only ``progress`` is changed,
+        on the record as it is on disk now, so a field another writer set (a
+        key supplied, a halt) is kept. A failed write is logged and the run
+        goes on: the index still has the counters.
+        """
+        now = self.perf()
+        with self._state_lock:
+            last = self._progress_saved
+            if not force and last is not None and now - last < PROGRESS_SAVE_INTERVAL_S:
+                return
+            self._progress_saved = now
+            snapshot = self.progress.snapshot()
+            try:
+                with self._store_lock:
+                    stored = self.store.read_run()
+                    self.store.write_run(stored.model_copy(update={"progress": snapshot}))
+            except (OSError, ValueError):
+                logger.warning("progress of run %s was not written", self.store.run_id)
 
     def _set_state(self, state: RunState, **extra: Any) -> None:
         with self._state_lock:
@@ -688,6 +720,8 @@ class Orchestrator:
     def _run_phase(self, arms: Sequence[Arm], cards: Sequence[EvalCard]) -> None:
         """Plan at phase start, then run it; derived phases therefore see stored prerequisites."""
         plans = {arm.id: self.plan_arm(arm, cards) for arm in arms}
+        # What the phase will run is known now: the file says so before the first reply.
+        self._save_progress(force=True)
         if not self._begin_phase(arms, cards, plans):
             return
         if self.scheduled:
@@ -1656,7 +1690,7 @@ class Orchestrator:
                 self.store.append_taint(taint)
             self.store.append_generation(row)
             if tier0_records:
-                self.store.append_tier0(arm.id, card.id, tier0_records)
+                self.store.append_tier0(arm.id, card.id, records_to_rows(tier0_records))
             if score_row is not None:
                 self.store.append_score(arm.id, card.id, TASK_SCORER, score_row)
             self.store.append_flags(flags)
@@ -2003,6 +2037,7 @@ def iter_sample_refs(jobs: Iterable[SampleJob]) -> list[str]:
 __all__ = [
     "DELTA_MIN_INTERVAL_S",
     "ENTROPY_HEALTH_PATH",
+    "PROGRESS_SAVE_INTERVAL_S",
     "TASK_SCORER",
     "CheckStopped",
     "DispatchHooks",

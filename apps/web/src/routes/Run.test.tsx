@@ -35,7 +35,7 @@ function mockApi() {
   const mock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith("/health")) return typeof served.health === "number" ? new Response(JSON.stringify({ error: { message: "run health is not available" } }), { status: served.health }) : new Response(JSON.stringify(served.health));
-    if (url.endsWith("/analyse")) { analyses.push({ method: init?.method, token: new Headers(init?.headers).get("X-Host-Token") }); return new Response(JSON.stringify({ run_id: RUN_ID, study_id: "study", analysis_id: "a_1", state: "analysing" }), { status: 202 }); }
+    if (url.endsWith("/analyse")) { analyses.push({ method: init?.method, token: new Headers(init?.headers).get("X-Host-Token") }); const complete = served.view.run.state === "complete"; return new Response(JSON.stringify({ run_id: RUN_ID, study_id: "study", analysis_id: complete ? "a_1" : "p_1", state: complete ? "analysing" : served.view.run.state, partial: !complete }), { status: 202 }); }
     if (url.endsWith("/control")) { controls.push(JSON.parse(String(init?.body))); return new Response(JSON.stringify({ run_id: RUN_ID, action: "resume", state: "running" })); }
     runReads += 1;
     // The record as it was before the stop is never served again, so only the event can bring the stop to the page.
@@ -415,5 +415,28 @@ describe("Run page: a complete run", () => {
     await waitFor(() => expect(analyses).toEqual([{ method: "POST", token: "host-token" }]));
     expect(await screen.findByText(/Analysis started on the server/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "study page" })).toHaveAttribute("href", "/studies/study");
+  });
+});
+
+describe("Run page: a run that did not complete", () => {
+  it.each(["paused", "aborted"] as const)("offers the host a partial analysis of a run that is %s and says that it is not a result", async (state) => {
+    setHostToken(RUN_ID, "host-token");
+    served = { view: runView({ state, study_id: "study" }), health: SUMMARIES.fresh };
+    renderRun();
+    const button = await screen.findByRole("button", { name: "Analyse what is stored (partial)" });
+    const note = button.closest("[role=note]")!;
+    expect(note).toHaveTextContent(`This run is ${state} and did not complete.`);
+    expect(note).toHaveTextContent("A partial analysis is not a result of the study: every table and figure of it says so, it confirms nothing, and no summary is written for it.");
+    expect(screen.queryByRole("button", { name: "Analyse on the server" })).toBeNull();
+    fireEvent.click(button);
+    await waitFor(() => expect(analyses).toEqual([{ method: "POST", token: "host-token" }]));
+    expect(await screen.findByText(/Partial analysis started on the server\. The run keeps its state\./)).toBeInTheDocument();
+  });
+
+  it("offers it to nobody but the host, and not while the run is going", async () => {
+    served = { view: runView({ state: "paused", study_id: "study" }), health: SUMMARIES.fresh };
+    renderRun();
+    await screen.findByText("Live run record");
+    expect(screen.queryByRole("button", { name: "Analyse what is stored (partial)" })).toBeNull();
   });
 });

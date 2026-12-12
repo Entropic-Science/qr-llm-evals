@@ -8,9 +8,11 @@ import {
   excludedSamples,
   figureCaption,
   isEndpointTable,
+  isPartialAnalysis,
   loadAnalysis,
   loadStudy,
   loadText,
+  PARTIAL_ANALYSIS_NOTE,
   studyPath,
   type DescriptiveTableData,
 } from "../../lib/results";
@@ -223,6 +225,7 @@ export function StudyPage({
               {options.map((option) => (
                 <option key={option.key} value={option.key}>
                   {option.run.kind} | {option.run.run_id} | {option.analysisId}
+                  {isPartialAnalysis(option.analysisId) ? " | partial, not a result" : ""}
                   {option.run.withdrawn ? " | withdrawn" : ""}
                 </option>
               ))}
@@ -241,6 +244,20 @@ export function StudyPage({
               </p>
             )}
           </section>
+          {selected && isPartialAnalysis(selected.analysisId) && (
+            <div className="run-alert run-alert--warning" role="alert">
+              <strong>Partial analysis. Not a result of the study.</strong>
+              <span>
+                {analysis?.manifest.partial?.note ?? PARTIAL_ANALYSIS_NOTE}{" "}
+                {typeof analysis?.manifest.partial?.replies_planned === "number" &&
+                analysis.manifest.partial.replies_planned > 0
+                  ? `${analysis.manifest.partial.replies_stored ?? 0} of ${analysis.manifest.partial.replies_planned} planned replies were stored. `
+                  : ""}
+                Every table and figure below carries the same label, and no
+                summary is written for it.
+              </span>
+            </div>
+          )}
           {!selected ? (
             <p role="status">
               No analysis has been published for this study yet.

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import logging
 import secrets as _secrets
+import sqlite3
 
 from fastapi import APIRouter
 
@@ -55,13 +56,14 @@ from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.keys.secrets import SecretBag
 from qr_llm_evals.models.schema import StudyConfig, config_hash
+from qr_llm_evals.readiness.check import run_fields
 from qr_llm_evals.runner.control import RunControlError
 from qr_llm_evals.runner.judge_phase import needs_study_judge
 from qr_llm_evals.store.artifacts import read_json
 from qr_llm_evals.store.bundle import derive_study_id, prereg_sha256
 from qr_llm_evals.store.health import HealthSummary
 from qr_llm_evals.store.paths import StudyDir
-from qr_llm_evals.store.schema import Run
+from qr_llm_evals.store.schema import Progress, Run
 
 log = logging.getLogger("qr_llm_evals.api.runs")
 
@@ -305,8 +307,13 @@ async def launch_run(body: LaunchRequest, state: State, key: LaunchAuth) -> Laun
         config_hash=config_hash(body.config),
         prereg_stale=prereg_stale,
         keys_present=secrets.keys_present(),
+        # The report the host checked before this launch is the run's own: the
+        # runner reads tier0_source and determinism_tier from the record.
+        **(run_fields(body.readiness) if body.readiness is not None else {}),
     )
     run_store = state.store.create_run(run)
+    if body.readiness is not None:
+        run_store.write_readiness(body.readiness)
     state.registry.register(run_store, secrets)
     log.info(
         "run launched",
@@ -336,9 +343,17 @@ async def get_run(run_id: str, state: State) -> RunView:
     live = state.registry.get(run_id)
     run = run_store.read_run()
     quota = state.usage.quota_for(run.owner_id) if run.owner_id is not None else None
+    # The live counters. run.json is written on a state change and every half
+    # minute while generating, and a page that opens between two writes should
+    # not show older numbers than the events it then receives.
+    try:
+        counted = run_store.progress()
+    except sqlite3.Error:  # the index is a convenience; the file's own numbers stand
+        counted = Progress()
+    live_progress = {"progress": counted} if counted.by_arm else {}
     return RunView(
         # This route is open: the launching account's id stays server-side.
-        run=run.model_copy(update={"owner_id": None}),
+        run=run.model_copy(update={"owner_id": None, **live_progress}),
         owner_quota_exhausted=quota is not None and quota.exhausted,
         live=live is not None and live.thread_alive,
         control_state=live.control.state if live is not None else None,

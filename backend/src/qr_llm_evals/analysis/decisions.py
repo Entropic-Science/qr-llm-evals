@@ -71,6 +71,10 @@ NOT_CONFIRMATORY_PREFIX = "Not confirmatory: "
 RUN_ORDER_FILE = "run-order.json"
 #: The state of a run that was launched and never started. It generated nothing.
 NEVER_STARTED = "created"
+#: The states of a run that did not complete. A record without a state is an archived
+#: run from before the field and is a completed one; ``analysing`` is entered from
+#: ``complete`` only.
+UNFINISHED_STATES = frozenset({"created", "ready", "running", "paused", "needs_keys", "aborted"})
 
 
 @dataclass(frozen=True)
@@ -264,15 +268,28 @@ def record_run_order(run_dir: Path) -> None:
         return
 
 
+def unfinished_state(run_dir: Path) -> str | None:
+    """The state of the run in ``run_dir`` if it did not complete, else ``None``.
+
+    The one place that decides whether an analysis is partial
+    (:mod:`qr_llm_evals.analysis.partial`).
+    """
+    state = _read_object(run_dir / "run.json").get("state")
+    return state if isinstance(state, str) and state in UNFINISHED_STATES else None
+
+
 def non_confirmatory_reason(run_dir: Path) -> NonConfirmatoryReason | None:
     """Why this run cannot confirm a hypothesis; ``None`` if it can.
 
-    The stopping rule registers that only the first full run of a study is
+    A run that did not complete confirms nothing, whatever else it is. The
+    stopping rule registers that only the first full run of a study is
     confirmatory and that pilot runs never are. Which full runs came first is
     read from the run's own record (:func:`record_run_order`) where there is
     one, so the answer does not change with what else is in the directory. A
     run without a record is compared with the runs stored beside it.
     """
+    if unfinished_state(run_dir) is not None:
+        return "partial_run"
     if _read_object(run_dir / "run.json").get("kind") == "pilot":
         return "pilot_run"
     earlier = _recorded_earlier_full_runs(run_dir)
@@ -591,6 +608,7 @@ __all__ = [
     "NOT_CONFIRMATORY_PREFIX",
     "RUN_ORDER_FILE",
     "TABLE_NAME",
+    "UNFINISHED_STATES",
     "Gates",
     "apply",
     "non_confirmatory_reason",
@@ -598,4 +616,5 @@ __all__ = [
     "resolve",
     "stream_cards",
     "study_verdict",
+    "unfinished_state",
 ]

@@ -34,7 +34,7 @@ function whoCanResume(standing: "paused" | "needs_keys", isHost: boolean): strin
 /** While the requests that were under way when the rule fired are still ending. */
 const FINISHING_TEXT = "The check has fired and the run takes no new work. Requests that were already under way are finishing. The run changes to paused when they are done, and it can be resumed from then.";
 
-const ABORT_TEXT = "Abort ends the run for good. An aborted run cannot be resumed, and only a complete run can be analysed. What is stored so far is kept.";
+const ABORT_TEXT = "Abort ends the run for good. An aborted run cannot be resumed and never gives a result of the study. What is stored so far is kept, and can be looked at through a partial analysis, which is labelled as not a result.";
 
 /**
  * "Stopped by a check": one open halt of a run, in the harness's own words.

@@ -77,18 +77,58 @@ def test_smoke_files_validate_and_size_as_the_server_estimates(
     assert all(cards[s.card_id].selectable or s.card_id.startswith("tier0_") for s in study.cards)
     assert any(arm.source == "qrng" for arm in study.arms)
     plan = plan_costs.size_study(raw, plan_costs.load_cards(REPO_ROOT), priorities, None, name)
+    measured = priorities["planning"]["measured_output_tokens"]  # type: ignore[index]
     for selection in study.cards:
         card = cards[selection.card_id]
         cells = [c for c in plan.cells if c.card_id == card.id]
         if card.dataset.scheme == "derived" or not card.generates:
             continue
         expected = tokens_per_arm(card, CardOverrides(**selection.overrides.model_dump()))
+        if card.id in measured:
+            # Sized by the mean reply the box measured, not by the registry's estimate.
+            assert all(c.out_per_sample == measured[card.id] for c in cells), card.id
+            continue
         assert all(c.output_tokens == expected for c in cells), card.id
     # derived cards never get more items than the study allows
     for cell in plan.cells:
         override = next(s.overrides.items for s in study.cards if s.card_id == cell.card_id)
         if override is not None:
             assert cell.items <= override
+
+
+def test_the_planner_sizes_with_what_the_box_measured(priorities: dict[str, object]) -> None:
+    """Throughput and reply lengths of the canary run of 12 December 2026: three arms side
+    by side at 13.4 tokens a second each, where readiness measures 15.6 for one stream."""
+    planning = priorities["planning"]  # type: ignore[index]
+    lo, hi = planning["throughput_output_tokens_per_hour"]
+    assert lo == hi == round(3 * 13.4 * 3600) == 144_720
+    measured = planning["measured_output_tokens"]
+    # The mean reply as a share of the limit it ran under, as the run's report gave it.
+    limits = {
+        "aime2026": (16_000, 0.26),
+        "gpqa_diamond": (8_000, 0.11),
+        "creative_diversity": (700, 0.45),
+        "eq_bench": (800, 0.57),
+        "altered_state_meq": (1_500, 0.63),
+    }
+    assert set(measured) == set(limits)
+    for card_id, (limit, share) in limits.items():
+        assert measured[card_id] / limit == pytest.approx(share, abs=0.005), card_id
+
+    cards = plan_costs.load_cards(REPO_ROOT)
+    study = yaml.safe_load((REPO_ROOT / "studies/registry_canary_long.yaml").read_text("utf-8"))
+    plan = plan_costs.size_study(study, cards, priorities, None, "long")
+    per_reply = {cell.card_id: cell.out_per_sample for cell in plan.cells}
+    # A measured eval is sized by its measured mean, any other by its registry estimate.
+    assert per_reply["aime2026"] == 4091 and per_reply["gpqa_diamond"] == 868
+    assert per_reply["livecodebench"] == cards["livecodebench"]["est_tokens_per_sample"]
+    # A calibration of a run still wins over both.
+    row = {"samples": 9, "output_tokens_per_sample": 5000.0, "input_tokens_per_sample": 210.0}
+    calibration = {"cards": {"aime2026": row}}
+    again = plan_costs.size_study(study, cards, priorities, calibration, "long")
+    assert {c.out_per_sample for c in again.cells if c.card_id == "aime2026"} == {5000.0}
+    total = plan_costs.totals([plan], planning)
+    assert plan_costs.hours(total, planning, None).startswith(f"{total.output / 144_720:.1f} h")
 
 
 def test_guessers_guess_on_the_quantum_arms_and_their_controls_only(
