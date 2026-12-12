@@ -233,11 +233,12 @@ class FairSamplingEngine(StubEngine):
         rng = random.Random(_seed_for(body))  # noqa: S311 - deterministic simulator, not crypto
         depth = int(body.get("top_logprobs") or 0)
         xargs = body.get("vllm_xargs") or {}
-        source = str(xargs.get("qr_entropy_source_type", "quantum_grpc"))
         epsilon = _bend(body)
         cid = f"chatcmpl-{rng.getrandbits(32):08x}"
         frames: list[bytes] = []
-        log_lines: list[str] = []
+        # The first line of a token log is its header: the layout, the sampler
+        # and the source the request was routed to.
+        log_lines: list[str] = [json.dumps(self.header_row(xargs))]
         steps = self._distributions(body, rng)
         max_tokens = int(body.get("max_tokens") or len(steps))
         steps = steps[: max(1, max_tokens)]
@@ -267,7 +268,7 @@ class FairSamplingEngine(StubEngine):
                 )
             )
             # The shape qr-sampler writes (qr_sampler.logging.token_log): a small
-            # row per token; the candidates and the source only on the first.
+            # row per token; the candidates only on the first.
             row: dict[str, Any] = {
                 "token_index": index,
                 "token_id": _token_id(text),
@@ -285,7 +286,6 @@ class FairSamplingEngine(StubEngine):
                 **_server_fields(self, xargs, u),
             }
             if index == 0:
-                row["entropy_source_used"] = source
                 row["top_entries"] = [[_token_id(w), p] for w, p in dist]
             log_lines.append(json.dumps(row))
         finish = "length" if len(steps) >= max_tokens else "stop"
