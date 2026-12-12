@@ -165,7 +165,11 @@ def test_the_work_packages_are_the_ones_the_outcomes_name(register: str) -> None
     for letter in "BCD":
         count = sum(row["To make it available"].startswith(f"{letter}: ") for row in outcomes)
         row = next(row for row in rows if row["Package"].strip("*") == letter)
-        assert f"The {count} outcomes marked {letter}" in row["What it unlocks"], letter
+        if count == 0:
+            # A package with no outcome left to it says that it is built.
+            assert row["What it builds"].startswith("Built"), letter
+        else:
+            assert f"The {count} outcomes marked {letter}" in row["What it unlocks"], letter
 
 
 def test_the_counts_of_the_outcomes_are_those_of_the_table(register: str) -> None:

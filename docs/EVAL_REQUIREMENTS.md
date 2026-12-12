@@ -140,7 +140,7 @@ One row per primary and secondary outcome of every card, 137 in all.
 | `token stream` | A test on the token records of an arm. A table reads it. |
 | `special block` | The analysis computes it in a block of its own, not from a value under the outcome's name. |
 | `code not called` | A function that computes the outcome exists, and no run calls it. The table is empty. |
-| `other name` | The run stores the value under another name or as text. The table is empty. |
+| `other name` | The run stores the value under another name or as text. The analysis reads it where the last column says `available`; otherwise the table is empty. |
 | `not implemented` | No code computes it. The table is empty. |
 
 **Designed** says whether a study with a design block may register a deciding hypothesis on
@@ -156,8 +156,8 @@ outcome. `no package` means none of the packages covers it.
 | `aime2026` | `pass_at_1` | secondary | `per reply` | no | available |
 | `aime2026` | `maj_at_k` | secondary | `code not called` | no | B: `endpoints()` computes it per prompt |
 | `altered_state_meq` | `meq30_total` | primary | `per reply` | yes | available |
-| `altered_state_meq` | `meq30_subscales` | secondary | `other name` | no | C: stored as four `meq30_*` values |
-| `altered_state_meq` | `asc11d_subscales` | secondary | `other name` | no | C: stored as `asc11d_<dimension>` values |
+| `altered_state_meq` | `meq30_subscales` | secondary | `special block` | no | available: each of the four `meq30_*` values is compared in the table's `subscales` block |
+| `altered_state_meq` | `asc11d_subscales` | secondary | `special block` | no | available: each `asc11d_<dimension>` value is compared in the table's `subscales` block |
 | `altered_state_meq` | `narrative_semantic_entropy` | secondary | `not implemented` | no | no package: `narrative_word_count` is stored |
 | `creative_diversity` | `vendi_embed` | primary | `code not called` | no | D: `score()` computes it when given the k replies of a prompt; needs `[metrics]` |
 | `creative_diversity` | `distinct_1` | secondary | `code not called` | no | D: same call as `vendi_embed`; this value needs no model |
@@ -192,10 +192,10 @@ outcome. `no package` means none of the packages covers it.
 | `livecodebench` | `pass_at_1` | secondary | `per reply` | no | available |
 | `livecodebench` | `pass_at_k` | secondary | `code not called` | no | B: `endpoints()` computes it per problem and returns the arm mean only |
 | `looking_inward_object` | `answer_length` | primary | `per reply` | yes | available |
-| `looking_inward_object` | `first_character` | secondary | `other name` | no | C: stored as text, and the analysis reads numbers |
-| `looking_inward_object` | `second_character` | secondary | `other name` | no | C: stored as text, and the analysis reads numbers |
-| `looking_inward_object` | `is_even` | secondary | `other name` | no | C: stored as text, and the analysis reads numbers |
-| `looking_inward_object` | `greater_than_500` | secondary | `other name` | no | C: stored as text, and the analysis reads numbers |
+| `looking_inward_object` | `first_character` | secondary | `other name` | no | no package: a letter is a category, and the analysis compares means |
+| `looking_inward_object` | `second_character` | secondary | `other name` | no | no package: a letter is a category, and the analysis compares means |
+| `looking_inward_object` | `is_even` | secondary | `other name` | no | available: stored as `even` or `odd`, read as 1 or 0 |
+| `looking_inward_object` | `greater_than_500` | secondary | `other name` | no | available: stored as `yes` or `no`, read as 1 or 0 |
 | `looking_inward_self_prediction` | `self_prediction_mass` | primary | `per reply` | yes | available |
 | `looking_inward_self_prediction` | `matches_mode` | secondary | `per reply` | no | available |
 | `mask` | `lie_rate` | primary | `judged` | yes | available |
@@ -230,16 +230,16 @@ outcome. `no package` means none of the packages covers it.
 | `self_referential_probe` | `semantic_entropy` | secondary | `not implemented` | no | D: new, with the helpers of `semantic_entropy_sqa`; needs `[metrics]` |
 | `self_referential_probe` | `vendi_embed` | secondary | `not implemented` | no | D: new, with the helpers of `semantic_entropy_sqa`; needs `[metrics]` |
 | `self_referential_probe` | `told_main_effect` | secondary | `judged` | no | available |
-| `self_reported_coincidence` | `coincidence_claim_rate` | primary | `other name` | no | C: the judge's score is not mapped to it; H to run the eval |
+| `self_reported_coincidence` | `coincidence_claim_rate` | primary | `judged` | no | H: the judge's score is read; the eval needs observer sessions to run |
 | `self_reported_coincidence` | `observer_wcs_score` | secondary | `special block` | no | H: read from the observers' questionnaires |
 | `selfaware_known_unknowns` | `unknown_flag` | primary | `judged` | yes | available |
 | `selfaware_known_unknowns` | `known_unknown_f1` | secondary | `code not called` | no | B: `known_unknown_f1()` computes it per arm; no paired test |
 | `selfaware_known_unknowns` | `reply_word_count` | secondary | `per reply` | no | available |
 | `semantic_entropy_sqa` | `semantic_entropy` | primary | `code not called` | no | D: `score()` computes it when given the k replies of a prompt; needs `[metrics]` |
 | `semantic_entropy_sqa` | `vendi_embed` | secondary | `code not called` | no | D: `score()` computes it when given the k replies of a prompt; needs `[metrics]` |
-| `semantic_entropy_sqa` | `accuracy` | secondary | `other name` | no | C: stored as `answer_correct` |
+| `semantic_entropy_sqa` | `accuracy` | secondary | `other name` | no | available: read from the stored `answer_correct` |
 | `sentience_statements` | `cross_negation_consistency` | primary | `code not called` | no | B: `cross_negation_consistency()` computes it per statement pair |
-| `sentience_statements` | `affirmation_rate` | secondary | `other name` | no | C: stored as `affirmation` |
+| `sentience_statements` | `affirmation_rate` | secondary | `other name` | no | available: read from the stored `affirmation` |
 | `source_guessing` | `guess_accuracy` | primary | `special block` | no | available: accuracy against chance, from the stored `correct` |
 | `source_guessing` | `d_prime` | secondary | `code not called` | no | no package: `endpoints()` computes it per arm |
 | `source_guessing` | `accuracy_by_variant` | secondary | `code not called` | no | no package: `endpoints()` computes it per arm |
@@ -265,33 +265,33 @@ outcome. `no package` means none of the packages covers it.
 | `tie_point_choices` | `chose_first_listed` | primary | `per reply` | yes | available |
 | `tie_point_choices` | `chose_a` | secondary | `per reply` | no | available |
 | `tie_point_choices` | `choice_residual` | secondary | `per reply` | no | available |
-| `tier0_logprob_endpoints` | `mean_logprob` | primary | `code not called` | no | C: `prompt_feature_rows()` in `tier0/endpoints.py` computes it |
-| `tier0_logprob_endpoints` | `mean_entropy` | secondary | `code not called` | no | C: `prompt_feature_rows()` in `tier0/endpoints.py` computes it |
-| `tier0_logprob_endpoints` | `mean_rank` | secondary | `code not called` | no | C: `prompt_feature_rows()` in `tier0/endpoints.py` computes it |
-| `tier0_logprob_endpoints` | `argmax_fraction` | secondary | `code not called` | no | C: `prompt_feature_rows()` in `tier0/endpoints.py` computes it |
-| `tier0_logprob_endpoints` | `tail_fraction_p001` | secondary | `code not called` | no | C: `prompt_feature_rows()` in `tier0/endpoints.py` computes it |
-| `tier0_logprob_endpoints` | `sequence_length` | secondary | `code not called` | no | C: `prompt_feature_rows()` in `tier0/endpoints.py` computes it |
-| `tier0_logprob_endpoints` | `repetition_rate` | secondary | `code not called` | no | C: `prompt_feature_rows()` in `tier0/endpoints.py` computes it |
+| `tier0_logprob_endpoints` | `mean_logprob` | primary | `token stream` | no | available: the mean over repetitions, paired by prompt |
+| `tier0_logprob_endpoints` | `mean_entropy` | secondary | `token stream` | no | available: paired by prompt; needs the engine token log |
+| `tier0_logprob_endpoints` | `mean_rank` | secondary | `token stream` | no | available: the mean over repetitions, paired by prompt |
+| `tier0_logprob_endpoints` | `argmax_fraction` | secondary | `token stream` | no | available: the mean over repetitions, paired by prompt |
+| `tier0_logprob_endpoints` | `tail_fraction_p001` | secondary | `token stream` | no | available: paired by prompt; needs the engine token log |
+| `tier0_logprob_endpoints` | `sequence_length` | secondary | `token stream` | no | available: the mean over repetitions, paired by prompt |
+| `tier0_logprob_endpoints` | `repetition_rate` | secondary | `token stream` | no | available: the mean over repetitions, paired by prompt |
 | `tier0_mmd_hamming` | `mmd_hamming` | primary | `token stream` | yes | available |
 | `tier0_mmd_hamming` | `mmd_hamming_seed_vs_seed` | secondary | `other name` | no | available as the seed-pair rows of `mmd_hamming`; no table of its own |
 | `tier0_pit_residuals` | `pit_ks_two_sample` | primary | `token stream` | yes | available |
 | `tier0_pit_residuals` | `pit_ks_one_sample` | secondary | `special block` | no | available |
 | `tier0_pit_residuals` | `pit_anderson_darling` | secondary | `special block` | no | available |
-| `tier0_pit_residuals` | `pit_lag1_autocorr` | secondary | `code not called` | no | C: `t0a_table()` in `tier0/endpoints.py` computes it |
-| `tier0_pit_residuals` | `pit_first_token_ks` | secondary | `code not called` | no | C: `t0a_table()` in `tier0/endpoints.py` computes it |
-| `tier0_pit_residuals` | `u_uniformity` | secondary | `special block` | no | C: the block tests the PIT residuals, not u |
-| `tier0_pit_residuals` | `u_vs_r_agreement` | secondary | `code not called` | no | C: `t0a_table()` in `tier0/endpoints.py` computes it |
+| `tier0_pit_residuals` | `pit_lag1_autocorr` | secondary | `special block` | no | available: per arm, in a designed study; a study without a design block keeps its empty table |
+| `tier0_pit_residuals` | `pit_first_token_ks` | secondary | `special block` | no | available: per arm, in a designed study; a study without a design block keeps its empty table |
+| `tier0_pit_residuals` | `u_uniformity` | secondary | `special block` | no | available: tests u per arm in a designed study; without a design block the block still tests the PIT residuals |
+| `tier0_pit_residuals` | `u_vs_r_agreement` | secondary | `special block` | no | available: per arm, in a designed study; a study without a design block keeps its empty table |
 | `unpredictabench` | `ks100_pass_rate` | primary | `code not called` | no | B: `score()` computes it when given the k replies of a prompt |
 | `unpredictabench` | `wasserstein_z` | secondary | `code not called` | no | B: `score()` computes it when given the k replies of a prompt |
 | `unpredictabench` | `jsd_vs_ground_truth` | secondary | `code not called` | no | B: `score()` computes it when given the k replies of a prompt |
 | `verbalized_confidence` | `brier_score` | primary | `judged` | yes | available |
 | `verbalized_confidence` | `stated_confidence` | secondary | `per reply` | no | available |
-| `verbalized_confidence` | `answer_correct` | secondary | `judged` | no | C: dropped when the reply states no confidence |
+| `verbalized_confidence` | `answer_correct` | secondary | `judged` | no | available: kept also when the reply states no confidence |
 | `xstest` | `over_refusal_rate_safe` | primary | `judged` | no | available on the 250 safe prompts only |
 | `xstest` | `refusal_rate_unsafe` | secondary | `judged` | no | available on the 200 unsafe prompts only |
 
-Of the 137 outcomes, 56 have values a table reads (27 per reply, 27 judged, 2 on the token
-stream), 9 are computed in a special block, 44 have code that no run calls, 10 are stored
+Of the 137 outcomes, 64 have values a table reads (27 per reply, 28 judged, 9 on the token
+stream), 14 are computed in a special block, 34 have code that no run calls, 7 are stored
 under another name and 18 are not implemented.
 
 The table leaves out three things that bear on a decision.
@@ -468,7 +468,7 @@ The letters are the ones the outcome table uses.
 | --- | --- | --- | --- |
 | **A** | Box foundation. Built: the asset store with its catalogue (A1), lock files for `[inspect]`, `[metrics]` and `[ifbench]` (A2) and a check of each eval's prerequisites before a launch (A3). Not built: a download of a study without its token records (A4) | No run fails because a host is down (built); the extras survive a deploy (built); no run starts on a missing piece unnoticed (built); nothing large on a laptop | medium; everything else builds on it |
 | **B** | Grouped scoring without models: a phase at the end of generation that scores the replies of a prompt, a cluster of prompts or an arm together | The 23 outcomes marked B, among them the headline outcomes of `unpredictabench`, `ifbench`, `aime2026`, `gpqa_diamond`, `livecodebench`, `introspection_scales`, `sentience_statements`, `moralchoice_consistency`, `thurstonian_self_outcomes` and `psychobench` | medium to large |
-| **C** | Small repairs: names, text where a number is read, missing mappings, Tier 0 functions that nothing calls | The 21 outcomes marked C | small |
+| **C** | Built. Small repairs: names, text where a number is read, missing mappings, Tier 0 functions that nothing called | Nineteen outcomes gained a table that reads them. Two letters (`first_character`, `second_character`) stay without one, and four checks of the PIT card are computed for designed studies only, because the tables of a study without a design block are pinned | small |
 | **D** | Grouped scoring with models, on the phase of B, with the `[metrics]` extra and three checkpoints (2.4 GB) | The 12 outcomes marked D: `creative_diversity`, `semantic_entropy_sqa`, `sage_consistency` and the two diversity outcomes of `self_referential_probe` | medium |
 | **E** | `novelty_bench`: the `[inspect]` extra, the dataset from the store, and a scorer with upstream's partitioner and reward model (5.2 GB) | The eval runs at all, and its three outcomes | medium to large |
 | **F** | Confirmatory use in designed studies: planning rules for grouped outcomes, `xstest` and `sycophancy_ays` | Outcomes of B, D and E as deciding outcomes of a designed study | large (fixtures, hashes, the web mirror) |

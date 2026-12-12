@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Read outcomes a run already stored and no table used. The analysis now
+  reads `sentience_statements/affirmation_rate` and
+  `semantic_entropy_sqa/accuracy` from the names they are stored under, the
+  two yes-or-no outcomes of `looking_inward_object` from their words, the
+  judged `self_reported_coincidence/coincidence_claim_rate`, and each subscale
+  of `altered_state_meq` (in a `subscales` block of its table). The seven
+  outcomes of `tier0_logprob_endpoints` are compared, paired by prompt. A
+  graded answer of `verbalized_confidence` is kept when the reply states no
+  confidence. Four per-arm checks of `tier0_pit_residuals` are computed for
+  designed studies only: the tables of a study without a design block are
+  pinned and stay as they were.
+
 - Report what an eval needs on the server before a launch. The readiness check
   now lists every dataset file, operator's file, NLTK resource, optional
   package and sandbox socket a selected eval needs and the server lacks
