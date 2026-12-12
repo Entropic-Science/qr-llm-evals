@@ -138,7 +138,10 @@
             "judge_rejected",
             "judge_unusable",
             "nothing_judged",
-            "judge_phase_error"
+            "judge_phase_error",
+            "engine_unreachable",
+            "no_progress",
+            "disk_low"
           ],
           "title": "Rule",
           "type": "string"
@@ -684,6 +687,20 @@
       },
       "title": "Sittings",
       "type": "array"
+    },
+    "interrupted_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "When a backend that stopped, or was found to have ended without stopping, interrupted this run while it was executing. Empty for a run nothing interrupted, and again once the run was started or resumed afterwards.",
+      "title": "Interrupted At"
     },
     "key_name": {
       "default": "",

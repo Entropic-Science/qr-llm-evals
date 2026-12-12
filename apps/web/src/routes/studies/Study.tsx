@@ -19,6 +19,7 @@ import {
 import { ComparisonRows } from "../../components/results/ComparisonRows";
 import { ConfigSummary } from "../../components/results/ConfigSummary";
 import { Downloads } from "../../components/results/Downloads";
+import { ExactJson } from "../../components/results/ExactJson";
 import { HashPanel } from "../../components/results/HashPanel";
 import { NarrativePanel } from "../../components/results/NarrativePanel";
 import {
@@ -115,9 +116,14 @@ export function StudyPage({
   const analysis = analysisQuery.data;
   // A designed analysis carries a decisions table, which is not an endpoint
   // table: it is shown as verdicts and kept out of the endpoint lists.
+  // The index decides, so a decisions table that failed to load still makes
+  // the analysis a designed one.
   const designed =
     analysis !== undefined &&
-    (DECISIONS_TABLE in analysis.loadedTables || analysis.plan.design != null);
+    (analysis.tables.includes(DECISIONS_TABLE) || analysis.plan.design != null);
+  const decisionsFailed =
+    analysis?.failedTables.some((failure) => failure.name === DECISIONS_TABLE) ??
+    false;
   const decisions = designed
     ? DecisionsTableSchema.safeParse(analysis.loadedTables[DECISIONS_TABLE])
     : null;
@@ -290,6 +296,32 @@ export function StudyPage({
                     message={healthQuery.error?.message}
                   />
                 )}
+                {analysis.failedTables.length > 0 && (
+                  <section role="alert" className="results-notice">
+                    <h2>
+                      {analysis.failedTables.length} of {analysis.tables.length}{" "}
+                      tables could not be loaded
+                    </h2>
+                    <p>
+                      What follows is incomplete. An outcome that is absent
+                      below may be in one of these tables, so read nothing
+                      from its absence.
+                    </p>
+                    <ul>
+                      {analysis.failedTables.map((failure) => (
+                        <li key={failure.name}>
+                          <code>{failure.name}</code>: {failure.message}
+                        </li>
+                      ))}
+                    </ul>
+                    <button
+                      className="button button--secondary"
+                      onClick={() => void analysisQuery.refetch()}
+                    >
+                      Load the tables again
+                    </button>
+                  </section>
+                )}
                 {designed ? (
                   <>
                     {decisions?.success ? (
@@ -303,8 +335,11 @@ export function StudyPage({
                         <h2>Verdicts</h2>
                         <p>
                           This analysis belongs to a designed study, but its
-                          decisions table is missing or could not be read. No
-                          verdict is shown.
+                          decisions table{" "}
+                          {decisionsFailed
+                            ? "could not be loaded"
+                            : "is missing or could not be read"}
+                          . No verdict is shown.
                         </p>
                       </section>
                     )}
@@ -383,12 +418,7 @@ export function StudyPage({
                                 : null
                             }
                           />
-                          <details>
-                            <summary>Exact table JSON</summary>
-                            <pre className="results-json">
-                              {JSON.stringify(table, null, 2)}
-                            </pre>
-                          </details>
+                          <ExactJson value={table} />
                         </article>
                         ),
                       )}
@@ -499,10 +529,7 @@ function DescriptiveTable({
           </table>
         </div>
       )}
-      <details>
-        <summary>Exact table JSON</summary>
-        <pre className="results-json">{JSON.stringify(table, null, 2)}</pre>
-      </details>
+      <ExactJson value={table} />
     </article>
   );
 }

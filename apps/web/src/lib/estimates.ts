@@ -78,7 +78,7 @@ export function estimateSelection(cards: readonly EvalCard[], inputs: EstimateIn
         sessions: "ceil(observer_hours × 60 / session_min)",
       },
       caveats: [
-        "Token counts are registry estimates per arm; the pilot refines them.",
+        "Token counts are registry estimates per arm. No pilot and no run changes them.",
         "Judge calls, thinking-token overhead and engine queueing are not included.",
         "Throughput figures are assumptions shown to the user, not measurements, until readiness records them.",
       ],

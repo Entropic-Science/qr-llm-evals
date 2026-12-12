@@ -17,6 +17,7 @@ import {
   designedPlan,
   notConfirmatory,
 } from "../../components/results/decisions-fixture";
+import { ExactJson } from "../../components/results/ExactJson";
 import { PrimaryEndpoint } from "../../components/results/PrimaryEndpoint";
 import { ProvenanceSummary } from "../../components/results/ProvenanceSummary";
 import { HashPanel } from "../../components/results/HashPanel";
@@ -25,6 +26,7 @@ import { ResultsTable } from "../../components/results/ResultsTable";
 import { SUMMARIES } from "../../components/run/checks-fixture";
 import {
   loadAnalysis,
+  TABLE_REQUESTS_AT_ONCE,
   type FrozenPlan,
   type ResultsTableData,
 } from "../../lib/results";
@@ -817,5 +819,143 @@ describe("a designed analysis", () => {
       expect(screen.queryByText(text)).not.toBeInTheDocument();
     expect(page.container.querySelector(".results-endpoint")).toBeNull();
     expect(page.container.querySelector(".results-stamp")).toBeNull();
+  });
+
+  it("stays a designed analysis, and says which table failed, when the decisions table cannot be loaded", async () => {
+    const served = mockDesigned(designedDecisions);
+    const inner = served.getMockImplementation()!;
+    served.mockImplementation(async (input: RequestInfo | URL) =>
+      String(input).includes("/tables/decisions.json")
+        ? new Response(
+            JSON.stringify({ error: { message: "table is being written" } }),
+            { status: 503 },
+          )
+        : inner(input),
+    );
+    const page = renderPage();
+    const notice = await screen.findByText(
+      /its decisions table could not be loaded/,
+    );
+    expect(notice).toHaveTextContent("No verdict is shown.");
+    const missing = screen
+      .getByRole("heading", { name: "1 of 3 tables could not be loaded" })
+      .closest("section")!;
+    expect(missing).toHaveAttribute("role", "alert");
+    expect(missing).toHaveTextContent("decisions: table is being written");
+    // The tables that did load are shown, as comparison rows and never as a legacy claim.
+    expect(
+      screen.getByRole("table", {
+        name: "experience_claim_rate: all comparisons, uncorrected",
+      }),
+    ).toBeVisible();
+    for (const text of legacyTexts)
+      expect(screen.queryByText(text)).not.toBeInTheDocument();
+    expect(page.container.querySelector(".results-endpoint")).toBeNull();
+  });
+});
+
+describe("tables that fail to load", () => {
+  const names = Array.from({ length: 20 }, (_, at) => `table-${at}`);
+  /** Serves an index of `names`; a table named in `broken` is refused, and the requests under way are counted. */
+  function mockTables(broken: Record<string, number> = {}) {
+    const load = { now: 0, most: 0 };
+    const mock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (/\/api\/runs\/[^/]+\/health$/.test(url))
+        return healthResponse(SUMMARIES.complete);
+      if (url.includes("/index?"))
+        return new Response(JSON.stringify({ ...index, tables: names, figures: [] }));
+      const table = /\/tables\/([^/?]+)\.json/.exec(url)?.[1];
+      if (table === undefined) return new Response(JSON.stringify(study));
+      load.now += 1;
+      load.most = Math.max(load.most, load.now);
+      await new Promise((done) => setTimeout(done, 1));
+      load.now -= 1;
+      const status = broken[table];
+      return status === undefined
+        ? new Response(JSON.stringify({ ...primary, endpoint: table }))
+        : new Response(
+            JSON.stringify({ error: { message: `no ${table} today` } }),
+            { status },
+          );
+    });
+    vi.stubGlobal("fetch", mock);
+    return load;
+  }
+
+  it("loads the other tables, names the failed ones, and keeps the order of the index", async () => {
+    mockTables({ "table-3": 500, "table-17": 404 });
+    const loaded = await loadAnalysis(
+      "demo",
+      "same-id",
+      "full-run",
+      new AbortController().signal,
+    );
+    expect(Object.keys(loaded.loadedTables)).toEqual(
+      names.filter((name) => name !== "table-3" && name !== "table-17"),
+    );
+    expect(loaded.failedTables).toEqual([
+      { name: "table-3", message: "no table-3 today" },
+      { name: "table-17", message: "no table-17 today" },
+    ]);
+  });
+
+  it("asks for a few tables at a time", async () => {
+    const load = mockTables();
+    const loaded = await loadAnalysis(
+      "demo",
+      "same-id",
+      "full-run",
+      new AbortController().signal,
+    );
+    expect(Object.keys(loaded.loadedTables)).toEqual(names);
+    expect(loaded.failedTables).toEqual([]);
+    expect(load.most).toBeGreaterThan(1);
+    expect(load.most).toBeLessThanOrEqual(TABLE_REQUESTS_AT_ONCE);
+  });
+
+  it("gives up as a whole when the page asking has gone", async () => {
+    mockTables();
+    const leaving = new AbortController();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).includes("/index?"))
+          return new Response(JSON.stringify({ ...index, tables: names, figures: [] }));
+        leaving.abort();
+        throw new DOMException("aborted", "AbortError");
+      }),
+    );
+    await expect(
+      loadAnalysis("demo", "same-id", "full-run", leaving.signal),
+    ).rejects.toThrow("aborted");
+  });
+
+  it("shows the results that loaded under a notice that lists what is missing", async () => {
+    mockTables({ "table-3": 500 });
+    renderPage();
+    const heading = await screen.findByRole("heading", {
+      name: "1 of 20 tables could not be loaded",
+    });
+    const notice = heading.closest("section")!;
+    expect(notice).toHaveAttribute("role", "alert");
+    expect(notice).toHaveTextContent("table-3: no table-3 today");
+    expect(notice).toHaveTextContent(
+      "An outcome that is absent below may be in one of these tables, so read nothing from its absence.",
+    );
+    expect(
+      within(notice).getByRole("button", { name: "Load the tables again" }),
+    ).toBeVisible();
+    expect(screen.getAllByText("table-0").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Analysis unavailable")).not.toBeInTheDocument();
+  });
+
+  it("writes the JSON of a table into the page only when it is opened", async () => {
+    render(<ExactJson value={{ rows: [1, 2, 3] }} />);
+    const details = screen.getByText("Exact table JSON").closest("details")!;
+    expect(details.querySelector("pre")).toBeNull();
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    expect(details.querySelector("pre")).toHaveTextContent('"rows"');
   });
 });

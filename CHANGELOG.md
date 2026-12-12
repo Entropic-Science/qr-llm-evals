@@ -27,7 +27,9 @@ All notable changes to this project are documented here. The format follows
   the shutdown no longer leaves the run `aborted` for good. A run that was
   launched and not yet started keeps its state `created` through a restart, so
   its first start records the schedule it starts under; it asks for its keys
-  again first.
+  again first. A run that was executing when the backend stopped carries
+  `interrupted_at` until it goes on, and the notice about a restart is sent
+  for it at the next start of the backend.
 - What a host does while a run is executing is kept: a withdrawal or a key
   supplied during a run was undone at the run's next state change.
 - A study without a design block takes runs only from the account that
@@ -44,6 +46,32 @@ All notable changes to this project are documented here. The format follows
 - `thesis_launch.py` follows the new launch: it locks the pre-registration
   without a readiness report, launches with a check made at the launch, and
   saves the document the server froze beside the lock.
+- A watchdog stops a run that no single sample shows to be broken. Beside
+  every running run a thread looks each 15 seconds at the engine's health
+  route, the engine's entropy check, the time since any reply received a
+  token and the free space of the data disk. Three stop rules are new:
+  `engine_unreachable` (no good answer for 120 seconds while replies are
+  generated), `no_progress` (no token on any reply for 300 seconds, or 1800
+  seconds while the engine holds research replies back for a person who
+  chats) and `disk_low` (less than 10 GiB free). `entropy_degraded` gains two
+  clauses: at least 10% of an arm's last 40 completed samples tainted for the
+  entropy source, and the entropy check degraded for 120 seconds. Each is a
+  stop like any other: a stored halt, the run paused, nothing removed, and
+  only the host resumes. `CHECKS_VERSION` is 3.
+- Notices by mail. The operator and the account that launched a run get a
+  mail when a check or the watchdog stops it, when it completes, needs a key,
+  ends on an unexpected error, is paused for a spent quota or was interrupted
+  by a restart. Mail goes through an SMTP relay with the standard library;
+  the password lives in a root-owned file and nowhere else. A mail that
+  fails is tried again and never holds a run up; the run page lists the
+  notices of a run. Mail is off until `QR_EVALS_MAIL_ENABLED=1`. An account
+  sets its address on the Account page (`POST /me/email`), and
+  `python -m qr_llm_evals.notify test` sends a test mail.
+- A box watchdog. A systemd timer runs `python -m qr_llm_evals.notify watch`
+  every two minutes: it looks at the harness, the engine, the entropy check,
+  the systemd units and the disk from outside the backend, and mails the
+  operator once when a problem begins and once when it is over.
+  `scripts/deploy.sh` installs it.
 - The judge phase judges an eval matched set by matched set, in the order of
   the schedule, and no longer arm by arm, so a change at the judge's provider
   during the hours of judging reaches every arm alike. Several judge calls run
@@ -143,6 +171,34 @@ All notable changes to this project are documented here. The format follows
   and must resolve to public addresses only. A malformed run id answers
   `404`. A request body over 2 MiB answers `413`. The sandbox unit has an IPC
   namespace of its own, and the web build ships no source maps.
+- The web app's run page no longer reconnects for ever to a finished run: the
+  event stream closes when the run is complete or aborted and is not opened
+  for a run already in one of those states. A lost connection is shown as
+  such, is no longer listed as a runner error, and the record is read once
+  when the stream is back (not on every failed attempt); where the browser
+  gives up on an HTTP error, as during a backend restart, the page connects
+  again by itself. The counts and the sample taints the stream reported stay
+  on the page when the record is read again. The host token is no longer put
+  in the address of the event stream.
+- The results page shows the tables that loaded when some fail, names the
+  failed ones in a notice, and asks for a few tables at a time. The JSON of a
+  table is written into the page when its disclosure is opened.
+- The web app loads the setup first and every other page, the Markdown
+  renderer and each document when first opened: the first file went from
+  1,817 kB to 684 kB plus a 403 kB vendor file that a deploy of the app leaves
+  cached. A page whose file cannot be fetched (a tab opened before a deploy)
+  offers a reload. The `/home` page, which described the setup as not built,
+  is removed.
+- The setup's starting study is called "the template" and titled without a
+  study number (it is AES-conditioned with same-route controls, and Study 1
+  is archived). The estimate no longer says a pilot refines the token counts.
+  The raw arms listed with a study's reference are every arm on the raw path,
+  with `prng_uniform` and `prng_markov`.
+- New fixtures `packages/contracts/fixtures/file-only.raw.*` and
+  `file-only.aes-with-raw-arms.*`: a raw study and an AES-conditioned study
+  with raw arms, with the `prng_resample` and `prng_markov` sources. The web
+  tests hold the page to loading, showing and saving both unchanged, and
+  compare the constants the app repeats by hand with the backend's source.
 - The raw path is shelved: the thesis template runs the AES trio only, and no raw arm runs
   in the study or its smoke tests (the harness still reads a study file with raw arms).
   Study 1 is archived unchanged as the pinned legacy record (never run);

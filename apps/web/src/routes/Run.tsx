@@ -6,18 +6,21 @@ import { OutputHealth, OutputHealthUnavailable } from "../components/results/Out
 import { flagKindsOfEvent, haltFromEvent, openHalts, withHalt } from "../components/run/checks";
 import { ControlBar } from "../components/run/ControlBar";
 import { KeyForm } from "../components/run/KeyForm";
+import { NoticeList } from "../components/run/NoticeList";
 import { ProgressGrid } from "../components/run/ProgressGrid";
 import { ProvenanceBadge } from "../components/run/ProvenanceBadge";
 import { ReadinessPanel } from "../components/run/ReadinessPanel";
 import { StopNotice } from "../components/run/StopNotice";
 import { TaintList } from "../components/run/TaintList";
-import { api, openEvents, type RunEvent } from "../lib/api";
+import { api, isTerminalRunState, openEvents, type RunEvent } from "../lib/api";
 import { getHostToken } from "../lib/host-token";
 import { downloadUrl } from "../lib/results";
-import { clearRefetchSignal, reduceRunEvent, runEventState, type RunEventState } from "../lib/run-events";
+import { listedTaints, reduceRunEvent, runEventState, withServerView, type RunEventState } from "../lib/run-events";
 
 type RouteProps = { params: { runId: string } };
-type Connection = "connecting" | "live" | "reconnecting" | "closed";
+type Connection = "connecting" | "live" | "reconnecting";
+/** How often the record and the health summary of a run that can still change are read again without an event. */
+const POLL_MS = 30_000;
 
 /**
  * A sample's freezes, by that name: while a person chatted with the engine it held this research reply back between
@@ -73,34 +76,51 @@ export function controlAccepted(action: RunControlRequest["action"], state: stri
   return `Run is ${state}.`;
 }
 
+/** The page of one run. Another run in the address is another page: nothing the stream said of the first stays. */
 export function Run({ params }: RouteProps) {
   const runId = decodeURIComponent(params.runId);
+  return <RunRecord key={runId} runId={runId} />;
+}
+
+function RunRecord({ runId }: { runId: string }) {
   const queryClient = useQueryClient();
   const hostToken = useMemo(() => getHostToken(runId), [runId]);
   const queryKey = ["run", runId] as const;
   const healthKey = ["run-health", runId] as const;
-  const query = useQuery({ queryKey, queryFn: () => api.run(runId), refetchInterval: 30_000 });
-  const health = useQuery({ queryKey: healthKey, queryFn: ({ signal }) => api.health(runId, signal), refetchInterval: 30_000, retry: false });
+  // A run that is complete or aborted changes no more by itself, so its record is not read again on a timer.
+  const query = useQuery({ queryKey, queryFn: () => api.run(runId), refetchInterval: (current) => isTerminalRunState(current.state.data?.run.state) ? false : POLL_MS });
   const [liveState, dispatch] = useReducer((state: RunEventState | null, action: RunEvent | RunView) => {
-    if ("run" in action) return state ? clearRefetchSignal(state, action) : runEventState(action);
+    if ("run" in action) return state ? withServerView(state, action) : runEventState(action);
     return state ? reduceEvent(state, action) : state;
   }, null);
+  const view = liveState?.view ?? query.data;
+  const ended = isTerminalRunState(view?.run.state);
+  const health = useQuery({ queryKey: healthKey, queryFn: ({ signal }) => api.health(runId, signal), refetchInterval: ended ? false : POLL_MS, retry: false });
+  // The stream is wanted once the record is here and for as long as the run can still change.
+  const streaming = view !== undefined && !ended;
   const [connection, setConnection] = useState<Connection>("connecting");
   const [controlBusy, setControlBusy] = useState(false);
   const [controlMessage, setControlMessage] = useState("");
 
   useEffect(() => { if (query.data) dispatch(query.data); }, [query.data]);
   useEffect(() => {
+    if (!streaming) return;
     setConnection("connecting");
-    const close = openEvents(runId, { onEvent: (event) => {
-      setConnection("live"); dispatch(event);
-      if (event.type === "quota.exhausted") void queryClient.invalidateQueries({ queryKey });
-      // A stop, and any change of state (a resume closes the stop), is read again from the stored record.
-      if (event.type === "check.stopped" || event.type === "run.state") { void queryClient.invalidateQueries({ queryKey }); void queryClient.invalidateQueries({ queryKey: healthKey }); }
-    }, onResync: (event) => { setConnection("reconnecting"); dispatch(event); void queryClient.invalidateQueries({ queryKey }); }, onError: () => { setConnection("reconnecting"); void queryClient.invalidateQueries({ queryKey }); } });
-    return () => { close(); setConnection("closed"); };
-  }, [queryClient, runId]);
-  useEffect(() => { if (liveState?.refetchRequired) void queryClient.invalidateQueries({ queryKey }); }, [liveState?.refetchRequired, queryClient]);
+    const readAgain = () => { void queryClient.invalidateQueries({ queryKey: ["run", runId] }); void queryClient.invalidateQueries({ queryKey: ["run-health", runId] }); };
+    return openEvents(runId, {
+      // After an interruption the record is read once, when the stream is back: what was sent meanwhile is lost.
+      onOpen: (again) => { setConnection("live"); if (again) readAgain(); },
+      onEvent: (event) => {
+        dispatch(event);
+        if (event.type === "quota.exhausted") void queryClient.invalidateQueries({ queryKey: ["run", runId] });
+        // A stop, and any change of state (a resume closes the stop), is read again from the stored record.
+        if (event.type === "check.stopped" || event.type === "run.state") readAgain();
+      },
+      onResync: (event) => dispatch(event),
+      onError: () => setConnection("reconnecting"),
+    });
+  }, [queryClient, runId, streaming]);
+  useEffect(() => { if (liveState?.refetchRequired) void queryClient.invalidateQueries({ queryKey: ["run", runId] }); }, [liveState?.refetchRequired, queryClient, runId]);
 
   async function control(action: RunControlRequest["action"]) {
     if (!hostToken) return;
@@ -126,7 +146,6 @@ export function Run({ params }: RouteProps) {
 
   if (query.isLoading && !liveState) return <section className="run-loading" aria-live="polite"><span aria-hidden="true" /><p>Loading run instrument <code>{runId}</code>…</p></section>;
   if (query.isError && !liveState) return <section className="empty-state"><p className="eyebrow">Run unavailable</p><h1>Could not load this run.</h1><p>{query.error instanceof Error ? query.error.message : "The run endpoint is unavailable."}</p><Link className="text-link" href="/">Return to instrument →</Link></section>;
-  const view = liveState?.view ?? query.data;
   if (!view) return null;
   const run = view.run;
   const readiness = view.readiness ?? run.readiness;
@@ -143,12 +162,13 @@ export function Run({ params }: RouteProps) {
     {(run.state === "paused" || run.state === "aborted" || run.state === "needs_keys") && run.study_id && hostToken ? <div className="run-alert run-alert--note" role="note"><strong>Look at what is stored</strong><span>This run is {run.state === "needs_keys" ? "waiting for its keys" : run.state} and did not complete. <button type="button" className="text-link" disabled={controlBusy} onClick={() => void analyse()}>Analyse what is stored (partial)</button> computes the tables on the server from the replies stored so far, and the <Link className="text-link" href={`/studies/${encodeURIComponent(run.study_id)}`}>study page</Link> shows them. A partial analysis is not a result of the study: every table and figure of it says so, it confirms nothing, and no summary is written for it. The run keeps its state{run.state === "aborted" ? "" : " and can be resumed afterwards"}.</span></div> : null}
     {openHalts(run.halts).map((halt) => <StopNotice key={`${halt.rule}-${halt.at}`} runId={runId} halt={halt} state={run.state} needsKeys={needsKeys} hostToken={hostToken} onKeysSupplied={refreshRecord} />)}
     {needsKeys ? <NeedsKeys runId={runId} hostToken={hostToken} onSupplied={refreshRecord} /> : null}
-    <TaintList taints={run.taints} />
+    <NoticeList notices={view.notices} />
+    <TaintList taints={liveState ? listedTaints(liveState) : run.taints} />
     <ControlBar hostToken={hostToken} state={run.state} busy={controlBusy} message={controlMessage} onAction={(action) => void control(action)} />
     <div className="run-provenance-strip"><ProvenanceBadge sourceLabel={null} /><span>Source is shown only when an event supplies a verified <code>source_label</code>; this record does not guess from arm names.</span></div>
     <ReadinessPanel readiness={readiness} tier0Source={run.tier0_source} determinismTier={run.determinism_tier} />
     <ProgressGrid progress={run.progress} sourceByArm={liveState?.sourceByArm} />
     {health.data ? <OutputHealth summary={health.data} variant="run" /> : <OutputHealthUnavailable variant="run" loading={health.isPending} message={health.error instanceof Error ? health.error.message : undefined} />}
-    <section className="run-panel event-viewer" aria-labelledby="events-title"><header className="run-section-heading"><div><p className="eyebrow">Server-sent events</p><h2 id="events-title">Recent activity</h2></div><span className={`connection-state connection-state--${connection}`} role="status">{connection}</span></header>{liveState?.events.length ? <ol>{[...liveState.events].reverse().map((event, index) => <li key={`${event.id ?? "local"}-${index}`}><code>{event.type}</code><span>{eventSummary(event, flagLabel)}</span></li>)}</ol> : <p className="run-unavailable">Waiting for the event stream. The durable run record remains authoritative.</p>}</section>
+    <section className="run-panel event-viewer" aria-labelledby="events-title"><header className="run-section-heading"><div><p className="eyebrow">Server-sent events</p><h2 id="events-title">Recent activity</h2></div><span className={`connection-state connection-state--${ended ? "ended" : connection}`} role="status">{ended ? "ended" : connection}</span></header>{liveState?.events.length ? <ol>{[...liveState.events].reverse().map((event, index) => <li key={`${event.id ?? "local"}-${index}`}><code>{event.type}</code><span>{eventSummary(event, flagLabel)}</span></li>)}</ol> : <p className="run-unavailable">{ended ? `This run is ${run.state}, so it sends no more events. The run record above is what was stored.` : "Waiting for the event stream. The durable run record remains authoritative."}</p>}</section>
   </div>;
 }

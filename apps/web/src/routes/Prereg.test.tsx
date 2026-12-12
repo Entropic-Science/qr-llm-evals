@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { afterEach, vi } from "vitest";
 
 import type * as ApiModule from "../lib/api";
-import { CONFIG_STORAGE_KEY, decodeShareConfig, encodeShareConfig, rejectedNote, studyOneTemplate } from "../lib/config-store";
+import { CONFIG_STORAGE_KEY, decodeShareConfig, encodeShareConfig, rejectedNote, studyTemplate } from "../lib/config-store";
 import { renderMarkdown } from "../lib/markdown";
 import { normalizePreregMarkdown, preregMarkdownHash, verifiedPreregBytes } from "../lib/prereg";
 import { Prereg, PreregRenderer, anchorPreregSections, preregSectionId } from "./Prereg";
@@ -17,7 +17,7 @@ vi.mock("../lib/api", async (importOriginal) => {
   return { ...original, api: { ...original.api, prereg: preregMock } };
 });
 
-function memoryStorage(initialConfig?: ReturnType<typeof studyOneTemplate>): Storage {
+function memoryStorage(initialConfig?: ReturnType<typeof studyTemplate>): Storage {
   // An empty one is a browser in which nothing was ever saved.
   const values = new Map<string, string>();
   if (initialConfig) values.set(CONFIG_STORAGE_KEY, JSON.stringify(initialConfig));
@@ -26,7 +26,7 @@ function memoryStorage(initialConfig?: ReturnType<typeof studyOneTemplate>): Sto
 
 /** What `config-store` says about a source it could not read. The words are that module's, so they are not repeated here. */
 function loadNote(source: "storage" | "template", rejected: "share" | "storage"): string {
-  const text = rejectedNote({ config: studyOneTemplate(), source, rejected });
+  const text = rejectedNote({ config: studyTemplate(), source, rejected });
   if (text === null) throw new Error("config-store has no note for a rejected source");
   return text;
 }
@@ -192,7 +192,7 @@ describe("preregistration document", () => {
 
 describe("preregistration page", () => {
   it("shows the recorded expectations without editing them and points to the setup", () => {
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     config.expectations = "No directional effect is expected.";
     Object.defineProperty(window, "localStorage", { configurable: true, value: memoryStorage(config) });
     render(<Prereg />);
@@ -204,7 +204,7 @@ describe("preregistration page", () => {
   });
 
   it("renders a study without expectations and says what the document will state", async () => {
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     config.expectations = "";
     Object.defineProperty(window, "localStorage", { configurable: true, value: memoryStorage(config) });
     await serverRenders("# Frozen protocol");
@@ -220,7 +220,7 @@ describe("preregistration page", () => {
   });
 
   it("renders the designed study it was given and lists what decides it", async () => {
-    Object.defineProperty(window, "localStorage", { configurable: true, value: memoryStorage(studyOneTemplate()) });
+    Object.defineProperty(window, "localStorage", { configurable: true, value: memoryStorage(studyTemplate()) });
     await serverRenders(SHORT_DESIGNED);
     render(<Prereg />);
     fireEvent.click(screen.getByRole("button", { name: "Render document" }));
@@ -234,7 +234,7 @@ describe("preregistration page", () => {
   });
 
   it("marks the rendered document stale when the study changes in another tab", async () => {
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     config.expectations = "No directional effect is expected.";
     Object.defineProperty(window, "localStorage", { configurable: true, value: memoryStorage(config) });
     await serverRenders("# Frozen protocol");
@@ -256,11 +256,11 @@ describe("preregistration page", () => {
   });
 
   it("says that a share link could not be read, names the study on screen and waits before rendering it", async () => {
-    const draft = studyOneTemplate();
+    const draft = studyTemplate();
     draft.title = "My own draft";
     Object.defineProperty(window, "localStorage", { configurable: true, value: memoryStorage(draft) });
     // what a mail client leaves of a link it cut short
-    const whole = encodeShareConfig({ ...studyOneTemplate(), title: "A colleague's study" })!;
+    const whole = encodeShareConfig({ ...studyTemplate(), title: "A colleague's study" })!;
     window.history.pushState({}, "", `/prereg?c=${whole.slice(0, 200)}`);
     await serverRenders("# Frozen protocol");
     render(<Prereg />);
@@ -286,7 +286,7 @@ describe("preregistration page", () => {
   });
 
   it("says which study is shown when neither the share link nor a saved draft could be read", () => {
-    const template = studyOneTemplate();
+    const template = studyTemplate();
     Object.defineProperty(window, "localStorage", { configurable: true, value: memoryStorage() });
     window.history.pushState({}, "", "/prereg?c=not-a-study");
     const first = render(<Prereg />);
@@ -313,19 +313,19 @@ describe("preregistration page", () => {
   });
 
   it("names the study on screen and where it came from", () => {
-    const draft = { ...studyOneTemplate(), title: "My own draft" };
+    const draft = { ...studyTemplate(), title: "My own draft" };
     Object.defineProperty(window, "localStorage", { configurable: true, value: memoryStorage(draft) });
     const first = render(<Prereg />);
     expect(screen.getByRole("note", { name: "Study on this page" })).toHaveTextContent("Study on this pageMy own draftIt is the draft saved in this browser.");
     first.unmount();
     Object.defineProperty(window, "localStorage", { configurable: true, value: memoryStorage() });
     render(<Prereg />);
-    expect(screen.getByRole("note", { name: "Study on this page" })).toHaveTextContent(`${studyOneTemplate().title}It is the Study 1 template.`);
+    expect(screen.getByRole("note", { name: "Study on this page" })).toHaveTextContent(`${studyTemplate().title}It is the template the setup starts from.`);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("keeps the notice about a share link true when a draft saved in another tab takes the template's place", () => {
-    const template = studyOneTemplate();
+    const template = studyTemplate();
     const other = { ...template, title: "Draft from the other tab" };
     const arrives = () => fireEvent(window, new StorageEvent("storage", { key: CONFIG_STORAGE_KEY, newValue: JSON.stringify(other) }));
     Object.defineProperty(window, "localStorage", { configurable: true, value: memoryStorage() });
@@ -358,7 +358,7 @@ describe("preregistration page", () => {
   });
 
   it("says both when a share link and the saved draft could not be read", () => {
-    const template = studyOneTemplate();
+    const template = studyTemplate();
     const storage = memoryStorage();
     storage.setItem(CONFIG_STORAGE_KEY, JSON.stringify({ title: "not a study" }));
     Object.defineProperty(window, "localStorage", { configurable: true, value: storage });
@@ -375,10 +375,10 @@ describe("preregistration page", () => {
   });
 
   it("shows the study of a share link that can be read, without a notice and without touching the draft", async () => {
-    const draft = { ...studyOneTemplate(), title: "My own draft", expectations: "Written by me." };
+    const draft = { ...studyTemplate(), title: "My own draft", expectations: "Written by me." };
     const storage = memoryStorage(draft);
     Object.defineProperty(window, "localStorage", { configurable: true, value: storage });
-    const shared = { ...studyOneTemplate(), title: "A colleague's study", expectations: "Written by the colleague." };
+    const shared = { ...studyTemplate(), title: "A colleague's study", expectations: "Written by the colleague." };
     const encoded = encodeShareConfig(shared)!;
     window.history.pushState({}, "", `/prereg?c=${encoded}`);
     await serverRenders("# Frozen protocol");
@@ -406,7 +406,7 @@ describe("preregistration page", () => {
   });
 
   it("says so when the clipboard refuses the share link, and still leaves the address bar alone", async () => {
-    Object.defineProperty(window, "localStorage", { configurable: true, value: memoryStorage(studyOneTemplate()) });
+    Object.defineProperty(window, "localStorage", { configurable: true, value: memoryStorage(studyTemplate()) });
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) } });
     render(<Prereg />);
     fireEvent.click(screen.getByRole("button", { name: "Copy share link" }));
@@ -416,7 +416,7 @@ describe("preregistration page", () => {
   });
 
   it("copies the share link without putting it back into the address bar", async () => {
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     Object.defineProperty(window, "localStorage", { configurable: true, value: memoryStorage(config) });
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });

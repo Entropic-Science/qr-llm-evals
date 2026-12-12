@@ -1,0 +1,10 @@
+[Unit]
+Description=Box watchdog of the research harness, every two minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=2min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

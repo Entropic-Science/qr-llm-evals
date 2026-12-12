@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { halt, runView } from "../components/run/checks-fixture";
-import { clearHostToken, setHostToken } from "../lib/host-token";
+import { setHostToken } from "../lib/host-token";
 import { Live } from "./Live";
 
 const RUN_ID = "run-fixture";
@@ -54,7 +54,33 @@ beforeEach(() => {
   vi.stubGlobal("EventSource", FakeEventSource);
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input).includes("/presence") ? new Response(JSON.stringify({ session_id: "ses-1", present })) : new Response(JSON.stringify(view))));
 });
-afterEach(() => { cleanup(); clearHostToken(RUN_ID); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); window.sessionStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+describe("Live page: the event stream", () => {
+  it("asks for the stream without the host token, which would be logged with the address", async () => {
+    renderLive();
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    const url = String(FakeEventSource.instances[0]!.url);
+    expect(url).toMatch(new RegExp(`/api/runs/${RUN_ID}/events$`));
+    expect(url).not.toContain("host-token");
+    expect(url).not.toContain("?");
+  });
+
+  it("keeps the one stream open when the host answers the questionnaire, and marks the host's answer in the list", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => new Response(JSON.stringify(String(input).includes("/presence") ? { session_id: "ses-1", present } : String(input).includes("/questionnaire") ? { phase: "pre", answers: {} } : view))));
+    localStorage.setItem("qr-evals.observer-token.v1", OBSERVER_TOKEN);
+    present = [{ observer_id: "obs-host", name: "Host" }, { observer_id: "obs-guest", name: "Guest" }];
+    renderLive();
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    expect(await screen.findAllByText("pre missing")).toHaveLength(2);
+    for (const name of ["influence_belief", "calmness", "focus"]) fireEvent.click(document.querySelector(`input[name="${name}"]`) as HTMLInputElement);
+    fireEvent.click(screen.getByRole("button", { name: "Submit pre-session responses" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Submit pre-session responses" })).not.toBeInTheDocument());
+    expect(FakeEventSource.instances).toHaveLength(1);
+    expect(screen.getAllByText("pre received")).toHaveLength(1);
+    expect(screen.getAllByText("pre missing")).toHaveLength(1);
+  });
+});
 
 describe("Live page: a stop by a check", () => {
   it("says nothing while no check has stopped the run", async () => {

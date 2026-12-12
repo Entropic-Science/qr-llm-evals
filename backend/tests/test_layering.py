@@ -4,7 +4,7 @@ Rule (imports point down only)::
 
     config, client, keys, cards, models,  layer 0: no internal imports except config
     accounts, assets
-    tier0, store, prereg                  layer 1
+    tier0, store, prereg, notify          layer 1
     runner, inspect_bridge, supervised,   layer 2
     readiness
     analysis                              layer 2: store/cards/tier0/assets only; analysis.stats is a leaf
@@ -27,7 +27,7 @@ PACKAGE = "qr_llm_evals"
 SRC = Path(__file__).resolve().parents[1] / "src" / PACKAGE
 
 LAYER0: frozenset[str] = frozenset({"client", "keys", "cards", "models", "accounts", "assets"})
-LAYER1: frozenset[str] = frozenset({"tier0", "store", "prereg"})
+LAYER1: frozenset[str] = frozenset({"tier0", "store", "prereg", "notify"})
 
 #: subpackage -> internal subpackages it may import (``config`` is always allowed).
 ALLOWED: dict[str, frozenset[str]] = {

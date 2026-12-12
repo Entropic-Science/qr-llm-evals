@@ -2969,7 +2969,10 @@
             "judge_rejected",
             "judge_unusable",
             "nothing_judged",
-            "judge_phase_error"
+            "judge_phase_error",
+            "engine_unreachable",
+            "no_progress",
+            "disk_low"
           ],
           "title": "Rule",
           "type": "string"
@@ -4181,6 +4184,85 @@
       "title": "NegativeControl",
       "type": "object"
     },
+    "NoticeView": {
+      "additionalProperties": false,
+      "description": "What became of one notice about a run that the server sent, or tried to send, by mail.\n\nNo address and no text of the mail: the route that serves this is open.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "halt",
+            "complete",
+            "needs_keys",
+            "failed",
+            "quota",
+            "orphaned"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "state": {
+          "description": "queued: waiting for its first or its next attempt. sent: the relay took it. failed: given up after the last attempt.",
+          "enum": [
+            "queued",
+            "sent",
+            "failed"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "recipients": {
+          "description": "How many addresses it goes to.",
+          "minimum": 0,
+          "title": "Recipients",
+          "type": "integer"
+        },
+        "attempts": {
+          "minimum": 0,
+          "title": "Attempts",
+          "type": "integer"
+        },
+        "queued_at": {
+          "format": "date-time",
+          "title": "Queued At",
+          "type": "string"
+        },
+        "sent_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sent At"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The step and the error class of the last failed attempt, in the harness's words.",
+          "title": "Error"
+        }
+      },
+      "required": [
+        "kind",
+        "state",
+        "recipients",
+        "attempts",
+        "queued_at"
+      ],
+      "title": "NoticeView",
+      "type": "object"
+    },
     "Observer": {
       "additionalProperties": false,
       "description": "One line of ``observers.jsonl`` (pseudonymous, spec D-13).",
@@ -4935,6 +5017,20 @@
           },
           "title": "Sittings",
           "type": "array"
+        },
+        "interrupted_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When a backend that stopped, or was found to have ended without stopping, interrupted this run while it was executing. Empty for a run nothing interrupted, and again once the run was started or resumed afterwards.",
+          "title": "Interrupted At"
         }
       },
       "required": [
@@ -5522,6 +5618,20 @@
           "title": "Sittings",
           "type": "array"
         },
+        "interrupted_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When a backend that stopped, or was found to have ended without stopping, interrupted this run while it was executing. Empty for a run nothing interrupted, and again once the run was started or resumed afterwards.",
+          "title": "Interrupted At"
+        },
         "key_name": {
           "default": "",
           "description": "Name of the launch key that gated the run (never the key).",
@@ -5774,6 +5884,14 @@
           "description": "The launching account has no token quota left; start/resume is refused.",
           "title": "Owner Quota Exhausted",
           "type": "boolean"
+        },
+        "notices": {
+          "description": "The notices about this run sent by mail since the server started, oldest first. Empty when the server sends no mail.",
+          "items": {
+            "$ref": "#/$defs/NoticeView"
+          },
+          "title": "Notices",
+          "type": "array"
         }
       },
       "required": [
@@ -7983,6 +8101,19 @@
           "format": "date-time",
           "title": "Created At",
           "type": "string"
+        },
+        "email": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where notices about the account's runs are sent, if anywhere.",
+          "title": "Email"
         }
       },
       "required": [

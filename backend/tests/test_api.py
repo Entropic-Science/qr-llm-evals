@@ -1177,6 +1177,13 @@ def test_mark_orphans_only_touches_unfinished_runs() -> None:
     ]
     # Nothing changes the second time.
     assert mark_orphans(written, written.append) == []
+    # Only a run found running is marked as interrupted by the boot: nothing stopped it
+    # in order. A paused or a never-started run was not executing.
+    marked = [
+        orphaned(run(name, state), NOW)
+        for name, state in (("c", "running"), ("e", "paused"), ("a", "created"))
+    ]
+    assert [r.interrupted_at for r in marked] == [NOW, None, None]
 
 
 def test_mark_orphans_pauses_a_run_that_held_no_key() -> None:
@@ -1717,6 +1724,7 @@ async def test_a_shutdown_mid_run_leaves_the_run_resumable_and_nothing_is_lost(
     assert stored is not None
     record = stored.read_run()
     assert record.state == "needs_keys" and record.needs_keys is True  # it held the judge key
+    assert record.interrupted_at is not None, "the next boot tells the host by this"
     done_before = sum(len(stored.completed_refs(arm, "stub_free")) for arm in ARMS)
     assert done_before < TOTAL_SAMPLES
     first.store.close()
@@ -1738,6 +1746,7 @@ async def test_a_shutdown_mid_run_leaves_the_run_resumable_and_nothing_is_lost(
             await _wait_state(c, run_id, {"complete"})
     again = second.store.find_run(run_id)
     assert again is not None
+    assert again.read_run().interrupted_at is None, "it went on: the interruption is over"
     for arm in ARMS:
         rows = [
             GenerationRow.model_validate(r) for r in again.iter_generation_rows(arm, "stub_free")

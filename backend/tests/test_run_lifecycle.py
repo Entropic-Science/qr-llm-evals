@@ -407,6 +407,7 @@ def test_a_shutdown_lets_the_set_in_flight_finish_within_the_drain_time(tmp_path
     # Stored as resumable, never as aborted; the run that held a key asks for it again.
     assert (live.read().state, live.read().needs_keys) == ("needs_keys", True)
     assert (other.read().state, other.read().needs_keys) == ("paused", False)
+    assert live.read().interrupted_at is not None and other.read().interrupted_at is not None
     assert len(live.secrets) == 0, "the keys are gone with the process"
     with pytest.raises(RunControlError, match="shutting down"):
         live.check("resume")
@@ -428,6 +429,7 @@ def test_a_host_abort_is_not_turned_into_a_pause_by_the_shutdown(tmp_path: Path)
     registry.close_all(drain_s=0.0)
     record = live.read()
     assert record.state == "aborted" and not any(record.keys_present.values())
+    assert record.interrupted_at is None, "the host ended it; no restart interrupted it"
 
 
 def test_a_run_that_will_not_stop_does_not_keep_the_others_open(
@@ -465,8 +467,10 @@ def test_a_run_that_will_not_stop_does_not_keep_the_others_open(
         assert {"run.shutdown_slow", "run.shutdown_failed"} <= events
         # The run after the two was closed like any other.
         assert not last.thread_alive and last.read().state == "paused"
-        # The stuck run is left as it is on disk; the next boot makes it resumable.
+        # The stuck run is left as it is on disk, marked as interrupted; the next boot
+        # makes it resumable.
         assert stuck.thread_alive and stuck.read().state == "running"
+        assert stuck.read().interrupted_at is not None
         assert orphaned(stuck.read()).state == "paused"
     finally:
         release.set()
@@ -503,6 +507,22 @@ def test_no_readiness_check_while_a_reply_of_the_run_is_in_flight(tmp_path: Path
         live.check_at_rest()
     finally:
         registry.close_all()
+
+
+def test_a_run_that_goes_on_is_no_longer_marked_as_interrupted(tmp_path: Path) -> None:
+    rs = h.run_store(tmp_path, h.study())
+    rs.update_run(lambda run: run.model_copy(update={"state": "paused", "interrupted_at": NOW}))
+    live = RunRegistry().adopt(rs)
+    seen: list[Run] = []
+
+    class Resumed:
+        def run(self) -> Run:
+            seen.append(rs.read_run())
+            return rs.update_run(lambda run: run.model_copy(update={"state": "complete"}))
+
+    live.resume(lambda *args: Resumed())
+    live.join(10)
+    assert seen[0].interrupted_at is None and rs.read_run().interrupted_at is None
 
 
 def test_a_run_that_waits_for_its_key_cannot_be_started(tmp_path: Path) -> None:

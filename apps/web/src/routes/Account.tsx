@@ -93,6 +93,40 @@ function LinkedKey({ session }: { session: Session }) {
   </section>;
 }
 
+/**
+ * Where the server sends notices about this account's runs. The address is optional and gets no confirmation
+ * message; whether any mail is sent at all is the server's setting, which this page cannot see.
+ */
+function NoticeAddress({ session }: { session: Session }) {
+  const current = session.user.email ?? "";
+  const [email, setEmail] = useState(current);
+  const [state, setState] = useState<{ kind: "idle" | "busy" | "ok" | "error"; message: string }>({ kind: "idle", message: "" });
+  useEffect(() => { setEmail(current); }, [current]);
+  async function save(next: string | null) {
+    setState({ kind: "busy", message: "" });
+    try {
+      const updated = await api.setEmail({ email: next }, session.token);
+      updateSessionUser(updated);
+      setState({ kind: "ok", message: updated.email ? `Notices about your runs go to ${updated.email}.` : "Address removed. No notices are sent to you." });
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) { clearSession(); return; }
+      setState({ kind: "error", message: cause instanceof ApiError ? cause.message : "The request did not reach the server. Try again." });
+    }
+  }
+  return <section className="account-panel" aria-labelledby="account-notices">
+    <h2 id="account-notices">Notices by mail</h2>
+    <p className="quota-meter__note">When the server sends mail, it writes to this address when one of your runs is stopped by a check, completes, needs a key or was interrupted by a restart. A run never resumes by itself, so a stop waits for you. The address is used for nothing else and gets no confirmation message.</p>
+    <form className="field-stack auth-form" onSubmit={(event: FormEvent) => { event.preventDefault(); void save(email.trim() || null); }}>
+      <label>Email address for notices<input type="email" autoComplete="email" placeholder="you@example.org" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+      {state.message ? <p className={state.kind === "error" ? "prereg-error" : "privacy-note"} role="status">{state.message}</p> : null}
+      <div className="auth-form__actions">
+        <button className="button button--secondary" type="submit" disabled={state.kind === "busy" || email.trim() === current}>Save address</button>
+        {current ? <button className="button button--secondary" type="button" disabled={state.kind === "busy"} onClick={() => void save(null)}>Remove address</button> : null}
+      </div>
+    </form>
+  </section>;
+}
+
 function Usage({ usage }: { usage: UsageResponse }) {
   return <>
     <section className="account-panel" aria-labelledby="account-balance"><h2 id="account-balance">Balance</h2><Outstanding billing={usage.billing} /></section>
@@ -146,6 +180,7 @@ export function Account() {
     {error ? <p className="prereg-error" role="alert">{error}</p> : null}
     {usage ? <Usage usage={usage} /> : error ? null : <p className="usage-empty" role="status">Loading usage…</p>}
     {storage ? <StoragePanel storage={storage} /> : null}
+    <NoticeAddress session={session} />
     <LinkedKey session={session} />
   </div>;
 }

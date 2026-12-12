@@ -42,6 +42,19 @@
       "format": "date-time",
       "title": "Created At",
       "type": "string"
+    },
+    "email": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Where notices about the account's runs are sent, if anywhere.",
+      "title": "Email"
     }
   },
   "required": [

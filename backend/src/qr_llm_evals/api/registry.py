@@ -10,7 +10,10 @@ flips each run it interrupted to ``needs_keys`` at boot so the host re-enters
 the BYO keys and resumes (D-14: honest about never persisting keys). A run
 that held no key has none to re-enter and becomes ``paused`` instead. A run
 that was never started keeps its state: its first start is still to come, and
-the orchestrator records what a first start records.
+the orchestrator records what a first start records. A run that was executing
+when the backend stopped, or when it ended without stopping, carries
+``interrupted_at`` until it is started or resumed again; the boot tells its
+host by that field.
 
 Threading: the orchestrator is synchronous and blocks; it runs on a daemon
 thread per run. ``start`` / ``resume`` are the only paths into ``running``
@@ -306,6 +309,9 @@ class LiveRun:
         with self._lock:
             if self.thread_alive:
                 raise RunControlError("run is already executing")
+            if self.read().interrupted_at is not None:
+                # It goes on now: what interrupted it is over.
+                self.update(interrupted_at=None)
             orchestrator = factory(self.run_store, self.secrets, self.control, self.bus)
             self.control.start()
             thread = threading.Thread(
@@ -357,6 +363,9 @@ class LiveRun:
             if self.thread_alive:
                 host_aborted = self.control.aborted
                 self.control.shutdown()
+                if not host_aborted:
+                    # A fact of the run, whatever its thread stores after this.
+                    self.update(interrupted_at=datetime.now(UTC))
                 self.join(join_s)
                 if self.thread_alive:
                     log.error(
@@ -460,8 +469,12 @@ def held_keys(run: Run) -> bool:
     return any(run.keys_present.values())
 
 
-def orphaned(run: Run) -> Run:
+def orphaned(run: Run, at: datetime | None = None) -> Run:
     """The record of ``run`` after a restart took its thread and its keys (boot, D-14).
+
+    ``at`` is the time of the boot. A run found ``running`` had no backend to
+    stop it: it is marked as interrupted at ``at``. A run the backend stopped
+    in order carries the mark already.
 
     A finished run is unchanged. A run that was never started keeps its
     state, so that its first start is still one: the orchestrator records the
@@ -479,14 +492,19 @@ def orphaned(run: Run) -> Run:
     held = held_keys(run)
     if run.state in STARTABLE:
         return run if run.needs_keys == held else run.model_copy(update={"needs_keys": held})
-    return run.model_copy(update={"state": "needs_keys" if held else "paused", "needs_keys": held})
+    fields: dict[str, object] = {"state": "needs_keys" if held else "paused", "needs_keys": held}
+    if run.state == "running" and at is not None and run.interrupted_at is None:
+        fields["interrupted_at"] = at
+    return run.model_copy(update=fields)
 
 
-def mark_orphans(runs: Iterable[Run], write: Callable[[Run], None]) -> list[str]:
+def mark_orphans(
+    runs: Iterable[Run], write: Callable[[Run], None], at: datetime | None = None
+) -> list[str]:
     """Store what a restart did to every run (:func:`orphaned`); the ids that changed."""
     changed: list[str] = []
     for run in runs:
-        after = orphaned(run)
+        after = orphaned(run, at)
         if after != run:
             write(after)
             changed.append(run.run_id)

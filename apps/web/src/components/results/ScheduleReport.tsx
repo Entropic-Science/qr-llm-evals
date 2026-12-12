@@ -1,3 +1,5 @@
+import { ExactJson } from "./ExactJson";
+
 /**
  * The `schedule_times` table of a run started under the interleaved schedule
  * (backend `analysis/schedule_report.py`): when each arm's samples started, how
@@ -154,10 +156,7 @@ export function ScheduleReport({ table }: { table: Record<string, unknown> }) {
           )}
         </>
       )}
-      <details>
-        <summary>Exact table JSON</summary>
-        <pre className="results-json">{JSON.stringify(table, null, 2)}</pre>
-      </details>
+      <ExactJson value={table} />
     </section>
   );
 }

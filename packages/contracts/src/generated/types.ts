@@ -633,6 +633,10 @@ export interface Run {
    */
   sittings?: string[];
   /**
+   * When a backend that stopped, or was found to have ended without stopping, interrupted this run while it was executing. Empty for a run nothing interrupted, and again once the run was started or resumed afterwards.
+   */
+  interrupted_at?: string | null;
+  /**
    * Name of the launch key that gated the run (never the key).
    */
   key_name?: string;
@@ -844,7 +848,10 @@ export interface Halt {
     | "judge_rejected"
     | "judge_unusable"
     | "nothing_judged"
-    | "judge_phase_error";
+    | "judge_phase_error"
+    | "engine_unreachable"
+    | "no_progress"
+    | "disk_low";
   scope: "arm" | "card" | "phase" | "run";
   /**
    * The arm or the card the rule fired for; empty otherwise.
@@ -1718,6 +1725,10 @@ export interface RunView {
    * The launching account has no token quota left; start/resume is refused.
    */
   owner_quota_exhausted?: boolean;
+  /**
+   * The notices about this run sent by mail since the server started, oldest first. Empty when the server sends no mail.
+   */
+  notices?: NoticeView[];
 }
 /**
  * What an open route may say about a run: ``run.json`` without its server-only fields.
@@ -1771,6 +1782,36 @@ export interface PublicRun {
    * When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets completed in more than one sitting. Empty for a run without a schedule_version.
    */
   sittings?: string[];
+  /**
+   * When a backend that stopped, or was found to have ended without stopping, interrupted this run while it was executing. Empty for a run nothing interrupted, and again once the run was started or resumed afterwards.
+   */
+  interrupted_at?: string | null;
+}
+/**
+ * What became of one notice about a run that the server sent, or tried to send, by mail.
+ *
+ * No address and no text of the mail: the route that serves this is open.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "NoticeView".
+ */
+export interface NoticeView {
+  kind: "halt" | "complete" | "needs_keys" | "failed" | "quota" | "orphaned";
+  /**
+   * queued: waiting for its first or its next attempt. sent: the relay took it. failed: given up after the last attempt.
+   */
+  state: "queued" | "sent" | "failed";
+  /**
+   * How many addresses it goes to.
+   */
+  recipients: number;
+  attempts: number;
+  queued_at: string;
+  sent_at?: string | null;
+  /**
+   * The step and the error class of the last failed attempt, in the harness's words.
+   */
+  error?: string | null;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -2066,6 +2107,10 @@ export interface UserView {
   key_linked_at: string;
   is_admin: boolean;
   created_at: string;
+  /**
+   * Where notices about the account's runs are sent, if anywhere.
+   */
+  email?: string | null;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema

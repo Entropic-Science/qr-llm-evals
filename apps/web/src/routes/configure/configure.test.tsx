@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, vi } from "vitest";
 import studyOneJson from "../../../../../packages/contracts/fixtures/study1.json";
 import { api, ApiError } from "../../lib/api";
-import { CONFIG_STORAGE_KEY, encodeShareConfig, parseStudyConfig, studyOneTemplate, type WizardStudyConfig } from "../../lib/config-store";
+import { CONFIG_STORAGE_KEY, encodeShareConfig, parseStudyConfig, studyTemplate, type WizardStudyConfig } from "../../lib/config-store";
 import { FILE_MARK_STORAGE_KEY, toStudyYaml } from "../../lib/study-file";
 import { UNREADABLE_STORAGE_KEY } from "../../lib/config-store";
 import { rosterFromArms } from "../../lib/roster";
@@ -69,7 +69,7 @@ function legacy(): WizardStudyConfig {
  * outcomes replies to be tested on; without it the study would plan no data for them.
  */
 function bare(): WizardStudyConfig {
-  const template = studyOneTemplate();
+  const template = studyTemplate();
   const tokenLevel = (cardId: string) => cardId.startsWith("tier0_") || cardId === "introspection_scales";
   return {
     ...template,
@@ -123,7 +123,7 @@ describe("setup steps", () => {
   it("keeps the study title in the header and saves an edit to it", async () => {
     render(<Configure />);
     const title = screen.getByLabelText("Study title");
-    expect(title).toHaveValue(studyOneTemplate().title);
+    expect(title).toHaveValue(studyTemplate().title);
     fireEvent.change(title, { target: { value: "Prompt or Physics?" } });
     open("Review & launch");
     expect(screen.getByLabelText("Study title")).toHaveValue("Prompt or Physics?");
@@ -317,7 +317,7 @@ describe("a study without a design block", () => {
 
 describe("study file and draft", () => {
   it("loads a study file through the server and reports what it holds", async () => {
-    const thesis = { ...studyOneTemplate(), title: "Prompt or Physics?" };
+    const thesis = { ...studyTemplate(), title: "Prompt or Physics?" };
     const parseConfig = vi.spyOn(api, "parseConfig").mockResolvedValue({ config: thesis, config_hash: "c".repeat(64), unknown_cards: [] });
     render(<Configure />);
     const file = new File(["title: Prompt or Physics?\n"], "study.yaml", { type: "text/yaml" });
@@ -342,7 +342,7 @@ describe("study file and draft", () => {
   });
 
   it("does not load a study the server read but this page cannot hold", async () => {
-    const fromNewerServer = { ...studyOneTemplate(), title: "From a newer server", a_field_this_page_does_not_know: true };
+    const fromNewerServer = { ...studyTemplate(), title: "From a newer server", a_field_this_page_does_not_know: true };
     vi.spyOn(api, "parseConfig").mockResolvedValue({ config: fromNewerServer, config_hash: "c".repeat(64), unknown_cards: [] });
     render(<Configure />);
     await waitFor(() => expect(window.localStorage.getItem(CONFIG_STORAGE_KEY)).not.toBeNull());
@@ -353,30 +353,30 @@ describe("study file and draft", () => {
     expect(before).not.toContain("From a newer server");
   });
 
-  it("puts the Study 1 template in place of the study and returns to the first step", async () => {
+  it("puts the template in place of the study and returns to the first step", async () => {
     renderWith({ ...bare(), title: "A small study" });
     open("Review & launch");
-    more("Start from Study 1 template");
+    more("Start from the template");
     // The study on screen is in no file, so the page asks before it is replaced.
     const ask = within(screen.getByRole("dialog", { name: "Replace the study you are editing?" }));
     expect(screen.getByLabelText("Study title")).toHaveValue("A small study");
     fireEvent.click(ask.getByRole("button", { name: "Replace" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(rail("Compare")).toHaveAttribute("aria-current", "step");
-    expect(screen.getByLabelText("Study title")).toHaveValue(studyOneTemplate().title);
+    expect(screen.getByLabelText("Study title")).toHaveValue(studyTemplate().title);
     expect(rail("Instruments")).toBeInTheDocument();
-    await waitFor(() => expect(saved().title).toBe(studyOneTemplate().title));
+    await waitFor(() => expect(saved().title).toBe(studyTemplate().title));
   });
 
   it("says so when the saved draft could not be read and the template took its place", async () => {
     window.localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify({ title: "A draft from another version" }));
     render(<Configure />);
-    expect(screen.getByRole("alert")).toHaveTextContent("Your saved draft no longer matches this version and was replaced by the Study 1 template.");
-    await waitFor(() => expect(window.localStorage.getItem(CONFIG_STORAGE_KEY)).toContain(studyOneTemplate().title));
+    expect(screen.getByRole("alert")).toHaveTextContent("Your saved draft no longer matches this version and was replaced by the template.");
+    await waitFor(() => expect(window.localStorage.getItem(CONFIG_STORAGE_KEY)).toContain(studyTemplate().title));
   });
 
   it("opens a share link once: the address bar loses it and the study becomes the draft", async () => {
-    const shared = { ...studyOneTemplate(), title: "Sent by a colleague" };
+    const shared = { ...studyTemplate(), title: "Sent by a colleague" };
     window.history.pushState({}, "", `/?c=${encodeShareConfig(shared) ?? ""}`);
     render(<Configure />);
     expect(window.location.search).toBe("");
@@ -463,7 +463,7 @@ describe("study file and draft", () => {
     Object.defineProperty(window, "sessionStorage", refuse);
     render(<Configure />);
     expect(heading()).toHaveTextContent("What is compared");
-    expect(screen.getByLabelText("Study title")).toHaveValue(studyOneTemplate().title);
+    expect(screen.getByLabelText("Study title")).toHaveValue(studyTemplate().title);
     expect(bar().getByRole("button", { name: "Save study file" })).toBeEnabled();
     expect(bar().getByLabelText("Load study file")).toBeInTheDocument();
     // An edit works, and the page says that it is not kept.
@@ -474,12 +474,12 @@ describe("study file and draft", () => {
 
   it("keeps a stored draft it cannot read, and hands it back as a download, when the template takes its place", () => {
     const downloads = captureDownloads();
-    const unreadable = JSON.stringify({ ...studyOneTemplate(), title: "Work of a week", a_setting_of_another_version: true });
+    const unreadable = JSON.stringify({ ...studyTemplate(), title: "Work of a week", a_setting_of_another_version: true });
     window.localStorage.setItem(CONFIG_STORAGE_KEY, unreadable);
     render(<Configure />);
-    const note = screen.getByText(/Your saved draft no longer matches this version and was replaced by the Study 1 template\. The draft that could not be read is kept in this browser\./);
+    const note = screen.getByText(/Your saved draft no longer matches this version and was replaced by the template\. The draft that could not be read is kept in this browser\./);
     // The template is the draft now, and the text that was there is still in the browser.
-    expect(saved().title).toBe(studyOneTemplate().title);
+    expect(saved().title).toBe(studyTemplate().title);
     expect(window.localStorage.getItem(UNREADABLE_STORAGE_KEY)).toBe(unreadable);
     fireEvent.click(within(note.closest("p")!).getByRole("button", { name: "Download the draft that could not be read" }));
     expect(downloads.names).toEqual(["unreadable-study-draft.json"]);
@@ -708,7 +708,7 @@ describe("estimate sidebar", () => {
   });
 
   it("says which model has no throughput assumption instead of failing", () => {
-    const template = studyOneTemplate();
+    const template = studyTemplate();
     renderWith({ ...template, estimates: { ...template.estimates, tps_by_model: { "another-model": 100 } } });
     expect(within(screen.getByLabelText("Live study estimates")).getByText("No throughput assumption for qr-llm.")).toBeInTheDocument();
     expect(screen.getByLabelText("Evidence preview")).toBeInTheDocument();
@@ -853,7 +853,7 @@ describe("study bar on every view", () => {
   it("never puts a share link back into the address bar after one was copied from the bar", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    const shared = { ...studyOneTemplate(), title: "Sent by a colleague", contact: "lab@example.org" };
+    const shared = { ...studyTemplate(), title: "Sent by a colleague", contact: "lab@example.org" };
     window.history.pushState({}, "", `/?c=${encodeShareConfig(shared) ?? ""}`);
     render(<Configure />);
     expect(window.location.search).toBe("");
@@ -883,14 +883,14 @@ describe("saving the study file", () => {
     open("Review & launch");
     fireEvent.change(screen.getByLabelText("Contact"), { target: { value: "lab@example.org" } });
     fireEvent.click(bar().getByRole("button", { name: "Save study file" }));
-    const expected = { ...studyOneTemplate(), contact: "lab@example.org" };
+    const expected = { ...studyTemplate(), contact: "lab@example.org" };
     expect(downloads.blobs).toHaveLength(1);
     expect(downloads.blobs[0]!.type).toBe("application/yaml;charset=utf-8");
     expect(await blobText(downloads.blobs[0]!)).toBe(toStudyYaml(expected));
-    expect(downloads.names).toEqual(["study-1-quantum-randomness-and-supervised-observation.study.yaml"]);
+    expect(downloads.names).toEqual(["quantum-random-vs-pseudo-random-token-sampling-aes-128-conditioned.study.yaml"]);
     // jsdom has no save dialog, like Firefox and Safari: the file is a download, and the state does not claim more.
-    await waitFor(() => expect(fileState()).toHaveTextContent("Downloaded as study-1-quantum-randomness-and-supervised-observation.study.yaml"), SLOW);
-    expect(JSON.parse(window.localStorage.getItem(FILE_MARK_STORAGE_KEY) ?? "null")).toMatchObject({ name: "study-1-quantum-randomness-and-supervised-observation.study.yaml" });
+    await waitFor(() => expect(fileState()).toHaveTextContent("Downloaded as quantum-random-vs-pseudo-random-token-sampling-aes-128-conditioned.study.yaml"), SLOW);
+    expect(JSON.parse(window.localStorage.getItem(FILE_MARK_STORAGE_KEY) ?? "null")).toMatchObject({ name: "quantum-random-vs-pseudo-random-token-sampling-aes-128-conditioned.study.yaml" });
   });
 
   it("saves a draft with problems as it stands, and the file state says what is left to fix", async () => {
@@ -967,14 +967,14 @@ describe("saving the study file", () => {
     await waitFor(() => expect(downloads.blobs).toHaveLength(2), SLOW);
     for (const blob of downloads.blobs) {
       const text = await blobText(blob);
-      expect(text).toBe(toStudyYaml({ ...studyOneTemplate(), contact: "lab@example.org" }));
+      expect(text).toBe(toStudyYaml({ ...studyTemplate(), contact: "lab@example.org" }));
       expect(text).not.toContain("sk-ant-typed-judge-key");
       expect(text).not.toContain("sk-external-typed-key");
     }
     expect(window.localStorage.getItem(FILE_MARK_STORAGE_KEY)).not.toContain("typed");
     // Each save asked the server to read its text back. What was sent is the text of the file, so no key went with it.
     const sent = vi.mocked(api.parseConfig).mock.calls.map(([body]) => body.text);
-    expect(sent).toEqual([toStudyYaml({ ...studyOneTemplate(), contact: "lab@example.org" }), toStudyYaml({ ...studyOneTemplate(), contact: "lab@example.org" })]);
+    expect(sent).toEqual([toStudyYaml({ ...studyTemplate(), contact: "lab@example.org" }), toStudyYaml({ ...studyTemplate(), contact: "lab@example.org" })]);
     // The keys are still on the page for the launch.
     fireEvent.click(within(settings()).getByRole("button", { name: "Done" }));
     expect(screen.getByLabelText("Anthropic judge key")).toHaveValue("sk-ant-typed-judge-key");
@@ -985,7 +985,7 @@ describe("saving the study file", () => {
     render(<Configure />);
     open("Review & launch");
     fireEvent.change(screen.getByLabelText("Contact"), { target: { value: "lab@example.org" } });
-    const edited = { ...studyOneTemplate(), contact: "lab@example.org" };
+    const edited = { ...studyTemplate(), contact: "lab@example.org" };
     fireEvent.click(bar().getByRole("button", { name: "Save study file" }));
     const text = await blobText(downloads.blobs[0]!);
     const name = downloads.names[0]!;
@@ -1012,7 +1012,7 @@ describe("saving the study file", () => {
 
 describe("loading a study file that was saved with problems", () => {
   it("loads it, and shows what the server would refuse it for in the server's own words, in plain sight", async () => {
-    // The Study 1 template with the eval of a deciding outcome unticked, as the page saves it without complaint.
+    // The template with the eval of a deciding outcome unticked, as the page saves it without complaint.
     const template = pinnedTemplate();
     const draft = { ...template, contact: "lab@example.org", cards: template.cards.filter((selection) => selection.card_id !== "tier0_pit_residuals") };
     const said = ["design.confirmatory names card 'tier0_pit_residuals', which is not selected"];
@@ -1067,7 +1067,7 @@ describe("loading a study file that was saved with problems", () => {
 
 describe("loading a study file", () => {
   it("returns the steps to the first one, records the file, and leaves the view where it is", async () => {
-    const thesis = { ...studyOneTemplate(), title: "Prompt or Physics?" };
+    const thesis = { ...studyTemplate(), title: "Prompt or Physics?" };
     vi.spyOn(api, "parseConfig").mockResolvedValue(answer(thesis));
     render(<Configure />);
     open("Review & launch");
@@ -1107,7 +1107,7 @@ describe("loading a study file", () => {
   });
 
   it("names the evals the server does not have", async () => {
-    vi.spyOn(api, "parseConfig").mockResolvedValue(answer(studyOneTemplate(), ["made_up_eval", "another_one"]));
+    vi.spyOn(api, "parseConfig").mockResolvedValue(answer(studyTemplate(), ["made_up_eval", "another_one"]));
     render(<Configure />);
     pick(new File(["x"], "odd.yaml"));
     const loaded = await report("loaded");
@@ -1147,7 +1147,7 @@ describe("loading a study file", () => {
     ask = await question();
     fireEvent.click(ask.getByRole("button", { name: "Save current study first" }));
     expect(downloads.names).toEqual(["my-unsaved-work.study.yaml"]);
-    expect(await blobText(downloads.blobs[0]!)).toBe(toStudyYaml({ ...studyOneTemplate(), title: "My unsaved work" }));
+    expect(await blobText(downloads.blobs[0]!)).toBe(toStudyYaml({ ...studyTemplate(), title: "My unsaved work" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument(), SLOW);
     expect(screen.getByLabelText("Study title")).toHaveValue("The incoming study");
     expect(fileState()).toHaveTextContent("Saved to incoming.yaml");
@@ -1184,7 +1184,7 @@ describe("loading a study file", () => {
       ["two files at once", [new File(["a"], "a.yaml"), new File(["b"], "b.yaml")], null, "A study is one file, and 2 were given. Nothing was changed."],
       ["a file the server refuses", new File(["x"], "refused.yaml"), () => { vi.spyOn(api, "parseConfig").mockRejectedValue(new ApiError("not a valid study configuration: arms.0.sampling: Input should be 'creative' or 't1_minp' (2 problem(s) in all)", 400)); }, "\"refused.yaml\" was not loaded: not a valid study configuration: arms.0.sampling: Input should be 'creative' or 't1_minp' (2 problem(s) in all)"],
       ["a file that is not YAML", new File(["{"], "torn.yaml"), () => { vi.spyOn(api, "parseConfig").mockRejectedValue(new ApiError("the file is not valid YAML or JSON: while parsing a flow node", 400)); }, '"torn.yaml" was not loaded: the file is not valid YAML or JSON: while parsing a flow node'],
-      ["a study this page cannot hold", new File(["x"], "newer.yaml"), () => { vi.spyOn(api, "parseConfig").mockResolvedValue({ config: { ...studyOneTemplate(), from_the_future: true } as unknown as WizardStudyConfig, config_hash: "c".repeat(64), unknown_cards: [] }); }, '"newer.yaml" was read by the server but this page is out of date. Reload the page and try again.'],
+      ["a study this page cannot hold", new File(["x"], "newer.yaml"), () => { vi.spyOn(api, "parseConfig").mockResolvedValue({ config: { ...studyTemplate(), from_the_future: true } as unknown as WizardStudyConfig, config_hash: "c".repeat(64), unknown_cards: [] }); }, '"newer.yaml" was read by the server but this page is out of date. Reload the page and try again.'],
       ["a YAML file while the server cannot be reached", new File(["title: x\n"], "offline.yaml"), () => { vi.spyOn(api, "parseConfig").mockRejectedValue(new TypeError("Failed to fetch")); }, '"offline.yaml" needs the server to be read, and it could not be reached. Nothing was changed.'],
       ["an incomplete JSON file while the server cannot be reached", new File(['{"title":"x"}'], "partial.json"), () => { vi.spyOn(api, "parseConfig").mockRejectedValue(new TypeError("Failed to fetch")); }, '"partial.json" could not be checked because the server could not be reached, and on its own it is not a complete study. Nothing was changed.'],
       ["a file that cannot be read", new File(["x"], "locked.yaml"), () => { vi.spyOn(FileReader.prototype, "readAsText").mockImplementation(function fail(this: FileReader) { this.onerror?.(new ProgressEvent("error") as ProgressEvent<FileReader>); }); }, '"locked.yaml" was not loaded: the file could not be read.'],

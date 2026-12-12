@@ -2,7 +2,7 @@ import type { PreregRenderResponse } from "@qr-evals/contracts";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 import { api, ApiError } from "../../lib/api";
-import { CONFIG_STORAGE_KEY, decodeShareConfig, studyOneTemplate, type WizardStudyConfig } from "../../lib/config-store";
+import { CONFIG_STORAGE_KEY, decodeShareConfig, studyTemplate, type WizardStudyConfig } from "../../lib/config-store";
 import { clearSession } from "../../lib/session";
 import { pinnedTemplate } from "../../components/study/study-test-kit";
 import { Configure } from "./index";
@@ -55,7 +55,7 @@ describe("server hashes", () => {
     expect(ledger.getByText("Pre-registration draft · SHA-256").nextElementSibling).toHaveTextContent(answer("1").prereg_hash);
     expect(ledger.getByText(/^Computed by the run service for the study as it stands\. Showing them registers nothing/)).toBeInTheDocument();
     expect(prereg).toHaveBeenCalledTimes(1);
-    expect(prereg).toHaveBeenCalledWith({ config: expect.objectContaining({ title: studyOneTemplate().title, contact: "REPLACE_WITH_STUDY_CONTACT" }) });
+    expect(prereg).toHaveBeenCalledWith({ config: expect.objectContaining({ title: studyTemplate().title, contact: "REPLACE_WITH_STUDY_CONTACT" }) });
     // Hashes are not a problem and not an alert: the placeholder contact is still the one thing that blocks.
     expect(problem("review.server_rejected")).toBeNull();
     expect(rail("Review & launch")).toHaveAccessibleName("Review & launch: 1 to fix");
@@ -248,7 +248,7 @@ describe("problems of the study", () => {
     await waitFor(() => expect(saved().cards?.find((selection) => selection.card_id === "self_referential_probe")?.overrides?.items ?? 30).toBe(30));
   });
 
-  it("does not call the Study 1 template ready while the document it would freeze opens with validity warnings", async () => {
+  it("does not call the template ready while the document it would freeze opens with validity warnings", async () => {
     // The server's catalogue knows the checkpoint of the model; the template ships without it.
     vi.mocked(api.models).mockResolvedValue({ models: [{ id: "qr-llm", family: "qr_llm", provider: "qr_server", served_name: "qr-llm", checkpoint: "rdtand/Qwen3.8-27B@5.5bit" }] } as Awaited<ReturnType<typeof api.models>>);
     render(<Configure />);
@@ -323,7 +323,7 @@ describe("people, share link and keys", () => {
     const link = new URL(writeText.mock.calls[0]![0]);
     expect(link.pathname).toBe("/");
     const shared = decodeShareConfig(link.searchParams.get("c") ?? "");
-    expect(shared?.title).toBe(studyOneTemplate().title);
+    expect(shared?.title).toBe(studyTemplate().title);
     expect(JSON.stringify(shared)).not.toContain("secret");
     expect(link.toString()).not.toContain("secret");
     // Neither the draft in storage nor the address bar holds a key, or the link.

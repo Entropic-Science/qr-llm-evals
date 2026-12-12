@@ -21,6 +21,7 @@ from qr_llm_evals.keys.secrets import SecretBag
 from qr_llm_evals.runner.control import RunControl
 from qr_llm_evals.runner.events import NullEventSink
 from qr_llm_evals.runner.orchestrator import Orchestrator
+from qr_llm_evals.runner.watchdog import Watched
 from qr_llm_evals.store import Run, RunStore, Store
 from qr_llm_evals.store.artifacts import iter_jsonl
 from qr_llm_evals.supervised.groups import observer_id_for
@@ -285,7 +286,10 @@ async def test_inspect_uses_same_admission_completion_and_resume_path(harness: H
     await h.answer(controller, "pre")
     control = RunControl()
     control.start()
-    orch = h.app.state.qr.orchestrator_factory(h.run_store, SecretBag(), control, NullEventSink())
+    # The factory gives the orchestrator together with its watchdog (runner/watchdog.py).
+    built = h.app.state.qr.orchestrator_factory(h.run_store, SecretBag(), control, NullEventSink())
+    assert isinstance(built, Watched)
+    orch = built.orchestrator
     assert isinstance(orch, Orchestrator)
     job = orch.plan_arm(orch.study.arms[0])[0]
     messages = job.task.build_messages(job.item, job.told)
@@ -366,7 +370,10 @@ async def test_tiled_dispatch_caps_shared_slots_and_drains_real_jobs(harness: Ha
     await h.session_control(controller, "start")
     control = RunControl()
     control.start()
-    orch = h.app.state.qr.orchestrator_factory(h.run_store, SecretBag(), control, NullEventSink())
+    # The factory gives the orchestrator together with its watchdog (runner/watchdog.py).
+    built = h.app.state.qr.orchestrator_factory(h.run_store, SecretBag(), control, NullEventSink())
+    assert isinstance(built, Watched)
+    orch = built.orchestrator
     assert isinstance(orch, Orchestrator)
     jobs = orch.plan_arm(orch.study.arms[0])[:4]
     h.engine.chunk_delay_s = 0.04

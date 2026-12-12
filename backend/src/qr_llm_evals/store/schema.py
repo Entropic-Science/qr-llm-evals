@@ -515,7 +515,7 @@ class PublicRun(_Record):
     """
 
     OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset(
-        {"halts", "checks_version", "schedule_version", "sittings"}
+        {"halts", "checks_version", "schedule_version", "sittings", "interrupted_at"}
     )
 
     run_id: Identifier
@@ -568,6 +568,14 @@ class PublicRun(_Record):
             "resume and every return from a host pause, oldest first. The schedule "
             "report reads it to list the matched sets completed in more than one "
             "sitting. Empty for a run without a schedule_version."
+        ),
+    )
+    interrupted_at: AwareDatetime | None = Field(
+        default=None,
+        description=(
+            "When a backend that stopped, or was found to have ended without stopping, "
+            "interrupted this run while it was executing. Empty for a run nothing "
+            "interrupted, and again once the run was started or resumed afterwards."
         ),
     )
 

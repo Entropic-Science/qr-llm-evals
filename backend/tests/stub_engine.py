@@ -256,6 +256,8 @@ class StubEngine:
         self.freezes = dict(freezes or {})
         self.stalls = dict(stalls or {})
         self.health_down = health_down
+        #: The engine's ``/health`` answers 503: the process is there and the engine is not.
+        self.engine_down = False
         self.choice_entropy = choice_entropy
         self.frozen_now = 0
         self.requests: list[dict[str, Any]] = []
@@ -279,6 +281,9 @@ class StubEngine:
     def handle(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/health/entropy" and request.method == "GET":
             return self._health()
+        if request.url.path == "/health" and request.method == "GET":
+            # The engine's own liveness route, which the run's watchdog asks.
+            return httpx.Response(503 if self.engine_down else 200)
         if request.url.path == "/v1/chat/completions" and request.method == "POST":
             return self._chat(request)
         return httpx.Response(404, json={"error": {"message": "not found"}})

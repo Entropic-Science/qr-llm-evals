@@ -192,7 +192,7 @@ export function CreatedAtField({ config, updateConfig }: FieldProps) {
     <span className="field__label">Configuration date</span>
     <span className="field__value"><time dateTime={config.created_at}>{config.created_at}</time></span>
     <button type="button" className="button button--secondary" onClick={() => updateConfig(setCreatedAt(config, new Date()))}>Set to now</button>
-    <p className="field-note">Printed in the pre-registration as the configuration date. A study started from the Study 1 template or from a file carries that one&apos;s date until it is set here.</p>
+    <p className="field-note">Printed in the pre-registration as the configuration date. A study started from the template or from a file carries that one&apos;s date until it is set here.</p>
   </div>;
 }
 

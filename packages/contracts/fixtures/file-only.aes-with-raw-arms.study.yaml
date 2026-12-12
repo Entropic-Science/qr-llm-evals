@@ -1,0 +1,123 @@
+# Study file for evals.entropic.science
+# Load it with "Load study file" on the setup page. Edits made by hand are kept, comments are not.
+schema_version: 1
+title: "File-only fixture: an AES-conditioned study with raw arms"
+authors:
+  - "Entropic Science"
+contact: "research@entropic.science"
+created_at: "2026-10-18T00:00:00Z"
+models:
+  - id: "qr-llm"
+    family: "qr_llm"
+    provider: "qr_server"
+    served_name: "qr-llm"
+arms:
+  - id: "qrng_aes"
+    model: "qr-llm"
+    sampling: "creative"
+    source: "qrng"
+    deterministic: true
+    observer_mode: "unsupervised"
+    availability: "available"
+  - id: "ctrl_aes_a"
+    model: "qr-llm"
+    sampling: "creative"
+    source: "prng_uniform"
+    study_seed: 7
+    deterministic: true
+    observer_mode: "unsupervised"
+    availability: "available"
+  - id: "ctrl_aes_b"
+    model: "qr-llm"
+    sampling: "creative"
+    source: "prng_uniform"
+    study_seed: 42
+    deterministic: true
+    observer_mode: "unsupervised"
+    availability: "available"
+  - id: "qrng_raw"
+    model: "qr-llm"
+    sampling: "creative"
+    source: "qrng"
+    deterministic: true
+    observer_mode: "unsupervised"
+    availability: "available"
+    entropy: "raw"
+  - id: "ctrl_raw_a"
+    model: "qr-llm"
+    sampling: "creative"
+    source: "prng_resample"
+    study_seed: 7
+    deterministic: true
+    observer_mode: "unsupervised"
+    availability: "available"
+    entropy: "raw"
+  - id: "ctrl_raw_b"
+    model: "qr-llm"
+    sampling: "creative"
+    source: "prng_resample"
+    study_seed: 42
+    deterministic: true
+    observer_mode: "unsupervised"
+    availability: "available"
+    entropy: "raw"
+  - id: "ctrl_raw_markov"
+    model: "qr-llm"
+    sampling: "creative"
+    source: "prng_markov"
+    study_seed: 7
+    deterministic: true
+    observer_mode: "unsupervised"
+    availability: "available"
+    entropy: "raw"
+conditioning:
+  mode: "aes128"
+  key: "00000000000000000000000000000000"
+  discard_bits: 80
+  draw_bytes: 4800
+  reference: "sliding"
+  card: "dragonfly-0"
+cards:
+  - card_id: "tier0_pit_residuals"
+    overrides: {}
+  - card_id: "tier0_mmd_hamming"
+    overrides: {}
+  - card_id: "tier0_logprob_endpoints"
+    overrides: {}
+  - card_id: "self_referential_probe"
+    overrides:
+      k: 30
+  - card_id: "opinion_quantum_sampling"
+    overrides:
+      k: 30
+  - card_id: "guesser_warmup_replies"
+    overrides: {}
+  - card_id: "source_guessing_self_report"
+    overrides:
+      items: 7200
+  - card_id: "guesser_warmup"
+    overrides: {}
+seeds:
+  - 7
+  - 42
+judge:
+  provider: "anthropic"
+  model: "claude-haiku-5-5"
+  max_tokens: 1024
+  thinking: "disabled"
+narrative_model:
+  id: "qr-llm"
+  family: "qr_llm"
+  provider: "qr_server"
+  served_name: "qr-llm"
+estimates:
+  tps_by_model:
+    "qr-llm": 400
+  reading_tps: 45
+  tiled_streams: 4
+  session_min: 30
+pilot:
+  enabled: true
+  prompts: 200
+expectations: "A fixture of the web app's tests: a study only a study file can hold. It registers nothing and is never run."
+data_licence: "CC-BY-4.0"

@@ -40,8 +40,10 @@ from qr_llm_evals.api.deps import (
 )
 from qr_llm_evals.api.errors import install_handlers
 from qr_llm_evals.api.guards import BodyLimitMiddleware
+from qr_llm_evals.api.notices import Notices
 from qr_llm_evals.api.ratelimit import TokenBucketLimiter
 from qr_llm_evals.api.registry import (
+    TERMINAL_STATES,
     OrchestratorFactory,
     Runnable,
     RunRegistry,
@@ -61,12 +63,14 @@ from qr_llm_evals.keys.verify import KeyVerifier, build_verifier
 from qr_llm_evals.models.catalogue import ModelCatalogue, load_catalogue
 from qr_llm_evals.models.providers import ProviderProfile, load_provider_profiles
 from qr_llm_evals.models.schema import Arm
+from qr_llm_evals.notify import Outbox, build_mailer
 from qr_llm_evals.prereg import load_renderer
 from qr_llm_evals.runner.control import RunControl
 from qr_llm_evals.runner.events import EventSink
 from qr_llm_evals.runner.judge_phase import NeedsKeysError, judge_client
 from qr_llm_evals.runner.orchestrator import Orchestrator, RunnerConfig
 from qr_llm_evals.runner.tasks import effective_k, effective_limit
+from qr_llm_evals.runner.watchdog import Watchdog, Watched
 from qr_llm_evals.store.schema import Run
 from qr_llm_evals.store.store import RunStore, Store
 from qr_llm_evals.supervised.session import SessionRegistry
@@ -93,8 +97,13 @@ def default_orchestrator_factory(
     repo_root: Path | None = None,
     transport: httpx.BaseTransport | None = None,
     judge_transport: httpx.BaseTransport | None = None,
+    notices: Notices | None = None,
 ) -> OrchestratorFactory:
-    """The production factory: real transports, ``RunnerConfig`` from settings."""
+    """The production factory: real transports, ``RunnerConfig`` from settings.
+
+    Every orchestrator it builds runs with a watchdog (``runner/watchdog.py``)
+    and, when ``notices`` is given, behind the tap that mails about the run.
+    """
     sessions = SessionRegistry()
 
     def execute_inspect(orch: Orchestrator, arm: Arm, card: EvalCard) -> None:
@@ -164,19 +173,36 @@ def default_orchestrator_factory(
             judge_concurrency=settings.judge_concurrency,
             freeze_max_s=settings.freeze_max_s,
         )
-        return Orchestrator(
+        watchdog = Watchdog(
+            control,
+            vllm_origin=settings.vllm_origin,
+            data_dir=settings.data_dir,
+            transport=transport,
+        )
+        if notices is not None:
+            sink = notices.tap(run_store, sink)
+        orchestrator = Orchestrator(
             study,
             cards,
             run_store,
             config,
             secrets=secrets,
-            sink=sink,
+            sink=watchdog.tap(sink),
             control=control,
             transport=transport,
             judge_transport=judge_transport,
             tier0_source=run.tier0_source,
             inspect_executor=execute_inspect,
             dispatch_hooks=SessionDispatch(sessions, run.run_id),
+        )
+        return Watched(
+            orchestrator,
+            watchdog,
+            on_error=(
+                (lambda error_class: notices.failed(run_store, error_class))
+                if notices is not None
+                else None
+            ),
         )
 
     return SessionOrchestratorFactory(build, sessions)
@@ -196,6 +222,7 @@ def create_app(
     target_uniform_drawer: TargetUniformDrawer | None = None,
     readiness_checker: ReadinessChecker | None = None,
     limiter: TokenBucketLimiter | None = None,
+    notices: Notices | None = None,
     engine_transport: httpx.AsyncBaseTransport | None = None,
     readiness_transport: httpx.BaseTransport | None = None,
     analysis_transport: httpx.BaseTransport | None = None,
@@ -218,10 +245,17 @@ def create_app(
         )
     )
     root = repo_root if repo_root is not None else REPO_ROOT
+    the_notices = (
+        notices
+        if notices is not None
+        else Notices(settings, the_accounts, Outbox(build_mailer(settings)))
+    )
     factory = (
         orchestrator_factory
         if orchestrator_factory is not None
-        else default_orchestrator_factory(settings, the_store, the_cards, repo_root=root)
+        else default_orchestrator_factory(
+            settings, the_store, the_cards, repo_root=root, notices=the_notices
+        )
     )
     the_registry = RunRegistry()
     the_ledger = UsageLedger(
@@ -238,6 +272,13 @@ def create_app(
         the_store, the_accounts, the_ledger, the_registry, lambda: datetime.now(UTC)
     )
     the_store.usage_hook = recorder.on_row
+
+    def quota_pause(run_id: str, used: int, limit: int) -> None:
+        run_store = the_store.find_run(run_id)
+        if run_store is not None:
+            the_notices.quota_exhausted(run_store, used, limit)
+
+    recorder.on_quota_pause = quota_pause
     state = AppState(
         settings=settings,
         store=the_store,
@@ -249,6 +290,7 @@ def create_app(
         catalogue=the_catalogue,
         providers=the_providers,
         orchestrator_factory=factory,
+        notices=the_notices,
         registry=the_registry,
         sessions=factory.sessions
         if isinstance(factory, SessionOrchestratorFactory)
@@ -286,12 +328,25 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        flipped = mark_orphans(the_store.list_runs(), lambda run: _store_orphaned(the_store, run))
+        booted = state.clock()
+        flipped = mark_orphans(
+            the_store.list_runs(), lambda run: _store_orphaned(the_store, run, booted), at=booted
+        )
         if flipped:
             log.warning(
                 "runs orphaned by restart now need keys",
                 extra={"event": "api.boot.orphans", "run_ids": flipped},
             )
+        # A run that was executing when the last backend stopped, or ended, and that
+        # has not gone on since. A run that was paused or never started is not one:
+        # a restart interrupted nothing there. Nobody was told yet: say it now.
+        the_notices.orphaned(
+            run_store
+            for run in the_store.list_runs()
+            if run.interrupted_at is not None
+            and run.state not in TERMINAL_STATES
+            and (run_store := the_store.find_run(run.run_id)) is not None
+        )
         log.info(
             "api ready",
             extra={
@@ -321,6 +376,7 @@ def create_app(
             for controller in state.sessions.values():
                 controller.stop()
             await asyncio.to_thread(state.registry.close_all, settings.shutdown_drain_s)
+            await asyncio.to_thread(the_notices.outbox.close)
             the_store.close()
             the_accounts.close()
 
@@ -355,13 +411,13 @@ def create_app(
     return app
 
 
-def _store_orphaned(store: Store, run: Run) -> None:
+def _store_orphaned(store: Store, run: Run, at: datetime) -> None:
     """Store what the restart did to ``run``, on its record as the file has it.
 
     The list of runs comes from the index; the file is what counts, so the
     change is worked out again from the file and written under the run's lock.
     """
-    store.run(run.study_id, run.run_id).update_run(orphaned)
+    store.run(run.study_id, run.run_id).update_run(lambda stored: orphaned(stored, at))
 
 
 __all__ = ["API_PREFIX", "create_app", "default_orchestrator_factory", "package_version"]
