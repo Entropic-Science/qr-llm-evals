@@ -138,6 +138,7 @@ def default_orchestrator_factory(
             determinism_tier=run.determinism_tier,
             repo_root=repo_root,
             top_logprobs=settings.top_logprobs,
+            freeze_max_s=settings.freeze_max_s,
         )
         return Orchestrator(
             study,

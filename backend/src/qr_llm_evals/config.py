@@ -136,6 +136,14 @@ class Settings(BaseModel):
         ),
     )
 
+    freeze_max_s: float = Field(
+        default=0.0,
+        ge=0,
+        description=(
+            "Longest freeze of a research reply the runner waits out (spec 7.6); 0 = no limit."
+        ),
+    )
+
     # ── storage and Tier 0 (spec D-4, §2.6) ───────────────────────────────
     data_dir: str
     token_log_dir: str | None = Field(
@@ -177,6 +185,7 @@ def load_settings(env: _Env | None = None) -> Settings:
         raise SystemExit(
             f"QR_EVALS_TOP_LOGPROBS={top_logprobs} must be between 0 and {MAX_TOP_LOGPROBS}"
         )
+    freeze_max_s = _env_float(e, "QR_EVALS_FREEZE_MAX_S", 0.0)
     return Settings(
         vllm_origin=normalise_origin(_env_str(e, "QR_EVALS_VLLM_ORIGIN", "http://127.0.0.1:8000")),
         edge_origin=normalise_origin(_env_str(e, "QR_EVALS_EDGE_ORIGIN", "http://127.0.0.1:8820")),
@@ -194,6 +203,7 @@ def load_settings(env: _Env | None = None) -> Settings:
         price_prng_output=_env_float(e, "QR_EVALS_PRICE_PRNG_OUTPUT", 20.0),
         priority=_env_int(e, "QR_EVALS_PRIORITY", 0),
         top_logprobs=top_logprobs,
+        freeze_max_s=freeze_max_s,
         data_dir=_env_str(e, "QR_EVALS_DATA_DIR", "/var/lib/qr-llm-evals"),
         token_log_dir=_env_opt(e, "QR_EVALS_TOKEN_LOG_DIR"),
         tier2_replay_active=_env_bool(e, "QR_EVALS_TIER2_REPLAY_ACTIVE", False),

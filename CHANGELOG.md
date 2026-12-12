@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- People come first on the shared engine. Every engine request carries
+  `qr_request_class` (`research` for an unsupervised sample, `interactive`
+  for a sample of a supervised session window), outside the envelope and
+  every hash. A research reply the engine froze while someone chatted with
+  it is waited out, never retried, tainted or stopped on: when a stream is
+  silent for its read timeout the runner asks `GET /health/entropy`, keeps
+  waiting while `research_frozen > 0`, and ends the sample as a
+  `stream_error` only when the engine holds nothing back or its health route
+  stays unreachable for one more timeout. `QR_EVALS_FREEZE_MAX_S` (default
+  0, no limit) caps the wait. The engine's freeze rows are skipped as tokens
+  and recorded as `freezes: {count, total_ms}` in the generation row; the
+  frozen time is left out of the sample's tokens per second. The run page
+  names a sample's freezes. The analysis of a scheduled run adds the tables
+  `freezes_by_arm` and `headline_without_frozen` (the primary contrasts
+  again with frozen samples set aside, a sensitivity result that excludes
+  nothing from the main analysis).
 - Entropy conditioning is AES-128 as in the ANU quantum random number
   service, and the hash conditioning is retired. A study's `conditioning`
   block names `mode` (`aes128` or `raw`), the public `key` (32 hexadecimal

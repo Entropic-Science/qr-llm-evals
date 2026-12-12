@@ -153,6 +153,7 @@ REFUSED_QR_KEYS: Final[frozenset[str]] = frozenset(
         "qr_conditioning_discard_bits",
         "qr_reference",
         "qr_entropy_card",
+        "qr_request_class",
         # diagnostic / draw-size knobs
         "qr_diagnostic_mode",
         "qr_log_level",
@@ -402,6 +403,22 @@ def reply_id_xargs(request_id: str) -> dict[str, Any]:
     return {"qr_request_id": request_id}
 
 
+#: The two classes of a request (spec 7.2): a research reply may be frozen while
+#: an interactive one is generating, an interactive one never is.
+REQUEST_CLASSES: frozenset[str] = frozenset({"interactive", "research"})
+
+
+def request_class_xargs(request_class: str) -> dict[str, Any]:
+    """``qr_request_class``: whether the engine may freeze this reply (spec 7.2, R46).
+
+    A log argument like ``qr_request_id``: qr-sampler keeps it out of its
+    configuration, so it is never part of the envelope or of any hash.
+    """
+    if request_class not in REQUEST_CLASSES:
+        raise EnvelopeError(f"qr_request_class must be one of {sorted(REQUEST_CLASSES)}")
+    return {"qr_request_class": request_class}
+
+
 def envelope_json(envelope: Mapping[str, Any]) -> str:
     """Canonical bytes (sorted keys, no whitespace) — what :func:`envelope_hash` hashes."""
     return json.dumps(dict(envelope), sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -471,6 +488,7 @@ def build_request_body(
     top_logprobs: int = TOP_LOGPROBS,
     token_log: bool = False,
     conditioning: Conditioning | None = None,
+    request_class: str = "research",
 ) -> dict[str, Any]:
     """The full chat-completions body (spec §2.2 common body).
 
@@ -482,6 +500,8 @@ def build_request_body(
     :data:`TOP_LOGPROBS`); provider arms are further capped by their profile.
     ``token_log`` asks the engine for the request's per-token log
     (:func:`token_log_xargs`); a greedy arm bypasses the sampler and has none.
+    ``request_class`` goes to every qr-llm request (:func:`request_class_xargs`):
+    ``research`` unless a person watches the sample.
     """
     if arm.model != model.id:
         raise EnvelopeError(f"arm {arm.id!r} targets {arm.model!r}, got model {model.id!r}")
@@ -508,6 +528,7 @@ def build_request_body(
             # per reply by it. Like the log flag it is not configuration, so it
             # stays outside the envelope and every hash.
             envelope = {**envelope, **reply_id_xargs(ctx.sample_ref(arm.id))}
+        envelope = {**envelope, **request_class_xargs(request_class)}
         body.update(
             {
                 "logprobs": True,
@@ -539,6 +560,7 @@ __all__ = [
     "POPULATION_MEAN",
     "POPULATION_STD",
     "PROVIDER_SAMPLING",
+    "REQUEST_CLASSES",
     "REFUSED_QR_KEYS",
     "REFUSED_QR_PREFIXES",
     "RETIRED_QR_KEYS",
@@ -558,6 +580,7 @@ __all__ = [
     "envelope_json",
     "equivalence_violations",
     "on_raw_path",
+    "request_class_xargs",
     "pipeline_signature",
     "reply_id_xargs",
     "request_seed",

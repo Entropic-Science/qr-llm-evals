@@ -54,6 +54,9 @@ ENTROPY_RAW_TOP20_LABEL = (
 #: Engine-log fields the builder needs beyond the API (DEP-1). Missing ⇒ the
 #: line is not a DEP-1 record and :func:`parse_engine_log` refuses it.
 ENGINE_LOG_REQUIRED: tuple[str, ...] = ("token_index", "token_id", "timestamp_ns")
+#: The key of an event row of a token log, and the event of a freeze (spec 7.5).
+FREEZE_EVENT_KEY = "event"
+FREEZE_EVENT = "freeze"
 #: Sanity cap for one request's token log (a Study 1 sample is ≤ 4k tokens).
 MAX_ENGINE_LOG_TOKENS = 1_000_000
 
@@ -134,6 +137,9 @@ def parse_engine_log(path: Path) -> list[dict[str, Any]]:
                 raise AcquisitionError(f"{path}:{lineno}: invalid JSON: {err}") from err
             if not isinstance(obj, dict):
                 raise AcquisitionError(f"{path}:{lineno}: each line must be an object")
+            if FREEZE_EVENT_KEY in obj:
+                # An event row (a freeze) is not a token: it holds no position.
+                continue
             missing = [k for k in ENGINE_LOG_REQUIRED if k not in obj]
             if missing:
                 raise AcquisitionError(f"{path}:{lineno}: not a DEP-1 record, missing {missing}")
@@ -147,6 +153,45 @@ def parse_engine_log(path: Path) -> list[dict[str, Any]]:
                 f"{path}: token_index gap or duplicate at {row['token_index']} (expected {expected})"
             )
     return rows
+
+
+@dataclass(frozen=True, slots=True)
+class FreezeSummary:
+    """The freezes a token log records: how many, and their summed length in milliseconds."""
+
+    count: int
+    total_ms: int
+
+
+def read_freezes(path: Path) -> FreezeSummary | None:
+    """The freeze rows of one token log (spec 7.5); ``None`` when it has none.
+
+    qr-sampler writes ``{"event": "freeze", "token_index": k, "frozen_ms": n}``
+    before token ``k`` when it lets a frozen research reply go on. A row that
+    cannot be read (a half-written last line, a missing or negative
+    ``frozen_ms``) still counts as a freeze, with no time: a freeze is a fact
+    about the run, never a reason to doubt the sample, so nothing here raises.
+    """
+    count = 0
+    total_ms = 0
+    try:
+        with path.open(encoding="utf-8") as fh:
+            for line in fh:
+                if '"event"' not in line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(obj, dict) or obj.get(FREEZE_EVENT_KEY) != FREEZE_EVENT:
+                    continue
+                count += 1
+                ms = obj.get("frozen_ms")
+                if isinstance(ms, int | float) and not isinstance(ms, bool) and math.isfinite(ms):
+                    total_ms += max(0, int(ms))
+    except OSError:
+        return None
+    return FreezeSummary(count=count, total_ms=total_ms) if count else None
 
 
 def _rank_raw(api: ApiToken) -> int:
@@ -411,11 +456,15 @@ def _build_records(
 __all__ = [
     "ENGINE_LOG_REQUIRED",
     "ENTROPY_RAW_TOP20_LABEL",
+    "FREEZE_EVENT",
+    "FREEZE_EVENT_KEY",
     "AcquisitionError",
     "ApiToken",
+    "FreezeSummary",
     "MissingLogprobError",
     "build_records",
     "engine_log_path",
     "normalise_api_tokens",
     "parse_engine_log",
+    "read_freezes",
 ]

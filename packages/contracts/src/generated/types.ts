@@ -856,6 +856,10 @@ export interface GenerationRow {
   window?: "supervised" | "break" | "unsupervised";
   qr_seed?: number | null;
   request_id: string;
+  /**
+   * The freezes of the reply, from the freeze rows of its token log. Absent when there was none.
+   */
+  freezes?: Freezes | null;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -918,6 +922,21 @@ export interface Timing {
   first_token?: string | null;
   finished?: string | null;
   tps?: number | null;
+}
+/**
+ * How often, and for how long, the engine froze a research reply (spec 7.5, R51).
+ *
+ * While a person chats with the engine, qr-sampler holds research replies
+ * back between two tokens and writes a freeze row to the reply's token log
+ * when it lets one go on. A freeze is not a failure: it writes no taint and
+ * excludes nothing.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "Freezes".
+ */
+export interface Freezes {
+  count: number;
+  total_ms: number;
 }
 /**
  * One line of ``judge/<judge_id>.jsonl``.

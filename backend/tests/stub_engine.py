@@ -39,6 +39,15 @@ misbehave: ``devices`` (another serving source), ``keying``, ``conditioning``
 reports), ``cold_start`` (sliding asked, frozen applied) and ``route_broken``
 (the server's control draws other bytes than the engine).
 
+Freezes (spec 7.5): ``freezes`` maps a request id to ``(k, seconds)``. The
+stream of that request holds back before token ``k`` for that long, while the
+health route reports ``interactive_active: true`` and ``research_frozen`` (the
+number of requests held back); its token log gets the freeze row
+``{"event": "freeze", "token_index": k, "frozen_ms": ...}`` before token
+``k``'s row, as qr-sampler writes it. ``stalls`` does the same silence without
+a freeze (the health route reports none), and ``health_down`` makes the
+health route answer ``503``.
+
 ``StubJudge`` is the Anthropic Messages API twin: ``SCORE: <n>`` derived from
 the user text, with ``fail_first`` calls answering ``500``. Its ``script``
 answers one call with a :class:`JudgeSay` (a status, a text, a stop reason).
@@ -88,6 +97,7 @@ ALLOWED_QR_KEYS: frozenset[str] = frozenset(
         "qr_temperature_strategy",
         "qr_token_log",
         "qr_request_id",
+        "qr_request_class",
     }
 )
 
@@ -135,21 +145,38 @@ def _sse(obj: dict[str, Any]) -> bytes:
     return b"data: " + json.dumps(obj, ensure_ascii=False).encode("utf-8") + b"\n\n"
 
 
+#: A silence before one frame: ``(seconds, on_start, on_end)``.
+Pause = tuple[float, Callable[[], None], Callable[[], None]]
+
+
 class _FrameStream(httpx.SyncByteStream):
     """Yields SSE frames with an optional delay; records early close."""
 
     def __init__(
-        self, frames: list[bytes], delay_s: float, on_close_early: Callable[[], None]
+        self,
+        frames: list[bytes],
+        delay_s: float,
+        on_close_early: Callable[[], None],
+        pauses: Mapping[int, Pause] | None = None,
     ) -> None:
         self._frames = frames
         self._delay = delay_s
         self._on_close_early = on_close_early
+        self._pauses = dict(pauses or {})
         self._done = False
 
     def __iter__(self) -> Iterator[bytes]:
-        for frame in self._frames:
+        for index, frame in enumerate(self._frames):
             if self._delay:
                 time.sleep(self._delay)
+            pause = self._pauses.get(index)
+            if pause is not None:
+                seconds, on_start, on_end = pause
+                on_start()
+                try:
+                    time.sleep(seconds)
+                finally:
+                    on_end()
             yield frame
         self._done = True
 
@@ -202,6 +229,9 @@ class StubEngine:
         window_draws: int = 4096,
         cold_start: bool = False,
         route_broken: bool = False,
+        freezes: Mapping[str, tuple[int, float]] | None = None,
+        stalls: Mapping[str, tuple[int, float]] | None = None,
+        health_down: bool = False,
     ) -> None:
         self.n_tokens = n_tokens
         self.chunk_delay_s = chunk_delay_s
@@ -220,6 +250,10 @@ class StubEngine:
         self.window_draws = window_draws
         self.cold_start = cold_start
         self.route_broken = route_broken
+        self.freezes = dict(freezes or {})
+        self.stalls = dict(stalls or {})
+        self.health_down = health_down
+        self.frozen_now = 0
         self.requests: list[dict[str, Any]] = []
         self.closed_early: set[str] = set()
         self.health_reads = 0
@@ -246,6 +280,10 @@ class StubEngine:
         return httpx.Response(404, json={"error": {"message": "not found"}})
 
     def _health(self) -> httpx.Response:
+        if self.health_down:
+            with self._lock:
+                self.health_reads += 1
+            return httpx.Response(503, json={"error": {"message": "unavailable"}})
         with self._lock:
             self.health_reads += 1
             degraded = bool(self._degraded_pending)
@@ -256,6 +294,8 @@ class StubEngine:
                 "currently_degraded": degraded,
                 "fallback_count": self.fallback_count,
                 "source_type": self.source_type,
+                "interactive_active": self.frozen_now > 0,
+                "research_frozen": self.frozen_now,
             }
         return httpx.Response(200, json=body)
 
@@ -300,9 +340,42 @@ class StubEngine:
                 self._in_flight.discard(ref)
 
         stream = _FrameStreamFinishing(
-            frames, self.chunk_delay_s, on_close_early, lambda: self._finish(ref)
+            frames,
+            self.chunk_delay_s,
+            on_close_early,
+            lambda: self._finish(ref),
+            pauses=self._pauses(body, reply, ref),
         )
         return httpx.Response(200, stream=stream, headers={"content-type": "text/event-stream"})
+
+    def _pauses(self, body: dict[str, Any], reply: Reply | None, ref: str) -> dict[int, Pause]:
+        """The silences of this request's stream, by the frame they come before."""
+        thinking = bool((body.get("chat_template_kwargs") or {}).get("enable_thinking"))
+        first_token = (2 if thinking else 0) + (1 if reply is not None and reply.thinking else 0)
+        malformed = reply is not None and reply.malformed
+        pauses: dict[int, Pause] = {}
+
+        def frozen(delta: int) -> Callable[[], None]:
+            def change() -> None:
+                with self._lock:
+                    self.frozen_now += delta
+
+            return change
+
+        def nothing() -> None:
+            return None
+
+        freeze = self.freezes.get(ref)
+        if freeze is not None:
+            k, seconds = freeze
+            index = first_token + k + (1 if malformed and k > 0 else 0)
+            pauses[index] = (seconds, frozen(1), frozen(-1))
+        stall = self.stalls.get(ref)
+        if stall is not None:
+            k, seconds = stall
+            index = first_token + k + (1 if malformed and k > 0 else 0)
+            pauses[index] = (seconds, nothing, nothing)
+        return pauses
 
     def _finish(self, ref: str) -> None:
         with self._lock:
@@ -336,6 +409,11 @@ class StubEngine:
             return
         n = self._token_count(body, reply)
         rows = [self.token_row(xargs, i) for i in range(n)]
+        freeze = self.freezes.get(str(body.get("request_id")))
+        if freeze is not None:
+            k, seconds = freeze
+            event = {"event": "freeze", "token_index": k, "frozen_ms": int(seconds * 1000)}
+            rows.insert(min(k, len(rows)), event)
         name = str(xargs.get("qr_request_id") or body.get("request_id")).replace("/", "__")
         self.token_log_dir.mkdir(parents=True, exist_ok=True)
         lines = "".join(json.dumps(row) + "\n" for row in rows)
@@ -493,8 +571,9 @@ class _FrameStreamFinishing(_FrameStream):
         delay_s: float,
         on_close_early: Callable[[], None],
         on_finish: Callable[[], None],
+        pauses: Mapping[int, Pause] | None = None,
     ) -> None:
-        super().__init__(frames, delay_s, on_close_early)
+        super().__init__(frames, delay_s, on_close_early, pauses)
         self._on_finish = on_finish
 
     def __iter__(self) -> Iterator[bytes]:

@@ -381,8 +381,23 @@ class Timing(_Record):
     tps: float | None = Field(default=None, ge=0)
 
 
+class Freezes(_Record):
+    """How often, and for how long, the engine froze a research reply (spec 7.5, R51).
+
+    While a person chats with the engine, qr-sampler holds research replies
+    back between two tokens and writes a freeze row to the reply's token log
+    when it lets one go on. A freeze is not a failure: it writes no taint and
+    excludes nothing.
+    """
+
+    count: int = Field(ge=1)
+    total_ms: int = Field(ge=0)
+
+
 class GenerationRow(_Record):
     """One line of ``generations.jsonl``."""
+
+    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset({"freezes"})
 
     sample_ref: SampleRef
     arm_id: ArmId
@@ -401,6 +416,13 @@ class GenerationRow(_Record):
     window: GenerationWindow = "unsupervised"
     qr_seed: int | None = Field(default=None, ge=0, lt=SEED_MAX_EXCLUSIVE)
     request_id: str
+    freezes: Freezes | None = Field(
+        default=None,
+        description=(
+            "The freezes of the reply, from the freeze rows of its token log. Absent when "
+            "there was none."
+        ),
+    )
 
 
 class JudgeRow(_Record):
@@ -547,6 +569,7 @@ __all__ = [
     "CardProgress",
     "EntropyHealth",
     "FinishReason",
+    "Freezes",
     "GenerationRow",
     "GenerationWindow",
     "Halt",

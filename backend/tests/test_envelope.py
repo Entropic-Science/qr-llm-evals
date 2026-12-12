@@ -674,6 +674,7 @@ def test_request_body_common_pins() -> None:
     assert body["vllm_xargs"] == {
         **build_envelope(STUDY1_ARMS["prng_seed_7"], ctx),
         "qr_request_id": "prng_seed_7/c/p/2/told_qrng",
+        "qr_request_class": "research",
     }
     assert "temperature" not in body
     assert not any(k.startswith("qr_") for k in body), "qr_* keys only inside vllm_xargs"
@@ -687,6 +688,7 @@ def test_request_body_greedy_sets_temperature_zero() -> None:
     assert body["vllm_xargs"] == {
         "qr_bypass": True,
         "qr_request_id": "g/creative_diversity/p0001/0",
+        "qr_request_class": "research",
     }
 
 
@@ -770,18 +772,23 @@ def test_token_log_keys_ride_the_request_not_the_hashed_envelope() -> None:
     logged = build_request_body(arm, QR_LLM, ctx, MESSAGES, token_log=True)
 
     # every request names its reply; only the log flag is added when the log is asked for
-    assert plain["vllm_xargs"] == {**envelope, "qr_request_id": "prng_seed_7/c/p/2"}
+    assert plain["vllm_xargs"] == {
+        **envelope,
+        "qr_request_id": "prng_seed_7/c/p/2",
+        "qr_request_class": "research",
+    }
     assert reply_id_xargs("a/b") == {"qr_request_id": "a/b"}
     assert logged["vllm_xargs"] == {
         **envelope,
         "qr_token_log": True,
         "qr_request_id": "prng_seed_7/c/p/2",
+        "qr_request_class": "research",
     }
     # the engine names the log after the id the harness reads it back by
     assert logged["vllm_xargs"]["qr_request_id"] == logged["request_id"]
     assert token_log_xargs("a/b") == {"qr_token_log": True, "qr_request_id": "a/b"}
     # what the pre-registration and the provenance pin is unchanged
-    assert not {"qr_token_log", "qr_request_id"} & set(envelope)
+    assert not {"qr_token_log", "qr_request_id", "qr_request_class"} & set(envelope)
     assert {k: v for k, v in logged.items() if k != "vllm_xargs"} == {
         k: v for k, v in plain.items() if k != "vllm_xargs"
     }
@@ -791,4 +798,32 @@ def test_a_greedy_arm_asks_for_no_token_log() -> None:
     ctx = SampleContext(card_id="c", prompt_id="p", epoch=0, max_tokens=8)
     greedy = _arm("greedy_prng", sampling="greedy", source="prng_system")
     body = build_request_body(greedy, QR_LLM, ctx, MESSAGES, token_log=True)
-    assert body["vllm_xargs"] == {"qr_bypass": True, "qr_request_id": "greedy_prng/c/p/0"}
+    assert body["vllm_xargs"] == {
+        "qr_bypass": True,
+        "qr_request_id": "greedy_prng/c/p/0",
+        "qr_request_class": "research",
+    }
+
+
+# ── request class (spec 7.2) ─────────────────────────────────────────────────
+
+
+def test_request_class_rides_the_request_not_the_hashed_envelope() -> None:
+    ctx = SampleContext(card_id="c", prompt_id="p", epoch=2, max_tokens=64)
+    arm = STUDY1_ARMS["qrng_supervised"]
+    research = build_request_body(arm, QR_LLM, ctx, MESSAGES)
+    watched = build_request_body(arm, QR_LLM, ctx, MESSAGES, request_class="interactive")
+    assert research["vllm_xargs"]["qr_request_class"] == "research"
+    assert watched["vllm_xargs"]["qr_request_class"] == "interactive"
+    envelope = build_envelope(arm, ctx)
+    assert "qr_request_class" not in envelope
+    assert "qr_request_class" in REFUSED_QR_KEYS
+    with pytest.raises(EnvelopeError, match="qr_request_class"):
+        build_request_body(arm, QR_LLM, ctx, MESSAGES, request_class="batch")
+
+
+def test_a_provider_request_has_no_class() -> None:
+    ext = ModelRef(id="openai:gpt-4o", family="external", provider="openai", served_name="gpt-4o")
+    arm = Arm(id="ext", model="openai:gpt-4o", sampling="t1_minp", source="provider")
+    body = build_request_body(arm, ext, CTX, MESSAGES, request_class="interactive")
+    assert "vllm_xargs" not in body

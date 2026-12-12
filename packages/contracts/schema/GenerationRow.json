@@ -2,6 +2,28 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "GenerationRow.json",
   "$defs": {
+    "Freezes": {
+      "additionalProperties": false,
+      "description": "How often, and for how long, the engine froze a research reply (spec 7.5, R51).\n\nWhile a person chats with the engine, qr-sampler holds research replies\nback between two tokens and writes a freeze row to the reply's token log\nwhen it lets one go on. A freeze is not a failure: it writes no taint and\nexcludes nothing.",
+      "properties": {
+        "count": {
+          "minimum": 1,
+          "title": "Count",
+          "type": "integer"
+        },
+        "total_ms": {
+          "minimum": 0,
+          "title": "Total Ms",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "count",
+        "total_ms"
+      ],
+      "title": "Freezes",
+      "type": "object"
+    },
     "Provenance": {
       "additionalProperties": false,
       "description": "Where a sample's randomness came from (spec §4.4, AGENTS.md invariant 2).",
@@ -413,6 +435,18 @@
     "request_id": {
       "title": "Request Id",
       "type": "string"
+    },
+    "freezes": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Freezes"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The freezes of the reply, from the freeze rows of its token log. Absent when there was none."
     }
   },
   "required": [

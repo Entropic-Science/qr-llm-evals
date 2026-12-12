@@ -1142,6 +1142,33 @@ A run made before result checks shows no flag counts under "Output health"
 and says so. If it is resumed under the current harness, the stop rules
 apply to it.
 
+### People first: frozen research replies
+
+Every request the harness sends to the engine names its class
+(`qr_request_class`): `research` for an unsupervised sample, `interactive`
+for a sample of a supervised session window. When the engine runs
+qr-sampler's yielding scheduler (`--scheduler-cls ...YieldingScheduler` in
+`QR_SCHEDULER_ARGS` of `/etc/qr-server/qr-server.env`), every research
+reply is held back between two tokens while someone chats with the engine,
+and goes on afterwards. Without the scheduler nothing is frozen and nothing
+here changes.
+
+A frozen reply is waited out. When a stream of the engine has been silent
+for its read timeout, the runner asks `GET /health/entropy`; while
+`research_frozen` is above 0 it keeps waiting. Only when the engine says it
+holds nothing back, or its health route stays unreachable for one more read
+timeout, does the sample end as a `stream_error`. A freeze writes no taint,
+no flag and no stop, and the reply is never sent again. To cap how long a
+reply may stay frozen, set `QR_EVALS_FREEZE_MAX_S` in
+`/etc/qr-llm-evals/qr-llm-evals.env` (seconds; `0`, the default, is no
+limit) and restart `qr-llm-evals`.
+
+The run page lists a frozen sample's freezes ("1 freeze (3.4 s)") in its
+recent activity, and its generation row keeps `freezes: {count, total_ms}`
+(the engine's freeze rows need the token log, DEP-1). The analysis of a
+scheduled run adds `freezes_by_arm` and the sensitivity table
+`headline_without_frozen` (`.\docs\ANALYSIS_PLAN.md`, "Freezes").
+
 ### Cross-repo readiness dependencies
 
 - **DEP-1**: the per-request token log is written by qr-sampler

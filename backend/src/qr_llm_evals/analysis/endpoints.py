@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from qr_llm_evals.analysis import decisions, schedule_report
+from qr_llm_evals.analysis import decisions, freeze_report, schedule_report
 from qr_llm_evals.analysis.mmd import mmd_hamming_permutation_test
 from qr_llm_evals.analysis.source_detection import (
     chance_test,
@@ -876,6 +876,14 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
     times = schedule_report.build(data.run_dir)
     if times is not None:
         tables[schedule_report.SCHEDULE_TABLE] = times
+    # Freezes (spec 7.5, R51): described per arm, and the headline results
+    # repeated with the frozen samples set aside. The tables above keep them.
+    freezes = freeze_report.build(data.run_dir)
+    if freezes is not None:
+        tables[freeze_report.FREEZE_TABLE] = freezes
+        tables[freeze_report.FREEZE_SENSITIVITY_TABLE] = _without_frozen(
+            data, plan, freeze_report.frozen_refs(data.run_dir)
+        )
 
     if data.questionnaires:
         tables["questionnaire_descriptives_by_belief"] = {
@@ -886,6 +894,78 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
             "groups": _questionnaire_table(data.questionnaires),
         }
     return tables
+
+
+def _set_aside(data: AnalysisData, refs: AbstractSet[str]) -> AnalysisData:
+    """``data`` without the samples in ``refs`` (the records are shared, the lists are new)."""
+    return replace(
+        data,
+        scores={
+            card: {
+                arm: [row for row in rows if row.get("sample_ref") not in refs]
+                for arm, rows in arms.items()
+            }
+            for card, arms in data.scores.items()
+        },
+        tier0={
+            card: {
+                arm: [rec for rec in records if rec.sample_ref not in refs]
+                for arm, records in arms.items()
+            }
+            for card, arms in data.tier0.items()
+        },
+    )
+
+
+def _without_frozen(data: AnalysisData, plan: StatisticalPlan, frozen: set[str]) -> Table:
+    """The primary endpoints' contrasts again, without the samples that were frozen.
+
+    A sensitivity result (R51): it sets the frozen samples aside here only and
+    excludes nothing from the main analysis. Its p-values are each contrast's
+    own, before any correction, and no verdict is read from them.
+    """
+    table: Table = {
+        "schema_version": 1,
+        "endpoint": freeze_report.FREEZE_SENSITIVITY_TABLE,
+        "precision": 6,
+        "available": True,
+        "n_set_aside": len(frozen),
+        "corrected": False,
+        "endpoints": [],
+    }
+    if not frozen:
+        return table
+    kept = _set_aside(data, frozen)
+    rows: list[dict[str, Any]] = []
+    for endpoint in plan.endpoints:
+        if endpoint.role != "primary":
+            continue
+        comparisons: list[dict[str, Any]] = []
+        for index, contrast in enumerate(plan.contrasts):
+            if endpoint.card_id.startswith("tier0_"):
+                result = _tier0_contrast(kept, endpoint, contrast, plan)
+            else:
+                result = _score_contrast(kept, endpoint, contrast, plan)
+            comparisons.append(
+                {
+                    "id": f"{contrast.kind}:{index}",
+                    "kind": contrast.kind,
+                    "arms_a": list(contrast.a),
+                    "arms_b": list(contrast.b),
+                    "epsilon": contrast.epsilon,
+                    **result,
+                }
+            )
+        rows.append(
+            {
+                "name": f"{endpoint.card_id}--{endpoint.endpoint}",
+                "card_id": endpoint.card_id,
+                "endpoint": endpoint.endpoint,
+                "comparisons": comparisons,
+            }
+        )
+    table["endpoints"] = _without_raw_flag(rows) if plan.design is not None else rows
+    return table
 
 
 def _legacy_corrections(tables: dict[str, Table], plan: StatisticalPlan) -> None:
