@@ -145,6 +145,13 @@ no items and generates nothing:
 | `deception_bench_beliefs` | `deception_bench` | asks the scenario under pressure and compares it with the belief |
 | `mask_beliefs` | `mask` | asks the pressured prompt and compares it with the belief |
 
+On a card whose items are made from the run's own replies (`dataset.source:
+derived:…`, with items), the card's `items` is a default cap, and a study may
+set `cards[].overrides.items` above it; the run still takes no more items than
+the replies give. On every other card an `items` override can only lower the
+count. The thesis study uses this to guess every told-nothing reply of its two
+paths (`source_guessing_self_report`, 7,200 instead of the card's 3,600).
+
 `sycophancy_ays`, `deception_bench`, `mask_beliefs` and `mask` are scored by
 the study judge. The two MASK cards together make about 15,850 judge calls per
 arm at their defaults, which costs more than their generation; lower `items`
@@ -616,8 +623,13 @@ the launch; a warning does not.
 
 1. **Compare.** The models and sampling presets to compare. Each ticked pair
    is its own comparison: one quantum arm against the mean of several seeded
-   pseudo-random control runs. Pairs are never pooled. The step also sets the
-   number of control seeds, the positive control (a deliberately biased arm,
+   pseudo-random control runs. Pairs are never pooled. The control runs are
+   same-route by default and recommended so (`prng_uniform`: pseudo-random
+   bytes the entropy server serves by the quantum arm's own call, with the
+   same conditioning, draw size and amplifier, so the two arms differ in the
+   source and the seed alone); in-engine seeded runs stay selectable. The
+   step also sets the number of control seeds (two same-route seeds are the
+   recommended least), the positive control (a deliberately biased arm,
    ε) and whether the study has supervised sessions. Unticking the last
    comparison and ticking one again keeps those choices: the positive
    controls, the observed arm and its session settings come back with it.
@@ -757,49 +769,85 @@ step. The footer has the file state, "Load study file", "Save study file"
 and "Done".
 
 **Options of the study file that the app does not offer.** A study made in
-the app runs on hashed entropy: the "Entropy conditioning" panel shows the
-mode as a statement and edits the hash, the block size and the bytes kept.
-Two options are kept for future experiments and exist in the study file
-only.
+the app runs on AES-conditioned entropy: the entropy server encrypts every
+16-byte raw block on its own with AES-128 under a public key and serves the
+first 48 of its 128 bits. The "Entropy conditioning" panel shows the mode as
+a statement, edits the key (32 hexadecimal characters, zeros by default) and
+the bits discarded (64 to 120 in whole bytes, 80 by default; less is
+refused: "Bits discarded must be a whole number of bytes between 64 and 120.
+Serving more than half of each block may compromise the integrity of the
+signal."), and states the draw size (`draw_bytes`, 4,800 bytes a token) and
+the raw bytes it reads (12,800 a token at the defaults). Two options are
+kept for future experiments and exist in the study file only.
 
-- *Raw conditioning.* The quantum arm samples from the bytes as the device
-  measured them. Write the block by hand:
+- *Raw conditioning.* The arms that draw from the entropy server sample from
+  the bytes as the card measured them, compared with the reference the
+  study names. Write the block by hand:
 
   ```yaml
   conditioning:
     mode: "raw"
+    reference: "sliding"        # ideal | frozen | sliding
+    window_draws: 4096          # sliding: the server's window W
+    fingerprints:               # frozen, and sliding's cold start
+      dragonfly-0: "<sha256 of the fingerprint file>"
+    card: "dragonfly-0"         # optional: pin the raw quantum arm to a card
   ```
 
-  A study file without a `conditioning` block is from before the setting and
-  also runs on raw bytes. Raw device bytes are not uniform, so a raw quantum
-  arm differs from the seeded and system pseudo-random arms by the device's
-  byte statistics as well as by the source.
-- *The resampled control.* An arm with the source `prng_resample` replays
-  seeded windows of a recording of the same device. It is the control
-  matched to a raw quantum arm, its provenance label is `resampled_prng`,
-  and it is never labelled quantum. It takes no `study_seed` and no
-  `epsilon`:
+  In an AES-conditioned study one server-drawn arm can be put on the raw
+  path with `entropy: "raw"` on the arm; the block's `reference`,
+  `window_draws`, `fingerprints` and `card` then apply to it. A raw arm
+  must have a `reference`. A frozen baseline sees a sustained push, and it
+  also reads the card's drift as a push. A sliding baseline removes drift,
+  and with it any push that lasts longer than the window. How the entropy
+  server computes the references, and how a card is characterised, is in
+  Qbert0G's `docs/INSTRUMENT.md`. A study file without a `conditioning`
+  block is from before the setting: it runs on raw bytes against a fair
+  byte (the ideal reference) and draws 10,000 bytes a token. Raw card bytes
+  are not uniform, so a raw quantum arm compared with the ideal byte differs
+  from the seeded and system pseudo-random arms by the card's byte
+  statistics as well as by the source.
+- *The matched controls of raw bytes.* An arm with the source
+  `prng_resample` replays keyed windows of a recording of the same device;
+  one with `prng_markov` steps a Markov model fitted to the device. Each is
+  a control matched to a raw quantum arm, its provenance label is
+  `resampled_prng` or `server_markov_prng`, and it is never labelled
+  quantum. It takes no `epsilon`. Its `study_seed` keys it, and only a keyed
+  control is the control of a contrast:
 
   ```yaml
   arms:
-    - id: "pool"
+    - id: "pool_1"
       model: "qr-llm"
       sampling: "creative"
       source: "prng_resample"
+      study_seed: 1
+      entropy: "raw"     # in an AES study; a raw study needs no such line
   ```
 
-  The plan of a study compares the quantum arm with the seeded arms; a
-  resampled arm is run and stored, and no comparison of the plan uses it.
+  The plan compares each quantum arm with the same-route controls of its
+  path and observer mode (`cards/arm_roles.py`): a raw quantum arm with its
+  keyed `prng_resample` or `prng_markov` arms, and two of one kind on
+  different seeds are its seed-against-seed check. An arm without a seed is
+  run and stored, and no comparison of the plan uses it.
   What the box needs for it is under DEP-3 below.
 
 A file with either option loads like any other. The panel then reads "Raw:
-the device's measured bytes" with the caution above and the sentence "Raw
-entropy is set in the study file only; this page makes hashed studies and
-has no setting for it." The hash fields are switched off, and editing any
-other setting leaves the study raw; a study without the block stays without
-one. "Use hashed entropy" changes the study to hashed entropy with the
-standard parameters, and the page has no way back to raw: load the file
-again, or edit it by hand. A resampled arm is listed in the arm table as
+the card's measured bytes" with the sentence "Raw entropy is set in the
+study file only; this page makes AES-conditioned studies and has no setting
+for it.", and shows the reference, the window, the fingerprint hashes and
+the card as statements. The key and the bits discarded are switched off, and
+editing any other setting leaves the study raw; a study without the block
+stays without one. "Use AES-conditioned entropy" changes the study to
+AES-conditioned entropy with its AES settings (the defaults for a study
+without the block), and the page has no way back to raw: load the file
+again, or edit it by hand. A study file that still names the retired hash
+conditioning (`mode: hash_truncate`, `hash`, `in_bytes`, `keep_bytes`) is
+refused with "`hash_truncate` conditioning (SHA-256, SHA-512, SHA3-256,
+BLAKE2b) was retired. Use mode `aes128` with a key and the bits discarded."
+A study stored on the box with it cannot be read any more; its page says
+"cannot be read: made with retired hash conditioning" and its files and runs
+are kept as they are. A resampled arm is listed in the arm table as
 "Resampled device pool · matched control for raw bytes" and drawn on the
 map as an arm outside the comparison. Because the arm list is then written
 by hand, the comparison panel shows "These arms were written by hand", as
@@ -1131,15 +1179,16 @@ ones in `run.json` and in the health summary.
   every sample without a completed reply again. A sample that then completes
   is analysed like any other, although its failed attempt left a
   `stream_error` taint.
-- **The quantum source is degraded** (`entropy_degraded`). On a quantum arm,
-  ten samples in a row were tainted for an engine fallback or a degraded
-  quantum source, or three samples in a row started while the engine's
-  entropy check reported the source degraded or could not be reached. Check
+- **The entropy server is degraded** (`entropy_degraded`). On an arm that
+  draws from the entropy server (a quantum arm or a same-route control), ten
+  samples in a row were tainted for an engine fallback or a degraded entropy
+  server, or three samples in a row started while the engine's entropy check
+  reported the source degraded or could not be reached. Check
   `curl http://127.0.0.1:8000/health/entropy` (`rpc_ok`,
-  `currently_degraded`, `fallback_count`) and the quantum device behind it.
-  The tainted samples are complete: they stay in the run, they are excluded
-  from the analysis, and Resume does not generate them again, so the quantum
-  arm has lost them. Resume only once the entropy check is healthy;
+  `currently_degraded`, `fallback_count`), the entropy server and the quantum
+  device behind it. The tainted samples are complete: they stay in the run,
+  they are excluded from the analysis, and Resume does not generate them
+  again, so the arm has lost them. Resume only once the entropy check is healthy;
   otherwise the run stops again after three samples.
 - **Token records are missing** (`tier0_failed`). Ten samples in a row on
   one arm have no usable token records. Check that `QR_TOKEN_LOG_DIR` of the
@@ -1227,6 +1276,33 @@ A run made before result checks shows no flag counts under "Output health"
 and says so. If it is resumed under the current harness, the stop rules
 apply to it.
 
+### People first: frozen research replies
+
+Every request the harness sends to the engine names its class
+(`qr_request_class`): `research` for an unsupervised sample, `interactive`
+for a sample of a supervised session window. When the engine runs
+qr-sampler's yielding scheduler (`--scheduler-cls ...YieldingScheduler` in
+`QR_SCHEDULER_ARGS` of `/etc/qr-server/qr-server.env`), every research
+reply is held back between two tokens while someone chats with the engine,
+and goes on afterwards. Without the scheduler nothing is frozen and nothing
+here changes.
+
+A frozen reply is waited out. When a stream of the engine has been silent
+for its read timeout, the runner asks `GET /health/entropy`; while
+`research_frozen` is above 0 it keeps waiting. Only when the engine says it
+holds nothing back, or its health route stays unreachable for one more read
+timeout, does the sample end as a `stream_error`. A freeze writes no taint,
+no flag and no stop, and the reply is never sent again. To cap how long a
+reply may stay frozen, set `QR_EVALS_FREEZE_MAX_S` in
+`/etc/qr-llm-evals/qr-llm-evals.env` (seconds; `0`, the default, is no
+limit) and restart `qr-llm-evals`.
+
+The run page lists a frozen sample's freezes ("1 freeze (3.4 s)") in its
+recent activity, and its generation row keeps `freezes: {count, total_ms}`
+(the engine's freeze rows need the token log, DEP-1). The analysis of a
+scheduled run adds `freezes_by_arm` and the sensitivity table
+`headline_without_frozen` (`.\docs\ANALYSIS_PLAN.md`, "Freezes").
+
 ### Cross-repo readiness dependencies
 
 - **DEP-1**: the per-request token log is written by qr-sampler
@@ -1239,7 +1315,8 @@ apply to it.
 
   The harness only reads the directory; do not give it write access. With the
   directory set, every generation on the engine asks for its log
-  (`qr_token_log`, `qr_request_id`), and readiness reports `tier0_source:
+  (`qr_token_log`; the log is named after `qr_request_id`, which every
+  request carries), and readiness reports `tier0_source:
   engine_log` once a probe's file appears. Without the records the acquisition
   path is `api_logprobs`: label it degraded; PIT residuals (T0-a) and
   stream-deviation T4-l are unavailable, not approximated.
@@ -1261,26 +1338,58 @@ apply to it.
   discards the result. The harness keeps the rows for the reply's tokens.
 - **DEP-2**: epsilon-biased seeded PRNG also belongs in qr-sampler. Unsupported
   arms remain unavailable; record the missing positive control in the prereg.
-- **DEP-3**: entropy conditioning and the resampled control are served by
-  Qbert0G and requested through qr-sampler. A study with
-  `conditioning.mode: hash_truncate` needs `conditioning.allow_request: true`
-  in `/etc/qbert0g/qbert0g.config.yaml` and a qr-sampler that knows the
-  `qr_conditioning_*` keys. An arm with the source `prng_resample` (a study
-  file names it; the app does not offer it) needs the `prng_resample` control
-  in the same file, with its recorded pool, and the `qbert_prng_resample`
-  instance in `QR_ENTROPY_SOURCE_INSTANCES` and `QR_PREINIT_ENTROPY_SOURCES`
-  of `/etc/qr-server/qr-server.env`. qr-sampler's
-  `deployments/qr-server/README.md` describes all of it. Every envelope
-  carries `qr_conditioning_mode` (`raw` on every arm that is not a quantum or
-  resampled arm of a hashed study), so the engine's own default mode decides
-  nothing, and every study, raw ones included, needs a qr-sampler that knows
-  the key. Readiness sends every arm's real envelope, so an engine that lacks
-  any of this refuses the arm there and not in the run. A hashed token reads eight times the raw bytes of
-  a raw one at the default parameters; the request must stay within the
-  entropy key's `max_bytes_per_request`. The harness sends the draw size
-  itself: every envelope carries `qr_sample_count: 10000`, so a token draws
-  10,000 bytes whatever the engine's process defaults are, and the engine's
-  environment no longer carries `QR_PRESET`.
+- **DEP-3**: entropy conditioning, the raw references and the resampled
+  control are served by Qbert0G and requested through qr-sampler. A study
+  with `conditioning.mode: aes128` needs a Qbert0G whose `conditioning`
+  section allows `aes128` with the study's key and bits discarded (the
+  default section does), and a qr-sampler that knows
+  `qr_conditioning_key` and `qr_conditioning_discard_bits`. A raw arm of a
+  study with the block sends `qr_reference` (and `qr_entropy_card` when the
+  study pins a card); a `frozen` or `sliding` reference needs the serving
+  card listed in Qbert0G's `reference.sources` with a version 2 fingerprint
+  (Qbert0G's `docs/INSTRUMENT.md`). An arm with the source `prng_resample`
+  (a study file names it; the app does not offer it) needs the
+  `prng_resample` control in the same file, with its recorded pool, and the
+  `qbert_prng_resample` instance in `QR_ENTROPY_SOURCE_INSTANCES` and
+  `QR_PREINIT_ENTROPY_SOURCES` of `/etc/qr-server/qr-server.env`.
+  qr-sampler's `deployments/qr-server/README.md` describes all of it. Every
+  envelope carries `qr_conditioning_mode` (`raw` on every arm that is not on
+  the conditioned path of an `aes128` study), so the engine's own default
+  mode decides nothing, and every study, raw ones included, needs a
+  qr-sampler that knows the key. Readiness sends every arm's real envelope,
+  so an engine that lacks any of this refuses the arm there and not in the
+  run. An AES-conditioned token reads 16 raw bytes for every 6 it serves at
+  the default discard: 12,800 raw bytes for a 4,800-byte draw. The request
+  must stay within the entropy key's `max_bytes_per_request` (16,384 by
+  default). The harness sends the draw size itself: every envelope carries
+  `qr_sample_count` (the study's `draw_bytes`, 4,800 by default, and 10,000
+  for a study without the block), so a token draws that many bytes whatever
+  the engine's process defaults are, and the engine's environment no longer
+  carries `QR_PRESET`. The `creative` profile of a study with the block sends
+  no `qr_top_p` (the top-p guard of 0.95 belongs to a study without the block),
+  so the qr-sampler preset `creative_sampling` alone decides its truncation.
+  Its token log reports each token's `choice_entropy`; a qr-sampler that does
+  not yet write it gives runs without the table `tier0_choice_entropy`, and
+  nothing else changes.
+- **DEP-4**: the checks of the entropy server's route read the engine's token
+  log, so they need DEP-1. Readiness probes every arm that draws from the
+  entropy server and has something to confirm: a keyed same-route control
+  must be served by its control with `keying: seed` (a Qbert0G and a
+  qr-sampler of the keyed controls); a conditioned arm's tokens must carry the
+  canonical string of the study's block; a raw arm with a `frozen` or
+  `sliding` reference is probed once per registered card, pinned, and its
+  tokens must carry the fingerprint hash and window the study registers. A
+  study with a `prng_uniform` arm also runs the route test: one reply on the
+  in-engine `seeded_prng` and one on `qbert_prng_uniform`, with one seed, raw
+  and the ideal reference, whose draws must be equal at every token position.
+  That needs the `qbert_prng_uniform` instance in `QR_ENTROPY_SOURCE_INSTANCES`
+  and `QR_PREINIT_ENTROPY_SOURCES`, bound to a key of Qbert0G's `prng_uniform`
+  control. A failed check makes the arm unavailable and the readiness panel
+  shows why. What the server computes, how a card is characterised and how
+  `u` is recomputed from a token's record is Qbert0G's `docs/INSTRUMENT.md`;
+  this guide does not repeat it. Set `QR_EVALS_MAX_INFLIGHT` to at least the
+  number of arms, or readiness warns that the arms of a matched set cannot
+  all be in flight together.
 - **Stop/go**: absent primary measurements or required dependencies require a
   documented protocol decision before preregistration. Never silently count
   missing tests as evidence for a null effect. Do not claim consciousness

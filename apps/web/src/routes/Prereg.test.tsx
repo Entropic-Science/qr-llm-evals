@@ -91,10 +91,11 @@ describe("preregistration document", () => {
     // every link of the contents lands on the heading it names
     const all = contents.querySelector("details")!;
     expect(all.open).toBe(false);
-    expect(all.querySelector("summary")).toHaveTextContent("All 16 sections");
+    expect(all.querySelector("summary")).toHaveTextContent("All 17 sections");
     const links = linksOf(all);
     expect(links.map(([title]) => title)).toEqual([
-      "Plain-language summary", "Hypotheses", "Decision rules", "Sample size", "Arms and equivalence", "Models and exact settings",
+      "Plain-language summary", "Hypotheses", "Decision rules", "Sample size", "Arms and equivalence", "Schedule",
+      "Models and exact settings",
       "Selected eval cards", "Statistical plan", "Budget and expected wall-clock", "Stopping and exclusion rules", "Result checks",
       "Researcher expectations", "Observer belief item", "Data sharing", "Validity limits", "Hashes and frozen inputs",
     ]);

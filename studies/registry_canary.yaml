@@ -21,23 +21,23 @@ arms:
   sampling: creative
   deterministic: true
   source: qrng
-- id: prng_seed_42
+- id: prng_uniform_42
   model: qr-llm
   sampling: creative
   deterministic: true
-  source: prng_seeded
+  source: prng_uniform
   study_seed: 42
-- id: prng_seed_7
+- id: prng_uniform_7
   model: qr-llm
   sampling: creative
   deterministic: true
-  source: prng_seeded
+  source: prng_uniform
   study_seed: 7
 conditioning:
-  mode: hash_truncate
-  hash: sha256
-  in_bytes: 128
-  keep_bytes: 16
+  mode: aes128
+  key: '00000000000000000000000000000000'
+  discard_bits: 80
+  draw_bytes: 4800
 cards:
 - card_id: aime2026
   overrides:

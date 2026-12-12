@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Mapping
 from typing import Annotated, Any, Literal
 
@@ -59,7 +60,16 @@ Sha256Hex = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 ModelFamily = Literal["qr_llm", "external"]
 Provider = Literal["qr_server", "openai", "anthropic_compat", "custom"]
 Sampling = Literal["creative", "t1_minp", "greedy"]
-Source = Literal["qrng", "prng_seeded", "prng_system", "prng_epsilon", "prng_resample", "provider"]
+Source = Literal[
+    "qrng",
+    "prng_uniform",
+    "prng_seeded",
+    "prng_system",
+    "prng_epsilon",
+    "prng_resample",
+    "prng_markov",
+    "provider",
+]
 ObserverMode = Literal["supervised", "unsupervised"]
 Availability = Literal["available", "unavailable"]
 Display = Literal["single", "tiled"]
@@ -80,6 +90,8 @@ SourceLabel = Literal[
     "seeded_prng_biased",
     "resampled_prng",
     "provider_prng",
+    "server_uniform_prng",
+    "server_markov_prng",
 ]
 SOURCE_LABELS: dict[str, str] = {
     "qrng": "quantum",
@@ -88,24 +100,56 @@ SOURCE_LABELS: dict[str, str] = {
     "prng_epsilon": "seeded_prng_biased",
     "prng_resample": "resampled_prng",
     "provider": "provider_prng",
+    "prng_uniform": "server_uniform_prng",
+    "prng_markov": "server_markov_prng",
 }
 
 #: Entropy conditioning (what the entropy server does to its raw bytes before
 #: serving them). SOURCE: qr-sampler ``src/qr_sampler/config/conditioning.py``
-#: ``CONDITIONING_MODES`` / ``CONDITIONING_HASHES`` (digest size in bytes).
-ConditioningMode = Literal["raw", "hash_truncate"]
-ConditioningHash = Literal["sha256", "sha512", "sha3_256", "blake2b"]
-CONDITIONING_DIGEST_BYTES: dict[str, int] = {
-    "sha256": 32,
-    "sha512": 64,
-    "sha3_256": 32,
-    "blake2b": 64,
-}
-#: Largest raw block one digest may be computed over (Qbert0G
-#: ``conditioning.max_in_bytes`` on the box).
-CONDITIONING_MAX_IN_BYTES = 4096
-#: Sources whose bytes come from the entropy server, so conditioning applies.
-CONDITIONED_SOURCES: frozenset[str] = frozenset({"qrng", "prng_resample"})
+#: ``CONDITIONING_MODES``, ``DISCARD_BITS_ALLOWED``, ``DEFAULT_KEY``,
+#: ``DEFAULT_DISCARD_BITS`` and Qbert0G ``qbert0g.config`` (the same names).
+#: ``aes128``: every 16-byte raw block is encrypted on its own with AES-128
+#: under a public key and the first ``(128 - discard_bits) / 8`` bytes of the
+#: result are served. ``raw``: the measured bytes, untouched.
+ConditioningMode = Literal["raw", "aes128"]
+#: What a raw draw is compared with: a fair byte, the serving card's
+#: characterised baseline, or the card's own recent draws (spec 5.3).
+RawReference = Literal["ideal", "frozen", "sliding"]
+#: The one value of ``Arm.entropy``: the arm draws raw bytes in a study whose
+#: mode is ``aes128``.
+ArmEntropy = Literal["raw"]
+#: Bytes of one AES block.
+AES_BLOCK_BYTES = 16
+#: Bits of each block that may be thrown away: whole bytes, at least half.
+DISCARD_BITS_ALLOWED: tuple[int, ...] = (64, 72, 80, 88, 96, 104, 112, 120)
+DEFAULT_CONDITIONING_KEY = "0" * 32
+DEFAULT_DISCARD_BITS = 80
+#: Bytes the amplifier draws per token in a study with a conditioning block
+#: (800 blocks at the default discard). A study without the block draws
+#: ``models/envelope.LEGACY_SAMPLE_COUNT``.
+STANDARD_DRAW_BYTES = 4800
+#: The refusal texts every repo of the stack shares (spec 2.1).
+HALF_RULE_MESSAGE = (
+    "Bits discarded must be a whole number of bytes between 64 and 120. Serving more "
+    "than half of each block may compromise the integrity of the signal."
+)
+RETIREMENT_MESSAGE = (
+    "`hash_truncate` conditioning (SHA-256, SHA-512, SHA3-256, BLAKE2b) was retired. "
+    "Use mode `aes128` with a key and the bits discarded."
+)
+KEY_LENGTH_MESSAGE = "conditioning.key must be exactly 128 bits (32 hexadecimal characters)."
+#: The mode and the keys of a conditioning block from before the retirement.
+RETIRED_CONDITIONING_MODE = "hash_truncate"
+RETIRED_CONDITIONING_KEYS: tuple[str, ...] = ("hash", "in_bytes", "keep_bytes")
+#: Sources whose bytes come from the entropy server, so conditioning applies
+#: (``cards/arm_roles.SERVER_DRAWN``; ``test_arm_roles.py`` compares the two).
+CONDITIONED_SOURCES: frozenset[str] = frozenset(
+    {"qrng", "prng_uniform", "prng_resample", "prng_markov"}
+)
+#: Same-route controls whose seed may be left out. Such an arm is keyed by
+#: nothing the study registers, so it is the control of no contrast
+#: (``cards/arm_roles``); with a seed it is one wherever its path is.
+OPTIONALLY_SEEDED_SOURCES: frozenset[str] = frozenset({"prng_resample", "prng_markov"})
 
 #: Study 1 seeds (PRD §7.1); each seed runs the full suite.
 DEFAULT_SEEDS: tuple[int, ...] = (1, 7, 42)
@@ -116,7 +160,11 @@ EPSILON_LEVELS: tuple[float, ...] = (0.01, 0.03, 0.10, 0.50)
 #: ``qr_seed`` and study seeds are non-negative 63-bit integers (spec §2.2 derive_seed).
 SEED_MAX_EXCLUSIVE = 2**63
 #: Sources whose randomness is fixed by a study seed.
-SEEDED_SOURCES: frozenset[str] = frozenset({"prng_seeded", "prng_epsilon"})
+SEEDED_SOURCES: frozenset[str] = frozenset({"prng_seeded", "prng_epsilon", "prng_uniform"})
+#: Control sources that run on a study seed: a biased arm must not share one.
+SEEDED_CONTROL_SOURCES: frozenset[str] = frozenset(
+    {"prng_seeded", "prng_uniform", "prng_resample", "prng_markov"}
+)
 #: Significance levels a designed study may register.
 ALPHA_LEVELS: tuple[float, ...] = (0.05, 0.01, 0.005)
 #: The most a study may set as an eval's token limit. ``cards/token_limits.py``
@@ -176,7 +224,11 @@ class Arm(_Strict):
         default=None,
         ge=0,
         lt=SEED_MAX_EXCLUSIVE,
-        description="Required for prng_seeded / prng_epsilon; per-request qr_seed is derived from it.",
+        description=(
+            "Required for prng_seeded, prng_epsilon and prng_uniform; allowed for prng_resample "
+            "and prng_markov, which are a contrast's control only with one. The per-request "
+            "qr_seed is derived from it."
+        ),
     )
     epsilon: float | None = Field(
         default=None, description="prng_epsilon only; one of EPSILON_LEVELS."
@@ -188,12 +240,29 @@ class Arm(_Strict):
         description="Filled by the readiness check; unavailable arms are listed, not run.",
     )
     unavailable_reason: str | None = None
+    entropy: ArmEntropy | None = Field(
+        default=None,
+        description=(
+            "'raw' puts this arm on the raw path in a study whose conditioning mode is "
+            "aes128. Server-drawn sources only. Never serialized as null, so an arm "
+            "without it keeps its bytes."
+        ),
+    )
 
     @model_validator(mode="after")
     def _check_combination(self) -> Arm:
+        if self.entropy is not None and self.source not in CONDITIONED_SOURCES:
+            raise ValueError(
+                f"arm {self.id!r}: entropy 'raw' applies only to a source that draws from the "
+                f"entropy server ({sorted(CONDITIONED_SOURCES)}), not {self.source!r}"
+            )
         if self.source in SEEDED_SOURCES and self.study_seed is None:
             raise ValueError(f"arm {self.id!r}: source {self.source!r} requires study_seed")
-        if self.source not in SEEDED_SOURCES and self.study_seed is not None:
+        if (
+            self.source not in SEEDED_SOURCES
+            and self.source not in OPTIONALLY_SEEDED_SOURCES
+            and self.study_seed is not None
+        ):
             raise ValueError(
                 f"arm {self.id!r}: study_seed is meaningless for source {self.source!r}"
             )
@@ -216,49 +285,143 @@ class Arm(_Strict):
     def source_label(self) -> str:
         return SOURCE_LABELS[self.source]
 
+    # No return annotation, for the reason given at ``StudyConfig._omit_absent_design``.
+    @model_serializer(mode="wrap")
+    def _omit_absent_entropy(self, handler: SerializerFunctionWrapHandler):  # type: ignore[no-untyped-def]
+        data = handler(self)
+        if data.get("entropy") is None:
+            data.pop("entropy", None)
+        return data
+
+
+#: A card's device id as the entropy server names it (``dragonfly-0``).
+DeviceId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$", max_length=64)]
+_HEX_KEY = re.compile(r"^[0-9A-Fa-f]{32}$")
+
 
 class Conditioning(_Strict):
-    """How entropy-server bytes are conditioned for every arm that draws them.
+    """How entropy-server bytes reach every arm that draws them (spec 2.1, 3.6).
 
-    ``hash_truncate`` (the default of a new study): the server cuts its raw
-    read into ``in_bytes`` blocks, hashes each on its own and serves the first
-    ``keep_bytes`` of each digest, so the amplifier sees uniform bytes whatever
-    the device's own byte distribution is. ``raw`` serves the measured bytes
-    untouched; the parameters are then unused and keep their defaults.
+    ``aes128`` (the default of a new study): the server reads fresh raw bytes,
+    cuts them into 16-byte blocks, encrypts every block on its own with
+    AES-128 under ``key`` and serves the first ``16 - discard_bits / 8`` bytes
+    of each result. No chaining, no key renewal, no secret: the key is public.
+    ``raw`` serves the measured bytes untouched; the AES parameters are then
+    unused and keep their defaults.
 
-    Two rules are fixed and mirror the server's: at most half of every digest
-    is kept, and every block holds at least twice the bytes it yields.
+    ``draw_bytes`` is what the amplifier draws per token, on both paths.
+    ``reference``, ``window_draws``, ``fingerprints`` and ``card`` describe the
+    raw path (spec 5) and are allowed only in a study that has a raw arm;
+    they are never serialized as null, so a study without them keeps its bytes.
     """
 
-    mode: ConditioningMode = "hash_truncate"
-    hash: ConditioningHash = "sha256"
-    in_bytes: int = Field(default=128, ge=2, le=CONDITIONING_MAX_IN_BYTES)
-    keep_bytes: int = Field(default=16, ge=1)
+    mode: ConditioningMode = "aes128"
+    key: str = Field(
+        default=DEFAULT_CONDITIONING_KEY,
+        description="AES-128 key: 32 hexadecimal characters, stored lower case. Public.",
+    )
+    discard_bits: int = Field(
+        default=DEFAULT_DISCARD_BITS,
+        description=f"Bits thrown away of each 128-bit block: one of {list(DISCARD_BITS_ALLOWED)}.",
+    )
+    draw_bytes: int = Field(
+        default=STANDARD_DRAW_BYTES,
+        ge=1,
+        description="Bytes the amplifier draws per token (qr_sample_count).",
+    )
+    reference: RawReference | None = Field(
+        default=None, description="What a raw draw is compared with. Raw arms only."
+    )
+    window_draws: int | None = Field(
+        default=None,
+        ge=1,
+        description="The entropy server's sliding window W this study registers. Sliding only.",
+    )
+    fingerprints: dict[DeviceId, Sha256Hex] | None = Field(
+        default=None,
+        description="Fingerprint file hash per card: the frozen reference and sliding's cold start.",
+    )
+    card: DeviceId | None = Field(
+        default=None, description="The card every raw quantum draw is pinned to."
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_retired(cls, data: Any) -> Any:
+        if isinstance(data, Mapping) and (
+            data.get("mode") == RETIRED_CONDITIONING_MODE
+            or any(k in data for k in RETIRED_CONDITIONING_KEYS)
+        ):
+            raise ValueError(RETIREMENT_MESSAGE)
+        return data
+
+    @field_validator("key", mode="before")
+    @classmethod
+    def _check_key(cls, value: Any) -> Any:
+        if not isinstance(value, str) or not _HEX_KEY.match(value):
+            raise ValueError(KEY_LENGTH_MESSAGE)
+        return value.lower()
+
+    @field_validator("discard_bits", mode="before")
+    @classmethod
+    def _check_discard(cls, value: Any) -> Any:
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or value not in DISCARD_BITS_ALLOWED
+        ):
+            raise ValueError(HALF_RULE_MESSAGE)
+        return value
 
     @model_validator(mode="after")
     def _check_rules(self) -> Conditioning:
-        if self.mode == "raw":
-            return self
-        half = CONDITIONING_DIGEST_BYTES[self.hash] // 2
-        if self.keep_bytes > half:
+        if self.mode == "aes128" and self.draw_bytes % self.kept_bytes:
             raise ValueError(
-                "Serving more than half of each digest may compromise the integrity of the "
-                f"signal; keep at most {half} bytes of a {self.hash} digest "
-                f"(conditioning.keep_bytes is {self.keep_bytes})."
+                f"conditioning.draw_bytes ({self.draw_bytes}) must be a whole number of "
+                f"blocks: a multiple of the {self.kept_bytes} bytes kept from each block."
             )
-        if self.in_bytes < 2 * self.keep_bytes:
+        if self.window_draws is not None and self.reference != "sliding":
+            raise ValueError("conditioning.window_draws applies only to the sliding reference")
+        if self.fingerprints is not None and self.reference not in ("frozen", "sliding"):
             raise ValueError(
-                "Every hashed block must hold at least twice the bytes kept from it; "
-                f"conditioning.in_bytes must be at least {2 * self.keep_bytes}, "
-                f"got {self.in_bytes}."
+                "conditioning.fingerprints apply only to the frozen and the sliding reference"
             )
         return self
 
-    def read_ratio(self) -> str:
-        """Raw device bytes read per byte served, as text (``8``, ``2.5``; ``1`` for raw)."""
+    @property
+    def kept_bytes(self) -> int:
+        """Bytes served of each 16-byte block (6 at the default)."""
+        return AES_BLOCK_BYTES - self.discard_bits // 8
+
+    @property
+    def kept_bits(self) -> int:
+        return 8 * self.kept_bytes
+
+    def raw_bytes_read(self, served: int | None = None) -> int:
+        """Raw device bytes read to serve ``served`` bytes (default: one token's draw).
+
+        12,800 for the standard 4,800-byte draw at the default discard; the
+        draw itself on the raw path.
+        """
+        n = self.draw_bytes if served is None else served
         if self.mode == "raw":
-            return "1"
-        return f"{self.in_bytes / self.keep_bytes:g}"
+            return n
+        return -(-n // self.kept_bytes) * AES_BLOCK_BYTES
+
+    def canonical(self) -> str:
+        """``raw`` or ``aes128;<key>;<discard_bits>`` (spec 2.1), what the server echoes."""
+        if self.mode == "raw":
+            return "raw"
+        return f"aes128;{self.key};{self.discard_bits}"
+
+    # No return annotation, for the reason given at ``StudyConfig._omit_absent_design``.
+    @model_serializer(mode="wrap")
+    def _omit_absent_raw_keys(self, handler: SerializerFunctionWrapHandler):  # type: ignore[no-untyped-def]
+        data = handler(self)
+        for key in ("reference", "window_draws", "fingerprints", "card"):
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
 
 
 class CardOverrides(_Strict):
@@ -505,8 +668,56 @@ class StudyConfig(_Strict):
                 problems.append(f"arm {arm.id!r} is supervised but supervised config is null")
             if arm.study_seed is not None and arm.study_seed not in self.seeds:
                 problems.append(f"arm {arm.id!r} study_seed {arm.study_seed} not in seeds")
+        problems.extend(self._conditioning_problems())
         _settle(problems, info)
         return self
+
+    def raw_arms(self) -> list[Arm]:
+        """The arms that draw raw bytes from the entropy server in a study with the block.
+
+        Every server-drawn arm of a raw study, and the ``entropy: raw`` arms of
+        an ``aes128`` study. A study without the block has none: its arms run
+        against the ideal byte as they always did and send no reference key.
+        """
+        conditioning = self.conditioning
+        if conditioning is None:
+            return []
+        return [
+            a
+            for a in self.arms
+            if a.source in CONDITIONED_SOURCES
+            and (conditioning.mode == "raw" or a.entropy == "raw")
+        ]
+
+    def _conditioning_problems(self) -> list[str]:
+        conditioning = self.conditioning
+        problems: list[str] = []
+        if conditioning is None or conditioning.mode == "raw":
+            for arm in self.arms:
+                if arm.entropy is not None:
+                    problems.append(
+                        f"arm {arm.id!r}: entropy 'raw' needs a conditioning block with mode "
+                        "'aes128' (every server-drawn arm of this study is raw already)"
+                    )
+        if conditioning is None:
+            return problems
+        raw = self.raw_arms()
+        if not raw:
+            for key in ("reference", "window_draws", "fingerprints", "card"):
+                if getattr(conditioning, key) is not None:
+                    problems.append(
+                        f"conditioning.{key} applies only to a study with a raw arm, and this "
+                        "study has none"
+                    )
+            return problems
+        if conditioning.reference is None:
+            problems.append(
+                f"conditioning.reference is required: arms {[a.id for a in raw]} draw raw "
+                "bytes, and a raw study names its reference (ideal, frozen or sliding)"
+            )
+        if conditioning.card is not None and not any(a.source == "qrng" for a in raw):
+            problems.append("conditioning.card pins a raw quantum arm, and this study has none")
+        return problems
 
     @model_validator(mode="after")
     def _check_design(self, info: ValidationInfo) -> StudyConfig:
@@ -547,6 +758,29 @@ class StudyConfig(_Strict):
                 and arm.availability == "available"
             )
 
+        conditioning = self.conditioning
+
+        def path(arm: Arm) -> str:
+            # ``cards/arm_roles.path_of`` for a server-drawn arm; models may not import cards.
+            if conditioning is None or conditioning.mode == "raw" or arm.entropy == "raw":
+                return "raw"
+            return "conditioned"
+
+        def controls(quantum: Arm, cell_arms: list[Arm]) -> list[Arm]:
+            # ``cards/arm_roles.controls_of``: keyed same-route controls of the quantum
+            # arm's path first, else the cell's seeded arms.
+            same_route = [
+                a
+                for a in cell_arms
+                if a.source in CONDITIONED_SOURCES
+                and a.source != "qrng"
+                and a.study_seed is not None
+                and a.availability == "available"
+                and a.observer_mode == quantum.observer_mode
+                and path(a) == path(quantum)
+            ]
+            return same_route or [a for a in cell_arms if compared(a, "prng_seeded")]
+
         cells = sorted({(a.model, a.sampling) for a in self.arms if compared(a, "qrng")})
         if not cells:
             problems.append(
@@ -562,11 +796,24 @@ class StudyConfig(_Strict):
                     f"{cell}: exactly one available unsupervised qrng arm is required, "
                     f"found {quantum}"
                 )
-            seeds = [a.study_seed for a in arms if compared(a, "prng_seeded")]
-            if len(seeds) < 2 or len(set(seeds)) != len(seeds):
+            paths = sorted(
+                {path(a) for a in arms if a.source == "qrng" and a.availability == "available"}
+            )
+            if len(paths) > 1:
                 problems.append(
-                    f"{cell}: at least two available unsupervised prng_seeded arms with "
-                    f"distinct seeds are required, found seeds {seeds}"
+                    f"{cell}: quantum arms on both paths ({', '.join(paths)}); a designed study "
+                    "holds one path per cell"
+                )
+            baseline = next((a for a in arms if compared(a, "qrng")), None)
+            kinds: dict[str, list[int | None]] = {}
+            for control in controls(baseline, arms) if baseline is not None else []:
+                kinds.setdefault(control.source, []).append(control.study_seed)
+            if not any(len(s) >= 2 and len(set(s)) == len(s) for s in kinds.values()):
+                found = [seed for s in kinds.values() for seed in s]
+                problems.append(
+                    f"{cell}: at least two available unsupervised control arms of one kind on "
+                    f"the quantum arm's path with distinct seeds are required, found seeds "
+                    f"{found}"
                 )
             if epsilon is None:
                 continue
@@ -585,11 +832,21 @@ class StudyConfig(_Strict):
                     f"{cell}: exactly one prng_epsilon arm at epsilon {epsilon} is required, "
                     f"found {[a.id for a in biased]}"
                 )
-            elif biased[0].study_seed in {a.study_seed for a in arms if a.source == "prng_seeded"}:
-                problems.append(
-                    f"{cell}: prng_epsilon arm {biased[0].id!r} shares study_seed "
-                    f"{biased[0].study_seed} with a prng_seeded arm"
+            else:
+                shared = next(
+                    (
+                        a
+                        for a in arms
+                        if a.study_seed == biased[0].study_seed
+                        and a.source in SEEDED_CONTROL_SOURCES
+                    ),
+                    None,
                 )
+                if shared is not None:
+                    problems.append(
+                        f"{cell}: prng_epsilon arm {biased[0].id!r} shares study_seed "
+                        f"{biased[0].study_seed} with a {shared.source} arm"
+                    )
         _settle(problems, info)
         return self
 
@@ -652,18 +909,29 @@ def read_draft(raw: Any) -> tuple[StudyConfig, list[str]]:
 
 __all__ = [
     "ALPHA_LEVELS",
+    "AES_BLOCK_BYTES",
     "CONDITIONED_SOURCES",
-    "CONDITIONING_DIGEST_BYTES",
-    "CONDITIONING_MAX_IN_BYTES",
+    "DEFAULT_CONDITIONING_KEY",
+    "DEFAULT_DISCARD_BITS",
+    "DISCARD_BITS_ALLOWED",
+    "HALF_RULE_MESSAGE",
+    "KEY_LENGTH_MESSAGE",
+    "RETIRED_CONDITIONING_KEYS",
+    "RETIRED_CONDITIONING_MODE",
+    "RETIREMENT_MESSAGE",
+    "STANDARD_DRAW_BYTES",
+    "ArmEntropy",
     "Conditioning",
-    "ConditioningHash",
     "ConditioningMode",
+    "DeviceId",
+    "RawReference",
     "DEFAULT_SEEDS",
     "DRAFT_PROBLEMS",
     "EPSILON_LEVELS",
     "MAX_TOKENS_CEILING",
     "SEED_MAX_EXCLUSIVE",
     "SEEDED_SOURCES",
+    "OPTIONALLY_SEEDED_SOURCES",
     "SOURCE_LABELS",
     "Arm",
     "ArmId",

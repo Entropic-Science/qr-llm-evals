@@ -4,7 +4,7 @@ import {
 } from "../../../routes/configure/fields/advanced";
 import { definePanel } from "./Panel";
 
-const ARM_KEYS = ["id", "model", "sampling", "source", "study_seed", "epsilon", "deterministic", "observer_mode", "availability", "unavailable_reason"];
+const ARM_KEYS = ["id", "model", "sampling", "source", "study_seed", "epsilon", "deterministic", "observer_mode", "availability", "unavailable_reason", "entropy"];
 
 /** Every arm as written. The editor for arm sets the Comparisons panel cannot show as roles. */
 export const armTablePanel = definePanel(

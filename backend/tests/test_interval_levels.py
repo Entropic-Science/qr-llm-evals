@@ -158,7 +158,7 @@ def test_privileged_access_interval_follows_the_level() -> None:
 
 def _told_rows() -> dict[str, list[dict[str, Any]]]:
     rng = np.random.default_rng(4)
-    arms = ("qrng_unsupervised", "prng_seed_1", "prng_seed_7", "prng_seed_42")
+    arms = ("qrng_unsupervised", "prng_uniform_1", "prng_uniform_7", "prng_uniform_42")
     return {
         arm: [
             {
@@ -184,7 +184,7 @@ EFFECTS = (
 
 def test_told_actual_intervals_follow_the_level() -> None:
     rows = _told_rows()
-    arms = (["qrng_unsupervised"], ["prng_seed_1", "prng_seed_7", "prng_seed_42"])
+    arms = (["qrng_unsupervised"], ["prng_uniform_1", "prng_uniform_7", "prng_uniform_42"])
     usual = decompose(rows, "judge_score", *arms, n_permutations=200)
     wider = decompose(rows, "judge_score", *arms, n_permutations=200, ci=LEVEL)
     for effect in EFFECTS:

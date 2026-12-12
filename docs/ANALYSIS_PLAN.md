@@ -118,8 +118,10 @@ included.
 
 Readiness is supplied evidence, not authenticated by a public render request.
 No engine logs means no T0-a or T4-l and only raw-logprob T0-c endpoints.
-Forward-pass nondeterminism, temporal confounding, evaluation awareness, priming,
-judge/embedding bias and observer selection remain validity limits. None of
+Forward-pass nondeterminism, temporal confounding (made smaller, not removed,
+by the interleaved schedule below; on an eval that runs through Inspect not
+made smaller at all), evaluation awareness, priming, judge/embedding bias and
+observer selection remain validity limits. None of
 these tests by itself establishes consciousness or a causal observer mechanism.
 
 ## Designed studies
@@ -155,12 +157,18 @@ study file is read:
 2. The confirmatory references are unique and name selected evals. The margin
    references are unique and are a subset of the confirmatory ones.
 3. There is at least one comparison. Each has exactly one available
-   unsupervised quantum arm and at least two available unsupervised seeded
-   arms, all on different seeds.
+   unsupervised quantum arm, and all of its quantum arms are on one path
+   (AES-conditioned or raw bytes). Its controls are at least two available
+   unsupervised control arms of one kind on the quantum arm's path, on
+   different seeds. Same-route controls (`prng_uniform`, and on the raw path
+   `prng_resample` or `prng_markov` with a `study_seed`) count first; where a
+   comparison has none, its seeded arms (`prng_seeded`) are its controls, as
+   before same-route controls existed. A comparison whose only controls are
+   seeded arms gets a warning that recommends the same-route control.
 4. The claim `difference_or_equivalence` requires `sensitivity_epsilon`.
 5. With `sensitivity_epsilon` set, every comparison has exactly one biased arm
-   at that ε, and its seed differs from the seed of every seeded arm of the
-   comparison. The arm may be marked unavailable: that is a valid study whose
+   at that ε, and its seed differs from the seed of every seeded control arm
+   (in-engine or same-route) of the comparison. The arm may be marked unavailable: that is a valid study whose
    positive control is absent.
 
 An outcome can be confirmatory only if all of the following hold
@@ -184,10 +192,13 @@ numbered H1, H2, … in the order the outcomes are declared and, within an
 outcome, in the sorted order of the comparisons. Nothing about a hypothesis is
 typed by the researcher; each field follows from the study:
 
-- **Contrast.** The quantum arm of the comparison against its seeded
-  pseudo-random arms. The contrasts are those of the built-in plan: a design
-  changes which outcomes are confirmatory and how they are decided, never
-  which arms are compared. Comparisons are never pooled.
+- **Contrast.** The quantum arm of the comparison against its control arms
+  (`cards/arm_roles.controls_of`): the same-route controls of its path and
+  observer mode, or, where it has none, its seeded pseudo-random arms. The
+  contrasts are those of the built-in plan: a design changes which outcomes
+  are confirmatory and how they are decided, never which arms are compared.
+  Comparisons are never pooled. The negative controls of a hypothesis are the
+  seed pairs among those control arms.
 - **Test.** The test the built-in plan names for the outcome: a two-sample KS
   test for the PIT residuals, the MMD-Hamming permutation test for the token
   sequences, and a paired within-prompt permutation test for every other
@@ -663,6 +674,119 @@ mirrors are checked against vectors the backend writes
 (`.\packages\contracts\fixtures\power.json` and `design.json`, written by
 `.\scripts\gen_design_fixtures.py`), to a tolerance of 1e-9.
 
+### The entropy a study registers
+
+A study with a conditioning block registers it in its pre-registration: for
+AES-conditioned arms the key, the bits kept and discarded, the draw size and
+the raw bytes read; for raw arms the reference (ideal, frozen or sliding),
+the window or the fingerprint hashes, and the card. The references are
+computed by the entropy server; Qbert0G's `docs/INSTRUMENT.md` describes
+them, what each can and cannot see, and how a card is characterised. No
+analysis reads the conditioning: arms are compared as they were registered.
+
+### Choice entropy per arm
+
+qr-sampler logs, for every token, the entropy in nats of the distribution its
+random number selected from, after temperature, truncation and
+renormalisation (`choice_entropy`, `-sum q ln q`). A token with one candidate
+has 0. The exponential of an arm's mean is its effective number of choices:
+how many equally likely tokens would leave the same room for the source to
+act on. A study with a conditioning block samples `creative` without a top-p
+cut, so this is where the room that the cut used to remove shows.
+
+The analysis of a run whose token records carry the field writes the table
+`tier0_choice_entropy`: per eval and arm the number of tokens that carry it,
+their mean choice entropy and the exponential of that mean. It uses the
+tokens of the samples the main analysis keeps. A token without the field (a
+log written before qr-sampler reported it, or the API path) is not counted,
+and a run with no such token has no table; the archived Study 1 bundles have
+none. The table describes the arms. It is not a test, it enters no verdict,
+no gate and no correction, and no token or sample is left out because of it.
+
+### The interleaved schedule
+
+Every run started since the schedule was built (its `run.json` has
+`schedule_version: 1`) generates each eval on the harness's own runner in
+matched sets, in every study, with or without a design block. A matched set
+is one prompt, one repetition and one told condition of an eval, on every
+arm that has it and shares its observer mode: `set_id =
+prompt_id/epoch[/told]`. Supervised and unsupervised arms form separate sets,
+because a supervised sample waits for an observer's session and an
+unsupervised arm in its set would wait with it; every contrast is formed
+within one observer mode, so each mode is interleaved on its own, in the same
+order. The arms of a set are started together, without waiting between them,
+and share the engine's batch, the entropy server's load and the moment.
+`max(1, max_inflight // n_arms)` sets run at once per observer mode; the
+limit on requests in flight stays the hard cap.
+
+The order is a function of two registered hashes
+(`.\backend\src\qr_llm_evals\cards\schedule.py`):
+
+```
+schedule_key = sha256("qr-evals-schedule/1:" + config_hash + ":" + plan_hash)
+set order    = ascending sha256(schedule_key + ":" + card_id + ":" + set_id)
+arm order    = ascending sha256(schedule_key + ":" + card_id + ":" + set_id + ":" + arm_id)
+```
+
+Each hash is the lower-case hexadecimal digest of the UTF-8 text; the plan
+hash is the one the frozen pre-registration states. No random number
+generator is used, and nothing is added to the study or its plan, so no hash
+of any study moves. The evals run in study order; an eval whose prompts are
+built from other arms' replies runs in its own phase after the evals it
+reads and is interleaved the same way there. Pause, abort and a check stop
+are tested before a set is started; sets in flight finish. A resumed run
+plans again from the store, follows the same order and starts the missing
+arms of a set it left half done. A run started before the schedule has no
+`schedule_version` and keeps the per-arm loops when it is resumed. Evals that
+run through Inspect are dispatched by Inspect, one arm after another, and are
+not interleaved.
+
+The analysis of a run with a `schedule_version` writes the descriptive table
+`schedule_times` (`.\backend\src\qr_llm_evals\analysis\schedule_report.py`)
+from the completed generation rows: per arm and eval the first, median and
+last start; per pair of arms the mean and the largest difference of start
+times within a set; the share of sets whose arms were all in flight at one
+moment; and the sets completed in more than one sitting (`run.json` records
+when each sitting began). The results page shows it. It tests nothing and
+excludes nothing, and a run without a `schedule_version` has no such table.
+
+### Freezes
+
+People come first on the shared engine. Every request the harness sends to
+it names its class in `qr_request_class`: `research` for an unsupervised
+sample, `interactive` for a sample of a supervised session window, which a
+person is watching. The class is a log argument like `qr_request_id`: it is
+not part of the envelope, and no hash includes it. While an interactive
+request is generating, an engine that runs qr-sampler's yielding scheduler
+holds every research reply back between two tokens and starts no new one;
+the reply goes on at its next token when the interactive request has
+finished. Every research reply is treated alike, whatever its arm, source or
+card.
+
+A frozen reply is not a failed one. It is not tried again, not tainted, not
+flagged and it trips no stop rule. The runner reads a stream of the engine
+with a read timeout; when the stream has been silent that long, the runner
+asks the engine's `GET /health/entropy`. While it reports
+`research_frozen > 0` the runner keeps waiting (up to
+`QR_EVALS_FREEZE_MAX_S`, no limit by default). The sample ends as a
+`stream_error` only when the engine answers that it holds nothing back, or
+when the route cannot be reached for one more read timeout. The time a reply
+was frozen is taken out of its tokens per second.
+
+The engine writes a freeze row into the reply's token log when it lets the
+reply go on, and the runner records the sample's freezes in its generation
+row (`freezes: {count, total_ms}`, absent when there was none). The run page
+shows them as freezes. The analysis of a run with a `schedule_version` adds
+two tables (`.\backend\src\qr_llm_evals\analysis\freeze_report.py`):
+`freezes_by_arm` (per arm and eval: the completed samples, the samples
+frozen, the freezes, their total and longest time), and
+`headline_without_frozen`, which repeats every contrast of the primary
+endpoints with the frozen samples set aside. That second table is a
+sensitivity result: its p-values are each contrast's own, before any
+correction, and no verdict is read from it. Nothing is excluded from the
+main analysis because of a freeze, and a run without a `schedule_version`
+has neither table.
+
 ### Limits of designed studies
 
 These are things the harness does not do. No document or page may promise
@@ -771,8 +895,10 @@ them.
 - **The result checks have limits of their own.** What they do not detect
   and what was not built is listed under "Result checks" ("What the checks
   do not do").
-- **No arm interleaving.** Arms are not randomised against each other in
-  time; temporal confounding remains a validity limit.
+- **Evals that run through Inspect are not interleaved.** Inspect
+  dispatches their samples one arm after another, so on those evals a drift
+  of the engine or of the entropy source during the run is not separated
+  from the difference between the sources ("The interleaved schedule").
 - **No replay control arm.** The negative control is seed against seed, not
   a replay of the same seed.
 - **No registration lock.** The harness freezes a study at launch and hashes
@@ -789,8 +915,11 @@ token records; see "Which evals the checks cover"). What it finds has one of
 three consequences. A **flag** marks a
 sample and changes nothing else. A **taint** leaves the sample out of the
 clean analysis. A **stop** pauses the run until the host, the holder of the
-run's host token, resumes it. This section describes version 1 of the checks
-(`CHECKS_VERSION`).
+run's host token, resumes it. This section describes version 2 of the checks
+(`CHECKS_VERSION`). Version 2 differs from version 1 in one rule: the entropy
+rule and the `qrng_degraded` taint watch every arm that draws from the entropy
+server, the quantum arm and its same-route controls alike, so an outage of the
+server excludes samples of both sides of a comparison.
 
 The checks are fixed by the harness and are the same for every arm and every
 study, with or without a design block. No setting of a study, no eval card and
@@ -965,7 +1094,9 @@ covers:
 - `stream_error`: the generation ended in an error before the reply was
   complete. That is an HTTP error or a transport error, a line of the stream
   that is not valid JSON, or a stream that ended without a finish reason. The
-  row is stored with the finish reason `error` and has no score. The sample
+  row is stored with the finish reason `error` and has no score. A stream the
+  engine froze while a person chatted with it is not one of these (see
+  "Freezes"): it is waited out. The sample
   has no completed reply, so it is tried again when the run is resumed. An
   attempt that did not complete writes this taint and no other: an entropy
   taint left behind by a failed attempt would go on excluding the sample after
@@ -973,9 +1104,11 @@ covers:
 - `engine_fallback`: the engine's count of fallbacks rose while the sample was
   generated, or one of the sample's own token records says that the engine
   drew from its fallback source. Either one withholds the quantum label.
-- `qrng_degraded`: on a quantum arm, the engine's entropy check reported the
-  quantum source as degraded before or after the sample, or the check could
-  be reached neither before nor after it.
+- `qrng_degraded`: on an arm that draws from the entropy server (a quantum arm
+  or a same-route control), the engine's entropy check reported the entropy
+  server as degraded before or after the sample, or the check could be reached
+  neither before nor after it. The kind keeps its name; its detail says
+  "entropy server".
 - `stateless_row`: the sample's token records could not be built from what the
   engine and the API returned, or held a value that cannot be stored. No token
   records are written for the sample. Its reply, score and judgement are
@@ -1020,11 +1153,12 @@ host's Resume does after it.
   sample without a reply. *After Resume:* Nothing that was generated is lost.
   Resume tries every sample that has no completed reply again, with the keys
   the run holds at that time. This check then counts again from zero.
-- **the quantum source is degraded** (`entropy_degraded`; scope: one quantum
-  arm). On a quantum arm, 10 samples in a row were tainted for an engine
-  fallback or a degraded quantum source, or 3 samples in a row started while
-  the engine's entropy check already reported the source degraded or could not
-  be reached. *After Resume:* The tainted samples are complete. They stay in
+- **the entropy server is degraded** (`entropy_degraded`; scope: one arm that
+  draws from the entropy server). On an arm that draws from the entropy server
+  (a quantum arm or a same-route control), 10 samples in a row were tainted for
+  an engine fallback or a degraded entropy server, or 3 samples in a row
+  started while the engine's entropy check already reported the source
+  degraded or could not be reached. *After Resume:* The tainted samples are complete. They stay in
   the run, they are excluded from the analysis under the registered rule, and
   Resume does not generate them again. Resume goes on with the samples that
   are left. This check then counts again from zero.
@@ -1201,7 +1335,8 @@ A run can be stopped more than once, and `halts` keeps every stop in order.
 ### The judge reader
 
 The judge's score is read from its reply by one reader (`parse_score`, reader
-version 1), for every eval that does not read its own judge replies:
+version 2; version 1 read replies the same way), for every eval that does not
+read its own judge replies:
 
 1. The last line of the reply that is `SCORE: n` or `SCORE = n`, in any letter
    case, once markdown emphasis, backticks, the whitespace around the line and

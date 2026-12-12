@@ -84,6 +84,8 @@ class EngineTier0UniformDrawer:
             [{"role": "user", "content": "Return one token."}],
             priority=self.priority,
             conditioning=study.conditioning,
+            # Drawn for an observer's sitting, which a person is watching.
+            request_class="interactive",
         )
         target = target_for("qr_server", None, vllm_origin=self.origin)
         completion = OpenAIClient(target.base_url).generate(body)

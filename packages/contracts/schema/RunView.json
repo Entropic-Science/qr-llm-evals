@@ -312,6 +312,47 @@
       "title": "Progress",
       "type": "object"
     },
+    "ReadinessCheck": {
+      "additionalProperties": false,
+      "description": "One check of the entropy server's route, for one arm (spec 9.3).\n\nA check that fails makes its arm unavailable with the same text as reason.",
+      "properties": {
+        "name": {
+          "enum": [
+            "server_control",
+            "same_route_equivalence",
+            "route_test",
+            "raw_reference",
+            "conditioning_applied"
+          ],
+          "title": "Name",
+          "type": "string"
+        },
+        "arm_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9_]+$",
+          "title": "Arm Id",
+          "type": "string"
+        },
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "detail": {
+          "maxLength": 4000,
+          "title": "Detail",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "arm_id",
+        "ok",
+        "detail"
+      ],
+      "title": "ReadinessCheck",
+      "type": "object"
+    },
     "ReadinessReport": {
       "additionalProperties": false,
       "description": "Result of ``POST /api/readiness`` (spec §2.7).",
@@ -376,6 +417,22 @@
           ],
           "default": null,
           "title": "Measured Tps"
+        },
+        "checks": {
+          "description": "Checks of the entropy server's route; absent when the study needs none.",
+          "items": {
+            "$ref": "#/$defs/ReadinessCheck"
+          },
+          "title": "Checks",
+          "type": "array"
+        },
+        "warnings": {
+          "description": "Findings that leave every arm available.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
         },
         "prerequisites": {
           "description": "What the selected evals need and this machine does not have: a dataset file, an optional package, the sandbox service. Empty when nothing is missing.",
@@ -575,6 +632,29 @@
           "default": null,
           "description": "Version of the result checks the run started under; empty for a run made before result checks.",
           "title": "Checks Version"
+        },
+        "schedule_version": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Version of the interleaved schedule (cards/schedule.py) the run started under: its samples are generated in matched sets, in the order fixed by the config and plan hashes. Empty for a run started before the schedule; such a run keeps the per-arm loops when resumed.",
+          "title": "Schedule Version"
+        },
+        "sittings": {
+          "description": "When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets completed in more than one sitting. Empty for a run without a schedule_version.",
+          "items": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "title": "Sittings",
+          "type": "array"
         }
       },
       "required": [

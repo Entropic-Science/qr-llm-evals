@@ -3,7 +3,7 @@ import fixture from "../../../../packages/contracts/fixtures/design.json";
 import {
   MAX_PERMUTATIONS, cardMargin, controlPermutations, draftHypotheses, eligible, familySizes, ineligibleReason, marginRefusal,
   metaFor, planContrasts, planPermutations, plannedPermutations, plannedTest, positiveControlShift, reachableVerdicts,
-  recommendDesign, recommendK, sourceCells,
+  followsControlRecommendation, recommendDesign, recommendK, sourceCells,
 } from "./design";
 
 const TOLERANCE = 1e-9;
@@ -17,6 +17,8 @@ interface Case {
   families: unknown;
   permutations: number | null;
   reachable_verdicts: Record<string, Record<string, string | null>>;
+  contrasts: { kind: string; model: string; sampling: string; a: string[]; b: string[]; epsilon: number | null }[] | null;
+  follows_control_recommendation: Record<string, boolean>;
 }
 const cases = fixture.cases as unknown as Case[];
 const named = (name: string) => {
@@ -128,6 +130,7 @@ describe("design: parity with cards/design.py on whole studies", () => {
       "control_below_floor", "seven_seeds", "alpha_0_01", "alpha_0_005", "epsilon_fallback", "fewer_repetitions",
       "five_seeds_alpha_0_005", "three_comparisons_alpha_0_005", "five_seeds_six_hypotheses_alpha_0_01",
       "four_seeds_five_hypotheses_alpha_0_005", "legacy_one_seed", "legacy_no_cell", "no_planned_data",
+      "in_engine_controls", "one_same_route_control", "mixed_paths", "two_paths_built_in", "with_intent",
     ]));
     expect(MAX_PERMUTATIONS).toBe(fixture.max_permutations);
   });
@@ -157,6 +160,27 @@ describe("design: parity with cards/design.py on whole studies", () => {
     const claim = item.config.design?.claim ?? "difference";
     const reachable = Object.fromEntries(draftHypotheses(item.config, cards).map((hypothesis) => [hypothesis.id, reachableVerdicts(hypothesis, claim)]));
     expect(reachable).toEqual(item.reachable_verdicts);
+  });
+
+  // The arm roles of `cards/arm_roles.py`, mirrored in `roster.ts`: each quantum arm against the same-route
+  // controls of its path and observer mode, else the seeded arms; a seed pair per kind of control.
+  it.each(cases.filter((item) => item.contrasts !== null).map((item) => [item.name, item] as const))("%s: the plan's contrasts", (_name, item) => {
+    expect(planContrasts(item.config)).toEqual(item.contrasts);
+  });
+
+  it.each(cases.map((item) => [item.name, item] as const))("%s: whether a comparison follows the recommended control", (_name, item) => {
+    const follows = Object.fromEntries(sourceCells(item.config).map((cell) => [`${cell[0]}/${cell[1]}`, followsControlRecommendation(item.config, cell)]));
+    expect(follows).toEqual(item.follows_control_recommendation);
+  });
+
+  it("compares each path of a study on the built-in plan with its own same-route controls", () => {
+    const sources = named("two_paths_built_in").contrasts!.filter((contrast) => contrast.kind === "source").map(({ a, b }) => [a.join(), b.join()]);
+    expect(sources).toEqual([
+      ["qrng_unsupervised", "prng_uniform_1,prng_uniform_7,prng_uniform_42"],
+      ["qrng_raw", "prng_resample_1,prng_resample_7"],
+    ]);
+    // With intent, the same contrasts are formed among the observed arms.
+    expect(named("with_intent").contrasts!.map(({ kind }) => kind)).toEqual(["source", "seed_vs_seed", "seed_vs_seed", "seed_vs_seed"]);
   });
 
   it("drafts nothing for a study without a design block", () => {
@@ -203,10 +227,10 @@ describe("design: what the mirror must hold to", () => {
 
   it("lists the plan's contrasts in the plan's order", () => {
     expect(planContrasts(designed).map(({ kind, a, b }) => [kind, a.join("+"), b.join("+")])).toEqual([
-      ["source", "qrng_unsupervised", "prng_seed_1+prng_seed_7+prng_seed_42"],
-      ["seed_vs_seed", "prng_seed_1", "prng_seed_7"],
-      ["seed_vs_seed", "prng_seed_1", "prng_seed_42"],
-      ["seed_vs_seed", "prng_seed_7", "prng_seed_42"],
+      ["source", "qrng_unsupervised", "prng_uniform_1+prng_uniform_7+prng_uniform_42"],
+      ["seed_vs_seed", "prng_uniform_1", "prng_uniform_7"],
+      ["seed_vs_seed", "prng_uniform_1", "prng_uniform_42"],
+      ["seed_vs_seed", "prng_uniform_7", "prng_uniform_42"],
       ["supervised", "qrng_supervised", "qrng_unsupervised"],
     ]);
   });

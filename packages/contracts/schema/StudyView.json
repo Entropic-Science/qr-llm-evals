@@ -86,6 +86,19 @@
       "description": "True when every archived run is withdrawn.",
       "title": "Withdrawn",
       "type": "boolean"
+    },
+    "unreadable": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Set when the frozen study cannot be read any more, with the reason (a study made with the retired hash conditioning). Its files and runs are listed as they are.",
+      "title": "Unreadable"
     }
   },
   "required": [

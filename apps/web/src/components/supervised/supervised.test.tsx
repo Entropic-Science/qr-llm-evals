@@ -5,6 +5,7 @@ import { Questionnaire } from "./Questionnaire";
 import { SessionControls } from "./SessionControls";
 import { Timer, formatRemaining } from "./Timer";
 import { DEFAULT_DISPLAY_SETTINGS, loadDisplaySettings, saveDisplaySettings } from "../../lib/supervised-settings";
+import { StreamPane, applyStreamEvent } from "./StreamPane";
 
 describe("supervised instrument invariants", () => {
   it("formats an advisory timer below zero", () => {
@@ -48,5 +49,20 @@ describe("supervised instrument invariants", () => {
     render(<PresenceList observers={observers} />);
     expect(screen.getByText("Aster")).toBeInTheDocument();
     expect(screen.getByText("o1")).toBeInTheDocument();
+  });
+});
+
+// R68: nobody watching a session can tell the quantum arm from its same-route control by a label. The pane an
+// observer reads shows neither the arm nor its source, though the event that opens it names the arm.
+describe("the stream an observer reads", () => {
+  it.each(["qrng_unsupervised", "prng_uniform_7"])("names neither arm %s nor its source", (armId) => {
+    const streams = applyStreamEvent([], "sample.started", {
+      sample_ref: `${armId}/creative_diversity/p1/0`, arm_id: armId, card_id: "creative_diversity", prompt_preview: "Write a poem.",
+      provenance: { source_label: armId.startsWith("qrng") ? "quantum" : "server_uniform_prng" },
+    });
+    const { container } = render(<StreamPane stream={applyStreamEvent(streams, "sample.delta", { sample_ref: streams[0]!.sampleRef, text: "Roses." })[0]} showThinking={false} />);
+    const text = container.textContent ?? "";
+    for (const hidden of [armId, "qrng", "prng", "quantum", "Quantum", "same-route", "Same-route", "uniform", "creative_diversity"]) expect(text).not.toContain(hidden);
+    expect(text).toContain("Roses.");
   });
 });

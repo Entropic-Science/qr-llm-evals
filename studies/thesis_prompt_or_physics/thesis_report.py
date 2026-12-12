@@ -6,7 +6,7 @@ plan (the ``plan.json`` exported with the preregistration; never a plan rebuilt
 from a newer registry) and the frozen thesis settings (tolerance, margin, the
 first-word token ids; ``studies/thesis_prompt_or_physics/settings.json``).
 
-    # after the pilot (seeded arms only): base rates, bent doses, no quantum data
+    # after the pilot (control arms only): base rates, no quantum data
     python studies/thesis_prompt_or_physics/thesis_report.py pilot-check --run-dir <study>/runs/<pilot_run_id> \
         --settings studies/thesis_prompt_or_physics/settings.json
 
@@ -28,9 +28,14 @@ first-word token ids; ``studies/thesis_prompt_or_physics/settings.json``).
     # the text to file on the public registry, from the folder thesis_launch.py lock wrote
     python studies/thesis_prompt_or_physics/thesis_report.py register --lock registration/
 
-``decide`` writes ``tables/*.json``, ``decisions.json`` and ``decisions.md`` under
-``--out`` (the decision is computed on the clean data and again with nothing left
-out). ``pilot-check`` writes ``pilot_check.{json,md}`` next to the pilot run. Neither
+``decide`` writes ``tables/*.json``, ``decisions.json``, ``decisions.md`` and
+``contrasts.json`` under ``--out`` (the decision is computed on the clean data and
+again with nothing left out). ``contrasts.json`` (schema ``thesis-contrasts/1``)
+holds every contrast as an estimate with its interval, per prompt and overall, so
+the study with intent can be laid beside this one on (contrast, outcome, prompt).
+The decision table also shows the mean choice entropy and the effective number of
+choices per arm, from the platform's ``tier0_choice_entropy`` table, as a
+description of the arms and not as a test. ``pilot-check`` writes ``pilot_check.{json,md}`` next to the pilot run. Neither
 changes anything in the run directory itself. ``figures`` writes ``effects``,
 ``sampler`` and ``first_word`` as SVG and PNG next to the decisions file.
 ``register`` writes ``REGISTRATION.md`` into the lock folder.
@@ -49,8 +54,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import yaml
 from thesis import (
     _sampler_line,
+    contrasts_file,
     decide,
     load_settings,
     pilot_check,
@@ -117,7 +124,7 @@ def cmd_pilot_check(args: argparse.Namespace) -> int:
     (out / "pilot_check.md").write_text(summary, encoding="utf-8", newline="\n")
     print(summary)
     if not report["ordinary_numbers_only"]:
-        print("the pilot used quantum numbers; it must run on seeded arms only", file=sys.stderr)
+        print("the pilot used quantum numbers; it must run on control arms only", file=sys.stderr)
         return 1
     return 0
 
@@ -149,6 +156,10 @@ def cmd_decide(args: argparse.Namespace) -> int:
     )
     summary = render_markdown(report)
     (out / "decisions.md").write_text(summary, encoding="utf-8", newline="\n")
+    contrasts = contrasts_file(data, plan, settings)
+    (out / "contrasts.json").write_text(
+        json.dumps(contrasts, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8"
+    )
     print(summary)
     return 0
 
@@ -186,12 +197,15 @@ def render_smoke_markdown(report: dict[str, Any], sealed_sha256: str | None) -> 
         lines.append(f"  - {_sampler_line(arm, block)}")
     for arm, block in sorted((h0.get("reference_arms") or {}).items()):
         lines.append(f"  - reference {_sampler_line(arm, block)}")
-    lines.append(f"- C1 bent numbers move the claim rate: **{_fmt(c1.get('detected'))}**")
-    for dose in c1.get("doses", []):
-        lines.append(
-            f"  - {dose['arm']} (epsilon {dose['epsilon']}): effect {_fmt(dose.get('effect'))} "
-            f"(p {_fmt(dose.get('p_value'), 4)})"
-        )
+    if c1.get("doses"):
+        lines.append(f"- C1 bent numbers move the claim rate: **{_fmt(c1.get('detected'))}**")
+        for dose in c1["doses"]:
+            lines.append(
+                f"  - {dose['arm']} (epsilon {dose['epsilon']}): effect "
+                f"{_fmt(dose.get('effect'))} (p {_fmt(dose.get('p_value'), 4)})"
+            )
+    else:
+        lines.append("- C1: not in this study (no bent arm)")
     lines += [
         f"- C2 guesser warm-up passed: **{_fmt(c2.get('passed'))}** (balanced accuracy "
         f"{_fmt(c2.get('balanced_accuracy'))}, p {_fmt(c2.get('p_value'), 4)})",
@@ -206,7 +220,7 @@ def render_smoke_markdown(report: dict[str, Any], sealed_sha256: str | None) -> 
     pilot = report.get("pilot_check")
     if pilot:
         lines += [
-            "## What the pilot checks, on the seeded arms",
+            "## What the pilot checks, on the control arms",
             "",
             f"Claim rate by told cell: {json.dumps(pilot['claim_rate_by_told'])}",
             "First-word Yes rate (model odds) by told cell: "
@@ -241,7 +255,7 @@ def cmd_smoke(args: argparse.Namespace) -> int:
     tables = execute(data, plan)
     report = decide(data, plan, tables, settings=settings, data_all=data_all)
     report["smoke_test"] = True
-    # The pilot's questions (room to move, the bent doses) read the seeded and bent arms only.
+    # The pilot's questions (room to move, any bent doses) read the control and bent arms only.
     report["pilot_check"] = pilot_check(data, plan, settings)
     text = json.dumps(report, indent=2, sort_keys=True, default=str) + "\n"
     if args.unseal:
@@ -271,12 +285,31 @@ def cmd_smoke(args: argparse.Namespace) -> int:
     return 0
 
 
+def figures_study(decisions: Path, given: Path | None) -> dict[str, Any] | None:
+    """The study whose arms the figures label: ``--study``, else the run's frozen study.json.
+
+    ``decisions.json`` lies in ``<run>/thesis/``; the frozen study is ``study.json`` two
+    folders above the run. Without either the figures read the roles the report states.
+    """
+    if given is not None:
+        text = given.read_text(encoding="utf-8")
+        loaded = yaml.safe_load(text) if given.suffix in {".yaml", ".yml"} else json.loads(text)
+    else:
+        frozen = decisions.resolve().parent.parent.parent.parent / "study.json"
+        if not frozen.is_file():
+            return None
+        loaded = json.loads(frozen.read_text(encoding="utf-8"))
+    if isinstance(loaded, dict) and isinstance(loaded.get("config"), dict):
+        loaded = loaded["config"]
+    return loaded if isinstance(loaded, dict) else None
+
+
 def cmd_figures(args: argparse.Namespace) -> int:
     from thesis_figures import write_figures
 
     report = json.loads(args.decisions.read_text(encoding="utf-8"))
     out = (args.out or args.decisions.parent / "figures").resolve()
-    written = write_figures(report, out)
+    written = write_figures(report, out, figures_study(args.decisions, args.study))
     if not written:
         print("no figure could be drawn: the report has none of the numbers they need")
         return 1
@@ -386,6 +419,12 @@ def main(argv: list[str] | None = None) -> int:
     figures = sub.add_parser("figures", help="draw the decision figures from decisions.json")
     figures.add_argument("--decisions", type=Path, required=True)
     figures.add_argument("--out", type=Path, help="folder (default: figures/ next to the file)")
+    figures.add_argument(
+        "--study",
+        type=Path,
+        help="study file (YAML or JSON) whose arms label the figures "
+        "(default: the run's frozen study.json, when the decisions file is in its run)",
+    )
     figures.set_defaults(func=cmd_figures)
     register = sub.add_parser("register", help="write the text to file on the public registry")
     register.add_argument("--lock", type=Path, required=True, help="folder written by the lock")

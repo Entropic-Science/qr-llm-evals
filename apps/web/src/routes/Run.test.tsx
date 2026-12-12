@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HALTS, SUMMARIES, halt, runView } from "../components/run/checks-fixture";
 import { clearHostToken, setHostToken } from "../lib/host-token";
-import { eventSummary, Run } from "./Run";
+import { eventSummary, freezeText, Run } from "./Run";
 
 const RUN_ID = "run-fixture";
 
@@ -254,6 +254,13 @@ describe("eventSummary", () => {
     expect(eventSummary({ type: "sample.finished", data: { finish_reason: "stop", tokens: 12, flags: [] } })).toBe("stop · 12 tokens");
     // Without the summary's legend the kind is printed as it is stored, with spaces.
     expect(eventSummary({ type: "sample.finished", data: { finish_reason: "stop", tokens: 0, flags: [{ kind: "empty_output" }] } })).toBe("stop · 0 tokens · flagged: empty output");
+  });
+
+  it("names a sample's freezes as freezes", () => {
+    expect(eventSummary({ type: "sample.finished", data: { finish_reason: "stop", tokens: 12, freezes: { count: 1, total_ms: 3400 } } })).toBe("stop · 12 tokens · 1 freeze (3.4 s)");
+    expect(freezeText({ count: 2, total_ms: 61000 })).toBe("2 freezes (61.0 s)");
+    expect(freezeText(undefined)).toBeNull();
+    expect(freezeText({ count: 0, total_ms: 0 })).toBeNull();
   });
 
   it("prints a stop in the harness's sentence", () => {

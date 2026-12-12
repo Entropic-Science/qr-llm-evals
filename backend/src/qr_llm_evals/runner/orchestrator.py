@@ -9,13 +9,21 @@ even when several workers finish at once. Events go to the injected
 :class:`~qr_llm_evals.runner.events.EventSink`; the sink is the *only*
 difference between a viewed and a headless run.
 
-Concurrency: one dispatcher thread per arm runs a sliding window over that
-arm's jobs; a global ``BoundedSemaphore(max_inflight)`` caps in-flight
-requests across arms (``QR_EVALS_MAX_INFLIGHT`` ≤ engine ``--max-num-seqs``
-minus a reserve). Because each ``(arm, card)`` writes its own files, cross-arm
-scheduling never changes any file's bytes; within an arm a window of 1 gives
-dispatch order, a wider window completion order — readers join on
-``sample_ref``, never row order.
+Concurrency: a run started under the interleaved schedule
+(``Run.schedule_version``, ``cards/schedule.py``) generates each eval in
+matched sets: one prompt, one repetition and one told condition on every arm
+that has it. The sets run in the order the config and plan hashes fix;
+``max(1, max_inflight // n_arms)`` set workers each take the next set, start
+its jobs in the schedule's arm order without waiting between them, and wait
+for all of them, so the arms of a set share the engine's batch, the entropy
+server's load and the moment. A run started before the schedule keeps the old
+loops when resumed: one dispatcher thread per arm runs a sliding window over
+that arm's jobs. Either way a global ``BoundedSemaphore(max_inflight)`` caps
+in-flight requests across arms (``QR_EVALS_MAX_INFLIGHT`` ≤ engine
+``--max-num-seqs`` minus a reserve). Because each ``(arm, card)`` writes its
+own files, the order never changes what a row holds; readers join on
+``sample_ref``, never row order. Evals that run through Inspect are dispatched
+by Inspect, arm by arm, and are not interleaved.
 
 Control (:class:`~qr_llm_evals.runner.control.RunControl`): dispatch needs an
 explicit ``start``; pause gates new dispatch at the item boundary; abort trips
@@ -31,8 +39,10 @@ Taints (AGENTS.md invariant 2) exclude a sample from the clean analysis:
 * ``engine_fallback``: the engine's ``fallback_count`` rose during the sample,
   or one of the sample's token records says the engine drew from its fallback
   source.
-* ``qrng_degraded``: on a QRNG arm, the entropy health endpoint reported the
-  source degraded around the sample, or could not be reached.
+* ``qrng_degraded``: on an arm that draws from the entropy server (a quantum
+  arm or a same-route control, ``cards/arm_roles.server_drawn``), the entropy
+  health endpoint reported the source degraded around the sample, or could
+  not be reached. The kind keeps its name; its detail says "entropy server".
 * ``stateless_row``: the sample's token records could not be built from what
   the engine and the API returned.
 
@@ -66,9 +76,18 @@ from typing import Any, Protocol
 import httpx
 
 from qr_llm_evals.cards import result_checks as rc
+from qr_llm_evals.cards import schedule
+from qr_llm_evals.cards.arm_roles import SERVER_DRAWN
 from qr_llm_evals.cards.schema import EvalCard
+from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.client.cancel import CancelToken
-from qr_llm_evals.client.openai_client import Completion, OpenAIClient, UpstreamError
+from qr_llm_evals.client.idle import EngineFreezeProbe, FrozenProbe, IdleRule
+from qr_llm_evals.client.openai_client import (
+    DEFAULT_TIMEOUT_S,
+    Completion,
+    OpenAIClient,
+    UpstreamError,
+)
 from qr_llm_evals.client.profiles import ProviderTarget, target_for
 from qr_llm_evals.client.sse import ChatChunk, MalformedFrameError
 from qr_llm_evals.keys.secrets import SecretBag
@@ -108,6 +127,7 @@ from qr_llm_evals.runner.tasks import (
 from qr_llm_evals.store.artifacts import encode_line, iter_jsonl
 from qr_llm_evals.store.schema import (
     FinishReason,
+    Freezes,
     GenerationRow,
     GenerationWindow,
     Halt,
@@ -126,6 +146,7 @@ from qr_llm_evals.tier0.acquire import (
     MissingLogprobError,
     build_records,
     engine_log_path,
+    read_freezes,
 )
 from qr_llm_evals.tier0.schema import Tier0Record
 
@@ -147,6 +168,23 @@ WindowTagger = Callable[["SampleJob"], tuple[GenerationWindow, str | None]]
 
 def _default_tagger(job: SampleJob) -> tuple[GenerationWindow, str | None]:
     return "unsupervised", None
+
+
+def request_class_of(window: GenerationWindow) -> str:
+    """``qr_request_class`` of a sample (spec 7.2, R46).
+
+    A sample of a supervised session window is watched by a person, so it is
+    ``interactive`` and is never frozen; every other sample is ``research``.
+    """
+    return "research" if window == "unsupervised" else "interactive"
+
+
+def sample_tps(tokens: int | None, elapsed_s: float, frozen_s: float = 0.0) -> float | None:
+    """Tokens per second of a reply, without the time the engine kept it frozen."""
+    active = elapsed_s - max(0.0, frozen_s)
+    if active <= 0 or not tokens:
+        return None
+    return tokens / active
 
 
 class CheckStopped(RunControlError):
@@ -174,6 +212,11 @@ class RunnerConfig:
     #: Worker processes of the group phase (``Settings.group_workers``). 0 computes the
     #: group values in the run's own thread.
     group_workers: int = 0
+    #: How long an engine stream may stay silent before the engine is asked
+    #: whether it froze the reply (spec 7.6); the client's read timeout.
+    stream_idle_s: float = DEFAULT_TIMEOUT_S
+    #: The longest freeze waited out (``QR_EVALS_FREEZE_MAX_S``); 0 = no limit.
+    freeze_max_s: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -325,6 +368,15 @@ def _wait_for_file(path: Path, timeout_s: float) -> bool:
     return True
 
 
+def _entropy_devices(records: Sequence[Tier0Record]) -> list[str] | None:
+    """The distinct cards or controls that served the sample, in order of first use."""
+    seen: dict[str, None] = {}
+    for record in records:
+        if record.entropy_device is not None:
+            seen.setdefault(record.entropy_device, None)
+    return list(seen) or None
+
+
 def _asked_for_token_log(body: Mapping[str, Any]) -> bool:
     """True when this request asked the engine for its per-token log.
 
@@ -356,6 +408,7 @@ class Orchestrator:
         transport: httpx.BaseTransport | None = None,
         judge_transport: httpx.BaseTransport | None = None,
         entropy_probe: EntropyProbe | None = None,
+        freeze_probe: FrozenProbe | None = None,
         tagger: WindowTagger | None = None,
         dispatch_hooks: DispatchHooks | None = None,
         clock: Clock | None = None,
@@ -376,6 +429,11 @@ class Orchestrator:
             entropy_probe
             if entropy_probe is not None
             else EntropyProbe(config.vllm_origin, transport=transport)
+        )
+        self._freeze_probe: FrozenProbe = (
+            freeze_probe
+            if freeze_probe is not None
+            else EngineFreezeProbe(config.vllm_origin, transport=transport)
         )
         self.tagger = tagger or _default_tagger
         # Replaced by the run's recorded depth once generation starts.
@@ -403,7 +461,7 @@ class Orchestrator:
         # one-shot rules are spent survives a resume and a restart, every
         # count starts again.
         self._breaker = rc.Breaker(
-            qrng_arms=[arm.id for arm in study.arms if arm.source == "qrng"],
+            server_arms=[arm.id for arm in study.arms if arm.source in SERVER_DRAWN],
             judged_cards=[card.id for card in self.cards.values() if card.judge.kind == "llm"],
             halts=self.run_record.halts,
         )
@@ -422,6 +480,8 @@ class Orchestrator:
         self._cards_lock = threading.Lock()
         self._jobs_left: dict[tuple[str, str], int] = {}
         self._arms_left: dict[str, int] = {}
+        #: The run's schedule key, worked out when a scheduled phase first needs it.
+        self._schedule_key: str | None = None
 
     # ── events / state ────────────────────────────────────────────────────
 
@@ -531,11 +591,24 @@ class Orchestrator:
                 api_key = self.secrets.get(target.secret_name or "")
                 if not api_key:
                     raise NeedsKeysError(target.secret_name or model.provider)
+            # A stream of the engine may be frozen while a person chats with it
+            # (spec 7.6); a silent stream asks the engine before it gives up.
+            idle_rule = (
+                IdleRule(
+                    self._freeze_probe,
+                    idle_s=self.config.stream_idle_s,
+                    freeze_max_s=self.config.freeze_max_s,
+                )
+                if model.provider == "qr_server"
+                else None
+            )
             client = OpenAIClient(
                 target.base_url,
                 api_key=api_key,
+                timeout=self.config.stream_idle_s,
                 extra_headers=target.extra_headers,
                 transport=self._transport,
+                idle_rule=idle_rule,
             )
             self._clients[model.id] = client
         return client
@@ -604,9 +677,29 @@ class Orchestrator:
                 self.progress.set_total(arm.id, card.id, total, done=n_done)
         return jobs
 
-    def _run_thin_phase(self, arms: Sequence[Arm], cards: Sequence[EvalCard]) -> None:
-        """Plan at phase start, then run all arms; derived phases therefore see stored prerequisites."""
+    @property
+    def scheduled(self) -> bool:
+        """True when this run generates in matched sets (``Run.schedule_version``)."""
+        return self.run_record.schedule_version is not None
+
+    def _run_phase(self, arms: Sequence[Arm], cards: Sequence[EvalCard]) -> None:
+        """Plan at phase start, then run it; derived phases therefore see stored prerequisites."""
         plans = {arm.id: self.plan_arm(arm, cards) for arm in arms}
+        if not self._begin_phase(arms, cards, plans):
+            return
+        if self.scheduled:
+            lanes = [self.matched_sets(lane, cards, plans) for lane in self.lanes(arms)]
+            self._run_set_phase(lanes, len(arms))
+        else:
+            self._run_thin_phase(arms, plans)
+
+    def _begin_phase(
+        self,
+        arms: Sequence[Arm],
+        cards: Sequence[EvalCard],
+        plans: Mapping[str, Sequence[SampleJob]],
+    ) -> bool:
+        """Count the phase's jobs per arm and card; False when a check stop leaves nothing to do."""
         jobs_left: dict[tuple[str, str], int] = {}
         for arm in arms:
             for job in plans[arm.id]:
@@ -622,8 +715,12 @@ class Orchestrator:
         # A card with nothing left to generate has reached the end of its queue.
         for card_id in ended:
             self._note_trip(self._breaker.end_of_card(card_id))
-        if self.stopped:
-            return
+        return not self.stopped
+
+    def _run_thin_phase(
+        self, arms: Sequence[Arm], plans: Mapping[str, Sequence[SampleJob]]
+    ) -> None:
+        """The per-arm loops of a run started before the interleaved schedule."""
         window = self.arm_window(len(arms))
         threads = [
             threading.Thread(
@@ -638,6 +735,143 @@ class Orchestrator:
             thread.start()
         for thread in threads:
             thread.join()
+
+    # ── the interleaved schedule ──────────────────────────────────────────
+
+    def schedule_key(self) -> str:
+        """``cards/schedule.schedule_key`` of the run's config hash and its plan hash.
+
+        The plan hash is the one the frozen pre-registration states. A study
+        whose document states none (only a test's stand-in renderer writes
+        such a document) is planned from its config, which is how the
+        registered plan is made.
+        """
+        if self._schedule_key is None:
+            plan_hash: str | None = None
+            try:
+                prereg_md = self.store.study_dir.prereg_md.read_text(encoding="utf-8")
+            except OSError:
+                prereg_md = ""
+            plan_hash = schedule.registered_plan_hash(prereg_md)
+            if plan_hash is None:
+                plan_hash = StatisticalPlan.from_config(self.study, self.cards).plan_hash
+            self._schedule_key = schedule.schedule_key(self.run_record.config_hash, plan_hash)
+        return self._schedule_key
+
+    @staticmethod
+    def lanes(arms: Sequence[Arm]) -> list[list[Arm]]:
+        """The arms by observer mode, unsupervised first: a matched set never spans two.
+
+        A supervised sample waits for a session; an unsupervised arm in its set
+        would wait with it and stand still between sessions. Every contrast is
+        formed within one observer mode (``cards/arm_roles.controls_of``), so
+        each mode is scheduled on its own, in the same set order.
+        """
+        out: list[list[Arm]] = []
+        for mode in ("unsupervised", "supervised"):
+            lane = [arm for arm in arms if arm.observer_mode == mode]
+            if lane:
+                out.append(lane)
+        return out
+
+    def matched_sets(
+        self,
+        arms: Sequence[Arm],
+        cards: Sequence[EvalCard],
+        plans: Mapping[str, Sequence[SampleJob]],
+    ) -> list[list[SampleJob]]:
+        """The phase's pending jobs as matched sets, in the order they are started.
+
+        The evals in study order; within an eval, the sets in schedule order;
+        within a set, the arms in schedule order. A set holds only the arms
+        of ``arms`` with a pending job for it: the arms a resumed run has not
+        completed, and, in a derived eval, the arms that have the item.
+        """
+        key = self.schedule_key()
+        by_card: dict[str, dict[str, dict[str, SampleJob]]] = {card.id: {} for card in cards}
+        for arm in arms:
+            for job in plans[arm.id]:
+                sid = schedule.set_id(job.ctx.prompt_id, job.epoch, job.told)
+                by_card.setdefault(job.card.id, {}).setdefault(sid, {})[arm.id] = job
+        out: list[list[SampleJob]] = []
+        for card in cards:
+            sets = by_card.get(card.id, {})
+            for sid in schedule.order_sets(key, card.id, sets):
+                members = sets[sid]
+                out.append([members[a] for a in schedule.order_arms(key, card.id, sid, members)])
+        return out
+
+    def schedule_order(self, cards: Sequence[EvalCard] | None = None) -> list[SampleJob]:
+        """Every pending job of ``cards`` (the thin cards) in the order sets start, lane by lane."""
+        arms = self.runnable_arms()
+        chosen = list(cards) if cards is not None else self.thin_cards()
+        plans = {arm.id: self.plan_arm(arm, chosen) for arm in arms}
+        return [
+            job
+            for lane in self.lanes(arms)
+            for jobs in self.matched_sets(lane, chosen, plans)
+            for job in jobs
+        ]
+
+    def set_workers(self, n_arms: int) -> int:
+        """How many matched sets are in flight at once: the global budget over the arms."""
+        return self.arm_window(n_arms)
+
+    def _run_set_phase(self, lanes: Sequence[Sequence[Sequence[SampleJob]]], n_arms: int) -> None:
+        """Each lane's sets by ``set_workers`` workers; the lanes run side by side."""
+        threads: list[threading.Thread] = []
+        for index, sets in enumerate(lanes):
+            queue: deque[Sequence[SampleJob]] = deque(sets)
+            lock = threading.Lock()
+            threads.extend(
+                threading.Thread(
+                    target=self._set_loop,
+                    args=(queue, lock),
+                    name=f"sets-{index}-{i}",
+                    daemon=True,
+                )
+                for i in range(self.set_workers(n_arms))
+            )
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+    def _set_loop(self, queue: deque[Sequence[SampleJob]], lock: threading.Lock) -> None:
+        """One set worker: pause, abort and a check stop are tested before each set."""
+        paused_announced = False
+        while True:
+            if not self._may_go_on():
+                return
+            if self.control.paused:
+                if not paused_announced:
+                    paused_announced = True
+                    self._announce_paused()
+                if not self._wait_while_paused():
+                    return
+                paused_announced = False
+                self._announce_resumed()
+                continue
+            with lock:
+                if self.control.aborted or self.control.paused or self.stopped:
+                    continue
+                if not queue:
+                    return
+                jobs = queue.popleft()
+            self._run_set(jobs)
+
+    def _run_set(self, jobs: Sequence[SampleJob]) -> None:
+        """Start every job of a set in order, without waiting between them; wait for all."""
+        workers = [
+            threading.Thread(
+                target=self._worker, args=(job, None), name=f"sample-{job.sample_ref}", daemon=True
+            )
+            for job in jobs
+        ]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
 
     def _job_done(self, job: SampleJob, outcome: SampleOutcome | None) -> None:
         """Count a dispatched job off its arm and card; say so when the card's queue has ended."""
@@ -804,6 +1038,12 @@ class Orchestrator:
             fields["halts"] = self.run_record.with_halts_resumed(self.clock()).halts
         if self._first_start and self.run_record.checks_version is None:
             fields["checks_version"] = rc.CHECKS_VERSION
+        # The schedule is chosen once, when the run starts: a run started
+        # before it keeps the per-arm loops when it is resumed.
+        if self._first_start and self.run_record.schedule_version is None:
+            fields["schedule_version"] = schedule.SCHEDULE_VERSION
+        if "schedule_version" in fields or self.scheduled:
+            fields["sittings"] = [*self.run_record.sittings, self.clock()]
         return fields
 
     def _judge_preflight(self) -> None:
@@ -859,7 +1099,7 @@ class Orchestrator:
             return self._finish_generation()
         self._seed_scored(arms, cards)
 
-        self._run_thin_phase(arms, base_cards)
+        self._run_phase(arms, base_cards)
         # A top-layer composition root injects the optional engine, preserving
         # the no-layer-2-imports rule. Never silently complete selected Inspect cards.
         if self._may_go_on():
@@ -892,7 +1132,7 @@ class Orchestrator:
                 if not self._may_go_on():
                     break
         if self._may_go_on():
-            self._run_thin_phase(arms, derived_cards)
+            self._run_phase(arms, derived_cards)
         if self._may_go_on():
             self._note_trip(
                 self._breaker.end_of_phase(
@@ -1151,12 +1391,17 @@ class Orchestrator:
         with self._state_lock:
             already = self.run_record.state == "running"
         if not already and not self.control.aborted:
-            self._set_state("running")
+            # A return from a host pause begins a new sitting of a scheduled run.
+            extra = (
+                {"sittings": [*self.run_record.sittings, self.clock()]} if self.scheduled else {}
+            )
+            self._set_state("running", **extra)
 
-    def _worker(self, job: SampleJob, arm_slots: threading.BoundedSemaphore) -> None:
+    def _worker(self, job: SampleJob, arm_slots: threading.BoundedSemaphore | None) -> None:
+        """Dispatch one job; ``arm_slots`` is the per-arm window, ``None`` in a matched set."""
         outcome: SampleOutcome | None = None
         try:
-            outcome = self.dispatch(job)
+            outcome = self.dispatch(job, in_started_set=arm_slots is None)
             # A job a check stop kept from being sent was not aborted: it is
             # still to do, and the next plan picks it up.
             if outcome.generation is not None or self.control.aborted:
@@ -1181,19 +1426,23 @@ class Orchestrator:
                 message=self.secrets.redact(f"{type(err).__name__}: {err}"),
             )
         finally:
-            arm_slots.release()
+            if arm_slots is not None:
+                arm_slots.release()
             self._job_done(job, outcome)
 
     # ── one sample ────────────────────────────────────────────────────────
 
-    def dispatch(self, job: SampleJob) -> SampleOutcome:
+    def dispatch(self, job: SampleJob, *, in_started_set: bool = False) -> SampleOutcome:
         """Generate one sample and persist its taints, row, Tier 0 records, score and flags.
 
         Thin and Inspect samples both pass through here, so the result checks
-        and the Breaker see every sample.
+        and the Breaker see every sample. A host pause holds a job back unless
+        it belongs to a matched set already started (``in_started_set``): the
+        pause is tested before a set starts, and a set in flight finishes. An
+        abort and a check stop hold every job back.
         """
         while self._may_go_on():
-            if self.control.paused:
+            if self.control.paused and not in_started_set:
                 self._announce_paused()
                 if not self._wait_while_paused():
                     break
@@ -1203,7 +1452,8 @@ class Orchestrator:
             admitted = False
             outcome = None
             try:
-                if self.control.aborted or self.control.paused or self.stopped:
+                held = self.control.paused and not in_started_set
+                if self.control.aborted or held or self.stopped:
                     continue
                 tags = (
                     self.dispatch_hooks.admit(job)
@@ -1242,6 +1492,7 @@ class Orchestrator:
             top_logprobs=self._top_logprobs,
             token_log=bool(self.config.token_log_dir),
             conditioning=self.study.conditioning,
+            request_class=request_class_of(window),
         )
         envelope: Mapping[str, Any] = (
             build_envelope(arm, ctx, qr_overrides, conditioning=self.study.conditioning)
@@ -1336,10 +1587,15 @@ class Orchestrator:
                 engine_fallback_delta=fallback_delta,
                 engine_degraded=degraded,
                 engine_last_source=last_source,
+                entropy_devices=_entropy_devices(tier0_records),
             )
         )
         usage = self._usage(completion)
-        tps = usage.completion_tokens / elapsed if elapsed > 0 and usage.completion_tokens else None
+        freezes = self._freezes(job, body)
+        # A freeze is time the engine held the reply back, not time it took to
+        # write it: it is taken out before the rate is computed (spec 7.6).
+        frozen_s = max(completion.frozen_s, freezes.total_ms / 1000 if freezes is not None else 0.0)
+        tps = sample_tps(usage.completion_tokens, elapsed, frozen_s)
         row = GenerationRow(
             sample_ref=sample_ref,
             arm_id=arm.id,
@@ -1363,6 +1619,7 @@ class Orchestrator:
             window=window,
             qr_seed=qr_seed,
             request_id=str(body.get("request_id") or sample_ref),
+            freezes=freezes,
         )
         score_row: dict[str, Any] | None = None
         if completed:
@@ -1409,7 +1666,7 @@ class Orchestrator:
                     taints=frozenset(taint.kind for taint in taints),
                     flags=frozenset(flag.kind for flag in flags),
                     has_reasoning=bool(completion.thinking),
-                    probe_before_bad=is_qr and arm.source == "qrng" and _probe_bad(before),
+                    probe_before_bad=is_qr and arm.source in SERVER_DRAWN and _probe_bad(before),
                     cause=cause,
                 )
             )
@@ -1429,6 +1686,7 @@ class Orchestrator:
             finish_reason=finish_reason,
             tokens=usage.completion_tokens,
             tps=tps,
+            **({"freezes": freezes.model_dump(mode="json")} if freezes is not None else {}),
             provenance=provenance.model_dump(mode="json"),
             flags=[
                 {"kind": flag.kind, "detail": flag.detail, "count": flag.count} for flag in flags
@@ -1497,13 +1755,13 @@ class Orchestrator:
         excluding the sample after it was tried again and succeeded.
         """
         if before is None and after is None:
-            if arm.source == "qrng":
+            if arm.source in SERVER_DRAWN:
                 if completed:
                     taints.append(
                         Taint(
                             sample_ref=sample_ref,
                             kind="qrng_degraded",
-                            detail="entropy health probe unavailable; quantum claim withheld",
+                            detail="entropy server health probe unavailable; sample withheld",
                             at=at,
                         )
                     )
@@ -1524,12 +1782,12 @@ class Orchestrator:
                     at=at,
                 )
             )
-        if degraded and arm.source == "qrng" and completed:
+        if degraded and arm.source in SERVER_DRAWN and completed:
             taints.append(
                 Taint(
                     sample_ref=sample_ref,
                     kind="qrng_degraded",
-                    detail="engine reported currently_degraded during the sample",
+                    detail="engine reported the entropy server currently_degraded during the sample",
                     at=at,
                 )
             )
@@ -1632,6 +1890,22 @@ class Orchestrator:
         if outside is not None:
             findings.append(outside)
         return records
+
+    def _freezes(self, job: SampleJob, body: Mapping[str, Any]) -> Freezes | None:
+        """The freezes the sample's token log records (spec 7.5); ``None`` when none.
+
+        Read for every sample whose log is there, completed or not. A freeze
+        writes no taint and no flag (invariant 11).
+        """
+        if not (_asked_for_token_log(body) and self.config.token_log_dir):
+            return None
+        path = engine_log_path(Path(self.config.token_log_dir), job.sample_ref)
+        if not path.is_file():
+            return None
+        summary = read_freezes(path)
+        if summary is None:
+            return None
+        return Freezes(count=summary.count, total_ms=summary.total_ms)
 
     def _score(
         self,

@@ -5,7 +5,7 @@ import type { Problem, StepId } from "../../lib/problems";
 import { recFor, type Rec, type RecState } from "../../lib/recommendations";
 import { tokenLimitFor } from "../../lib/token-limits";
 import {
-  ArmTable, CellGridField, ControlSeedsField, CustomArmsNotice, DeterministicField, EpsilonArmsField, QuantumArmField,
+  ArmTable, CellGridField, ControlSeedsField, ControlSourceField, CustomArmsNotice, DeterministicField, EpsilonArmsField, QuantumArmField,
   SeedValuesField, SupervisedToggleField, rosterOf,
 } from "../../routes/configure/fields/compare";
 import {
@@ -140,11 +140,11 @@ function nodeFields(node: MapNode, props: FieldProps): ReactNode {
     case "study": return <><TitleField {...props} /><DeclareDesignField {...props} /><ClaimField {...props} /><ExpectationsField {...props} /></>;
     case "arm":
       if (node.kind === "quantum_arm") return arms(<><CellGridField {...props} /><QuantumArmField {...props} /><DeterministicField {...props} /></>);
-      if (node.kind === "seeded_arm") return arms(<SeedValuesField {...props} />);
+      if (node.kind === "seeded_arm") return arms(<><ControlSourceField {...props} /><SeedValuesField {...props} /></>);
       if (node.kind === "positive_control") return arms(<><EpsilonArmsField {...props} />{legacy ? null : <SensitivityEpsilonField {...props} />}</>);
       if (node.kind === "supervised_arm") return arms(<SupervisedToggleField {...props} />);
       return custom ? <CustomArmsNotice {...props} /> : <ArmTable config={props.config} />;
-    case "deck": return arms(<><ControlSeedsField {...props} /><SeedValuesField {...props} /></>);
+    case "deck": return arms(<><ControlSourceField {...props} /><ControlSeedsField {...props} /><SeedValuesField {...props} /></>);
     case "tier0":
     case "group": return <EvalChecklistField {...props} />;
     case "card": return ref.known && ref.selected ? <CardSize cardId={ref.cardId} props={props} /> : <EvalChecklistField {...props} />;

@@ -23,7 +23,7 @@ from qr_llm_evals.cards.design_schema import StudyVerdict
 from qr_llm_evals.cards.endpoint_meta import ENDPOINT_META
 from qr_llm_evals.cards.loader import REPO_ROOT
 from qr_llm_evals.config import load_settings
-from qr_llm_evals.models.envelope import SAMPLE_COUNT
+from qr_llm_evals.models.envelope import sample_count
 from qr_llm_evals.models.schema import StudyConfig, config_hash
 from qr_llm_evals.prereg import Renderer, load_renderer, prereg_hash, render
 from qr_llm_evals.prereg.render import _design_text
@@ -53,6 +53,7 @@ DESIGNED_SECTIONS = (
     "Decision rules",
     "Sample size",
     "Arms and equivalence",
+    "Schedule",
     "Models and exact settings",
     "Selected eval cards",
     "Statistical plan",
@@ -133,14 +134,17 @@ def test_a_legacy_document_shows_conditioning_in_its_envelopes_only() -> None:
     assert legacy.count(said_raw) == sampling > 0
     assert "hash_truncate" not in legacy and "qr_conditioning_hash" not in legacy
     data = config.model_dump(mode="json")
-    hashed = renderer.render(StudyConfig.model_validate({**data, "conditioning": {}}))
+    aes = renderer.render(StudyConfig.model_validate({**data, "conditioning": {}}))
     quantum = sum(a.source == "qrng" for a in config.arms)
-    assert hashed.count('"qr_conditioning_mode":"hash_truncate"') == quantum > 0
-    assert hashed.count(said_raw) == sampling - quantum
-    raw = renderer.render(StudyConfig.model_validate({**data, "conditioning": {"mode": "raw"}}))
+    assert aes.count('"qr_conditioning_mode":"aes128"') == quantum > 0
+    assert aes.count(said_raw) == sampling - quantum
+    raw = renderer.render(
+        StudyConfig.model_validate({**data, "conditioning": {"mode": "raw", "reference": "ideal"}})
+    )
     assert raw.count(said_raw) == sampling
-    assert "qr_conditioning_hash" not in raw
-    assert len({prereg_hash(doc) for doc in (legacy, hashed, raw)}) == 3
+    assert raw.count('"qr_reference":"ideal"') == quantum
+    assert "qr_conditioning_key" not in raw
+    assert len({prereg_hash(doc) for doc in (legacy, aes, raw)}) == 3
 
 
 def test_study1_sections_and_plan_roundtrip() -> None:
@@ -456,8 +460,8 @@ def test_designed_section_order() -> None:
             f"{_design_text(hypothesis.card_id)}.\n"
         ) in hypotheses
     assert hypotheses.count("- **Comparison:** qrng\\_unsupervised (quantum) against ") == 3
-    assert hypotheses.count("the pooled tokens of prng\\_seed\\_1, prng\\_seed\\_7,") == 2
-    assert hypotheses.count("the per\\-prompt mean of prng\\_seed\\_1, prng\\_seed\\_7,") == 1
+    assert hypotheses.count("the pooled tokens of prng\\_uniform\\_1, prng\\_uniform\\_7,") == 2
+    assert hypotheses.count("the per\\-prompt mean of prng\\_uniform\\_1, prng\\_uniform\\_7,") == 1
     assert hypotheses.count("; two\\-sided.\n") == 2
     assert hypotheses.count("; one\\-sided, upper tail") == 1
     assert "Kolmogorov–Smirnov" in hypotheses and "maximum mean discrepancy" in hypotheses
@@ -485,7 +489,10 @@ def test_designed_section_order() -> None:
     for verdict in get_args(StudyVerdict):
         assert f"`{verdict}`" in rules
     assert f'"{NOT_CONFIRMATORY_PREFIX}"' in rules
-    assert "prng\\_seed\\_1 vs prng\\_seed\\_7; prng\\_seed\\_1 vs prng\\_seed\\_42; " in rules
+    assert (
+        "prng\\_uniform\\_1 vs prng\\_uniform\\_7; prng\\_uniform\\_1 vs prng\\_uniform\\_42; "
+        in rules
+    )
     assert "- **Positive control:** None registered.\n" in rules
     assert "no hypothesis can resolve to equivalent" in rules
     # The study as a whole cannot return a null, and the document says so.
@@ -558,7 +565,7 @@ def test_designed_controls_claims_and_levels() -> None:
     assert "deliberately biased by ε = 0.10 " in rules
     assert (
         "- **Positive control:** prng\\_epsilon\\_010, biased by ε = 0.10, against "
-        "prng\\_seed\\_1, prng\\_seed\\_7, prng\\_seed\\_42.\n"
+        "prng\\_uniform\\_1, prng\\_uniform\\_7, prng\\_uniform\\_42.\n"
     ) in rules
     assert "- **The claim includes equivalence** in this study.\n" in rules
     hypotheses = _section(document, "Hypotheses")
@@ -855,10 +862,11 @@ def test_designed_document_says_what_the_design_cannot_conclude() -> None:
     assert "verdict 4 cannot occur" not in document
     assert "tests on pooled tokens" not in _section(document, "Sample size")
 
-    # Arms run one after another, and the document says what that leaves open.
-    assert "Arms are not randomised against each other in time" in _section(
-        render(designed()), "Validity limits"
-    )
+    # The arms are interleaved, except on an Inspect eval, and the document says what that
+    # leaves open.
+    limits = _section(render(designed()), "Validity limits")
+    assert "the arms are interleaved in matched sets" in limits
+    assert "Evals that run through Inspect are not interleaved, so for them a drift" in limits
 
 
 def test_designed_document_states_the_control_floor_and_the_way_out() -> None:
@@ -941,28 +949,105 @@ def test_designed_document_says_when_a_hypothesis_plans_no_data() -> None:
     assert "plans no data" not in render(designed())
 
 
-def test_a_designed_document_states_the_draw_size_the_envelopes_send() -> None:
-    document = render(designed())
+@pytest.mark.parametrize("with_block", [True, False])
+def test_a_designed_document_states_the_draw_size_the_envelopes_send(with_block: bool) -> None:
+    data = designed_data()
+    if not with_block:
+        data.pop("conditioning")
+    study = StudyConfig.model_validate(data)
+    count = sample_count(study.conditioning)
+    assert count == (4800 if with_block else 10_000)
+    document = render(study)
     arms = _section(document, "Arms and equivalence")
-    assert f"draw size (`{SAMPLE_COUNT}` entropy bytes per token)" in arms
-    sampling = sum(a.source != "provider" and a.sampling != "greedy" for a in designed().arms)
-    assert document.count(f'"qr_sample_count":{SAMPLE_COUNT}') == sampling > 0
+    assert f"draw size (`{count}` entropy bytes per token)" in arms
+    sampling = sum(a.source != "provider" and a.sampling != "greedy" for a in study.arms)
+    assert document.count(f'"qr_sample_count":{count}') == sampling > 0
+
+
+@pytest.mark.parametrize("with_block", [True, False])
+def test_a_designed_document_states_that_creative_has_no_top_p_cut(with_block: bool) -> None:
+    data = designed_data()
+    if not with_block:
+        data.pop("conditioning")
+    document = render(StudyConfig.model_validate(data))
+    arms = _section(document, "Arms and equivalence")
+    creative = sum(a["sampling"] == "creative" and a["source"] != "provider" for a in data["arms"])
+    assert creative > 0
+    if with_block:
+        assert "The `creative` sampling runs without a top-p cut" in arms
+        assert "qr_top_p" not in document.replace("no `qr_top_p` is sent", "")
+    else:
+        # A study without the block keeps the guard on every creative envelope.
+        assert "without a top-p cut" not in document
+        assert document.count('"qr_top_p":0.95') == creative
+
+
+def test_the_legacy_document_keeps_the_creative_guard() -> None:
+    golden = (FIXTURES / "prereg/golden.md").read_text(encoding="utf-8")
+    envelopes = [line for line in golden.splitlines() if line.startswith('{"qr_')]
+    sampling = [line for line in envelopes if '"qr_preset":"creative_sampling"' in line]
+    assert sampling and all('"qr_top_p":0.95' in line for line in sampling)
+    assert "without a top-p cut" not in golden
 
 
 def test_a_designed_document_states_the_conditioning_the_study_carries() -> None:
     renderer = load_renderer()
     data = designed_data()
-    assert "Entropy conditioning" not in renderer.render(StudyConfig.model_validate(data))
+    without = {k: v for k, v in data.items() if k != "conditioning"}
+    assert "Entropy conditioning" not in renderer.render(StudyConfig.model_validate(without))
 
-    hashed = renderer.render(StudyConfig.model_validate({**data, "conditioning": {}}))
-    arms = _section(hashed, "Arms and equivalence")
-    assert "Entropy conditioning: hashed." in arms
-    assert "blocks of 128 bytes" in arms and "`sha256`" in arms
-    assert "first 16 bytes of each digest" in arms
-    assert "so 8 raw device bytes are read for every byte served" in arms
-    assert '"qr_conditioning_keep_bytes":16' in hashed
+    aes = renderer.render(StudyConfig.model_validate({**data, "conditioning": {}}))
+    arms = _section(aes, "Arms and equivalence")
+    assert "Entropy conditioning: AES-128." in arms
+    assert "under the key `00000000000000000000000000000000`" in arms
+    assert "serves the first 48 bits (6 bytes) of each result and discards the last 80 bits" in arms
+    assert "Each token draws 4,800 bytes, so 12,800 raw bytes are read from the card" in arms
+    assert "`aes128;00000000000000000000000000000000;80`" in arms
+    # The four things the ANU extractor does that this one does not.
+    for absent in ("no chaining", "no key renewal", "no secret", "no dropping of the top bits"):
+        assert absent in arms
+    assert '"qr_conditioning_discard_bits":80' in aes
+    assert "Raw path" not in arms
 
-    raw = renderer.render(StudyConfig.model_validate({**data, "conditioning": {"mode": "raw"}}))
-    assert "Entropy conditioning: raw." in _section(raw, "Arms and equivalence")
-    assert '"qr_conditioning_mode":"raw"' in raw
-    assert "qr_conditioning_hash" not in raw and '"qr_conditioning_mode":"hash_truncate"' not in raw
+    other = renderer.render(
+        StudyConfig.model_validate(
+            {
+                **data,
+                "conditioning": {
+                    "key": "000102030405060708090a0b0c0d0e0f",
+                    "discard_bits": 64,
+                    "draw_bytes": 4800,
+                },
+            }
+        )
+    )
+    assert (
+        "serves the first 64 bits (8 bytes) of each result and discards the last 64 bits" in other
+    )
+    assert "so 9,600 raw bytes are read" in other
+
+    raw_block = {
+        "mode": "raw",
+        "reference": "sliding",
+        "window_draws": 4096,
+        "fingerprints": {"dragonfly-0": "a" * 64},
+        "card": "dragonfly-0",
+    }
+    raw = renderer.render(StudyConfig.model_validate({**data, "conditioning": raw_block}))
+    section = _section(raw, "Arms and equivalence")
+    assert "Entropy conditioning: raw." in section
+    assert (
+        "Raw path: `qrng_supervised`, `qrng_unsupervised` draw the card's bytes unchanged, and "
+        "`prng_uniform_1`, `prng_uniform_7`, `prng_uniform_42` draw the keyed pseudo-random "
+        "bytes of a same-route control unchanged, by the same call" in section
+    )
+    assert "compared with the `sliding` reference" in section
+    assert "W = 4,096" in section
+    assert f"`dragonfly-0`: `{'a' * 64}`" in section
+    assert "pinned to card `dragonfly-0`" in section
+    assert (
+        "A frozen baseline sees a sustained push, and it also reads the card's drift as a push. "
+        "A sliding baseline removes drift, and with it any push that lasts longer than the window."
+    ) in section
+    assert '"qr_reference":"sliding"' in raw and '"qr_entropy_card":"dragonfly-0"' in raw
+    assert "qr_conditioning_key" not in raw and "hash_truncate" not in raw

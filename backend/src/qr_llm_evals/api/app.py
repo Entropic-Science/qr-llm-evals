@@ -141,6 +141,7 @@ def default_orchestrator_factory(
             # One worker process: a distribution test over a prompt's replies takes
             # seconds of CPU, and the server's own thread stays free for requests.
             group_workers=1,
+            freeze_max_s=settings.freeze_max_s,
         )
         return Orchestrator(
             study,

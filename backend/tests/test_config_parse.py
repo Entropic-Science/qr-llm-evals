@@ -185,7 +185,7 @@ async def test_a_study_file_with_raw_entropy_and_a_resampled_arm_loads_without_a
 ) -> None:
     """The web app offers neither; a study file names both, and the route does not flag them."""
     config = _designed()
-    config["conditioning"] = {"mode": "raw"}
+    config["conditioning"] = {"mode": "raw", "reference": "sliding"}
     config["arms"].append(
         {"id": "pool", "model": "qr-llm", "sampling": "creative", "source": "prng_resample"}
     )
@@ -196,7 +196,7 @@ async def test_a_study_file_with_raw_entropy_and_a_resampled_arm_loads_without_a
         assert body["problems"] == []
         assert body["config"]["conditioning"]["mode"] == "raw"
         assert body["config"]["arms"][-1]["source"] == "prng_resample"
-    # The same file without the block stays without one: it is not turned into a hashed study.
+    # The same file without the block stays without one: it is not turned into an AES-conditioned study.
     del config["conditioning"]
     loaded = await client.post("/api/config/parse", json={"text": json.dumps(config)})
     assert loaded.status_code == 200, loaded.text

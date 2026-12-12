@@ -10,6 +10,10 @@ export interface RunEventState {
 }
 
 const MAX_RECENT_EVENTS = 80;
+/** Every provenance label (`SourceLabel` of `models/schema.py`). */
+const SOURCE_LABEL_VALUES: ReadonlySet<string> = new Set<Provenance["source_label"]>([
+  "quantum", "seeded_prng", "system_prng", "seeded_prng_biased", "resampled_prng", "provider_prng", "server_uniform_prng", "server_markov_prng",
+]);
 
 function object(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null ? value as Record<string, unknown> : undefined;
@@ -35,8 +39,8 @@ export function reduceRunEvent(state: RunEventState, event: RunEvent): RunEventS
   if (event.type === "sample.finished" && typeof data?.sample_ref === "string") {
     const armId = state.sampleArms[data.sample_ref];
     const source = object(data.provenance)?.source_label;
-    if (armId && (source === "quantum" || source === "seeded_prng" || source === "system_prng" || source === "seeded_prng_biased" || source === "resampled_prng" || source === "provider_prng")) {
-      return { ...state, events, sourceByArm: { ...state.sourceByArm, [armId]: source } };
+    if (armId && typeof source === "string" && SOURCE_LABEL_VALUES.has(source)) {
+      return { ...state, events, sourceByArm: { ...state.sourceByArm, [armId]: source as Provenance["source_label"] } };
     }
   }
   if (event.type === "run.state" && isRunState(data?.state)) {

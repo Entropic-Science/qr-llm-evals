@@ -10,6 +10,21 @@ export interface EstimateInputs {
 }
 
 const TOLD_CELLS = 3;
+
+/**
+ * The largest `items` override a study may set; `null` = no ceiling. A derived card's items are made from
+ * the run's own replies, so its `items` is a default cap that a study may raise; every other card has exactly
+ * `items` prompts, and a derived card with no items (one that reads every token) takes no prompt count. Mirrors `Dataset.items_ceiling` in `cards/schema.py`.
+ */
+export function itemsCeiling(card: EvalCard): number | null {
+  return card.dataset.source.startsWith("derived:") && card.dataset.items > 0 ? null : card.dataset.items;
+}
+
+/** True when `items` is a prompt count this card accepts as an override. */
+export function itemsWithin(card: EvalCard, items: number): boolean {
+  const ceiling = itemsCeiling(card);
+  return 1 <= items && (ceiling === null || items <= ceiling);
+}
 const HOURS = 3600;
 
 export function tokensPerArm(card: EvalCard, override?: CardOverrides): number {

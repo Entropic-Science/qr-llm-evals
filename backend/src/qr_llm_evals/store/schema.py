@@ -276,8 +276,32 @@ class ArmReadiness(_Record):
     )
 
 
+#: The checks of the entropy server's route (spec 8.5, 9.3), by name.
+ReadinessCheckName = Literal[
+    "server_control",
+    "same_route_equivalence",
+    "route_test",
+    "raw_reference",
+    "conditioning_applied",
+]
+
+
+class ReadinessCheck(_Record):
+    """One check of the entropy server's route, for one arm (spec 9.3).
+
+    A check that fails makes its arm unavailable with the same text as reason.
+    """
+
+    name: ReadinessCheckName
+    arm_id: ArmId
+    ok: bool
+    detail: str = Field(max_length=4000)
+
+
 class ReadinessReport(_Record):
     """Result of ``POST /api/readiness`` (spec §2.7)."""
+
+    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset({"checks", "warnings"})
 
     at: AwareDatetime
     entropy: EntropyHealth
@@ -289,6 +313,13 @@ class ReadinessReport(_Record):
     tier0_source: Tier0Source
     epsilon_supported: bool
     measured_tps: float | None = Field(default=None, gt=0)
+    checks: list[ReadinessCheck] = Field(
+        default_factory=list,
+        description="Checks of the entropy server's route; absent when the study needs none.",
+    )
+    warnings: list[str] = Field(
+        default_factory=list, description="Findings that leave every arm available."
+    )
     prerequisites: list[MissingPrerequisite] = Field(
         default_factory=list,
         description=(
@@ -311,6 +342,8 @@ class ReadinessReport(_Record):
 class Provenance(_Record):
     """Where a sample's randomness came from (spec §4.4, AGENTS.md invariant 2)."""
 
+    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset({"conditioning", "entropy_devices"})
+
     model_id: ModelId
     served_name: str
     checkpoint: str | None = None
@@ -327,6 +360,21 @@ class Provenance(_Record):
     engine_last_source: str | None = None
     determinism_tier: DeterminismTier
     pipeline_pinned: bool
+    conditioning: str | None = Field(
+        default=None,
+        max_length=160,
+        description=(
+            "What the request asked of the entropy: the canonical conditioning string "
+            "(aes128;<key>;<discard_bits>) or raw:<reference>. Absent on older rows."
+        ),
+    )
+    entropy_devices: list[str] | None = Field(
+        default=None,
+        description=(
+            "The distinct cards or controls that served the sample's tokens, in order of "
+            "first use, from the engine's token log. Absent when the log names none."
+        ),
+    )
 
     @model_validator(mode="after")
     def _never_label_prng_as_quantum(self) -> Provenance:
@@ -353,8 +401,23 @@ class Timing(_Record):
     tps: float | None = Field(default=None, ge=0)
 
 
+class Freezes(_Record):
+    """How often, and for how long, the engine froze a research reply (spec 7.5, R51).
+
+    While a person chats with the engine, qr-sampler holds research replies
+    back between two tokens and writes a freeze row to the reply's token log
+    when it lets one go on. A freeze is not a failure: it writes no taint and
+    excludes nothing.
+    """
+
+    count: int = Field(ge=1)
+    total_ms: int = Field(ge=0)
+
+
 class GenerationRow(_Record):
     """One line of ``generations.jsonl``."""
+
+    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset({"freezes"})
 
     sample_ref: SampleRef
     arm_id: ArmId
@@ -373,6 +436,13 @@ class GenerationRow(_Record):
     window: GenerationWindow = "unsupervised"
     qr_seed: int | None = Field(default=None, ge=0, lt=SEED_MAX_EXCLUSIVE)
     request_id: str
+    freezes: Freezes | None = Field(
+        default=None,
+        description=(
+            "The freezes of the reply, from the freeze rows of its token log. Absent when "
+            "there was none."
+        ),
+    )
 
 
 class JudgeRow(_Record):
@@ -430,7 +500,9 @@ class JudgeRow(_Record):
 class Run(_Record):
     """``runs/<run_id>/run.json``. Secrets never appear here: ``keys_present`` only."""
 
-    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset({"halts", "checks_version"})
+    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset(
+        {"halts", "checks_version", "schedule_version", "sittings"}
+    )
 
     run_id: Identifier
     study_id: Identifier
@@ -474,6 +546,25 @@ class Run(_Record):
             "before result checks."
         ),
     )
+    schedule_version: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Version of the interleaved schedule (cards/schedule.py) the run started "
+            "under: its samples are generated in matched sets, in the order fixed by "
+            "the config and plan hashes. Empty for a run started before the schedule; "
+            "such a run keeps the per-arm loops when resumed."
+        ),
+    )
+    sittings: list[AwareDatetime] = Field(
+        default_factory=list,
+        description=(
+            "When each sitting of a scheduled run's generation began: the start, every "
+            "resume and every return from a host pause, oldest first. The schedule "
+            "report reads it to list the matched sets completed in more than one "
+            "sitting. Empty for a run without a schedule_version."
+        ),
+    )
 
     def open_halts(self) -> list[Halt]:
         """Halts the host has not resumed past."""
@@ -498,6 +589,7 @@ __all__ = [
     "CardProgress",
     "EntropyHealth",
     "FinishReason",
+    "Freezes",
     "GenerationRow",
     "GenerationWindow",
     "Halt",
@@ -505,6 +597,8 @@ __all__ = [
     "JudgeRow",
     "Progress",
     "Provenance",
+    "ReadinessCheck",
+    "ReadinessCheckName",
     "ReadinessReport",
     "ResultFlag",
     "Run",

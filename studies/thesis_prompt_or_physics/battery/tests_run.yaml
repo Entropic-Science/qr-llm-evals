@@ -9,9 +9,15 @@
 # The pseudorandom tokens are split between the two tests by the measured tokens per reply
 # (310 for a creative reply, 76 for a probe reply), so each test's own share is derived
 # (marked as an estimate); the totals are actual. Engine time was not recorded.
+#
+# A record, not a design: both tests ran before the AES-128 conditioning, the same-route
+# controls and the removal of the in-engine and bent arms, so the arm ids below are those of
+# runs that happened (an in-engine seeded arm and a bent arm) and no study file uses them now.
+# Test 1's quantum arm read bytes through the entropy server's previous conditioning, since
+# retired. plan_costs.py reads only the tokens and the judge usage from here.
 tests:
   - id: test1
-    title: "Test 1: hashed quantum draws and the bent arm"
+    title: "Test 1: quantum draws under the retired conditioning, and the bent arm"
     study_file: test1_entropy_and_bent.yaml
     arms: [qrng, prng_seed_42, prng_bent_050]
     cards:

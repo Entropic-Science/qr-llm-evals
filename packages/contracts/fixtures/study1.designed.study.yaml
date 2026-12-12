@@ -27,26 +27,26 @@ arms:
     deterministic: true
     observer_mode: "unsupervised"
     availability: "available"
-  - id: "prng_seed_1"
+  - id: "prng_uniform_1"
     model: "qr-llm"
     sampling: "creative"
-    source: "prng_seeded"
+    source: "prng_uniform"
     study_seed: 1
     deterministic: true
     observer_mode: "unsupervised"
     availability: "available"
-  - id: "prng_seed_7"
+  - id: "prng_uniform_7"
     model: "qr-llm"
     sampling: "creative"
-    source: "prng_seeded"
+    source: "prng_uniform"
     study_seed: 7
     deterministic: true
     observer_mode: "unsupervised"
     availability: "available"
-  - id: "prng_seed_42"
+  - id: "prng_uniform_42"
     model: "qr-llm"
     sampling: "creative"
-    source: "prng_seeded"
+    source: "prng_uniform"
     study_seed: 42
     deterministic: true
     observer_mode: "unsupervised"
@@ -61,6 +61,11 @@ arms:
     observer_mode: "unsupervised"
     availability: "unavailable"
     unavailable_reason: "qr_bias_epsilon is a proposed key; readiness has not seen it accepted"
+conditioning:
+  mode: "aes128"
+  key: "00000000000000000000000000000000"
+  discard_bits: 80
+  draw_bytes: 4800
 cards:
   - card_id: "tier0_pit_residuals"
     overrides: {}

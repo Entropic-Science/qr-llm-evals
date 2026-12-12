@@ -3,7 +3,7 @@ import { Badge } from "../../../components/Badge";
 import { setCardItems, setCardK, toggleCard } from "../../../lib/config-edits";
 import type { WizardStudyConfig } from "../../../lib/config-store";
 import { eligible, metaFor } from "../../../lib/design";
-import { tokensPerArm } from "../../../lib/estimates";
+import { itemsCeiling, tokensPerArm } from "../../../lib/estimates";
 import { recFor } from "../../../lib/recommendations";
 import { FieldGroup, FieldState, NumberInput, useFieldId, type FieldProps } from "./Field";
 
@@ -133,7 +133,7 @@ export function CardPromptsField(props: FieldProps & { cardId: string }) {
     <NumberInput
       value={items}
       min={1}
-      max={card.dataset.items}
+      max={itemsCeiling(card) ?? undefined}
       // All of the eval's prompts is the card's own value, so it is stored as no override.
       onCommit={(value) => { if (value !== null) updateConfig(setCardItems(config, cardId, value === card.dataset.items ? null : value)); }}
     />

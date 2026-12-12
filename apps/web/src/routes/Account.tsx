@@ -13,6 +13,8 @@ const SOURCE_LABELS: Record<string, string> = {
   seeded_prng_biased: "Seeded PRNG, biased",
   resampled_prng: "Resampled device-pool PRNG",
   provider_prng: "External provider",
+  server_uniform_prng: "Same-route PRNG (entropy server)",
+  server_markov_prng: "Markov-model device PRNG",
   unlabelled: "Unlabelled",
 };
 const KIND_LABELS: Record<string, string> = { generation: "Generation", judge: "Judge", narrative: "Narrative" };

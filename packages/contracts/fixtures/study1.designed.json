@@ -42,10 +42,10 @@
       "unavailable_reason": null
     },
     {
-      "id": "prng_seed_1",
+      "id": "prng_uniform_1",
       "model": "qr-llm",
       "sampling": "creative",
-      "source": "prng_seeded",
+      "source": "prng_uniform",
       "study_seed": 1,
       "epsilon": null,
       "deterministic": true,
@@ -54,10 +54,10 @@
       "unavailable_reason": null
     },
     {
-      "id": "prng_seed_7",
+      "id": "prng_uniform_7",
       "model": "qr-llm",
       "sampling": "creative",
-      "source": "prng_seeded",
+      "source": "prng_uniform",
       "study_seed": 7,
       "epsilon": null,
       "deterministic": true,
@@ -66,10 +66,10 @@
       "unavailable_reason": null
     },
     {
-      "id": "prng_seed_42",
+      "id": "prng_uniform_42",
       "model": "qr-llm",
       "sampling": "creative",
-      "source": "prng_seeded",
+      "source": "prng_uniform",
       "study_seed": 42,
       "epsilon": null,
       "deterministic": true,
@@ -238,6 +238,12 @@
     "alpha": 0.05,
     "sensitivity_epsilon": null,
     "margins": []
+  },
+  "conditioning": {
+    "mode": "aes128",
+    "key": "00000000000000000000000000000000",
+    "discard_bits": 80,
+    "draw_bytes": 4800
   },
   "judge": {
     "provider": "anthropic",

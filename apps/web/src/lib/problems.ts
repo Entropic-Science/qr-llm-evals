@@ -3,13 +3,14 @@ import { declareDesign, setCardK, setCardItems, setCardMaxTokens, setModels, set
 import { conditioningProblems } from "./conditioning";
 import type { WizardStudyConfig } from "./config-store";
 import {
-  MAX_PERMUTATIONS, cellArms, cellText, compared, controlSeeds, draftHypotheses, epsilonArms, familySizes, formatG,
+  MAX_PERMUTATIONS, cellArms, cellControls, cellText, compared, controlSeeds, draftHypotheses, epsilonArms, familySizes, formatG,
   ineligibleReason, laneKey, marginRefusal, metaFor, planPermutations, positiveControlShift, reachableVerdicts,
-  recommendDesign, sourceCells,
+  recommendDesign, seedPairPossible, sourceCells,
 } from "./design";
 import { needsStudyJudge } from "./judge";
 import { REFERENCE_EFFECT } from "./power";
-import { DEFAULT_SEEDS, EPSILON_LEVELS, rosterFromArms } from "./roster";
+import { DEFAULT_SEEDS, EPSILON_LEVELS, controlsOf, hasSameRouteControls, pathOf, rosterFromArms, serverDrawn } from "./roster";
+import { itemsCeiling, itemsWithin } from "./estimates";
 import { TOKEN_LIMIT_PATH, tokenLimitFor } from "./token-limits";
 
 // What stops a draft from being registered, and what weakens it.
@@ -59,7 +60,8 @@ export interface ProblemContext {
  * reports them (`PROBLEM_CODES` in `cards/design.py`, written to `design.json` as `problem_codes`).
  */
 export const REGISTRY_CODES: readonly string[] = [
-  "compare.no_cell", "compare.too_few_seeds", "measure.no_eval", "measure.out_of_bounds", "design.legacy_plan",
+  "compare.no_cell", "compare.too_few_seeds", "compare.mixed_paths", "compare.reference_missing",
+  "compare.in_engine_control", "measure.no_eval", "measure.out_of_bounds", "design.legacy_plan",
   "design.no_outcome", "design.not_eligible", "design.equivalence_needs_control", "design.epsilon_missing",
   "design.epsilon_off", "design.epsilon_seed_shared", "design.margin_not_allowed", "design.no_planned_data",
   "design.below_floor", "design.control_below_floor", "design.insufficient", "design.control_not_rated",
@@ -223,8 +225,22 @@ export function problems(config: WizardStudyConfig, cards: readonly EvalCard[], 
   const cells = sourceCells(config);
   if (cells.length === 0) add("compare.no_cell", comparison, "Tick at least one model and sampling preset.", "study");
   for (const cell of cells) {
-    const seeds = cellArms(config, cell).filter((arm) => compared(arm, "prng_seeded")).map((arm) => arm.study_seed ?? null);
-    if (new Set(seeds).size < 2) add("compare.too_few_seeds", comparison, "Each comparison needs at least 2 control seeds.", `deck:${laneKey(cell)}`);
+    const node = `deck:${laneKey(cell)}`;
+    const baselines = cellArms(config, cell).filter((arm) => compared(arm, "qrng"));
+    const controls = baselines.map((quantum) => controlsOf(quantum, config.arms, config.conditioning));
+    if (!controls.every(seedPairPossible)) add("compare.too_few_seeds", comparison, "Each comparison needs at least 2 control seeds.", node);
+    const paths = new Set(cellArms(config, cell).filter((arm) => arm.source === "qrng" && (arm.availability ?? "available") === "available").map((arm) => pathOf(arm, config.conditioning)));
+    if (designed && paths.size > 1) {
+      add("compare.mixed_paths", "error", `${cellText(cell)} has quantum arms on AES-conditioned and on raw bytes. A designed study holds one path per comparison.`, node);
+    }
+    const raw = cellArms(config, cell).some((arm) => serverDrawn(arm) && pathOf(arm, config.conditioning) === "raw");
+    const block = config.conditioning;
+    if (designed && block !== null && block !== undefined && raw && (block.reference ?? null) === null) {
+      add("compare.reference_missing", "error", "Arms that draw raw bytes need the study to name their reference (ideal, frozen or sliding).", node);
+    }
+    if (baselines.some((quantum, at) => controls[at]!.length > 0 && !hasSameRouteControls(quantum, config.arms, config.conditioning))) {
+      add("compare.in_engine_control", "warning", `${cellText(cell)} compares the quantum arm with in-engine pseudo-random arms only. Same-route controls (pseudo-random bytes from the entropy server, by the quantum arm's own call) are recommended: two on distinct seeds.`, node);
+    }
   }
   if (config.arms.length > 0 && rosterFromArms(config.arms, config.seeds ?? DEFAULT_SEEDS) === null) {
     add("compare.custom_arms", "warning", "These arms were written by hand. Rebuild from roles to edit them here.", "study");
@@ -241,7 +257,7 @@ export function problems(config: WizardStudyConfig, cards: readonly EvalCard[], 
     const [lo, hi] = card.k !== null && card.k !== undefined ? card.k_bounds ?? [card.k, card.k] : [0, 0];
     const noK = k !== null && (card.k === null || card.k === undefined);
     const badK = k !== null && !noK && !(lo <= k && k <= hi);
-    const badItems = items !== null && !(1 <= items && items <= card.dataset.items);
+    const badItems = items !== null && !itemsWithin(card, items);
     const maxTokens = selection.overrides?.max_tokens ?? null;
     const limit = tokenLimitFor(card.id);
     const noLimit = maxTokens !== null && limit === undefined;
@@ -258,7 +274,7 @@ export function problems(config: WizardStudyConfig, cards: readonly EvalCard[], 
     };
     if (badK) add("measure.out_of_bounds", "error", `${cardTitle(card)}: k must be between ${lo} and ${hi}.`, `card:${card.id}`, own);
     if (noK) add("measure.k_not_taken", "error", `${cardTitle(card)}: this eval takes no repetitions, so it cannot be given a k.`, `card:${card.id}`, own);
-    if (badItems) add("measure.out_of_bounds", "error", `${cardTitle(card)}: prompts must be between 1 and ${card.dataset.items}.`, `card:${card.id}`, own);
+    if (badItems) { const ceiling = itemsCeiling(card); add("measure.out_of_bounds", "error", ceiling === null ? `${cardTitle(card)}: prompts must be at least 1.` : `${cardTitle(card)}: prompts must be between 1 and ${ceiling}.`, `card:${card.id}`, own); }
     if (badLimit) add("measure.out_of_bounds", "error", `${cardTitle(card)}: the token limit must be between ${limit.min} and ${limit.max}.`, `card:${card.id}`, own, undefined, TOKEN_LIMIT_PATH);
     if (noLimit) add("measure.limit_not_taken", "error", `${cardTitle(card)}: this eval generates nothing, so it cannot be given a token limit.`, `card:${card.id}`, own, undefined, TOKEN_LIMIT_PATH);
   }
@@ -330,12 +346,14 @@ type Add = (code: string, severity: Problem["severity"], message: string, nodeId
  */
 export function armContradictions(arm: Arm): { message: string; path: string }[] {
   const out: { message: string; path: string }[] = [];
-  const seeded = arm.source === "prng_seeded" || arm.source === "prng_epsilon";
-  const kind = arm.source === "prng_epsilon" ? "biased" : "seeded";
+  // `SEEDED_SOURCES` and `OPTIONALLY_SEEDED_SOURCES` of `models/schema.py`.
+  const seeded = arm.source === "prng_seeded" || arm.source === "prng_epsilon" || arm.source === "prng_uniform";
+  const mayHaveSeed = seeded || arm.source === "prng_resample" || arm.source === "prng_markov";
+  const kind = arm.source === "prng_epsilon" ? "biased" : arm.source === "prng_uniform" ? "same-route" : "seeded";
   const seed = arm.study_seed ?? null;
   const epsilon = arm.epsilon ?? null;
   if (seeded && seed === null) out.push({ message: `Arm ${arm.id} is a ${kind} pseudo-random arm and has no seed. Give it one.`, path: "arms[].study_seed" });
-  if (!seeded && seed !== null) out.push({ message: `Arm ${arm.id} has the seed ${seed}, and only a seeded or a biased pseudo-random arm runs on a seed. Clear the seed, or change the source.`, path: "arms[].study_seed" });
+  if (!mayHaveSeed && seed !== null) out.push({ message: `Arm ${arm.id} has the seed ${seed}, and only a pseudo-random arm runs on a seed. Clear the seed, or change the source.`, path: "arms[].study_seed" });
   if (arm.source === "prng_epsilon" && (epsilon === null || !EPSILON_LEVELS.some((level) => Math.abs(level - epsilon) < 1e-12))) {
     out.push({ message: `Arm ${arm.id} is a biased pseudo-random arm and needs a bias ε of ${EPSILON_LEVELS.slice(0, -1).map((level) => level.toFixed(2)).join(", ")} or ${EPSILON_LEVELS.at(-1)!.toFixed(2)}.`, path: "arms[].epsilon" });
   }
@@ -402,7 +420,7 @@ function references(config: WizardStudyConfig, cells: ReturnType<typeof sourceCe
     if (quantum.length > 1) {
       add("compare.quantum_arms", "error", `${cellText(cell)} has ${quantum.length} quantum arms that run unobserved (${quantum.map((arm) => arm.id).join(", ")}). A comparison has exactly one.`, lane, undefined, "compare", "arms[].source");
     }
-    const seeds = arms.filter((arm) => compared(arm, "prng_seeded")).map((arm) => arm.study_seed ?? null);
+    const seeds = arms.filter((arm) => (arm.source === "prng_seeded" || arm.source === "prng_uniform") && compared(arm, arm.source)).map((arm) => arm.study_seed ?? null);
     for (const seed of twice(seeds)) {
       add("compare.repeated_control_seed", "error", `Two control runs of ${cellText(cell)} use the seed ${seed ?? "none"}. Each control run needs a seed of its own.`, lane, undefined, "compare", "arms[].study_seed");
     }
@@ -585,7 +603,7 @@ function design(
     // its effect is unknown before a run.
     if (claimsAbsence && epsilon !== null && reachableVerdicts(hypothesis, block.claim).equivalent === null) {
       const cell = [hypothesis.model, hypothesis.sampling] as const;
-      const seeds = cellArms(config, cell).filter((arm) => compared(arm, "prng_seeded")).length;
+      const seeds = cellControls(config, cell).length;
       const shift = positiveControlShift(hypothesis, k, seeds, alpha);
       const needs = shift === null ? "the biased arm to be detected on the same outcome" : `the biased arm to move it by at least ${shift.toFixed(3)}`;
       add("design.control_not_rated", "warning",

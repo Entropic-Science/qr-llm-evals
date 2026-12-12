@@ -1,6 +1,6 @@
 """The readiness check (spec §2.7, PRD §7.4 step 1): ``run_readiness`` → ``ReadinessReport``.
 
-Six steps, in order, against the shared vLLM + qr-sampler on loopback:
+Eight steps, in order, against the shared vLLM + qr-sampler on loopback:
 
 1. ``GET /health/entropy`` — ``rpc_ok``, ``currently_degraded``, the
    ``fallback_count`` baseline (:class:`~qr_llm_evals.store.schema.EntropyHealth`).
@@ -18,7 +18,14 @@ Six steps, in order, against the shared vLLM + qr-sampler on loopback:
    degraded ``api_logprobs``; a bent ``qr_population_mean`` accepted on the seeded
    source ⇒ ε arms available (the stand-in for the DEP-2 epsilon hook).
 6. Throughput probe (opt-in) — :mod:`~qr_llm_evals.readiness.throughput`.
-7. Prerequisites — what the selected evals need on this machine and it does not
+7. The entropy server's route (spec 8.5, 9.3) —
+   :mod:`~qr_llm_evals.readiness.server_route`: what the token rows of the
+   server-drawn arms say (the serving control and its keying, the applied
+   conditioning, a raw arm's reference), the stricter equivalence of a quantum
+   arm and its same-route controls, and the route test. A failure makes the
+   arm unavailable; every result is in ``ReadinessReport.checks``. The report
+   also warns when ``max_inflight`` is below the number of arms.
+8. Prerequisites — what the selected evals need on this machine and it does not
    have (:mod:`~qr_llm_evals.readiness.prerequisites`). The report lists them;
    the check refuses nothing because of them.
 
@@ -48,11 +55,13 @@ from qr_llm_evals.cards.prerequisites import MissingPrerequisite
 from qr_llm_evals.client.openai_client import OpenAIClient
 from qr_llm_evals.config import Settings
 from qr_llm_evals.models.envelope import (
+    LEGACY_SAMPLE_COUNT,
     TOP_LOGPROBS,
     EnvelopeError,
     bent_population_mean,
     build_envelope,
     equivalence_violations,
+    sample_count,
 )
 from qr_llm_evals.models.schema import (
     EPSILON_LEVELS,
@@ -74,13 +83,22 @@ from qr_llm_evals.readiness.prerequisites import missing_prerequisites
 from qr_llm_evals.readiness.probe import (
     REQUEST_ID_PREFIX,
     EngineProbe,
+    ProbeResult,
     probe_context,
     request_id,
+)
+from qr_llm_evals.readiness.server_route import (
+    RouteFindings,
+    check_equivalence,
+    check_raw_references,
+    check_route,
+    check_server_arms,
+    inflight_warning,
 )
 from qr_llm_evals.readiness.throughput import DEFAULT_STREAMS, DEFAULT_TOKENS, measure_throughput
 from qr_llm_evals.store.schema import ArmReadiness, EntropyHealth, ReadinessReport
 from qr_llm_evals.store.store import RunStore
-from qr_llm_evals.tier0.acquire import engine_log_path
+from qr_llm_evals.tier0.acquire import AcquisitionError, engine_log_path, parse_engine_log
 
 logger = logging.getLogger("qr_llm_evals.readiness")
 
@@ -135,6 +153,8 @@ class ReadinessConfig:
     request_timeout_s: float = 120.0
     health_timeout_s: float = 5.0
     token_log_wait_s: float = 2.0
+    #: The run's in-flight cap; below the number of arms the report warns (spec 9.3).
+    max_inflight: int | None = None
 
     @classmethod
     def from_settings(
@@ -148,6 +168,7 @@ class ReadinessConfig:
             tier2_replay_active=settings.tier2_replay_active,
             top_logprobs=settings.top_logprobs,
             throughput_probe=throughput_probe,
+            max_inflight=settings.max_inflight,
         )
 
 
@@ -359,7 +380,9 @@ def run_readiness(
         )
         logger.info("readiness: tier0_source=%s (%s)", tier0_source, tier0_detail)
         if seeded is not None:
-            epsilon_supported, eps_detail = detect_epsilon_support(probe, seeded)
+            epsilon_supported, eps_detail = detect_epsilon_support(
+                probe, seeded, sample_count(study.conditioning)
+            )
             logger.info("readiness: epsilon_supported=%s (%s)", epsilon_supported, eps_detail)
 
         # 6. optional throughput probe (prefers the QRNG arm: the slowest pipeline)
@@ -381,7 +404,17 @@ def run_readiness(
                 None if measured_tps is None else f"{measured_tps:.1f}",
             )
 
-    # 7. what the selected evals need on this machine
+    # 7. the entropy server's route (spec 8.5, 9.3): only arms that are still available
+    route = RouteFindings()
+    if equivalence_ok:
+        route = check_server_route(
+            probe, study, config, envelopes, accepted, outcome.tier, sleep=sleep, perf=perf
+        )
+    warning = inflight_warning(study, config.max_inflight)
+    if warning is not None:
+        logger.warning("readiness: %s", warning)
+
+    # 8. what the selected evals need on this machine
     prerequisites: list[MissingPrerequisite] = []
     if config.assets_dir is not None:
         prerequisites = missing_prerequisites(
@@ -390,7 +423,7 @@ def run_readiness(
         for piece in prerequisites:
             logger.warning("readiness: %s", piece.line)
 
-    arms = _annotate(arms, study, outcome.tier, epsilon_supported)
+    arms = route.apply(_annotate(arms, study, outcome.tier, epsilon_supported))
     report = ReadinessReport(
         at=now(),
         entropy=entropy,
@@ -400,6 +433,8 @@ def run_readiness(
         tier0_source=tier0_source,
         epsilon_supported=epsilon_supported,
         measured_tps=measured_tps,
+        checks=route.checks,
+        warnings=[] if warning is None else [warning],
         prerequisites=prerequisites,
     )
     if run_store is not None:
@@ -407,6 +442,41 @@ def run_readiness(
     if violations:
         raise EquivalenceError(violations, report)
     return report
+
+
+def check_server_route(
+    probe: EngineProbe,
+    study: StudyConfig,
+    config: ReadinessConfig,
+    envelopes: dict[str, dict[str, Any]],
+    accepted: dict[str, bool],
+    tier: str,
+    *,
+    sleep: Sleep = time.sleep,
+    perf: Callable[[], float] = time.perf_counter,
+) -> RouteFindings:
+    """The checks of :mod:`~qr_llm_evals.readiness.server_route`, on the accepted arms."""
+
+    def read_rows(result: ProbeResult) -> tuple[list[dict[str, Any]], str | None]:
+        if config.token_log_dir is None:
+            return [], "QR_EVALS_TOKEN_LOG_DIR is unset, so the engine's token log is not read"
+        path = engine_log_path(Path(config.token_log_dir), result.request_id)
+        if not _wait_for(path, timeout_s=config.token_log_wait_s, sleep=sleep, perf=perf):
+            return [], f"no token log appeared at {path}"
+        try:
+            return parse_engine_log(path), None
+        except AcquisitionError as err:
+            return [], str(err)
+
+    findings = RouteFindings()
+    check_equivalence(study, envelopes, findings)
+    check_server_arms(probe, study, accepted, read_rows, findings)
+    check_raw_references(probe, study, accepted, read_rows, findings)
+    check_route(probe, study, accepted, read_rows, findings, tier=tier)
+    for check in findings.checks:
+        log = logger.info if check.ok else logger.warning
+        log("readiness: %s %s ok=%s (%s)", check.name, check.arm_id, check.ok, check.detail)
+    return findings
 
 
 def _accepted_probe_arm(
@@ -480,14 +550,17 @@ def detect_tier0_source(
     return "api_logprobs", f"qr_token_log accepted but no log file appeared at {path}"
 
 
-def detect_epsilon_support(probe: EngineProbe, seeded_arm: Arm) -> tuple[bool, str]:
+def detect_epsilon_support(
+    probe: EngineProbe, seeded_arm: Arm, count: int = LEGACY_SAMPLE_COUNT
+) -> tuple[bool, str]:
     """Can ε arms run: is a bent ``qr_population_mean`` accepted on the seeded source?
 
     The engine has no ``qr_bias_epsilon`` hook (DEP-2); ε arms bend ``u`` by
-    shifting the amplifier's reference mean (``models/envelope.bent_population_mean``).
+    shifting the amplifier's reference mean (``models/envelope.bent_population_mean``)
+    by the standard error of the study's draw of ``count`` bytes.
     """
     eps = EPSILON_LEVELS[0]
-    mean = bent_population_mean(eps)
+    mean = bent_population_mean(eps, count)
     result = probe.generate(
         seeded_arm,
         probe_context("epsilon"),
@@ -527,6 +600,7 @@ __all__ = [
     "ReadinessError",
     "detect_epsilon_support",
     "detect_tier0_source",
+    "check_server_route",
     "fetch_entropy_health",
     "persist",
     "run_readiness",

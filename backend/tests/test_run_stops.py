@@ -379,10 +379,12 @@ def test_a_card_whose_first_prompt_alone_fills_thirty_samples_is_still_stopped(
 
     The runner generates every repetition of a prompt before the next prompt,
     so this is the shape of nearly every real study. All the samples were
-    generated, none parsed, and the run ended complete.
+    generated, none parsed, and the run ended complete. A run started under
+    the interleaved schedule mixes the prompts; one resumed on the per-arm
+    loops still has this shape.
     """
     config, cards = h.study(seeded=0), {h.CARD: h.card(items=2, k=10, judged=False)}
-    rs = h.run_store(tmp_path, config)
+    rs = h.per_arm_order(h.run_store(tmp_path, config))
     orch = h.orchestrator(rs, config, cards, StubEngine())
     h.with_task(orch, cards[h.CARD], score=_unparsed)
     run = orch.run()
@@ -420,7 +422,7 @@ def test_one_sample_that_parses_on_the_first_prompt_ends_the_check_for_the_card(
 def test_a_window_past_thirty_is_counted_from_stored_rows_across_a_restart(tmp_path: Path) -> None:
     """Thirty-six samples on the first prompt, a kill after thirty-three, then a new process."""
     config, cards = h.study(seeded=0), {h.CARD: h.card(items=2, k=12, judged=False)}
-    rs = h.run_store(tmp_path, config)
+    rs = h.per_arm_order(h.run_store(tmp_path, config))
     control = RunControl()
     engine = StubEngine()
     engine.on_request = lambda body: control.abort("killed") if len(engine.requests) == 34 else None
@@ -438,7 +440,7 @@ def test_a_window_past_thirty_is_counted_from_stored_rows_across_a_restart(tmp_p
     assert h.finishes(rs, config)["stop"] == 37
 
     # A parsed sample among the stored rows, past the thirtieth, settles the card after a restart.
-    other = h.run_store(tmp_path / "settled", config)
+    other = h.per_arm_order(h.run_store(tmp_path / "settled", config))
     killer = RunControl()
     engine3 = StubEngine()
     engine3.on_request = lambda body: (
@@ -1111,10 +1113,11 @@ def test_checks_version_is_set_at_the_first_start_only(tmp_path: Path) -> None:
     config, cards = h.study(seeded=0), {h.CARD: h.card()}
     fresh = h.run_store(tmp_path / "fresh", config)
     assert fresh.read_run().checks_version is None
-    assert h.orchestrator(fresh, config, cards, StubEngine()).run().checks_version == 1
-    assert rc.CHECKS_VERSION == 1
+    first = h.orchestrator(fresh, config, cards, StubEngine()).run()
+    assert first.checks_version == rc.CHECKS_VERSION
+    assert rc.CHECKS_VERSION == 2
     again = h.orchestrator(h.reopen(fresh), config, cards, StubEngine()).run()
-    assert again.checks_version == 1
+    assert again.checks_version == rc.CHECKS_VERSION
 
     # A run that was started before result checks existed keeps none when it is resumed,
     # so its summary can say that its earlier samples were never looked at.

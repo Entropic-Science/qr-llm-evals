@@ -42,15 +42,36 @@ def dump_row(row: RowLike) -> Row:
 
     A field the record class lists in ``OMIT_WHEN_EMPTY`` is dropped when it is
     ``None`` or an empty list or mapping, so the file of a record that does not
-    use the field has no key for it.
+    use the field has no key for it. The rule also holds for a record nested in
+    another (the provenance of a generation row, the readiness report of a run).
     """
     if not isinstance(row, BaseModel):
         return dict(row)
     data = row.model_dump(mode="json")
-    for key in getattr(type(row), "OMIT_WHEN_EMPTY", ()):
+    _omit_empty(row, data)
+    return data
+
+
+def _omit_empty(model: BaseModel, data: dict[str, Any]) -> None:
+    """Drop the empty ``OMIT_WHEN_EMPTY`` fields of ``model`` and of the records inside it."""
+    for key in getattr(type(model), "OMIT_WHEN_EMPTY", ()):
         if key in data and (data[key] is None or data[key] == [] or data[key] == {}):
             del data[key]
-    return data
+    for name in type(model).model_fields:
+        if name not in data:
+            continue
+        value, dumped = getattr(model, name), data[name]
+        if isinstance(value, BaseModel) and isinstance(dumped, dict):
+            _omit_empty(value, dumped)
+        elif isinstance(value, list | tuple) and isinstance(dumped, list):
+            for item, item_dumped in zip(value, dumped, strict=False):
+                if isinstance(item, BaseModel) and isinstance(item_dumped, dict):
+                    _omit_empty(item, item_dumped)
+        elif isinstance(value, dict) and isinstance(dumped, dict):
+            for item_key, item in value.items():
+                item_dumped = dumped.get(str(item_key))
+                if isinstance(item, BaseModel) and isinstance(item_dumped, dict):
+                    _omit_empty(item, item_dumped)
 
 
 def encode_line(row: RowLike) -> str:

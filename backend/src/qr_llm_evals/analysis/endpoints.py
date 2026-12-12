@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from qr_llm_evals.analysis import decisions
+from qr_llm_evals.analysis import decisions, freeze_report, schedule_report
 from qr_llm_evals.analysis.mmd import mmd_hamming_permutation_test
 from qr_llm_evals.analysis.source_detection import (
     chance_test,
@@ -37,9 +38,13 @@ from qr_llm_evals.cards.statistical_plan import Contrast, EndpointPlan, Statisti
 from qr_llm_evals.store.artifacts import iter_jsonl
 from qr_llm_evals.store.exclusion import COMPLETED_FINISH_REASONS, excluded_refs
 from qr_llm_evals.tier0.endpoints import (
+    CHOICE_ENTROPY_TABLE,
+    RAW_REFERENCE_TABLE,
+    choice_entropy_table,
     mmd_inputs,
     pit_residuals,
     prompt_feature_rows,
+    raw_reference_table,
     stream_deviation_table,
     t0a_table,
     topk_coverage,
@@ -149,6 +154,9 @@ class AnalysisData:
     #: The per-arm values the run's group phase stored (``group_summary.json``), by card
     #: and arm. They were computed over the clean replies, whichever way the data is loaded.
     arm_values: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
+    #: The frozen study's conditioning block (``study.json``), for the raw-reference
+    #: report. ``None`` for a study without the block or a run read without its study.
+    conditioning: dict[str, Any] | None = None
 
 
 def _read_object(path: Path) -> dict[str, Any]:
@@ -248,7 +256,15 @@ def load_data(run_dir: Path, *, include_tainted: bool = False) -> AnalysisData:
         top_logprobs=depth if isinstance(depth, int) and not isinstance(depth, bool) else None,
         completed=completed,
         arm_values={card: dict(arms) for card, arms in arm_values.items()},
+        conditioning=_study_conditioning(run_dir),
     )
+
+
+def _study_conditioning(run_dir: Path) -> dict[str, Any] | None:
+    """The conditioning block of the frozen study the run belongs to (``studies/<id>/study.json``)."""
+    config = _read_object(run_dir.parent.parent / "study.json").get("config")
+    block = config.get("conditioning") if isinstance(config, dict) else None
+    return block if isinstance(block, dict) else None
 
 
 def tainted_refs(run_dir: Path) -> set[str]:
@@ -803,6 +819,26 @@ def _source_guessing_block(
     return {"chance_test": chance, "outside_observer": observer, "privileged_access": privileged}
 
 
+def _raw_reference_table(data: AnalysisData) -> Table | None:
+    """Spec 9.5: whether the raw arms' tokens carry the registered fingerprint and window.
+
+    Present only for a run with tokens under the frozen or sliding reference.
+    It reports; nothing is left out because of it.
+    """
+    pooled: dict[str, list[Tier0Record]] = defaultdict(list)
+    for by_arm in data.tier0.values():
+        for arm, records in by_arm.items():
+            pooled[arm].extend(records)
+    block = data.conditioning or {}
+    fingerprints = block.get("fingerprints")
+    window = block.get("window_draws")
+    return raw_reference_table(
+        pooled,
+        fingerprints=fingerprints if isinstance(fingerprints, dict) else None,
+        window_draws=window if isinstance(window, int) and not isinstance(window, bool) else None,
+    )
+
+
 def _topk_coverage_table(data: AnalysisData) -> Table | None:
     """Per-arm share of sampled tokens inside the run's returned top-k (no fixed 20)."""
     if data.top_logprobs is None or not data.tier0:
@@ -1050,6 +1086,25 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
     coverage = _topk_coverage_table(data)
     if coverage is not None:
         tables["tier0_topk_coverage"] = coverage
+    raw_reference = _raw_reference_table(data)
+    if raw_reference is not None:
+        tables[RAW_REFERENCE_TABLE] = raw_reference
+    # Only a run whose token logs carry choice_entropy has one (contract-notes decision 2).
+    choice = choice_entropy_table(data.tier0)
+    if choice is not None:
+        tables[CHOICE_ENTROPY_TABLE] = choice
+    # Only a run started under the interleaved schedule has one.
+    times = schedule_report.build(data.run_dir)
+    if times is not None:
+        tables[schedule_report.SCHEDULE_TABLE] = times
+    # Freezes (spec 7.5, R51): described per arm, and the headline results
+    # repeated with the frozen samples set aside. The tables above keep them.
+    freezes = freeze_report.build(data.run_dir)
+    if freezes is not None:
+        tables[freeze_report.FREEZE_TABLE] = freezes
+        tables[freeze_report.FREEZE_SENSITIVITY_TABLE] = _without_frozen(
+            data, plan, freeze_report.frozen_refs(data.run_dir)
+        )
 
     if data.questionnaires:
         tables["questionnaire_descriptives_by_belief"] = {
@@ -1060,6 +1115,78 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
             "groups": _questionnaire_table(data.questionnaires),
         }
     return tables
+
+
+def _set_aside(data: AnalysisData, refs: AbstractSet[str]) -> AnalysisData:
+    """``data`` without the samples in ``refs`` (the records are shared, the lists are new)."""
+    return replace(
+        data,
+        scores={
+            card: {
+                arm: [row for row in rows if row.get("sample_ref") not in refs]
+                for arm, rows in arms.items()
+            }
+            for card, arms in data.scores.items()
+        },
+        tier0={
+            card: {
+                arm: [rec for rec in records if rec.sample_ref not in refs]
+                for arm, records in arms.items()
+            }
+            for card, arms in data.tier0.items()
+        },
+    )
+
+
+def _without_frozen(data: AnalysisData, plan: StatisticalPlan, frozen: set[str]) -> Table:
+    """The primary endpoints' contrasts again, without the samples that were frozen.
+
+    A sensitivity result (R51): it sets the frozen samples aside here only and
+    excludes nothing from the main analysis. Its p-values are each contrast's
+    own, before any correction, and no verdict is read from them.
+    """
+    table: Table = {
+        "schema_version": 1,
+        "endpoint": freeze_report.FREEZE_SENSITIVITY_TABLE,
+        "precision": 6,
+        "available": True,
+        "n_set_aside": len(frozen),
+        "corrected": False,
+        "endpoints": [],
+    }
+    if not frozen:
+        return table
+    kept = _set_aside(data, frozen)
+    rows: list[dict[str, Any]] = []
+    for endpoint in plan.endpoints:
+        if endpoint.role != "primary":
+            continue
+        comparisons: list[dict[str, Any]] = []
+        for index, contrast in enumerate(plan.contrasts):
+            if endpoint.card_id.startswith("tier0_"):
+                result = _tier0_contrast(kept, endpoint, contrast, plan)
+            else:
+                result = _score_contrast(kept, endpoint, contrast, plan)
+            comparisons.append(
+                {
+                    "id": f"{contrast.kind}:{index}",
+                    "kind": contrast.kind,
+                    "arms_a": list(contrast.a),
+                    "arms_b": list(contrast.b),
+                    "epsilon": contrast.epsilon,
+                    **result,
+                }
+            )
+        rows.append(
+            {
+                "name": f"{endpoint.card_id}--{endpoint.endpoint}",
+                "card_id": endpoint.card_id,
+                "endpoint": endpoint.endpoint,
+                "comparisons": comparisons,
+            }
+        )
+    table["endpoints"] = _without_raw_flag(rows) if plan.design is not None else rows
+    return table
 
 
 def _legacy_corrections(tables: dict[str, Table], plan: StatisticalPlan) -> None:

@@ -1,6 +1,6 @@
 import { cards } from "@qr-evals/contracts";
 import fixture from "../../../../packages/contracts/fixtures/estimates.json";
-import { estimateSelection } from "./estimates";
+import { estimateSelection, itemsCeiling, itemsWithin } from "./estimates";
 
 describe("estimate parity fixtures", () => {
   for (const item of fixture.cases) it(item.name, () => {
@@ -21,5 +21,19 @@ describe("estimate parity fixtures", () => {
     expect(result.sessions_tiled).toBe(item.expected.sessions_tiled);
     for (const [cardId, tokens] of Object.entries(item.expected.per_card_tokens)) expect(result.per_card.find(({ card_id }) => card_id === cardId)?.tokens_per_arm).toBe(tokens);
     expect(result.assumptions).toHaveProperty("formula");
+  });
+});
+
+describe("the prompt count a study may set", () => {
+  // Mirrors Dataset.items_ceiling: a derived card's items are a default cap a study may raise.
+  it("has no ceiling on a derived card and the card's own count elsewhere", () => {
+    const derived = cards.find((card) => card.id === "source_guessing_self_report")!;
+    const fixed = cards.find((card) => card.id === "self_referential_probe")!;
+    expect(itemsCeiling(derived)).toBeNull();
+    expect(itemsWithin(derived, 7200)).toBe(true);
+    expect(itemsWithin(derived, 0)).toBe(false);
+    expect(itemsCeiling(fixed)).toBe(fixed.dataset.items);
+    expect(itemsWithin(fixed, fixed.dataset.items)).toBe(true);
+    expect(itemsWithin(fixed, fixed.dataset.items + 1)).toBe(false);
   });
 });

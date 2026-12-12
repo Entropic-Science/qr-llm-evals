@@ -54,7 +54,7 @@ def ref(arm: str, n: int, card: str = JUDGED) -> str:
 
 
 def breaker() -> rc.Breaker:
-    return rc.Breaker(qrng_arms=["qrng"], judged_cards=[JUDGED], halts=[])
+    return rc.Breaker(server_arms=["qrng"], judged_cards=[JUDGED], halts=[])
 
 
 def gen(

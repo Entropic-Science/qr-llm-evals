@@ -33,7 +33,14 @@ from typing import Any
 
 import zstandard
 
-from qr_llm_evals.models.schema import StudyConfig, canonical_json, config_hash
+from qr_llm_evals.models.schema import (
+    RETIRED_CONDITIONING_KEYS,
+    RETIRED_CONDITIONING_MODE,
+    RETIREMENT_MESSAGE,
+    StudyConfig,
+    canonical_json,
+    config_hash,
+)
 from qr_llm_evals.store.artifacts import read_json, write_json, write_text
 from qr_llm_evals.store.paths import DataRoot, StudyDir
 
@@ -270,9 +277,46 @@ def write_frozen_study(
     return study_dir
 
 
+#: How a page lists a stored study, or a run of it, whose conditioning block
+#: names the retired hashes. The record stays on disk untouched (invariant 4).
+RETIRED_CONDITIONING_NOTE = "cannot be read: made with retired hash conditioning"
+
+
+class UnreadableStudyError(ValueError):
+    """A stored study that no longer validates because it names retired hash conditioning."""
+
+
+def has_retired_conditioning(config: Any) -> bool:
+    """Whether a stored study config names the retired ``hash_truncate`` conditioning."""
+    block = config.get("conditioning") if isinstance(config, dict) else None
+    return isinstance(block, dict) and (
+        block.get("mode") == RETIRED_CONDITIONING_MODE
+        or any(key in block for key in RETIRED_CONDITIONING_KEYS)
+    )
+
+
+def frozen_study_note(study_dir: StudyDir) -> str | None:
+    """:data:`RETIRED_CONDITIONING_NOTE` for a frozen study that names a retired hash, else ``None``."""
+    try:
+        data = read_json(study_dir.study_json)
+    except (OSError, ValueError):
+        return None
+    if isinstance(data, dict) and has_retired_conditioning(data.get("config")):
+        return RETIRED_CONDITIONING_NOTE
+    return None
+
+
 def load_frozen_study(study_dir: StudyDir) -> StudyConfig:
-    """Parse ``study.json`` back into a validated :class:`StudyConfig` (hash re-checked)."""
+    """Parse ``study.json`` back into a validated :class:`StudyConfig` (hash re-checked).
+
+    A study made with the retired hash conditioning is refused with
+    :class:`UnreadableStudyError`; its files are left as they are.
+    """
     data = read_json(study_dir.study_json)
+    if has_retired_conditioning(data.get("config")):
+        raise UnreadableStudyError(
+            f"{study_dir.study_json}: {RETIRED_CONDITIONING_NOTE}. {RETIREMENT_MESSAGE}"
+        )
     study = StudyConfig.model_validate(data["config"])
     if config_hash(study) != data["config_hash"]:
         raise ValueError(f"{study_dir.study_json}: config_hash does not match its config")
@@ -507,11 +551,15 @@ def read_bundle(source: Path | bytes | Iterable[bytes]) -> dict[str, bytes]:
 
 __all__ = [
     "BUNDLE_SCHEMA_VERSION",
+    "RETIRED_CONDITIONING_NOTE",
     "STRIPPED_KEYS",
     "STRIPPED_PREFIXES",
     "ZSTD_LEVEL",
+    "UnreadableStudyError",
     "derive_study_id",
     "extract_bundle",
+    "frozen_study_note",
+    "has_retired_conditioning",
     "iter_bundle",
     "licence_data_text",
     "load_frozen_study",

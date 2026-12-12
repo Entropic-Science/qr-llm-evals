@@ -198,7 +198,7 @@ DRAFTS = [
     pytest.param(
         _drop_a_seed,
         [
-            "arm 'prng_seed_7' study_seed 7 not in seeds",
+            "arm 'prng_uniform_7' study_seed 7 not in seeds",
         ],
         id="drop_a_seed",
     ),

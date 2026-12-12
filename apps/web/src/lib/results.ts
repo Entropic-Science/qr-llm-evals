@@ -71,6 +71,10 @@ export interface ProvenanceArm {
   /** Samples the clean analysis leaves out for a taint. An index written before this count has none. */
   excluded_samples?: number;
   failed_samples?: number;
+  /** What the requests asked of the entropy (`aes128;<key>;<bits>` or `raw:<reference>`). Older rows have none. */
+  conditioning?: string[];
+  /** The cards or controls that served the arm's tokens, from the engine's token log. */
+  entropy_devices?: string[];
 }
 export interface PublicRun {
   run_id: string;

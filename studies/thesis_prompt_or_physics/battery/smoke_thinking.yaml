@@ -1,5 +1,6 @@
 # Smoke test, optional part 3: the three thinking evals (AIME 2026, GPQA Diamond,
-# LiveCodeBench), one problem each at k = 10, on the quantum arm and seed 42 only.
+# LiveCodeBench), one problem each at k = 10, on the quantum arm and one same-route control
+# (seed 42); launched on the control alone unless --with-quantum is given.
 # Not registered and not confirmatory. Run it only if parts 1 and 2 finished with time to
 # spare: about 420,000 generated tokens (two hours or so), because each reply thinks for
 # up to 12,000 tokens. It measures how long the replies really are, which decides whether
@@ -19,22 +20,24 @@ models:
     served_name: qr-llm
     checkpoint: null
 arms:
-  - id: qrng
+  # The quantum arm and one same-route control (seed 42): the entropy server's keyed
+  # generator, read by the same call with the same conditioning and draw.
+  - id: qrng_aes
     model: qr-llm
     sampling: creative
     source: qrng
     deterministic: true
-  - id: prng_seed_42
+  - id: ctrl_aes_b
     model: qr-llm
     sampling: creative
-    source: prng_seeded
+    source: prng_uniform
     study_seed: 42
     deterministic: true
 conditioning:
-  mode: hash_truncate
-  hash: sha256
-  in_bytes: 128
-  keep_bytes: 16
+  mode: aes128
+  key: "00000000000000000000000000000000"
+  discard_bits: 80
+  draw_bytes: 4800
 cards:
   - card_id: tier0_pit_residuals
   - card_id: tier0_mmd_hamming

@@ -6,6 +6,181 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- The raw path is shelved: the thesis template runs the AES trio only, and no raw arm runs
+  in the study or its smoke tests (the harness still reads a study file with raw arms).
+  Study 1 is archived unchanged as the pinned legacy record (never run);
+  `studies/study2.yaml` is its AES-conditioned successor, without the top-p guard.
+- A study may raise the item cap of an eval whose items are made from the
+  run's own replies (`cards[].overrides.items` above the card's `items` on a
+  `derived:` card); on every other card an override still only lowers it. The
+  thesis study sets 7,200 on `source_guessing_self_report`, so every
+  told-nothing reply of both paths is guessed, as it registers (the card's
+  3,600 covered one path).
+- The thesis study's tools follow its arms and conditioning. The cost planner
+  (`battery/plan_costs.py`) names no arm: it reads the arms of `study.yaml`
+  and of the battery file given with `--battery` (default
+  `final_battery_option_B.yaml`), takes the roles from `cards/arm_roles.py`,
+  and reports the raw bytes the entropy server reads per path, for the cards
+  and for the same-route controls, from each file's conditioning block
+  (12,800 per token AES-conditioned, 4,800 raw, 10,000 for a study without
+  the block); `--card-bytes-per-s` turns the cards' share into reading time.
+  The battery and smoke files run AES-conditioned same-route arms (the smoke
+  files the AES path of the template, the two final options the quantum arm
+  and one control) and no in-engine or bent arm; `battery_report.py` shows the
+  seed-against-seed comparisons in place of the bent control. `thesis_launch.py
+  smoke` runs a smoke file on its control arms unless `--with-quantum` is
+  given, readiness prints the entropy server's checks (the route test among
+  them), and an arm that is not ready stops `smoke`, `pilot` and `lock`
+  without `--force`. `thesis_device_dump.py` takes its conditioning and draw
+  size from the study file, pins one card (`--card`), sends research traffic
+  and, for raw bytes, names a reference and keeps each draw's reference;
+  `thesis_device_check.py --card` checks one card's dump, computes `u`
+  against those references, and reports the two checks before the lock (H0 on
+  AES bytes, and half the block min-entropy of `--fingerprint` against the 48
+  bits served, with the discard needed). The figures label each arm with its
+  kind and path from the run's study and draw H2 per path, and the dry run
+  simulates both paths with the token fields qr-sampler writes (its own token
+  log is no longer overwritten by the stub engine's). The runbook (`README.md`,
+  `HANDOVER.md`, `battery/README.md`, `POST_DRAFT.md`) has the steps before
+  the lock in order: characterise both cards, the throughput check, the
+  per-card checks, readiness with the route test, a smoke run on the controls
+  read for coherence, the pilot on the controls, everyone's predictions, the
+  lock.
+- The thesis study template (`studies/thesis_prompt_or_physics/study.yaml`)
+  carries the proposed arm list, to be confirmed before the lock: a quantum
+  arm and two same-route controls (seeds 7 and 42) on the AES-conditioned
+  path, and the same three on the raw path (`entropy: raw`, `prng_resample`
+  controls, the sliding reference, one pinned card). It has no in-engine
+  seeded and no bent arm, and every arm samples `creative` without the top-p
+  cut. Its `expectations` say in the first paragraph that influence by intent
+  is the subject of the next study, state the confirmatory family and the
+  comparison planned with the study with intent. The lock refuses the file
+  until the window and the fingerprint hashes of the raw reference are
+  filled in. The decision module computes H0 per quantum arm (a raw arm under
+  its reference, the other reference beside it), H2, H3 and H4 per path
+  against that path's controls, and the control agreement per path;
+  `verdict_paths` in `settings.json` (`["conditioned"]`) names the paths
+  whose tests form the Holm family and decide the verdict, and the other
+  paths are reported as secondary. C1 is reported only when a study has a
+  bent arm. `thesis_report.py decide` also writes `contrasts.json`
+  (`thesis-contrasts/1`: every contrast per prompt and overall, with its
+  interval) and shows the choice entropy per arm. The source-guessing and
+  warm-up evals take their sides from `arm_roles` through the rows'
+  provenance, and the guessing items are balanced per path and carry it.
+- `creative` samples without a top-p cut in a study with a conditioning block:
+  its envelope carries no `qr_top_p`, and a provider arm sampling `creative`
+  is sent temperature 1.0 without `top_p`. The guard of 0.95 was added for
+  skewed raw quantum draws and removed real choices; a study without the
+  block keeps it, and its bytes and pre-registration do not move. The
+  designed pre-registration says so, and its envelope lines lose
+  `qr_top_p`. Token records read the engine's `choice_entropy` (nats, the
+  entropy of the distribution the draw selected from; optional, absent on
+  older logs), and the analysis of a run whose tokens carry it adds the
+  descriptive table `tier0_choice_entropy`: per eval and arm the tokens, the
+  mean choice entropy and the effective number of choices. The results page
+  shows it. It is not a test and excludes nothing.
+- People come first on the shared engine. Every engine request carries
+  `qr_request_class` (`research` for an unsupervised sample, `interactive`
+  for a sample of a supervised session window), outside the envelope and
+  every hash. A research reply the engine froze while someone chatted with
+  it is waited out, never retried, tainted or stopped on: when a stream is
+  silent for its read timeout the runner asks `GET /health/entropy`, keeps
+  waiting while `research_frozen > 0`, and ends the sample as a
+  `stream_error` only when the engine holds nothing back or its health route
+  stays unreachable for one more timeout. `QR_EVALS_FREEZE_MAX_S` (default
+  0, no limit) caps the wait. The engine's freeze rows are skipped as tokens
+  and recorded as `freezes: {count, total_ms}` in the generation row; the
+  frozen time is left out of the sample's tokens per second. The run page
+  names a sample's freezes. The analysis of a scheduled run adds the tables
+  `freezes_by_arm` and `headline_without_frozen` (the primary contrasts
+  again with frozen samples set aside, a sensitivity result that excludes
+  nothing from the main analysis).
+- Entropy conditioning is AES-128 as in the ANU quantum random number
+  service, and the hash conditioning is retired. A study's `conditioning`
+  block names `mode` (`aes128` or `raw`), the public `key` (32 hexadecimal
+  characters, zeros by default), `discard_bits` (64 to 120 in whole bytes, 80
+  by default: 48 of every 128 bits are served) and `draw_bytes` (4,800 bytes a
+  token, 12,800 raw bytes read at the defaults). A raw study names its
+  `reference` (`ideal`, `frozen` or `sliding`) and may register the window,
+  the fingerprint hashes and a card; an arm of an AES study can be put on the
+  raw path with `entropy: raw` (study file only). AES arms send
+  `qr_conditioning_key` and `qr_conditioning_discard_bits`; raw arms of a
+  study with the block send `qr_reference` and, when pinned,
+  `qr_entropy_card`. A study without the block still draws 10,000 bytes
+  against the ideal byte and keeps its bytes. A study file or stored study
+  that names `hash_truncate` is refused with a message that names the
+  replacement; a stored one is listed as "cannot be read: made with retired
+  hash conditioning" and its files are kept. The web panel edits the key and
+  the bits discarded, states the draw size and its cost, shows a raw study's
+  reference, and its button is "Use AES-conditioned entropy". The designed
+  pre-registration states the conditioning in full. The designed fixture
+  study carries the AES block, so `STUDY1_DESIGNED_CONFIG_HASH` and
+  `STUDY1_DESIGNED_PLAN_HASH` move.
+
+- Same-route control arms. The source `prng_uniform` (label
+  `server_uniform_prng`, wire type `qbert_prng_uniform`) draws keyed
+  pseudo-random bytes from the entropy server by the quantum arm's own call:
+  its envelope is the quantum arm's with the source and `qr_seed` (derived
+  from its `study_seed`) as the only differences, and it is never labelled
+  quantum. `prng_markov` (label `server_markov_prng`, wire type
+  `qbert_prng_markov`) is a raw-path control like `prng_resample`, study file
+  only; both may now take a `study_seed`, and only a keyed one is a
+  contrast's control. `cards/arm_roles.py` decides which arm is whose control:
+  a quantum arm is compared with the same-route controls of its path
+  (AES-conditioned or raw) and observer mode, or, where it has none, with the
+  seeded arms as before; two of one kind on different seeds are the
+  seed-against-seed check. A designed comparison holds one path
+  (`compare.mixed_paths`), a designed study with raw arms names its reference
+  (`compare.reference_missing`), and a comparison whose only controls are
+  in-engine is warned (`compare.in_engine_control`). The setup offers the
+  same-route control first, marks it recommended, and a new study starts with
+  same-route controls; the comparison panel switches the control runs between
+  same-route and in-engine. The entropy-health taint (`qrng_degraded`, detail
+  "entropy server") and the stop rule `entropy_degraded` now watch every arm
+  that draws from the entropy server, so `CHECKS_VERSION` is 2. The designed
+  fixture's controls are same-route, so `STUDY1_DESIGNED_CONFIG_HASH` and
+  `STUDY1_DESIGNED_PLAN_HASH` move again. Studies without the new sources and
+  without `entropy: raw` keep their plans byte for byte.
+
+- The entropy server's route is recorded and checked. Every request to the
+  engine names its reply (`qr_request_id`, outside the envelope and every
+  hash). A token record carries the card or control that served it, the
+  applied conditioning, a control's keying, the draw's mean and the raw
+  reference (`ref_kind`, `ref_applied`, `ref_mean`, `ref_se`, `z_frozen`,
+  `z_sliding`, the fingerprint hash, the window and its fill); a sample's
+  provenance carries what it asked of the entropy and which sources served
+  it. Readiness confirms from the token log that a same-route control is
+  served by its control and keyed by the seed, that a conditioned arm gets the
+  registered conditioning, that a raw arm gets the registered fingerprint and
+  window on every registered card, that a quantum arm and its same-route
+  controls differ only in source and seed (and a pinned card), and that the
+  in-engine and the server route draw the same bytes for one seed (the route
+  test); a failure makes the arm unavailable with the reason. It warns when
+  `max_inflight` is below the number of arms. An analysis of a raw run reports
+  per arm the tokens that do not carry the registered fingerprint and window,
+  and the cold starts. The readiness panel lists the checks and the results
+  ledger shows the asked entropy and the serving sources. Older records and
+  reports read as before and keep their bytes.
+
+- Arms are interleaved in time. A run now generates each eval in matched
+  sets (one prompt, one repetition and one told condition on every arm of one
+  observer mode) and starts the arms of a set together, so they share the
+  engine's batch, the entropy server's load and the moment. The order of the
+  sets and of the arms within a set is fixed by the config and plan hashes
+  (`cards/schedule.py`: ascending SHA-256 under the key
+  `sha256("qr-evals-schedule/1:" + config_hash + ":" + plan_hash)`), with no
+  random number generator, and a resumed run follows it and finishes a set it
+  left half done. The guessing evals are interleaved within their own phase;
+  evals that run through Inspect are not interleaved. `run.json` records
+  `schedule_version: 1` and when each sitting began; a run started before
+  this change has neither and keeps the per-arm loops when resumed. The
+  analysis of a scheduled run adds the descriptive table `schedule_times`
+  (starts per arm and eval, start differences within a set, the share of sets
+  whose arms overlapped, the sets completed in more than one sitting), and the
+  results page shows it. The designed pre-registration states the schedule
+  with its key. No study hash moves; the designed fixture's pre-registration
+  text does.
+
 - Add the acceptance run of a deploy. `studies/registry_canary.yaml`
   (generated by `scripts/gen_registry_canary.py`) takes every eval of the
   registry at two prompts and its lowest k, and `scripts/audit_endpoints.py`

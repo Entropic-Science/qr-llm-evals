@@ -137,6 +137,31 @@ def token_sequences(records: Iterable[Tier0Record]) -> dict[str, list[int]]:
     return {ref: [r.token_id for r in seq] for ref, seq in group_by_sample(records).items()}
 
 
+@dataclass(frozen=True, slots=True)
+class ChoiceEntropySummary:
+    """The tokens of a group that carry ``choice_entropy``, and their mean in nats."""
+
+    n_tokens: int
+    mean_nats: float
+
+    @property
+    def effective_choices(self) -> float:
+        """``exp`` of the mean: the effective number of choices (contract-notes decision 2)."""
+        return math.exp(self.mean_nats)
+
+
+def choice_entropy_summary(records: Iterable[Tier0Record]) -> ChoiceEntropySummary | None:
+    """Mean ``choice_entropy`` of the records that carry it; ``None`` when none does.
+
+    A record without the field (an older log, the API path) is not counted:
+    nothing is assumed for it.
+    """
+    values = [r.choice_entropy for r in records if r.choice_entropy is not None]
+    if not values:
+        return None
+    return ChoiceEntropySummary(n_tokens=len(values), mean_nats=math.fsum(values) / len(values))
+
+
 def records_from_rows(rows: Iterable[Mapping[str, Any]]) -> list[Tier0Record]:
     return [Tier0Record.model_validate(dict(row)) for row in rows]
 
@@ -187,9 +212,11 @@ def share_fields_set(record: Tier0Record, pool: FieldsSetPool) -> Tier0Record:
 
 __all__ = [
     "INDEPENDENT_TOLD_CELL",
+    "ChoiceEntropySummary",
     "TOKEN_ID_PREFIX",
     "FieldsSetPool",
     "SampleRefParts",
+    "choice_entropy_summary",
     "entropy_nats",
     "group_by_sample",
     "independent_streams",

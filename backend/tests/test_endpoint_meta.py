@@ -295,7 +295,8 @@ def test_a_designed_analysis_leaves_out_a_score_outside_the_registered_range(
     assert plan.design is not None and legacy_plan.design is None
     probe = plan.design.hypotheses[2]
     card, endpoint = probe.card_id, probe.endpoint
-    arms = sorted({arm for c in plan.contrasts for arm in (*c.a, *c.b)})
+    # The designed template's controls are same-route arms; Study 1's are seeded ones.
+    arms = sorted({arm for p in (plan, legacy_plan) for c in p.contrasts for arm in (*c.a, *c.b)})
     prompts, epochs = 12, 4
 
     def rows(arm: str, stray: float | None) -> list[dict[str, Any]]:

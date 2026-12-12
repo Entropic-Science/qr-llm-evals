@@ -415,7 +415,7 @@ def test_taints_are_on_disk_before_the_generation_row(tmp_path: Path) -> None:
     rs = h.run_store(tmp_path, config)
     engine = StubEngine()
     orch = h.orchestrator(rs, config, cards, engine)
-    ref = orch.plan_arm(config.arms[0])[0].sample_ref  # the first sample that is sent
+    ref = orch.schedule_order()[0].sample_ref  # the first sample that is sent
     engine.fallback_refs.add(ref)
 
     def disk_full(*args: Any, **kwargs: Any) -> int:
@@ -435,7 +435,11 @@ def test_taints_are_on_disk_before_the_generation_row(tmp_path: Path) -> None:
 def test_artifacts_with_flags_and_a_stop_are_byte_identical_with_and_without_a_sink(
     tmp_path: Path,
 ) -> None:
-    """One arm, so the order of every file is fixed; the run flags samples and then stops."""
+    """One arm and one sample at a time, so the order of every file is fixed.
+
+    The run flags samples and then stops. Its scenario needs the prompts in
+    order, so the run is one resumed on the per-arm loops.
+    """
     config, cards = h.study(seeded=0), {h.CARD: h.card(k=4)}
     replies = {
         f"{QRNG}/p1/0/told_qrng": Reply(text=""),
@@ -449,7 +453,7 @@ def test_artifacts_with_flags_and_a_stop_are_byte_identical_with_and_without_a_s
         raise RuntimeError("scorer is broken from the second prompt on")
 
     def go(root: Path, sink: Any) -> Any:
-        rs = h.run_store(root, config)
+        rs = h.per_arm_order(h.run_store(root, config))
         engine = StubEngine(script=_by_ref(replies), fallback_refs={f"{QRNG}/p1/1/told_prng"})
         orch = h.orchestrator(rs, config, cards, engine, sink=sink)
         h.with_task(orch, cards[h.CARD], score=score)
