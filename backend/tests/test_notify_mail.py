@@ -162,8 +162,15 @@ def test_a_missing_or_empty_password_file_is_a_mail_error(tmp_path: Path) -> Non
     assert opened == []  # no connection is opened without the password
     empty = tmp_path / "empty"
     empty.write_text("\n", encoding="utf-8")
+    if os.name == "posix":
+        empty.chmod(0o640)  # the mode is checked first; this test is about the content
     with pytest.raises(ValueError, match="empty"):
         read_password(empty)
+    # Through the mailer it is a mail error like any other, and nothing is opened.
+    sender, opened = mailer(tmp_path, FakeSmtp(), password_file=str(empty))
+    with pytest.raises(MailError, match="password file: ValueError"):
+        sender.send(Mail((ADMIN,), "s", "b"))
+    assert opened == []
 
 
 @pytest.mark.skipif(os.name != "posix", reason="file modes are POSIX")

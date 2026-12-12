@@ -91,7 +91,15 @@ class World:
         if owner_email is not None:
             self.accounts.set_email(self.user.user_id, owner_email)
         self.relay = Relay()
-        self.outbox = Outbox(self.relay, retry_after_s=(30.0,), threaded=False, clock=lambda: NOW)
+        #: The outbox's clock, moved by hand: a real one makes the waits inexact.
+        self.elapsed = 0.0
+        self.outbox = Outbox(
+            self.relay,
+            retry_after_s=(30.0,),
+            threaded=False,
+            clock=lambda: NOW,
+            monotonic=lambda: self.elapsed,
+        )
         self.notices = Notices(self.settings, self.accounts, self.outbox, clock=lambda: NOW)
         self.config = h.study()
         self.cards = {h.CARD: h.card(judged=False)}
@@ -209,8 +217,10 @@ def test_a_relay_that_is_down_does_not_keep_the_run_from_pausing(world: World) -
     assert (delivery.state, delivery.attempts) == ("queued", 1)
     assert delivery.error == "connect: ConnectionRefusedError"
     world.relay.down = False
-    world.outbox._monotonic = lambda: 1e12  # the wait is over
-    world.outbox.pump()
+    world.elapsed = 29.0
+    assert world.outbox.pump() == 1.0 and world.relay.sent == []  # not before its wait is over
+    world.elapsed = 30.0
+    assert world.outbox.pump() is None
     assert world.notices.deliveries("run1")[0].state == "sent" and len(world.relay.sent) == 1
 
 
