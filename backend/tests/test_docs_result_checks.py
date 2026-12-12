@@ -190,7 +190,12 @@ _WORDS = {2: "two", 3: "three", 8: "eight", 10: "ten", 20: "twenty"}
 #: in the catalogue has to change in the guide.
 _GUIDE_NUMBERS: dict[str, tuple[int, ...]] = {
     "generation_errors": (rc.GENERATION_ERRORS_STREAK, rc.SHARE_WINDOW),
-    "entropy_degraded": (rc.ENTROPY_DEGRADED_STREAK, rc.ENTROPY_PROBE_STREAK),
+    "entropy_degraded": (
+        rc.ENTROPY_DEGRADED_STREAK,
+        rc.ENTROPY_PROBE_STREAK,
+        rc.SHARE_WINDOW,
+        rc.ENTROPY_WATCH_S,
+    ),
     "tier0_failed": (rc.TIER0_FAILED_STREAK,),
     "scorer_errors": (rc.SCORER_ERRORS_STREAK,),
     "empty_outputs": (
@@ -205,6 +210,9 @@ _GUIDE_NUMBERS: dict[str, tuple[int, ...]] = {
     "judge_unusable": (rc.JUDGE_UNUSABLE_STREAK, rc.SHARE_WINDOW),
     "nothing_judged": (rc.NOTHING_JUDGED_FIRST,),
     "judge_phase_error": (),
+    "engine_unreachable": (rc.ENGINE_UNREACHABLE_S,),
+    "no_progress": (rc.NO_PROGRESS_S, rc.FREEZE_ALLOWANCE_S),
+    "disk_low": (rc.DISK_MIN_FREE_GIB, 2 * rc.DISK_MIN_FREE_GIB),
 }
 
 
@@ -228,6 +236,8 @@ def test_the_guide_gives_each_rule_its_real_thresholds(guide: str, rule: str) ->
         assert re.search(said, entry, re.IGNORECASE), f"{rule}: {number} is not stated"
     if rule == "unfinished":
         assert f"{rc.UNFINISHED_MAX_SHARE * 100:g}%" in entry
+    if rule == "entropy_degraded":
+        assert f"{rc.ENTROPY_SHARE_FRACTION * 100:g}%" in entry
 
 
 def test_the_guide_says_what_the_run_page_and_the_server_say(guide: str) -> None:

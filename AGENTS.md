@@ -52,7 +52,7 @@ re-implement a field in a view.
 ```
 config, client, keys, cards, models,  layer 0: no internal imports except config
 accounts
-tier0, store, prereg                  layer 1
+tier0, store, prereg, notify          layer 1
 runner, inspect_bridge, supervised    layer 2
 analysis                              layer 2: imports store/cards/tier0 only; analysis.stats is a leaf
 api                                   top: nothing imports api
@@ -115,6 +115,33 @@ runner/orchestrator.py,     layer 2: raise the flags, write the taints and flags
 runner/judge_phase.py       store the Halt and pause; a resume builds a new orchestrator and Breaker
 api/routes/run_health.py    GET /runs/{id}/health and the per-run counts, kept until a file changes
 ```
+
+Where the watchdog and the notices sit (`docs/ANALYSIS_PLAN.md`, "Stop
+rules"; `docs/SETUP_GUIDE.md`, "Notices by mail and the box watchdog"):
+
+```
+cards/result_checks.py      the watchdog's thresholds and rules (engine_unreachable, no_progress,
+                            disk_low, two clauses of entropy_degraded) and the Breaker's watch_*
+                            methods: the watchdog measures, the Breaker decides
+runner/watchdog.py          layer 2: Watchdog, a thread beside a running run that looks at the engine's
+                            health, its entropy check, token progress (read from the run's events
+                            through a tap on the sink) and the data disk; Watched wraps an
+                            orchestrator with it. Its one hook in the orchestrator is stop_for()
+notify/                     layer 1, config and cards only: mail.py (smtplib to a relay; the password
+                            is read from its file at each send and kept nowhere), outbox.py (a
+                            thread, retries, what became of each notice), messages.py (every text),
+                            watch.py (the box watchdog, run by a systemd timer),
+                            `python -m qr_llm_evals.notify test|watch`
+api/notices.py              top: who is told about which run. A tap on the run's event sink queues a
+                            notice for check.stopped and for run.state complete or needs_keys; the
+                            lifespan reports the runs a restart interrupted
+```
+
+A notice never changes a run: a stop is stored and the run pauses whether or
+not a mail goes out, `Outbox.submit` never blocks or raises, and nothing
+under `runner/` knows that mail exists. The SMTP password is never a
+setting, an attribute, a log line or a field of a record (invariant 3): only
+the path of its file is configuration.
 
 Where the group phase sits (`docs/ANALYSIS_PLAN.md`, "Limits of designed
 studies"; `docs/add-an-eval.md`, "An outcome over several replies"):

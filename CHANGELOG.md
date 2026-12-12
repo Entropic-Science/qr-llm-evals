@@ -6,6 +6,33 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- A watchdog stops a run that no single sample shows to be broken. Beside
+  every running run a thread looks each 15 seconds at the engine's health
+  route, the engine's entropy check, the time since any reply received a
+  token and the free space of the data disk. Three stop rules are new:
+  `engine_unreachable` (no good answer for 120 seconds while replies are
+  generated), `no_progress` (no token on any reply for 300 seconds, or 1800
+  seconds while the engine holds research replies back for a person who
+  chats) and `disk_low` (less than 10 GiB free). `entropy_degraded` gains two
+  clauses: at least 10% of an arm's last 40 completed samples tainted for the
+  entropy source, and the entropy check degraded for 120 seconds. Each is a
+  stop like any other: a stored halt, the run paused, nothing removed, and
+  only the host resumes. `CHECKS_VERSION` is 3.
+- Notices by mail. The operator and the account that launched a run get a
+  mail when a check or the watchdog stops it, when it completes, needs a key,
+  ends on an unexpected error, is paused for a spent quota or was interrupted
+  by a restart. Mail goes through an SMTP relay with the standard library;
+  the password lives in a root-owned file and nowhere else. A mail that
+  fails is tried again and never holds a run up; the run page lists the
+  notices of a run. Mail is off until `QR_EVALS_MAIL_ENABLED=1`. An account
+  sets its address on the Account page (`POST /me/email`), and
+  `python -m qr_llm_evals.notify test` sends a test mail.
+- A box watchdog. A systemd timer runs `python -m qr_llm_evals.notify watch`
+  every two minutes: it looks at the harness, the engine, the entropy check,
+  the systemd units and the disk from outside the backend, and mails the
+  operator once when a problem begins and once when it is over.
+  `scripts/deploy.sh` installs it.
+
 - The judge phase judges an eval matched set by matched set, in the order of
   the schedule, and no longer arm by arm, so a change at the judge's provider
   during the hours of judging reaches every arm alike. Several judge calls run

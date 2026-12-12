@@ -211,6 +211,27 @@ def trips() -> dict[str, rc.Trip]:
     b = breaker()
     out["judge_phase_error/run"] = first_trip([b.judge_phase_error("KeyError")])
 
+    # The watchdog's rules: it hands the Breaker a duration or a number, not a sample.
+    b = breaker()
+    out["entropy_degraded/share"] = first_trip(
+        b.feed_generation(gen("qrng", n, taints=["engine_fallback"] if n % 10 == 0 else []))
+        for n in range(rc.SHARE_WINDOW)
+    )
+    b = breaker()
+    out["entropy_degraded/watch"] = first_trip([b.watch_entropy(rc.ENTROPY_WATCH_S + 15)])
+    b = breaker()
+    out["engine_unreachable/run"] = first_trip(
+        [b.watch_engine(rc.ENGINE_UNREACHABLE_S + 15, "HTTP 503")]
+    )
+    b = breaker()
+    out["no_progress/silent"] = first_trip([b.watch_progress(rc.NO_PROGRESS_S, 6, frozen=False)])
+    b = breaker()
+    out["no_progress/frozen"] = first_trip(
+        [b.watch_progress(rc.FREEZE_ALLOWANCE_S, 6, frozen=True)]
+    )
+    b = breaker()
+    out["disk_low/run"] = first_trip([b.watch_disk(7 * 2**30, "judge")])
+
     missing = set(rc.STOP_RULES) - {key.split("/")[0] for key in out}
     assert not missing, missing
     return out
