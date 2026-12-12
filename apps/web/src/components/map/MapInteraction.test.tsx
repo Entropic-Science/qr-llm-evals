@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { useRef } from "react";
 import { afterEach, vi } from "vitest";
 import { api } from "../../lib/api";
-import { studyOneTemplate, type WizardStudyConfig } from "../../lib/config-store";
+import { studyTemplate, type WizardStudyConfig } from "../../lib/config-store";
 import { lineage, visible } from "../../lib/map/graph";
 import { layoutGraph } from "../../lib/map/layout";
 import { buildNotes, layoutNotes } from "../../lib/map/notes";
@@ -48,7 +48,7 @@ function Shell() {
   </div>;
 }
 
-function renderMap(config: WizardStudyConfig = studyOneTemplate()) {
+function renderMap(config: WizardStudyConfig = studyTemplate()) {
   storeDraft(config);
   return render(<StudyProvider steps={STEPS}><Shell /></StudyProvider>);
 }
@@ -232,7 +232,7 @@ describe("study map: the popover of a node", () => {
     renderMap();
     fireEvent.click(title("family"));
     const sheet = popover()!;
-    const { graph } = build(studyOneTemplate());
+    const { graph } = build(studyTemplate());
     const box = layoutGraph(graph).boxes["family"]!;
     expect(world().contains(sheet)).toBe(true);
     expect(sheet).toHaveAttribute("data-side", "below");
@@ -328,7 +328,7 @@ describe("study map: after a jump from a popover", () => {
     await jumpToH3();
     // The jump itself: the test is on screen, at reading size.
     const at = camera();
-    const box = layoutGraph(build(studyOneTemplate()).graph, new Set([PROBE]))!.boxes["test:H3"]!;
+    const box = layoutGraph(build(studyTemplate()).graph, new Set([PROBE]))!.boxes["test:H3"]!;
     expect(at.k).toBeGreaterThanOrEqual(1);
     expect(at.x + box.x * at.k).toBeGreaterThanOrEqual(0);
     expect(at.x + (box.x + box.w) * at.k).toBeLessThanOrEqual(VIEW.w);
@@ -455,7 +455,7 @@ describe("study map: a popover whose node an edit takes away", () => {
 describe("study map: marginal notes", () => {
   it("pencils the settings that are no node of their own beside their station or node, with their state", () => {
     renderMap();
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     const { graph, problems, recs } = build(config);
     const notes = buildNotes(graph, config, recs, problems);
     const boxes = layoutNotes(notes, layoutGraph(graph));
@@ -508,7 +508,7 @@ describe("study map: marginal notes", () => {
     expect(people).not.toHaveClass("has-error");
     // The error is gone from the study's node; its warnings stay. (The count was pinned at one before the setup
     // gained warnings about the pre-registration.)
-    const left = build({ ...studyOneTemplate(), contact: "lab@example.org" }).problems.filter((problem) => problem.nodeId === "study");
+    const left = build({ ...studyTemplate(), contact: "lab@example.org" }).problems.filter((problem) => problem.nodeId === "study");
     expect(left.every((problem) => problem.severity === "warning")).toBe(true);
     expect(left.length).toBeGreaterThanOrEqual(1);
     expect(nodeEl("study")!.querySelector(".map-node__problems")).toHaveTextContent(`!${left.length}`);
@@ -555,7 +555,7 @@ describe("study map: marginal notes", () => {
 describe("study map: lineage", () => {
   it("lights everything upstream and downstream of the node under the pointer and quiets the rest", () => {
     renderMap();
-    const { graph } = build(studyOneTemplate());
+    const { graph } = build(studyTemplate());
     const drawn = visible(graph, NONE, "design");
     const line = lineage(drawn, "test:H3");
     expect(world()).not.toHaveClass("has-lineage");
@@ -649,7 +649,7 @@ describe("study map: lineage", () => {
     fireEvent.click(stamps[0]!.querySelector("button")!);
     expect(popover()).toHaveAttribute("data-sheet", "verdict:H3");
 
-    const { graph } = build(studyOneTemplate());
+    const { graph } = build(studyTemplate());
     const note = nodeEl("family")!.querySelector(".map-node__note")!;
     expect(note).toHaveTextContent(graph.nodes.find((node) => node.id === "family")!.describes);
     expect(note).toHaveAttribute("aria-hidden", "true");
@@ -662,7 +662,7 @@ describe("study map: the pointer", () => {
     renderMap();
     frames.draw();
     frames.request.mockClear();
-    const { graph, problems, recs } = build(studyOneTemplate());
+    const { graph, problems, recs } = build(studyTemplate());
     const layout = layoutGraph(graph);
     const box = layout.boxes[DECK]!;
     const leaning = () => [...world().querySelectorAll<HTMLElement>(".map-node, .map-marginal")].filter((element) => element.style.getPropertyValue("--near-x") !== "");
@@ -687,7 +687,7 @@ describe("study map: the pointer", () => {
     expect(frames.request).toHaveBeenCalledTimes(1);
 
     // A note shies the other way.
-    const notes = layoutNotes(buildNotes(graph, studyOneTemplate(), recs, problems), layout);
+    const notes = layoutNotes(buildNotes(graph, studyTemplate(), recs, problems), layout);
     const noteBox = notes["note:people"]!;
     fireEvent.pointerMove(viewport(), { ...onScreen({ x: noteBox.x + noteBox.w + 30, y: noteBox.y + noteBox.h / 2 }), pointerType: "mouse" });
     frames.draw();
@@ -707,7 +707,7 @@ describe("study map: the pointer", () => {
     renderMap();
     frames.draw();
     frames.request.mockClear();
-    const box = layoutGraph(build(studyOneTemplate()).graph).boxes[DECK]!;
+    const box = layoutGraph(build(studyTemplate()).graph).boxes[DECK]!;
     fireEvent.pointerMove(viewport(), { ...onScreen({ x: box.x + box.w + 30, y: box.y + box.h / 2 }), pointerType: "touch" });
     frames.draw();
     expect(frames.request).not.toHaveBeenCalled();
@@ -727,7 +727,7 @@ describe("study map: the pointer", () => {
     expect(onViewport).toContain("wheel");
     expect(onViewport).not.toContain("pointermove");
     expect(onViewport).not.toContain("pointerleave");
-    const box = layoutGraph(build(studyOneTemplate()).graph).boxes[DECK]!;
+    const box = layoutGraph(build(studyTemplate()).graph).boxes[DECK]!;
     fireEvent.pointerMove(viewport(), { ...onScreen({ x: box.x + box.w + 30, y: box.y + box.h / 2 }), pointerType: "mouse" });
     frames.draw();
     expect(frames.request).not.toHaveBeenCalled();
@@ -826,7 +826,7 @@ describe("study map: the outline", () => {
 
   it("says nothing of verdicts in the outline of a study on the fixed Study 1 plan", () => {
     stubMedia((query) => query.includes("max-width: 760px"));
-    renderMap({ ...studyOneTemplate(), design: null });
+    renderMap({ ...studyTemplate(), design: null });
     const aside = document.querySelector<HTMLDetailsElement>(".map-outline__station[data-station='measures'] > details.map-outline__fold")!;
     expect(aside.querySelector("summary")).toHaveTextContent(/^\d+ more$/);
     expect(document.querySelector(".map-outline")!.textContent).not.toMatch(/without a verdict|for exploration|· exploratory/);

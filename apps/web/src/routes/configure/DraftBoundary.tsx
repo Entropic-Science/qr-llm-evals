@@ -3,7 +3,7 @@ import { Component, type ReactNode } from "react";
 interface DraftBoundaryProps {
   /** The study being drawn. A new study gets a fresh attempt. */
   resetKey: unknown;
-  /** Puts the Study 1 template in place of the study that could not be drawn. */
+  /** Puts the template in place of the study that could not be drawn. */
   onLoadTemplate: () => void;
   children: ReactNode;
 }
@@ -28,8 +28,8 @@ export class DraftBoundary extends Component<DraftBoundaryProps, { failedFor: un
   override render() {
     if (!this.state.failed) return this.props.children;
     return <div className="draft-failure" role="alert">
-      <p>This draft could not be drawn. Load the Study 1 template.</p>
-      <button className="button button--secondary" type="button" onClick={this.props.onLoadTemplate}>Load the Study 1 template</button>
+      <p>This draft could not be drawn. Load the template.</p>
+      <button className="button button--secondary" type="button" onClick={this.props.onLoadTemplate}>Load the template</button>
     </div>;
   }
 }

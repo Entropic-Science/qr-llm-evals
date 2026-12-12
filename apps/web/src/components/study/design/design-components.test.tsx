@@ -4,7 +4,7 @@ import { cards, type HypothesisPlan } from "@qr-evals/contracts";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach } from "vitest";
 import { setCardItems, setClaim, setSensitivityEpsilon } from "../../../lib/config-edits";
-import { studyOneTemplate, type WizardStudyConfig } from "../../../lib/config-store";
+import { studyTemplate, type WizardStudyConfig } from "../../../lib/config-store";
 import { draftHypotheses, familySizes } from "../../../lib/design";
 import { UNREACHABLE_TEXT as MAP_UNREACHABLE_TEXT } from "../../../lib/map/graph";
 import { rate, REC_STATES } from "../../../lib/recommendations";
@@ -19,7 +19,7 @@ import { UNREACHABLE_TEXT, VERDICT_MEANING, VERDICT_ORDER, verdictReach } from "
 
 afterEach(cleanup);
 
-const template = studyOneTemplate();
+const template = studyTemplate();
 const [ks, mmd, probe] = draftHypotheses(template, cards) as [HypothesisPlan, HypothesisPlan, HypothesisPlan];
 
 /** Study 1 with its ε 0.10 arm switched on and the absence of a difference claimed. */

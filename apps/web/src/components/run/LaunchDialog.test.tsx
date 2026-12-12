@@ -2,7 +2,7 @@ import type { LaunchResponse, PreregRenderResponse, ReadinessReport, StudyConfig
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 import { api, ApiError } from "../../lib/api";
-import { studyOneTemplate } from "../../lib/config-store";
+import { studyTemplate } from "../../lib/config-store";
 import { clearSession, getSession, setSession } from "../../lib/session";
 import { authResponse } from "../../lib/session-fixture";
 import { LaunchDialog } from "./LaunchDialog";
@@ -12,7 +12,7 @@ function memoryStorage(): Storage {
   return { get length() { return values.size; }, clear: () => values.clear(), getItem: (key) => values.get(key) ?? null, key: (index) => [...values.keys()][index] ?? null, removeItem: (key) => { values.delete(key); }, setItem: (key, value) => { values.set(key, value); } };
 }
 
-const config = studyOneTemplate() as StudyConfig;
+const config = studyTemplate() as StudyConfig;
 const launched: LaunchResponse = { run_id: "run_1", study_id: "study_1", host_token: "host_" + "token", join_code: null, prereg_stale: false };
 
 function open(handlers: { onClearKeys?: () => void; onLaunched?: (runId: string) => void } = {}) {

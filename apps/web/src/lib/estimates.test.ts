@@ -24,6 +24,14 @@ describe("estimate parity fixtures", () => {
   });
 });
 
+describe("what the estimate says of itself", () => {
+  it("promises no refinement by a pilot: nothing reads a pilot's token counts back", () => {
+    const { caveats } = estimateSelection(cards.slice(0, 1), { modelId: "qr-llm", tpsByModel: { "qr-llm": 40 } }).assumptions as { caveats: string[] };
+    expect(caveats[0]).toBe("Token counts are registry estimates per arm. No pilot and no run changes them.");
+    expect(caveats.join(" ")).not.toMatch(/pilot (refines|updates|corrects)/);
+  });
+});
+
 describe("the prompt count a study may set", () => {
   // Mirrors Dataset.items_ceiling: a derived card's items are a default cap a study may raise.
   it("has no ceiling on a derived card and the card's own count elsewhere", () => {

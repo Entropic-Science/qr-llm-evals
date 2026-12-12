@@ -1,7 +1,7 @@
 import { cards } from "@qr-evals/contracts";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
-import { studyOneTemplate } from "../lib/config-store";
+import { studyTemplate } from "../lib/config-store";
 import { estimateSelection } from "../lib/estimates";
 import { rate, recFor } from "../lib/recommendations";
 import { FAMILIES_NOTE, EstimateTotals, type EvidencePreview } from "./EstimateTotals";
@@ -11,7 +11,7 @@ afterEach(cleanup);
 const estimate = () => estimateSelection(cards.filter((card) => card.id === "self_referential_probe"), { modelId: "qr-llm", tpsByModel: { "qr-llm": 400 } });
 
 function evidence(overrides: Partial<EvidencePreview> = {}): EvidencePreview {
-  const recs = rate(studyOneTemplate(), cards);
+  const recs = rate(studyTemplate(), cards);
   return {
     designed: true,
     hypotheses: 2,

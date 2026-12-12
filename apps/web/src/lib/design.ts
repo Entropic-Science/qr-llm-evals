@@ -49,15 +49,14 @@ export const CONTROL_PERMUTATIONS_PER_LEVEL = 2;
 export const PREFERRED_EPSILON = 0.10;
 
 // The two tables of `cards/statistical_plan.py` that name an endpoint's test. They are not part of the
-// generated contracts; the `ineligible_reason` vectors of design.json print the test of every headline
-// endpoint, so a row that drifts from the backend fails the parity test.
-const PRIMARY_TESTS: readonly (readonly [cardId: string, endpoint: string, test: string])[] = [
+// generated contracts; `backend-parity.test.ts` compares both with the backend's, row for row.
+export const PRIMARY_TESTS: readonly (readonly [cardId: string, endpoint: string, test: string])[] = [
   ["tier0_pit_residuals", "pit_ks_two_sample", "ks_two_sample"],
   ["tier0_mmd_hamming", "mmd_hamming", "mmd_hamming_permutation"],
   ["unpredictabench", "ks100_pass_rate", "paired_permutation"],
   ["novelty_bench", "distinct_k", "paired_permutation"],
 ];
-const SPECIAL_TESTS: readonly (readonly [cardId: string, endpoint: string, test: string])[] = [
+export const SPECIAL_TESTS: readonly (readonly [cardId: string, endpoint: string, test: string])[] = [
   ["tier0_pit_residuals", "pit_ks_one_sample", "ks_uniform"],
   ["tier0_pit_residuals", "pit_anderson_darling", "anderson_darling_uniform"],
   ["tier0_pit_residuals", "pit_lag1_autocorr", "lag1_autocorrelation"],

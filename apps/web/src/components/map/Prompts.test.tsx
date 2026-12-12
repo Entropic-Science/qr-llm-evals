@@ -2,7 +2,7 @@ import type { CardItem, CardItemsResponse } from "@qr-evals/contracts";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 import { ApiError, api } from "../../lib/api";
-import { studyOneTemplate, type WizardStudyConfig } from "../../lib/config-store";
+import { studyTemplate, type WizardStudyConfig } from "../../lib/config-store";
 import type { MapNode } from "../../lib/map/graph";
 import { PROMPT_ROWS_MOUNTED, PROMPT_ROW_H } from "../../lib/map/prompts";
 import { build, fixtureCase } from "../../lib/map/test-fixtures";
@@ -44,7 +44,7 @@ function unlisted(source: CardItemsResponse["source"], reason: string | null = n
   }));
 }
 
-function cardNode(cardId: string, config: WizardStudyConfig = studyOneTemplate()) {
+function cardNode(cardId: string, config: WizardStudyConfig = studyTemplate()) {
   const { graph } = build(config);
   const node = graph.nodes.find((candidate) => candidate.id === `card:${cardId}`);
   if (!node) throw new Error(`the study has no eval ${cardId}`);
@@ -67,7 +67,7 @@ function scrollTo(element: HTMLElement, top: number) {
 }
 /** A study that runs only the first `items` prompts of an eval. */
 function withPrompts(cardId: string, items: number): WizardStudyConfig {
-  const config = studyOneTemplate();
+  const config = studyTemplate();
   return { ...config, cards: config.cards.map((selection) => (selection.card_id === cardId ? { ...selection, overrides: { ...selection.overrides, items } } : selection)) };
 }
 
@@ -359,7 +359,7 @@ describe("prompts that cannot be listed", () => {
 
   it("does not ask for the prompts of an eval the registry does not have", () => {
     const call = vi.spyOn(api, "cardItems");
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     renderDeck("not_in_the_registry", { ...config, cards: [...config.cards, { card_id: "not_in_the_registry" }] });
     expect(deck()).toHaveAttribute("data-prompts", "unknown");
     expect(deck()).toHaveTextContent("This eval is not in the registry of this page, so its prompts cannot be listed.");

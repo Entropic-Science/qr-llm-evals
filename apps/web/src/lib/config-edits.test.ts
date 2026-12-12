@@ -4,7 +4,7 @@ import {
   declareDesign, recommendedRepetitions, removeDesign, setAlpha, setCardItems, setCardK, setCardMaxTokens, setClaim, setCreatedAt, setMargin, setModelField,
   setSensitivityEpsilon, setSupervised, setTitle, toggleCard, toggleConfirmatory, useRecommended,
 } from "./config-edits";
-import { parseStudyConfig, studyOneTemplate, type WizardStudyConfig } from "./config-store";
+import { parseStudyConfig, studyTemplate, type WizardStudyConfig } from "./config-store";
 import { MAX_CONFIRMATORY, recommendDesign, recommendK } from "./design";
 import { problems } from "./problems";
 import { rate, recFor } from "./recommendations";
@@ -19,7 +19,7 @@ const recommend = (path: string, config: WizardStudyConfig) => useRecommended(pa
 
 describe("config edits", () => {
   it("never change the study they are given", () => {
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     const before = JSON.stringify(config);
     setTitle(config, "x");
     setCardK(config, PROBE.card_id, 25);
@@ -31,7 +31,7 @@ describe("config edits", () => {
   });
 
   it("return the same study when nothing changes", () => {
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     expect(setCardK(config, PROBE.card_id, 24)).toBe(config);
     expect(setCardItems(config, PROBE.card_id, null)).toBe(config);
     expect(setCardItems(config, "tier0_pit_residuals", null)).toBe(config);
@@ -51,7 +51,7 @@ describe("config edits", () => {
   });
 
   it("set and clear an override, keeping the other one", () => {
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     const fewer = setCardItems(config, PROBE.card_id, 12);
     expect(overrides(fewer, PROBE.card_id)).toEqual({ k: 24, items: 12 });
     expect(overrides(setCardItems(fewer, PROBE.card_id, null), PROBE.card_id)).toEqual({ k: 24, items: null });
@@ -59,7 +59,7 @@ describe("config edits", () => {
   });
 
   it("set a token limit as a key of its own and take it back by removing the key, never by storing null", () => {
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     const before = JSON.stringify(config);
     // The template holds no token limit, not even an empty one.
     expect(before).not.toContain("max_tokens\":null");
@@ -90,7 +90,7 @@ describe("config edits", () => {
   });
 
   it("deselect an eval without rewriting the design, and select it again", () => {
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     const without = toggleCard(config, PROBE.card_id);
     expect(without.cards.some((selection) => selection.card_id === PROBE.card_id)).toBe(false);
     expect(without.design).toBe(config.design);
@@ -98,7 +98,7 @@ describe("config edits", () => {
   });
 
   it("add and remove a deciding outcome, taking its margin with it, up to the limit", () => {
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     const added = setMargin(toggleConfirmatory(config, MEQ), MEQ, 0.05);
     expect(added.design?.confirmatory.at(-1)).toEqual(MEQ);
     expect(added.design?.margins).toEqual([{ ...MEQ, margin: 0.05 }]);
@@ -154,7 +154,7 @@ describe("declaring a design and taking it back", () => {
   });
 
   it("returns a designed study to the built-in plan by removing the design block and nothing else", () => {
-    const designed = studyOneTemplate();
+    const designed = studyTemplate();
     const back = removeDesign(designed);
     expect(back.design ?? null).toBeNull();
     expect({ ...back, design: designed.design }).toEqual(designed);
@@ -166,7 +166,7 @@ describe("declaring a design and taking it back", () => {
 
 describe("models and the record", () => {
   it("renames a model in the arms, the narrative model and the throughput that name it", () => {
-    const study: WizardStudyConfig = { ...studyOneTemplate(), estimates: { tps_by_model: { "qr-llm": 40 } } };
+    const study: WizardStudyConfig = { ...studyTemplate(), estimates: { tps_by_model: { "qr-llm": 40 } } };
     const renamed = setModelField(study, 0, { id: "qr-llm-v2" });
     expect(renamed.models.map((model) => model.id)).toEqual(["qr-llm-v2"]);
     expect(new Set(renamed.arms.map((arm) => arm.model))).toEqual(new Set(["qr-llm-v2"]));
@@ -180,7 +180,7 @@ describe("models and the record", () => {
   });
 
   it("changes another field of a model without touching the arms, and leaves a rename onto an id in use to the problem list", () => {
-    const study = studyOneTemplate();
+    const study = studyTemplate();
     const pinned = setModelField(study, 0, { checkpoint: "org/model@abc" });
     expect(pinned.arms).toBe(study.arms);
     expect(pinned.models[0]!.checkpoint).toBe("org/model@abc");
@@ -191,14 +191,14 @@ describe("models and the record", () => {
   });
 
   it("sets the configuration date to a moment, to the second and in UTC, in a form a study can hold", () => {
-    const stamped = setCreatedAt(studyOneTemplate(), new Date(Date.UTC(2026, 10, 22, 15, 4, 5, 678)));
+    const stamped = setCreatedAt(studyTemplate(), new Date(Date.UTC(2026, 10, 22, 15, 4, 5, 678)));
     expect(stamped.created_at).toBe("2026-11-22T15:04:05+00:00");
     expect(parseStudyConfig(stamped)).not.toBeNull();
   });
 });
 
 describe("useRecommended", () => {
-  const template = studyOneTemplate();
+  const template = studyTemplate();
   const design = template.design!;
 
   it("restores one design setting and leaves the others", () => {

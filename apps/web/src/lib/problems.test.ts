@@ -1,7 +1,7 @@
 import { cards, tokenLimits, type Arm, type StudyDesign } from "@qr-evals/contracts";
 import fixture from "../../../../packages/contracts/fixtures/design.json";
 import studyOneJson from "../../../../packages/contracts/fixtures/study1.json";
-import { parseStudyConfig, studyOneTemplate, type WizardStudyConfig } from "./config-store";
+import { parseStudyConfig, studyTemplate, type WizardStudyConfig } from "./config-store";
 import { REGISTRY_CODES, armContradictions, hasErrors, loadRefusals, problems, problemsFor, type Problem, type StepId } from "./problems";
 import { applyRoster, rosterFromArms, withEpsilon, type Roster } from "./roster";
 
@@ -24,7 +24,7 @@ const HASH = "a".repeat(64);
  * says about that is tested under "what the pre-registration will warn about".
  */
 function study(change: (config: WizardStudyConfig) => WizardStudyConfig = (config) => config): WizardStudyConfig {
-  const template = studyOneTemplate();
+  const template = studyTemplate();
   return change({
     ...template,
     contact: "study@example.org",
@@ -94,8 +94,8 @@ describe("problems, one case per code", () => {
     expect(problems(study(), cards)).toEqual([]);
   });
 
-  it("finds one error in the Study 1 template: the placeholder contact", () => {
-    const all = problems(studyOneTemplate(), cards);
+  it("finds one error in the template: the placeholder contact", () => {
+    const all = problems(studyTemplate(), cards);
     expect(all.filter((problem) => problem.severity === "error").map((problem) => problem.code)).toEqual(["review.contact_placeholder"]);
     expect(all.map((problem) => problem.code)).toEqual(["design.no_expectations", "review.contact_placeholder", "compare.checkpoint_unpinned", "instruments.assets_unpinned"]);
   });
@@ -483,7 +483,7 @@ describe("draft.invalid: a setting outside what a study can hold", () => {
 
 describe("what the pre-registration will warn about", () => {
   it("says of the template that its model has no checkpoint and its session assets no hashes, as warnings", () => {
-    const all = problems({ ...studyOneTemplate(), contact: "study@example.org", expectations: "x" }, cards);
+    const all = problems({ ...studyTemplate(), contact: "study@example.org", expectations: "x" }, cards);
     expect(all.map((problem) => [problem.code, problem.severity, problem.stepId, problem.path])).toEqual([
       ["compare.checkpoint_unpinned", "warning", "compare", "models[].checkpoint"],
       ["instruments.assets_unpinned", "warning", "instruments", "supervised.questionnaires_hash"],
@@ -739,7 +739,7 @@ describe("problems with a token limit", () => {
 describe("problems, as a list", () => {
   const everything = [
     ...cases.map((item) => structuredClone(item.config)),
-    studyOneTemplate(),
+    studyTemplate(),
     study(withItems(PROBE.card_id, 6)),
     study(withDesign({ confirmatory: [] })),
     study(withDesign({ claim: "difference_or_equivalence" })),
@@ -774,7 +774,7 @@ describe("problems, as a list", () => {
   });
 
   it("splits by step and knows an error from a warning", () => {
-    const all = problems(studyOneTemplate(), cards);
+    const all = problems(studyTemplate(), cards);
     expect(problemsFor("design", all).map((problem) => problem.code)).toEqual(["design.no_expectations"]);
     expect(problemsFor("review", all).map((problem) => problem.code)).toEqual(["review.contact_placeholder"]);
     expect(problemsFor("compare", all).map((problem) => problem.code)).toEqual(["compare.checkpoint_unpinned"]);
@@ -785,7 +785,7 @@ describe("problems, as a list", () => {
   });
 
   it("does not change the study it is given", () => {
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     const before = JSON.stringify(config);
     problems(config, cards);
     expect(JSON.stringify(config)).toBe(before);
