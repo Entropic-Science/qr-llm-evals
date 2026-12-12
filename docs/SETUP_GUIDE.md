@@ -691,21 +691,31 @@ by hand, so a web app that followed `main` ran ahead of it after every merge.
 `scripts/release.sh` pushes to `release` only after the box runs the commit
 (section 3, "Later releases"), and nothing else pushes there.
 
-To set it, once, in the Cloudflare dashboard:
+To set it, once:
 
-1. Open **Workers & Pages** and select the Worker `qr-llm-evals`.
-2. Open **Settings**, then **Build**.
-3. Under **Branch control**, choose `release` in the branch list in place of
+1. Create the branch, on your machine. The dashboard offers only branches
+   that exist on GitHub. This points `release` at the commit the box runs,
+   which is the web app that is live, so nothing changes for a visitor:
+
+   ```bash
+   bash scripts/release.sh --web
+   ```
+
+2. In the Cloudflare dashboard, open **Workers & Pages** and select the
+   Worker `qr-llm-evals`.
+3. Open **Settings**, then **Build**.
+4. Under **Branch control**, choose `release` in the branch list in place of
    `main`, and save.
-4. Leave **Enable Preview Builds** (the builds of non-production branches) as
+5. Leave **Enable Preview Builds** (the builds of non-production branches) as
    it is. With it on, a push to `main` or to a pull request branch builds a
    preview on its own `workers.dev` address and leaves
    `evals.entropic.science` alone.
 
-The branch must exist on GitHub before it can be chosen. Changing the
-setting builds nothing by itself; the next push to `release` does. Check
-afterwards, in the Worker's **Deployments** tab, that the active deployment
-is still the one from before the change.
+Do steps 2 to 5 before the next merge to `main`: until then a merge still
+deploys the web app. Cloudflare's documentation does not say whether
+changing the setting starts a build by itself. It makes no difference here,
+because `release` is at the commit that is already served. Check afterwards,
+in the Worker's **Deployments** tab, which commit the active deployment is of.
 
 In GitHub, protect the branch from a push by mistake if you like (Settings,
 Branches, a rule for `release`), but allow force pushes for the people who

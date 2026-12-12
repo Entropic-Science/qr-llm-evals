@@ -378,7 +378,9 @@ prune_releases
     # deploy.sh prunes after the new release is healthy; a rollback removes nothing.
     deploy, rollback = read("scripts/deploy.sh"), read("scripts/rollback.sh")
     assert deploy.index('activate "$RELEASE" "$OLD"') < deploy.index("prune_releases ||")
-    assert rollback.count("prune_releases") == 1  # its definition
+    # In rollback.sh the function is defined and never called.
+    assert "prune_releases() {" in rollback
+    assert not [ln for ln in rollback.splitlines() if re.match(r"\s*prune_releases\b(?!\(\))", ln)]
 
 
 def _refresh(release: Path, root: Path, *, active: bool = True) -> list[str]:
