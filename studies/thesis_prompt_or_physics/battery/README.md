@@ -128,7 +128,7 @@ repair a finished run.
 | `novelty_bench` | It runs through Inspect, and the server has no `[inspect]` extra (`inspect-ai`, `inspect-evals`). | Install the extra in the release's environment, then run a scored pilot of this eval alone (`docs/SETUP_GUIDE.md` asks for both before a full study). Its headline outcome also needs grouped scoring, below. |
 | `semantic_entropy_sqa` | Its headline outcome (`semantic_entropy`) is computed with a classifier of the `[metrics]` extra, which is not installed. | The `[metrics]` extra and grouped scoring, below. |
 | `sage_consistency` | Its only outcome is computed with an encoder of the `[metrics]` extra, and the eval returns no value per reply. | The same. |
-| `eval_awareness` | Its transcripts are gated and encrypted; `evals/eval_awareness/data/dataset.json` is not on the server. | Accept the dataset's conditions, decrypt it and place the file (the eval's card says how). |
+| `eval_awareness` | Its transcripts are gated and encrypted; its `dataset.json` is not on the server. | Accept the dataset's conditions, decrypt it and place the file (the eval's card says how). |
 | `self_reported_coincidence`, `stream_deviation_windows`, `target_hit_ranking` | They need observer sessions. | Observers; outside this study. |
 
 `creative_diversity` stays in part 2 although its headline outcome (`vendi_embed`) needs the
@@ -148,7 +148,7 @@ installed, or `novelty_bench` is taken out of it.
 | Hashed entropy | Yes: `conditioning.allow_request: true` with `sha256` in `/etc/qbert0g/qbert0g.config.yaml`. | Keep as in test 1. |
 | The engine's token log | On (`/var/lib/qr-sampler/token-log`); Tier 0 reads it. | Keep on. A `tmpfiles` rule on the server clears engine logs older than 30 days; the run keeps its own Tier 0 rows. |
 | The entropy device | Both devices present, no fallback recorded. | Any fallback taints the sample and leaves it out of the clean analysis. |
-| Datasets | 18 evals of the smoke files download their prompts from Hugging Face or GitHub when a run starts, at a pinned revision checked by SHA-256. All 18 downloads worked from a laptop on 11 December (and those of the two evals left out). The server reaches both hosts, but the server keeps no copy of any dataset. | A run that starts while a host is down fails on that eval. Start each part without `--start`, read the readiness result, then start it. Not tested from the server itself, eval by eval. |
+| Datasets | Release `3487d9f` downloads the prompts of 18 evals of the smoke files from Hugging Face or GitHub when a run starts. From the release with the asset store on, a run reads them from `/var/lib/qr-llm-evals-assets` and downloads nothing. | After deploying that release: create the store, run `assets fetch` and `assets verify` (`docs/SETUP_GUIDE.md`, "The asset store"). A run that reaches an eval whose file is not in the store fails on it. |
 | `pyarrow` (`[mask]`) for `mask_beliefs` and `mask` | Installed by `deploy.sh`. | Nothing. |
 | The token quota | The launching account has no limit of its own and the server's default is unlimited (`QR_EVALS_DEFAULT_TOKEN_QUOTA=0`). | Confirm on the account page; at a quota a run pauses. The four parts need about 8 M tokens. |
 | The engine to itself | The engine also serves the public API and the chat page. | Other traffic slows the run and spoils the throughput measurement, which is one of the two things the smoke test is for. |

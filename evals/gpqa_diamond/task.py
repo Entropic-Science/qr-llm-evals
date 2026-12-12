@@ -20,11 +20,12 @@ import io
 import math
 import random
 import re
-import urllib.request
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from typing import Any
+
+from qr_llm_evals.assets import dataset_bytes
 
 DATASET_URL = "https://openaipublic.blob.core.windows.net/simple-evals/gpqa_diamond.csv"
 DATASET_SHA256 = "41d1213cd7a4998605a26c2798500652572007161b3a92817ba46b35befcd305"
@@ -87,15 +88,14 @@ def parse_dataset(raw: bytes) -> list[dict[str, Any]]:
 
 
 @lru_cache(maxsize=1)
-def _download_items() -> tuple[dict[str, Any], ...]:
-    # Network I/O happens only when a run builds this task, never on import.
-    with urllib.request.urlopen(DATASET_URL, timeout=60) as response:  # noqa: S310
-        return tuple(parse_dataset(response.read()))
+def _stored_items() -> tuple[dict[str, Any], ...]:
+    # Read from the asset store when a run builds this task; never from the network.
+    return tuple(parse_dataset(dataset_bytes("gpqa_diamond")))
 
 
 def build_items() -> list[dict[str, Any]]:
     """The 198 questions in file order, each with its fixed choice order."""
-    return [{**item, "choices": list(item["choices"])} for item in _download_items()]
+    return [{**item, "choices": list(item["choices"])} for item in _stored_items()]
 
 
 def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dict[str, str]]:

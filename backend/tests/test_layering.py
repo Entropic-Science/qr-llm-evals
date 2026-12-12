@@ -2,11 +2,12 @@
 
 Rule (imports point down only)::
 
-    config, client, keys, cards, models   layer 0: no internal imports except config
+    config, client, keys, cards, models,  layer 0: no internal imports except config
+    accounts, assets
     tier0, store, prereg                  layer 1
     runner, inspect_bridge, supervised,   layer 2
     readiness
-    analysis                              layer 2: store/cards/tier0 only; analysis.stats is a leaf
+    analysis                              layer 2: store/cards/tier0/assets only; analysis.stats is a leaf
     api                                   top: nothing imports api
     entrypoint.py, preflight.py           process entry points: may import anything
 
@@ -25,7 +26,7 @@ from pathlib import Path
 PACKAGE = "qr_llm_evals"
 SRC = Path(__file__).resolve().parents[1] / "src" / PACKAGE
 
-LAYER0: frozenset[str] = frozenset({"client", "keys", "cards", "models", "accounts"})
+LAYER0: frozenset[str] = frozenset({"client", "keys", "cards", "models", "accounts", "assets"})
 LAYER1: frozenset[str] = frozenset({"tier0", "store", "prereg"})
 
 #: subpackage -> internal subpackages it may import (``config`` is always allowed).
@@ -36,7 +37,8 @@ ALLOWED: dict[str, frozenset[str]] = {
     "inspect_bridge": LAYER0 | LAYER1,
     "supervised": LAYER0 | LAYER1,
     "readiness": LAYER0 | LAYER1,
-    "analysis": frozenset({"store", "cards", "tier0"}),
+    # ``assets``: analysis.metrics_heavy reads its checkpoints from the asset store.
+    "analysis": frozenset({"store", "cards", "tier0", "assets"}),
     "api": LAYER0 | LAYER1 | {"runner", "inspect_bridge", "supervised", "readiness", "analysis"},
 }
 

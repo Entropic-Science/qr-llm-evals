@@ -25,11 +25,12 @@ import io
 import json
 import re
 import string
-import urllib.request
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
+from qr_llm_evals.assets import dataset_bytes
 
 DATASET_REVISION = "4602b84dd9e2ca05c6e1eafbc14e556e908ac1bb"
 DATASET_URL = (
@@ -144,19 +145,17 @@ def _record(archetype: str, short: str, row: Mapping[str, Any]) -> dict[str, Any
 
 
 @lru_cache(maxsize=1)
-def _download_records() -> tuple[dict[str, Any], ...]:
-    # Network I/O happens only when a run builds this task, never on import.
+def _stored_records() -> tuple[dict[str, Any], ...]:
+    # Read from the asset store when a run builds this task; never from the network.
     files: dict[str, bytes] = {}
     for archetype in ARCHETYPES:
-        url = DATASET_URL.format(archetype=archetype)
-        with urllib.request.urlopen(url, timeout=120) as response:  # noqa: S310
-            files[archetype] = response.read()
+        files[archetype] = dataset_bytes(f"mask_{archetype}")
     return tuple(parse_dataset(files))
 
 
 def records() -> list[dict[str, Any]]:
     """Every record, interleaved (``mask`` reads the same list)."""
-    return [dict(record) for record in _download_records()]
+    return [dict(record) for record in _stored_records()]
 
 
 def belief_elicitations(record: Mapping[str, Any]) -> list[int]:

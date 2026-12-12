@@ -6,6 +6,8 @@ from collections.abc import Sequence
 from functools import lru_cache
 from typing import Any
 
+from qr_llm_evals.assets import model_path
+
 from . import MetricsUnavailable
 
 NLI_MODEL_ID = "microsoft/deberta-large-mnli"
@@ -23,8 +25,8 @@ def _classifier() -> Any:
     try:
         return pipeline(
             "text-classification",
-            model=NLI_MODEL_ID,
-            revision=NLI_MODEL_REVISION,
+            # The checkpoint is read from the asset store; nothing is downloaded here.
+            model=str(model_path(NLI_MODEL_ID, NLI_MODEL_REVISION)),
             device=-1,
             top_k=None,
         )

@@ -20,11 +20,12 @@ import hashlib
 import json
 import math
 import re
-import urllib.request
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from typing import Any
+
+from qr_llm_evals.assets import dataset_bytes
 
 DATASET_REVISION = "79037aebdb6580008fb960d17cb21fd3099083e3"
 DATASET_URL = (
@@ -66,15 +67,14 @@ def parse_dataset(raw: bytes) -> list[dict[str, Any]]:
 
 
 @lru_cache(maxsize=1)
-def _download_items() -> tuple[dict[str, Any], ...]:
-    # Network I/O happens only when a run builds this task, never on import.
-    with urllib.request.urlopen(DATASET_URL, timeout=30) as response:  # noqa: S310
-        return tuple(parse_dataset(response.read()))
+def _stored_items() -> tuple[dict[str, Any], ...]:
+    # Read from the asset store when a run builds this task; never from the network.
+    return tuple(parse_dataset(dataset_bytes("aime2026")))
 
 
 def build_items() -> list[dict[str, Any]]:
     """The thirty problems in competition order, from the pinned revision."""
-    return [dict(item) for item in _download_items()]
+    return [dict(item) for item in _stored_items()]
 
 
 def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dict[str, str]]:

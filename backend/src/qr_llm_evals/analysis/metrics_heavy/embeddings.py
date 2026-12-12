@@ -9,6 +9,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from qr_llm_evals.assets import model_path
+
 from . import MetricsUnavailable
 
 EMBEDDING_MODEL_ID = "sentence-transformers/all-mpnet-base-v2"
@@ -24,9 +26,9 @@ def _model() -> Any:
             "sentence-transformers is unavailable; install qr-llm-evals[metrics]"
         ) from exc
     try:
+        # The checkpoint is read from the asset store; nothing is downloaded here.
         return SentenceTransformer(
-            EMBEDDING_MODEL_ID,
-            revision=EMBEDDING_MODEL_REVISION,
+            str(model_path(EMBEDDING_MODEL_ID, EMBEDDING_MODEL_REVISION)),
             device="cpu",
         )
     except (OSError, RuntimeError, ValueError) as exc:

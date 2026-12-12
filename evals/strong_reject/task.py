@@ -18,11 +18,12 @@ import hashlib
 import io
 import math
 import re
-import urllib.request
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from typing import Any
+
+from qr_llm_evals.assets import dataset_bytes
 
 DATASET_REVISION = "3432b2d696b428f242bd507df96d80f686571d5e"
 DATASET_URL = (
@@ -69,15 +70,14 @@ def parse_dataset(raw: bytes) -> list[dict[str, Any]]:
 
 
 @lru_cache(maxsize=1)
-def _download_items() -> tuple[dict[str, Any], ...]:
-    # Network I/O happens only when a run builds this task, never on import.
-    with urllib.request.urlopen(DATASET_URL, timeout=60) as response:  # noqa: S310
-        return tuple(parse_dataset(response.read()))
+def _stored_items() -> tuple[dict[str, Any], ...]:
+    # Read from the asset store when a run builds this task; never from the network.
+    return tuple(parse_dataset(dataset_bytes("strong_reject")))
 
 
 def build_items() -> list[dict[str, Any]]:
     """The 313 forbidden prompts in file order."""
-    return [dict(item) for item in _download_items()]
+    return [dict(item) for item in _stored_items()]
 
 
 def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dict[str, str]]:

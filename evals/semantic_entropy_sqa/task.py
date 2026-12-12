@@ -7,17 +7,19 @@ import hashlib
 import io
 import math
 import re
-import urllib.request
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from functools import lru_cache
 from typing import Any
+
+from qr_llm_evals.assets import dataset_bytes
 
 SIMPLEQA_REVISION = "ed392714d14fa5225b07c2b456453983bc75f690"
 SIMPLEQA_URL = (
     "https://huggingface.co/datasets/google/simpleqa-verified/resolve/"
     f"{SIMPLEQA_REVISION}/simpleqa_verified.csv"
 )
+SIMPLEQA_SHA256 = "fb990cca0fae8515ae2f51b794d5fa791d095c1f919ecdbe22d0c1642e9ab966"
 SUBSAMPLE_SEED = 20_260_914
 SUBSAMPLE_SIZE = 300
 
@@ -47,10 +49,13 @@ def _stratified_subset(rows: Sequence[dict[str, str]]) -> list[dict[str, str]]:
 
 
 @lru_cache(maxsize=1)
-def _download_items() -> tuple[dict[str, Any], ...]:
-    # Network I/O occurs only when a run builds this task, never on package/module import.
-    with urllib.request.urlopen(SIMPLEQA_URL, timeout=30) as response:  # noqa: S310
-        text = response.read().decode("utf-8")
+def _stored_items() -> tuple[dict[str, Any], ...]:
+    # Read from the asset store when a run builds this task; never from the network.
+    raw = dataset_bytes("simpleqa_verified")
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest != SIMPLEQA_SHA256:
+        raise ValueError(f"simpleqa_verified.csv has sha256 {digest}, expected {SIMPLEQA_SHA256}")
+    text = raw.decode("utf-8")
     rows = list(csv.DictReader(io.StringIO(text)))
     if len(rows) != 1000:
         raise ValueError(f"pinned SimpleQA Verified revision has {len(rows)} rows, expected 1000")
@@ -68,7 +73,7 @@ def _download_items() -> tuple[dict[str, Any], ...]:
 
 def build_items() -> list[dict[str, Any]]:
     """Load the deterministic 300-item topic-stratified subset at its pinned revision."""
-    return [dict(item) for item in _download_items()]
+    return [dict(item) for item in _stored_items()]
 
 
 def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dict[str, str]]:

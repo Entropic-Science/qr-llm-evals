@@ -19,9 +19,11 @@ stays out of training corpora. For those reasons:
 - Whoever operates the box accepts the access conditions under their own
   Hugging Face account, clones the dataset repository and runs its
   `scripts/decrypt.sh`, which produces `dataset.json`.
-- That file goes to `evals/eval_awareness/data/dataset.json`. The directory
-  name `data/` is already ignored by git, and a test fails if the path is ever
-  tracked.
+- On the server that file goes to `operator/eval_awareness/dataset.json` in the
+  asset store (`QR_EVALS_ASSETS_DIR`), which a deploy does not replace. In a
+  checkout it may lie at `evals/eval_awareness/data/dataset.json` instead: the
+  directory name `data/` is ignored by git, and a test fails if the path is ever
+  tracked. The store's file is read when both exist.
 
 Without the file, a run that selects this card stops with an error when it
 builds the card's prompts, before anything is generated. The card pins the

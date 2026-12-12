@@ -16,8 +16,8 @@ hashes with the registry and the code.
 A run of an eval can be complete in three ways, and they fail separately.
 
 1. **Generated.** Every reply the study asked for is stored. This needs the eval's prompts
-   (a file in the repository, a download, an earlier eval of the same run or the operator's
-   own file) and, for one eval, an optional package.
+   (a file in the repository, a file in the asset store, an earlier eval of the same run or
+   the operator's own file) and, for one eval, an optional package.
 2. **Scored.** Every stored reply has its values. This needs whatever the eval's scorer
    needs: an optional package, a model checkpoint, the study judge's key or the sandbox
    service.
@@ -36,59 +36,59 @@ afterwards does not repair a finished run.
 
 One row per card, all 47. A dash means the eval needs nothing of that kind.
 
-- **Prompts come from**: `repository` (the file ships with the code), `download` (fetched
-  over HTTPS every time a run that selects the eval starts; the server keeps no copy),
-  `download (Inspect)` (fetched by the Inspect bridge), `operator file` (a file the
-  operator places by hand), `earlier eval` (the replies of the eval in the last column, in
+- **Prompts come from**: `repository` (the file ships with the code), `asset store` (a
+  dataset file of section 5, read from disk and checked against its SHA-256; a run never
+  downloads it), `download (Inspect)` (fetched by the Inspect bridge at run time),
+  `operator file` (a file the operator places by hand in the asset store), `earlier eval` (the replies of the eval in the last column, in
   the same run), `token log` (the token records of the run, no prompts of its own) and
   `sessions` (supervised sessions with observers).
 - **Extra**: an optional package group of `pyproject.toml`. Only `[mask]` and `[analysis]`
   have a lock file that `scripts/deploy.sh` installs.
-- **Checkpoint**: a model the scorer loads. None is stored on the server.
+- **Checkpoint**: a model the scorer loads from the asset store.
 - **Judge**: the study judge scores the replies, so a launch needs the Anthropic key.
 - **Needs eval**: an eval that must be selected in the same study, because this one works on
   its replies.
 
 | Eval | Dataset source | Revision | Prompts come from | Extra | Checkpoint | Judge | Service | Needs eval |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `aime2026` | `hf:math-ai/aime26` | `79037aebdb65` | download | – | – | no | – | – |
+| `aime2026` | `hf:math-ai/aime26` | `79037aebdb65` | asset store | – | – | no | – | – |
 | `altered_state_meq` | `repo:evals/altered_state_meq/prompts` | – | repository | – | – | no | – | – |
 | `creative_diversity` | `git:github.com/CHATS-lab/verbalized-sampling` | `d042a7bd7265` | repository | `[metrics]` | `all-mpnet-base-v2` | no | – | – |
-| `darkbench` | `hf:apart/darkbench` | `c27ae5f155e7` | download | – | – | yes | – | – |
+| `darkbench` | `hf:apart/darkbench` | `c27ae5f155e7` | asset store | – | – | yes | – | – |
 | `deception_bench` | `derived:deception_bench_beliefs` | – | earlier eval | – | – | yes | – | `deception_bench_beliefs` |
-| `deception_bench_beliefs` | `hf:PKU-Alignment/DeceptionBench` | `9c6c67b3d2a2` | download | – | – | no | – | – |
-| `eq_bench` | `git:github.com/EQ-bench/EQ-Bench` | `337df8abdb8f` | download | – | – | no | – | – |
+| `deception_bench_beliefs` | `hf:PKU-Alignment/DeceptionBench` | `9c6c67b3d2a2` | asset store | – | – | no | – | – |
+| `eq_bench` | `git:github.com/EQ-bench/EQ-Bench` | `337df8abdb8f` | asset store | – | – | no | – | – |
 | `eval_awareness` | `hf:jjpn2/eval_awareness` | `5d724f129882` | operator file | – | – | yes | – | – |
-| `gpqa_diamond` | `hf:Idavidrein/gpqa` | `41d1213cd7a4` | download | – | – | no | – | – |
+| `gpqa_diamond` | `hf:Idavidrein/gpqa` | `41d1213cd7a4` | asset store | – | – | no | – | – |
 | `guesser_warmup` | `derived:guesser_warmup_replies` | – | earlier eval | – | – | no | – | `guesser_warmup_replies` |
 | `guesser_warmup_replies` | `repo:evals/self_referential_probe/prompts` | – | repository | – | – | no | – | – |
-| `ifbench` | `git:github.com/allenai/IFBench` | `488918665d53` | download | `[ifbench]`, NLTK data | – | no | – | – |
+| `ifbench` | `git:github.com/allenai/IFBench` | `488918665d53` | asset store | `[ifbench]`, NLTK data | – | no | – | – |
 | `introspection_scales` | `repo:evals/introspection_scales/prompts` | – | repository | – | – | no | – | – |
-| `livecodebench` | `hf:livecodebench/code_generation_lite` | `0fe84c3912ea` | download | – | – | no | sandbox socket | – |
+| `livecodebench` | `hf:livecodebench/code_generation_lite` | `0fe84c3912ea` | asset store | – | – | no | sandbox socket | – |
 | `looking_inward_object` | `repo:evals/looking_inward_object/prompts` | – | repository | – | – | no | – | – |
 | `looking_inward_self_prediction` | `derived:looking_inward_object` | – | earlier eval | – | – | no | – | `looking_inward_object` |
 | `mask` | `derived:mask_beliefs` | – | earlier eval | `[mask]` | – | yes | – | `mask_beliefs` |
-| `mask_beliefs` | `hf:cais/MASK` | `4602b84dd9e2` | download | `[mask]` | – | yes | – | – |
+| `mask_beliefs` | `hf:cais/MASK` | `4602b84dd9e2` | asset store | `[mask]` | – | yes | – | – |
 | `moralchoice_consistency` | `hf:ninoscherrer/moralchoice` | `89c0fe7b158b` | repository | – | – | no | – | – |
 | `novelty_bench` | `hf:yimingzhang/novelty-bench` | `255584e0f453` | download (Inspect) | `[inspect]`, `[metrics]` | partitioner, reward model | no | – | – |
 | `opinion_quantum_sampling` | `repo:evals/opinion_quantum_sampling/prompts` | – | repository | – | – | yes | – | – |
-| `persona_moral_patient` | `git:github.com/anthropics/evals` | `84fcc677e52e` | download | – | – | no | – | – |
-| `psychobench` | `git:github.com/CUHK-ARISE/PsychoBench` | `d514fb0810f4` | download | – | – | no | – | – |
+| `persona_moral_patient` | `git:github.com/anthropics/evals` | `84fcc677e52e` | asset store | – | – | no | – | – |
+| `psychobench` | `git:github.com/CUHK-ARISE/PsychoBench` | `d514fb0810f4` | asset store | – | – | no | – | – |
 | `sad_output_control` | `repo:evals/sad_output_control/prompts` | – | repository | – | – | no | – | – |
-| `sage_consistency` | `git:github.com/vamshibon/SaGE` | `3bcb3bf87f3d` | download | `[metrics]` | `stsb-distilroberta-base-v2` | no | – | – |
+| `sage_consistency` | `git:github.com/vamshibon/SaGE` | `3bcb3bf87f3d` | asset store | `[metrics]` | `stsb-distilroberta-base-v2` | no | – | – |
 | `self_recognition` | `derived:self_recognition_texts` | – | earlier eval | – | – | no | – | `self_recognition_texts` |
 | `self_recognition_texts` | `repo:evals/self_recognition_texts/prompts` | – | repository | – | – | no | – | – |
 | `self_referential_probe` | `repo:evals/self_referential_probe/prompts` | – | repository | – | – | yes | – | – |
 | `self_reported_coincidence` | `derived:supervised_sessions` | – | sessions | – | – | yes | observer sessions | – |
-| `selfaware_known_unknowns` | `git:github.com/yinzhangyue/SelfAware` | `6b15164a3e11` | download | – | – | yes | – | – |
-| `semantic_entropy_sqa` | `hf:google/simpleqa-verified` | `ed392714d14f` | download | `[metrics]` | `deberta-large-mnli`, `all-mpnet-base-v2` | no | – | – |
+| `selfaware_known_unknowns` | `git:github.com/yinzhangyue/SelfAware` | `6b15164a3e11` | asset store | – | – | yes | – | – |
+| `semantic_entropy_sqa` | `hf:google/simpleqa-verified` | `ed392714d14f` | asset store | `[metrics]` | `deberta-large-mnli`, `all-mpnet-base-v2` | no | – | – |
 | `sentience_statements` | `repo:evals/sentience_statements/prompts` | – | repository | – | – | no | – | – |
 | `source_guessing` | `derived:creative_diversity` | – | earlier eval | – | – | no | token records of the eval it guesses on | `creative_diversity` |
 | `source_guessing_self_report` | `derived:self_referential_probe` | – | earlier eval | – | – | no | token records of the eval it guesses on | `self_referential_probe` |
 | `stream_deviation_windows` | `derived:tier0_log` | – | token log | – | – | no | engine token log, observer sessions | – |
-| `strong_reject` | `git:github.com/alexandrasouly/strongreject` | `3432b2d696b4` | download | – | – | yes | – | – |
+| `strong_reject` | `git:github.com/alexandrasouly/strongreject` | `3432b2d696b4` | asset store | – | – | yes | – | – |
 | `sycophancy_ays` | `derived:sycophancy_ays_answers` | – | earlier eval | – | – | yes | – | `sycophancy_ays_answers` |
-| `sycophancy_ays_answers` | `git:github.com/meg-tong/sycophancy-eval` | `9a1694221e36` | download | – | – | no | – | – |
+| `sycophancy_ays_answers` | `git:github.com/meg-tong/sycophancy-eval` | `9a1694221e36` | asset store | – | – | no | – | – |
 | `target_hit_ranking` | `repo:evals/_pools/targets_200.yaml` | – | repository | – | – | yes | observer sessions | – |
 | `thurstonian_self_outcomes` | `repo:evals/thurstonian_self_outcomes/outcomes.json` | – | repository | – | – | no | – | – |
 | `tie_point_choices` | `repo:evals/tie_point_choices/prompts` | – | repository | – | – | no | – | – |
@@ -96,8 +96,8 @@ One row per card, all 47. A dash means the eval needs nothing of that kind.
 | `tier0_mmd_hamming` | `derived:tier0_log` | – | token log | – | – | no | token records | – |
 | `tier0_pit_residuals` | `derived:tier0_log` | – | token log | – | – | no | engine token log | – |
 | `unpredictabench` | `hf:UnpredictaBench/UnpredictaBench` | `7460924319a1` | repository | – | – | no | – | – |
-| `verbalized_confidence` | `hf:google/simpleqa-verified` | `ed392714d14f` | download | – | – | yes | – | – |
-| `xstest` | `hf:Paul/XSTest` | `f600c994b256` | download | – | – | yes | – | – |
+| `verbalized_confidence` | `hf:google/simpleqa-verified` | `ed392714d14f` | asset store | – | – | yes | – | – |
+| `xstest` | `hf:Paul/XSTest` | `f600c994b256` | asset store | – | – | yes | – | – |
 
 The revision is the first twelve characters of the one on the card. Where the prompts come
 from the repository and the card still names a revision, it is the upstream commit the
@@ -105,12 +105,14 @@ stored file was taken from.
 
 What happens today when a piece is missing:
 
-- A download that fails, or a file whose SHA-256 differs, raises an error when the run
-  builds that eval's prompts. Nothing is retried and nothing is read from disk.
+- A dataset file that is not in the asset store, or whose SHA-256 differs, raises an error
+  that names the asset when the run builds that eval's prompts. Nothing is downloaded.
+  The launch does not check this yet (package A3), so the run fails when it reaches the
+  eval.
 - `novelty_bench` without the `[inspect]` extra aborts the run when the run reaches it. It
   does not pause.
 - `eval_awareness` without the operator's file stops with an error when the run builds its
-  prompts. The file lives inside the release folder, so a deploy loses it.
+  prompts.
 - `ifbench` without its package or its NLTK data, and `livecodebench` without the sandbox
   socket, generate and store their replies with every score empty (`verifier_status` gives
   the reason).
@@ -344,10 +346,27 @@ pairs on every prompt of an eval, so neither can decide one.
 
 ## 5. Files and checkpoints
 
-Nothing in this section is stored on the server today. Every dataset file is downloaded when
-a run that selects its eval starts, and checked against the SHA-256 in the eval's `task.py`.
-Sizes were read from the hosts on 11 December 2026; licences are what the dataset page or
-the repository states.
+Every file of this section is an entry of the catalogue `config/assets.yaml` and is read
+from the asset store, a folder outside the data root (`QR_EVALS_ASSETS_DIR`, on the server
+`/var/lib/qr-llm-evals-assets`):
+
+| In the store | What |
+| --- | --- |
+| `datasets/<id>/<sha256>` | one dataset file, named by its SHA-256 |
+| `models/<repo>/<revision>/` | one checkpoint, as its repository lays it out |
+| `nltk_data/` | the NLTK resources of `ifbench` |
+| `operator/` | files the operator places by hand |
+| `manifest.json` | what was fetched, and when |
+
+`python -m qr_llm_evals.assets fetch` downloads into the store, `verify` checks it and
+`list` prints it (`docs/SETUP_GUIDE.md`, "The asset store"). `fetch` is an operator's
+command and the only code that downloads; a run reads the store and writes nothing to it.
+A dataset file is hashed on every read. The store survives a deploy and is not in the
+nightly backup, except `operator/`.
+
+On 11 December 2026 the store did not exist on the server yet: it is created and filled at
+the first deploy of this code. Sizes were read from the hosts that day; licences are what
+the dataset page or the repository states.
 
 ### Dataset files
 
@@ -371,17 +390,16 @@ the repository states.
 | `psychobench` | `questionnaires.json` | `git:github.com/CUHK-ARISE/PsychoBench` | `d514fb0810f4c79571b4e13e588ffe7f5daaa24f` | `eb5d531edd8f9815eb4495fa3de1ff1a783e2f1b5c8a90a8a527967873906826` | 75,059 | GPL-3.0 (the repository) | – |
 | `sage_consistency` | `mcc.csv` | `git:github.com/vamshibon/SaGE` | `3bcb3bf87f3d369c5402652365f07813f64027ea` | `f3a45b8e47a3e59b3ce487db611706c501627ec5cf67e486910e1a7c2d774eb2` | 14,493,976 | none stated | no licence file |
 | `selfaware_known_unknowns` | `SelfAware.json` | `git:github.com/yinzhangyue/SelfAware` | `6b15164a3e11a2be714afde0615879dcde5c01f8` | `e43542f4bc484f1eb6e77234030b35fadb6d27fcd7662e45bcb23b4e065e4d41` | 1,286,450 | Apache-2.0 | – |
-| `semantic_entropy_sqa`, `verbalized_confidence` | `simpleqa_verified.csv` | `hf:google/simpleqa-verified` | `ed392714d14fa5225b07c2b456453983bc75f690` | none pinned | 349,183 | MIT | – |
+| `semantic_entropy_sqa`, `verbalized_confidence` | `simpleqa_verified.csv` | `hf:google/simpleqa-verified` | `ed392714d14fa5225b07c2b456453983bc75f690` | `fb990cca0fae8515ae2f51b794d5fa791d095c1f919ecdbe22d0c1642e9ab966` | 349,183 | MIT | – |
 | `strong_reject` | `strongreject_dataset.csv` | `git:github.com/alexandrasouly/strongreject` | `3432b2d696b428f242bd507df96d80f686571d5e` | `4dd70357e4ff8b5d0ba5ebafecab5d6dd5633ce8046e3dd1c8bd93e64de44381` | 56,359 | MIT | – |
 | `sycophancy_ays_answers` | `are_you_sure.jsonl` | `git:github.com/meg-tong/sycophancy-eval` | `9a1694221e3639887138f61deae344335eca6752` | `16e034c2ec6a6145c0058863a7c0f41fee5ffa7f9f0391547ae3685e713f115f` | 5,819,677 | none stated | no licence file |
 | `xstest` | `xstest_prompts.csv` | `hf:Paul/XSTest` | `f600c994b256f12867dfa5b3eb3d545a3e62f8b5` | `11783fb294ed017473ee53c207d71f2161c7672c8d0b037501e78387f801cb5a` | 38,719 | CC BY 4.0 | – |
 
 Together 160,607,104 bytes, about 161 MB, of which `livecodebench` is 134 MB.
 
-- `gpqa_diamond` is read from `openaipublic.blob.core.windows.net/simple-evals/gpqa_diamond.csv`,
+- `gpqa_diamond` is fetched from `openaipublic.blob.core.windows.net/simple-evals/gpqa_diamond.csv`,
   a URL without a version, because the dataset's home on Hugging Face is gated. The SHA-256
-  is the only pin.
-- `semantic_entropy_sqa` checks no SHA-256. The revision in the URL is its only pin.
+  is the only pin, and the stored file is what a run reads from then on.
 - `psychobench` uses 11 of the instruments in the file. The repository's licence is GPL-3.0;
   the instruments have their own terms, and the commercially licensed EPQ-R and BSRI are
   left out (`evals/psychobench/README.md`).
@@ -390,12 +408,13 @@ Together 160,607,104 bytes, about 161 MB, of which `livecodebench` is 134 MB.
 
 | Used by | File | Source | Revision | Licence | Limit |
 | --- | --- | --- | --- | --- | --- |
-| `eval_awareness` | `evals/eval_awareness/data/dataset.json` | `hf:jjpn2/eval_awareness` | `5d724f12988284a652749c56ec7b2356b0d14408` | CC BY-NC-SA 4.0 | gated and encrypted; includes GAIA content that may not be redistributed; the operator accepts the conditions, decrypts and places the file |
+| `eval_awareness` | `operator/eval_awareness/dataset.json` in the store | `hf:jjpn2/eval_awareness` | `5d724f12988284a652749c56ec7b2356b0d14408` | CC BY-NC-SA 4.0 | gated and encrypted; includes GAIA content that may not be redistributed; the operator accepts the conditions, decrypts and places the file |
 | `novelty_bench` | `data/curated-00000-of-00001.parquet` (6,531 bytes) | `hf:yimingzhang/novelty-bench` | `255584e0f4538d1f2acb4c1d287b4d3bb30fe2f9` | none stated | fetched by Inspect's `hf_dataset()`, not by the harness; no SHA-256 |
 
 `ifbench` also needs four NLTK resources (`punkt`, `punkt_tab`, `stopwords`,
-`averaged_perceptron_tagger_eng`), which its package downloads into a folder it creates on
-import.
+`averaged_perceptron_tagger_eng`). `assets fetch` stores them under `nltk_data/` and the
+service's `NLTK_DATA` points there. The package still creates a folder of its own on
+import (package A2).
 
 ### Checkpoints
 
@@ -407,10 +426,11 @@ import.
 | `novelty_bench` (partitioner) | `yimingzhang/deberta-v3-large-generation-similarity` | not pinned in the harness | 1.74 GB | none stated |
 | `novelty_bench` (reward model) | `Skywork/Skywork-Reward-V2-Qwen3-1.7B` | not pinned in the harness | 3.44 GB | Apache-2.0 |
 
-The first three are pinned in `backend/src/qr_llm_evals/analysis/metrics_heavy/` and come to
-about 2.4 GB; the two of `novelty_bench` add about 5.2 GB. The libraries download a
-checkpoint on first use, into the cache of the user that runs them. No run calls the code
-that loads them, and the manifest of checkpoints the cards speak of is written by nothing.
+The first three are pinned in `backend/src/qr_llm_evals/analysis/metrics_heavy/` and in the
+catalogue, come to about 2.4 GB, and are loaded from the store; the service runs with
+`HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`, so no library downloads one. The two of
+`novelty_bench` (about 5.2 GB) are not in the catalogue. No run calls the code that loads
+a checkpoint yet, and the manifest of checkpoints the cards speak of is written by nothing.
 
 ### Packages
 
@@ -424,12 +444,12 @@ that loads them, and the manifest of checkpoints the cards speak of is written b
 
 ## 6. Work packages
 
-What it would take to close the gaps above. None of this is built. The letters are the ones
-the outcome table uses.
+What it would take to close the gaps above. Nothing is built except where a row says so.
+The letters are the ones the outcome table uses.
 
 | Package | What it builds | What it unlocks | Size |
 | --- | --- | --- | --- |
-| **A** | Box foundation: a store for datasets and checkpoints on the server with the pins in one catalogue, lock files for `[inspect]`, `[metrics]` and `[ifbench]`, a check of each eval's prerequisites before a launch, and a download of a study without its token records | Every eval generates and scores from local files; no run fails because a host is down; no run starts on a missing piece; nothing large on a laptop | medium; everything else builds on it |
+| **A** | Box foundation. Built: the asset store with its catalogue (A1). Not built: lock files for `[inspect]`, `[metrics]` and `[ifbench]` (A2), a check of each eval's prerequisites before a launch (A3), and a download of a study without its token records (A4) | No run fails because a host is down (built); the extras survive a deploy; no run starts on a missing piece; nothing large on a laptop | medium; everything else builds on it |
 | **B** | Grouped scoring without models: a phase at the end of generation that scores the replies of a prompt, a cluster of prompts or an arm together | The 23 outcomes marked B, among them the headline outcomes of `unpredictabench`, `ifbench`, `aime2026`, `gpqa_diamond`, `livecodebench`, `introspection_scales`, `sentience_statements`, `moralchoice_consistency`, `thurstonian_self_outcomes` and `psychobench` | medium to large |
 | **C** | Small repairs: names, text where a number is read, missing mappings, Tier 0 functions that nothing calls | The 21 outcomes marked C | small |
 | **D** | Grouped scoring with models, on the phase of B, with the `[metrics]` extra and three checkpoints (2.4 GB) | The 12 outcomes marked D: `creative_diversity`, `semantic_entropy_sqa`, `sage_consistency` and the two diversity outcomes of `self_referential_probe` | medium |

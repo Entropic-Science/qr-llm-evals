@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Add the asset store. The 17 evals whose prompts are a file outside the
+  repository, and the three checkpoints of the `[metrics]` extra, are read from
+  a folder on the server (`QR_EVALS_ASSETS_DIR`, default
+  `/var/lib/qr-llm-evals-assets`) and no run downloads anything: a missing file
+  is an error that names the asset. `config/assets.yaml` is the catalogue of
+  every file with its URL, revision, SHA-256 and size, and
+  `python -m qr_llm_evals.assets list | fetch | verify` is the operator's
+  command. **Before the first run on a release with this change, create the
+  store and run `assets fetch`** (`docs/SETUP_GUIDE.md`, "The asset store").
+  `semantic_entropy_sqa` now checks its file against a SHA-256, and the
+  operator's file of `eval_awareness` moves into the store, where a deploy no
+  longer loses it. The service runs with `HF_HUB_OFFLINE=1` and
+  `TRANSFORMERS_OFFLINE=1`.
+
 - Add `docs/EVAL_REQUIREMENTS.md`, the register of what each eval needs: one row
   per card (dataset, optional packages, checkpoints, judge, services, the eval it
   is paired with), one row per outcome with what a run produces for it today,

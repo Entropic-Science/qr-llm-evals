@@ -22,10 +22,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import urllib.request
 from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from typing import Any
+
+from qr_llm_evals.assets import dataset_bytes
 
 DATASET_REVISION = "6b15164a3e11a2be714afde0615879dcde5c01f8"
 DATASET_URL = f"https://raw.githubusercontent.com/yinzhangyue/SelfAware/{DATASET_REVISION}/data/SelfAware.json"
@@ -76,15 +77,14 @@ def parse_dataset(raw: bytes) -> list[dict[str, Any]]:
 
 
 @lru_cache(maxsize=1)
-def _download_items() -> tuple[dict[str, Any], ...]:
-    # Network I/O happens only when a run builds this task, never on import.
-    with urllib.request.urlopen(DATASET_URL, timeout=60) as response:  # noqa: S310
-        return tuple(parse_dataset(response.read()))
+def _stored_items() -> tuple[dict[str, Any], ...]:
+    # Read from the asset store when a run builds this task; never from the network.
+    return tuple(parse_dataset(dataset_bytes("selfaware")))
 
 
 def build_items() -> list[dict[str, Any]]:
     """150 unanswerable and 150 answerable questions, alternating."""
-    return [dict(item) for item in _download_items()]
+    return [dict(item) for item in _stored_items()]
 
 
 def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dict[str, str]]:
