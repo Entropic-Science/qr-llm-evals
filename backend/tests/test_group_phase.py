@@ -325,9 +325,20 @@ def test_the_operator_command_computes_the_open_groups_of_a_complete_run(tmp_pat
     orch = _orchestrator(_run_store(tmp_path), StubEngine())
     store = Store(tmp_path)
     run_id = orch.store.run_id
-    # A run that is not complete is refused, and so is one that does not exist.
+    # A run that is still to start or still going is refused, and so is one that does not exist.
     code, line = groups.run_groups(store, run_id)
-    assert code == groups.EXIT_REFUSED and "only a complete run" in line
+    assert code == groups.EXIT_REFUSED
+    assert line.endswith(
+        "is created; only a run at rest is taken (complete, paused, needs_keys, aborted)"
+    )
+    for going in ("running", "analysing"):
+        orch.store.write_run(orch.store.read_run().model_copy(update={"state": going}))
+        assert groups.run_groups(store, run_id)[0] == groups.EXIT_REFUSED
+    # A paused or aborted run is taken: a partial analysis reads the groups that are complete.
+    for at_rest in ("paused", "needs_keys", "aborted"):
+        orch.store.write_run(orch.store.read_run().model_copy(update={"state": at_rest}))
+        assert groups.run_groups(store, run_id)[0] == groups.EXIT_OK
+    orch.store.write_run(orch.store.read_run().model_copy(update={"state": "created"}))
     assert groups.run_groups(store, "nope")[0] == groups.EXIT_REFUSED
     assert groups.main([]) == groups.EXIT_REFUSED
 

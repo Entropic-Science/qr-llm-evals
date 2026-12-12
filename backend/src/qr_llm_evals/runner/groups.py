@@ -1,11 +1,16 @@
-"""Run the group phase of a completed run again: ``python -m qr_llm_evals.runner.groups <run_id>``.
+"""Run the group phase of a run that is not going: ``python -m qr_llm_evals.runner.groups <run_id>``.
 
 For the operator. A group whose model was not on the machine when the run
 finished has no value (``runner.group_phase``). After the ``[metrics]`` extra
 or a checkpoint is installed, this command computes the groups that are still
 open. It computes nothing a second time, generates nothing and judges
-nothing, and it refuses a run that is not ``complete``: a run that is still
-going computes its groups itself when it ends.
+nothing.
+
+It takes a run that is ``complete``, ``paused``, ``needs_keys`` or ``aborted``. For
+a run that did not complete it computes the groups that already have all their replies, so
+that a partial analysis can read them; a group that misses a reply stays
+open and is computed when a resume has generated it. It refuses a run in any
+other state: a run that is still going computes its groups itself when it ends.
 
 Exit code 0 when no group failed, 1 when one did, 2 when the run was refused.
 """
@@ -21,6 +26,8 @@ from qr_llm_evals.runner.group_phase import GroupPhase, card_plans
 from qr_llm_evals.store.store import Store
 
 EXIT_OK, EXIT_FAILED, EXIT_REFUSED = 0, 1, 2
+#: The states of a run nothing is writing to.
+AT_REST = ("complete", "paused", "needs_keys", "aborted")
 
 
 def run_groups(store: Store, run_id: str) -> tuple[int, str]:
@@ -29,8 +36,11 @@ def run_groups(store: Store, run_id: str) -> tuple[int, str]:
     if run_store is None:
         return EXIT_REFUSED, f"run {run_id} is not in the data folder"
     run = run_store.read_run()
-    if run.state != "complete":
-        return EXIT_REFUSED, f"run {run_id} is {run.state}; only a complete run is taken"
+    if run.state not in AT_REST:
+        return (
+            EXIT_REFUSED,
+            f"run {run_id} is {run.state}; only a run at rest is taken ({', '.join(AT_REST)})",
+        )
     plans = card_plans(run_store, store.load_study(run.study_id), load_cards())
     totals = GroupPhase(run_store).run(plans)
     line = ", ".join(f"{count} {name}" for name, count in totals.items())

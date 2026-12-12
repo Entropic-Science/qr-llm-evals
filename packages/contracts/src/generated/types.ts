@@ -1834,7 +1834,14 @@ export interface AnalyseResponse {
   run_id: string;
   study_id: string;
   analysis_id: string;
-  state?: "analysing";
+  /**
+   * The state of the run while the analysis is computed. A complete run is analysing; a run that did not complete keeps its state.
+   */
+  state?: "analysing" | "paused" | "needs_keys" | "aborted";
+  /**
+   * True for the analysis of a run that did not complete. Its id begins with p_, and every table, figure and file of it says that it is not a result.
+   */
+  partial?: boolean;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -2245,7 +2252,7 @@ export interface DecisionsTable {
   precision: number;
   matrix_version?: 1;
   confirmatory: boolean;
-  non_confirmatory_reason: ("pilot_run" | "not_first_full_run") | null;
+  non_confirmatory_reason: ("pilot_run" | "not_first_full_run" | "partial_run") | null;
   claim: string;
   alpha: number;
   power: number;

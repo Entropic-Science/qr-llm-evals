@@ -540,8 +540,9 @@ page, and the analysis then resolves the hypothesis to `invalid`.
 
 The study has one verdict, the first of these that applies:
 
-1. `not_confirmatory`: the analysed run is a pilot run, or it is not the
-   first full run of the study.
+1. `not_confirmatory`: the analysed run did not complete (a partial
+   analysis, below), it is a pilot run, or it is not the first full run of
+   the study.
 2. `invalid`: at least one hypothesis is invalid.
 3. `effect`: at least one hypothesis resolves to `effect`.
 4. `no_effect_within_margins`: every hypothesis resolves to `equivalent`.
@@ -605,6 +606,50 @@ its reason and sentence. Numbers are rounded to six decimals. The comparison
 rows of a designed study carry the model and sampling preset and have none
 of the legacy claim fields (`p_adjusted`, `significant`, `claim_supported`,
 `exceeds_all_seed_controls`, `significant_at_05`).
+
+### Partial analysis of a run that did not complete
+
+A run that is paused or aborted can be analysed, so that its operator can
+see what it holds before deciding to resume it. The plan is the frozen one
+and the computation is the same; what differs is that nothing written can be
+read as a result of the study:
+
+- The analysis is stored as `analysis/p_<plan>` in the run folder, where the
+  analysis of a completed run is `analysis/a_<plan>`. Neither overwrites the
+  other. When the run is resumed and completes, its analysis is written
+  beside the partial one, which stays as it was.
+- Every table has a `partial` block with the state of the run and the
+  sentence "Partial analysis: the run is paused and did not complete.
+  Computed from the replies that were stored when the analysis was made. Not
+  a result of the study." The `decisions` table of a designed study says it
+  in its own fields: `confirmatory` is false, `non_confirmatory_reason` is
+  `partial_run`, the study verdict is `not_confirmatory` and every wording
+  begins with "Not confirmatory: ". This holds for a full run and a pilot
+  alike, and a partial analysis writes no `run-order.json`.
+- Every figure has the line "PARTIAL ANALYSIS (run paused): not a result of
+  the study" drawn on it.
+- `manifest.json` has the same block with the replies stored and planned.
+- `narrative.md` is a fixed text that says so. No model is asked to write
+  about a partial run.
+- The study page shows it under a warning, and lists it as "partial, not a
+  result".
+
+Which runs are partial is read from the state in `run.json`: every state
+before `complete` (`created`, `ready`, `running`, `paused`, `needs_keys`,
+`aborted`). A record without a state is an archived run from before the
+field and is analysed as it always was. The server computes a partial
+analysis for a run at rest only (`paused`, `needs_keys` or `aborted`, with
+`POST /runs/{id}/analyse`); the
+run keeps its state meanwhile, and a start or a resume is refused until the
+analysis has ended. Before it, the server computes the groups that already
+have all their replies (`runner.group_phase`): a complete group is final, and
+a group that misses a reply stays open for the resume. The offline command
+(`python -m qr_llm_evals.analysis`) labels a run in any of these states the
+same way.
+
+A partial analysis usually fails the completeness gate of a designed study
+(fewer than 90% of the planned data), so most of its rows are `invalid` for
+that reason as well.
 
 ### Sample-size ratings and their limits
 

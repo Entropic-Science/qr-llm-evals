@@ -1,4 +1,11 @@
-"""Start the frozen analysis plan and produce the checked LLM narrative."""
+"""Start the frozen analysis plan and produce the checked LLM narrative.
+
+A complete run is analysed as the study registered: the tables, the figures and
+a narrative. A paused or aborted run gets a partial analysis
+(:mod:`qr_llm_evals.analysis.partial`): the same tables and figures from the
+replies stored so far, each labelled as not a result, in a folder of its own,
+and no narrative. The run keeps its state while that is computed.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +17,7 @@ from typing import Any
 
 from fastapi import APIRouter
 
+from qr_llm_evals.analysis import partial
 from qr_llm_evals.analysis.narrative import (
     build_prompt,
     load_tables,
@@ -28,6 +36,7 @@ from qr_llm_evals.client.openai_client import OpenAIClient
 from qr_llm_evals.client.profiles import target_for
 from qr_llm_evals.models.schema import ModelRef
 from qr_llm_evals.runner.events import RunEvent, RunEventBus
+from qr_llm_evals.runner.group_phase import GroupPhase, card_plans
 from qr_llm_evals.store.artifacts import read_json, write_json, write_text
 
 log = logging.getLogger("qr_llm_evals.api.analysis")
@@ -35,6 +44,9 @@ log = logging.getLogger("qr_llm_evals.api.analysis")
 router = APIRouter(tags=["analysis"])
 
 NARRATIVE_MAX_TOKENS = 2048
+#: The states of a run that did not complete and that nothing is generating for. A run
+#: waits in ``needs_keys`` after a restart of the backend, with no runner behind it.
+PARTIAL_STATES = ("paused", "needs_keys", "aborted")
 #: The frozen analysis plan, next to ``study.json`` and shipped in the bundle.
 PLAN_FILE = "prereg-plan.json"
 
@@ -168,7 +180,7 @@ def _record_narrative_manifest(
 
 def _worker(state: AppState, live: HostRun, plan: StatisticalPlan) -> None:
     run_record = live.read()
-    analysis_id = f"a_{plan.plan_hash[:16]}"
+    analysis_id = partial.analysis_id(plan.plan_hash, partial=False)
     try:
         _emit(live, analysis_id, "statistics", status="running")
         actual_id = run_analysis(
@@ -247,6 +259,74 @@ def _worker(state: AppState, live: HostRun, plan: StatisticalPlan) -> None:
         )
 
 
+def _partial_worker(state: AppState, live: HostRun, plan: StatisticalPlan) -> None:
+    """Compute the partial analysis of a paused or aborted run; the run keeps its state.
+
+    The groups that already have all their replies are computed first, so the
+    tables include them. That writes group rows into the run folder, as the
+    end of a run would: a complete group is final, and a group that misses a
+    reply stays open for the resume. No narrative is asked of a model.
+    """
+    run_record = live.read()
+    analysis_id = partial.analysis_id(plan.plan_hash, partial=True)
+    try:
+        _emit(live, analysis_id, "statistics", status="running", partial=True)
+        try:
+            study = state.store.load_study(run_record.study_id)
+            plans = card_plans(live.run_store, study, state.cards, repo_root=state.repo_root)
+            GroupPhase(
+                live.run_store,
+                redact=live.secrets.redact,
+                repo_root=state.repo_root,
+                workers=1,
+            ).run(plans)
+        except Exception:  # noqa: BLE001 - the tables are still worth having without the groups
+            log.exception(
+                "group phase before the partial analysis failed for %s",
+                run_record.run_id,
+                extra={"run_id": run_record.run_id},
+            )
+        actual_id = run_analysis(live.run_store.study_dir.path, plan, run_id=run_record.run_id)
+        _emit(live, actual_id, "complete", status="complete", partial=True)
+    except Exception as err:  # noqa: BLE001 - background boundary; the run itself is untouched
+        log.exception(
+            "partial analysis failed for %s",
+            run_record.run_id,
+            extra={"run_id": run_record.run_id, "analysis_id": analysis_id},
+        )
+        _emit(live, analysis_id, "failed", status="failed", error=type(err).__name__, partial=True)
+    finally:
+        live.end_partial_analysis()
+
+
+def _start_partial(state: AppState, live: HostRun, plan: StatisticalPlan) -> AnalyseResponse:
+    run_record = live.read()
+    if not live.begin_partial_analysis():
+        raise ApiError(409, "a partial analysis of this run is already running")
+    analysis_id = partial.analysis_id(plan.plan_hash, partial=True)
+    try:
+        if live.bus.closed:
+            live.bus = RunEventBus()
+        _emit(live, analysis_id, "queued", status="queued", partial=True)
+        threading.Thread(
+            target=_partial_worker,
+            args=(state, live, plan),
+            name=f"partial-analysis-{run_record.run_id}",
+            daemon=True,
+        ).start()
+    except BaseException:
+        live.end_partial_analysis()
+        raise
+    assert run_record.state in PARTIAL_STATES  # noqa: S101 - narrowed by the caller
+    return AnalyseResponse(
+        run_id=run_record.run_id,
+        study_id=run_record.study_id,
+        analysis_id=analysis_id,
+        state=run_record.state,
+        partial=True,
+    )
+
+
 @router.post("/runs/{run_id}/analyse", response_model=AnalyseResponse, status_code=202)
 async def analyse_run(run_id: str, live: HostRun, state: State) -> AnalyseResponse:
     run_record = live.read()
@@ -254,13 +334,19 @@ async def analyse_run(run_id: str, live: HostRun, state: State) -> AnalyseRespon
         raise ApiError(409, "a withdrawn run cannot be analysed")
     if run_record.state == "analysing":
         raise ApiError(409, "analysis is already running")
-    if run_record.state != "complete":
-        raise ApiError(409, f"run must be complete before analysis (currently {run_record.state})")
+    if run_record.state not in ("complete", *PARTIAL_STATES):
+        raise ApiError(
+            409,
+            "run must be complete, or at rest (paused, needs_keys, aborted) for a partial "
+            f"analysis (currently {run_record.state})",
+        )
     try:
         plan = frozen_plan(state, run_record.study_id)
     except (FileNotFoundError, ValueError, json.JSONDecodeError) as err:
         raise ApiError(409, f"frozen analysis plan is unavailable: {err}") from err
-    analysis_id = f"a_{plan.plan_hash[:16]}"
+    if run_record.state in PARTIAL_STATES:
+        return _start_partial(state, live, plan)
+    analysis_id = partial.analysis_id(plan.plan_hash, partial=False)
     # Generation closes its event bus. Analysis is a second producer phase and
     # therefore opens a fresh bus before exposing the analysing state.
     if live.bus.closed:

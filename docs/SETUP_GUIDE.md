@@ -136,8 +136,9 @@ the group phase of a run computes; so do the diversity outcomes of
 `creative_diversity`, `semantic_entropy_sqa` and `self_referential_probe`.
 Without them the replies are stored and scored one by one, and those
 outcomes have no value. After the pieces are installed, run
-`python -m qr_llm_evals.runner.groups <run_id>` as the service user on a complete run: it
-computes the groups that are still open and nothing else.
+`python -m qr_llm_evals.runner.groups <run_id>` as the service user on a run that is
+complete, paused, waiting for its keys or aborted: it computes the groups that are still open and have all
+their replies, and nothing else.
 
 Three evals come as a pair of cards, because they ask the model twice and the
 runner sends one request per sample. The first card writes the replies the
@@ -1179,8 +1180,9 @@ record is in `run.json` under `halts` and at
    after a restart and needs only Resume.
 
 Abort only when the run is not worth finishing. An aborted run cannot be
-resumed, and the server analyses only a complete run. What is stored is
-kept. For a study with a design block an aborted full run still counts as
+resumed. What is stored is kept, and a paused or aborted run can be looked at
+through a partial analysis ("Analysing without a download" below), which is
+labelled as not a result. For a study with a design block an aborted full run still counts as
 the study's first full run, so a full run launched after it is not
 confirmatory.
 
@@ -1555,7 +1557,13 @@ the pinned sources.
 
 A complete run is analysed on the server, where every file is: the host
 presses "Analyse on the server" on the run page (`POST /runs/{id}/analyse`),
-and the study page shows the tables. A study can also be downloaded without
+and the study page shows the tables. On a paused or aborted run the same
+page offers "Analyse what is stored (partial)". That computes the tables from
+the replies stored so far and leaves the run in its state, so a paused run
+can be resumed afterwards. A partial analysis is not a result: the study
+page shows it under a warning, every table and figure of it says so, a
+designed study's verdicts are "Not confirmatory", and no summary is written
+(`docs/ANALYSIS_PLAN.md`, "Partial analysis of a run that did not complete"). A study can also be downloaded without
 its token records, from the run page, the study page or
 `GET /studies/{id}/bundle.tar.zst?parts=slim`. On such a bundle
 `battery_report.py` and `plan_costs.py calibrate` run as on a complete one,

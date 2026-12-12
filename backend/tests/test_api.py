@@ -689,7 +689,15 @@ async def test_designed_study_takes_runs_only_from_its_launcher(settings: Settin
         full = await _dialog_launch(c, config, "full", "2026-11-23T10:00:00Z")
         assert full.status_code == 201, full.text
         run_dir = store.study(study_id).path / "runs" / full.json()["run_id"]
+        # Launched and not started, so it confirms nothing yet (a run that did not
+        # complete never does); completed, it is the study's first full run.
+        assert non_confirmatory_reason(run_dir) == "partial_run"
+        record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+        (run_dir / "run.json").write_text(
+            json.dumps({**record, "state": "complete"}), encoding="utf-8"
+        )
         assert non_confirmatory_reason(run_dir) is None
+        (run_dir / "run.json").write_text(json.dumps(record), encoding="utf-8")
 
         # The way out the message names: the same design under a title of one's own.
         own = await _dialog_launch(

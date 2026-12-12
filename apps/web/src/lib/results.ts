@@ -60,8 +60,19 @@ export interface FrozenPlan {
 export interface Manifest {
   plan_hash?: string;
   narrative?: { published?: boolean };
+  /** Present on the analysis of a run that did not complete: the run's state and the sentence every table carries. */
+  partial?: { run_state?: string; note?: string; replies_stored?: number; replies_planned?: number };
   [key: string]: unknown;
 }
+/**
+ * Whether an analysis is of a run that did not complete. The server names such an analysis `p_…` and a
+ * result `a_…` (`analysis/partial.py`), so the two are told apart before anything of them is loaded.
+ */
+export function isPartialAnalysis(analysisId: string): boolean {
+  return analysisId.startsWith("p_");
+}
+/** What the study page says above a partial analysis when its manifest has not been read yet. */
+export const PARTIAL_ANALYSIS_NOTE = "Partial analysis: the run did not complete. Computed from the replies that were stored when the analysis was made. Not a result of the study.";
 export interface ProvenanceArm {
   arm_id: string;
   source_label: string;

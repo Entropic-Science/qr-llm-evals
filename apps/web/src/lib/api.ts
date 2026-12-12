@@ -66,7 +66,10 @@ export const api = {
     if (!parsed.success) throw new ApiError("The run service answered with a health summary this page cannot read.", 502, "contract_mismatch");
     return parsed.data;
   },
-  /** Starts the analysis of a complete run on the server; the tables are computed there, from every stored file. */
+  /**
+   * Starts the analysis of a run on the server; the tables are computed there, from every stored file. A complete
+   * run gets its analysis. A paused or aborted run gets a partial one (`partial` in the reply), which is not a result.
+   */
   analyseRun: (runId: string, hostToken: string) => apiFetch<AnalyseResponse>(`/api/runs/${encodeURIComponent(runId)}/analyse`, { method: "POST", auth: { hostToken } }),
   controlRun: (runId: string, body: RunControlRequest, hostToken: string) => apiFetch<RunControlResponse, RunControlRequest>(`/api/runs/${encodeURIComponent(runId)}/control`, { body, auth: { hostToken } }),
   supplyKeys: (runId: string, body: RunKeysRequest, hostToken: string) => apiFetch<RunKeysResponse, RunKeysRequest>(`/api/runs/${encodeURIComponent(runId)}/keys`, { body, auth: { hostToken } }),

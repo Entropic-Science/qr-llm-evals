@@ -585,6 +585,23 @@ def test_pilot_run_not_confirmatory(cards: dict[str, EvalCard], tmp_path: Path) 
     assert all(r.wording.startswith("Not confirmatory: ") for r in table.rows)
 
 
+def test_a_run_that_did_not_complete_is_not_confirmatory(
+    cards: dict[str, EvalCard], tmp_path: Path
+) -> None:
+    """A partial analysis of a paused full run: the rows resolve, and every one says it
+    confirms nothing, as for a pilot."""
+    run_dir = _write_run(tmp_path / "runs" / "run_paused", state="paused")
+    study = Case(_plan(_config(), cards), run_dir)
+    study.source(PROBE)["p_value"] = SMALL
+    table = study.decide()
+    assert (table.confirmatory, table.non_confirmatory_reason) == (False, "partial_run")
+    assert table.study_verdict == "not_confirmatory"
+    assert all(r.wording.startswith("Not confirmatory: ") for r in table.rows)
+    # It is the first full run of the study all the same; completing it makes it confirm.
+    _write_run(run_dir, state="complete")
+    assert Case(_plan(_config(), cards), run_dir).decide().confirmatory is True
+
+
 def test_second_full_run_not_confirmatory(cards: dict[str, EvalCard], tmp_path: Path) -> None:
     plan = _plan(_config(), cards)
     runs = tmp_path / "runs"

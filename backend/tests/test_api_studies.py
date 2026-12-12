@@ -22,6 +22,7 @@ from qr_llm_evals.cards import load_cards
 from qr_llm_evals.config import load_settings
 from qr_llm_evals.keys.verify import FileKeyVerifier
 from qr_llm_evals.models.schema import RETIREMENT_MESSAGE, StudyConfig, config_hash
+from qr_llm_evals.runner.control import RunControlError
 from qr_llm_evals.store import Run, Store
 from qr_llm_evals.store.bundle import (
     RETIRED_CONDITIONING_NOTE,
@@ -51,7 +52,7 @@ def _narrative(request: httpx.Request) -> httpx.Response:
     )
 
 
-def _setup(tmp_path: Path) -> tuple[Store, Run, object]:
+def _setup(tmp_path: Path, state: str = "complete") -> tuple[Store, Run, object]:
     settings = load_settings(
         {
             "QR_EVALS_ALLOW_KEY_LAUNCH": "1",
@@ -71,7 +72,7 @@ def _setup(tmp_path: Path) -> tuple[Store, Run, object]:
         run_id="run_results",
         study_id=study_dir.study_id,
         kind="pilot",
-        state="complete",
+        state=state,  # type: ignore[arg-type]
         created_at=datetime(2026, 9, 15, tzinfo=UTC),
         key_name="test-key",
         owner_id="usr_private",
@@ -100,6 +101,76 @@ async def _wait_complete(client: httpx.AsyncClient, run_id: str) -> None:
             return
         await asyncio.sleep(0.02)
     raise AssertionError("analysis did not finish")
+
+
+async def test_a_paused_run_gets_a_partial_analysis_and_keeps_its_state(tmp_path: Path) -> None:
+    """``POST /runs/{id}/analyse`` took a complete run only. A paused run is now analysed as
+    partial: its own id, its state untouched, every file labelled, no model asked for prose."""
+    store, run, app = _setup(tmp_path, state="paused")
+    host = {"X-Host-Token": HOST_TOKEN}
+    async with app.router.lifespan_context(app):
+        live = app.state.qr.live_run(run.run_id)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            started = await client.post(f"/api/runs/{run.run_id}/analyse", headers=host)
+            assert started.status_code == 202, started.text
+            body = started.json()
+            assert body["partial"] is True and body["state"] == "paused"
+            analysis_id = body["analysis_id"]
+            assert analysis_id.startswith("p_")
+
+            base = f"/api/studies/{run.study_id}/analysis/{analysis_id}"
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline and live.partial_analysis_running:
+                await asyncio.sleep(0.02)
+            assert not live.partial_analysis_running
+            index = await client.get(f"{base}/index", params={"run_id": run.run_id})
+            assert index.status_code == 200, index.text
+            # The run was never taken out of its state, so a crash could not leave it in another.
+            assert (await client.get(f"/api/runs/{run.run_id}")).json()["run"]["state"] == "paused"
+
+            manifest = index.json()["manifest"]
+            assert manifest["partial"]["run_state"] == "paused"
+            assert "Not a result of the study" in manifest["partial"]["note"]
+            assert "narrative" not in manifest  # no model wrote about it
+            table_name = index.json()["tables"][0]
+            table = await client.get(f"{base}/tables/{table_name}")
+            assert table.json()["partial"]["run_state"] == "paused"
+            # Computed again when the run has more replies, under the same name: never cached for good.
+            assert "immutable" not in table.headers["cache-control"]
+            narrative = await client.get(f"{base}/narrative.md")
+            assert narrative.text.startswith("# No narrative: this is a partial analysis")
+            study = (await client.get(f"/api/studies/{run.study_id}")).json()
+            assert study["analyses"][run.run_id] == [analysis_id]
+
+            # While one is computed, a second is refused and the run cannot be resumed under it.
+            assert live.begin_partial_analysis()
+            try:
+                again = await client.post(f"/api/runs/{run.run_id}/analyse", headers=host)
+                assert again.status_code == 409 and "already running" in again.text
+                with pytest.raises(RunControlError, match="a partial analysis of this run is"):
+                    live.resume(app.state.qr.orchestrator_factory)
+            finally:
+                live.end_partial_analysis()
+    del store
+
+
+async def test_a_run_that_is_going_or_never_started_is_not_analysed(tmp_path: Path) -> None:
+    _, run, app = _setup(tmp_path, state="paused")
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        live = app.state.qr.live_run(run.run_id)
+        for state in ("created", "ready", "running"):
+            live.set_state(state)
+            refused = await client.post(
+                f"/api/runs/{run.run_id}/analyse", headers={"X-Host-Token": HOST_TOKEN}
+            )
+            assert refused.status_code == 409, state
+            assert f"for a partial analysis (currently {state})" in refused.text
+            assert not live.partial_analysis_running
 
 
 async def test_analysis_results_bundle_and_withdrawal(tmp_path: Path) -> None:
