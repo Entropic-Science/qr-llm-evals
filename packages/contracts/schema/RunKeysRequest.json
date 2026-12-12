@@ -7,11 +7,19 @@
       "additionalProperties": {
         "anyOf": [
           {
+            "maxLength": 512,
             "type": "string"
           },
           {
             "type": "null"
           }
+        ]
+      },
+      "propertyNames": {
+        "enum": [
+          "openai",
+          "anthropic",
+          "custom"
         ]
       },
       "title": "Provider Keys",

@@ -148,9 +148,13 @@ class name, a lower-case name such as `in_a_row`, `arm/eval`, or one of the
 phrases in `CAUSE_PHRASES` of the catalogue) is stored as `other`: add a new
 phrase to `CAUSE_PHRASES`, or widen `_HALT_NAME` in `store/schema.py` for a
 new kind of name. The other text of a halt is only passed through the log
-redaction (registered keys and known key shapes). The
-orchestrator writes the `Run` record it holds, so code that changes
-`run.json` from elsewhere starts from a fresh `read_run()`.
+redaction (registered keys and known key shapes). Every
+change of `run.json` goes through `RunStore.update_run`, which reads the
+record, changes it and writes it under one lock per run: the orchestrator
+and every other writer change only their own fields, so neither undoes the
+other. `write_run` is for a new run. A field of the run belongs to
+`PublicRun` in `store/schema.py` unless it must stay on the server (the four
+of `SERVER_ONLY_RUN_FIELDS`, which no open route serves and no bundle holds).
 
 `apps/web/src/lib/power.ts` and `apps/web/src/lib/design.ts` mirror
 `cards/power.py` and `cards/design.py` so the setup rates a study in the

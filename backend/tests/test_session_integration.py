@@ -16,7 +16,7 @@ from qr_llm_evals.api import create_app
 from qr_llm_evals.api.app import default_orchestrator_factory
 from qr_llm_evals.api.deps import sha256_hex
 from qr_llm_evals.cards import load_cards
-from qr_llm_evals.config import load_settings
+from qr_llm_evals.config import Settings, load_settings
 from qr_llm_evals.keys.secrets import SecretBag
 from qr_llm_evals.runner.control import RunControl
 from qr_llm_evals.runner.events import NullEventSink
@@ -84,7 +84,22 @@ class Harness:
         assert response.status_code == expected, response.text
 
     def supervised_requests(self) -> list[str]:
-        return [ref for ref in self.engine.request_ids if ref.startswith("qrng_supervised/")]
+        """The samples of the supervised arm; the draw of a sitting's target is not one."""
+        return [
+            ref
+            for ref in self.engine.request_ids
+            if ref.startswith("qrng_supervised/") and "/target_draws/" not in ref
+        ]
+
+
+def _checking_engine(settings: Settings) -> StubEngine:
+    """The engine the readiness check and the target draws reach: the stub without its delay.
+
+    The run's own engine answers slowly on purpose, so that a test can act while a reply
+    is being generated; a readiness check on it would take seconds.
+    """
+    assert settings.token_log_dir is not None
+    return StubEngine(token_log_dir=Path(settings.token_log_dir))
 
 
 @pytest.fixture
@@ -95,6 +110,9 @@ async def harness(tmp_path: Path) -> AsyncIterator[Harness]:
             "QR_EVALS_DATA_DIR": str(tmp_path / "data"),
             "QR_EVALS_VLLM_ORIGIN": "http://stub",
             "QR_EVALS_MAX_INFLIGHT": "3",
+            # The stub engine writes its token logs here: a run with a quantum arm
+            # starts only when the engine's token log is there.
+            "QR_EVALS_TOKEN_LOG_DIR": str(tmp_path / "token-log"),
         }
     )
     store = Store(settings.data_dir)
@@ -107,7 +125,7 @@ async def harness(tmp_path: Path) -> AsyncIterator[Harness]:
         }
     )
     cards = {card.id: card}
-    engine = StubEngine(chunk_delay_s=0.01)
+    engine = StubEngine(chunk_delay_s=0.01, token_log_dir=tmp_path / "token-log")
     factory = default_orchestrator_factory(
         settings,
         store,
@@ -115,7 +133,13 @@ async def harness(tmp_path: Path) -> AsyncIterator[Harness]:
         repo_root=ROOT,
         transport=engine.transport,
     )
-    app = create_app(settings, store=store, cards=cards, orchestrator_factory=factory)
+    app = create_app(
+        settings,
+        store=store,
+        cards=cards,
+        orchestrator_factory=factory,
+        readiness_transport=_checking_engine(settings).transport,
+    )
     async with app.router.lifespan_context(app):
         study = _study()
         control_arm = study.arms[0].model_copy(
@@ -382,7 +406,11 @@ async def test_restart_restores_post_gates_not_running_state_and_skips_paid_samp
         state.settings, state.store, state.cards, repo_root=ROOT, transport=h.engine.transport
     )
     recovered_app = create_app(
-        state.settings, store=state.store, cards=state.cards, orchestrator_factory=factory
+        state.settings,
+        store=state.store,
+        cards=state.cards,
+        orchestrator_factory=factory,
+        readiness_transport=_checking_engine(state.settings).transport,
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=recovered_app), base_url="http://recovered"

@@ -154,6 +154,15 @@ class Settings(BaseModel):
             "Longest freeze of a research reply the runner waits out (spec 7.6); 0 = no limit."
         ),
     )
+    shutdown_drain_s: float = Field(
+        default=0.0,
+        ge=0,
+        description=(
+            "How long a backend that is stopping lets the matched sets in flight finish "
+            "before it cuts their streams. No new set starts meanwhile. 0 cuts at once; "
+            "the environment default (QR_EVALS_SHUTDOWN_DRAIN_S) is 60."
+        ),
+    )
 
     # ── storage and Tier 0 (spec D-4, §2.6) ───────────────────────────────
     data_dir: str
@@ -200,6 +209,9 @@ def load_settings(env: _Env | None = None) -> Settings:
             f"QR_EVALS_TOP_LOGPROBS={top_logprobs} must be between 0 and {MAX_TOP_LOGPROBS}"
         )
     freeze_max_s = _env_float(e, "QR_EVALS_FREEZE_MAX_S", 0.0)
+    shutdown_drain_s = _env_float(e, "QR_EVALS_SHUTDOWN_DRAIN_S", 60.0)
+    if shutdown_drain_s < 0:
+        raise SystemExit(f"QR_EVALS_SHUTDOWN_DRAIN_S={shutdown_drain_s} must not be negative")
     judge_concurrency = _env_int(e, "QR_EVALS_JUDGE_CONCURRENCY", 4)
     if not 1 <= judge_concurrency <= MAX_JUDGE_CONCURRENCY:
         raise SystemExit(
@@ -225,6 +237,7 @@ def load_settings(env: _Env | None = None) -> Settings:
         priority=_env_int(e, "QR_EVALS_PRIORITY", 0),
         top_logprobs=top_logprobs,
         freeze_max_s=freeze_max_s,
+        shutdown_drain_s=shutdown_drain_s,
         data_dir=_env_str(e, "QR_EVALS_DATA_DIR", "/var/lib/qr-llm-evals"),
         assets_dir=_env_str(e, "QR_EVALS_ASSETS_DIR", "/var/lib/qr-llm-evals-assets"),
         token_log_dir=_env_opt(e, "QR_EVALS_TOKEN_LOG_DIR"),

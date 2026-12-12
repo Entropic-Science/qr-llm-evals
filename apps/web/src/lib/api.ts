@@ -2,7 +2,7 @@ import type {
   AnalyseResponse, AdminUsersResponse, AdminUserUpdate, AdminUserView, AuthResponse, LinkKeyRequest, LoginRequest,
   SettleRequest, SignupRequest, StorageResponse, UsageResponse, UserView,
   CardsResponse, ConfigParseRequest, ConfigParseResponse, CreateSessionRequest, JudgeCheckRequest, JudgeCheckResponse, EstimatesResponse, LaunchRequest, LaunchResponse,
-  ModelsResponse, PreregRenderRequest, PreregRenderResponse, ReadinessReport, ReadinessRequest,
+  ModelsResponse, PreregRenderRequest, PreregRenderResponse, ReadinessRequest, ReadinessResponse,
   RunControlRequest, RunControlResponse, RunKeysRequest, RunKeysResponse, RunView,
   SessionControlRequest, SessionControlResponse, SessionJoinRequest, SessionJoinResponse,
   Questionnaire, SessionPresenceRequest, SessionPresenceResponse, SessionQuestionnaireRequest, SessionView,
@@ -58,7 +58,8 @@ export const api = {
   models: () => apiFetch<ModelsResponse>("/api/models"),
   estimates: (body: StudyConfig) => apiFetch<EstimatesResponse, StudyConfig>("/api/estimates", { body }),
   prereg: (body: PreregRenderRequest) => apiFetch<PreregRenderResponse, PreregRenderRequest>("/api/prereg/render", { body }),
-  readiness: (body: ReadinessRequest, bearer: string) => apiFetch<ReadinessReport, ReadinessRequest>("/api/readiness", { body, auth: { bearer } }),
+  /** The server's readiness check of a study. The answer names the report (`report_id`), and a launch names it back: the server takes no report from a request. */
+  readiness: (body: ReadinessRequest, bearer: string) => apiFetch<ReadinessResponse, ReadinessRequest>("/api/readiness", { body, auth: { bearer } }),
   launch: (body: LaunchRequest, bearer: string) => apiFetch<LaunchResponse, LaunchRequest>("/api/runs", { body, auth: { bearer } }),
   run: (runId: string) => apiFetch<RunView>(`/api/runs/${encodeURIComponent(runId)}`),
   /** What a run folder holds per arm and eval, its stops by a check and the cautions. The answer is checked against its contract. */

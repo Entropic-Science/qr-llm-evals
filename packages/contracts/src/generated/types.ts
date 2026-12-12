@@ -30,6 +30,7 @@ export interface Contracts {
   ConfigParseRequest: ConfigParseRequest;
   ConfigParseResponse: ConfigParseResponse;
   ReadinessRequest: ReadinessRequest;
+  ReadinessResponse: ReadinessResponse;
   LaunchRequest: LaunchRequest;
   LaunchResponse: LaunchResponse;
   RunView: RunView;
@@ -581,6 +582,10 @@ export interface CardEstimate {
 /**
  * ``runs/<run_id>/run.json``. Secrets never appear here: ``keys_present`` only.
  *
+ * The four fields added here are :data:`SERVER_ONLY_RUN_FIELDS`. Each has a
+ * default, so the record of a run read from a bundle, which does not carry
+ * them, is still a ``Run``: it has no launcher and no host.
+ *
  * This interface was referenced by `Contracts`'s JSON-Schema
  * via the `definition` "Run".
  */
@@ -598,15 +603,6 @@ export interface Run {
     | "complete"
     | "aborted";
   created_at: string;
-  /**
-   * Name of the launch key that gated the run (never the key).
-   */
-  key_name: string;
-  /**
-   * Account that launched the run; None for a run launched with a bare key.
-   */
-  owner_id?: string | null;
-  host_token_hash: string;
   prereg_hash?: string | null;
   config_hash: string;
   prereg_stale?: boolean;
@@ -620,12 +616,6 @@ export interface Run {
   taints?: Taint[];
   withdrawn?: boolean;
   needs_keys?: boolean;
-  /**
-   * e.g. {'judge': true, 'openai': false}.
-   */
-  keys_present?: {
-    [k: string]: boolean | undefined;
-  };
   /**
    * Every stop of the run by a result check, oldest first; never shortened.
    */
@@ -642,6 +632,24 @@ export interface Run {
    * When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets completed in more than one sitting. Empty for a run without a schedule_version.
    */
   sittings?: string[];
+  /**
+   * Name of the launch key that gated the run (never the key).
+   */
+  key_name?: string;
+  /**
+   * Account that launched the run; None for a run launched with a bare key.
+   */
+  owner_id?: string | null;
+  /**
+   * SHA-256 of the host token; None for a run nobody on this server hosts.
+   */
+  host_token_hash?: string | null;
+  /**
+   * e.g. {'judge': true, 'openai': false}.
+   */
+  keys_present?: {
+    [k: string]: boolean | undefined;
+  };
 }
 /**
  * Result of ``POST /api/readiness`` (spec §2.7).
@@ -1629,11 +1637,28 @@ export interface StudyConfig1 {
  */
 export interface ReadinessRequest {
   config: StudyConfig;
-  /**
-   * Persist the report on this run.
-   */
-  run_id?: string | null;
   throughput_probe?: boolean;
+}
+/**
+ * A readiness report the server made, and the id a launch names it by.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "ReadinessResponse".
+ */
+export interface ReadinessResponse {
+  /**
+   * Names this report in POST /runs (readiness_id). The server keeps the report under this id, for this study and this account, until expires_at.
+   */
+  report_id: string;
+  /**
+   * A launch that names the report after this time is refused.
+   */
+  expires_at: string;
+  report: ReadinessReport;
+  /**
+   * Why a run of this study would be refused with this report, one sentence each. Empty when the study may be launched.
+   */
+  blocking: string[];
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -1641,7 +1666,10 @@ export interface ReadinessRequest {
  */
 export interface LaunchRequest {
   config: StudyConfig;
-  readiness?: ReadinessReport | null;
+  /**
+   * The report of POST /readiness to launch with: the one the host read and whose pre-registration the host exported. Left out, the server makes a readiness check of its own for this launch. A report is never taken from the request.
+   */
+  readiness_id?: string | null;
   kind?: "pilot" | "full";
   /**
    * Hash of the prereg the host exported; mismatch ⇒ prereg_stale.
@@ -1671,11 +1699,14 @@ export interface LaunchResponse {
 /**
  * ``GET /runs/{id}``: the stored record plus live facts the record does not hold.
  *
+ * The route is open, so ``run`` is the record without its server-only
+ * fields: who launched it, the hash of its host token and which keys it holds.
+ *
  * This interface was referenced by `Contracts`'s JSON-Schema
  * via the `definition` "RunView".
  */
 export interface RunView {
-  run: Run;
+  run: PublicRun;
   /**
    * An orchestrator for this run exists in this process.
    */
@@ -1687,6 +1718,59 @@ export interface RunView {
    * The launching account has no token quota left; start/resume is refused.
    */
   owner_quota_exhausted?: boolean;
+}
+/**
+ * What an open route may say about a run: ``run.json`` without its server-only fields.
+ *
+ * A field of the run belongs here unless it must stay on the server; those
+ * are the four that :class:`Run` adds.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "PublicRun".
+ */
+export interface PublicRun {
+  run_id: string;
+  study_id: string;
+  kind: "pilot" | "full";
+  state?:
+    | "created"
+    | "ready"
+    | "running"
+    | "paused"
+    | "needs_keys"
+    | "analysing"
+    | "complete"
+    | "aborted";
+  created_at: string;
+  prereg_hash?: string | null;
+  config_hash: string;
+  prereg_stale?: boolean;
+  readiness?: ReadinessReport | null;
+  tier0_source?: ("engine_log" | "api_logprobs") | null;
+  determinism_tier?: "none" | "sampling_deterministic" | "serialized_replay" | "load_invariant";
+  progress?: Progress;
+  /**
+   * Never written: always an empty list. The taints of a run are the lines of taints.jsonl; their counts are on GET /runs/{id}/health and in StudyView.health.
+   */
+  taints?: Taint[];
+  withdrawn?: boolean;
+  needs_keys?: boolean;
+  /**
+   * Every stop of the run by a result check, oldest first; never shortened.
+   */
+  halts?: Halt[];
+  /**
+   * Version of the result checks the run started under; empty for a run made before result checks.
+   */
+  checks_version?: number | null;
+  /**
+   * Version of the interleaved schedule (cards/schedule.py) the run started under: its samples are generated in matched sets, in the order fixed by the config and plan hashes. Empty for a run started before the schedule; such a run keeps the per-arm loops when resumed.
+   */
+  schedule_version?: number | null;
+  /**
+   * When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets completed in more than one sitting. Empty for a run without a schedule_version.
+   */
+  sittings?: string[];
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema

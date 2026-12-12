@@ -9,9 +9,12 @@ environment here — ``config.load_settings`` is the entrypoint's job.
 Boot (lifespan):
 
 1. open the store (creates the data root and the SQLite index);
-2. flip every unfinished run on disk to ``needs_keys`` — a restart lost their
-   ``SecretBag`` (D-14) and their orchestrator threads;
-3. serve. On shutdown the buses close and the bags are cleared.
+2. flip every run a restart interrupted to ``needs_keys`` (or ``paused``): it
+   lost its ``SecretBag`` (D-14) and its orchestrator thread. A run that was
+   never started keeps its state;
+3. serve. On shutdown every run is paused, the matched sets in flight get
+   ``QR_EVALS_SHUTDOWN_DRAIN_S`` to finish, and what is left is stored as
+   ``paused``; then the buses close and the bags are cleared.
 """
 
 from __future__ import annotations
@@ -29,11 +32,22 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from qr_llm_evals.accounts import ACCOUNTS_DB_NAME, Accounts, Prices, UsageLedger
-from qr_llm_evals.api.deps import AppState, PreregRenderer, TargetUniformDrawer
+from qr_llm_evals.api.deps import (
+    AppState,
+    PreregRenderer,
+    ReadinessChecker,
+    TargetUniformDrawer,
+)
 from qr_llm_evals.api.errors import install_handlers
 from qr_llm_evals.api.guards import BodyLimitMiddleware
 from qr_llm_evals.api.ratelimit import TokenBucketLimiter
-from qr_llm_evals.api.registry import OrchestratorFactory, Runnable, RunRegistry, mark_orphans
+from qr_llm_evals.api.registry import (
+    OrchestratorFactory,
+    Runnable,
+    RunRegistry,
+    mark_orphans,
+    orphaned,
+)
 from qr_llm_evals.api.routes import ROUTERS
 from qr_llm_evals.api.session_runtime import SessionDispatch, SessionOrchestratorFactory
 from qr_llm_evals.api.usage import UsageRecorder
@@ -180,6 +194,7 @@ def create_app(
     orchestrator_factory: OrchestratorFactory | None = None,
     prereg_renderer: PreregRenderer | None = None,
     target_uniform_drawer: TargetUniformDrawer | None = None,
+    readiness_checker: ReadinessChecker | None = None,
     limiter: TokenBucketLimiter | None = None,
     engine_transport: httpx.AsyncBaseTransport | None = None,
     readiness_transport: httpx.BaseTransport | None = None,
@@ -242,6 +257,7 @@ def create_app(
         prereg_renderer=prereg_renderer
         if prereg_renderer is not None
         else load_renderer(cards=the_cards, repo_root=root).render,
+        readiness_checker=readiness_checker,
         engine_transport=engine_transport,
         readiness_transport=readiness_transport,
         analysis_transport=analysis_transport,
@@ -258,6 +274,9 @@ def create_app(
                     settings.vllm_origin,
                     Path(settings.token_log_dir),
                     priority=settings.priority,
+                    # The engine as the readiness check reaches it: the network, unless
+                    # the app was given the transport of a stub engine.
+                    transport=readiness_transport,
                 )
                 if settings.token_log_dir is not None
                 else None
@@ -267,7 +286,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        flipped = mark_orphans(the_store.list_runs(), lambda run: _write_run(the_store, run))
+        flipped = mark_orphans(the_store.list_runs(), lambda run: _store_orphaned(the_store, run))
         if flipped:
             log.warning(
                 "runs orphaned by restart now need keys",
@@ -301,7 +320,7 @@ def create_app(
             await asyncio.gather(timers, return_exceptions=True)
             for controller in state.sessions.values():
                 controller.stop()
-            await asyncio.to_thread(state.registry.close_all)
+            await asyncio.to_thread(state.registry.close_all, settings.shutdown_drain_s)
             the_store.close()
             the_accounts.close()
 
@@ -336,8 +355,13 @@ def create_app(
     return app
 
 
-def _write_run(store: Store, run: Run) -> None:
-    store.run(run.study_id, run.run_id).write_run(run)
+def _store_orphaned(store: Store, run: Run) -> None:
+    """Store what the restart did to ``run``, on its record as the file has it.
+
+    The list of runs comes from the index; the file is what counts, so the
+    change is worked out again from the file and written under the run's lock.
+    """
+    store.run(run.study_id, run.run_id).update_run(orphaned)
 
 
 __all__ = ["API_PREFIX", "create_app", "default_orchestrator_factory", "package_version"]

@@ -12,6 +12,8 @@ Semantics:
 * **abort** latches, wakes any paused wait, and trips every registered
   :class:`~qr_llm_evals.client.cancel.CancelToken`, which closes the in-flight
   HTTP streams so the engine aborts those sequences server-side.
+* **shutdown** is the abort of a backend that is stopping. The workers see an
+  abort; the run is stored as ``paused`` and can be resumed.
 
 Thread-safe: backed by ``threading.Event`` / ``Lock``; queried from worker
 threads, driven from the API's event loop.
@@ -41,6 +43,7 @@ class RunControl:
         self._not_paused.set()
         self._abort = threading.Event()
         self._abort_reason = "aborted"
+        self._interrupted = False
         self._tokens: set[CancelToken] = set()
 
     # ── host controls ─────────────────────────────────────────────────────
@@ -74,6 +77,20 @@ class RunControl:
         for token in tokens:
             token.cancel(reason)
 
+    def shutdown(self, reason: str = "backend shutdown") -> None:
+        """End the run's work because the backend is stopping, not because the host gave it up.
+
+        To the workers this is an abort: a paused wait wakes, the streams in
+        flight are closed and ``aborted`` is true. The difference is what the
+        run is stored as. ``interrupted`` tells the orchestrator to store
+        ``paused``, so the host can resume the run on the next backend. An
+        abort the host gave first stays an abort.
+        """
+        with self._lock:
+            if not self._abort.is_set():
+                self._interrupted = True
+        self.abort(reason)
+
     # ── queries (workers) ─────────────────────────────────────────────────
 
     @property
@@ -87,6 +104,11 @@ class RunControl:
     @property
     def abort_reason(self) -> str:
         return self._abort_reason
+
+    @property
+    def interrupted(self) -> bool:
+        """True when the work was ended by :meth:`shutdown`: the run is stored as paused."""
+        return self._interrupted
 
     @property
     def paused(self) -> bool:
