@@ -675,6 +675,10 @@ export interface ReadinessReport {
    * What the selected evals need and this machine does not have: a dataset file, an optional package, the sandbox service. Empty when nothing is missing.
    */
   prerequisites?: MissingPrerequisite[];
+  /**
+   * The versions of the sampler and of the entropy server the check ran against. Absent on a report made before the harness read them.
+   */
+  components?: Components | null;
 }
 /**
  * Snapshot of ``GET /health/entropy`` (spec §2.7 step 1).
@@ -751,6 +755,34 @@ export interface MissingPrerequisite {
    * What the operator does about it, in one sentence.
    */
   fix: string;
+}
+/**
+ * What the harness ran against: the sampler in the engine and its entropy server.
+ *
+ * Read from the engine's ``GET /health/entropy`` at readiness, after the
+ * probes have drawn. A value the engine did not report is ``None``; an older
+ * qr-sampler reports none of them.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "Components".
+ */
+export interface Components {
+  /**
+   * The qr-sampler installed in the engine.
+   */
+  sampler_version?: string | null;
+  /**
+   * Layout version of the token logs that sampler writes.
+   */
+  token_log_version?: number | null;
+  /**
+   * The entropy server (Qbert0G) as it named itself in its latest answer.
+   */
+  entropy_server_version?: string | null;
+  /**
+   * The entropy server's contract level; 2 is the draw context of a reply.
+   */
+  entropy_api_level?: number | null;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -1055,7 +1087,7 @@ export interface Tier0Record {
   session_id?: string | null;
   window?: "supervised" | "break" | "unsupervised";
   /**
-   * The engine's name of the entropy source; on the first token only.
+   * On records written before December 2026 only, and there on a sample's first token only: the engine's name of the entropy source.
    */
   entropy_source_used?: string | null;
   is_fallback?: boolean | null;

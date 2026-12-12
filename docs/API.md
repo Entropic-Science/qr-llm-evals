@@ -427,6 +427,15 @@ key.
   request asked of the entropy, and `entropy_devices`, the distinct sources
   that served the sample's tokens in order of first use. Both are left out
   when empty.
+- `ReadinessReport.components` names what the check ran against:
+  `{sampler_version, token_log_version, entropy_server_version,
+  entropy_api_level}`, read from the engine's `GET /health/entropy` after the
+  probes. A value the engine did not report is `null`; the key is absent on a
+  report made before December 2026. An arm is `available: false`, with the
+  reason, when the engine writes a token-log layout the harness does not read
+  or, for an arm that draws from the entropy server, when the server is below
+  contract level 2. When the report is stored on a run whose earlier report
+  named other components, `warnings` has one sentence that says what changed.
 - `ReadinessReport.checks` lists the checks of the entropy server's route,
   `{name, arm_id, ok, detail}`: `server_control` (a keyed same-route control's
   token rows name the control and `keying: seed`), `same_route_equivalence`

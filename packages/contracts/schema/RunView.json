@@ -79,6 +79,70 @@
       "title": "CardProgress",
       "type": "object"
     },
+    "Components": {
+      "additionalProperties": false,
+      "description": "What the harness ran against: the sampler in the engine and its entropy server.\n\nRead from the engine's ``GET /health/entropy`` at readiness, after the\nprobes have drawn. A value the engine did not report is ``None``; an older\nqr-sampler reports none of them.",
+      "properties": {
+        "sampler_version": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The qr-sampler installed in the engine.",
+          "title": "Sampler Version"
+        },
+        "token_log_version": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Layout version of the token logs that sampler writes.",
+          "title": "Token Log Version"
+        },
+        "entropy_server_version": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The entropy server (Qbert0G) as it named itself in its latest answer.",
+          "title": "Entropy Server Version"
+        },
+        "entropy_api_level": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The entropy server's contract level; 2 is the draw context of a reply.",
+          "title": "Entropy Api Level"
+        }
+      },
+      "title": "Components",
+      "type": "object"
+    },
     "EntropyHealth": {
       "additionalProperties": false,
       "description": "Snapshot of ``GET /health/entropy`` (spec §2.7 step 1).",
@@ -441,6 +505,18 @@
           },
           "title": "Prerequisites",
           "type": "array"
+        },
+        "components": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Components"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The versions of the sampler and of the entropy server the check ran against. Absent on a report made before the harness read them."
         }
       },
       "required": [

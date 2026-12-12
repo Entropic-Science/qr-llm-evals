@@ -60,17 +60,17 @@ from qr_llm_evals.models.envelope import (
     bent_population_mean,
     build_envelope,
     equivalence_violations,
-    sample_count,
 )
 from qr_llm_evals.models.schema import (
     EPSILON_LEVELS,
-    Conditioning,
     Arm,
+    Conditioning,
     DeterminismTier,
     ModelRef,
     StudyConfig,
     Tier0Source,
 )
+from qr_llm_evals.readiness import components as engine_components
 from qr_llm_evals.readiness.determinism import (
     DEFAULT_LOAD_STREAMS,
     DEFAULT_LOAD_TOKENS,
@@ -429,7 +429,31 @@ def run_readiness(
         for piece in prerequisites:
             logger.warning("readiness: %s", piece.line)
 
+    # 9. which sampler and which entropy server this was (audit R-09). Asked now,
+    # after the probes have drawn: the engine knows its entropy server only from
+    # the server's answers.
+    found = engine_components.fetch_components(
+        config.vllm_origin, transport=transport, timeout=config.health_timeout_s
+    )
+    logger.info(
+        "readiness: qr-sampler %s (token log layout %s), entropy server %s (api level %s)",
+        found.sampler_version,
+        found.token_log_version,
+        found.entropy_server_version,
+        found.entropy_api_level,
+    )
+    warnings = [] if warning is None else [warning]
+    if run_store is not None:
+        earlier = run_store.read_run().readiness
+        changed = engine_components.drift(
+            earlier.components if earlier is not None else None, found
+        )
+        if changed is not None:
+            logger.warning("readiness: %s", changed)
+            warnings.append(changed)
+
     arms = route.apply(_annotate(arms, study, outcome.tier, epsilon_supported))
+    arms = engine_components.apply(arms, found, study)
     report = ReadinessReport(
         at=now(),
         entropy=entropy,
@@ -440,8 +464,9 @@ def run_readiness(
         epsilon_supported=epsilon_supported,
         measured_tps=measured_tps,
         checks=route.checks,
-        warnings=[] if warning is None else [warning],
+        warnings=warnings,
         prerequisites=prerequisites,
+        components=found,
     )
     if run_store is not None:
         persist(report, run_store)
