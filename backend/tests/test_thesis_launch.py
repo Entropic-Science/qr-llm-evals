@@ -25,6 +25,9 @@ from qr_llm_evals.prereg import prereg_hash
 from stub_engine import StubEngine
 
 STUDY_DIR = REPO_ROOT / "studies" / "thesis_prompt_or_physics"
+#: The thesis template with the raw path (shelved 2026-12-12): the harness still runs a
+#: study file with raw arms, so the two-path logic is tested on this copy.
+TWO_PATHS = Path(__file__).resolve().parent / "fixtures" / "thesis_study_two_paths.yaml"
 sys.path.insert(0, str(STUDY_DIR))
 
 import thesis_launch  # noqa: E402
@@ -72,7 +75,7 @@ def _auth(client: TestClient) -> dict[str, str]:
 
 def _thesis_study(tmp_path: Path) -> Path:
     """The thesis template with its placeholders filled in, as the runbook asks."""
-    config = yaml.safe_load((STUDY_DIR / "study.yaml").read_text(encoding="utf-8"))
+    config = yaml.safe_load(TWO_PATHS.read_text(encoding="utf-8"))
     config["authors"] = ["Test Author", "Entropic Science"]
     config["contact"] = "study@example.invalid"
     config["expectations"] = (
@@ -221,7 +224,7 @@ def test_launch_refuses_a_study_that_changed_after_the_lock(
 
 
 def test_lock_refuses_a_template_with_placeholders(client: TestClient, tmp_path: Path) -> None:
-    base = [*_files(tmp_path), "--study", str(STUDY_DIR / "study.yaml")]
+    base = [*_files(tmp_path), "--study", str(TWO_PATHS)]
     with pytest.raises(SystemExit, match="template placeholders"):
         thesis_launch.run(
             [*base, "lock", "--out", str(tmp_path / "lock"), "--force"], client=client
@@ -333,7 +336,7 @@ def test_a_wrong_password_is_reported_plainly(client: TestClient, tmp_path: Path
 
 
 def test_a_study_file_parses_into_a_full_configuration(client: TestClient) -> None:
-    text = (STUDY_DIR / "study.yaml").read_text(encoding="utf-8")
+    text = TWO_PATHS.read_text(encoding="utf-8")
     parsed = client.post("/api/config/parse", json={"text": text})
     assert parsed.status_code == 200, parsed.text
     body = parsed.json()

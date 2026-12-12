@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- The raw path is shelved: the thesis template runs the AES trio only, and no raw arm runs
+  in the study or its smoke tests (the harness still reads a study file with raw arms).
+  Study 1 is archived unchanged as the pinned legacy record (never run);
+  `studies/study2.yaml` is its AES-conditioned successor, without the top-p guard.
 - A study may raise the item cap of an eval whose items are made from the
   run's own replies (`cards[].overrides.items` above the card's `items` on a
   `derived:` card); on every other card an override still only lowers it. The

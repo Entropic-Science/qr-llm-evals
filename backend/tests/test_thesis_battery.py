@@ -20,6 +20,9 @@ sys.path.insert(0, str(BATTERY_DIR))
 import plan_costs  # noqa: E402
 
 STUDY_DIR = BATTERY_DIR.parent
+#: The thesis template with the raw path (shelved 2026-12-12): the harness still runs a
+#: study file with raw arms, so the two-path logic is tested on this copy.
+TWO_PATHS = Path(__file__).resolve().parent / "fixtures" / "thesis_study_two_paths.yaml"
 SMOKE_FILES = (
     "smoke_core.yaml",
     "smoke_battery.yaml",
@@ -107,7 +110,7 @@ def test_guessers_guess_on_the_quantum_arms_and_their_controls_only(
 def test_the_template_guesses_every_told_nothing_reply_of_both_paths(
     priorities: dict[str, object],
 ) -> None:
-    raw = yaml.safe_load((STUDY_DIR / "study.yaml").read_text(encoding="utf-8"))
+    raw = yaml.safe_load(TWO_PATHS.read_text(encoding="utf-8"))
     sides = plan_costs.guessing_paths(raw["arms"], raw["conditioning"])
     assert sides == [
         ("conditioned", ["qrng_aes"], ["ctrl_aes_a", "ctrl_aes_b"]),
@@ -132,7 +135,7 @@ def test_the_template_guesses_every_told_nothing_reply_of_both_paths(
 
 
 def test_bytes_per_token_follow_the_conditioning_block(priorities: dict[str, object]) -> None:
-    raw = yaml.safe_load((STUDY_DIR / "study.yaml").read_text(encoding="utf-8"))
+    raw = yaml.safe_load(TWO_PATHS.read_text(encoding="utf-8"))
     block = raw["conditioning"]
     by_arm = {a["id"]: plan_costs.raw_bytes_per_token(a, block) for a in raw["arms"]}
     assert by_arm == {
@@ -210,7 +213,7 @@ def test_the_battery_arms_come_from_the_battery_file(
     two = plan_costs.scenarios(REPO_ROOT, cards, priorities, None, base)
     wide = plan_costs.scenarios(REPO_ROOT, cards, priorities, None, three)
     assert "(2 arms)" in two[1]["title"] and "(3 arms)" in wide[1]["title"]
-    assert "6 arms)" in two[0]["title"]
+    assert "3 arms)" in two[0]["title"]  # the template: the AES trio
     assert wide[1]["output_tokens"] > two[1]["output_tokens"]
     assert two[0]["server_bytes"] == wide[0]["server_bytes"]  # the core is study.yaml
 

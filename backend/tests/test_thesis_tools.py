@@ -18,6 +18,9 @@ import yaml
 from qr_llm_evals.cards import REPO_ROOT
 
 STUDY_DIR = REPO_ROOT / "studies" / "thesis_prompt_or_physics"
+#: The thesis template with the raw path (shelved 2026-12-12): the harness still runs a
+#: study file with raw arms, so the two-path logic is tested on this copy.
+TWO_PATHS = Path(__file__).resolve().parent / "fixtures" / "thesis_study_two_paths.yaml"
 sys.path.insert(0, str(STUDY_DIR))
 
 import thesis_device_check  # noqa: E402
@@ -218,7 +221,7 @@ def _numbers(value: Any) -> set[float]:
 
 
 def test_the_aes_dump_asks_for_what_the_quantum_arm_reads() -> None:
-    study = yaml.safe_load((STUDY_DIR / "study.yaml").read_text(encoding="utf-8"))
+    study = yaml.safe_load(TWO_PATHS.read_text(encoding="utf-8"))
     block = study["conditioning"]
     assert f"{block['mode']};{block['key']};{block['discard_bits']}" == dump.AES
     assert dump.conditioning_metadata(dump.AES) == (
@@ -486,7 +489,7 @@ def test_arm_kinds_come_from_the_study_file_else_from_the_report() -> None:
     assert thesis_figures.arm_kinds(report) == {
         "quantum_arm": "quantum", "control_one": "control", "bent_one": "bent",
     }  # fmt: skip
-    template = yaml.safe_load((STUDY_DIR / "study.yaml").read_text(encoding="utf-8"))
+    template = yaml.safe_load(TWO_PATHS.read_text(encoding="utf-8"))
     kinds = thesis_figures.arm_kinds(report, template)
     assert kinds == {
         arm["id"]: "quantum" if arm["source"] == "qrng" else "control" for arm in template["arms"]
@@ -561,7 +564,7 @@ def test_the_dry_run_takes_its_arms_from_the_study_file() -> None:
     full = thesis_dry_run.dry_run_study()
     assert [arm.id for arm in full.arms] == [arm["id"] for arm in template["arms"]]
     off = [arm.id for arm in pilot.arms if arm.availability == "unavailable"]
-    assert off == quantum and len(quantum) == 2
+    assert off == quantum and len(quantum) == 1
     # the degraded replies are spread over every quantum arm and no control
     refs = thesis_dry_run.degraded_refs(full)
     assert {ref.split("/", 1)[0] for ref in refs} == set(quantum)

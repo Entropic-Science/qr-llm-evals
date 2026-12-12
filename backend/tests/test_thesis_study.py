@@ -46,7 +46,9 @@ from thesis import (  # noqa: E402
     u_tolerance,
 )
 
-STUDY = STUDY_DIR / "study.yaml"
+#: The thesis template with the raw path (shelved 2026-12-12): the harness still runs a
+#: study file with raw arms, so the two-path logic is tested on this copy.
+STUDY = Path(__file__).resolve().parent / "fixtures" / "thesis_study_two_paths.yaml"
 SETTINGS = STUDY_DIR / "settings.json"
 QUANTUM = "qrng_aes"
 CONTROLS = ("ctrl_aes_a", "ctrl_aes_b")
@@ -1170,3 +1172,31 @@ def test_the_package_does_not_depend_on_the_thesis_folder() -> None:
         )
     ]
     assert not offenders, offenders
+
+
+def test_the_template_is_the_aes_trio_without_the_raw_path() -> None:
+    """The raw path is shelved (2026-12-12): the template runs no raw arm and pins no card."""
+    template = StudyConfig.model_validate(
+        yaml.safe_load((STUDY_DIR / "study.yaml").read_text(encoding="utf-8"))
+    )
+    assert [(a.id, a.source, a.study_seed) for a in template.arms] == [
+        ("qrng_aes", "qrng", None),
+        ("ctrl_aes_a", "prng_uniform", 7),
+        ("ctrl_aes_b", "prng_uniform", 42),
+    ]
+    assert template.raw_arms() == []
+    block = template.conditioning
+    assert block is not None and (block.mode, block.draw_bytes) == ("aes128", 4800)
+    assert (block.reference, block.card, block.window_draws, block.fingerprints) == (None,) * 4
+    # one path: the card's own 3,600 items guess every told-nothing reply, no override
+    guessing = next(c for c in template.cards if c.card_id == "source_guessing_self_report")
+    assert guessing.overrides is None or guessing.overrides.items is None
+    cards = load_cards()
+    total = sum(
+        tokens_per_arm(
+            cards[s.card_id],
+            None if s.overrides is None else CardOverrides.model_validate(s.overrides.model_dump()),
+        )
+        for s in template.cards
+    )
+    assert total == 1_706_000

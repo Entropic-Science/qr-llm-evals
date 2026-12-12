@@ -1,5 +1,14 @@
 # Thesis study: "Prompt or Physics?"
 
+> **12 December 2026: the raw path is shelved.** The template (`study.yaml`) runs the AES trio
+> only: `qrng_aes` and its same-route controls `ctrl_aes_a` / `ctrl_aes_b` (seeds 7 and 42).
+> No raw arm runs in this study or its smoke tests, and the card characterisation and raw
+> reference work is left for later. Where this README describes the raw path, the two paths,
+> 7,200 guess items or six arms, it describes the shelved design, kept runnable as
+> `backend/tests/fixtures/thesis_study_two_paths.yaml`. With one path the guessing card's
+> own 3,600 items guess every told-nothing reply, and a full run is 1,706,000 tokens per arm
+> (≈5.1M for the three arms).
+
 Does quantum-random sampling change what qr-llm says about its own experience,
 beyond what the model is told about its sampling? This study runs on the Study 1
 pipeline (same model, amplifier pins and analysis rules) and adds the pieces the
