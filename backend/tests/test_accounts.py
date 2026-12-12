@@ -35,6 +35,7 @@ from qr_llm_evals.cards import load_cards
 from qr_llm_evals.config import Settings, load_settings
 from qr_llm_evals.keys.verify import FileKeyVerifier, ProbeKeyVerifier, sha256_hex
 from qr_llm_evals.logging_utils import SecretFilter
+from readiness_helpers import StubReadiness
 from test_api import API, FIXTURES, _study_dict
 
 KEY_A = "qrk_" + "alice_key_0123456789abcdef"
@@ -245,6 +246,8 @@ def _app(settings: Settings, *, limiter: TokenBucketLimiter | None = None) -> Fa
         if limiter is not None
         else TokenBucketLimiter(rate_per_s=1000.0, burst=1000),
         repo_root=FIXTURES,
+        # No engine behind this app: the tests are about who may launch.
+        readiness_checker=StubReadiness(),
     )
 
 
@@ -387,11 +390,13 @@ async def test_session_launch_records_the_owner(client: httpx.AsyncClient) -> No
     assert resp.status_code == 201, resp.text
     run_id = resp.json()["run_id"]
     view = (await client.get(f"{API}/runs/{run_id}")).json()
-    assert view["run"]["key_name"] == "alice"
-    assert view["run"]["owner_id"] is None, "the open route never names the account"
+    # The open route names neither the account nor the key that launched the run.
+    assert not {"owner_id", "key_name"} & set(view["run"])
     assert view["owner_quota_exhausted"] is False
     stored = _state(client).store.find_run(run_id)
-    assert stored is not None and stored.read_run().owner_id == data["user"]["user_id"]
+    assert stored is not None
+    record = stored.read_run()
+    assert (record.owner_id, record.key_name) == (data["user"]["user_id"], "alice")
     # the per-key cap is the per-account cap: a second active run is refused
     again = await client.post(f"{API}/runs", json=body, headers=_bearer(data["session_token"]))
     _error(again, 429)
@@ -413,8 +418,10 @@ async def test_bare_key_launch_is_refused_unless_the_operator_allows_it(
     ):
         resp = await c.post(f"{API}/runs", json=body, headers=_bearer(KEY_B))
         assert resp.status_code == 201, resp.text
-        run = (await c.get(f"{API}/runs/{resp.json()['run_id']}")).json()["run"]
-        assert run["owner_id"] is None and run["key_name"] == "bob"
+        stored = app.state.qr.store.find_run(resp.json()["run_id"])
+        assert stored is not None
+        run = stored.read_run()
+        assert run.owner_id is None and run.key_name == "bob"
 
 
 @pytest.mark.parametrize(("change", "status"), [("disabled", 403), ("removed", 403)])

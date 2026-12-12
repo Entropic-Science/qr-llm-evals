@@ -885,19 +885,6 @@
     "config": {
       "$ref": "#/$defs/StudyConfig"
     },
-    "run_id": {
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "description": "Persist the report on this run.",
-      "title": "Run Id"
-    },
     "throughput_probe": {
       "default": false,
       "title": "Throughput Probe",

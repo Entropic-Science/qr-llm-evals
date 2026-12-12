@@ -46,8 +46,6 @@ export function runView(run: Partial<RunView["run"]> = {}, view: Partial<Omit<Ru
       kind: "full",
       state: "paused",
       created_at: "2026-11-22T12:00:00Z",
-      key_name: "fixture",
-      host_token_hash: "0".repeat(64),
       config_hash: "1".repeat(64),
       checks_version: raw.checks_version,
       halts: [],

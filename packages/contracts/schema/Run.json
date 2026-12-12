@@ -519,7 +519,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "``runs/<run_id>/run.json``. Secrets never appear here: ``keys_present`` only.",
+  "description": "``runs/<run_id>/run.json``. Secrets never appear here: ``keys_present`` only.\n\nThe four fields added here are :data:`SERVER_ONLY_RUN_FIELDS`. Each has a\ndefault, so the record of a run read from a bundle, which does not carry\nthem, is still a ``Run``: it has no launcher and no host.",
   "properties": {
     "run_id": {
       "maxLength": 128,
@@ -559,29 +559,6 @@
     "created_at": {
       "format": "date-time",
       "title": "Created At",
-      "type": "string"
-    },
-    "key_name": {
-      "description": "Name of the launch key that gated the run (never the key).",
-      "title": "Key Name",
-      "type": "string"
-    },
-    "owner_id": {
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "description": "Account that launched the run; None for a run launched with a bare key.",
-      "title": "Owner Id"
-    },
-    "host_token_hash": {
-      "pattern": "^[0-9a-f]{64}$",
-      "title": "Host Token Hash",
       "type": "string"
     },
     "prereg_hash": {
@@ -666,14 +643,6 @@
       "title": "Needs Keys",
       "type": "boolean"
     },
-    "keys_present": {
-      "additionalProperties": {
-        "type": "boolean"
-      },
-      "description": "e.g. {'judge': true, 'openai': false}.",
-      "title": "Keys Present",
-      "type": "object"
-    },
     "halts": {
       "description": "Every stop of the run by a result check, oldest first; never shortened.",
       "items": {
@@ -718,6 +687,61 @@
       },
       "title": "Sittings",
       "type": "array"
+    },
+    "interrupted_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "When a backend that stopped, or was found to have ended without stopping, interrupted this run while it was executing. Empty for a run nothing interrupted, and again once the run was started or resumed afterwards.",
+      "title": "Interrupted At"
+    },
+    "key_name": {
+      "default": "",
+      "description": "Name of the launch key that gated the run (never the key).",
+      "title": "Key Name",
+      "type": "string"
+    },
+    "owner_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Account that launched the run; None for a run launched with a bare key.",
+      "title": "Owner Id"
+    },
+    "host_token_hash": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "SHA-256 of the host token; None for a run nobody on this server hosts.",
+      "title": "Host Token Hash"
+    },
+    "keys_present": {
+      "additionalProperties": {
+        "type": "boolean"
+      },
+      "description": "e.g. {'judge': true, 'openai': false}.",
+      "title": "Keys Present",
+      "type": "object"
     }
   },
   "required": [
@@ -725,8 +749,6 @@
     "study_id",
     "kind",
     "created_at",
-    "key_name",
-    "host_token_hash",
     "config_hash"
   ],
   "title": "Run",

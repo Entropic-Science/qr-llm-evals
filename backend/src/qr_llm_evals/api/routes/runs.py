@@ -1,22 +1,29 @@
 """Run lifecycle routes (spec §2.4, §4.7, D-13, D-14).
 
 ``POST /runs`` (session or launch key)
-    Quota check → freeze the study (config + prereg, and for a designed study
-    its analysis plan) → create the run record with the host token's hash →
-    put the BYO keys into the run's ``SecretBag``. Returns the host token
-    exactly once. A study that is already frozen with the same config is not
+    Quota check → the readiness report (one the server made: the report of
+    ``POST /readiness`` the request names, or a check made now) → freeze the
+    study (config + prereg, and for a designed study its analysis plan) →
+    create the run record with the host token's hash and the report → put the
+    BYO keys into the run's ``SecretBag``. Returns the host token exactly
+    once. A study whose report does not let it start is refused and nothing
+    is created. A study that is already frozen with the same config is not
     frozen again: it keeps its pre-registration and plan and gets the new run.
-    A designed study takes runs only from the launcher who registered it.
+    A study takes runs only from the launcher who registered it.
 ``GET /runs/{id}``
-    The stored record (which structurally cannot hold a secret: ``keys_present``
-    booleans only) plus live facts from the registry. The record carries the
-    run's ``halts`` (every stop by a result check) and its ``checks_version``.
+    The stored record without its server-only fields (the launcher, the hash
+    of the host token, which keys it holds) plus live facts from the
+    registry. The record carries the run's ``halts`` (every stop by a result
+    check) and its ``checks_version``.
 ``GET /runs/{id}/health``
     The health summary of the run (``store.health``): counts per arm and card,
     the halts and the cautions. Open, like ``GET /runs/{id}``.
 ``POST /runs/{id}/control`` (host token)
     ``start`` / ``pause`` / ``resume`` / ``abort``. ``start`` and ``resume`` are
-    the only ways into ``running`` (AGENTS.md invariant 6).
+    the only ways into ``running`` (AGENTS.md invariant 6), and both need a
+    readiness report of the server's own that lets the study start: a start
+    uses the run's report while it is younger than 30 minutes and makes a new
+    check otherwise, a resume always makes a new one.
 ``POST /runs/{id}/keys`` (host token)
     Re-supply provider keys after a restart (``needs_keys`` → ``paused``).
 """
@@ -26,6 +33,7 @@ from __future__ import annotations
 import logging
 import secrets as _secrets
 import sqlite3
+from collections.abc import Mapping
 
 from fastapi import APIRouter
 
@@ -35,18 +43,24 @@ from qr_llm_evals.api.deps import (
     LaunchAuth,
     Launcher,
     State,
+    launched_by,
+    launcher_id,
     new_host_token,
     sha256_hex,
 )
 from qr_llm_evals.api.errors import ApiError
 from qr_llm_evals.api.gates import check_external_models, check_owner_can_generate, has_charged_arms
+from qr_llm_evals.api.registry import Entry, LiveRun
+from qr_llm_evals.api.reports import UnknownReport
 from qr_llm_evals.api.routes.analysis import archive_plan, frozen_plan
 from qr_llm_evals.api.routes.estimates import estimate_study
+from qr_llm_evals.api.routes.readiness import make_report, refusal
 from qr_llm_evals.api.routes.run_health import run_health
 from qr_llm_evals.api.schema import (
     LaunchRequest,
     LaunchResponse,
     NoticeView,
+    ProviderKeys,
     RunControlRequest,
     RunControlResponse,
     RunKeysRequest,
@@ -55,8 +69,9 @@ from qr_llm_evals.api.schema import (
 )
 from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
-from qr_llm_evals.keys.secrets import SecretBag
+from qr_llm_evals.keys.secrets import SecretBag, clean_provider_keys
 from qr_llm_evals.models.schema import StudyConfig, config_hash
+from qr_llm_evals.readiness import gate
 from qr_llm_evals.readiness.check import run_fields
 from qr_llm_evals.runner.control import RunControlError
 from qr_llm_evals.runner.judge_phase import needs_study_judge
@@ -64,7 +79,7 @@ from qr_llm_evals.store.artifacts import read_json
 from qr_llm_evals.store.bundle import derive_study_id, prereg_sha256
 from qr_llm_evals.store.health import HealthSummary
 from qr_llm_evals.store.paths import StudyDir
-from qr_llm_evals.store.schema import Progress, Run
+from qr_llm_evals.store.schema import Progress, ReadinessReport, Run
 
 log = logging.getLogger("qr_llm_evals.api.runs")
 
@@ -104,14 +119,14 @@ def _launchable(card: EvalCard) -> bool:
     return card.status == "implemented" and card.dataset.scheme == "derived"
 
 
-def _check_judge_key(state: AppState, config: StudyConfig, secrets: SecretBag) -> None:
+def _check_judge_key(state: AppState, config: StudyConfig, keys: Mapping[str, str]) -> None:
     """Refuse a study the shared judge must score when no Anthropic key came with it.
 
     The judge runs on the launching user's own key. Without this check the
     run would generate everything and only then stop for the key.
     """
     cards = [state.cards[c.card_id] for c in config.cards]
-    if needs_study_judge(cards) and not secrets.get("anthropic"):
+    if needs_study_judge(cards) and not keys.get("anthropic"):
         raise ApiError(
             400,
             "this study has evals scored by an LLM judge, which runs on your own Anthropic "
@@ -166,14 +181,12 @@ def _check_token_quota(state: AppState, launcher: Launcher, body: LaunchRequest)
         )
 
 
-def _clean_keys(provider_keys: dict[str, str | None]) -> dict[str, str | None]:
-    cleaned: dict[str, str | None] = {}
-    for name, value in provider_keys.items():
-        slot = name.strip().lower()
-        if not slot or not slot.isidentifier():
-            raise ApiError(400, f"invalid provider key slot {name!r}", param="provider_keys")
-        cleaned[slot] = value.strip() if isinstance(value, str) and value.strip() else None
-    return cleaned
+def _provider_keys(provider_keys: ProviderKeys) -> dict[str, str]:
+    """The keys of a request, checked; nothing is registered or kept yet."""
+    try:
+        return clean_provider_keys({str(slot): key for slot, key in provider_keys.items()})
+    except ValueError as err:
+        raise ApiError(400, str(err), param="provider_keys") from err
 
 
 def _frozen_study(state: AppState, config: StudyConfig) -> StudyDir | None:
@@ -186,26 +199,23 @@ def _frozen_study(state: AppState, config: StudyConfig) -> StudyDir | None:
     return study_dir if recorded == config_hash(config) else None
 
 
-def _launched_by(owner_id: str | None, key_name: str) -> tuple[str, str]:
-    """Who launched: the account, or the launch key of a run launched without one."""
-    return ("account", owner_id) if owner_id is not None else ("key", key_name)
-
-
 def _check_registered_by(state: AppState, study_dir: StudyDir, launcher: Launcher) -> None:
-    """Refuse a new run of a designed study that somebody else registered.
+    """Refuse a new run of a study that somebody else registered.
 
     A study is identified by its config alone, and a frozen config is public.
-    Only the first full run of a designed study is confirmatory, so a run
-    added by anybody else could use up that run, or stand before it. The
-    study therefore takes runs only from the launcher of the runs it has.
+    A run added by anybody else would be filed under the study, appear in its
+    bundle and its results, and could not be withdrawn by the study's owner;
+    in a designed study it could also use up the one confirmatory run, or
+    stand before it. A study therefore takes runs only from the launcher of
+    the runs it has, whether it has a design block or not.
     """
-    ours = _launched_by(launcher.owner_id, launcher.quota_id)
+    ours = launcher_id(launcher)
     for run_id in study_dir.run_ids():
         try:
             run = state.store.run(study_dir.study_id, run_id).read_run()
         except (OSError, ValueError):
             continue  # an unreadable record names no launcher
-        if _launched_by(run.owner_id, run.key_name) != ours:
+        if launched_by(run.owner_id, run.key_name) != ours:
             raise ApiError(
                 409,
                 f"study {study_dir.study_id!r} was registered by another account, and only "
@@ -216,46 +226,74 @@ def _check_registered_by(state: AppState, study_dir: StudyDir, launcher: Launche
             )
 
 
-def _relaunch_is_stale(state: AppState, body: LaunchRequest, frozen_hash: str) -> bool:
+def _document_is_stale(
+    state: AppState, body: LaunchRequest, report: ReadinessReport, frozen_hash: str
+) -> bool:
     """Whether the document the host exported belongs to another study than the frozen one.
 
     The pre-registration prints the readiness report it was rendered with, so
-    the same study rendered for a later launch has other bytes and another
-    hash. That is not a stale document: the config is the frozen one, and the
-    frozen document is the one the run is recorded under. The flag is raised
-    only when the host's hash is neither the frozen document's nor that of
-    this launch's own rendering, or when the host presented no hash at all.
+    the same study rendered at another time has other bytes and another hash.
+    That is not a stale document: the config is the frozen one, and the frozen
+    document is the one the run is recorded under. The host's hash is
+    therefore taken as this study's when it is the frozen document's, or that
+    of this config rendered with this launch's report, or with no report (a
+    host that launches without naming a report cannot know the one the server
+    then makes). The flag is raised for any other hash, and when the host
+    presented none.
     """
     if body.prereg_hash is None:
         return True
     if body.prereg_hash == frozen_hash:
         return False
     try:
-        rendered = state.prereg_renderer(body.config, body.readiness)
+        rendered = {
+            prereg_sha256(state.prereg_renderer(body.config, with_report))
+            for with_report in (report, None)
+        }
     except ValueError:
         return True  # nothing to compare the host's hash with
-    return body.prereg_hash != prereg_sha256(rendered)
+    return body.prereg_hash not in rendered
+
+
+async def _launch_report(state: AppState, body: LaunchRequest, key: Launcher) -> ReadinessReport:
+    """The readiness report this launch goes by: always one the server made, and one that passes.
+
+    The request names a report of ``POST /readiness`` by its id, or names none
+    and the check is made now. Either way the report is the server's own copy.
+    A report that does not let the study start refuses the launch.
+    """
+    if body.readiness_id is None:
+        report = await make_report(state, body.config)
+    else:
+        try:
+            report = state.reports.get(
+                body.readiness_id,
+                config_hash=config_hash(body.config),
+                launcher=launcher_id(key),
+                now=state.clock(),
+            )
+        except UnknownReport as err:
+            raise ApiError(409, str(err), type_="readiness_error", param="readiness_id") from err
+    reasons = gate.blocking(report, body.config)
+    if reasons:
+        raise refusal(reasons, what="be launched")
+    return report
 
 
 @router.post("/runs", response_model=LaunchResponse, status_code=201)
 async def launch_run(body: LaunchRequest, state: State, key: LaunchAuth) -> LaunchResponse:
     _check_cards(state, body.config)
-    secrets = SecretBag(_clean_keys(body.provider_keys))
+    keys = _provider_keys(body.provider_keys)
     check_external_models(state, body.config)
     _check_quota(state, key.quota_id)
     check_owner_can_generate(state, key.owner_id, body.config)
     _check_token_quota(state, key, body)
-    _check_judge_key(state, body.config, secrets)
+    _check_judge_key(state, body.config, keys)
 
     study_dir = _frozen_study(state, body.config)
     if study_dir is not None:
-        # A relaunch: a pilot and then the full run, or a run after an aborted
-        # one. The study was registered at its first launch and stays as it is.
-        # Nothing is frozen or compared with the frozen document here, because
-        # a document rendered now carries this launch's readiness report and
-        # would never equal it.
+        _check_registered_by(state, study_dir, key)
         if body.config.design is not None:
-            _check_registered_by(state, study_dir, key)
             try:
                 # The registered plan, checked against the frozen document. A
                 # plan file lost since the first launch is restored only if the
@@ -265,11 +303,23 @@ async def launch_run(body: LaunchRequest, state: State, key: LaunchAuth) -> Laun
                 raise ApiError(
                     409, f"frozen analysis plan is unavailable: {err}", param="config"
                 ) from err
+
+    # Everything that can refuse without the engine has been asked. The report
+    # may be made now, which takes seconds and lets other requests in.
+    report = await _launch_report(state, body, key)
+    _check_quota(state, key.quota_id)
+
+    if study_dir is not None:
+        # A relaunch: a pilot and then the full run, or a run after an aborted
+        # one. The study was registered at its first launch and stays as it is.
+        # Nothing is frozen or compared with the frozen document here, because
+        # a document rendered now carries this launch's readiness report and
+        # would never equal it.
         frozen_hash = study_dir.prereg_sha256.read_text(encoding="utf-8").split()[0]
-        prereg_stale = _relaunch_is_stale(state, body, frozen_hash)
+        prereg_stale = _document_is_stale(state, body, report, frozen_hash)
     else:
         try:
-            prereg_md = state.prereg_renderer(body.config, body.readiness)
+            prereg_md = state.prereg_renderer(body.config, report)
             # A designed study's verdicts are read off its plan. The plan is built
             # before anything is frozen, so a design the plan refuses leaves no
             # study behind, and it is archived with the study instead of at the
@@ -289,33 +339,38 @@ async def launch_run(body: LaunchRequest, state: State, key: LaunchAuth) -> Laun
         if plan is not None:
             archive_plan(study_dir.path, plan)
         # The hash of the prereg frozen with this config; the host's exported
-        # hash must match it, otherwise the config changed after the prereg was
-        # rendered.
+        # hash must be of this config, otherwise the config changed after the
+        # prereg was rendered.
         frozen_hash = study_dir.prereg_sha256.read_text(encoding="utf-8").split()[0]
-        prereg_stale = body.prereg_hash != frozen_hash
+        prereg_stale = _document_is_stale(state, body, report, frozen_hash)
 
     host_token = new_host_token()
-    run = Run(
-        run_id=new_run_id(),
-        study_id=study_dir.study_id,
-        kind=body.kind,
-        state="created",
-        created_at=state.clock(),
-        key_name=key.quota_id,
-        owner_id=key.owner_id,
-        host_token_hash=sha256_hex(host_token),
-        prereg_hash=frozen_hash,
-        config_hash=config_hash(body.config),
-        prereg_stale=prereg_stale,
-        keys_present=secrets.keys_present(),
-        # The report the host checked before this launch is the run's own: the
-        # runner reads tier0_source and determinism_tier from the record.
-        **(run_fields(body.readiness) if body.readiness is not None else {}),
-    )
-    run_store = state.store.create_run(run)
-    if body.readiness is not None:
-        run_store.write_readiness(body.readiness)
-    state.registry.register(run_store, secrets)
+    # The keys are registered for redaction only now, when nothing can refuse
+    # the launch any more, and are let go of again if creating the run fails.
+    secrets = SecretBag(keys)
+    try:
+        run = Run(
+            run_id=new_run_id(),
+            study_id=study_dir.study_id,
+            kind=body.kind,
+            state="created",
+            created_at=state.clock(),
+            key_name=key.quota_id,
+            owner_id=key.owner_id,
+            host_token_hash=sha256_hex(host_token),
+            prereg_hash=frozen_hash,
+            config_hash=config_hash(body.config),
+            prereg_stale=prereg_stale,
+            keys_present=secrets.keys_present(),
+            # The server's own report is the run's: the runner reads tier0_source
+            # and determinism_tier from the record.
+            **run_fields(report),
+        )
+        live = state.registry.register(state.store.create_run(run), secrets)
+        live.note_readiness(report, purpose="launch", blocking=[])
+    except BaseException:
+        secrets.clear()
+        raise
     log.info(
         "run launched",
         extra={
@@ -353,8 +408,9 @@ async def get_run(run_id: str, state: State) -> RunView:
         counted = Progress()
     live_progress = {"progress": counted} if counted.by_arm else {}
     return RunView(
-        # This route is open: the launching account's id stays server-side.
-        run=run.model_copy(update={"owner_id": None, **live_progress}),
+        # This route is open: the launcher, the host token's hash and the keys
+        # the run holds stay on the server.
+        run=run.public().model_copy(update=live_progress),
         owner_quota_exhausted=quota is not None and quota.exhausted,
         live=live is not None and live.thread_alive,
         control_state=live.control.state if live is not None else None,
@@ -386,22 +442,47 @@ def get_run_health(run_id: str, state: State) -> HealthSummary:
     return run_health(state.run_store(run_id))
 
 
+async def _enter(state: AppState, live: LiveRun, action: Entry) -> Run:
+    """Start or resume a run, under a readiness report of the server's own that lets it.
+
+    A start goes by the report the run was created with while that is younger
+    than ``gate.READINESS_MAX_AGE``; otherwise, and for every resume, the
+    check is made again now. The new report is kept either way
+    (``readiness_log.jsonl``); it becomes the run's report only when it lets
+    the study start, and the run is refused when it does not. Nothing is
+    generated for a run that could not start anyway, and no check is made
+    while a reply of the run is still in flight.
+    """
+    with live.entering():
+        record = live.check(action)
+        study = state.store.load_study(record.study_id)
+        check_owner_can_generate(state, record.owner_id, study)
+        report = record.readiness
+        if action == "resume" or report is None or gate.expired(report, state.clock()):
+            live.check_at_rest()
+            report = await make_report(state, study)
+            reasons = gate.blocking(report, study)
+            live.note_readiness(report, purpose=action, blocking=reasons)
+        else:
+            reasons = gate.blocking(report, study)
+        if reasons:
+            raise refusal(reasons, what=action)
+        if action == "start":
+            return live.start(state.orchestrator_factory)
+        return live.resume(state.orchestrator_factory)
+
+
 @router.post("/runs/{run_id}/control", response_model=RunControlResponse)
 async def control_run(
     run_id: str, body: RunControlRequest, live: HostRun, state: State
 ) -> RunControlResponse:
-    if body.action in ("start", "resume"):
-        record = live.read()
-        check_owner_can_generate(state, record.owner_id, state.store.load_study(record.study_id))
     try:
-        if body.action == "start":
-            run = live.start(state.orchestrator_factory)
+        if body.action == "start" or body.action == "resume":
+            run = await _enter(state, live, body.action)
         elif body.action == "pause":
             run = live.pause()
             for controller in state.sessions.for_run(run_id):
                 controller.stop()
-        elif body.action == "resume":
-            run = live.resume(state.orchestrator_factory)
         else:
             run = live.abort()
             for controller in state.sessions.for_run(run_id):
@@ -417,10 +498,13 @@ async def control_run(
 
 @router.post("/runs/{run_id}/keys", response_model=RunKeysResponse)
 async def supply_keys(run_id: str, body: RunKeysRequest, live: HostRun) -> RunKeysResponse:
-    keys = _clean_keys(body.provider_keys)
-    if not any(keys.values()):
+    keys = _provider_keys(body.provider_keys)
+    if not keys:
         raise ApiError(400, "no keys supplied", param="provider_keys")
-    run = live.supply_keys(keys)
+    try:
+        run = live.supply_keys(keys)
+    except RunControlError as err:
+        raise ApiError(409, str(err), param="provider_keys") from err
     log.info(
         "run keys supplied",
         extra={"event": "run.keys", "run_id": run_id, "keys_present": run.keys_present},

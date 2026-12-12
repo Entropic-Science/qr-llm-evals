@@ -12,6 +12,7 @@ run from disk.
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -77,6 +78,24 @@ class UsageNote:
 UsageHook = Callable[[UsageNote], None]
 
 
+#: One lock for each ``run.json`` this process has written, by the file's path.
+_RUN_LOCKS: dict[Path, threading.RLock] = {}
+_RUN_LOCKS_GUARD = threading.Lock()
+
+
+def run_lock(run_json: Path) -> threading.RLock:
+    """The lock every writer of a ``run.json`` holds while it reads and writes it.
+
+    Kept for the process and found by the file's path, not on a ``RunStore``
+    or a ``Store``: every lookup of a run builds a new ``RunStore``, and two
+    ``Store`` objects may be open on one data folder. They all share this
+    lock. It guards writers of one process; the backend is one process.
+    """
+    key = run_json.resolve()
+    with _RUN_LOCKS_GUARD:
+        return _RUN_LOCKS.setdefault(key, threading.RLock())
+
+
 class RunStore:
     """Writers/readers for one run directory; created via :meth:`Store.create_run` / :meth:`Store.run`."""
 
@@ -103,19 +122,63 @@ class RunStore:
     # -- run summary -------------------------------------------------------
 
     def write_run(self, run: Run) -> None:
+        """Write the whole record: for a new run, and for a caller that holds the only copy.
+
+        A run that exists is changed with :meth:`update_run`. A whole record
+        written from a copy read earlier undoes what anybody wrote since.
+        """
         if run.run_id != self.run_id or run.study_id != self.study_id:
             raise ValueError(
                 f"run record {run.study_id}/{run.run_id} does not belong to "
                 f"{self.study_id}/{self.run_id}"
             )
-        write_json(self.run_dir.run_json, run)
-        self.index.upsert_run(run)
+        with run_lock(self.run_dir.run_json):
+            write_json(self.run_dir.run_json, run)
+            self.index.upsert_run(run)
 
     def read_run(self) -> Run:
         return Run.model_validate(read_json(self.run_dir.run_json))
 
+    def update_run(self, mutate: Callable[[Run], Run]) -> Run:
+        """Change ``run.json``: read it, apply ``mutate``, write it, return what was written.
+
+        The one way to change the record of a run that exists. The read and
+        the write happen under one lock per run for the whole process
+        (:func:`run_lock`), so two writers (the orchestrator's thread, a host
+        action, a withdrawal) each change their own fields and neither loses
+        the other's. ``mutate`` gets the record as it is on disk now and
+        returns the record to store; it must not wait for anything, because
+        every other writer of the run waits for it.
+        """
+        with run_lock(self.run_dir.run_json):
+            run = mutate(self.read_run())
+            self.write_run(run)
+            return run
+
     def write_readiness(self, report: ReadinessReport) -> None:
         write_json(self.run_dir.readiness_json, report)
+
+    def record_readiness(self, report: ReadinessReport) -> Run:
+        """Make ``report`` the report the run goes by: ``readiness.json`` and ``run.json``.
+
+        The runner reads ``tier0_source`` (is a sample without its token log a
+        finding) and ``determinism_tier`` (what a replay may claim) from the
+        record, so the three fields are written together.
+        """
+        self.write_readiness(report)
+        return self.update_run(
+            lambda run: run.model_copy(
+                update={
+                    "readiness": report,
+                    "tier0_source": report.tier0_source,
+                    "determinism_tier": report.determinism_tier,
+                }
+            )
+        )
+
+    def append_readiness_log(self, entry: Mapping[str, Any]) -> None:
+        """Add one line to ``readiness_log.jsonl``: a check that was made for this run."""
+        append_jsonl(self.run_dir.readiness_log_jsonl, dict(entry))
 
     def read_readiness(self) -> ReadinessReport | None:
         if not self.run_dir.readiness_json.is_file():
@@ -204,9 +267,7 @@ class RunStore:
         A caller that holds its own copy of the run must go on from the returned
         record: writing an older copy afterwards would drop the halt.
         """
-        run = self.read_run().with_halt(halt)
-        self.write_run(run)
-        return run
+        return self.update_run(lambda run: run.with_halt(halt))
 
     def stamp_resumed(self, at: datetime) -> Run:
         """Stamp ``resumed_at`` on every open halt of the ``run.json`` on disk.
@@ -216,9 +277,7 @@ class RunStore:
         run = self.read_run()
         if not run.open_halts():
             return run
-        run = run.with_halts_resumed(at)
-        self.write_run(run)
-        return run
+        return self.update_run(lambda stored: stored.with_halts_resumed(at))
 
     # -- reads -------------------------------------------------------------
 
@@ -291,7 +350,7 @@ class RunStore:
     # -- invalidation ------------------------------------------------------
 
     def withdraw(self, reason: str, *, now: datetime | None = None) -> Run:
-        return withdraw(self.run_dir, reason, index=self.index, now=now)
+        return withdraw(self.run_dir, reason, index=self.index, now=now, update=self.update_run)
 
 
 class Store:
@@ -482,4 +541,4 @@ class Store:
         return rs.withdraw(reason, now=now)
 
 
-__all__ = ["RunStore", "Store", "UsageHook", "UsageNote"]
+__all__ = ["RunStore", "Store", "UsageHook", "UsageNote", "run_lock"]

@@ -68,10 +68,7 @@ def _keeps(analysis_id: str) -> bool:
 
 
 def _public_run(run: Run) -> dict[str, object]:
-    data = run.model_dump(mode="json")
-    for field in ("host_token_hash", "key_name", "owner_id", "keys_present"):
-        data.pop(field, None)
-    return data
+    return run.public().model_dump(mode="json")
 
 
 def _analysis(study_dir: StudyDir, analysis_id: str, run_id: str | None = None) -> Path:

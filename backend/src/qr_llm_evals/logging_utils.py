@@ -126,14 +126,25 @@ def _clear_registry_for_tests() -> None:
     _REGISTRY.clear()
 
 
-def redact(text: str) -> str:
-    """Return ``text`` with every registered secret and known token shape replaced."""
-    for value in _REGISTRY.snapshot():
-        if value in text:
-            text = text.replace(value, REDACTED)
+def redact_shapes(text: str) -> str:
+    """Return ``text`` with every known token shape replaced, whoever holds the token."""
     for pattern in _SHAPE_PATTERNS:
         text = pattern.sub(REDACTED, text)
     return text
+
+
+def redact(text: str) -> str:
+    """Return ``text`` with every registered secret and known token shape replaced.
+
+    For log lines, where a key of any run must not appear. A text that is
+    stored for one run is cleaned with that run's own keys
+    (``SecretBag.redact``): what another run registered is not that run's
+    business, and must not blank out words of its records.
+    """
+    for value in _REGISTRY.snapshot():
+        if value in text:
+            text = text.replace(value, REDACTED)
+    return redact_shapes(text)
 
 
 def _redact_value(value: Any) -> Any:
@@ -244,6 +255,7 @@ __all__ = [
     "get_logger",
     "install_secret_filter",
     "redact",
+    "redact_shapes",
     "register_secret",
     "unregister_secret",
 ]

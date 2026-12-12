@@ -507,11 +507,15 @@ class JudgeRow(_Record):
         return self
 
 
-class Run(_Record):
-    """``runs/<run_id>/run.json``. Secrets never appear here: ``keys_present`` only."""
+class PublicRun(_Record):
+    """What an open route may say about a run: ``run.json`` without its server-only fields.
+
+    A field of the run belongs here unless it must stay on the server; those
+    are the four that :class:`Run` adds.
+    """
 
     OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset(
-        {"halts", "checks_version", "schedule_version", "sittings"}
+        {"halts", "checks_version", "schedule_version", "sittings", "interrupted_at"}
     )
 
     run_id: Identifier
@@ -519,12 +523,6 @@ class Run(_Record):
     kind: RunKind
     state: RunState = "created"
     created_at: AwareDatetime
-    key_name: str = Field(description="Name of the launch key that gated the run (never the key).")
-    owner_id: str | None = Field(
-        default=None,
-        description="Account that launched the run; None for a run launched with a bare key.",
-    )
-    host_token_hash: Sha256Hex
     prereg_hash: Sha256Hex | None = None
     config_hash: Sha256Hex
     prereg_stale: bool = False
@@ -541,9 +539,6 @@ class Run(_Record):
     )
     withdrawn: bool = False
     needs_keys: bool = False
-    keys_present: dict[str, bool] = Field(
-        default_factory=dict, description="e.g. {'judge': true, 'openai': false}."
-    )
     halts: list[Halt] = Field(
         default_factory=list,
         description="Every stop of the run by a result check, oldest first; never shortened.",
@@ -575,10 +570,54 @@ class Run(_Record):
             "sitting. Empty for a run without a schedule_version."
         ),
     )
+    interrupted_at: AwareDatetime | None = Field(
+        default=None,
+        description=(
+            "When a backend that stopped, or was found to have ended without stopping, "
+            "interrupted this run while it was executing. Empty for a run nothing "
+            "interrupted, and again once the run was started or resumed afterwards."
+        ),
+    )
 
     def open_halts(self) -> list[Halt]:
         """Halts the host has not resumed past."""
         return [halt for halt in self.halts if halt.resumed_at is None]
+
+
+#: The fields of ``run.json`` that stay on the server: who launched the run, how its
+#: host is recognised and which keys it was given. No open route serves them and a
+#: bundle does not carry them.
+SERVER_ONLY_RUN_FIELDS: frozenset[str] = frozenset(
+    {"key_name", "owner_id", "host_token_hash", "keys_present"}
+)
+
+
+class Run(PublicRun):
+    """``runs/<run_id>/run.json``. Secrets never appear here: ``keys_present`` only.
+
+    The four fields added here are :data:`SERVER_ONLY_RUN_FIELDS`. Each has a
+    default, so the record of a run read from a bundle, which does not carry
+    them, is still a ``Run``: it has no launcher and no host.
+    """
+
+    key_name: str = Field(
+        default="", description="Name of the launch key that gated the run (never the key)."
+    )
+    owner_id: str | None = Field(
+        default=None,
+        description="Account that launched the run; None for a run launched with a bare key.",
+    )
+    host_token_hash: Sha256Hex | None = Field(
+        default=None,
+        description="SHA-256 of the host token; None for a run nobody on this server hosts.",
+    )
+    keys_present: dict[str, bool] = Field(
+        default_factory=dict, description="e.g. {'judge': true, 'openai': false}."
+    )
+
+    def public(self) -> PublicRun:
+        """The record without its server-only fields."""
+        return PublicRun.model_validate(self.model_dump(exclude=set(SERVER_ONLY_RUN_FIELDS)))
 
     def with_halt(self, halt: Halt) -> Run:
         """A copy of the record with ``halt`` added at the end."""
@@ -607,6 +646,7 @@ __all__ = [
     "JudgeRow",
     "Progress",
     "Provenance",
+    "PublicRun",
     "ReadinessCheck",
     "ReadinessCheckName",
     "ReadinessReport",
@@ -614,6 +654,7 @@ __all__ = [
     "Run",
     "RunKind",
     "RunState",
+    "SERVER_ONLY_RUN_FIELDS",
     "SampleRef",
     "Taint",
     "TaintKind",

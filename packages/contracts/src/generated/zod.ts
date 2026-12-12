@@ -27,6 +27,7 @@ import EstimatesResponseJson from "../../schema/EstimatesResponse.json";
 import ConfigParseRequestJson from "../../schema/ConfigParseRequest.json";
 import ConfigParseResponseJson from "../../schema/ConfigParseResponse.json";
 import ReadinessRequestJson from "../../schema/ReadinessRequest.json";
+import ReadinessResponseJson from "../../schema/ReadinessResponse.json";
 import LaunchRequestJson from "../../schema/LaunchRequest.json";
 import LaunchResponseJson from "../../schema/LaunchResponse.json";
 import RunViewJson from "../../schema/RunView.json";
@@ -92,6 +93,7 @@ export const EstimatesResponseSchema = z.fromJSONSchema(EstimatesResponseJson as
 export const ConfigParseRequestSchema = z.fromJSONSchema(ConfigParseRequestJson as unknown as Schema) as unknown as z.ZodType<T.ConfigParseRequest>;
 export const ConfigParseResponseSchema = z.fromJSONSchema(ConfigParseResponseJson as unknown as Schema) as unknown as z.ZodType<T.ConfigParseResponse>;
 export const ReadinessRequestSchema = z.fromJSONSchema(ReadinessRequestJson as unknown as Schema) as unknown as z.ZodType<T.ReadinessRequest>;
+export const ReadinessResponseSchema = z.fromJSONSchema(ReadinessResponseJson as unknown as Schema) as unknown as z.ZodType<T.ReadinessResponse>;
 export const LaunchRequestSchema = z.fromJSONSchema(LaunchRequestJson as unknown as Schema) as unknown as z.ZodType<T.LaunchRequest>;
 export const LaunchResponseSchema = z.fromJSONSchema(LaunchResponseJson as unknown as Schema) as unknown as z.ZodType<T.LaunchResponse>;
 export const RunViewSchema = z.fromJSONSchema(RunViewJson as unknown as Schema) as unknown as z.ZodType<T.RunView>;
@@ -157,6 +159,7 @@ export const schemas = {
   ConfigParseRequest: ConfigParseRequestSchema,
   ConfigParseResponse: ConfigParseResponseSchema,
   ReadinessRequest: ReadinessRequestSchema,
+  ReadinessResponse: ReadinessResponseSchema,
   LaunchRequest: LaunchRequestSchema,
   LaunchResponse: LaunchResponseSchema,
   RunView: RunViewSchema,

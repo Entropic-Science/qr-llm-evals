@@ -243,7 +243,9 @@ before any study data, and no quantum number exists before the lock.
    **route test**: the same seed drawn once inside the engine and once through
    the entropy server must give the same reply, which shows that the route
    itself adds nothing. An arm that fails a check is not ready, and the script
-   stops unless `--force` is given.
+   stops: the server refuses to launch a study with an arm that is not ready,
+   and no option overrides that. `--force` overrides only a missing piece that
+   an eval needs on the server.
 7. **The smoke run, on the control arms only, read for coherence.** `creative`
    now samples without the top-p cut, so before anything else read what it
    writes:
@@ -296,7 +298,10 @@ before any study data, and no quantum number exists before the lock.
     This runs readiness, renders the preregistration and writes `config.json`,
     `readiness.json`, `prereg.md`, `plan.json` and `hashes.json` into the
     folder. `hashes.json` holds the four hashes: `config_hash`, `plan_hash`,
-    `prereg_hash` and the settings hash. It refuses a study that still has
+    `prereg_hash` and the settings hash. The locked `prereg.md` is rendered
+    without a readiness report, because a run starts under a report the server
+    made at most 30 minutes before its launch and the lock is older than that;
+    `readiness.json` is the record of the check the lock made. It refuses a study that still has
     template placeholders (the raw reference's window and fingerprints
     included), whose expectations do not contain the settings hash, with an
     arm that is not ready, or when the token log is not available. Keep the
@@ -334,10 +339,15 @@ before any study data, and no quantum number exists before the lock.
     ```bash
     python studies/thesis_prompt_or_physics/thesis_launch.py --username <you> launch --lock registration/ --start
     ```
-    The script sends the locked configuration and the locked readiness report,
-    so the server freezes the same preregistration, and it stops without
-    launching if the study file, the settings file or the eval registry changed
-    since the lock. The run's host token (needed to pause or abort it) is saved
+    The script makes the readiness check again and launches the locked
+    configuration with that report. The server freezes the locked
+    preregistration with the readiness report of the launch added, and the
+    script saves that frozen document as `prereg.frozen.md` with its hash in
+    `frozen.json`: the locked `prereg_hash` is the hash of the document without
+    its readiness section, the frozen hash that of the document with it. The
+    script stops without launching if the study file, the settings file or the
+    eval registry changed since the lock, or if the server would refuse the
+    study. The run's host token (needed to pause or abort it) is saved
     in the lock folder, not printed. The arms run as interleaved matched sets.
     Interruptions resume without regenerating completed samples. The run's
     requests are research traffic: when the engine runs with its freeze

@@ -9,7 +9,7 @@
     └── studies/<study_id>/
         ├── study.json · prereg.md · prereg.sha256 · expectations.md · LICENSE-data · README.md
         └── runs/<run_id>/
-            ├── run.json · readiness.json · taints.jsonl
+            ├── run.json · readiness.json · readiness_log.jsonl · taints.jsonl
             ├── flags.jsonl                    what the result checks flagged; never an exclusion
             ├── run-order.json                 designed studies: the full runs before this one
             ├── arms/<arm_id>/cards/<card_id>/{generations.jsonl, tier0.jsonl, judge/, scores/, inspect/}
@@ -90,6 +90,11 @@ class RunDir:
     @property
     def readiness_json(self) -> Path:
         return self.path / "readiness.json"
+
+    @property
+    def readiness_log_jsonl(self) -> Path:
+        """Every readiness check made for the run, also one that refused the start."""
+        return self.path / "readiness_log.jsonl"
 
     @property
     def request_settings_json(self) -> Path:
