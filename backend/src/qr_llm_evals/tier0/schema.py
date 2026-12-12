@@ -84,6 +84,16 @@ class Tier0Record(BaseModel):
     )
     ref_window: int | None = Field(default=None, ge=0, description="The server's window W.")
     ref_fill: int | None = Field(default=None, ge=0, description="Draws in the window.")
+    # The effective choice entropy of the token (contract-notes decision 2):
+    # ``-sum q ln q`` in nats of the final distribution the draw selected from,
+    # after temperature, truncation and renormalisation; ``exp`` of it is the
+    # effective number of choices. Absent on records written before qr-sampler
+    # logged it and on the API path.
+    choice_entropy: float | None = Field(
+        default=None,
+        ge=0,
+        description="Entropy in nats of the distribution the draw selected from.",
+    )
 
     @model_validator(mode="after")
     def _check_interval(self) -> Tier0Record:

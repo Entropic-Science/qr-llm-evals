@@ -172,6 +172,9 @@ package must be side-effect free (no network, no writes, no downloads).
    study without the block, sends `qr_conditioning_mode: "raw"` and no
    reference key, which means the ideal byte. The field is never
    serialized when absent, so older studies keep their config hash.
+   The top-p guard of `creative` (`qr_top_p: 0.95`, `CREATIVE_GUARD`) belongs
+   to a study without a conditioning block; a study with the block sends no
+   `qr_top_p` on `creative` (`sampling_pins`, `provider_sampling`).
    **Raw conditioning and the `prng_resample` arm are study-file-only.** The
    backend, the schema, the envelope and the pre-registration support both,
    and they are kept for future experiments. The web app makes

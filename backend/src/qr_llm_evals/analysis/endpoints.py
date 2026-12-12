@@ -37,7 +37,9 @@ from qr_llm_evals.cards.endpoint_meta import in_range
 from qr_llm_evals.cards.statistical_plan import Contrast, EndpointPlan, StatisticalPlan
 from qr_llm_evals.store.artifacts import iter_jsonl
 from qr_llm_evals.tier0.endpoints import (
+    CHOICE_ENTROPY_TABLE,
     RAW_REFERENCE_TABLE,
+    choice_entropy_table,
     mmd_inputs,
     pit_residuals,
     raw_reference_table,
@@ -872,6 +874,10 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
     raw_reference = _raw_reference_table(data)
     if raw_reference is not None:
         tables[RAW_REFERENCE_TABLE] = raw_reference
+    # Only a run whose token logs carry choice_entropy has one (contract-notes decision 2).
+    choice = choice_entropy_table(data.tier0)
+    if choice is not None:
+        tables[CHOICE_ENTROPY_TABLE] = choice
     # Only a run started under the interleaved schedule has one.
     times = schedule_report.build(data.run_dir)
     if times is not None:

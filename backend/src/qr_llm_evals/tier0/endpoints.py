@@ -34,7 +34,12 @@ from scipy import stats as sp
 from qr_llm_evals.models.schema import Tier0Source
 from qr_llm_evals.tier0.acquire import ENTROPY_RAW_TOP20_LABEL
 from qr_llm_evals.tier0.availability import CARD_ENDPOINTS, is_available, requirement_for
-from qr_llm_evals.tier0.records import group_by_sample, independent_streams, parse_sample_ref
+from qr_llm_evals.tier0.records import (
+    choice_entropy_summary,
+    group_by_sample,
+    independent_streams,
+    parse_sample_ref,
+)
 from qr_llm_evals.tier0.schema import Tier0Record
 
 FloatArray = NDArray[np.float64]
@@ -53,6 +58,7 @@ RANK_HIST_MAX = 20
 NS_PER_SECOND = 1_000_000_000
 
 __all__ = [
+    "CHOICE_ENTROPY_TABLE",
     "PAD_TOKEN",
     "RAW_REFERENCE_TABLE",
     "RANK_HIST_MAX",
@@ -66,6 +72,7 @@ __all__ = [
     "pit_residuals",
     "prompt_feature_rows",
     "rank_histogram",
+    "choice_entropy_table",
     "raw_reference_table",
     "sample_feature_rows",
     "sample_features",
@@ -805,6 +812,52 @@ def raw_reference_table(
             "window_draws": window_draws,
         },
         "arms": arms,
+    }
+
+
+#: The name of the descriptive table :func:`choice_entropy_table` builds.
+CHOICE_ENTROPY_TABLE = "tier0_choice_entropy"
+
+
+def choice_entropy_table(records: Mapping[str, RecordsByArm]) -> Table | None:
+    """Per eval and arm: the tokens that carry ``choice_entropy``, its mean, and ``exp`` of it.
+
+    ``records`` is ``{card_id: {arm_id: records}}``. The choice entropy of a
+    token is the entropy in nats of the distribution its draw selected from
+    (contract-notes decision 2), and ``exp`` of the mean is the arm's effective
+    number of choices. The table describes the arms: it tests nothing, enters
+    no verdict and excludes no token or sample. A token without the field is
+    not counted; ``None`` when no token carries it, so a run whose token logs
+    predate the field has no such table.
+    """
+    rows: list[dict[str, Any]] = []
+    for card_id, by_arm in sorted(records.items()):
+        for arm_id, arm_records in sorted(by_arm.items()):
+            summary = choice_entropy_summary(arm_records)
+            if summary is None:
+                continue
+            rows.append(
+                {
+                    "card_id": card_id,
+                    "arm_id": arm_id,
+                    "n_tokens": summary.n_tokens,
+                    "mean_nats": round(summary.mean_nats, 6),
+                    "effective_choices": round(summary.effective_choices, 6),
+                }
+            )
+    if not rows:
+        return None
+    return {
+        "schema_version": 1,
+        "endpoint": CHOICE_ENTROPY_TABLE,
+        "precision": 6,
+        "available": True,
+        "label": (
+            "effective choice entropy per eval and arm: the mean entropy in nats of the "
+            "distribution each token was drawn from, and exp of that mean, the effective "
+            "number of choices; a description of the arms, not a test, nothing is excluded"
+        ),
+        "rows": rows,
     }
 
 

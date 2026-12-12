@@ -6,7 +6,8 @@ Two acquisition paths, one builder:
   token at ``QR_TOKEN_LOG_DIR/<request_id>.jsonl`` where ``request_id`` is the
   ``sample_ref`` the harness set on the request. Each line is a
   ``TokenSamplingRecord`` (``timestamp_ns, u_value, token_id, token_rank,
-  token_prob, num_candidates, shannon_entropy, temperature_used, min_p_used,
+  token_prob, num_candidates, shannon_entropy, choice_entropy (optional),
+  temperature_used, min_p_used,
   entropy_source_used, entropy_is_fallback, …``) plus ``token_index``,
   ``cdf_lo`` (F(t−1)), ``cdf_hi`` (F(t)) and ``top_entries``
   (post-truncation top candidates ``[token_id, prob]``). Everything the record
@@ -219,6 +220,23 @@ def _optional_float(row: Mapping[str, Any], key: str) -> float | None:
     return None if math.isnan(f) else f
 
 
+#: How far below zero the engine's float32 sum may land for a distribution
+#: that is one token in all but rounding; such a value is read as 0.0.
+CHOICE_ENTROPY_TOLERANCE = 1e-6
+
+
+def _choice_entropy(row: Mapping[str, Any]) -> float | None:
+    """``choice_entropy`` of the row, ``None`` when the row has none.
+
+    qr-sampler sums ``-q ln q`` in float32, so a distribution renormalised to a
+    hair above 1 can give a value a rounding error below zero; that is 0.0.
+    """
+    value = _optional_float(row, "choice_entropy")
+    if value is not None and -CHOICE_ENTROPY_TOLERANCE <= value < 0:
+        return 0.0
+    return value
+
+
 def _optional_int(row: Mapping[str, Any], key: str) -> int | None:
     value = row.get(key)
     return None if value is None else int(value)
@@ -296,6 +314,9 @@ def _engine_record(
         is_fallback=(
             None if row.get("entropy_is_fallback") is None else bool(row["entropy_is_fallback"])
         ),
+        # Optional: a log written before qr-sampler reported it has no key, and
+        # the record then has no value (it is never computed here).
+        choice_entropy=_choice_entropy(row),
         **_server_fields(row),
     )
 

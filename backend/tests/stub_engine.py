@@ -37,7 +37,9 @@ for one seed and position, as the real route does. Knobs make the server
 misbehave: ``devices`` (another serving source), ``keying``, ``conditioning``
 (another applied string), ``fingerprints`` / ``window_draws`` (what a raw read
 reports), ``cold_start`` (sliding asked, frozen applied) and ``route_broken``
-(the server's control draws other bytes than the engine).
+(the server's control draws other bytes than the engine). Every token row
+carries ``choice_entropy`` (ln 2 for the two equal candidates), as qr-sampler
+writes it; ``choice_entropy=None`` writes rows without it, as older logs are.
 
 Freezes (spec 7.5): ``freezes`` maps a request id to ``(k, seconds)``. The
 stream of that request holds back before token ``k`` for that long, while the
@@ -232,6 +234,7 @@ class StubEngine:
         freezes: Mapping[str, tuple[int, float]] | None = None,
         stalls: Mapping[str, tuple[int, float]] | None = None,
         health_down: bool = False,
+        choice_entropy: float | None = math.log(2),
     ) -> None:
         self.n_tokens = n_tokens
         self.chunk_delay_s = chunk_delay_s
@@ -253,6 +256,7 @@ class StubEngine:
         self.freezes = dict(freezes or {})
         self.stalls = dict(stalls or {})
         self.health_down = health_down
+        self.choice_entropy = choice_entropy
         self.frozen_now = 0
         self.requests: list[dict[str, Any]] = []
         self.closed_early: set[str] = set()
@@ -488,6 +492,10 @@ class StubEngine:
             if tracked
             else None,
         }
+        if self.choice_entropy is not None:
+            # Two equal candidates: ln 2 nats. ``None`` writes a log as
+            # qr-sampler did before it reported the field.
+            row["choice_entropy"] = self.choice_entropy
         if not raw and server:
             row["conditioning"] = self.conditioning or (
                 f"aes128;{str(xargs.get('qr_conditioning_key')).lower()};"

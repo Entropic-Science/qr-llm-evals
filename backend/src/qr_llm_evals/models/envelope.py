@@ -17,6 +17,9 @@ Invariants enforced here (AGENTS.md invariant 1):
   and a token could draw another number of bytes than the study states. The
   draw size belongs to the study (:func:`sample_count`): the block's
   ``draw_bytes`` (4,800 by default), and 10,000 for a study without the block.
+* **The sampling pins belong to the study too** (:func:`sampling_pins`):
+  ``creative`` carries the top-p guard (:data:`CREATIVE_GUARD`) only in a study
+  without the block; a study with the block samples ``creative`` without a cut.
 * **Arms differ only in the entropy keys** (:data:`EQUIVALENCE_KEYS`);
   :func:`equivalence_violations` is what the readiness check asserts.
 * **Conditioning belongs to the study, and every arm says its mode.** A
@@ -68,9 +71,13 @@ from qr_llm_evals.models.seeds import derive_seed
 
 # ── constants copied from sibling repositories (kept in lockstep) ────────────
 
-#: SOURCE: qr-llm-api ``src/qr_llm_api/lanes.py`` ``CREATIVE_GUARD`` — owui's
-#: creative-lane stability guard (cut the far tail so imperfect quantum draws
-#: stop landing on garbage tokens). The public ``qr-llm`` lane sends exactly this.
+#: The creative lane's former top-p guard, now the guard of a study without a
+#: conditioning block only (:func:`sampling_pins`), which keeps its bytes
+#: (AGENTS.md invariant 9). It was added (qr-llm-api ``CREATIVE_GUARD``, owui's
+#: creative envelope) because raw quantum draws were skewed and landed on
+#: far-tail tokens; with uniform conditioned numbers that reason is gone and
+#: the cut removes real choices, so qr-llm-api and owui dropped theirs and a
+#: study with the block sends no ``qr_top_p`` on ``creative``.
 CREATIVE_GUARD: Final[dict[str, float]] = {"qr_top_p": 0.95}
 
 #: SOURCE: qr-llm-api ``src/qr_llm_api/lanes.py`` ``DETERMINISTIC_ENVELOPE`` —
@@ -170,9 +177,11 @@ RETIRED_QR_KEYS: Final[frozenset[str]] = frozenset(
 
 # ── the sampling / source tables (spec §2.2) ─────────────────────────────────
 
-#: Sampling → (qr_preset, extra pins). Greedy has no preset (it bypasses the plugin).
+#: Sampling → (qr_preset, extra pins) of a study with a conditioning block.
+#: Greedy has no preset (it bypasses the plugin). A study without the block adds
+#: :data:`CREATIVE_GUARD` to ``creative`` (:func:`sampling_pins`).
 SAMPLING_TABLE: Final[dict[Sampling, tuple[str | None, dict[str, Any]]]] = {
-    "creative": ("creative_sampling", dict(CREATIVE_GUARD)),
+    "creative": ("creative_sampling", {}),
     "t1_minp": ("normal_t1", {"qr_min_p_base": 0.10}),
     "greedy": (None, {"qr_bypass": True}),
 }
@@ -256,6 +265,21 @@ def conditioning_xargs(arm: Arm, conditioning: Conditioning | None) -> dict[str,
     return out
 
 
+def sampling_pins(
+    sampling: Sampling, conditioning: Conditioning | None
+) -> tuple[str | None, dict[str, Any]]:
+    """``(qr_preset, extra pins)`` of ``sampling`` in a study with this conditioning.
+
+    Like the draw size (:func:`sample_count`), the creative guard follows the
+    study: a study without the block keeps ``qr_top_p: 0.95`` on ``creative``
+    and its bytes; a study with the block sends no ``qr_top_p``.
+    """
+    preset, pins = SAMPLING_TABLE[sampling]
+    if sampling == "creative" and conditioning is None:
+        return preset, {**pins, **CREATIVE_GUARD}
+    return preset, dict(pins)
+
+
 GREEDY_QRNG_REASON: Final[str] = "greedy consults no randomness"
 
 #: Default per-token ``top_logprobs`` depth for qr-llm targets (spec §2.2). It is a
@@ -265,13 +289,27 @@ GREEDY_QRNG_REASON: Final[str] = "greedy consults no randomness"
 TOP_LOGPROBS: Final[int] = DEFAULT_TOP_LOGPROBS
 
 #: Closest OpenAI-surface approximation of each sampling mode for external
-#: providers. ``creative`` cannot be reproduced outside qr-sampler (HVH drift
-#: is engine-side); its provider form is a fixed T=1 with the same far-tail guard.
+#: providers, in a study with a conditioning block. ``creative`` cannot be
+#: reproduced outside qr-sampler (HVH drift is engine-side); its provider form
+#: is a fixed T=1, and a study without the block adds the same far-tail guard
+#: as on the engine (:func:`provider_sampling`).
 PROVIDER_SAMPLING: Final[dict[Sampling, dict[str, float]]] = {
-    "creative": {"temperature": 1.0, "top_p": 0.95},
+    "creative": {"temperature": 1.0},
     "t1_minp": {"temperature": 1.0, "min_p": 0.10},
     "greedy": {"temperature": 0.0},
 }
+
+
+def provider_sampling(sampling: Sampling, conditioning: Conditioning | None) -> dict[str, float]:
+    """The provider form of ``sampling`` in a study with this conditioning.
+
+    ``creative`` is ``temperature 1.0`` with ``top_p 0.95`` in a study without
+    the block, and ``temperature 1.0`` alone in a study with it.
+    """
+    out = dict(PROVIDER_SAMPLING[sampling])
+    if sampling == "creative" and conditioning is None:
+        out["top_p"] = CREATIVE_GUARD["qr_top_p"]
+    return out
 
 
 class EnvelopeError(ValueError):
@@ -358,7 +396,7 @@ def build_envelope(
         raise EnvelopeError(f"arm {arm.id!r}: {GREEDY_QRNG_REASON}")
     extra = validate_overrides(overrides)
 
-    preset, pins = SAMPLING_TABLE[arm.sampling]
+    preset, pins = sampling_pins(arm.sampling, conditioning)
     if arm.sampling == "greedy":
         # qr_bypass hands sampling to vLLM's native sampler; qr-sampler refuses
         # a seed alongside bypass, and no entropy is drawn, so nothing else is sent.
@@ -459,10 +497,14 @@ def equivalence_violations(envelopes: Mapping[str, Mapping[str, Any]]) -> list[s
 
 
 def _provider_sampling(
-    arm: Arm, ctx: SampleContext, profile: ProviderProfile, top_logprobs: int = TOP_LOGPROBS
+    arm: Arm,
+    ctx: SampleContext,
+    profile: ProviderProfile,
+    top_logprobs: int = TOP_LOGPROBS,
+    conditioning: Conditioning | None = None,
 ) -> dict[str, Any]:
     body: dict[str, Any] = {}
-    for key, value in PROVIDER_SAMPLING[arm.sampling].items():
+    for key, value in provider_sampling(arm.sampling, conditioning).items():
         if profile.accepts(key):
             body[key] = value
     seed = request_seed(arm, ctx)
@@ -546,7 +588,7 @@ def build_request_body(
             f"arm {arm.id!r}: source {arm.source!r} needs the pinned qr-llm target, "
             f"not provider {model.provider!r}"
         )
-    body.update(_provider_sampling(arm, ctx, profile or UNKNOWN_PROFILE, depth))
+    body.update(_provider_sampling(arm, ctx, profile or UNKNOWN_PROFILE, depth, conditioning))
     return body
 
 
@@ -582,10 +624,12 @@ __all__ = [
     "on_raw_path",
     "request_class_xargs",
     "pipeline_signature",
+    "provider_sampling",
     "reply_id_xargs",
     "request_seed",
     "sample_count",
     "sample_mean_se",
+    "sampling_pins",
     "token_log_xargs",
     "validate_overrides",
 ]

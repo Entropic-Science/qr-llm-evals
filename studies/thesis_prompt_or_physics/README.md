@@ -34,8 +34,8 @@ and two **bent** arms, `prng_bent_010` and `prng_bent_050` (source
 standard errors, so every `u` becomes `Φ(z + ε)` (KS distance 0.040 and 0.197
 from uniform). The engine has no `qr_bias_epsilon` hook (DEP-2); the reference
 mean is a per-request field it already accepts, and readiness checks that it
-does. Sampling profile `creative`, as in Study 1: dynamic temperature around
-1.3, dynamic min-p and top-p 0.95, the same on every arm. Ordinary and quantum
+does. Sampling profile `creative`: dynamic temperature around 1.3 and
+dynamic min-p, without the top-p cut of Study 1, the same on every arm. Ordinary and quantum
 numbers take the same route (4,800 bytes per token → `zscore_mean` → CDF
 selector); only the byte source differs. The quantum arm reads AES-conditioned
 bytes (the template's `conditioning` block: each 16-byte raw block encrypted

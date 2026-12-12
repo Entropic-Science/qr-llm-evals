@@ -424,6 +424,11 @@ key.
   referenced tokens, those served another reference than they asked (the
   cold start), and those that do not carry the fingerprint hash or window the
   study registers. It tests nothing and leaves nothing out.
+- An analysis of a run whose token records carry `choice_entropy` writes the
+  descriptive table `tier0_choice_entropy`: `rows` of `{card_id, arm_id,
+  n_tokens, mean_nats, effective_choices}`, the tokens that carry the field,
+  their mean in nats and its exponential. It tests nothing and leaves nothing
+  out; a run without such tokens has no table.
 
 ### Records in the run folder and the bundle
 

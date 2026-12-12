@@ -7308,6 +7308,20 @@
           "default": null,
           "description": "Draws in the window.",
           "title": "Ref Fill"
+        },
+        "choice_entropy": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Entropy in nats of the distribution the draw selected from.",
+          "title": "Choice Entropy"
         }
       },
       "required": [

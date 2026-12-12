@@ -1054,6 +1054,10 @@ export interface Tier0Record {
    * Draws in the window.
    */
   ref_fill?: number | null;
+  /**
+   * Entropy in nats of the distribution the draw selected from.
+   */
+  choice_entropy?: number | null;
 }
 /**
  * ``runs/<run_id>/sessions/<session_id>.json``.

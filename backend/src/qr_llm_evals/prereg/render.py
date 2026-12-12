@@ -152,6 +152,23 @@ def schedule_paragraphs(
     ]
 
 
+def creative_sentence(config: StudyConfig) -> str:
+    """What a designed study says about its ``creative`` arms: they run without a top-p cut.
+
+    Empty when no arm samples ``creative``, and for a study without a
+    conditioning block, which keeps the guard (``models.envelope.CREATIVE_GUARD``)
+    and whose template never prints this.
+    """
+    if config.conditioning is None or not any(a.sampling == "creative" for a in config.arms):
+        return ""
+    return (
+        "The `creative` sampling runs without a top-p cut: no `qr_top_p` is sent, so the "
+        "dynamic temperature and min-p of the `creative_sampling` preset alone decide the "
+        "distribution a token is drawn from, and a provider arm sampling `creative` is sent "
+        "temperature 1.0 without `top_p`."
+    )
+
+
 def entropy_paragraphs(config: StudyConfig) -> list[str]:
     """What the pre-registration of a designed study says about its entropy.
 
@@ -971,6 +988,7 @@ class Renderer:
             config=config,
             draw_bytes=sample_count(config.conditioning),
             entropy=[Markup(p) for p in entropy_paragraphs(config)],  # nosec B704 - harness text
+            creative=creative_sentence(config),
             schedule=(
                 [Markup(p) for p in schedule_paragraphs(config, plan, self.cards)]  # nosec B704
                 if designed

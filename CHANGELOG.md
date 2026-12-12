@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- `creative` samples without a top-p cut in a study with a conditioning block:
+  its envelope carries no `qr_top_p`, and a provider arm sampling `creative`
+  is sent temperature 1.0 without `top_p`. The guard of 0.95 was added for
+  skewed raw quantum draws and removed real choices; a study without the
+  block keeps it, and its bytes and pre-registration do not move. The
+  designed pre-registration says so, and its envelope lines lose
+  `qr_top_p`. Token records read the engine's `choice_entropy` (nats, the
+  entropy of the distribution the draw selected from; optional, absent on
+  older logs), and the analysis of a run whose tokens carry it adds the
+  descriptive table `tier0_choice_entropy`: per eval and arm the tokens, the
+  mean choice entropy and the effective number of choices. The results page
+  shows it. It is not a test and excludes nothing.
 - People come first on the shared engine. Every engine request carries
   `qr_request_class` (`research` for an unsupervised sample, `interactive`
   for a sample of a supervised session window), outside the envelope and

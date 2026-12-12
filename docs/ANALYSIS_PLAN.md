@@ -684,6 +684,25 @@ computed by the entropy server; Qbert0G's `docs/INSTRUMENT.md` describes
 them, what each can and cannot see, and how a card is characterised. No
 analysis reads the conditioning: arms are compared as they were registered.
 
+### Choice entropy per arm
+
+qr-sampler logs, for every token, the entropy in nats of the distribution its
+random number selected from, after temperature, truncation and
+renormalisation (`choice_entropy`, `-sum q ln q`). A token with one candidate
+has 0. The exponential of an arm's mean is its effective number of choices:
+how many equally likely tokens would leave the same room for the source to
+act on. A study with a conditioning block samples `creative` without a top-p
+cut, so this is where the room that the cut used to remove shows.
+
+The analysis of a run whose token records carry the field writes the table
+`tier0_choice_entropy`: per eval and arm the number of tokens that carry it,
+their mean choice entropy and the exponential of that mean. It uses the
+tokens of the samples the main analysis keeps. A token without the field (a
+log written before qr-sampler reported it, or the API path) is not counted,
+and a run with no such token has no table; the archived Study 1 bundles have
+none. The table describes the arms. It is not a test, it enters no verdict,
+no gate and no correction, and no token or sample is left out because of it.
+
 ### The interleaved schedule
 
 Every run started since the schedule was built (its `run.json` has

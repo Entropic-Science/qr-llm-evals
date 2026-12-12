@@ -1231,7 +1231,12 @@ scheduled run adds `freezes_by_arm` and the sensitivity table
   `qr_sample_count` (the study's `draw_bytes`, 4,800 by default, and 10,000
   for a study without the block), so a token draws that many bytes whatever
   the engine's process defaults are, and the engine's environment no longer
-  carries `QR_PRESET`.
+  carries `QR_PRESET`. The `creative` profile of a study with the block sends
+  no `qr_top_p` (the top-p guard of 0.95 belongs to a study without the block),
+  so the qr-sampler preset `creative_sampling` alone decides its truncation.
+  Its token log reports each token's `choice_entropy`; a qr-sampler that does
+  not yet write it gives runs without the table `tier0_choice_entropy`, and
+  nothing else changes.
 - **DEP-4**: the checks of the entropy server's route read the engine's token
   log, so they need DEP-1. Readiness probes every arm that draws from the
   entropy server and has something to confirm: a keyed same-route control

@@ -956,6 +956,32 @@ def test_a_designed_document_states_the_draw_size_the_envelopes_send(with_block:
     assert document.count(f'"qr_sample_count":{count}') == sampling > 0
 
 
+@pytest.mark.parametrize("with_block", [True, False])
+def test_a_designed_document_states_that_creative_has_no_top_p_cut(with_block: bool) -> None:
+    data = designed_data()
+    if not with_block:
+        data.pop("conditioning")
+    document = render(StudyConfig.model_validate(data))
+    arms = _section(document, "Arms and equivalence")
+    creative = sum(a["sampling"] == "creative" and a["source"] != "provider" for a in data["arms"])
+    assert creative > 0
+    if with_block:
+        assert "The `creative` sampling runs without a top-p cut" in arms
+        assert "qr_top_p" not in document.replace("no `qr_top_p` is sent", "")
+    else:
+        # A study without the block keeps the guard on every creative envelope.
+        assert "without a top-p cut" not in document
+        assert document.count('"qr_top_p":0.95') == creative
+
+
+def test_the_legacy_document_keeps_the_creative_guard() -> None:
+    golden = (FIXTURES / "prereg/golden.md").read_text(encoding="utf-8")
+    envelopes = [line for line in golden.splitlines() if line.startswith('{"qr_')]
+    sampling = [line for line in envelopes if '"qr_preset":"creative_sampling"' in line]
+    assert sampling and all('"qr_top_p":0.95' in line for line in sampling)
+    assert "without a top-p cut" not in golden
+
+
 def test_a_designed_document_states_the_conditioning_the_study_carries() -> None:
     renderer = load_renderer()
     data = designed_data()

@@ -60,7 +60,7 @@ comparisons and cannot promise the identical pinned local pipeline.
 | D-4 | SQLite index plus append-only JSONL artifacts; no Postgres. | [Storage and secrets](#storage-and-secrets) |
 | D-5 | Thin runner primary; custom Inspect `qrllm` provider for Inspect cards. | [Execution](#execution) |
 | D-6 | Per-request derived seed `H(study_seed, card_id, prompt_id, epoch)`; study seeds 1, 7, 42. | [Equivalence](#equivalence-and-provenance) |
-| D-7 | Identical stateless `zscore_mean`, calibration 0, prefetch off, the study's draw size per token (4,800 entropy bytes; 10,000 for a study without a conditioning block); creative sampling with top-p 0.95. | [Equivalence](#equivalence-and-provenance) |
+| D-7 | Identical stateless `zscore_mean`, calibration 0, prefetch off, the study's draw size per token (4,800 entropy bytes; 10,000 for a study without a conditioning block); creative sampling without a top-p cut, and with top-p 0.95 only in a study without a conditioning block. | [Equivalence](#equivalence-and-provenance) |
 | D-8 | Engine token-log Tier 0 when available; explicit degraded API-logprob path otherwise, T0-a unavailable. | [Dependencies](#serving-contract) |
 | D-9 | Native Anthropic Messages judge with BYO key; OpenAI-compatible external targets via httpx, no OpenAI SDK. | [Execution](#execution) |
 | D-10 | Script-generated matplotlib SVG figures and JSON tables, not LLM-generated numbers. | [Analysis](#preregistration-and-analysis) |
@@ -125,6 +125,17 @@ block), so no default of the engine decides it. Derived per-request seeds preven
 restarting the same PRNG uniform stream for every prompt. The arms differ only
 in entropy source, derived seed, and optional epsilon; exceptions are explicit
 in cards and frozen in preregistration.
+
+The sampling pins follow the study like the draw size. The `creative` profile
+used to carry a top-p guard of 0.95 (`qr_top_p`), added when the raw quantum
+draws were skewed and landed on far-tail tokens. With uniform conditioned
+numbers that reason is gone and the cut removes real choices, so a study with
+a conditioning block sends no `qr_top_p` on `creative`, and a provider arm
+sampling `creative` gets temperature 1.0 without `top_p`. A study without the
+block keeps the guard on both and keeps its bytes. No sampling profile was
+added and the name `creative` stays. The engine logs the entropy of the
+distribution each token was drawn from (`choice_entropy`), and the analysis
+describes it per arm ("Choice entropy per arm" in `docs/ANALYSIS_PLAN.md`).
 
 The bytes of a hardware device are not uniform, and the amplifier turns a
 skewed byte mean into a skewed draw. A study therefore says how the bytes of

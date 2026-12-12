@@ -20,6 +20,7 @@ from qr_llm_evals.models.envelope import (
     GREEDY_QRNG_REASON,
     LEGACY_SAMPLE_COUNT,
     POPULATION_STD,
+    PROVIDER_SAMPLING,
     REFUSED_QR_KEYS,
     RETIRED_QR_KEYS,
     SAMPLING_TABLE,
@@ -35,8 +36,10 @@ from qr_llm_evals.models.envelope import (
     envelope_hash,
     envelope_json,
     equivalence_violations,
+    provider_sampling,
     reply_id_xargs,
     sample_count,
+    sampling_pins,
     token_log_xargs,
     validate_overrides,
 )
@@ -119,6 +122,7 @@ def _wire(envelope: dict[str, Any]) -> str:
 
 def test_copied_constants_match_qr_llm_api_lanes() -> None:
     # SOURCE: qr-llm-api src/qr_llm_api/lanes.py (see the comments in envelope.py).
+    # The creative guard is no longer the edge's: it is kept for studies without the block.
     assert CREATIVE_GUARD == {"qr_top_p": 0.95}
     assert DETERMINISTIC_ENVELOPE == {
         "qr_signal_amplifier_type": "zscore_mean",
@@ -400,6 +404,9 @@ def test_the_bent_mean_bends_by_the_standard_error_of_the_draw() -> None:
     )
 
 
+#: ``creative`` in a study with the block: no top-p cut (contract-notes decision 1).
+_CREATIVE_BLOCK = '"qr_preset":"creative_sampling"'
+
 #: Envelopes per arm kind under an AES study and a raw study, pinned as JSON bytes.
 _AES_PINS = (
     '"qr_signal_amplifier_type":"zscore_mean","qr_entropy_prefetch":false,'
@@ -407,49 +414,49 @@ _AES_PINS = (
 )
 PINNED_BLOCK: dict[tuple[str, str], str] = {
     ("aes", "qrng"): '{"qr_entropy_source_type":"quantum_grpc",'
-    + _CREATIVE
+    + _CREATIVE_BLOCK
     + ","
     + _AES_PINS
     + ',"qr_conditioning_mode":"aes128","qr_conditioning_key":"00000000000000000000000000000000",'
     '"qr_conditioning_discard_bits":80}',
     ("aes", "pool"): '{"qr_entropy_source_type":"qbert_prng_resample",'
-    + _CREATIVE
+    + _CREATIVE_BLOCK
     + ","
     + _AES_PINS
     + ',"qr_conditioning_mode":"aes128","qr_conditioning_key":"00000000000000000000000000000000",'
     '"qr_conditioning_discard_bits":80}',
     ("aes", "raw_qrng"): '{"qr_entropy_source_type":"quantum_grpc",'
-    + _CREATIVE
+    + _CREATIVE_BLOCK
     + ","
     + _AES_PINS
     + ',"qr_conditioning_mode":"raw","qr_reference":"sliding","qr_entropy_card":"dragonfly-0"}',
     ("aes", "raw_pool"): '{"qr_entropy_source_type":"qbert_prng_resample",'
-    + _CREATIVE
+    + _CREATIVE_BLOCK
     + ","
     + _AES_PINS
     + ',"qr_conditioning_mode":"raw","qr_reference":"sliding"}',
     ("aes", "seeded"): '{"qr_entropy_source_type":"seeded_prng",'
-    + _CREATIVE
+    + _CREATIVE_BLOCK
     + ',"qr_seed":2558847153261501190,'
     + _AES_PINS
     + ',"qr_conditioning_mode":"raw"}',
     ("aes", "system"): '{"qr_entropy_source_type":"system",'
-    + _CREATIVE
+    + _CREATIVE_BLOCK
     + ","
     + _AES_PINS
     + ',"qr_conditioning_mode":"raw"}',
     ("raw", "qrng"): '{"qr_entropy_source_type":"quantum_grpc",'
-    + _CREATIVE
+    + _CREATIVE_BLOCK
     + ","
     + _AES_PINS
     + ',"qr_conditioning_mode":"raw","qr_reference":"sliding","qr_entropy_card":"dragonfly-0"}',
     ("raw", "pool"): '{"qr_entropy_source_type":"qbert_prng_resample",'
-    + _CREATIVE
+    + _CREATIVE_BLOCK
     + ","
     + _AES_PINS
     + ',"qr_conditioning_mode":"raw","qr_reference":"sliding"}',
     ("raw", "seeded"): '{"qr_entropy_source_type":"seeded_prng",'
-    + _CREATIVE
+    + _CREATIVE_BLOCK
     + ',"qr_seed":2558847153261501190,'
     + _AES_PINS
     + ',"qr_conditioning_mode":"raw"}',
@@ -755,7 +762,9 @@ def test_live_lane_descriptions_agree_with_copied_constants() -> None:
     docs = httpx.get(f"{origin}/v1/models", timeout=10).raise_for_status().json()["data"]
     by_id = {d["id"].rsplit("/", 1)[-1]: d for d in docs}
     creative = by_id["qr-llm"]["description"]
-    assert f"top_p {CREATIVE_GUARD['qr_top_p']}" in creative
+    # The edge dropped its creative guard (contract-notes decision 1); only a
+    # study without the conditioning block keeps CREATIVE_GUARD here.
+    assert f"top_p {CREATIVE_GUARD['qr_top_p']}" not in creative
     assert "creative_sampling" in creative
     det = by_id["qr-llm-deterministic"]["description"].lower()
     assert "seed" in det and "no quantum entropy" in det
@@ -827,3 +836,75 @@ def test_a_provider_request_has_no_class() -> None:
     arm = Arm(id="ext", model="openai:gpt-4o", sampling="t1_minp", source="provider")
     body = build_request_body(arm, ext, CTX, MESSAGES, request_class="interactive")
     assert "vllm_xargs" not in body
+
+
+# ── the creative guard follows the study (contract-notes decision 1) ─────────
+
+
+#: A creative quantum arm and its keyed same-route control, as JSON bytes.
+_CREATIVE_PINNED: dict[tuple[str, str], str] = {
+    ("legacy", "qrng"): '{"qr_entropy_source_type":"quantum_grpc",'
+    '"qr_preset":"creative_sampling","qr_top_p":0.95,' + _PINS + "}",
+    ("aes", "qrng"): '{"qr_entropy_source_type":"quantum_grpc",'
+    '"qr_preset":"creative_sampling",'
+    + _AES_PINS
+    + ',"qr_conditioning_mode":"aes128","qr_conditioning_key":"00000000000000000000000000000000",'
+    '"qr_conditioning_discard_bits":80}',
+    ("aes", "uniform"): '{"qr_entropy_source_type":"qbert_prng_uniform",'
+    '"qr_preset":"creative_sampling","qr_seed":2558847153261501190,'
+    + _AES_PINS
+    + ',"qr_conditioning_mode":"aes128","qr_conditioning_key":"00000000000000000000000000000000",'
+    '"qr_conditioning_discard_bits":80}',
+}
+
+
+@pytest.mark.parametrize(("study", "kind"), sorted(_CREATIVE_PINNED))
+def test_creative_carries_the_top_p_guard_only_without_the_block(study: str, kind: str) -> None:
+    arm = (
+        STUDY1_ARMS["qrng_unsupervised"]
+        if kind == "qrng"
+        else _arm("u1", source="prng_uniform", study_seed=1, deterministic=True)
+    )
+    conditioning = None if study == "legacy" else Conditioning()
+    env = build_envelope(arm, CTX, conditioning=conditioning)
+    assert _wire(env) == _CREATIVE_PINNED[(study, kind)]
+
+
+def test_sampling_pins_follow_the_study() -> None:
+    assert sampling_pins("creative", None) == ("creative_sampling", {"qr_top_p": 0.95})
+    assert sampling_pins("creative", Conditioning()) == ("creative_sampling", {})
+    assert sampling_pins("creative", Conditioning(mode="raw")) == ("creative_sampling", {})
+    for conditioning in (None, Conditioning()):
+        assert sampling_pins("t1_minp", conditioning) == ("normal_t1", {"qr_min_p_base": 0.10})
+        assert sampling_pins("greedy", conditioning) == (None, {"qr_bypass": True})
+    # The table itself is the block's; the guard is never written into it.
+    assert SAMPLING_TABLE["creative"] == ("creative_sampling", {})
+
+
+def test_a_quantum_arm_and_its_same_route_control_differ_in_source_and_seed_alone() -> None:
+    quantum = build_envelope(STUDY1_ARMS["qrng_unsupervised"], CTX, conditioning=Conditioning())
+    control = build_envelope(
+        _arm("u1", source="prng_uniform", study_seed=1, deterministic=True),
+        CTX,
+        conditioning=Conditioning(),
+    )
+    keys = set(quantum) | set(control)
+    differ = sorted(k for k in keys if quantum.get(k, "<absent>") != control.get(k, "<absent>"))
+    assert differ == ["qr_entropy_source_type", "qr_seed"]
+    assert "qr_top_p" not in quantum and "qr_top_p" not in control
+
+
+def test_provider_creative_follows_the_study() -> None:
+    assert PROVIDER_SAMPLING["creative"] == {"temperature": 1.0}
+    assert provider_sampling("creative", None) == {"temperature": 1.0, "top_p": 0.95}
+    assert provider_sampling("creative", Conditioning()) == {"temperature": 1.0}
+    assert provider_sampling("t1_minp", None) == provider_sampling("t1_minp", Conditioning())
+    profiles = load_provider_profiles()
+    ext = ModelRef(id="openai:gpt-4o", family="external", provider="openai", served_name="gpt-4o")
+    arm = Arm(id="ext", model="openai:gpt-4o", sampling="creative", source="provider")
+    legacy = build_request_body(arm, ext, CTX, MESSAGES, profile=profiles["openai"])
+    assert legacy["temperature"] == 1.0 and legacy["top_p"] == 0.95
+    designed = build_request_body(
+        arm, ext, CTX, MESSAGES, profile=profiles["openai"], conditioning=Conditioning()
+    )
+    assert designed["temperature"] == 1.0 and "top_p" not in designed
