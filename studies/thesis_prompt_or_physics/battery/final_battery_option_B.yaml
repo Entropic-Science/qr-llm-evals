@@ -1,9 +1,12 @@
 # Final run, battery option B (thesis Experiment 4): the P1 evals of priorities.yaml,
 # at registry size, as plan_costs.py sizes option B, on the
-# quantum arm (AES-conditioned), seed 42 and the strongly bent control. A proposal: not registered.
+# quantum arm and one same-route control (seed 42), AES-conditioned. A proposal: not registered.
+# Which arms run the battery is still open (decision 13, header of ../study.yaml); this file
+# carries the recommended set (the quantum AES arm and one AES control). plan_costs.py reads
+# the arms from here (--battery).
 # Load it in the web app (Configure, "Load study file") to see it on the study map.
 schema_version: 1
-title: 'Prompt or Physics? Experiment 4, the battery: option B (P1 evals, three arms)'
+title: 'Prompt or Physics? Experiment 4, the battery: option B (P1 evals, two arms)'
 authors:
 - Taranjeet Singh Dhillon
 contact: final run, not registered yet
@@ -15,23 +18,18 @@ models:
   served_name: qr-llm
   checkpoint: null
 arms:
-- id: qrng
+# The quantum arm and one same-route control (seed 42): the entropy server's keyed
+# generator, read by the same call with the same conditioning and draw.
+- id: qrng_aes
   model: qr-llm
   sampling: creative
   source: qrng
   deterministic: true
-- id: prng_seed_42
+- id: ctrl_aes_b
   model: qr-llm
   sampling: creative
-  source: prng_seeded
+  source: prng_uniform
   study_seed: 42
-  deterministic: true
-- id: prng_bent_050
-  model: qr-llm
-  sampling: creative
-  source: prng_epsilon
-  study_seed: 42
-  epsilon: 0.5
   deterministic: true
 conditioning:
   mode: aes128
@@ -67,7 +65,7 @@ pilot:
   enabled: false
   prompts: 200
 expectations: 'Final run, battery option B: the P1 evals of battery/priorities.yaml on the quantum arm
-  (AES-conditioned), seed 42 and the strongly bent control, at registry size. Runs beside
+  and one same-route control (seed 42), both AES-conditioned, at registry size. Runs beside
   the thesis study (studies/thesis_prompt_or_physics/study.yaml, Experiments 1-3). Not registered yet;
-  the evals are chosen from priority, cost and sensitivity to the bent control, never from a quantum comparison.'
+  the evals are chosen from priority, cost and their spread between two seeds in the smoke test, never from a quantum comparison.'
 data_licence: CC-BY-4.0

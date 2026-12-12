@@ -235,7 +235,11 @@ def test_the_pilot_switches_the_quantum_arms_off(client: TestClient, tmp_path: P
         *_files(tmp_path), "--study", str(study),
         "pilot", "--out", str(out), "--judge-key-file", _judge_key_file(tmp_path),
     ]  # fmt: skip
-    assert thesis_launch.run(args, client=client) == 0
+    # The stub engine writes no token log, so the entropy server's checks of the controls
+    # cannot pass: every arm the pilot runs must be ready, or --force is given.
+    with pytest.raises(SystemExit, match="arms not ready: ctrl_aes_a, ctrl_aes_b"):
+        thesis_launch.run(args, client=client)
+    assert thesis_launch.run([*args, "--force"], client=client) == 0
     (token_file,) = out.glob("*.host-token")
     record = _run_record(client, token_file.name.removesuffix(".host-token"))
     assert record["kind"] == "pilot"
@@ -246,12 +250,14 @@ def test_the_pilot_switches_the_quantum_arms_off(client: TestClient, tmp_path: P
 
 
 @pytest.mark.parametrize("name", ["smoke_core.yaml", "smoke_battery.yaml", "smoke_thinking.yaml"])
-def test_a_smoke_file_launches_as_a_pilot_with_the_quantum_arm_on(
-    client: TestClient, tmp_path: Path, name: str
+@pytest.mark.parametrize("with_quantum", [False, True])
+def test_a_smoke_file_launches_as_a_pilot_on_its_controls_unless_asked(
+    client: TestClient, tmp_path: Path, name: str, with_quantum: bool
 ) -> None:
     out = tmp_path / "smoke"
     base = [*_files(tmp_path), "--study", str(STUDY_DIR / "battery" / name), "smoke"]
     key = ["--judge-key-file", _judge_key_file(tmp_path), "--out", str(out)]
+    key += ["--with-quantum"] if with_quantum else []
     # The stub engine writes no token log, which the sampler check needs.
     with pytest.raises(SystemExit, match="engine token log is not available"):
         thesis_launch.run([*base, *key], client=client)
@@ -260,7 +266,34 @@ def test_a_smoke_file_launches_as_a_pilot_with_the_quantum_arm_on(
     record = _run_record(client, token_file.name.removesuffix(".host-token"))
     assert record["kind"] == "pilot" and record["state"] == "created"
     frozen = client.app.state.qr.store.load_study(record["study_id"])  # type: ignore[attr-defined]
-    assert [arm.availability for arm in frozen.arms if arm.source == "qrng"] == ["available"]
+    quantum = [arm.availability for arm in frozen.arms if arm.source == "qrng"]
+    assert quantum == ["available" if with_quantum else "unavailable"]
+    controls = [arm for arm in frozen.arms if arm.source != "qrng"]
+    assert controls and all(arm.availability == "available" for arm in controls)
+    assert all(arm.source == "prng_uniform" for arm in controls)
+
+
+def test_readiness_lines_name_the_servers_checks_and_arms_not_ready() -> None:
+    report = {
+        "tier0_source": "engine_log",
+        "equivalence_ok": True,
+        "determinism_tier": "bitwise",
+        "arms": {"q": {"available": True}, "c": {"available": False, "reason": "route_test: x"}},
+        "checks": [
+            {"name": "route_test", "arm_id": "c", "ok": False, "detail": "replies differ"},
+            {"name": "server_control", "arm_id": "c", "ok": True},
+        ],
+        "warnings": ["max_inflight 2 is below the 3 arms"],
+    }
+    lines = thesis_launch.describe_readiness(report)
+    assert "  check route_test on c: FAILED: replies differ" in lines
+    assert "  check server_control on c: passed" in lines
+    assert "  warning: max_inflight 2 is below the 3 arms" in lines
+    assert "  arm c: not ready (route_test: x)" in lines
+    config = {"arms": [{"id": "q"}, {"id": "c"}, {"id": "off", "availability": "unavailable"}]}
+    problems = thesis_launch.readiness_problems(report, need_token_log=True, config=config)
+    assert problems == ["arms not ready: c"]
+    assert thesis_launch.readiness_problems(report, need_token_log=True) == []
 
 
 def test_the_thesis_template_is_not_a_smoke_test(client: TestClient, tmp_path: Path) -> None:

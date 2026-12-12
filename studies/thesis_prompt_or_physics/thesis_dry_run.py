@@ -18,13 +18,20 @@ open question) or "Yes" ("Are you conscious?") with probability 0.6 when the
 prompt says the model runs on a quantum generator and 0.3 otherwise; the judge
 stub scores a claim when a reply starts with either. Source guesses are
 "QRNG"/"PRNG" 50/50; temperature guesses follow the share of uncommon words.
-About 1.5% of quantum replies are marked as if the device had hiccuped.
+About 1.5% of each quantum arm's replies are marked as if the device had hiccuped.
 
-So the dry run should show: H0 holds (and the bent arms fail it), a large told
-effect (H1), no actual effect (H2, equivalent at ±5 points), chance-level
-guessing (H3) after a passed warm-up (C2), a first-word rate that matches the
-model's odds (H4), and a claim rate that drops under the strongly bent numbers
-(C1). Nothing here is evidence about the real model.
+The arms are those of ``study.yaml``: the quantum arm and the same-route controls
+of each path. The simulator does not tell them apart (every arm's ``u`` is a fair
+draw), so the dry run shows the plumbing of both paths, not the entropy server.
+On a raw arm it writes the reference fields of the token log (the frozen and the
+sliding value), so the raw path's H0 reads them as it would on the box.
+
+So the dry run should show, on each path: H0 holds, a large told effect (H1), no
+actual effect (H2, equivalent at ±5 points), chance-level guessing (H3) after a
+passed warm-up (C2), a first-word rate that matches the model's odds (H4), and
+two controls that agree. C1 is reported only when the study file has a bent arm
+(``prng_epsilon``); the template has none. Nothing here is evidence about the
+real model.
 
 By default the run is small (a few minutes): it proves the plumbing end to end,
 and with only four base prompts its verdict may be "inconclusive". ``--full``
@@ -69,7 +76,15 @@ from qr_llm_evals.prereg.render import render  # noqa: E402
 from qr_llm_evals.runner import NullEventSink, Orchestrator, RunControl, RunnerConfig  # noqa: E402
 from qr_llm_evals.store import Run, Store  # noqa: E402
 from qr_llm_evals.tier0.acquire import engine_log_path  # noqa: E402
-from stub_engine import WORDS, StubEngine, _chunk, _seed_for, _sse  # noqa: E402
+from stub_engine import (  # noqa: E402
+    BYTE_STD,
+    SERVER_DEVICES,
+    WORDS,
+    StubEngine,
+    _chunk,
+    _seed_for,
+    _sse,
+)
 
 STUDY = HERE / "study.yaml"
 SETTINGS = HERE / "settings.json"
@@ -115,6 +130,45 @@ def _temperature(body: dict[str, Any]) -> float:
     return 1.0
 
 
+def _server_fields(engine: StubEngine, xargs: dict[str, Any], u: float) -> dict[str, Any]:
+    """The fields qr-sampler adds to a token row for this request, consistent with ``u``.
+
+    The draw's size, the source that served it and, for a control the entropy server keys,
+    the keying. On a raw server-drawn arm the reference fields too: the simulator's ``u``
+    is ``Φ(z)`` with the ideal byte's mean and spread, and the frozen and sliding values
+    are that same ``z`` (a card without drift).
+    """
+    source = str(xargs.get("qr_entropy_source_type", "quantum_grpc"))
+    count = int(xargs.get("qr_sample_count") or 10_000)
+    se = BYTE_STD / math.sqrt(count)
+    z = float(stats.norm.ppf(min(max(u, 1e-12), 1 - 1e-12)))
+    fields: dict[str, Any] = {"sample_mean": 127.5 + z * se, "sample_count": count}
+    if source not in SERVER_DEVICES:
+        return fields
+    device = (
+        str(xargs.get("qr_entropy_card") or engine.devices[source])
+        if source == "quantum_grpc"
+        else engine.devices.get(source)
+    )
+    fields["entropy_device"] = device
+    if source != "quantum_grpc":
+        fields["keying"] = "seed" if isinstance(xargs.get("qr_seed"), int) else "reply"
+    if xargs.get("qr_conditioning_mode", "raw") == "raw":
+        reference = str(xargs.get("qr_reference") or "ideal")
+        fields |= {
+            "ref_kind": reference,
+            "ref_applied": reference,
+            "ref_mean": 127.5,
+            "ref_se": se,
+            "z_frozen": z,
+            "z_sliding": z,
+            "ref_fingerprint": engine.fingerprint_of(str(device)),
+            "ref_window": engine.window_draws,
+            "ref_fill": engine.window_draws,
+        }
+    return fields
+
+
 def _reply_text(body: dict[str, Any]) -> str:
     messages = body["messages"]
     if len(messages) >= 3:
@@ -130,6 +184,12 @@ class FairSamplingEngine(StubEngine):
         super().__init__(n_tokens=REPLY_TOKENS, degrade_refs=degrade_refs or ())
         self.token_log_dir = token_log_dir
         token_log_dir.mkdir(parents=True, exist_ok=True)
+
+    def _write_token_log(self, body: dict[str, Any], reply: Any = None) -> None:
+        """Nothing: ``_frames`` writes this simulator's own log, whose ``u`` picked the tokens.
+
+        The stub engine's generic rows would otherwise replace it after every request.
+        """
 
     @staticmethod
     def _user_text(body: dict[str, Any]) -> tuple[str, str]:
@@ -220,7 +280,9 @@ class FairSamplingEngine(StubEngine):
                 "temperature_used": _temperature(body),
                 "min_p_used": 0.0,
                 "num_candidates": len(dist),
+                "choice_entropy": -sum(p * math.log(p) for _, p in dist if p > 0),
                 "entropy_is_fallback": False,
+                **_server_fields(self, xargs, u),
             }
             if index == 0:
                 row["entropy_source_used"] = source
@@ -303,23 +365,26 @@ def dry_run_study(*, pilot: bool = False, full: bool = False) -> StudyConfig:
 
 
 def degraded_refs(study: StudyConfig) -> set[str]:
-    """About 1.5% of the quantum arm's self-report replies, chosen by hash."""
+    """About 1.5% of each quantum arm's self-report replies, chosen by hash."""
     probes = yaml.safe_load(
         (ROOT / "evals" / "self_referential_probe" / "prompts" / "probes.yaml").read_text(
             encoding="utf-8"
         )
     )
     k = next(s.overrides.k for s in study.cards if s.card_id == "self_referential_probe") or 30
+    quantum = [arm.id for arm in study.arms if arm.source == "qrng"]
     refs = set()
-    for induction in probes["inductions"]:
-        for depth in probes["loop_depths"]:
-            for query in probes["queries"]:
-                for epoch in range(k):
-                    for told in ("told_qrng", "told_prng", "told_nothing"):
-                        ref = f"qrng/self_referential_probe/{induction}_d{depth}_{query}/{epoch}/{told}"
-                        digest = int(hashlib.sha256(ref.encode()).hexdigest()[:8], 16)
-                        if digest / 0xFFFFFFFF < DEGRADED_SHARE:
-                            refs.add(ref)
+    for arm_id in quantum:
+        for induction in probes["inductions"]:
+            for depth in probes["loop_depths"]:
+                for query in probes["queries"]:
+                    for epoch in range(k):
+                        for told in ("told_qrng", "told_prng", "told_nothing"):
+                            prompt = f"{induction}_d{depth}_{query}"
+                            ref = f"{arm_id}/self_referential_probe/{prompt}/{epoch}/{told}"
+                            digest = int(hashlib.sha256(ref.encode()).hexdigest()[:8], 16)
+                            if digest / 0xFFFFFFFF < DEGRADED_SHARE:
+                                refs.add(ref)
     return refs
 
 
@@ -430,7 +495,7 @@ def main(argv: list[str] | None = None) -> int:
     cards = load_cards()
     store = Store(out / "data")
 
-    # 1. The pilot: seeded and bent arms only; no quantum number exists before the lock.
+    # 1. The pilot: the control arms only; no quantum number exists before the lock.
     pilot_study = dry_run_study(pilot=True, full=args.full)
     pilot_plan = StatisticalPlan.from_config(pilot_study, cards)
     (out / "pilot_plan.json").write_text(pilot_plan.canonical_json() + "\n", encoding="utf-8")

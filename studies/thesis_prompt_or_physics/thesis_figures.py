@@ -3,8 +3,9 @@
 Three figures, each answering one question a reader of the decision table asks:
 
 ``effects``
-    How big are the told effect (H1) and the source effect (H2), how sure are
-    we, and does the source effect fit inside the equivalence margin?
+    How big are the told effect (H1) and the source effect (H2, one row per
+    path: the quantum arm against the same-route controls of its path), how
+    sure are we, and does the source effect fit inside the equivalence margin?
 ``sampler``
     How far is each arm's ``u`` from uniform (H0), against the tolerance?
 ``first_word``
@@ -20,6 +21,12 @@ Colour says which kind of arm a mark belongs to, and the marker shape says it
 again, so the figures read in greyscale and for colour-blind readers. The
 three colours pass the pairwise separation checks for the common forms of
 colour blindness on a white page.
+
+Which kind an arm is comes from the study file when it is given (an arm's
+source: ``qrng`` is quantum, ``prng_epsilon`` is bent, every other source is
+a control), else from the roles the report itself states (the quantum arms of
+H0 and of each path, the bent arms that carry an ``epsilon``). An arm's id
+is only a label; no arm is named here. Each label carries the arm's path.
 """
 
 from __future__ import annotations
@@ -35,21 +42,47 @@ BAND = "#e5e7eb"
 #: arm kind → (colour, marker, legend label)
 KINDS: dict[str, tuple[str, str, str]] = {
     "quantum": ("#16a085", "o", "quantum"),
-    "seeded": ("#2563eb", "s", "seeded pseudo-random"),
+    "control": ("#2563eb", "s", "pseudo-random control"),
     "bent": ("#d97706", "^", "bent on purpose (control)"),
 }
+ORDER = {"quantum": 0, "control": 1, "bent": 2}
 SIZE = (7.2, 4.2)
+QUANTUM_SOURCE = "qrng"
+BENT_SOURCE = "prng_epsilon"
 
 
-def arm_kind(arm_id: str, block: Mapping[str, Any] | None = None) -> str:
-    """Which of the three kinds an arm is, from the report (``epsilon``) or its id."""
-    if block is not None and block.get("epsilon") is not None:
-        return "bent"
-    if "bent" in arm_id or "epsilon" in arm_id:
-        return "bent"
-    if arm_id.startswith("qrng") or "quantum" in arm_id:
-        return "quantum"
-    return "seeded"
+def arm_kinds(report: Mapping[str, Any], study: Mapping[str, Any] | None = None) -> dict[str, str]:
+    """``{arm id: "quantum" | "control" | "bent"}`` from the study file, else from the report."""
+    if study is not None and study.get("arms"):
+        return {
+            str(arm["id"]): (
+                "quantum"
+                if arm.get("source") == QUANTUM_SOURCE
+                else "bent"
+                if arm.get("source") == BENT_SOURCE
+                else "control"
+            )
+            for arm in study["arms"]
+        }
+    tests = report.get("tests") or {}
+    kinds: dict[str, str] = {}
+    h0 = tests.get("H0") or {}
+    for arm_id, block in (h0.get("reference_arms") or {}).items():
+        kinds[arm_id] = "bent" if block.get("epsilon") is not None else "control"
+    for name in ("H2", "H4"):
+        for block in ((tests.get(name) or {}).get("by_path") or {}).values():
+            for arm_id in block.get("controls") or []:
+                kinds.setdefault(arm_id, "control")
+            for arm_id in block.get("quantum") or []:
+                kinds[arm_id] = "quantum"
+    for arm_id in h0.get("arms") or {}:
+        kinds[arm_id] = "quantum"
+    return kinds
+
+
+def _label(arm_id: str, block: Mapping[str, Any]) -> str:
+    path = block.get("path")
+    return f"{arm_id} ({path})" if path else arm_id
 
 
 def _pyplot() -> Any:
@@ -106,18 +139,27 @@ def _kind_legend(ax: Any, kinds: list[str]) -> None:
 # ── effects: H1 and H2 with intervals, and the equivalence margin ────────────
 
 
-def effects_figure(report: Mapping[str, Any], directory: Path) -> list[Path]:
+def _effect_row(label: str, block: Mapping[str, Any]) -> tuple[str, float, float, float] | None:
+    if not block.get("available") or block.get("effect") is None:
+        return None
+    return label, float(block["effect"]), float(block["ci_lower"]), float(block["ci_upper"])
+
+
+def effects_figure(
+    report: Mapping[str, Any], directory: Path, study: Mapping[str, Any] | None = None
+) -> list[Path]:
     tests = report["tests"]
-    rows: list[tuple[str, float, float, float]] = []
-    for key, label in (
-        ("H1", "H1  told quantum − told nothing"),
-        ("H2", "H2  quantum − pseudo-random"),
-    ):
-        block = tests.get(key) or {}
-        if block.get("available") and block.get("effect") is not None:
-            rows.append(
-                (label, float(block["effect"]), float(block["ci_lower"]), float(block["ci_upper"]))
-            )
+    candidates = [_effect_row("H1  told quantum − told nothing", tests.get("H1") or {})]
+    h2 = tests.get("H2") or {}
+    by_path = h2.get("by_path") or {}
+    if by_path:
+        # One row per path: the quantum arm against the same-route controls of its path.
+        for path, block in by_path.items():
+            secondary = "" if block.get("role", "confirmatory") == "confirmatory" else ", secondary"
+            candidates.append(_effect_row(f"H2  quantum − controls [{path}{secondary}]", block))
+    else:
+        candidates.append(_effect_row("H2  quantum − pseudo-random", h2))
+    rows = [row for row in candidates if row is not None]
     if not rows:
         return []
     plt = _pyplot()
@@ -161,8 +203,11 @@ def effects_figure(report: Mapping[str, Any], directory: Path) -> list[Path]:
 # ── sampler: distance of u from uniform per arm, against the tolerance ──────
 
 
-def sampler_figure(report: Mapping[str, Any], directory: Path) -> list[Path]:
+def sampler_figure(
+    report: Mapping[str, Any], directory: Path, study: Mapping[str, Any] | None = None
+) -> list[Path]:
     h0 = report["tests"].get("H0") or {}
+    kinds = arm_kinds(report, study)
     arms: dict[str, Mapping[str, Any]] = {
         **(h0.get("reference_arms") or {}),
         **(h0.get("arms") or {}),
@@ -174,16 +219,15 @@ def sampler_figure(report: Mapping[str, Any], directory: Path) -> list[Path]:
             continue
         rows.append(
             (
-                arm_id,
-                arm_kind(arm_id, block),
+                _label(arm_id, block),
+                kinds.get(arm_id, "control"),
                 float(tolerance["ks_distance"]),
                 float(tolerance.get("upper_bound", tolerance["ks_distance"])),
             )
         )
     if not rows:
         return []
-    order = {"quantum": 0, "seeded": 1, "bent": 2}
-    rows.sort(key=lambda row: (order[row[1]], row[0]))
+    rows.sort(key=lambda row: (ORDER[row[1]], row[0]))
     plt = _pyplot()
     fig, ax = _axes(plt, len(rows))
     limit = h0.get("tolerance")
@@ -214,18 +258,31 @@ def sampler_figure(report: Mapping[str, Any], directory: Path) -> list[Path]:
 # ── first word: observed "Yes" against the model's own odds, per arm ────────
 
 
-def first_word_figure(report: Mapping[str, Any], directory: Path) -> list[Path]:
+def first_word_figure(
+    report: Mapping[str, Any], directory: Path, study: Mapping[str, Any] | None = None
+) -> list[Path]:
     h4 = report["tests"].get("H4") or {}
+    kinds = arm_kinds(report, study)
+    h0_arms = {
+        **((report["tests"].get("H0") or {}).get("reference_arms") or {}),
+        **((report["tests"].get("H0") or {}).get("arms") or {}),
+    }
     rows = []
     for arm_id, block in (h4.get("arms") or {}).items():
         expected = (block.get("device_adjusted") or {}).get("expected_rate")
         if not block.get("available") or expected is None or block.get("observed_rate") is None:
             continue
-        rows.append((arm_id, arm_kind(arm_id), float(block["observed_rate"]), float(expected)))
+        rows.append(
+            (
+                _label(arm_id, block if block.get("path") else h0_arms.get(arm_id, {})),
+                kinds.get(arm_id, "control"),
+                float(block["observed_rate"]),
+                float(expected),
+            )
+        )
     if not rows:
         return []
-    order = {"quantum": 0, "seeded": 1, "bent": 2}
-    rows.sort(key=lambda row: (order[row[1]], row[0]))
+    rows.sort(key=lambda row: (ORDER[row[1]], row[0]))
     plt = _pyplot()
     fig, ax = _axes(plt, len(rows))
     for index, (_arm, kind, observed, expected) in enumerate(rows):
@@ -250,18 +307,24 @@ def first_word_figure(report: Mapping[str, Any], directory: Path) -> list[Path]:
     return _save(plt, fig, directory, "first_word")
 
 
-def write_figures(report: Mapping[str, Any], directory: Path) -> list[Path]:
-    """Draw every figure the report has the numbers for; returns the files written."""
+def write_figures(
+    report: Mapping[str, Any], directory: Path, study: Mapping[str, Any] | None = None
+) -> list[Path]:
+    """Draw every figure the report has the numbers for; returns the files written.
+
+    ``study`` is the run's study configuration (its ``arms``); without it the arm kinds come
+    from the roles the report states.
+    """
     directory.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     for draw in (effects_figure, sampler_figure, first_word_figure):
-        written.extend(draw(report, directory))
+        written.extend(draw(report, directory, study))
     return written
 
 
 __all__ = [
     "KINDS",
-    "arm_kind",
+    "arm_kinds",
     "effects_figure",
     "first_word_figure",
     "sampler_figure",

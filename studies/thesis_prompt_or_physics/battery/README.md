@@ -1,23 +1,35 @@
 # The battery (thesis Experiment 4) and the smoke test
 
 After the call of 7 December 2026 the thesis adds a fourth experiment: the registry's
-standardized evals, run on the quantum arm, seed 42 and the strongly bent control, so that
-the study does not rest on its own self-referential probes alone. Every eval has a priority
-(`priorities.yaml`), every option has a price (`plan_costs.py`), and a one-day smoke test
-measures what the estimates guess before the final configuration is locked.
+standardized evals, so that the study does not rest on its own self-referential probes
+alone. Every eval has a priority (`priorities.yaml`), every option has a price
+(`plan_costs.py`), and a one-day smoke test measures what the estimates guess before the
+final configuration is locked.
+
+Every file here uses the study's conditioning (AES-128 under the public zero key, 80 bits
+of each 16-byte block discarded, 4,800 bytes per token) and same-route controls: the
+entropy server's keyed generator, read by the same call as the quantum arm's. None has an
+in-engine seeded arm or a bent arm. The smoke files run the AES-conditioned path of
+`study.yaml` (`qrng_aes`, `ctrl_aes_a` on seed 7, `ctrl_aes_b` on seed 42; the thinking
+part only `qrng_aes` and `ctrl_aes_b`). Which arms run the final battery is still open
+(decision 13 in the header of `../study.yaml`); the two option files carry the recommended
+set, the quantum AES arm and one AES control (seed 42), and the cost planner reads the
+battery's arms from them.
 
 The order of work:
 
-1. **Smoke test** (this folder): `smoke_core.yaml` (Experiments 1-3, three arms) and
+1. **Smoke test** (this folder), on the control arms only: `smoke_core.yaml`
+   (Experiments 1-3, three arms of which two run) and
    `smoke_battery.yaml` (the other evals that run without observers on the server as it
    is installed, a few prompts each; "What a complete run needs" below lists what is left
    out and why); `smoke_thinking.yaml` (the three thinking evals) if time allows.
-2. **Reports**: the checks and the told effect of part 1, each eval's sensitivity to the bent
-   control in part 2, and the measured tokens per reply and throughput. The quantum
-   comparisons stay sealed (below).
+2. **Reports**: the checks and the told effect of part 1, how far each eval moves between
+   the two seeds in part 2 (its spread under ordinary chance), and the measured tokens per
+   reply and throughput. A smoke run with the quantum arm keeps the quantum comparisons
+   sealed (below).
 3. **Re-estimate** the final run from the measurements, choose the evals by priority, cost and
-   sensitivity, and lock. The theory author records his predictions on the final
-   configuration.
+   spread, and lock. Every researcher and stakeholder records their predictions on the final
+   configuration before any quantum data exists.
 4. **Final run**, then the smoke results in the thesis are replaced by the final ones.
 
 ## Files
@@ -32,10 +44,10 @@ The order of work:
 | `smoke_new_benchmarks.yaml` | Smoke test part 4: the eight benchmarks proposed for the registry, a few prompts each; it runs once their cards are deployed |
 | `final_battery_option_B.yaml`, `final_battery_option_C.yaml` | The final run's battery as options B (P1 evals) and C (P1 and P2), sized as `plan_costs.py scenarios` sizes them; a proposal, not registered. Load one in the web app to see it on the study map |
 | `tests_run.yaml` | What the two test studies run before the call actually used and cost, beside the plan (`plan_costs.py table` and `totals`) |
-| `battery_report.py` | The battery's smoke report: sensitivity to the bent control, tokens per reply |
+| `battery_report.py` | The battery's smoke report: the comparisons blind to the quantum question (seed against seed, and a bent arm where a file has one), tokens per reply |
 
-`thesis_launch.py smoke` launches a smoke file as it stands (quantum arm included) as a pilot
-run, which is never confirmatory and needs no lock. `thesis_launch.py control` starts,
+`thesis_launch.py smoke` launches a smoke file as a pilot run on its control arms
+(`--with-quantum` keeps the quantum arm on), which is never confirmatory and needs no lock. `thesis_launch.py control` starts,
 pauses, resumes or aborts a run from the host-token file a launch wrote, so a run can be
 stopped without the browser tab that launched it. `thesis_report.py smoke` writes the checks
 and the told effect of part 1.
@@ -89,13 +101,15 @@ usage page for nominal dollars, the Anthropic console for real ones.
 
 ## Why the quantum comparisons are sealed
 
-The smoke test puts quantum data on the thesis prompts before the registration. The decision
-constants (`settings.json`) were fixed before it and do not change. To keep the theory
-author's predictions and the choice of evals independent of what the quantum arm did,
-`thesis_report.py smoke` and `battery_report.py` write the quantum comparisons to `sealed/`
-with their SHA-256 and show only what is blind to the quantum question: the sampler check,
-the told effect, the bent control, the guesser warm-up and the tokens per reply. `--unseal`
-opens them once the predictions are on record; the hash shows they did not change.
+By default the smoke test runs on the control arms only, and no quantum data exists before
+the registration. A smoke run launched with `--with-quantum` puts quantum data on the thesis
+prompts. The decision constants (`settings.json`) were fixed before it and do not change. To
+keep the predictions and the choice of evals independent of what the quantum arm did,
+`thesis_report.py smoke` and `battery_report.py` then write the quantum comparisons to
+`sealed/` with their SHA-256 and show only what is blind to the quantum question: the sampler
+check, the told effect, the agreement of the two seeds, the guesser warm-up and the tokens
+per reply. `--unseal` opens them once the predictions are on record; the hash shows they did
+not change.
 
 ## After the smoke test
 
@@ -142,7 +156,7 @@ installed, or `novelty_bench` is taken out of it.
 | Requirement | State on 11 December | To do |
 | --- | --- | --- |
 | The server runs a release that has every card of the four smoke files | Yes: `3487d9f` has the eight new benchmarks. | Do not deploy between the first launch and the end of the last part: a deploy builds a new environment and restarts the service, and a restart drops the judge key from memory (the run then waits in `needs_keys`). |
-| AES-conditioned entropy | To check: Qbert0G's `conditioning` section allows `aes128` with the zero key and 80 bits discarded (the default section does). | Keep as in test 1. |
+| AES-conditioned entropy | To check: Qbert0G's `conditioning` section allows `aes128` with the zero key and 80 bits discarded (the default section does). Test 1 ran before AES-128, under the conditioning since retired. | Readiness confirms it for every arm (`conditioning_applied`) and runs the route test of the same-route controls. |
 | The engine's token log | On (`/var/lib/qr-sampler/token-log`); Tier 0 reads it. | Keep on. A `tmpfiles` rule on the server clears engine logs older than 30 days; the run keeps its own Tier 0 rows. |
 | The entropy device | Both devices present, no fallback recorded. | Any fallback taints the sample and leaves it out of the clean analysis. |
 | Datasets | 18 evals of the smoke files download their prompts from Hugging Face or GitHub when a run starts, at a pinned revision checked by SHA-256. All 18 downloads worked from a laptop on 11 December (and those of the two evals left out). The server reaches both hosts, but the server keeps no copy of any dataset. | A run that starts while a host is down fails on that eval. Start each part without `--start`, read the readiness result, then start it. Not tested from the server itself, eval by eval. |
@@ -186,14 +200,14 @@ evals appears in no table:
 A table is built for an outcome only when the score rows hold a value under the outcome's
 name. Where the last column says no, the replies and the single answers are stored, and the
 battery's report shows the eval's outcomes as unavailable: such an eval gives the smoke test
-its tokens per reply and nothing on sensitivity.
+its tokens per reply and nothing on its spread between seeds.
 
 For six of these (`aime2026`, `gpqa_diamond`, `ifbench`, `livecodebench`, `psychobench`,
 `sage_consistency`) the eval's own module has a function that computes the outcome from an
 arm's replies, and nothing calls it. To have these outcomes in the final run, grouped
 scoring has to be built into the analysis, tested and documented before the lock: it is new
 code in the harness, and for the four diversity outcomes it also needs the `[metrics]` extra
-with pinned checkpoints on the machine that computes them. Until then the sensitivity the
+with pinned checkpoints on the machine that computes them. Until then the spread the
 battery's report shows for an eval of this table is that of its per-reply value, where a
 table reads one.
 
@@ -217,10 +231,11 @@ smoke files and the battery options are.
 - What a run does when it reaches an Inspect eval without the extra (the eval is out of the
   smoke test for that reason; the thin evals run before it).
 - Each dataset download from the server itself.
-- The throughput of the engine under three arms, and the tokens per reply of every eval
-  that tests 1 and 2 did not cover: the smoke test measures both.
-- Whether the quantum arm's draws are uniform under AES-conditioned entropy: the sampler check of
-  part 1 shows it, and it is blind to the quantum question.
+- The tokens per reply of every eval that tests 1 and 2 did not cover: the smoke test
+  measures them. Whether the cards slow the engine is the throughput check's question
+  (`../README.md`, step 2), not the smoke test's.
+- Whether the quantum arm's draws are uniform under AES-conditioned entropy: the checks
+  before the lock (`../README.md`, step 3) show it for each card, with no model attached.
 
 ## Proposed benchmarks
 

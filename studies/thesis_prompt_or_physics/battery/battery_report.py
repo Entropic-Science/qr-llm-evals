@@ -1,15 +1,18 @@
 #!/usr/bin/env python
-"""The battery's smoke-test report: each eval's sensitivity to the bent control.
+"""The battery's smoke-test report: how far each eval moves between two seeds.
 
     python studies/thesis_prompt_or_physics/battery/battery_report.py \
         --run-dir <unpacked study folder or run folder> [--out <folder>] [--unseal]
 
 It runs the harness's own analysis on the run (the plan of the run's own study, as for a
-pilot) and writes, per eval and endpoint, how far the strongly bent arm moved the outcome
-from seed 42: the eval's sensitivity to a known tilt of the random numbers. That number is
-blind to the quantum question, so it may guide which evals the final run keeps. The quantum
-comparisons (quantum arm minus seed 42) go to ``sealed/`` with their SHA-256 and are shown
-only with --unseal, once the theory author's predictions are on record.
+pilot) and writes, per eval and endpoint, the comparisons that are blind to the quantum
+question: one control against another of the same kind on another seed (the eval's spread
+under ordinary chance at this sample size), and a bent arm against its controls when the
+study file has one. They may guide which evals the final run keeps. The arms come from the
+run's own study; nothing here names an arm. The quantum comparisons (the quantum arm against
+its controls) go to ``sealed/`` with their SHA-256 and are shown only with --unseal, once the
+predictions of every researcher and stakeholder are on record. A smoke run launched on the
+controls alone has no quantum comparison to seal.
 
 Writes ``battery.md`` and ``battery.json`` (and ``sealed/``) under --out (default: next to
 the run, ``<run>_battery``). Needs the repository's environment, like thesis_report.py.
@@ -50,23 +53,37 @@ def _pick(comparison: dict[str, Any]) -> dict[str, Any]:
     return {key: comparison.get(key) for key in keys if key in comparison}
 
 
+#: Comparisons that are blind to the quantum question, shown in the open report.
+OPEN_KINDS = ("seed_vs_seed", "epsilon")
+
+
+def _arms(comparison: dict[str, Any]) -> str:
+    a = " + ".join(comparison.get("arms_a") or [])
+    b = " + ".join(comparison.get("arms_b") or [])
+    return f"{a} − {b}" if a and b else ""
+
+
 def summarise(tables: dict[str, Any], primary: set[str]) -> list[dict[str, Any]]:
-    """One row per endpoint: the bent contrast (open) and the source contrast (sealed)."""
+    """One row per endpoint: the seed and bent contrasts (open), the source contrast (sealed)."""
     rows = []
     for name, table in sorted(tables.items()):
         card_id, _, endpoint = name.partition("--")
         if not isinstance(table, dict):
             continue
         comparisons = table.get("comparisons") or []
-        bent = [c for c in comparisons if c.get("kind") == "epsilon"]
-        source = [c for c in comparisons if c.get("kind") == "source"]
+        open_rows = [
+            _pick(c) | {"kind": c.get("kind"), "arms": _arms(c), "epsilon": c.get("epsilon")}
+            for c in comparisons
+            if c.get("kind") in OPEN_KINDS
+        ]
+        source = [_pick(c) | {"arms": _arms(c)} for c in comparisons if c.get("kind") == "source"]
         rows.append(
             {
                 "card_id": card_id,
                 "endpoint": endpoint,
                 "primary": name in primary,
-                "bent": [_pick(c) | {"epsilon": c.get("epsilon")} for c in bent],
-                "source": [_pick(c) for c in source],
+                "open": open_rows,
+                "source": source,
             }
         )
     return rows
@@ -78,25 +95,27 @@ def _num(value: Any, digits: int = 3) -> str:
 
 def render(rows: list[dict[str, Any]], tokens: dict[str, Any], sealed: str | None) -> str:
     lines = [
-        "# Battery smoke test: sensitivity to the bent control (not confirmatory)",
+        "# Battery smoke test: the comparisons blind to the quantum question (not confirmatory)",
         "",
-        "Bent minus seed 42 on each endpoint (epsilon 0.50, the strong bend). A small p here",
-        "means the eval can register a change in the random numbers at this sample size; a",
-        "large one means it did not, at this n. Small samples throughout.",
+        "On each endpoint: one control against another of the same kind on another seed, and a",
+        "bent arm against its controls where the study has one. Two seeds of one generator differ",
+        "by chance alone, so their difference shows how much an eval moves at this sample size",
+        "when nothing but the random numbers changes. Small samples throughout.",
         "",
-        "| Eval | Endpoint | Primary | Seed 42 mean | Bent - seed | 95% CI | p | Prompts |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| Eval | Endpoint | Primary | Arms (A − B) | Mean B | A − B | 95% CI | p | Prompts |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for row in rows:
-        for c in row["bent"] or [{"available": False, "reason": "no bent arm"}]:
+        primary_mark = "yes" if row["primary"] else ""
+        for c in row["open"] or [{"available": False, "reason": "no open comparison"}]:
             if not c.get("available"):
                 lines.append(
-                    f"| `{row['card_id']}` | {row['endpoint']} | {'yes' if row['primary'] else ''} "
-                    f"| | unavailable: {c.get('reason', '')} | | | |"
+                    f"| `{row['card_id']}` | {row['endpoint']} | {primary_mark} | "
+                    f"{c.get('arms', '')} | | unavailable: {c.get('reason', '')} | | | |"
                 )
                 continue
             lines.append(
-                f"| `{row['card_id']}` | {row['endpoint']} | {'yes' if row['primary'] else ''} | "
+                f"| `{row['card_id']}` | {row['endpoint']} | {primary_mark} | {c['arms']} | "
                 f"{_num(c.get('mean_b'))} | {_num(c.get('effect'))} | "
                 f"{_num(c.get('ci_lower'))} to {_num(c.get('ci_upper'))} | "
                 f"{_num(c.get('p_value'), 4)} | {c.get('n_prompts', '')} |"
@@ -124,7 +143,7 @@ def render(rows: list[dict[str, Any]], tokens: dict[str, Any], sealed: str | Non
         )
     else:
         lines += [
-            "The quantum arm minus seed 42 on every endpoint, and the guessing cards' tests, are",
+            "The quantum arm against its controls on every endpoint, and the guessing cards' tests, are",
             "in `sealed/tables.json`, unread.",
             f"SHA-256: `{sealed}`. Open with --unseal once the predictions are on record.",
         ]
@@ -150,7 +169,7 @@ def main(argv: list[str] | None = None) -> int:
     sealed_sha: str | None = None
     if not args.unseal:
         # Every table holds the quantum rows (and the guessing cards' chance tests), so the
-        # whole set is sealed; only the bent rows are copied out.
+        # whole set is sealed; only the comparisons blind to the quantum question are copied out.
         (out / "sealed").mkdir(exist_ok=True)
         text = json.dumps(tables, indent=2, sort_keys=True, default=str) + "\n"
         (out / "sealed" / "tables.json").write_text(text, encoding="utf-8")

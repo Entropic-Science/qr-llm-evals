@@ -8,13 +8,14 @@ keeps what was registered in one folder:
     # 1. readiness, then the pre-registration and its four hashes, saved to a folder
     python studies/thesis_prompt_or_physics/thesis_launch.py lock --out registration/
 
-    # 2. the pilot: ordinary numbers only (quantum arms switched off), needs no lock
+    # 2. the pilot: the control arms only (quantum arms switched off), needs no lock
     python studies/thesis_prompt_or_physics/thesis_launch.py pilot
 
     # 3. the full run: refuses unless the study still matches the locked hashes
     python studies/thesis_prompt_or_physics/thesis_launch.py launch --lock registration/ --start
 
-    # a smoke test: a small study file as it stands, quantum arms included, as a pilot run
+    # a smoke test: a small study file as a pilot run, on its control arms only
+    # (--with-quantum keeps the quantum arms on)
     python studies/thesis_prompt_or_physics/thesis_launch.py --study battery/smoke_core.yaml smoke --start
 
     # start, pause, resume or abort a run with the host token file a launch wrote
@@ -27,6 +28,12 @@ registered; ``thesis_report.py register`` turns the folder into the text to
 file. ``launch`` sends the locked configuration and the locked readiness
 report, so the server freezes the same pre-registration, and it stops if the
 study file, the settings file or the registry changed since the lock.
+
+The arms are the study file's own. Which of them are quantum is read from each arm's
+source (``qrng``, the one quantum source of ``cards/arm_roles.py``); the script names no
+arm. Readiness prints the entropy server's checks of each arm (the route test among them),
+and an arm readiness leaves unavailable stops ``lock``, ``pilot`` and ``smoke`` unless
+``--force`` is given.
 
 Secrets are never arguments. The account password and the Anthropic judge key
 are asked for at the prompt, or read from the files named by
@@ -57,6 +64,7 @@ DEFAULT_STUDY = HERE / "study.yaml"
 DEFAULT_SETTINGS = HERE / "settings.json"
 PLACEHOLDERS = ("REPLACE_WITH_", "FILL-IN-BEFORE-REGISTRATION", "PIN_")
 HASH_KEYS = ("config_hash", "plan_hash", "prereg_hash", "settings_sha256")
+#: The quantum source (``cards/arm_roles.py`` ``QUANTUM_SOURCE``); every other arm is a control.
 QUANTUM_SOURCE = "qrng"
 
 
@@ -100,15 +108,25 @@ def settings_sha256(path: Path) -> str:
     return str(load_settings(path).sha256)
 
 
-def pilot_config(config: dict[str, Any]) -> dict[str, Any]:
-    """The study with every quantum arm switched off: the pilot uses ordinary numbers only."""
+def quantum_arms(config: dict[str, Any]) -> list[str]:
+    """Ids of the study's quantum arms, in the file's order."""
+    return [arm["id"] for arm in config.get("arms", []) if arm.get("source") == QUANTUM_SOURCE]
+
+
+def controls_only(config: dict[str, Any], reason: str) -> dict[str, Any]:
+    """The study as a pilot run with every quantum arm switched off: no quantum number exists."""
     pilot = json.loads(json.dumps(config))
     for arm in pilot["arms"]:
         if arm.get("source") == QUANTUM_SOURCE:
             arm["availability"] = "unavailable"
-            arm["unavailable_reason"] = "pilot: ordinary numbers only (thesis runbook, step 5)"
+            arm["unavailable_reason"] = reason
     pilot["pilot"] = {**(pilot.get("pilot") or {}), "enabled": True}
     return pilot
+
+
+def pilot_config(config: dict[str, Any]) -> dict[str, Any]:
+    """The study with every quantum arm switched off: the pilot runs on the control arms only."""
+    return controls_only(config, "pilot: control arms only (thesis runbook)")
 
 
 def read_secret(file: Path | None, prompt: str) -> str:
@@ -198,20 +216,31 @@ class Api:
 
 
 def describe_readiness(report: dict[str, Any]) -> list[str]:
+    """The readiness report in lines: token log, equivalence, each arm, the server checks."""
     arms = report.get("arms") or {}
     lines = [
         f"  token log: {report.get('tier0_source')}",
         f"  arms differ only in the entropy source: {report.get('equivalence_ok')}",
         f"  determinism: {report.get('determinism_tier')}",
-        f"  biased control arms supported: {report.get('epsilon_supported')}",
     ]
     for arm_id, state in sorted(arms.items()):
         note = "" if state.get("available") else f" ({state.get('reason') or 'unavailable'})"
         lines.append(f"  arm {arm_id}: {'ready' if state.get('available') else 'not ready'}{note}")
+    # The entropy server's checks: the controls are keyed, the route test, the raw reference,
+    # the conditioning applied. A study without the block and without same-route controls
+    # has none.
+    for check in report.get("checks") or []:
+        verdict = "passed" if check.get("ok") else "FAILED"
+        detail = f": {check['detail']}" if check.get("detail") else ""
+        lines.append(f"  check {check.get('name')} on {check.get('arm_id')}: {verdict}{detail}")
+    for warning in report.get("warnings") or []:
+        lines.append(f"  warning: {warning}")
     return lines
 
 
-def readiness_problems(report: dict[str, Any], *, need_token_log: bool) -> list[str]:
+def readiness_problems(
+    report: dict[str, Any], *, need_token_log: bool, config: dict[str, Any] | None = None
+) -> list[str]:
     problems = []
     if not report.get("equivalence_ok"):
         problems.append("the arms differ in more than the entropy source")
@@ -220,6 +249,18 @@ def readiness_problems(report: dict[str, Any], *, need_token_log: bool) -> list[
             "the engine token log is not available, so the sampler check (H0) and the "
             "first-word test (H4) could not be run"
         )
+    if config is not None:
+        # Every arm the file runs must be ready: an arm readiness leaves out would silently
+        # drop from the study, and with it a contrast or a check.
+        states = report.get("arms") or {}
+        wanted = [
+            arm["id"]
+            for arm in config.get("arms", [])
+            if (arm.get("availability") or "available") == "available"
+        ]
+        not_ready = [a for a in wanted if not (states.get(a) or {}).get("available")]
+        if not_ready:
+            problems.append("arms not ready: " + ", ".join(not_ready))
     return problems
 
 
@@ -254,7 +295,7 @@ def cmd_lock(api: Api, args: argparse.Namespace) -> int:
     print("Checking readiness…")
     readiness = api.readiness(config)
     print("\n".join(describe_readiness(readiness)))
-    problems = readiness_problems(readiness, need_token_log=True)
+    problems = readiness_problems(readiness, need_token_log=True, config=config)
     if problems and not args.force:
         raise LaunchError("not ready to lock: " + "; ".join(problems) + " (--force overrides)")
 
@@ -284,7 +325,7 @@ def cmd_pilot(api: Api, args: argparse.Namespace) -> int:
     print("Checking readiness for the pilot (quantum arms switched off)…")
     readiness = api.readiness(config)
     print("\n".join(describe_readiness(readiness)))
-    problems = readiness_problems(readiness, need_token_log=False)
+    problems = readiness_problems(readiness, need_token_log=False, config=config)
     if problems and not args.force:
         raise LaunchError("not ready: " + "; ".join(problems) + " (--force overrides)")
     judge_key = read_secret(args.judge_key_file, "Anthropic judge key: ")
@@ -293,11 +334,13 @@ def cmd_pilot(api: Api, args: argparse.Namespace) -> int:
 
 
 def cmd_smoke(api: Api, args: argparse.Namespace) -> int:
-    """A smoke test: the study file as it stands, quantum arms included, run as a pilot.
+    """A smoke test: a small study file run as a pilot, on its control arms only.
 
-    A pilot run is never confirmatory and needs no lock, which is what a smoke test is.
-    Unlike ``pilot`` nothing is switched off, so the quantum arm is tested too. The thesis
-    template itself is refused: its pilot runs on ordinary numbers only.
+    A pilot run is never confirmatory and needs no lock, which is what a smoke test is. The
+    quantum arms are switched off, so no quantum number exists before the lock; the smoke run
+    of the runbook reads the control arms' replies for coherence. ``--with-quantum`` keeps
+    them on (the reports then seal the quantum comparisons). The thesis template itself is
+    refused: its pilot is ``pilot``.
     """
     if args.study.resolve() == DEFAULT_STUDY.resolve():
         raise LaunchError(
@@ -305,11 +348,19 @@ def cmd_smoke(api: Api, args: argparse.Namespace) -> int:
             "(studies/thesis_prompt_or_physics/battery/smoke_*.yaml)"
         )
     config = load_study(args.study)
-    config["pilot"] = {**(config.get("pilot") or {}), "enabled": True}
-    print("Checking readiness for the smoke test (quantum arms included)…")
+    if args.with_quantum:
+        config["pilot"] = {**(config.get("pilot") or {}), "enabled": True}
+        print("Checking readiness for the smoke test (quantum arms included)…")
+    else:
+        config = controls_only(config, "smoke test: control arms only (thesis runbook)")
+        if not any(
+            (arm.get("availability") or "available") == "available" for arm in config["arms"]
+        ):
+            raise LaunchError(f"{args.study.name} has no control arm to run")
+        print("Checking readiness for the smoke test (control arms only)…")
     readiness = api.readiness(config)
     print("\n".join(describe_readiness(readiness)))
-    problems = readiness_problems(readiness, need_token_log=True)
+    problems = readiness_problems(readiness, need_token_log=True, config=config)
     if problems and not args.force:
         raise LaunchError("not ready: " + "; ".join(problems) + " (--force overrides)")
     judge_key = read_secret(args.judge_key_file, "Anthropic judge key: ")
@@ -407,7 +458,12 @@ def parser() -> argparse.ArgumentParser:
     )
 
     pilot = sub.add_parser("pilot", help="launch the pilot with the quantum arms switched off")
-    smoke = sub.add_parser("smoke", help="launch a smoke-test file as a pilot, quantum arms on")
+    smoke = sub.add_parser("smoke", help="launch a smoke-test file as a pilot, control arms only")
+    smoke.add_argument(
+        "--with-quantum",
+        action="store_true",
+        help="keep the quantum arms on (the reports seal the quantum comparisons)",
+    )
     launch = sub.add_parser("launch", help="launch the full run from a lock folder")
     launch.add_argument("--lock", type=Path, required=True, help="folder written by 'lock'")
     for command in (pilot, smoke, launch):

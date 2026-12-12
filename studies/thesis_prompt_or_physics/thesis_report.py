@@ -54,6 +54,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import yaml
 from thesis import (
     _sampler_line,
     contrasts_file,
@@ -284,12 +285,31 @@ def cmd_smoke(args: argparse.Namespace) -> int:
     return 0
 
 
+def figures_study(decisions: Path, given: Path | None) -> dict[str, Any] | None:
+    """The study whose arms the figures label: ``--study``, else the run's frozen study.json.
+
+    ``decisions.json`` lies in ``<run>/thesis/``; the frozen study is ``study.json`` two
+    folders above the run. Without either the figures read the roles the report states.
+    """
+    if given is not None:
+        text = given.read_text(encoding="utf-8")
+        loaded = yaml.safe_load(text) if given.suffix in {".yaml", ".yml"} else json.loads(text)
+    else:
+        frozen = decisions.resolve().parent.parent.parent.parent / "study.json"
+        if not frozen.is_file():
+            return None
+        loaded = json.loads(frozen.read_text(encoding="utf-8"))
+    if isinstance(loaded, dict) and isinstance(loaded.get("config"), dict):
+        loaded = loaded["config"]
+    return loaded if isinstance(loaded, dict) else None
+
+
 def cmd_figures(args: argparse.Namespace) -> int:
     from thesis_figures import write_figures
 
     report = json.loads(args.decisions.read_text(encoding="utf-8"))
     out = (args.out or args.decisions.parent / "figures").resolve()
-    written = write_figures(report, out)
+    written = write_figures(report, out, figures_study(args.decisions, args.study))
     if not written:
         print("no figure could be drawn: the report has none of the numbers they need")
         return 1
@@ -399,6 +419,12 @@ def main(argv: list[str] | None = None) -> int:
     figures = sub.add_parser("figures", help="draw the decision figures from decisions.json")
     figures.add_argument("--decisions", type=Path, required=True)
     figures.add_argument("--out", type=Path, help="folder (default: figures/ next to the file)")
+    figures.add_argument(
+        "--study",
+        type=Path,
+        help="study file (YAML or JSON) whose arms label the figures "
+        "(default: the run's frozen study.json, when the decisions file is in its run)",
+    )
     figures.set_defaults(func=cmd_figures)
     register = sub.add_parser("register", help="write the text to file on the public registry")
     register.add_argument("--lock", type=Path, required=True, help="folder written by the lock")

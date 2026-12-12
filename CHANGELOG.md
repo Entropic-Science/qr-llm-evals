@@ -6,6 +6,36 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- The thesis study's tools follow its arms and conditioning. The cost planner
+  (`battery/plan_costs.py`) names no arm: it reads the arms of `study.yaml`
+  and of the battery file given with `--battery` (default
+  `final_battery_option_B.yaml`), takes the roles from `cards/arm_roles.py`,
+  and reports the raw bytes the entropy server reads per path, for the cards
+  and for the same-route controls, from each file's conditioning block
+  (12,800 per token AES-conditioned, 4,800 raw, 10,000 for a study without
+  the block); `--card-bytes-per-s` turns the cards' share into reading time.
+  The battery and smoke files run AES-conditioned same-route arms (the smoke
+  files the AES path of the template, the two final options the quantum arm
+  and one control) and no in-engine or bent arm; `battery_report.py` shows the
+  seed-against-seed comparisons in place of the bent control. `thesis_launch.py
+  smoke` runs a smoke file on its control arms unless `--with-quantum` is
+  given, readiness prints the entropy server's checks (the route test among
+  them), and an arm that is not ready stops `smoke`, `pilot` and `lock`
+  without `--force`. `thesis_device_dump.py` takes its conditioning and draw
+  size from the study file, pins one card (`--card`), sends research traffic
+  and, for raw bytes, names a reference and keeps each draw's reference;
+  `thesis_device_check.py --card` checks one card's dump, computes `u`
+  against those references, and reports the two checks before the lock (H0 on
+  AES bytes, and half the block min-entropy of `--fingerprint` against the 48
+  bits served, with the discard needed). The figures label each arm with its
+  kind and path from the run's study and draw H2 per path, and the dry run
+  simulates both paths with the token fields qr-sampler writes (its own token
+  log is no longer overwritten by the stub engine's). The runbook (`README.md`,
+  `HANDOVER.md`, `battery/README.md`, `POST_DRAFT.md`) has the steps before
+  the lock in order: characterise both cards, the throughput check, the
+  per-card checks, readiness with the route test, a smoke run on the controls
+  read for coherence, the pilot on the controls, everyone's predictions, the
+  lock.
 - The thesis study template (`studies/thesis_prompt_or_physics/study.yaml`)
   carries the proposed arm list, to be confirmed before the lock: a quantum
   arm and two same-route controls (seeds 7 and 42) on the AES-conditioned

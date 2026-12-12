@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -18,13 +19,18 @@ sys.path.insert(0, str(BATTERY_DIR))
 
 import plan_costs  # noqa: E402
 
+STUDY_DIR = BATTERY_DIR.parent
 SMOKE_FILES = (
     "smoke_core.yaml",
     "smoke_battery.yaml",
     "smoke_thinking.yaml",
+    "smoke_new_benchmarks.yaml",
     "final_battery_option_B.yaml",
     "final_battery_option_C.yaml",
 )
+#: Raw bytes the entropy server reads per token: 4,800 served from 800 AES blocks, or raw.
+CONDITIONED_BYTES = 12_800
+RAW_BYTES = 4_800
 
 
 @pytest.fixture(scope="module")
@@ -82,15 +88,122 @@ def test_smoke_files_validate_and_size_as_the_server_estimates(
             assert cell.items <= override
 
 
-def test_guessers_guess_on_the_quantum_and_seeded_arms_only(
+def test_guessers_guess_on_the_quantum_arms_and_their_controls_only(
     priorities: dict[str, object],
 ) -> None:
     raw = yaml.safe_load((BATTERY_DIR / "smoke_core.yaml").read_text(encoding="utf-8"))
+    # a bent arm is no one's control: it guesses nothing
+    raw["arms"].append(
+        {"id": "bent", "model": "qr-llm", "sampling": "creative", "source": "prng_epsilon",
+         "study_seed": 42, "epsilon": 0.5, "deterministic": True}
+    )  # fmt: skip
     plan = plan_costs.size_study(raw, plan_costs.load_cards(REPO_ROOT), priorities, None, "core")
     guesses = {c.arm_id: c.items for c in plan.cells if c.card_id == "source_guessing_self_report"}
-    assert guesses == {"qrng": 400, "prng_seed_42": 400, "prng_bent_050": 0}
+    assert guesses == {"qrng_aes": 400, "ctrl_aes_a": 400, "ctrl_aes_b": 400, "bent": 0}
     warmup = {c.arm_id: c.items for c in plan.cells if c.card_id == "guesser_warmup"}
-    assert warmup == {"qrng": 400, "prng_seed_42": 400, "prng_bent_050": 0}
+    assert warmup == {"qrng_aes": 400, "ctrl_aes_a": 400, "ctrl_aes_b": 400, "bent": 0}
+
+
+def test_the_template_guesses_per_path_within_the_cards_items(
+    priorities: dict[str, object],
+) -> None:
+    raw = yaml.safe_load((STUDY_DIR / "study.yaml").read_text(encoding="utf-8"))
+    sides = plan_costs.guessing_paths(raw["arms"], raw["conditioning"])
+    assert sides == [
+        ("conditioned", ["qrng_aes"], ["ctrl_aes_a", "ctrl_aes_b"]),
+        ("raw", ["qrng_raw"], ["ctrl_raw_a", "ctrl_raw_b"]),
+    ]
+    plan = plan_costs.size_study(raw, plan_costs.load_cards(REPO_ROOT), priorities, None, "core")
+    guesses = {c.arm_id: c.items for c in plan.cells if c.card_id == "source_guessing_self_report"}
+    # two paths of 900 replies a source, two variants: the card's 3,600 items cap the list
+    assert set(guesses) == {arm["id"] for arm in raw["arms"]}
+    assert set(guesses.values()) == {3_600}
+    warmup = {c.arm_id: c.items for c in plan.cells if c.card_id == "guesser_warmup"}
+    assert set(warmup.values()) == {1_200}
+
+
+def test_bytes_per_token_follow_the_conditioning_block(priorities: dict[str, object]) -> None:
+    raw = yaml.safe_load((STUDY_DIR / "study.yaml").read_text(encoding="utf-8"))
+    block = raw["conditioning"]
+    by_arm = {a["id"]: plan_costs.raw_bytes_per_token(a, block) for a in raw["arms"]}
+    assert by_arm == {
+        "qrng_aes": CONDITIONED_BYTES, "ctrl_aes_a": CONDITIONED_BYTES,
+        "ctrl_aes_b": CONDITIONED_BYTES, "qrng_raw": RAW_BYTES, "ctrl_raw_a": RAW_BYTES,
+        "ctrl_raw_b": RAW_BYTES,
+    }  # fmt: skip
+    # the draw and the discard move it; an in-engine arm reads nothing from the server
+    arm = raw["arms"][0]
+    assert plan_costs.raw_bytes_per_token(arm, {**block, "discard_bits": 64}) == 4_800 // 8 * 16
+    assert plan_costs.raw_bytes_per_token(arm, {**block, "draw_bytes": 9_600}) == 25_600
+    seeded = {"id": "s", "model": "m", "sampling": "creative", "source": "prng_seeded"}
+    assert plan_costs.raw_bytes_per_token(seeded, block) == 0
+    # a study without the block draws 10,000 raw bytes on its server-drawn arms (Study 1)
+    study1 = yaml.safe_load((REPO_ROOT / "studies" / "study1.yaml").read_text(encoding="utf-8"))
+    legacy = {
+        a["source"]: plan_costs.raw_bytes_per_token(a, None)
+        for a in study1["arms"]
+        if a["source"] in {"qrng", "prng_seeded"}
+    }
+    assert legacy == {"qrng": 10_000, "prng_seeded": 0}
+
+    plan = plan_costs.size_study(raw, plan_costs.load_cards(REPO_ROOT), priorities, None, "core")
+    t = plan_costs.totals([plan], priorities["planning"])  # type: ignore[index]
+    # the same-route controls are costed as server-drawn arms, the cards' share apart
+    assert set(t.raw_bytes) == {
+        ("conditioned", "card"), ("conditioned", "control"), ("raw", "card"), ("raw", "control"),
+    }  # fmt: skip
+    assert t.raw_bytes[("conditioned", "control")] == pytest.approx(
+        2 * t.raw_bytes[("conditioned", "card")]
+    )
+    assert t.raw_bytes[("conditioned", "card")] == pytest.approx(
+        t.raw_bytes[("raw", "card")] * CONDITIONED_BYTES / RAW_BYTES
+    )
+    assert t.server_bytes == pytest.approx(sum(t.raw_bytes.values()))
+    report = plan_costs.report("core", [plan], priorities["planning"], None, 1e6)  # type: ignore[index]
+    assert report["card_hours"] == pytest.approx(t.card_bytes / 1e6 / 3600)
+    assert plan_costs.report("core", [plan], priorities["planning"], None)["card_hours"] is None  # type: ignore[index]
+
+
+@pytest.mark.parametrize("name", SMOKE_FILES)
+def test_every_battery_file_is_costed_from_its_own_arms(
+    name: str, priorities: dict[str, object]
+) -> None:
+    raw = yaml.safe_load((BATTERY_DIR / name).read_text(encoding="utf-8"))
+    plan = plan_costs.size_study(raw, plan_costs.load_cards(REPO_ROOT), priorities, None, name)
+    arms = {cell.arm_id for cell in plan.cells}
+    assert arms == {a["id"] for a in raw["arms"]}
+    for cell in plan.cells:
+        # every arm of these files draws from the entropy server, AES-conditioned
+        assert cell.server_drawn and cell.path == "conditioned", cell.arm_id
+        assert cell.bytes_per_token == CONDITIONED_BYTES
+    t = plan_costs.totals([plan], priorities["planning"])  # type: ignore[index]
+    if any(cell.output_tokens for cell in plan.cells):
+        assert t.raw_bytes[("conditioned", "control")] > 0
+
+
+def test_the_battery_arms_come_from_the_battery_file(
+    priorities: dict[str, object], tmp_path: Path
+) -> None:
+    cards = plan_costs.load_cards(REPO_ROOT)
+    base = plan_costs.battery_base()
+    assert base["name"] == "final_battery_option_B.yaml"
+    assert [a["id"] for a in base["arms"]] == ["qrng_aes", "ctrl_aes_b"]
+    rows = plan_costs.priority_rows(cards, priorities)
+    assert {row["battery_arms"] for row in rows} == {2}
+    # another battery file, another arm count, and the scenarios say so
+    other = yaml.safe_load((BATTERY_DIR / "smoke_core.yaml").read_text(encoding="utf-8"))
+    path = tmp_path / "three.yaml"
+    path.write_text(yaml.safe_dump(other), encoding="utf-8")
+    three = plan_costs.battery_base(path)
+    assert {row["battery_arms"] for row in plan_costs.priority_rows(cards, priorities, three)} == {
+        3
+    }
+    two = plan_costs.scenarios(REPO_ROOT, cards, priorities, None, base)
+    wide = plan_costs.scenarios(REPO_ROOT, cards, priorities, None, three)
+    assert "(2 arms)" in two[1]["title"] and "(3 arms)" in wide[1]["title"]
+    assert "6 arms)" in two[0]["title"]
+    assert wide[1]["output_tokens"] > two[1]["output_tokens"]
+    assert two[0]["server_bytes"] == wide[0]["server_bytes"]  # the core is study.yaml
 
 
 def test_a_card_whose_endpoint_is_defined_at_its_k_runs_at_that_k(
@@ -193,3 +306,61 @@ def test_calibrate_reads_tokens_per_reply_and_throughput(tmp_path: Path) -> None
 def _write(path: Path, data: dict[str, object]) -> Path:
     path.write_text(json.dumps(data), encoding="utf-8")
     return path
+
+
+# ── the study folder speaks of what the study now is ────────────────────────
+
+#: The retired conditioning: its mode and its parameters, in any spelling a file might use.
+RETIRED = re.compile(
+    r"hash_truncate|conditioning[_-]hash|conditioning[_-]in[_-]bytes|conditioning[_-]keep[_-]bytes"
+    r"|\b(?:hash|in_bytes|keep_bytes)\s*:",
+    re.IGNORECASE,
+)
+TOP_P = re.compile(r"top[-_ ]?p\b", re.IGNORECASE)
+#: A line that names top-p must say that the study runs without it.
+REMOVED = re.compile(r"\b(?:without|no|drops?|dropping|loses|removed?)\b", re.IGNORECASE)
+
+
+def _study_folder_texts() -> list[Path]:
+    return [
+        path
+        for path in sorted(STUDY_DIR.rglob("*"))
+        if path.is_file()
+        and "__pycache__" not in path.parts
+        and path.suffix in {".py", ".md", ".yaml", ".yml", ".json"}
+    ]
+
+
+def test_no_file_of_the_study_folder_asks_for_the_retired_conditioning() -> None:
+    hits = [
+        f"{path.relative_to(REPO_ROOT)}:{n}: {line.strip()}"
+        for path in _study_folder_texts()
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if RETIRED.search(line)
+    ]
+    assert hits == []
+
+
+def test_no_study_or_battery_file_runs_an_in_engine_or_bent_arm() -> None:
+    files = 0
+    for path in _study_folder_texts():
+        if path.suffix not in {".yaml", ".yml"}:
+            continue
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not isinstance(data.get("arms"), list):
+            continue
+        files += 1
+        sources = {arm["source"] for arm in data["arms"]}
+        assert not sources & {"prng_seeded", "prng_epsilon"}, path.name
+        assert "conditioning" in data and data["conditioning"]["mode"] == "aes128", path.name
+        assert data["conditioning"]["draw_bytes"] == 4_800, path.name
+    assert files == 1 + len(SMOKE_FILES)  # study.yaml and every battery and smoke file
+
+
+def test_no_text_of_the_study_folder_describes_a_top_p_guard() -> None:
+    hits = []
+    for path in _study_folder_texts():
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if "qr_top_p" in line or (TOP_P.search(line) and not REMOVED.search(line)):
+                hits.append(f"{path.relative_to(REPO_ROOT)}:{n}: {line.strip()}")
+    assert hits == []
