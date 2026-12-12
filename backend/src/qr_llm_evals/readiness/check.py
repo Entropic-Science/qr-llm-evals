@@ -55,7 +55,6 @@ from qr_llm_evals.cards.prerequisites import MissingPrerequisite
 from qr_llm_evals.client.openai_client import OpenAIClient
 from qr_llm_evals.config import Settings
 from qr_llm_evals.models.envelope import (
-    LEGACY_SAMPLE_COUNT,
     TOP_LOGPROBS,
     EnvelopeError,
     bent_population_mean,
@@ -65,6 +64,7 @@ from qr_llm_evals.models.envelope import (
 )
 from qr_llm_evals.models.schema import (
     EPSILON_LEVELS,
+    Conditioning,
     Arm,
     DeterminismTier,
     ModelRef,
@@ -381,7 +381,7 @@ def run_readiness(
         logger.info("readiness: tier0_source=%s (%s)", tier0_source, tier0_detail)
         if seeded is not None:
             epsilon_supported, eps_detail = detect_epsilon_support(
-                probe, seeded, sample_count(study.conditioning)
+                probe, seeded, study.conditioning
             )
             logger.info("readiness: epsilon_supported=%s (%s)", epsilon_supported, eps_detail)
 
@@ -551,16 +551,17 @@ def detect_tier0_source(
 
 
 def detect_epsilon_support(
-    probe: EngineProbe, seeded_arm: Arm, count: int = LEGACY_SAMPLE_COUNT
+    probe: EngineProbe, seeded_arm: Arm, conditioning: Conditioning | None = None
 ) -> tuple[bool, str]:
     """Can ε arms run: is a bent ``qr_population_mean`` accepted on the seeded source?
 
     The engine has no ``qr_bias_epsilon`` hook (DEP-2); ε arms bend ``u`` by
     shifting the amplifier's reference mean (``models/envelope.bent_population_mean``)
-    by the standard error of the study's draw of ``count`` bytes.
+    by the standard error of the study's own draw (its size and, in a study
+    with ``conditioning``, the pinned standard deviation of a byte).
     """
     eps = EPSILON_LEVELS[0]
-    mean = bent_population_mean(eps, count)
+    mean = bent_population_mean(eps, conditioning)
     result = probe.generate(
         seeded_arm,
         probe_context("epsilon"),

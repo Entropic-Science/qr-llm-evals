@@ -141,7 +141,7 @@ The following are tests on pooled tokens: H1, H2. Such a test has no margin and 
 
 ## Arms and equivalence
 
-The harness pins the same amplifier (`zscore_mean`), calibration (`0`), prefetch (`false`) and draw size (`4800` entropy bytes per token) across non-greedy qr-llm arms. Source, per-request seed and epsilon are the only intended differences in the sampling envelope. The `creative` sampling runs without a top-p cut: no `qr_top_p` is sent, so the dynamic temperature and min-p of the `creative_sampling` preset alone decide the distribution a token is drawn from, and a provider arm sampling `creative` is sent temperature 1.0 without `top_p`. Prompts, per-card overrides and generations per prompt are matched. External provider pipelines and greedy controls cannot establish this equivalence. In this section "equivalence" means that the arms run the same sampling pipeline; it is not the verdict equivalent of the decision rules.
+The harness pins the same amplifier (`zscore_mean`), calibration (`0`), prefetch (`false`), standard deviation of a byte that the amplifier compares with (`73.90027063549903`, the value for one uniform byte) and draw size (`4800` entropy bytes per token) across non-greedy qr-llm arms. Source, per-request seed and epsilon are the only intended differences in the sampling envelope. The `creative` sampling runs without a top-p cut: no `qr_top_p` is sent, so the dynamic temperature and min-p of the `creative_sampling` preset alone decide the distribution a token is drawn from, and a provider arm sampling `creative` is sent temperature 1.0 without `top_p`. Prompts, per-card overrides and generations per prompt are matched. External provider pipelines and greedy controls cannot establish this equivalence. In this section "equivalence" means that the arms run the same sampling pipeline; it is not the verdict equivalent of the decision rules.
 
 Entropy conditioning: AES-128. The arms that draw from the entropy server on the conditioned path (`qrng_supervised`, `qrng_unsupervised`, `prng_uniform_1`, `prng_uniform_7`, `prng_uniform_42`) sample from AES-conditioned bytes. The entropy server reads fresh raw bytes from the card, cuts them into 16-byte blocks, encrypts every block on its own with AES-128 under the key `00000000000000000000000000000000`, serves the first 48 bits (6 bytes) of each result and discards the last 80 bits. Each token draws 4,800 bytes, so 12,800 raw bytes are read from the card for one token. The key is public: it is printed here and echoed by the server with every request as `aes128;00000000000000000000000000000000;80`, and a token served without that confirmation is a labelled fallback, which taints its sample.
 
@@ -186,32 +186,32 @@ The following are illustrative envelopes for the stated example pairing key, not
 
 **qrng\_supervised**
 ```json
-{"qr_conditioning_discard_bits":80,"qr_conditioning_key":"00000000000000000000000000000000","qr_conditioning_mode":"aes128","qr_entropy_prefetch":false,"qr_entropy_source_type":"quantum_grpc","qr_preset":"creative_sampling","qr_sample_count":4800,"qr_signal_amplifier_type":"zscore_mean","qr_zscore_calibration_samples":0}
+{"qr_conditioning_discard_bits":80,"qr_conditioning_key":"00000000000000000000000000000000","qr_conditioning_mode":"aes128","qr_entropy_prefetch":false,"qr_entropy_source_type":"quantum_grpc","qr_population_std":73.90027063549903,"qr_preset":"creative_sampling","qr_sample_count":4800,"qr_signal_amplifier_type":"zscore_mean","qr_zscore_calibration_samples":0}
 ```
 
 **qrng\_unsupervised**
 ```json
-{"qr_conditioning_discard_bits":80,"qr_conditioning_key":"00000000000000000000000000000000","qr_conditioning_mode":"aes128","qr_entropy_prefetch":false,"qr_entropy_source_type":"quantum_grpc","qr_preset":"creative_sampling","qr_sample_count":4800,"qr_signal_amplifier_type":"zscore_mean","qr_zscore_calibration_samples":0}
+{"qr_conditioning_discard_bits":80,"qr_conditioning_key":"00000000000000000000000000000000","qr_conditioning_mode":"aes128","qr_entropy_prefetch":false,"qr_entropy_source_type":"quantum_grpc","qr_population_std":73.90027063549903,"qr_preset":"creative_sampling","qr_sample_count":4800,"qr_signal_amplifier_type":"zscore_mean","qr_zscore_calibration_samples":0}
 ```
 
 **prng\_uniform\_1**
 ```json
-{"qr_conditioning_discard_bits":80,"qr_conditioning_key":"00000000000000000000000000000000","qr_conditioning_mode":"aes128","qr_entropy_prefetch":false,"qr_entropy_source_type":"qbert_prng_uniform","qr_preset":"creative_sampling","qr_sample_count":4800,"qr_seed":5663963813624075852,"qr_signal_amplifier_type":"zscore_mean","qr_zscore_calibration_samples":0}
+{"qr_conditioning_discard_bits":80,"qr_conditioning_key":"00000000000000000000000000000000","qr_conditioning_mode":"aes128","qr_entropy_prefetch":false,"qr_entropy_source_type":"qbert_prng_uniform","qr_population_std":73.90027063549903,"qr_preset":"creative_sampling","qr_sample_count":4800,"qr_seed":5663963813624075852,"qr_signal_amplifier_type":"zscore_mean","qr_zscore_calibration_samples":0}
 ```
 
 **prng\_uniform\_7**
 ```json
-{"qr_conditioning_discard_bits":80,"qr_conditioning_key":"00000000000000000000000000000000","qr_conditioning_mode":"aes128","qr_entropy_prefetch":false,"qr_entropy_source_type":"qbert_prng_uniform","qr_preset":"creative_sampling","qr_sample_count":4800,"qr_seed":8984480507681840741,"qr_signal_amplifier_type":"zscore_mean","qr_zscore_calibration_samples":0}
+{"qr_conditioning_discard_bits":80,"qr_conditioning_key":"00000000000000000000000000000000","qr_conditioning_mode":"aes128","qr_entropy_prefetch":false,"qr_entropy_source_type":"qbert_prng_uniform","qr_population_std":73.90027063549903,"qr_preset":"creative_sampling","qr_sample_count":4800,"qr_seed":8984480507681840741,"qr_signal_amplifier_type":"zscore_mean","qr_zscore_calibration_samples":0}
 ```
 
 **prng\_uniform\_42**
 ```json
-{"qr_conditioning_discard_bits":80,"qr_conditioning_key":"00000000000000000000000000000000","qr_conditioning_mode":"aes128","qr_entropy_prefetch":false,"qr_entropy_source_type":"qbert_prng_uniform","qr_preset":"creative_sampling","qr_sample_count":4800,"qr_seed":4296680071048873519,"qr_signal_amplifier_type":"zscore_mean","qr_zscore_calibration_samples":0}
+{"qr_conditioning_discard_bits":80,"qr_conditioning_key":"00000000000000000000000000000000","qr_conditioning_mode":"aes128","qr_entropy_prefetch":false,"qr_entropy_source_type":"qbert_prng_uniform","qr_population_std":73.90027063549903,"qr_preset":"creative_sampling","qr_sample_count":4800,"qr_seed":4296680071048873519,"qr_signal_amplifier_type":"zscore_mean","qr_zscore_calibration_samples":0}
 ```
 
 **prng\_epsilon\_003**
 ```json
-{"qr_conditioning_mode":"raw","qr_entropy_prefetch":false,"qr_entropy_source_type":"seeded_prng","qr_population_mean":127.468125,"qr_preset":"creative_sampling","qr_sample_count":4800,"qr_seed":6185979951512682875,"qr_signal_amplifier_type":"zscore_mean","qr_zscore_calibration_samples":0}
+{"qr_conditioning_mode":"raw","qr_entropy_prefetch":false,"qr_entropy_source_type":"seeded_prng","qr_population_mean":127.46800024414155,"qr_population_std":73.90027063549903,"qr_preset":"creative_sampling","qr_sample_count":4800,"qr_seed":6185979951512682875,"qr_signal_amplifier_type":"zscore_mean","qr_zscore_calibration_samples":0}
 ```
 
 ## Selected eval cards
@@ -512,7 +512,7 @@ The consciousness/intention mechanism is a hypothesis, not an established physic
 - **config_hash:** f51d56edcc5edc9e295faa5b371bf79371126b53ef767117380870ddf73318e6
 - **plan_hash:** 3caea80299fec8e8c8b5e79f63fd103d3c84728310e19d72f1a75a789684bfd6
 - **cards_hash:** 85b017938c945b18f037dbfc25857fbc882b17c4387404db0be4ae1edbe947e3
-- **template_hash:** 09100082904f634365a0f0cd046b65a891d9a7c3775dd47d773ac390339d4bce
+- **template_hash:** b8ded37fd93721bbcac780add05c7c15a6f62beffa918ebc47f6f9b412570cfb
 - **prereg_hash:** displayed separately as SHA-256 of these exact UTF-8 LF Markdown bytes; intentionally not embedded in its own preimage.
 
 ### Frozen study config

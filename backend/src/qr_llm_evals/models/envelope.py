@@ -17,6 +17,12 @@ Invariants enforced here (AGENTS.md invariant 1):
   and a token could draw another number of bytes than the study states. The
   draw size belongs to the study (:func:`sample_count`): the block's
   ``draw_bytes`` (4,800 by default), and 10,000 for a study without the block.
+* **A study with a conditioning block pins the byte's standard deviation**
+  (``qr_population_std``, :data:`UNIFORM_BYTE_STD`), the value of one uniform
+  byte. The engine's default was 0.39% too small until December 2026, and a
+  default can change again: the pin makes the amplifier the registered one on
+  any engine. A study without the block sends no such key and keeps its bytes
+  (:func:`byte_std`).
 * **The sampling pins belong to the study too** (:func:`sampling_pins`):
   ``creative`` carries the top-p guard (:data:`CREATIVE_GUARD`) only in a study
   without the block; a study with the block samples ``creative`` without a cut.
@@ -36,7 +42,8 @@ Invariants enforced here (AGENTS.md invariant 1):
   ``qr_bias_epsilon`` hook (DEP-2), so a ``prng_epsilon`` arm shifts the
   z-score amplifier's reference mean instead (:func:`bent_population_mean`):
   every ``u`` becomes ``Φ(z + ε)``, as if the bytes averaged ``ε`` standard
-  errors above 127.5. Same bytes, same amplifier, same selector.
+  errors above 127.5. Same bytes, same amplifier, same selector. The standard
+  error is the one the study's own amplifier has (:func:`sample_mean_se`).
 * **Greedy consults no randomness.** On qr lanes ``qr_fixed_temperature: 0``
   is *not* greedy (the one-hot force ignores vLLM ``temperature``); greedy is
   ``qr_bypass: true`` + ``temperature: 0`` and is refused on ``source=qrng``.
@@ -89,12 +96,22 @@ DETERMINISTIC_ENVELOPE: Final[dict[str, Any]] = {
     "qr_zscore_calibration_samples": 0,
 }
 
-#: SOURCE: qr-sampler ``src/qr_sampler/config/model.py`` defaults
-#: (``population_mean``, ``population_std``): the z-score amplifier's
-#: reference mean and standard deviation of one byte. The harness sends the
-#: reference mean only to bend an epsilon arm.
+#: SOURCE: qr-sampler ``src/qr_sampler/config/model.py`` ``UNIFORM_BYTE_MEAN``:
+#: the z-score amplifier's reference mean, the mean of one uniform byte. The
+#: harness sends a reference mean only to bend an epsilon arm.
 POPULATION_MEAN: Final[float] = 127.5
-POPULATION_STD: Final[float] = 73.61215932167728
+#: SOURCE: qr-sampler ``config/model.py`` ``UNIFORM_BYTE_STD``: the standard
+#: deviation of one byte drawn uniformly from 0..255, ``sqrt((256**2 - 1) / 12)``.
+#: A study with a conditioning block pins it on every arm. The digits are
+#: qr-sampler's, so the pin equals the engine's default and a raw arm with a
+#: server reference, which may not move the baseline, still accepts it.
+UNIFORM_BYTE_STD: Final[float] = 73.90027063549903
+#: ``255 / sqrt(12)``, the standard deviation of a continuous uniform on
+#: [0, 255]: qr-sampler's default until December 2026, and so what every study
+#: without a conditioning block was sampled with. Such a study sends no
+#: standard deviation; the harness bends its epsilon arm with this value, as it
+#: always did. It is 0.39% too small for a byte.
+LEGACY_BYTE_STD: Final[float] = 73.61215932167728
 #: Bytes drawn per token by a study without a conditioning block (it keeps its
 #: bytes, AGENTS.md invariant 9).
 LEGACY_SAMPLE_COUNT: Final[int] = 10_000
@@ -108,9 +125,31 @@ def sample_count(conditioning: Conditioning | None) -> int:
     return LEGACY_SAMPLE_COUNT if conditioning is None else conditioning.draw_bytes
 
 
-def sample_mean_se(count: int) -> float:
-    """Standard error of one token's byte mean at ``count`` bytes, ``POPULATION_STD / sqrt(count)``."""
-    return POPULATION_STD / math.sqrt(count)
+def byte_std(conditioning: Conditioning | None) -> float:
+    """The standard deviation of one byte the amplifier of such a study compares with.
+
+    :data:`UNIFORM_BYTE_STD` for a study with a conditioning block, which pins
+    it; :data:`LEGACY_BYTE_STD` for a study without the block, which sends none.
+    """
+    return LEGACY_BYTE_STD if conditioning is None else UNIFORM_BYTE_STD
+
+
+def sample_mean_se(conditioning: Conditioning | None) -> float:
+    """Standard error of one token's byte mean in a study with this conditioning.
+
+    ``byte_std / sqrt(sample_count)``, both the study's own.
+    """
+    return byte_std(conditioning) / math.sqrt(sample_count(conditioning))
+
+
+def envelope_se(envelope: Mapping[str, Any]) -> float:
+    """The standard error the amplifier has under ``envelope``, read from its pins.
+
+    The inverse of what :func:`build_envelope` wrote: an envelope without
+    ``qr_population_std`` is a study's without a conditioning block.
+    """
+    std = float(envelope.get("qr_population_std", LEGACY_BYTE_STD))
+    return std / math.sqrt(int(envelope["qr_sample_count"]))
 
 
 def amplifier_pins(conditioning: Conditioning | None) -> dict[str, Any]:
@@ -118,20 +157,26 @@ def amplifier_pins(conditioning: Conditioning | None) -> dict[str, Any]:
 
     Including the QRNG arm, so all arms share one pipeline up to the source
     and :func:`bent_population_mean` bends by the standard error the engine
-    really has.
+    really has. A study with a conditioning block also pins the byte's
+    standard deviation (:data:`UNIFORM_BYTE_STD`).
     """
-    return {**DETERMINISTIC_ENVELOPE, "qr_sample_count": sample_count(conditioning)}
+    pins = {**DETERMINISTIC_ENVELOPE, "qr_sample_count": sample_count(conditioning)}
+    if conditioning is not None:
+        pins["qr_population_std"] = UNIFORM_BYTE_STD
+    return pins
 
 
-def bent_population_mean(epsilon: float, count: int) -> float:
-    """Reference mean that turns every ``u = Φ(z)`` into ``Φ(z + epsilon)`` at a draw of ``count`` bytes.
+def bent_population_mean(epsilon: float, conditioning: Conditioning | None) -> float:
+    """Reference mean that turns every ``u = Φ(z)`` into ``Φ(z + epsilon)`` in such a study.
 
     The amplifier computes ``z = (M − μ0) / SE``; lowering ``μ0`` by
     ``epsilon · SE`` adds ``epsilon`` to every ``z``. The bend is meaning-blind
     and identical for every token, which is what a biased device would do. It
     is defined in standard errors, so it means the same at every draw size.
+    ``SE`` is the study's (:func:`sample_mean_se`): its draw size, and the
+    standard deviation its amplifier compares with.
     """
-    return POPULATION_MEAN - float(epsilon) * sample_mean_se(count)
+    return POPULATION_MEAN - float(epsilon) * sample_mean_se(conditioning)
 
 
 #: SOURCE: qr-llm-research ``client/qr_args.py`` ``REFUSED_QR_KEYS`` /
@@ -385,9 +430,10 @@ def build_envelope(
 ) -> dict[str, Any]:
     """The ``vllm_xargs`` dict for one generation on a qr-llm target.
 
-    Key order is fixed (source, preset, sampling pins, seed, amplifier pins
-    ending with the draw size, bent reference mean, conditioning, card
-    overrides) so the JSON bytes are reproducible; tests pin them.
+    Key order is fixed (source, preset, sampling pins, seed, the amplifier
+    triple, the draw size, the byte's standard deviation in a study with a
+    conditioning block, bent reference mean, conditioning, card overrides) so
+    the JSON bytes are reproducible; tests pin them.
     ``conditioning`` is the study's (:func:`conditioning_xargs`).
     """
     if arm.source == "provider":
@@ -413,7 +459,7 @@ def build_envelope(
         # The engine has no epsilon hook (DEP-2); the bend is the amplifier's reference
         # mean, a per-request field. The arm stays `unavailable` until readiness sees it accepted.
         envelope["qr_population_mean"] = bent_population_mean(
-            float(arm.epsilon or 0.0), sample_count(conditioning)
+            float(arm.epsilon or 0.0), conditioning
         )
     envelope.update(conditioning_xargs(arm, conditioning))
     envelope.update(extra)
@@ -597,10 +643,10 @@ __all__ = [
     "DETERMINISTIC_ENVELOPE",
     "EQUIVALENCE_KEYS",
     "GREEDY_QRNG_REASON",
+    "LEGACY_BYTE_STD",
     "LEGACY_SAMPLE_COUNT",
     "MAX_TOP_LOGPROBS",
     "POPULATION_MEAN",
-    "POPULATION_STD",
     "PROVIDER_SAMPLING",
     "REQUEST_CLASSES",
     "REFUSED_QR_KEYS",
@@ -610,16 +656,19 @@ __all__ = [
     "SOURCE_TYPES",
     "STANDARD_SAMPLE_COUNT",
     "TOP_LOGPROBS",
+    "UNIFORM_BYTE_STD",
     "EnvelopeError",
     "SampleContext",
     "amplifier_pins",
     "bent_population_mean",
     "build_envelope",
     "build_request_body",
+    "byte_std",
     "check_top_logprobs",
     "conditioning_xargs",
     "envelope_hash",
     "envelope_json",
+    "envelope_se",
     "equivalence_violations",
     "on_raw_path",
     "request_class_xargs",
