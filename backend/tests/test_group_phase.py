@@ -237,6 +237,23 @@ def test_a_per_arm_value_is_stored_with_its_interval_and_reaches_the_table(tmp_p
     assert _per_arm_block(data, other, plan.model_copy(update={"contrasts": [contrast]})) is None
 
 
+def test_an_arm_without_a_reply_gets_no_summary_file(tmp_path: Path) -> None:
+    """The canary run was paused before two evals had started, and each of their arms got a
+    ``group_summary.json`` that said zero replies and no values."""
+    orch = _orchestrator(_run_store(tmp_path), StubEngine())
+    module = orch._task_for(orch.cards[CARD]).module
+    module.arm_scores = _mean_words
+    try:
+        assert orch.run_groups()["summaries"] == 0
+        assert not list(orch.store.run_dir.path.rglob(GROUP_SUMMARY_FILE))
+        # Once the replies exist the file is written, as before.
+        orch.run_generation()
+        assert orch.run_groups()["summaries"] == len(ARMS)
+        assert len(list(orch.store.run_dir.path.rglob(GROUP_SUMMARY_FILE))) == len(ARMS)
+    finally:
+        del module.arm_scores
+
+
 def test_without_the_flag_a_per_arm_value_has_no_interval(tmp_path: Path) -> None:
     orch = _run(tmp_path, arm_scores=_mean_words)
     orch.run_groups()
