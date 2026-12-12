@@ -80,7 +80,17 @@ def load_study(path: Path) -> dict[str, Any]:
 def placeholders_in(config: dict[str, Any]) -> list[str]:
     """Template placeholders still in the study (author, contact, settings hash)."""
     text = json.dumps(config)
-    return [marker for marker in PLACEHOLDERS if marker in text]
+    left = [marker for marker in PLACEHOLDERS if marker in text]
+    # The raw arms' reference is registered only once both cards are characterised:
+    # the window of a sliding reference and the fingerprint hashes it is scaled by.
+    block = config.get("conditioning") or {}
+    raw = any(arm.get("entropy") == "raw" for arm in config.get("arms", []))
+    if raw and block.get("reference") in {"frozen", "sliding"}:
+        if not block.get("fingerprints"):
+            left.append("conditioning.fingerprints")
+        if block.get("reference") == "sliding" and not block.get("window_draws"):
+            left.append("conditioning.window_draws")
+    return left
 
 
 def settings_sha256(path: Path) -> str:
@@ -233,7 +243,7 @@ def cmd_lock(api: Api, args: argparse.Namespace) -> int:
     if left and not args.allow_placeholders:
         raise LaunchError(
             f"{args.study.name} still has template placeholders ({', '.join(left)}); fill in the "
-            "author, the contact and the settings hash first (runbook, step 3)"
+            "author, the contact, the settings hash and the raw reference first (runbook)"
         )
     settings_hash = settings_sha256(args.settings)
     if settings_hash not in json.dumps(config) and not args.allow_placeholders:

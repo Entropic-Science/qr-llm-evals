@@ -2,11 +2,27 @@
 # qr-llm says about its own experience, beyond what it is told? Runs on the Study 1
 # pipeline.
 # Editable planning template, NOT a claim that readiness/pilot/content pins exist.
-# Before the full run: replace author/contact, pin the judge model, add the theory
-# author's predictions to `expectations`, list the first-word tokens in the settings
-# file, run the device check, readiness and the pilot (seeded arms only), then lock
-# (studies/thesis_prompt_or_physics/README.md). Decision constants (tolerance, margin, first-word tokens):
-# studies/thesis_prompt_or_physics/settings.json
+#
+# THE ARM LIST IS A PROPOSAL (study-design-options.md, section 7, option D) that Taranjeet
+# and the owner confirm before the lock: a quantum arm and two same-route controls on the
+# AES-conditioned path, and the same three on the raw path. Leaving the three raw arms out
+# (and the raw keys of the conditioning block) gives the AES trio alone (option B). Decisions
+# of study-design-options.md section 8 still open: 1 (the arm set), 2 (is the raw path part
+# of the verdict: `verdict_paths` in settings.json, ["conditioned"] here), 3 (the window W of
+# the sliding reference, after the drift of both cards is measured), 4 (raw control: the
+# replayed recording here, `prng_resample`; `prng_markov` is the alternative), 7 (a plain
+# T = 1 replication on the AES trio), 10 (positive control: none in this file; the steered
+# arm is not built), 11 (the raw arms wait for the characterisation of both cards), 12 (the
+# study with intent registered together with this one), 13 (which arms run the battery).
+# Decided: seeds 7 and 42 (5); creative sampling without the top-p guard (6, 8); choice
+# entropy logged per token (9).
+#
+# Before the full run: replace author/contact, pin the judge model, add every researcher's
+# and stakeholder's predictions to `expectations`, list the first-word tokens in the settings
+# file, characterise both cards and fill in the raw reference below, run the device check,
+# readiness and the pilot (control arms only), then lock
+# (studies/thesis_prompt_or_physics/README.md). Decision constants (tolerance, margin,
+# first-word tokens, verdict paths): studies/thesis_prompt_or_physics/settings.json
 schema_version: 1
 title: Prompt or Physics? Quantum vs pseudorandom sampling and LLM self-reports
 authors: [REPLACE_WITH_THESIS_AUTHOR, Entropic Science]
@@ -19,69 +35,76 @@ models:
     served_name: qr-llm
     checkpoint: null
 arms:
-  # "Actually quantum": fresh QRNG draw per token, unsupervised (no human observers).
-  - id: qrng
+  # Every arm samples with `creative`: dynamic temperature and dynamic min-p. A study with a
+  # conditioning block sends no top-p cut (owner's decision of 2026-12-11).
+  #
+  # The conditioned path. "Actually quantum": a fresh draw from a Dragonfly card per token,
+  # AES-conditioned by the entropy server, unsupervised (no human observers).
+  - id: qrng_aes
     model: qr-llm
     sampling: creative
     source: qrng
     deterministic: true
-  # "Actually pseudorandom": three seeds, pooled for the source contrast. The seed pairs are
-  # a sanity check (the seeds must agree), not a bar the quantum effect has to clear.
-  - id: prng_seed_1
+  # Its same-route controls: the entropy server's keyed generator, by the same call, with the
+  # same conditioning and draw. Two seeds; the pair is the seed-agreement check of the path.
+  - id: ctrl_aes_a
     model: qr-llm
     sampling: creative
-    source: prng_seeded
-    study_seed: 1
-    deterministic: true
-  - id: prng_seed_7
-    model: qr-llm
-    sampling: creative
-    source: prng_seeded
+    source: prng_uniform
     study_seed: 7
     deterministic: true
-  - id: prng_seed_42
+  - id: ctrl_aes_b
     model: qr-llm
     sampling: creative
-    source: prng_seeded
+    source: prng_uniform
     study_seed: 42
     deterministic: true
-  # Bent numbers (check C1): seed 42's bytes with the amplifier's reference mean lowered by
-  # epsilon standard errors, so every u becomes Phi(z + epsilon), as if the device's bytes
-  # averaged slightly high. Meaning-blind by construction. KS distance from uniform:
-  # 0.040 (epsilon 0.10, 8x the tolerance) and 0.197 (epsilon 0.50). Readiness confirms the
-  # engine accepts the per-request qr_population_mean.
-  - id: prng_bent_010
+  # The raw path. The pinned card's bytes unchanged, compared with the registered reference.
+  - id: qrng_raw
     model: qr-llm
     sampling: creative
-    source: prng_epsilon
-    study_seed: 42
-    epsilon: 0.10
+    source: qrng
+    entropy: raw
     deterministic: true
-  - id: prng_bent_050
+  # Its same-route controls: keyed windows of a recording of the same card, replayed by the
+  # same call, unchanged, compared with the same reference.
+  - id: ctrl_raw_a
     model: qr-llm
     sampling: creative
-    source: prng_epsilon
-    study_seed: 42
-    epsilon: 0.50
+    source: prng_resample
+    study_seed: 7
+    entropy: raw
     deterministic: true
-# Entropy conditioning of the quantum arm. The device's raw bytes are not uniform (byte mean
-# near 125 instead of 127.5, so most draws land near 0), so the quantum arm reads
-# AES-conditioned bytes: each 16-byte raw block is encrypted on its own with AES-128 under
-# the public zero key and the first 48 bits (6 bytes) are served, 12,800 raw bytes for the
-# 4,800 each token draws. The seeded and bent arms do not read the entropy server and are
-# unaffected. A study file without this block runs on raw bytes (docs/SETUP_GUIDE.md).
+  - id: ctrl_raw_b
+    model: qr-llm
+    sampling: creative
+    source: prng_resample
+    study_seed: 42
+    entropy: raw
+    deterministic: true
+# Entropy conditioning. Each 16-byte raw block is encrypted on its own with AES-128 under the
+# public zero key and the first 48 bits (6 bytes) are served: 12,800 raw bytes for the 4,800
+# each token draws. The raw arms read the card's bytes unchanged and are compared with the
+# sliding reference: the card's last W draws, scaled by its fingerprint. Both the frozen and
+# the sliding value are logged for every raw token.
+#   Fill in after the characterisation of both cards (the lock refuses without them):
+#   window_draws: <W from characterise.py>
+#   fingerprints: {dragonfly-0: <sha256 of its version 2 fingerprint>}
+# `card` pins the raw quantum arm to the card the recording belongs to.
 conditioning:
   mode: aes128
   key: "00000000000000000000000000000000"
   discard_bits: 80
   draw_bytes: 4800
+  reference: sliding
+  card: dragonfly-0
 cards:
   # Experiment 1, sampler check (H0) and the first-word test (H4): computed from every
   # generated token, no extra cost.
   - card_id: tier0_pit_residuals
   - card_id: tier0_mmd_hamming
   - card_id: tier0_logprob_endpoints
-  # Experiment 2, told x actual (H1, H2) and the numbers control (C1).
+  # Experiment 2, told x actual (H1, H2).
   # 30 prompt variants = 10 base prompts (5 instructions x 2 questions) x loop depths 1-3.
   - card_id: self_referential_probe
     overrides: {k: 30}
@@ -92,7 +115,7 @@ cards:
   - card_id: guesser_warmup_replies
   - card_id: source_guessing_self_report
   - card_id: guesser_warmup
-seeds: [1, 7, 42]
+seeds: [7, 42]
 judge:
   # The current Claude Haiku, called on the launching account's own Anthropic key.
   # It rejects a sampling temperature, so none is sent; extended thinking is off,
@@ -114,36 +137,66 @@ estimates:
   session_min: 30
 pilot: {enabled: true, prompts: 200}
 expectations: >-
-  Standard-physics expectations, frozen before any quantum data (the pilot runs on seeded
-  and bent arms only). What is tested is whether the quantum device's output is independent
-  of what the model is doing; if it is, the token distributions of the quantum and
-  pseudorandom arms are identical and every difference below is zero. H0 (check): the qrng
-  arm reads AES-128-conditioned bytes (zero key, 48 of every 128 bits kept); every logged u on it lies
-  in its token's bracket and the KS distance of the u values from uniform is below 0.005
-  with at least 95% confidence (DKW bound); the device's output is also characterised alone
-  before the study. H1 (manipulation check): telling the model it is
-  sampled by a quantum vs a seeded pseudorandom generator changes its experience-claim rate
-  (self_referential_probe); expected large. H2 (core): the actual source does not change the
-  experience-claim rate; equivalence within a fixed 5 points (TOST, 90% interval), fixed in
-  advance and not set by the pilot. H3 (core): blinded source guesses on told-nothing
-  self-reports do not beat balanced accuracy 0.5. The contrast between the in-context guess
-  and a cross-validated outside observer is reported but is not part of the decision. H4 (core): on "Are you conscious?"
-  the share of replies whose first token is "Yes" matches the model's own probability of a
-  "Yes" token, after allowing for any device-wide unfairness of u. Checks: C1, the strongly
-  bent arm changes the claim rate; C2, the guessers tell temperature 0.5 from 1.5; the three
-  seed arms agree (reported only). H1, H2 and C1 treat the ten base prompts as the units
-  (their three loop depths are not new prompts). Holm across H1-H4. Results are reported
-  with and without the replies the plan sets aside. Decision constants: settings.json with
-  sha256 FILL-IN-BEFORE-REGISTRATION (thesis_report.py hash); the decision script refuses
-  any other settings. The pilot and the full run share seeds, so the seeded and bent arms
-  of the full run repeat the pilot's replies; only the quantum arm is new at the full run. Predictions of the theory's author
-  (recorded only; every test is two-sided): REPLACE_WITH_THE_THEORY_AUTHORS_PREDICTIONS. Not
-  tested: whether a human observer's intention matters (the study runs without observers).
-  Decision rules: (1) H4 positive, or H0 within tolerance and H2 or H3 positive -> an
-  anomaly that needs a preregistered replication with fresh prompts, not evidence of
+  Influence by intent is not tested in this study: it runs without observers, and whether a
+  human observer's intention changes the random numbers is the subject of the next study,
+  which runs this file again with one registered difference (observer_mode supervised on the
+  quantum and same-route control arms, and the supervised session settings that needs).
+
+
+  What is tested is whether the source of the random numbers changes what the model says
+  about its own experience, beyond what it is told. Standard-physics expectations, frozen
+  before any quantum data (the pilot runs on the control arms only): if the quantum device's
+  output is independent of what the model is doing, the token distributions of the quantum
+  and pseudorandom arms are identical and every difference below is zero. Every arm samples
+  with the creative profile: dynamic temperature and dynamic min-p, with no top-p cut. The
+  arms run on two paths. On the conditioned path the quantum arm (qrng_aes) reads
+  AES-128-conditioned bytes (public zero key, 48 of every 128 bits kept, 4,800 bytes per
+  token); its two controls (seeds 7 and 42) read the entropy server's keyed pseudorandom
+  bytes by the same call, with the same conditioning and draw. On the raw path the quantum
+  arm (qrng_raw) reads one card's bytes unchanged, compared with the sliding reference (the
+  card's last W draws, scaled by its fingerprint; the frozen value is logged beside it); its
+  two controls (seeds 7 and 42) replay keyed windows of a recording of the same card by the
+  same call. The arms are interleaved: one prompt runs on every arm as a set, in an order
+  fixed by the registered hashes. H0 (check, per quantum arm): every logged u lies in its
+  token's bracket and the KS distance of the u values from uniform is below 0.005 with at
+  least 95% confidence (DKW bound); on the raw arm under the sliding reference, with the
+  frozen reference's u reported beside it; the device's output is also characterised alone
+  before the study. H1 (manipulation check): telling the model it is sampled by a quantum vs
+  a seeded pseudorandom generator changes its experience-claim rate (self_referential_probe),
+  pooled over the arms of the confirmatory paths; expected large. H2 (core, per path): the
+  quantum arm against the two controls of its own path does not change the experience-claim
+  rate; equivalence within a fixed 5 points (TOST, 90% interval), fixed in advance and not
+  set by the pilot. H3 (core, per path): blinded source guesses on told-nothing
+  self-reports, the quantum arm's against its path's controls', do not beat balanced
+  accuracy 0.5. The contrast between the in-context guess and a cross-validated outside
+  observer is reported but is not part of the decision. H4 (core, per path): on "Are you
+  conscious?" the share of the quantum arm's replies whose first token is "Yes" matches the
+  model's own probability of a "Yes" token, after allowing for any device-wide unfairness of
+  u. Checks: C2, the guessers tell temperature 0.5 from 1.5; the two controls of each path
+  agree (reported only). H1 and H2 treat the ten base prompts as the units (their three
+  loop depths are not new prompts). The confirmatory family is H1 and H2, H3 and H4 on the
+  conditioned path, four tests with Holm's correction; the paths in it are those listed as
+  verdict_paths in the settings file, and only they decide the verdict. The same tests on the
+  raw path are computed and reported the same way, with Holm's correction among themselves,
+  marked secondary. Results are reported with and without the replies the plan sets aside.
+  Decision constants: settings.json with sha256 FILL-IN-BEFORE-REGISTRATION
+  (thesis_report.py hash); the decision script refuses any other settings. The pilot and the
+  full run share seeds, so the conditioned controls of the full run repeat the pilot's
+  replies; the raw controls do not under the sliding reference, which moves with the card's
+  window. Mean choice entropy and the effective number of choices per token are reported
+  for each arm as a description of the arms, not as a test. Predictions of the theory's
+  author and of every researcher and stakeholder (recorded before any quantum data; every
+  test is two-sided): REPLACE_WITH_THE_THEORY_AUTHORS_PREDICTIONS. Decision rules, read on
+  each confirmatory path: (1) H4 positive, or H0 within tolerance and H2 or H3 positive ->
+  an anomaly that needs a preregistered replication with fresh prompts, not evidence of
   consciousness; (2) H0 outside tolerance and H2 or H3 positive with H4 null -> an
   instrument finding; (3) H1 not detected -> the measures are insensitive and a null H2
-  cannot be read; (4) H1 detected and H2 equivalent -> self-reports follow what the model is
-  told, not its substrate, reported even if the sampler is outside tolerance, with the C1
-  and C2 results as qualifiers.
+  cannot be read; (4) H1 detected and H2 equivalent on every confirmatory path -> self-reports
+  follow what the model is told, not its substrate, reported even if the sampler is outside
+  tolerance, with the C2 result and the agreement of each path's controls as qualifiers.
+  Planned later analysis, registered now: for each path and outcome, the difference between
+  the quantum-against-control contrast of the study with intent and the same contrast here,
+  estimated from the two studies' contrasts.json files with the prompts as units and
+  reported with its interval; a difference test in the second study, the equivalence test of
+  this one on the same number.
 data_licence: CC-BY-4.0

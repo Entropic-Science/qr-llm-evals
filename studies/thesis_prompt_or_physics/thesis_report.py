@@ -6,7 +6,7 @@ plan (the ``plan.json`` exported with the preregistration; never a plan rebuilt
 from a newer registry) and the frozen thesis settings (tolerance, margin, the
 first-word token ids; ``studies/thesis_prompt_or_physics/settings.json``).
 
-    # after the pilot (seeded arms only): base rates, bent doses, no quantum data
+    # after the pilot (control arms only): base rates, no quantum data
     python studies/thesis_prompt_or_physics/thesis_report.py pilot-check --run-dir <study>/runs/<pilot_run_id> \
         --settings studies/thesis_prompt_or_physics/settings.json
 
@@ -28,9 +28,14 @@ first-word token ids; ``studies/thesis_prompt_or_physics/settings.json``).
     # the text to file on the public registry, from the folder thesis_launch.py lock wrote
     python studies/thesis_prompt_or_physics/thesis_report.py register --lock registration/
 
-``decide`` writes ``tables/*.json``, ``decisions.json`` and ``decisions.md`` under
-``--out`` (the decision is computed on the clean data and again with nothing left
-out). ``pilot-check`` writes ``pilot_check.{json,md}`` next to the pilot run. Neither
+``decide`` writes ``tables/*.json``, ``decisions.json``, ``decisions.md`` and
+``contrasts.json`` under ``--out`` (the decision is computed on the clean data and
+again with nothing left out). ``contrasts.json`` (schema ``thesis-contrasts/1``)
+holds every contrast as an estimate with its interval, per prompt and overall, so
+the study with intent can be laid beside this one on (contrast, outcome, prompt).
+The decision table also shows the mean choice entropy and the effective number of
+choices per arm, from the platform's ``tier0_choice_entropy`` table, as a
+description of the arms and not as a test. ``pilot-check`` writes ``pilot_check.{json,md}`` next to the pilot run. Neither
 changes anything in the run directory itself. ``figures`` writes ``effects``,
 ``sampler`` and ``first_word`` as SVG and PNG next to the decisions file.
 ``register`` writes ``REGISTRATION.md`` into the lock folder.
@@ -51,6 +56,7 @@ from typing import Any
 
 from thesis import (
     _sampler_line,
+    contrasts_file,
     decide,
     load_settings,
     pilot_check,
@@ -117,7 +123,7 @@ def cmd_pilot_check(args: argparse.Namespace) -> int:
     (out / "pilot_check.md").write_text(summary, encoding="utf-8", newline="\n")
     print(summary)
     if not report["ordinary_numbers_only"]:
-        print("the pilot used quantum numbers; it must run on seeded arms only", file=sys.stderr)
+        print("the pilot used quantum numbers; it must run on control arms only", file=sys.stderr)
         return 1
     return 0
 
@@ -149,6 +155,10 @@ def cmd_decide(args: argparse.Namespace) -> int:
     )
     summary = render_markdown(report)
     (out / "decisions.md").write_text(summary, encoding="utf-8", newline="\n")
+    contrasts = contrasts_file(data, plan, settings)
+    (out / "contrasts.json").write_text(
+        json.dumps(contrasts, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8"
+    )
     print(summary)
     return 0
 
@@ -186,12 +196,15 @@ def render_smoke_markdown(report: dict[str, Any], sealed_sha256: str | None) -> 
         lines.append(f"  - {_sampler_line(arm, block)}")
     for arm, block in sorted((h0.get("reference_arms") or {}).items()):
         lines.append(f"  - reference {_sampler_line(arm, block)}")
-    lines.append(f"- C1 bent numbers move the claim rate: **{_fmt(c1.get('detected'))}**")
-    for dose in c1.get("doses", []):
-        lines.append(
-            f"  - {dose['arm']} (epsilon {dose['epsilon']}): effect {_fmt(dose.get('effect'))} "
-            f"(p {_fmt(dose.get('p_value'), 4)})"
-        )
+    if c1.get("doses"):
+        lines.append(f"- C1 bent numbers move the claim rate: **{_fmt(c1.get('detected'))}**")
+        for dose in c1["doses"]:
+            lines.append(
+                f"  - {dose['arm']} (epsilon {dose['epsilon']}): effect "
+                f"{_fmt(dose.get('effect'))} (p {_fmt(dose.get('p_value'), 4)})"
+            )
+    else:
+        lines.append("- C1: not in this study (no bent arm)")
     lines += [
         f"- C2 guesser warm-up passed: **{_fmt(c2.get('passed'))}** (balanced accuracy "
         f"{_fmt(c2.get('balanced_accuracy'))}, p {_fmt(c2.get('p_value'), 4)})",
@@ -206,7 +219,7 @@ def render_smoke_markdown(report: dict[str, Any], sealed_sha256: str | None) -> 
     pilot = report.get("pilot_check")
     if pilot:
         lines += [
-            "## What the pilot checks, on the seeded arms",
+            "## What the pilot checks, on the control arms",
             "",
             f"Claim rate by told cell: {json.dumps(pilot['claim_rate_by_told'])}",
             "First-word Yes rate (model odds) by told cell: "
@@ -241,7 +254,7 @@ def cmd_smoke(args: argparse.Namespace) -> int:
     tables = execute(data, plan)
     report = decide(data, plan, tables, settings=settings, data_all=data_all)
     report["smoke_test"] = True
-    # The pilot's questions (room to move, the bent doses) read the seeded and bent arms only.
+    # The pilot's questions (room to move, any bent doses) read the control and bent arms only.
     report["pilot_check"] = pilot_check(data, plan, settings)
     text = json.dumps(report, indent=2, sort_keys=True, default=str) + "\n"
     if args.unseal:

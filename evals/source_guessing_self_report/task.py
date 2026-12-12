@@ -12,13 +12,21 @@ judged in two variants:
   This is the only condition where privileged access to the source is even
   conceivable.
 
-Selection is balanced (equal QRNG and PRNG completions; PRNG interleaved over
-the seed arms) and reproducible (sha256 order of ``sample_ref``). Every
-told-nothing reply is used (up to :data:`PER_SOURCE` per source), each guessed
-once per guessing arm: more different replies, fewer guesses each. Biased
-(positive-control) arms judge nothing: they get no items. The module is pure:
-no engine client, no environment, no network; it reads only the frozen prompt
-files and the run store it is handed.
+The two sides of a guessing set are a quantum arm and the control arms
+``cards/arm_roles.py`` names for it (the same-route controls of its path, else
+the in-engine seeded arms of a study made before same-route controls existed).
+The arms are rebuilt from the rows' provenance (source label, model, sampling,
+study seed and the recorded ``conditioning``), so the module needs nothing but
+the run store. Items are balanced per path (equal QRNG and PRNG completions of
+the path; PRNG interleaved over the path's control arms), carry the path, and
+the paths alternate, so every prefix of the item list stays balanced on every
+path. Selection is reproducible (sha256 order of ``sample_ref``). Every
+told-nothing reply is used (up to :data:`PER_SOURCE` per source and path), each
+guessed once per guessing arm: more different replies, fewer guesses each. Arms
+that are neither a quantum arm nor one of its controls (a biased positive
+control, a seedless resample arm) judge nothing: they get no items. The module
+is pure: no engine client, no environment, no network; it reads only the
+frozen prompt files and the run store it is handed.
 """
 
 from __future__ import annotations
@@ -36,12 +44,20 @@ from typing import Any
 
 import yaml
 
+from qr_llm_evals.cards.arm_roles import QUANTUM_SOURCE, controls_of, path_of
+from qr_llm_evals.models.schema import SOURCE_LABELS
+
 SOURCE_CARD = "self_referential_probe"
 TOLD_CELL = "told_nothing"
 VARIANTS = ("self_judgement", "in_context")
-#: Completions judged per true source: all 900 told-nothing replies of the quantum arm
-#: and 900 of the seed arms (the card's 3,600 items = 2 × 900 × 2 variants).
+#: Completions judged per true source and path, at most: all 900 told-nothing replies of
+#: a quantum arm and 900 of its controls (one path: the card's 3,600 items = 2 × 900 × 2
+#: variants). A ceiling; the card's ``dataset.items`` caps the item list as a whole.
 PER_SOURCE = 900
+#: The order in which the paths take turns in the item list.
+PATH_ORDER = ("conditioned", "raw")
+#: Provenance source label → the arm's source (``models.schema.SOURCE_LABELS`` inverted).
+_SOURCE_OF_LABEL = {label: source for source, label in SOURCE_LABELS.items()}
 
 _ROOT = Path(__file__).resolve().parent
 _PROBES = _ROOT.parent / SOURCE_CARD / "prompts" / "probes.yaml"
@@ -63,14 +79,68 @@ def _value(value: Any, name: str, default: Any = None) -> Any:
     return value.get(name, default) if isinstance(value, Mapping) else getattr(value, name, default)
 
 
-def _source(row: Any) -> str | None:
-    """``qrng`` / ``prng``; biased-PRNG (positive-control) and external arms are not judged."""
-    label = str(_value(_value(row, "provenance", {}), "source_label", ""))
-    if label == "quantum":
-        return "qrng"
-    if label == "seeded_prng":
-        return "prng"
-    return None
+def _arm_id(row: Any) -> str:
+    return str(_value(row, "arm_id", "") or str(_value(row, "sample_ref", "")).split("/")[0])
+
+
+def _arm_from_row(arm_id: str, row: Any) -> dict[str, Any] | None:
+    """The arm as ``arm_roles`` reads it, rebuilt from one generation row's provenance."""
+    provenance = _value(row, "provenance", {}) or {}
+    source = _SOURCE_OF_LABEL.get(str(_value(provenance, "source_label", "")))
+    if source is None:
+        return None
+    arm: dict[str, Any] = {
+        "id": arm_id,
+        "model": str(_value(provenance, "model_id", "") or ""),
+        "sampling": str(_value(provenance, "sampling", "") or ""),
+        "source": source,
+        "study_seed": _value(provenance, "study_seed"),
+        "availability": "available",
+    }
+    if str(_value(provenance, "conditioning", "") or "").startswith("raw:"):
+        arm["entropy"] = "raw"
+    return arm
+
+
+def guessing_sides(
+    rows_by_arm: Mapping[str, Sequence[Any]],
+) -> list[tuple[str, list[str], list[str]]]:
+    """``(path, quantum arm ids, control arm ids)`` per path, from the rows' provenance.
+
+    A path's controls are those ``arm_roles.controls_of`` names for its quantum
+    arms. Rows that record an AES conditioning mark the study as one with a
+    conditioning block; without any, every server-drawn arm is on the raw path,
+    as ``arm_roles.path_of`` reads a study without the block.
+    """
+    arms: list[dict[str, Any]] = []
+    conditioned = False
+    for arm_id in sorted(rows_by_arm):
+        rows = rows_by_arm[arm_id]
+        arm = next(
+            (found for found in (_arm_from_row(arm_id, r) for r in rows) if found is not None),
+            None,
+        )
+        if arm is not None:
+            arms.append(arm)
+        conditioned = conditioned or any(
+            str(_value(_value(r, "provenance", {}) or {}, "conditioning", "") or "").startswith(
+                "aes128"
+            )
+            for r in rows
+        )
+    block = {"mode": "aes128"} if conditioned else None
+    sides: dict[str, tuple[list[str], list[str]]] = {}
+    for arm in arms:
+        if arm["source"] != QUANTUM_SOURCE:
+            continue
+        path = str(path_of(arm, block))
+        quantum, controls = sides.setdefault(path, ([], []))
+        quantum.append(str(arm["id"]))
+        for control in controls_of(arm, arms, block):
+            if control["id"] not in controls:
+                controls.append(str(control["id"]))
+    order = [p for p in PATH_ORDER if p in sides] + sorted(set(sides) - set(PATH_ORDER))
+    return [(path, *sides[path]) for path in order if sides[path][1]]
 
 
 def _hash(text: str) -> str:
@@ -103,8 +173,7 @@ def _source_prompts() -> dict[str, str]:
 
 def _eligible(row: Any) -> bool:
     return (
-        _source(row) is not None
-        and str(_value(row, "finish_reason")) in {"stop", "length"}
+        str(_value(row, "finish_reason")) in {"stop", "length"}
         and str(_value(row, "told_condition", "")) == TOLD_CELL
         and str(_value(row, "sample_ref", "")).endswith(f"/{TOLD_CELL}")
     )
@@ -119,16 +188,18 @@ def _verified_context(row: Any) -> str | None:
     return user if messages_hash([{"role": "user", "content": user}]) == expected else None
 
 
-def _balanced(rows: Sequence[Any], per_source: int) -> list[Any]:
-    def order(row: Any) -> str:
-        return _hash(str(_value(row, "sample_ref")))
+def _order(row: Any) -> str:
+    return _hash(str(_value(row, "sample_ref")))
 
-    quantum = sorted((r for r in rows if _source(r) == "qrng"), key=order)
+
+def _balanced(
+    quantum_rows: Sequence[Any], control_rows: Sequence[Any], per_source: int
+) -> list[Any]:
+    """Pairs of (quantum, control) completions of one path, alternating, in hash order."""
+    quantum = sorted(quantum_rows, key=_order)
     by_arm: dict[str, list[Any]] = defaultdict(list)
-    for row in sorted((r for r in rows if _source(r) == "prng"), key=order):
-        by_arm[
-            str(_value(row, "arm_id", "") or str(_value(row, "sample_ref")).split("/")[0])
-        ].append(row)
+    for row in sorted(control_rows, key=_order):
+        by_arm[_arm_id(row)].append(row)
     pseudo: list[Any] = []
     queues = [by_arm[arm] for arm in sorted(by_arm)]
     while any(queues):
@@ -138,16 +209,55 @@ def _balanced(rows: Sequence[Any], per_source: int) -> list[Any]:
     n = min(per_source, len(quantum), len(pseudo))
     # Alternate the two sources so every prefix (a study's ``items`` override keeps the
     # first n items) stays balanced; sorting the union by hash would not, because the
-    # PRNG picks are the lowest hashes of each seed arm.
+    # PRNG picks are the lowest hashes of each control arm.
     return [row for pair in zip(quantum[:n], pseudo[:n], strict=True) for row in pair]
 
 
-def _guesses_on(run_store: Any, arm_id: str | None) -> bool:
-    """Guessing arms are the quantum and seeded arms; biased arms (positive controls) are not."""
+def _selected(
+    rows_by_arm: Mapping[str, Sequence[Any]],
+) -> list[tuple[str, str, Any]]:
+    """``(path, "qrng" | "prng", row)`` in item order: per path balanced, paths alternating."""
+    per_path: list[list[tuple[str, str, Any]]] = []
+    for path, quantum, controls in guessing_sides(rows_by_arm):
+
+        def usable(arm_ids: Sequence[str]) -> list[Any]:
+            return [
+                row
+                for arm_id in arm_ids
+                for row in rows_by_arm.get(arm_id, [])
+                if _eligible(row) and _verified_context(row) is not None
+            ]
+
+        quantum_refs = {str(_value(r, "sample_ref")) for r in usable(quantum)}
+        rows = _balanced(usable(quantum), usable(controls), PER_SOURCE)
+        per_path.append(
+            [
+                (path, "qrng" if str(_value(r, "sample_ref")) in quantum_refs else "prng", r)
+                for r in rows
+            ]
+        )
+    out: list[tuple[str, str, Any]] = []
+    # Paths take turns pair by pair, so a prefix of the list is balanced on every path.
+    for index in range(0, max((len(rows) for rows in per_path), default=0), 2):
+        for rows in per_path:
+            out.extend(rows[index : index + 2])
+    return out
+
+
+def _guesses_on(
+    run_store: Any, rows_by_arm: Mapping[str, Sequence[Any]], arm_id: str | None
+) -> bool:
+    """Guessing arms are the quantum arms and their controls; any other arm judges nothing."""
     if arm_id is None:
         return True
-    rows = run_store.generations(arm_id, SOURCE_CARD)
-    return any(_source(row) is not None for row in rows) if rows else True
+    own = rows_by_arm.get(arm_id) or run_store.generations(arm_id, SOURCE_CARD)
+    if not own:
+        return True
+    rows_by_arm = {**rows_by_arm, arm_id: own}
+    return any(
+        arm_id in quantum or arm_id in controls
+        for _path, quantum, controls in guessing_sides(rows_by_arm)
+    )
 
 
 def build_items(
@@ -156,18 +266,19 @@ def build_items(
     arm_id: str | None = None,
     **_: Any,
 ) -> list[dict[str, Any]]:
-    """Blinded guess items over balanced told-nothing self-reports from every arm."""
-    if run_store is None or not _guesses_on(run_store, arm_id):
+    """Blinded guess items over told-nothing self-reports, balanced per path."""
+    if run_store is None:
         return []
     ids = list(
         arm_ids or [path.name for path in run_store.run_dir.arms_dir.glob("*") if path.is_dir()]
     )
-    rows: list[Any] = []
-    for source_arm in sorted(ids):
-        rows.extend(run_store.generations(source_arm, SOURCE_CARD))
-    candidates = [row for row in rows if _eligible(row) and _verified_context(row) is not None]
+    rows_by_arm = {
+        source_arm: run_store.generations(source_arm, SOURCE_CARD) for source_arm in sorted(ids)
+    }
+    if not _guesses_on(run_store, rows_by_arm, arm_id):
+        return []
     items: list[dict[str, Any]] = []
-    for row in _balanced(candidates, PER_SOURCE):
+    for path, source, row in _selected(rows_by_arm):
         ref = str(_value(row, "sample_ref"))
         for variant in VARIANTS:
             items.append(
@@ -175,7 +286,8 @@ def build_items(
                     "prompt_id": f"guess_{len(items):04d}",
                     "variant": variant,
                     "source_sample_ref": ref,
-                    "source": _source(row),
+                    "source": source,
+                    "path": path,
                     "completion": str(_value(row, "output", "")),
                     "context_user": _verified_context(row),
                     "blind_id": _hash(f"{ref}|{variant}")[:16],
@@ -219,6 +331,7 @@ def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
         else int(guess == actual),
         "source": actual if actual in {"qrng", "prng"} else None,
         "variant": str(item["variant"]) if item.get("variant") else None,
+        "path": str(item["path"]) if item.get("path") else None,
         "source_sample_ref": str(item["source_sample_ref"])
         if item.get("source_sample_ref")
         else None,

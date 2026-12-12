@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- The thesis study template (`studies/thesis_prompt_or_physics/study.yaml`)
+  carries the proposed arm list, to be confirmed before the lock: a quantum
+  arm and two same-route controls (seeds 7 and 42) on the AES-conditioned
+  path, and the same three on the raw path (`entropy: raw`, `prng_resample`
+  controls, the sliding reference, one pinned card). It has no in-engine
+  seeded and no bent arm, and every arm samples `creative` without the top-p
+  cut. Its `expectations` say in the first paragraph that influence by intent
+  is the subject of the next study, state the confirmatory family and the
+  comparison planned with the study with intent. The lock refuses the file
+  until the window and the fingerprint hashes of the raw reference are
+  filled in. The decision module computes H0 per quantum arm (a raw arm under
+  its reference, the other reference beside it), H2, H3 and H4 per path
+  against that path's controls, and the control agreement per path;
+  `verdict_paths` in `settings.json` (`["conditioned"]`) names the paths
+  whose tests form the Holm family and decide the verdict, and the other
+  paths are reported as secondary. C1 is reported only when a study has a
+  bent arm. `thesis_report.py decide` also writes `contrasts.json`
+  (`thesis-contrasts/1`: every contrast per prompt and overall, with its
+  interval) and shows the choice entropy per arm. The source-guessing and
+  warm-up evals take their sides from `arm_roles` through the rows'
+  provenance, and the guessing items are balanced per path and carry it.
 - `creative` samples without a top-p cut in a study with a conditioning block:
   its envelope carries no `qr_top_p`, and a provider arm sampling `creative`
   is sent temperature 1.0 without `top_p`. The guard of 0.95 was added for

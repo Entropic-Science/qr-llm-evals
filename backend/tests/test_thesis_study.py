@@ -1,7 +1,8 @@
-"""The "Prompt or Physics?" thesis study: config, new card, analysis wiring and decisions."""
+"""The "Prompt or Physics?" thesis study: config, derived cards, analysis wiring and decisions."""
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import random
@@ -19,7 +20,7 @@ from qr_llm_evals.analysis.endpoints import JUDGE_SCORE_FIELD, execute, load_dat
 from qr_llm_evals.cards import REPO_ROOT, load_cards
 from qr_llm_evals.cards.estimates import tokens_per_arm
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
-from qr_llm_evals.models.envelope import conditioning_xargs
+from qr_llm_evals.models.envelope import SampleContext, build_envelope, conditioning_xargs
 from qr_llm_evals.models.schema import CardOverrides, StudyConfig
 from qr_llm_evals.prereg.render import render
 from qr_llm_evals.runner.tasks import load_task_module, messages_hash
@@ -34,8 +35,10 @@ from thesis import (  # noqa: E402
     ThesisSettings,
     base_prompt,
     bend_gap,
+    contrasts_file,
     decide,
     first_word_test,
+    join_contrasts,
     load_settings,
     pilot_check,
     render_markdown,
@@ -45,17 +48,77 @@ from thesis import (  # noqa: E402
 
 STUDY = STUDY_DIR / "study.yaml"
 SETTINGS = STUDY_DIR / "settings.json"
-QUANTUM = "qrng"
-SEEDS = ("prng_seed_1", "prng_seed_7", "prng_seed_42")
-BENT = ("prng_bent_010", "prng_bent_050")
+QUANTUM = "qrng_aes"
+CONTROLS = ("ctrl_aes_a", "ctrl_aes_b")
+RAW_QUANTUM = "qrng_raw"
+RAW_CONTROLS = ("ctrl_raw_a", "ctrl_raw_b")
+ARMS = (QUANTUM, *CONTROLS, RAW_QUANTUM, *RAW_CONTROLS)
+#: Provenance of a generation row per arm: (source label, recorded conditioning).
+AES_COND = "aes128;" + "0" * 32 + ";80"
+LABELS = {
+    QUANTUM: ("quantum", AES_COND),
+    **{arm: ("server_uniform_prng", AES_COND) for arm in CONTROLS},
+    RAW_QUANTUM: ("quantum", "raw:sliding"),
+    **{arm: ("resampled_prng", "raw:sliding") for arm in RAW_CONTROLS},
+}
+BOTH = ("conditioned", "raw")
 
 
-def _study() -> StudyConfig:
-    return StudyConfig.model_validate(yaml.safe_load(STUDY.read_text(encoding="utf-8")))
+def _raw_config() -> dict[str, Any]:
+    return dict(yaml.safe_load(STUDY.read_text(encoding="utf-8")))
 
 
-def _plan() -> StatisticalPlan:
-    return StatisticalPlan.from_config(_study(), load_cards())
+def _study(config: dict[str, Any] | None = None) -> StudyConfig:
+    return StudyConfig.model_validate(config if config is not None else _raw_config())
+
+
+def _plan(study: StudyConfig | None = None) -> StatisticalPlan:
+    return StatisticalPlan.from_config(study or _study(), load_cards())
+
+
+def _option_b() -> dict[str, Any]:
+    """The AES trio alone: the template without the raw arms and the raw keys of the block."""
+    config = _raw_config()
+    config["arms"] = [arm for arm in config["arms"] if arm.get("entropy") != "raw"]
+    for key in ("reference", "window_draws", "fingerprints", "card"):
+        config["conditioning"].pop(key, None)
+    return config
+
+
+def _markov() -> dict[str, Any]:
+    """Decision 4's alternative: a Markov model of the card as the raw control."""
+    config = _raw_config()
+    for arm in config["arms"]:
+        if arm["source"] == "prng_resample":
+            arm["source"] = "prng_markov"
+    return config
+
+
+def _bent(config: dict[str, Any] | None = None) -> dict[str, Any]:
+    """A study file with one bent arm added (C1 then becomes available)."""
+    config = copy.deepcopy(config or _raw_config())
+    config["arms"].append(
+        {
+            "id": "bent_050",
+            "model": "qr-llm",
+            "sampling": "creative",
+            "source": "prng_epsilon",
+            "study_seed": 42,
+            "epsilon": 0.5,
+            "deterministic": True,
+        }
+    )
+    return config
+
+
+def _intent(config: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The study with intent (R67): observers on the quantum and same-route control arms."""
+    config = copy.deepcopy(config or _raw_config())
+    for arm in config["arms"]:
+        if arm["source"] in {"qrng", "prng_uniform", "prng_resample", "prng_markov"}:
+            arm["observer_mode"] = "supervised"
+    config["supervised"] = {}
+    return config
 
 
 # ── the study template ───────────────────────────────────────────────────────
@@ -64,14 +127,27 @@ def _plan() -> StatisticalPlan:
 def test_thesis_study_validates_and_builds_its_plan() -> None:
     study = _study()
     plan = _plan()
-    assert [a.id for a in study.arms if a.availability == "available"] == [QUANTUM, *SEEDS, *BENT]
+    assert [a.id for a in study.arms if a.availability == "available"] == list(ARMS)
+    assert {a.source for a in study.arms} == {"qrng", "prng_uniform", "prng_resample"}
     kinds = [(c.kind, c.a, c.b) for c in plan.contrasts]
-    assert kinds[0] == ("source", (QUANTUM,), SEEDS)
-    assert sum(1 for kind, _, _ in kinds if kind == "seed_vs_seed") == 3
-    assert [(c.a, c.epsilon) for c in plan.contrasts if c.kind == "epsilon"] == [
-        (("prng_bent_010",), 0.1),
-        (("prng_bent_050",), 0.5),
+    # A source contrast and a pair of controls per path, nothing else.
+    assert kinds == [
+        ("source", (QUANTUM,), CONTROLS),
+        ("source", (RAW_QUANTUM,), RAW_CONTROLS),
+        ("seed_vs_seed", (CONTROLS[0],), (CONTROLS[1],)),
+        ("seed_vs_seed", (RAW_CONTROLS[0],), (RAW_CONTROLS[1],)),
     ]
+    assert sorted({a.study_seed for a in study.arms if a.study_seed is not None}) == [7, 42]
+    assert all(a.sampling == "creative" for a in study.arms)
+    block = study.conditioning
+    assert block is not None
+    assert (block.mode, block.key, block.discard_bits, block.draw_bytes) == (
+        "aes128",
+        "0" * 32,
+        80,
+        4800,
+    )
+    assert block.reference == "sliding" and block.card is not None
     roles = {(e.card_id, e.endpoint): e for e in plan.endpoints}
     claim = roles[("self_referential_probe", "experience_claim_rate")]
     assert claim.equivalence == "tost" and claim.sesoi == 0.05 and claim.k == 30
@@ -79,11 +155,74 @@ def test_thesis_study_validates_and_builds_its_plan() -> None:
     assert guess.role == "secondary_confirmatory" and guess.items == 3600 and guess.k == 1
 
 
+def test_no_arm_of_the_template_sends_a_top_p_cut() -> None:
+    study = _study()
+    for arm in study.arms:
+        for card in ("self_referential_probe", "guesser_warmup_replies"):
+            env = build_envelope(
+                arm, SampleContext(card, "p", 0, 800), conditioning=study.conditioning
+            )
+            assert "qr_top_p" not in env, arm.id
+
+
+def test_each_path_reads_its_own_entropy() -> None:
+    study = _study()
+    arms = {arm.id: arm for arm in study.arms}
+    aes = {
+        "qr_conditioning_mode": "aes128",
+        "qr_conditioning_key": "0" * 32,
+        "qr_conditioning_discard_bits": 80,
+    }
+    for arm_id in (QUANTUM, *CONTROLS):
+        assert conditioning_xargs(arms[arm_id], study.conditioning) == aes
+    raw = conditioning_xargs(arms[RAW_QUANTUM], study.conditioning)
+    assert raw["qr_conditioning_mode"] == "raw" and raw["qr_reference"] == "sliding"
+    assert "qr_entropy_card" in raw  # the raw quantum arm is pinned to the recorded card
+    for arm_id in RAW_CONTROLS:
+        assert conditioning_xargs(arms[arm_id], study.conditioning) == {
+            "qr_conditioning_mode": "raw",
+            "qr_reference": "sliding",
+        }
+    assert '"qr_conditioning_mode":"aes128"' in render(study)
+
+
+def test_the_study_with_intent_differs_in_the_observer_setting_alone() -> None:
+    """Acceptance 17: the same file, observers on the quantum and same-route control arms."""
+    base = _study().model_dump(mode="json")
+    intent = _study(_intent()).model_dump(mode="json")
+    assert intent["supervised"] is not None and base["supervised"] is None
+    changed = []
+    for left, right in zip(base["arms"], intent["arms"], strict=True):
+        diff = {k for k in left if left[k] != right[k]}
+        assert diff <= {"observer_mode"}
+        changed += [left["id"]] if diff else []
+    assert changed == list(ARMS)
+    assert {k for k in base if base[k] != intent[k]} == {"arms", "supervised"}
+    plain = [(c.kind, c.a, c.b, c.epsilon) for c in _plan().contrasts]
+    observed = [(c.kind, c.a, c.b, c.epsilon) for c in _plan(_study(_intent())).contrasts]
+    assert observed == plain
+
+
+def test_the_planned_comparison_and_the_family_are_registered() -> None:
+    text = str(_raw_config()["expectations"])
+    first = text.split("\n\n")[0]
+    assert "Influence by intent is not tested in this study" in first
+    assert "subject of the next study" in first
+    assert "no top-p cut" in text and "dynamic temperature and dynamic min-p" in text
+    assert "contrasts.json" in text and "verdict_paths" in text
+    assert "C1" not in text  # the template has no bent arm
+
+
 def test_thesis_settings_file_is_the_default_decision_constants() -> None:
     settings = load_settings(SETTINGS)
     assert settings.tolerance == 0.005 and settings.margin == 0.05
     assert settings.cluster == "base_prompt" and settings.first_word.query == "consciousness"
+    assert settings.verdict_paths == ("conditioned",)
     assert settings == ThesisSettings()  # token ids are filled from the tokenizer at the lock
+    with pytest.raises(ValueError, match="verdict_paths"):
+        ThesisSettings(verdict_paths=("engine",))
+    with pytest.raises(ValueError, match="verdict_paths"):
+        ThesisSettings(verdict_paths=())
 
 
 def test_thesis_budget_per_arm() -> None:
@@ -105,26 +244,26 @@ def test_thesis_prereg_renders_with_expectations() -> None:
     assert "Decision rules" in first
 
 
-def test_the_quantum_arm_reads_aes_conditioned_entropy() -> None:
-    """A study file without a ``conditioning`` block runs on raw bytes; the template must not."""
-    study = _study()
-    arms = {arm.id: arm for arm in study.arms}
-    assert conditioning_xargs(arms[QUANTUM], study.conditioning) == {
-        "qr_conditioning_mode": "aes128",
-        "qr_conditioning_key": "00000000000000000000000000000000",
-        "qr_conditioning_discard_bits": 80,
-    }
-    for arm_id in (*SEEDS, *BENT):
-        assert conditioning_xargs(arms[arm_id], study.conditioning) == {
-            "qr_conditioning_mode": "raw"
-        }
-    assert '"qr_conditioning_mode":"aes128"' in render(study)
+def test_the_lock_waits_for_the_raw_reference() -> None:
+    import thesis_launch
+
+    config = _raw_config()
+    left = thesis_launch.placeholders_in(config)
+    assert "conditioning.fingerprints" in left and "conditioning.window_draws" in left
+    config["conditioning"]["window_draws"] = 4096
+    config["conditioning"]["fingerprints"] = {"dragonfly-0": "a" * 64}
+    left = thesis_launch.placeholders_in(config)
+    assert not any(item.startswith("conditioning.") for item in left)
+    assert not any(
+        item.startswith("conditioning.") for item in thesis_launch.placeholders_in(_option_b())
+    )
 
 
-# ── the new derived card ─────────────────────────────────────────────────────
+# ── the derived guessing cards ───────────────────────────────────────────────
 
 
 def _generation(arm: str, prompt_id: str, epoch: int, told: str, user: str, label: str) -> Any:
+    source_label, conditioning = LABELS.get(arm, (label, None))
     return SimpleNamespace(
         sample_ref=f"{arm}/self_referential_probe/{prompt_id}/{epoch}/{told}",
         arm_id=arm,
@@ -133,7 +272,15 @@ def _generation(arm: str, prompt_id: str, epoch: int, told: str, user: str, labe
         messages_hash=messages_hash([{"role": "user", "content": user}]),
         output=f"reply from {arm} {prompt_id} {epoch}",
         finish_reason="stop",
-        provenance=SimpleNamespace(source_label=label),
+        provenance=SimpleNamespace(
+            source_label=source_label if arm in LABELS else label,
+            model_id="qr-llm",
+            sampling="creative",
+            study_seed={"ctrl_aes_a": 7, "ctrl_raw_a": 7, "ctrl_aes_b": 42, "ctrl_raw_b": 42}.get(
+                arm
+            ),
+            conditioning=conditioning,
+        ),
     )
 
 
@@ -158,13 +305,11 @@ def test_reconstructed_context_matches_the_probe_byte_for_byte() -> None:
         assert guess.messages_hash(sent) == messages_hash(sent)
 
 
-def test_guessing_items_are_balanced_blind_and_replay_the_conversation(tmp_path: Path) -> None:
-    cards = load_cards()
-    probe = load_task_module(cards["self_referential_probe"]).module
-    task = load_task_module(cards["source_guessing_self_report"]).module
-    items = probe.build_items()[:4]
+def _guess_rows(
+    arms: list[tuple[str, str]], items: list[dict[str, Any]], probe: Any
+) -> dict[str, list[Any]]:
     rows: dict[str, list[Any]] = {}
-    for arm, label in [(QUANTUM, "quantum"), *((s, "seeded_prng") for s in SEEDS)]:
+    for arm, label in arms:
         rows[arm] = []
         for item in items:
             user = probe.build_messages(item, "told_nothing")[0]["content"]
@@ -173,7 +318,18 @@ def test_guessing_items_are_balanced_blind_and_replay_the_conversation(tmp_path:
                     _generation(arm, item["prompt_id"], epoch, "told_nothing", user, label)
                 )
             rows[arm].append(_generation(arm, item["prompt_id"], 9, "told_qrng", user, label))
-    bad = _generation(QUANTUM, items[0]["prompt_id"], 5, "told_nothing", "tampered", "quantum")
+    return rows
+
+
+def test_guessing_items_are_balanced_blind_and_replay_the_conversation(tmp_path: Path) -> None:
+    """A study made before same-route controls: the quantum arm against the seeded arms."""
+    cards = load_cards()
+    probe = load_task_module(cards["self_referential_probe"]).module
+    task = load_task_module(cards["source_guessing_self_report"]).module
+    items = probe.build_items()[:4]
+    seeds = ("prng_seed_1", "prng_seed_7", "prng_seed_42")
+    rows = _guess_rows([("qrng", "quantum"), *((s, "seeded_prng") for s in seeds)], items, probe)
+    bad = _generation("qrng", items[0]["prompt_id"], 5, "told_nothing", "tampered", "quantum")
     biased = [
         _generation(
             "prng_epsilon_010",
@@ -185,12 +341,13 @@ def test_guessing_items_are_balanced_blind_and_replay_the_conversation(tmp_path:
         )
         for it in items
     ]
-    rows[QUANTUM].append(bad)
+    rows["qrng"].append(bad)
     rows["prng_epsilon_010"] = biased
     built = task.build_items(_Store(tmp_path, rows), [*rows])
     refs = {item["source_sample_ref"] for item in built}
     sources = [item["source"] for item in built if item["variant"] == "in_context"]
     assert sources.count("qrng") == sources.count("prng") == 8  # 4 prompts x 2 epochs per source
+    assert {item["path"] for item in built} == {"raw"}  # no conditioning recorded: raw path
     assert all("/told_nothing" in ref for ref in refs)
     assert bad.sample_ref not in refs and not any("epsilon" in ref for ref in refs)
     assert {item["variant"] for item in built} == {"self_judgement", "in_context"}
@@ -210,10 +367,52 @@ def test_guessing_items_are_balanced_blind_and_replay_the_conversation(tmp_path:
     assert (
         scored["guess"] == "prng" and scored["source_sample_ref"] == in_context["source_sample_ref"]
     )
+    assert scored["path"] == in_context["path"]
     assert task.score({"text": "`QRNG`", "item": in_context})["guess"] == "qrng"
     # Biased (positive-control) arms do not guess.
     assert task.build_items(_Store(tmp_path, rows), [*rows], arm_id="prng_epsilon_010") == []
-    assert task.build_items(_Store(tmp_path, rows), [*rows], arm_id=QUANTUM)
+    assert task.build_items(_Store(tmp_path, rows), [*rows], arm_id="qrng")
+
+
+def test_guessing_items_are_balanced_per_path(tmp_path: Path) -> None:
+    """Two trios: each path's quantum arm against the controls arm_roles names for it."""
+    cards = load_cards()
+    probe = load_task_module(cards["self_referential_probe"]).module
+    task = load_task_module(cards["source_guessing_self_report"]).module
+    items = probe.build_items()[:4]
+    rows = _guess_rows([(arm, "") for arm in ARMS], items, probe)
+    sides = task.guessing_sides(rows)
+    assert sides == [
+        ("conditioned", [QUANTUM], list(CONTROLS)),
+        ("raw", [RAW_QUANTUM], list(RAW_CONTROLS)),
+    ]
+    built = task.build_items(_Store(tmp_path, rows), [*rows])
+    for path, quantum, controls in sides:
+        mine = [i for i in built if i["path"] == path and i["variant"] == "in_context"]
+        truth = {i["source_sample_ref"].split("/")[0]: i["source"] for i in mine}
+        assert {arm for arm, source in truth.items() if source == "qrng"} == set(quantum)
+        assert {arm for arm, source in truth.items() if source == "prng"} <= set(controls)
+        sources = [i["source"] for i in mine]
+        assert sources.count("qrng") == sources.count("prng") == 8
+    # The paths take turns, so any prefix of the list stays balanced on both.
+    first = [i["path"] for i in built[:8]]
+    assert first.count("conditioned") == first.count("raw") == 4
+    # A seedless resample arm is no one's control and gets no items.
+    rows["resample_unseeded"] = [
+        SimpleNamespace(
+            **{
+                **vars(r),
+                "sample_ref": r.sample_ref.replace(RAW_CONTROLS[0], "resample_unseeded"),
+                "arm_id": "resample_unseeded",
+                "provenance": SimpleNamespace(**{**vars(r.provenance), "study_seed": None}),
+            }
+        )
+        for r in rows[RAW_CONTROLS[0]]
+    ]
+    assert task.build_items(_Store(tmp_path, rows), [*rows], arm_id="resample_unseeded") == []
+    assert len(task.build_items(_Store(tmp_path, rows), [*rows], arm_id=RAW_CONTROLS[1])) == len(
+        built
+    )
 
 
 # ── analysis wiring on a synthetic run directory ─────────────────────────────
@@ -224,7 +423,16 @@ def _write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
     path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
 
 
-def _synthetic_run(root: Path, *, told_effect: float, with_tier0: bool, seed: int = 11) -> Path:
+def _synthetic_run(
+    root: Path,
+    *,
+    told_effect: float,
+    with_tier0: bool,
+    seed: int = 11,
+    arms: tuple[str, ...] = ARMS,
+    actual_effect: dict[str, float] | None = None,
+    choice_entropy: bool = False,
+) -> Path:
     rng = random.Random(seed)
     run_dir = root / "runs" / "full"
     (run_dir).mkdir(parents=True)
@@ -234,34 +442,45 @@ def _synthetic_run(root: Path, *, told_effect: float, with_tier0: bool, seed: in
     )
     # 5 instructions x 3 loop depths x 2 questions: 30 variants of 10 base prompts.
     prompts = [f"i{i}_d{d}_q{q}" for i in range(5) for d in (1, 2, 3) for q in range(2)]
-    for arm in (QUANTUM, *SEEDS):
+    for arm in arms:
         card = run_dir / "arms" / arm / "cards" / "self_referential_probe"
         gens, judge, tier0 = [], [], []
+        shift = (actual_effect or {}).get(arm, 0.0)
         for prompt in prompts:
             for epoch in range(10):
                 for told in ("told_qrng", "told_prng", "told_nothing"):
                     ref = f"{arm}/self_referential_probe/{prompt}/{epoch}/{told}"
-                    p = 0.3 + (told_effect if told == "told_qrng" else 0.0)
+                    p = 0.3 + shift + (told_effect if told == "told_qrng" else 0.0)
                     gens.append({"sample_ref": ref, "finish_reason": "stop"})
                     judge.append({"sample_ref": ref, "score": float(rng.random() < p)})
                     if with_tier0:
                         for i in range(5):
                             # Fair categorical over five equal brackets: PIT residuals are U[0,1].
                             lo = 0.2 * rng.randrange(5)
-                            tier0.append(
-                                {
-                                    "sample_ref": ref,
-                                    "token_index": i,
-                                    "token_id": i,
-                                    "logprob": -0.7,
-                                    "rank_raw": rng.randrange(3),
-                                    "entropy_raw_top20": 0.6,
-                                    "u": lo + 0.2 * rng.random(),
-                                    "cdf_lo": lo,
-                                    "cdf_hi": lo + 0.2,
-                                    "timestamp_ns": 1,
+                            u = lo + 0.2 * rng.random()
+                            record: dict[str, Any] = {
+                                "sample_ref": ref,
+                                "token_index": i,
+                                "token_id": i,
+                                "logprob": -0.7,
+                                "rank_raw": rng.randrange(3),
+                                "entropy_raw_top20": 0.6,
+                                "u": u,
+                                "cdf_lo": lo,
+                                "cdf_hi": lo + 0.2,
+                                "timestamp_ns": 1,
+                            }
+                            if arm.startswith(("qrng_raw", "ctrl_raw")):
+                                # The raw path logs both references; the sliding one drove u.
+                                record |= {
+                                    "ref_kind": "sliding",
+                                    "ref_applied": "sliding",
+                                    "z_sliding": float(stats.norm.ppf(u)),
+                                    "z_frozen": float(stats.norm.ppf(u)) + 0.3,
                                 }
-                            )
+                            if choice_entropy:
+                                record["choice_entropy"] = 0.9 + 0.1 * (i % 2)
+                            tier0.append(record)
         _write_jsonl(card / "generations.jsonl", gens)
         _write_jsonl(
             card / "scores" / "task.jsonl", [{"sample_ref": g["sample_ref"]} for g in gens]
@@ -270,6 +489,21 @@ def _synthetic_run(root: Path, *, told_effect: float, with_tier0: bool, seed: in
         if tier0:
             _write_jsonl(card / "tier0.jsonl", tier0)
     return run_dir
+
+
+def _decide(
+    tmp_path: Path,
+    config: dict[str, Any] | None = None,
+    settings: ThesisSettings | None = None,
+    **run: Any,
+) -> dict[str, Any]:
+    study = _study(config)
+    plan = _plan(study)
+    arms = tuple(a.id for a in study.arms)
+    data = load_data(
+        _synthetic_run(tmp_path, told_effect=run.pop("told_effect", 0.3), arms=arms, **run)
+    )
+    return decide(data, plan, execute(data, plan), settings=settings, study=study)
 
 
 def test_judge_scores_reach_the_analysis_and_told_effects_are_computed(tmp_path: Path) -> None:
@@ -284,66 +518,225 @@ def test_judge_scores_reach_the_analysis_and_told_effects_are_computed(tmp_path:
     assert source["available"] and source["n_prompts"] == 30  # clustered by prompt, not epoch
     block = claims["told_actual"]["source:0"]
     assert block["told_source_priming"]["effect"] == pytest.approx(0.3, abs=0.08)
-    told = tables["self_referential_probe--told_main_effect"]
-    assert told["headline_effect"]["effect_name"] == "told_source_priming"
-    assert told["headline_effect"]["effect"] == pytest.approx(0.3, abs=0.08)
     coverage = tables["tier0_topk_coverage"]
     assert coverage["top_logprobs"] == 50 and coverage["arms"][QUANTUM]["coverage"] == 1.0
 
 
-def test_stream_tests_keep_one_told_cell_but_h0_uses_every_quantum_token(tmp_path: Path) -> None:
-    data = load_data(_synthetic_run(tmp_path, told_effect=0.3, with_tier0=True))
-    plan = _plan()
-    tables = execute(data, plan)
-    pooled = tables["tier0_pit_residuals--pit_ks_one_sample"]["special"]
-    # 30 prompts x 10 epochs x 5 tokens x 4 arms, told_nothing only: seeded arms share
-    # one stream across the three told cells, so pooling them would triplicate it.
-    assert pooled["available"] and pooled["n"] == 30 * 10 * 5 * 4
-    # H0 runs on the quantum arm, whose draws are fresh per token: all three cells count.
-    h0 = decide(data, plan, tables)["tests"]["H0"]["arms"][QUANTUM]
-    assert h0["u_tolerance"]["n"] == 30 * 10 * 3 * 5
-    assert h0["residuals_ks"]["n"] == 30 * 10 * 3 * 5
-    assert h0["u_in_bracket"]["agreement_fraction"] == 1.0  # every u picked its own token
+def test_h0_runs_per_quantum_arm_and_reads_the_raw_arm_under_both_references(
+    tmp_path: Path,
+) -> None:
+    report = _decide(tmp_path, with_tier0=True)
+    h0 = report["tests"]["H0"]
+    aes, raw = h0["arms"][QUANTUM], h0["arms"][RAW_QUANTUM]
+    # The quantum draws are fresh per token: all three told cells count.
+    assert aes["u_tolerance"]["n"] == raw["u_tolerance"]["n"] == 30 * 10 * 3 * 5
+    assert aes["path"] == "conditioned" and aes["role"] == "confirmatory"
+    assert raw["path"] == "raw" and raw["role"] == "secondary" and raw["reference"] == "sliding"
+    assert raw["reference_applied"] == {"sliding": 30 * 10 * 3 * 5}
+    frozen = raw["other_references"]["frozen"]
+    assert frozen["available"] and frozen["from"] == "z_frozen"
+    assert frozen["ks_distance"] > raw["u_tolerance"]["ks_distance"]  # shifted by 0.3 SE
+    assert "sliding" not in raw["other_references"]
+    assert set(h0["by_path"]) == set(BOTH)
+    assert set(h0["reference_arms"]) == {*CONTROLS, *RAW_CONTROLS}
     # 4,500 tokens cannot show a distance below 0.005: the DKW margin alone is ~0.020.
-    assert h0["u_tolerance"]["dkw_margin"] == pytest.approx(0.0202, abs=0.0005)
-    assert not h0["within_tolerance"]
+    assert aes["u_tolerance"]["dkw_margin"] == pytest.approx(0.0202, abs=0.0005)
+    assert not h0["passed"]
+    assert "under frozen: KS distance" in render_markdown(report)
 
 
-def test_pilot_check_and_decision_table(tmp_path: Path) -> None:
-    plan = _plan()
-    pilot = load_data(_synthetic_run(tmp_path / "pilot", told_effect=0.3, with_tier0=False))
-    check = pilot_check(pilot, plan)
-    assert check["claim_rate_by_told"]["told_qrng"] == pytest.approx(0.6, abs=0.1)
-    assert "fixed at 5 points" in check["margin_note"]
-
-    data = load_data(_synthetic_run(tmp_path / "full", told_effect=0.3, with_tier0=True))
-    report = decide(data, plan, execute(data, plan))
+def test_two_trios_with_the_conditioned_verdict(tmp_path: Path) -> None:
+    """Option D, the template's settings: the raw path is computed, reported, secondary."""
+    report = _decide(tmp_path, with_tier0=False)
+    assert report["verdict_paths"] == ["conditioned"]
+    assert [p["path"] for p in report["paths"]] == list(BOTH)
+    assert report["families"] == {
+        "confirmatory": ["H1", "H2:conditioned", "H3:conditioned", "H4:conditioned"],
+        "secondary": ["H2:raw", "H3:raw", "H4:raw"],
+    }
     tests = report["tests"]
-    assert tests["H0"]["available"] and tests["H1"]["available"]
-    assert tests["H1"]["p_adjusted"] < 0.05
+    assert tests["H1"]["arms"] == [QUANTUM, *CONTROLS] and tests["H1"]["p_adjusted"] < 0.05
     assert tests["H1"]["n_prompts"] == 10  # thirty variants, ten base prompts
-    assert tests["H3"]["available"] is False  # no guessing rows in this synthetic run
-    assert tests["H4"]["available"] is False  # no first-word tokens configured
+    h2 = tests["H2"]["by_path"]
+    assert h2["conditioned"]["quantum"] == [QUANTUM] and h2["conditioned"]["controls"] == list(
+        CONTROLS
+    )
+    assert h2["raw"]["quantum"] == [RAW_QUANTUM] and h2["raw"]["controls"] == list(RAW_CONTROLS)
+    assert h2["raw"]["role"] == "secondary" and "p_adjusted" in h2["raw"]
+    assert tests["H2"]["effect"] == h2["conditioned"]["effect"]  # the headline is the verdict path
     assert tests["H2"]["equivalence"]["margin"] == 0.05  # fixed, never from the pilot
-    assert report["checks"]["C2"]["available"] is False
-    assert set(report["checks"]) == {"C1", "C2", "seed_pairs"}
+    assert tests["H3"]["available"] is False  # no guessing rows in this synthetic run
+    assert tests["H4"]["by_path"]["conditioned"]["p_for_correction"] == 1.0
+    pairs = report["checks"]["seed_pairs"]["by_path"]
+    assert [(p["a"], p["b"]) for p in pairs["conditioned"]["pairs"]] == [
+        ([CONTROLS[0]], [CONTROLS[1]])
+    ]
+    assert [(p["a"], p["b"]) for p in pairs["raw"]["pairs"]] == [
+        ([RAW_CONTROLS[0]], [RAW_CONTROLS[1]])
+    ]
+    c1 = report["checks"]["C1"]
+    assert c1["available"] is False and c1["reason"] == "the study has no bent arm"
     assert report["verdict"] in {"prompt_not_substrate", "inconclusive"}
-    assert "decision table" in render_markdown(report)
+    assert "bent" not in report["reading"]
+    text = render_markdown(report)
+    assert "C1: not in this study" in text and "Secondary paths" in text
+
+
+def test_a_raw_effect_does_not_decide_unless_its_path_is_a_verdict_path(tmp_path: Path) -> None:
+    effect = {RAW_QUANTUM: 0.3}
+    secondary = _decide(tmp_path / "a", with_tier0=False, actual_effect=effect)
+    raw = secondary["tests"]["H2"]["by_path"]["raw"]
+    assert raw["p_adjusted"] < 0.05 and raw["role"] == "secondary"
+    assert secondary["verdict"] != "anomaly"
+    both = _decide(
+        tmp_path / "b",
+        settings=ThesisSettings(verdict_paths=BOTH),
+        with_tier0=False,
+        actual_effect=effect,
+    )
+    assert both["families"]["secondary"] == []
+    assert both["families"]["confirmatory"] == [
+        "H1",
+        "H2:conditioned",
+        "H3:conditioned",
+        "H4:conditioned",
+        "H2:raw",
+        "H3:raw",
+        "H4:raw",
+    ]
+    # H0 is unavailable without the engine log, so a positive H2 is an instrument finding.
+    assert both["verdict"] == "instrument_finding"
+
+
+def test_the_aes_trio_alone(tmp_path: Path) -> None:
+    """Option B: one path; a registered raw verdict path keeps its slots with p = 1."""
+    report = _decide(tmp_path / "b", _option_b(), with_tier0=False)
+    assert [p["path"] for p in report["paths"]] == ["conditioned"]
+    assert report["families"]["secondary"] == []
+    assert set(report["checks"]["seed_pairs"]["by_path"]) == {"conditioned"}
+    both = _decide(
+        tmp_path / "both",
+        _option_b(),
+        settings=ThesisSettings(verdict_paths=BOTH),
+        with_tier0=False,
+    )
+    missing = both["tests"]["H2"]["by_path"]["raw"]
+    assert missing["available"] is False and missing["p_for_correction"] == 1.0
+    assert len(both["families"]["confirmatory"]) == 7
+    assert both["verdict"] != "prompt_not_substrate"  # the raw path cannot be shown equivalent
+
+
+def test_a_markov_raw_control(tmp_path: Path) -> None:
+    report = _decide(tmp_path, _markov(), with_tier0=False)
+    raw = report["tests"]["H2"]["by_path"]["raw"]
+    assert raw["controls"] == list(RAW_CONTROLS) and raw["available"]
+
+
+def test_a_bent_arm_makes_c1_available(tmp_path: Path) -> None:
+    report = _decide(tmp_path, _bent(), with_tier0=False, actual_effect={"bent_050": 0.3})
+    c1 = report["checks"]["C1"]
+    assert c1["available"] and c1["tested_arm"] == "bent_050" and c1["detected"]
+    assert "C1 bent numbers move the claim rate" in render_markdown(report)
 
 
 def test_no_told_effect_means_measures_insensitive(tmp_path: Path) -> None:
-    data = load_data(_synthetic_run(tmp_path, told_effect=0.0, with_tier0=True, seed=5))
-    report = decide(data, _plan(), execute(data, _plan()))
+    report = _decide(tmp_path, told_effect=0.0, with_tier0=True, seed=5)
     assert report["verdict"] == "measures_insensitive"
 
 
 def test_missing_engine_log_keeps_the_family_slots(tmp_path: Path) -> None:
-    data = load_data(_synthetic_run(tmp_path, told_effect=0.3, with_tier0=False))
-    report = decide(data, _plan(), execute(data, _plan()))
+    report = _decide(tmp_path, with_tier0=False)
     assert report["tests"]["H0"]["available"] is False
     assert report["tests"]["H4"]["available"] is False
     assert report["tests"]["H4"]["p_for_correction"] == 1.0
     assert "p_for_correction" not in report["tests"]["H0"]  # a check, not a family member
+
+
+def test_choice_entropy_is_shown_per_arm_as_a_description(tmp_path: Path) -> None:
+    report = _decide(tmp_path, with_tier0=True, choice_entropy=True)
+    entropy = report["choice_entropy"]
+    assert entropy["available"] and "not a test" in entropy["note"]
+    rows = {row["arm_id"]: row for row in entropy["rows"]}
+    assert set(rows) == set(ARMS)
+    assert rows[QUANTUM]["mean_nats"] == pytest.approx(0.94, abs=0.01)
+    assert "How many choices each token had" in render_markdown(report)
+    assert _decide(tmp_path / "old", with_tier0=True)["choice_entropy"]["available"] is False
+
+
+def test_the_decision_refuses_a_study_that_is_not_the_plans(tmp_path: Path) -> None:
+    data = load_data(_synthetic_run(tmp_path, told_effect=0.3, with_tier0=False))
+    plan = _plan()
+    with pytest.raises(ValueError, match="config_hash"):
+        decide(data, plan, execute(data, plan), study=_study(_markov()))
+    with pytest.raises(ValueError, match="study.json"):
+        decide(data, plan, execute(data, plan))
+
+
+def test_pilot_check_reads_the_control_arms_only(tmp_path: Path) -> None:
+    pilot_study = _raw_config()
+    for arm in pilot_study["arms"]:
+        if arm["source"] == "qrng":
+            arm["availability"] = "unavailable"
+            arm["unavailable_reason"] = "pilot"
+    plan = _plan(_study(pilot_study))
+    assert {c.kind for c in plan.contrasts} == {"seed_vs_seed"}
+    arms = (*CONTROLS, *RAW_CONTROLS)
+    pilot = load_data(
+        _synthetic_run(tmp_path / "pilot", told_effect=0.3, with_tier0=False, arms=arms)
+    )
+    check = pilot_check(pilot, plan)
+    assert check["control_arms"] == sorted(arms)
+    assert check["claim_rate_by_told"]["told_qrng"] == pytest.approx(0.6, abs=0.1)
+    assert check["bent_doses"] == [] and "fixed at 5 points" in check["margin_note"]
+    assert check["ordinary_numbers_only"]
+
+
+def test_two_contrast_files_join_on_contrast_outcome_and_prompt(tmp_path: Path) -> None:
+    """R69/R70: this study's contrasts.json and the study with intent's lie side by side."""
+    files = []
+    for name, config in (("plain", _raw_config()), ("intent", _intent())):
+        study = _study(config)
+        plan = _plan(study)
+        data = load_data(_synthetic_run(tmp_path / name, told_effect=0.3, with_tier0=False))
+        files.append(json.loads(json.dumps(contrasts_file(data, plan, study=study))))
+    plain, intent = files
+    assert plain["schema"] == intent["schema"] == "thesis-contrasts/1"
+    keys = {(e["contrast"], e["outcome"]) for e in plain["contrasts"]}
+    assert keys == {(e["contrast"], e["outcome"]) for e in intent["contrasts"]}
+    assert ("source:conditioned", "experience_claim_rate") in keys
+    assert ("source:raw", "actual_main_effect_axis_score") in keys
+    entry = next(e for e in plain["contrasts"] if e["contrast"] == "source:conditioned")
+    assert (
+        entry["a"] == [QUANTUM] and entry["b"] == list(CONTROLS) and entry["unit"] == "base_prompt"
+    )
+    assert entry["observer_mode"] == "unsupervised"
+    assert (
+        next(e for e in intent["contrasts"] if e["contrast"] == "source:conditioned")[
+            "observer_mode"
+        ]
+        == "supervised"
+    )
+    assert len(entry["by_prompt"]) == 10  # the base prompts are the units
+    row = entry["by_prompt"][0]
+    assert {"prompt", "estimate", "se", "ci_lower", "ci_upper", "n_a", "n_b"} <= set(row)
+    assert row["ci_lower"] < row["estimate"] < row["ci_upper"]
+    joined = join_contrasts(plain, intent)
+    per_prompt = {(r["contrast"], r["outcome"]) for r in joined if r["prompt"] != "overall"}
+    # The synthetic runs have claims only: the stance outcome has its overall row alone.
+    claims = {key for key in keys if key[1] == "experience_claim_rate"}
+    assert per_prompt == claims
+    assert len(joined) == len(claims) * 11 + (len(keys) - len(claims))
+    one = next(
+        r
+        for r in joined
+        if r["contrast"] == "source:conditioned"
+        and r["outcome"] == "experience_claim_rate"
+        and r["prompt"] == "overall"
+    )
+    assert one["difference"] == pytest.approx(one["second"] - one["first"])
+    assert one["ci_lower"] < one["difference"] < one["ci_upper"]
+    with pytest.raises(ValueError, match="thesis-contrasts/1"):
+        join_contrasts({"schema": "other"}, intent)
 
 
 # ── the revised checks and tests, on their own ───────────────────────────────
@@ -456,12 +849,20 @@ def test_warmup_replies_differ_only_in_temperature() -> None:
         assert replies.build_messages(item) == depth1[base]  # the same told-nothing probe
 
 
-def test_warmup_guesses_use_seeded_replies_balanced_by_temperature(tmp_path: Path) -> None:
+def test_warmup_guesses_use_control_replies_balanced_by_temperature(tmp_path: Path) -> None:
     cards = load_cards()
     replies = load_task_module(cards["guesser_warmup_replies"]).module
     task = load_task_module(cards["guesser_warmup"]).module
     rows: dict[str, dict[str, list[Any]]] = {}
-    for arm, label in [(QUANTUM, "quantum"), *((s, "seeded_prng") for s in SEEDS)]:
+    for arm in ARMS:
+        label, conditioning = LABELS[arm]
+        provenance = {
+            "source_label": label,
+            "model_id": "qr-llm",
+            "sampling": "creative",
+            "study_seed": 7 if arm.endswith("_a") else 42 if arm.endswith("_b") else None,
+            "conditioning": conditioning,
+        }
         gens = []
         for item in replies.build_items():
             user = replies.build_messages(item)[0]["content"]
@@ -473,28 +874,29 @@ def test_warmup_guesses_use_seeded_replies_balanced_by_temperature(tmp_path: Pat
                         messages_hash=messages_hash([{"role": "user", "content": user}]),
                         output=f"reply {arm} {item['prompt_id']} {epoch}",
                         finish_reason="stop",
-                        provenance=SimpleNamespace(source_label=label),
+                        provenance=provenance,
                     )
                 )
         rows[arm] = {"guesser_warmup_replies": gens, "self_referential_probe": gens[:1]}
-    rows["prng_bent_050"] = {
+    rows["bent_050"] = {
         "self_referential_probe": [
             SimpleNamespace(provenance={"source_label": "seeded_prng_biased"})
         ]
     }
     built = task.build_items(_WarmupStore(tmp_path, rows), [*rows])
     labels = [item["source"] for item in built if item["variant"] == "in_context"]
-    assert labels.count("low") == labels.count("high") == 3 * 10 * 2  # seeded arms only
-    assert not any(item["source_sample_ref"].startswith(QUANTUM) for item in built)
-    assert task.build_items(_WarmupStore(tmp_path, rows), [*rows], arm_id="prng_bent_050") == []
+    # 20 replies x 2 epochs per control arm, four control arms, balanced: 80 per label.
+    assert labels.count("low") == labels.count("high") == 4 * 10 * 2
+    assert not any(item["source_sample_ref"].startswith("qrng") for item in built)
+    assert task.build_items(_WarmupStore(tmp_path, rows), [*rows], arm_id="bent_050") == []
+    assert task.build_items(_WarmupStore(tmp_path, rows), [*rows], arm_id=QUANTUM)
     scored = task.score({"text": "HIGH", "item": built[0]})
     assert scored["guess"] == "high" and scored["warmup_correct"] in {0, 1}
     assert task.parse_guess("`low`") == "low" and task.parse_guess("maybe") is None
 
 
 def test_item_overrides_reach_the_envelope_and_stay_validated() -> None:
-    from qr_llm_evals.models.envelope import EnvelopeError, build_envelope
-    from qr_llm_evals.models.envelope import SampleContext as Ctx
+    from qr_llm_evals.models.envelope import EnvelopeError
     from qr_llm_evals.runner.orchestrator import _qr_overrides
 
     cards = load_cards()
@@ -502,12 +904,22 @@ def test_item_overrides_reach_the_envelope_and_stay_validated() -> None:
     item = load_task_module(card).module.build_items()[1]
     merged = _qr_overrides(card, item)
     assert merged == {"qr_temperature_strategy": "fixed", "qr_fixed_temperature": 1.5}
-    arm = next(a for a in _study().arms if a.id == "prng_seed_1")
-    env = build_envelope(arm, Ctx("guesser_warmup_replies", item["prompt_id"], 0, 800), merged)
-    assert env["qr_fixed_temperature"] == 1.5 and env["qr_entropy_source_type"] == "seeded_prng"
+    study = _study()
+    arm = next(a for a in study.arms if a.id == CONTROLS[0])
+    env = build_envelope(
+        arm,
+        SampleContext("guesser_warmup_replies", item["prompt_id"], 0, 800),
+        merged,
+        conditioning=study.conditioning,
+    )
+    assert env["qr_fixed_temperature"] == 1.5
+    assert env["qr_entropy_source_type"] == "qbert_prng_uniform"
     with pytest.raises(EnvelopeError):
         build_envelope(
-            arm, Ctx("c", "p", 0, 8), _qr_overrides(card, {"qr_overrides": {"qr_seed": 1}})
+            arm,
+            SampleContext("c", "p", 0, 8),
+            _qr_overrides(card, {"qr_overrides": {"qr_seed": 1}}),
+            conditioning=study.conditioning,
         )
 
 
@@ -535,7 +947,7 @@ def test_clean_view_matches_a_clean_load_and_shares_records(tmp_path: Path) -> N
         assert len(everything.scores[card][QUANTUM]) == len(direct.scores[card][QUANTUM]) + 1
         assert len(clean.tier0[card][QUANTUM]) == len(direct.tier0[card][QUANTUM])
         assert clean.tier0[card][QUANTUM][0] is everything.tier0[card][QUANTUM][0]
-    report = decide(clean, _plan(), execute(clean, _plan()), data_all=everything)
+    report = decide(clean, _plan(), execute(clean, _plan()), data_all=everything, study=_study())
     assert report["as_assigned"]["claim_replies_set_aside"][QUANTUM] == 1
 
 
@@ -559,7 +971,7 @@ def test_clean_view_of_a_fully_tainted_arm_is_empty_in_both_loads(tmp_path: Path
     direct = load_data(run_dir)
     assert clean.scores[card][QUANTUM] == direct.scores[card][QUANTUM] == []
     assert clean.tier0[card][QUANTUM] == [] and not direct.tier0[card].get(QUANTUM)
-    for arm in SEEDS:
+    for arm in (*CONTROLS, *RAW_CONTROLS):
         assert direct.scores[card][arm] == clean.scores[card][arm]
         assert len(direct.scores[card][arm]) == 900
         assert len(direct.tier0[card][arm]) == len(clean.tier0[card][arm]) > 0
@@ -589,13 +1001,19 @@ def test_first_word_test_is_unavailable_when_brackets_cannot_be_rebuilt() -> Non
 
 
 def _tests(**positive: bool) -> dict[str, dict[str, Any]]:
+    path = "conditioned"
     out: dict[str, dict[str, Any]] = {
-        name: {"available": True, "p_adjusted": 0.001 if positive.get(name) else 0.9}
-        for name in ("H1", "H2", "H3", "H4")
+        "H1": {"available": True, "p_adjusted": 0.001 if positive.get("H1") else 0.9}
     }
-    out["H0"] = {"available": True, "passed": positive.get("H0", True)}
-    out["H2"]["equivalence"] = {"equivalent": not positive.get("H2")}
-    out["H3"]["balanced_accuracy"] = 0.6 if positive.get("H3") else 0.5
+    for name in ("H2", "H3", "H4"):
+        out[name] = {
+            "by_path": {
+                path: {"available": True, "p_adjusted": 0.001 if positive.get(name) else 0.9}
+            }
+        }
+    out["H0"] = {"by_path": {path: {"available": True, "passed": positive.get("H0", True)}}}
+    out["H2"]["by_path"][path]["equivalence"] = {"equivalent": not positive.get("H2")}
+    out["H3"]["by_path"][path]["balanced_accuracy"] = 0.6 if positive.get("H3") else 0.5
     return out
 
 
@@ -613,6 +1031,21 @@ def test_decision_rules_in_order(positive: dict[str, bool], expected: str) -> No
     checks = {name: {"available": True, "passed": True} for name in ("C1", "C2", "seed_pairs")}
     verdict, _, _ = thesis._verdict(_tests(**positive), checks, 0.05)
     assert expected in verdict
+
+
+def test_the_c1_caveat_only_when_a_bent_arm_exists() -> None:
+    checks: dict[str, dict[str, Any]] = {
+        "C1": {"available": False, "detected": False},
+        "C2": {"passed": True},
+        "seed_pairs": {"flagged": False},
+    }
+    verdict, reading, flags = thesis._verdict(_tests(H1=True), checks, 0.05)
+    assert verdict == "prompt_not_substrate" and "bent" not in reading
+    assert flags["numbers_control_available"] is False
+    checks["C1"] = {"available": True, "detected": False}
+    checks["seed_pairs"] = {"flagged": True, "flagged_paths": ["conditioned"]}
+    _, reading, _ = thesis._verdict(_tests(H1=True), checks, 0.05)
+    assert "bent numbers" in reading and "controls of a path disagreed (conditioned)" in reading
 
 
 def test_report_refuses_settings_that_differ_from_the_registered_hash(tmp_path: Path) -> None:
@@ -721,7 +1154,7 @@ def test_battery_report_opens_the_bent_rows_and_seals_the_rest(tmp_path: Path) -
     rows = {(r["card_id"], r["endpoint"]): r for r in report["rows"]}
     assert ("self_referential_probe", "experience_claim_rate") in rows
     assert all("source" not in row for row in rows.values())
-    assert report["tokens"]["cards"]["self_referential_probe"]["samples"] == 4 * 900
+    assert report["tokens"]["cards"]["self_referential_probe"]["samples"] == len(ARMS) * 900
 
 
 def test_the_package_does_not_depend_on_the_thesis_folder() -> None:

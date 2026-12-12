@@ -80,6 +80,9 @@ def _thesis_study(tmp_path: Path) -> Path:
         .replace("FILL-IN-BEFORE-REGISTRATION", thesis_launch.settings_sha256(SETTINGS_FILE))
         .replace("REPLACE_WITH_THE_THEORY_AUTHORS_PREDICTIONS", "no difference between sources")
     )
+    # The raw reference, registered once both cards are characterised (runbook).
+    config["conditioning"]["window_draws"] = 4096
+    config["conditioning"]["fingerprints"] = {config["conditioning"]["card"]: "a" * 64}
     path = tmp_path / "study.yaml"
     path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
     return path
@@ -306,7 +309,8 @@ def test_a_study_file_parses_into_a_full_configuration(client: TestClient) -> No
     # defaults the file leaves out are present, which is what the wizard needs
     assert config["judge"]["provider"] == "anthropic" and config["judge"]["max_tokens"] == 1024
     assert all("overrides" in card for card in config["cards"])
-    assert {arm["source"] for arm in config["arms"]} >= {"qrng", "prng_seeded", "prng_epsilon"}
+    assert {arm["source"] for arm in config["arms"]} == {"qrng", "prng_uniform", "prng_resample"}
+    assert config["conditioning"]["reference"] == "sliding"
     # the full form is itself a valid file and hashes the same
     again = client.post("/api/config/parse", json={"text": json.dumps(config)}).json()
     assert again["config_hash"] == body["config_hash"]
