@@ -212,6 +212,9 @@ class RunnerConfig:
     #: Worker processes of the group phase (``Settings.group_workers``). 0 computes the
     #: group values in the run's own thread.
     group_workers: int = 0
+    #: Judge calls under way at a time (``Settings.judge_concurrency``). The order in
+    #: which replies are judged and stored is the schedule's whatever this is.
+    judge_concurrency: int = 1
     #: How long an engine stream may stay silent before the engine is asked
     #: whether it froze the reply (spec 7.6); the client's read timeout.
     stream_idle_s: float = DEFAULT_TIMEOUT_S
@@ -1251,6 +1254,8 @@ class Orchestrator:
             self.study,
             self.secrets,
             vllm_origin=self.config.vllm_origin,
+            schedule_key=self.schedule_key(),
+            concurrency=self.config.judge_concurrency,
             sink=self.sink,
             transport=self._judge_transport,
             repo_root=self.config.repo_root,

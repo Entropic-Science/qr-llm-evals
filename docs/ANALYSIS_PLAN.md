@@ -741,6 +741,45 @@ arms of a set it left half done. A run started before the schedule has no
 run through Inspect are dispatched by Inspect, one arm after another, and are
 not interleaved.
 
+**Judging follows the same order.** After generation, the replies of a judged
+eval on the harness's own runner are judged matched set by matched set: the
+sets in the order above, the arms of a set in their order within it, over all
+arms that have a completed reply for the set (both observer modes, since
+nothing waits for an observer any more). An eval is never judged arm by arm.
+A judge phase takes hours, and whatever changes at the judge's provider in
+that time (load, a rate limit, the model behind a name) then reaches every
+arm alike instead of one arm after another. Several judge calls are under
+way at a time (`QR_EVALS_JUDGE_CONCURRENCY`, 4 unless the server is set up
+otherwise). They are started in that order and each row is written only after
+every earlier one, so the stored order, the flags and the stop rules are the
+same whatever the number is. A resumed run judges what is missing in the same
+order, and so does a run that was started before the schedule: its judge
+order is computed from its two hashes like any other. An eval that runs
+through Inspect is graded by Inspect while it is generated, one arm after
+another.
+
+The judge is sent the study's `judge` block and nothing else: the model id,
+the output limit, the thinking setting and, only when the study sets one, a
+temperature. Current Claude models refuse a temperature, so the default sends
+none; the judge's sampling is then the provider's and its replies cannot be
+reproduced call by call. A study with a `design` or a `conditioning` block
+must name a judge model that cannot move: a dated snapshot (an id that ends
+in `-YYYYMMDD`) or an id the provider publishes as fixed (`FIXED_JUDGE_MODELS`
+in `.ackend\src\qr_llm_evals\models\schema.py`; the default,
+`claude-haiku-5-5`, is such an id and has no dated snapshot). Every judge row
+stores the id that was asked for (`model`) and the id the judge's API named
+in its reply (`served_model`), so a provider that answers with another model
+leaves a trace on every row it judged. Nothing reads `served_model` yet: no
+table reports it and no check compares it.
+
+A call that the provider refuses for a rate limit (429) or because it is
+overloaded (529) is asked again after the wait its `retry-after` names, and
+every other call of the phase waits with it. A call that fails with a server
+error or cannot be delivered is asked again after 2 seconds, then 4, and so
+on up to 60, six times in all. Only then is the judgement stored without a
+reply (`failed`), which a resumed run asks again. None of this depends on
+what a reply says.
+
 The analysis of a run with a `schedule_version` writes the descriptive table
 `schedule_times` (`.\backend\src\qr_llm_evals\analysis\schedule_report.py`)
 from the completed generation rows: per arm and eval the first, median and

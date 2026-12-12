@@ -178,7 +178,7 @@ Evals that run through Inspect are dispatched by Inspect, one arm after another,
 |---|---|---|---|
 | qr\-llm | qr\_server | qr\-llm | UNPINNED |
 
-**Judge:** anthropic / claude\-haiku\-5\-5; temperature not sent \(the model fixes its own sampling\); output limit 1024 tokens; extended thinking off; rubric hash UNPINNED. The judge runs on the launching account's own Anthropic key. Judge must differ from target. An exact model string is frozen, never resolved through “latest” during analysis; native Anthropic has no promised deterministic seed control.
+**Judge:** anthropic / claude\-haiku\-5\-5; temperature not sent \(the model fixes its own sampling\); output limit 1024 tokens; extended thinking off; rubric hash UNPINNED. The judge runs on the launching account's own Anthropic key. Judge must differ from target. An exact model string is frozen, never resolved through “latest” during analysis; native Anthropic has no promised deterministic seed control. The model id is one that cannot move (a dated snapshot, or an id the provider publishes as fixed), and every judgement stores the model id the judge's API named in its reply. On the harness's own runner the replies of an eval are judged matched set by matched set in the order of the schedule (see Schedule), the arms of a set in their order within it and never arm by arm, so every arm's reply to a prompt is judged at the same time. Several judge calls may be under way at once; they are started and stored in that order. A call the provider refuses for a rate limit or a failure is asked again after a wait; a reply that was received is never asked again. An eval that runs through Inspect is graded while it is generated, one arm after another.
 
 **Narrative model:** qr\-llm / qr\-llm. Its summary is labelled LLM-written and must pass numeric verification against script-produced tables.
 
@@ -512,7 +512,7 @@ The consciousness/intention mechanism is a hypothesis, not an established physic
 - **config_hash:** f51d56edcc5edc9e295faa5b371bf79371126b53ef767117380870ddf73318e6
 - **plan_hash:** 3caea80299fec8e8c8b5e79f63fd103d3c84728310e19d72f1a75a789684bfd6
 - **cards_hash:** 85b017938c945b18f037dbfc25857fbc882b17c4387404db0be4ae1edbe947e3
-- **template_hash:** 72f7ddb19e97811421253451c0e4ba6dfd49a251aa138bd75676be91107bb7b5
+- **template_hash:** e86b7e691668cee99d39a9b0ba66fa70ebffd6ef609f49624c58f366c9581de8
 - **prereg_hash:** displayed separately as SHA-256 of these exact UTF-8 LF Markdown bytes; intentionally not embedded in its own preimage.
 
 ### Frozen study config

@@ -49,6 +49,7 @@ def _phase(tmp_path: Path) -> JudgePhase:
         _study(),
         _secrets(),
         vllm_origin="http://stub",
+        schedule_key=orch.schedule_key(),
         transport=StubJudge().transport,
         repo_root=FIXTURES,
         clock=lambda: NOW,

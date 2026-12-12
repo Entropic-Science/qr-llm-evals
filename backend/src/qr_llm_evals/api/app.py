@@ -90,14 +90,19 @@ def default_orchestrator_factory(
                 raise NeedsKeysError("anthropic")
             if any(message["role"] not in {"system", "user"} for message in messages):
                 raise ValueError("Inspect grader requires system/user messages")
-            client = judge_client(orch.study.judge, key, transport=judge_transport)
-            return client.judge(
-                JudgeRequest(
-                    system="\n\n".join(m["content"] for m in messages if m["role"] == "system"),
-                    user="\n\n".join(m["content"] for m in messages if m["role"] == "user"),
-                    judge_run_id=orch.store.run_id,
-                )
-            ).text
+            request = JudgeRequest(
+                system="\n\n".join(m["content"] for m in messages if m["role"] == "system"),
+                user="\n\n".join(m["content"] for m in messages if m["role"] == "user"),
+                judge_run_id=orch.store.run_id,
+            )
+            # Closed after the call: the client keeps a connection pool while it is open.
+            with judge_client(
+                orch.study.judge,
+                key,
+                transport=judge_transport,
+                should_stop=lambda: orch.control.aborted,
+            ) as client:
+                return client.judge(request).text
 
         overrides = orch._overrides_for(card.id)
         k = effective_k(card, overrides)
@@ -142,6 +147,7 @@ def default_orchestrator_factory(
             # One worker process: a distribution test over a prompt's replies takes
             # seconds of CPU, and the server's own thread stays free for requests.
             group_workers=1,
+            judge_concurrency=settings.judge_concurrency,
             freeze_max_s=settings.freeze_max_s,
         )
         return Orchestrator(

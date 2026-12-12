@@ -269,7 +269,7 @@ limited (see "Quotas and rate limits"); a stream over a limit is refused with
 | `observer.presence` | `{session_id, count}`: the number of observers present changed. Who is present is in the answer to an observer's own `POST /sessions/{id}/presence` |
 | `check.stopped` | `{run_id, rule, scope, scope_id, phase, at, sentence, recovery, counts, causes, sample_refs, resumed_at}`: a result check stopped the run. The data are the stored stop (a `Halt`, see "Result checks" below) plus `run_id`; `resumed_at` is `null`. Sent once per stop, at the moment the rule fires. The `run.state` event with `paused` follows when the requests under way have finished |
 | `quota.exhausted` | `{run_id, limit, used}` — the owner's token quota ran out and the run was paused; resuming needs a higher quota |
-| `analysis.progress` | analysis phase; also the judge phase and the group phase of a run (`phase` is `judge` or `group`, with the arm, the eval and the counts) |
+| `analysis.progress` | analysis phase; also the judge phase and the group phase of a run (`phase` is `judge` or `group`, with the eval and the counts; the group phase also names the arm) |
 | `error` | `{sample_ref?, message, code?}` |
 | `resync` | `{dropped}` — the stream's backlog (2 000 events, drop-oldest) overflowed; refetch `GET /runs/{id}` |
 
