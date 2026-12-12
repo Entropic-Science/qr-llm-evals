@@ -64,7 +64,22 @@ planning:
     qrng: {input: 20.0, output: 80.0}   # the lead's prices (server defaults, settings QR_EVALS_PRICE_*)
     prng: {input: 5.0, output: 20.0}    # seeded and bent arms
   judge_usd_per_million: {input: 0.10, output: 0.50}   # Claude Haiku 5.5 on the launcher's key (test 2: $0.005405 for 48,400 in, 1,088 out)
-  throughput_output_tokens_per_hour: [200000, 250000] # the lead: 4-5 hours per million generated tokens, all arms together
+  # Measured on the box in the canary run of 12 December 2026: three arms side by side, one
+  # stream each, at 13.4 generated tokens a second per arm (readiness measures 15.6 for one
+  # stream alone). 3 x 13.4 x 3600 = 144,720 tokens an hour for all arms together, which is
+  # 6.9 hours per million generated tokens. The lead's earlier figure of 4-5 hours per million
+  # (200,000 to 250,000 an hour) was never reached. Low and high end of the range; equal
+  # until a second measurement gives a spread.
+  throughput_output_tokens_per_hour: [144720, 144720]
+  # Mean generated tokens per reply in the same run, where they replace the registry's
+  # estimate until a calibration file gives the run's own. Each is a mean over the replies
+  # named, under the limit named; the share of that limit is what the run's report gave.
+  measured_output_tokens:
+    aime2026: 4091            # 60 replies, limit 16,000 (26% of it); 1 reply reached the limit
+    altered_state_meq: 945    # 60 replies, limit 1,500 (63%); 4 were cut, so a little low for the limit of 2,500
+    creative_diversity: 314   # 60 replies, limit 700 (45%); none cut
+    eq_bench: 459             # 41 replies, limit 800 (57%); 2 were cut, so a little low for the limit of 1,500
+    gpqa_diamond: 868         # 13 replies, limit 8,000 (11%); none cut
   # Judge tokens per call, measured in test 2 (120 calls on the probe: 48,400 input and 1,088
   # output tokens, so 403 in and 9 out a call): the rubric and framing are what is left of the
   # 403 after the 76-token reply and the 10-token query the probe's judge reads.
