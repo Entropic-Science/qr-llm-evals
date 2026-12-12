@@ -1096,6 +1096,24 @@ def test_mark_orphans_pauses_a_run_that_held_no_key() -> None:
     assert [(r.state, r.needs_keys) for r in written] == [("paused", False), ("paused", False)]
 
 
+async def test_the_run_view_shows_the_live_counters_before_the_file_has_them(
+    client: httpx.AsyncClient, harness: Harness
+) -> None:
+    """``run.json`` is written on a state change and every half minute. A page that opens in
+    between gets the counters the runner keeps in the index, which is what its events carry."""
+    launched = await _launch(client)
+    run_store = harness.store.find_run(launched["run_id"])
+    assert run_store is not None
+    assert run_store.read_run().progress.by_arm == {}
+    run_store.set_progress("qrng", "stub_free", done=3, total=12)
+    view = (await client.get(f"{API}/runs/{launched['run_id']}")).json()
+    assert view["run"]["progress"]["by_arm"] == {
+        "qrng": {"by_card": {"stub_free": {"done": 3, "total": 12, "aborted": 0}}}
+    }
+    # The file itself is not touched by a read.
+    assert run_store.read_run().progress.by_arm == {}
+
+
 # ── readiness route ───────────────────────────────────────────────────────────
 
 
