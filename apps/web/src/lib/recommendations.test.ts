@@ -205,13 +205,20 @@ describe("rate: repetitions", () => {
 describe("rate: control seeds", () => {
   const withSeeds = (keep: number[]): WizardStudyConfig => {
     const template = studyOneTemplate();
-    return { ...template, arms: template.arms.filter((arm) => arm.source !== "prng_seeded" || keep.includes(arm.study_seed ?? -1)) };
+    return { ...template, arms: template.arms.filter((arm) => arm.source !== "prng_uniform" || keep.includes(arm.study_seed ?? -1)) };
   };
+  const inEngine = (config: WizardStudyConfig): WizardStudyConfig => ({
+    ...config, arms: config.arms.map((arm) => (arm.source === "prng_uniform" ? { ...arm, source: "prng_seeded" as const } : arm)),
+  });
 
-  it("is invalid with one, custom with two and recommended from three", () => {
+  it("is invalid with one and recommended from two same-route controls on", () => {
     expect(rec(withSeeds([1]), "roster.seeds")).toMatchObject({ state: "invalid", value: "1 seed", stepId: "compare", nodeId: "deck:qr-llm/creative" });
-    expect(rec(withSeeds([1, 7]), "roster.seeds")).toMatchObject({ state: "custom", value: "2 seeds" });
-    expect(rec(withSeeds([1, 7, 42]), "roster.seeds")).toMatchObject({ state: "recommended", value: "3 seeds", recommended: "3" });
+    expect(rec(withSeeds([1, 7]), "roster.seeds")).toMatchObject({ state: "recommended", value: "2 seeds", recommended: "2 same-route" });
+    expect(rec(withSeeds([1, 7, 42]), "roster.seeds")).toMatchObject({ state: "recommended", value: "3 seeds" });
+  });
+
+  it("is the researcher's own choice with in-engine seeded controls, however many", () => {
+    expect(rec(inEngine(withSeeds([1, 7, 42])), "roster.seeds")).toMatchObject({ state: "custom", value: "3 seeds" });
   });
 
   it("has one per comparison", () => {
@@ -298,7 +305,7 @@ describe("rate: design", () => {
   });
 
   it("sizes the permutations on the difference tests, and on the seed-pair controls where those need more", () => {
-    const withSeeds = (extra: number[]) => withDesign({ ...template, seeds: [1, 7, 42, ...extra, 1001], arms: [...template.arms, ...extra.map((seed) => ({ id: `prng_seed_${seed}`, model: "qr-llm", sampling: "creative" as const, source: "prng_seeded" as const, study_seed: seed, deterministic: true }))] }, { alpha: 0.005 });
+    const withSeeds = (extra: number[]) => withDesign({ ...template, seeds: [1, 7, 42, ...extra, 1001], arms: [...template.arms, ...extra.map((seed) => ({ id: `prng_uniform_${seed}`, model: "qr-llm", sampling: "creative" as const, source: "prng_uniform" as const, study_seed: seed, deterministic: true }))] }, { alpha: 0.005 });
     const controls = (study: WizardStudyConfig) => draftHypotheses(study, cards).reduce((total, hypothesis) => total + hypothesis.negative_controls.length, 0);
     // Five control seeds: ten seed pairs for each of three outcomes. The three difference tests decide: 20 × 3 / 0.005.
     const five = withSeeds([2, 3]);

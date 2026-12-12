@@ -34,7 +34,9 @@ from typing import Any, Literal, get_args
 #: Version of the checks as a whole (kinds, rules, thresholds and the judge
 #: reader). Stored on a run at its first start and printed in the designed
 #: pre-registration. Raise it with any change that could flag or stop differently.
-CHECKS_VERSION = 1
+#: Version 2: the entropy rule watches every arm that draws from the entropy
+#: server (the quantum arm and its same-route controls), not the quantum arm alone.
+CHECKS_VERSION = 2
 #: Stored on every judge row. The reader is part of the checks, so one number covers both.
 JUDGE_READER_VERSION = CHECKS_VERSION
 
@@ -407,11 +409,12 @@ _RULE_SPECS: tuple[RuleSpec, ...] = (
         "entropy_degraded",
         ("generation",),
         ("arm",),
-        "the quantum source is degraded",
-        f"On a quantum arm, {ENTROPY_DEGRADED_STREAK} samples in a row were tainted for an "
-        f"engine fallback or a degraded quantum source, or {ENTROPY_PROBE_STREAK} samples in a "
-        "row started while the engine's entropy check already reported the source degraded "
-        "or could not be reached.",
+        "the entropy server is degraded",
+        "On an arm that draws from the entropy server (a quantum arm or a same-route control), "
+        f"{ENTROPY_DEGRADED_STREAK} samples in a row were tainted for an engine fallback or a "
+        f"degraded entropy server, or {ENTROPY_PROBE_STREAK} samples in a row started while "
+        "the engine's entropy check already reported the source degraded or could not be "
+        "reached.",
         "counts_start_again",
         "The tainted samples are complete. They stay in the run, they are excluded from the "
         "analysis under the registered rule, and Resume does not generate them again. Resume "
@@ -556,12 +559,13 @@ _SAW: dict[tuple[str, str], str] = {
         "Inspect cannot go on past a sample without a reply."
     ),
     ("entropy_degraded", "tainted"): (
-        "{in_a_row} samples in a row on the quantum arm {scope_id} were tainted for an engine "
-        "fallback or a degraded quantum source."
+        "{in_a_row} samples in a row on arm {scope_id}, which draws from the entropy server, "
+        "were tainted for an engine fallback or a degraded entropy server."
     ),
     ("entropy_degraded", "probe"): (
-        "{in_a_row} samples in a row on the quantum arm {scope_id} started while the engine's "
-        "entropy check reported the quantum source degraded or could not be reached."
+        "{in_a_row} samples in a row on arm {scope_id}, which draws from the entropy server, "
+        "started while the engine's entropy check reported the entropy server degraded or "
+        "could not be reached."
     ),
     ("tier0_failed", "arm"): (
         "{in_a_row} samples in a row on arm {scope_id} have no usable token records."
@@ -1170,7 +1174,7 @@ class Breaker:
 
     ::
 
-        breaker = Breaker(qrng_arms=["qrng"], judged_cards=["eval_awareness"], halts=run.halts)
+        breaker = Breaker(server_arms=["qrng"], judged_cards=["eval_awareness"], halts=run.halts)
         trip = breaker.feed_generation(GenerationOutcome(...))  # after the row is stored
         if trip is not None:
             halt = Halt(at=now, **trip.halt_fields())  # store.schema.Halt
@@ -1180,15 +1184,17 @@ class Breaker:
     def __init__(
         self,
         *,
-        qrng_arms: Iterable[str] = (),
+        server_arms: Iterable[str] = (),
         judged_cards: Iterable[str] = (),
         halts: Iterable[Any] = (),
     ) -> None:
-        """``qrng_arms``: arms whose source is the quantum device. ``judged_cards``: cards
-        with an LLM judge. ``halts``: the run's earlier halts, as records or mappings."""
+        """``server_arms``: arms whose bytes come from the entropy server, the quantum
+        arms and their same-route controls (``cards/arm_roles.server_drawn``).
+        ``judged_cards``: cards with an LLM judge. ``halts``: the run's earlier
+        halts, as records or mappings."""
         self._lock = threading.Lock()
         self._trip: Trip | None = None
-        self._qrng_arms = frozenset(qrng_arms)
+        self._server_arms = frozenset(server_arms)
         self._judged_cards = frozenset(judged_cards)
         self._spent_cards: dict[str, set[str]] = {rule: set() for rule in ONE_SHOT_CARD_RULES}
         self._spent_phases: set[str] = set()
@@ -1337,7 +1343,7 @@ class Breaker:
             )
 
     def _entropy_degraded(self, outcome: GenerationOutcome) -> Trip | None:
-        if outcome.arm_id not in self._qrng_arms:
+        if outcome.arm_id not in self._server_arms:
             return None
         arm = outcome.arm_id
         tainted = self._entropy_tainted.setdefault(arm, _Streak())

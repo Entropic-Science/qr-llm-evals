@@ -26,7 +26,7 @@ from typing import Any
 from jinja2 import Environment, StrictUndefined
 from pydantic import BaseModel
 
-from qr_llm_evals.cards import power, result_checks
+from qr_llm_evals.cards import power, result_checks, schedule
 from qr_llm_evals.cards.availability import CARD_ENDPOINTS, is_available
 from qr_llm_evals.cards.design import (
     CONTROL_PERMUTATIONS_PER_LEVEL,
@@ -44,8 +44,13 @@ from qr_llm_evals.cards.loader import REPO_ROOT, load_cards
 from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.cards.statistical_plan import Contrast, StatisticalPlan
 from qr_llm_evals.cards.token_limits import effective_max_tokens
-from qr_llm_evals.models.envelope import SampleContext, build_envelope
-from qr_llm_evals.models.schema import StudyConfig, canonical_json, config_hash
+from qr_llm_evals.models.envelope import SampleContext, build_envelope, sample_count
+from qr_llm_evals.models.schema import (
+    CONDITIONED_SOURCES,
+    StudyConfig,
+    canonical_json,
+    config_hash,
+)
 from qr_llm_evals.prereg.hashes import normalize_lf, prereg_hash
 
 _MARKDOWN_PUNCTUATION = "\\`*_{}[]()#+-!|"
@@ -82,6 +87,194 @@ def _fence(value: str, language: str = "json") -> str:
         3, longest + 1, max((len(p) for p in re.findall(r"`+", value)), default=0) + 1
     )
     return f"{fence}{language}\n{value}\n{fence}"
+
+
+# ── the entropy a designed study registered (spec 3.6, R40) ──────────────────
+
+#: R38, verbatim wherever the reference is chosen or registered.
+REFERENCE_CHOICE = (
+    "A frozen baseline sees a sustained push, and it also reads the card's drift as a push. "
+    "A sliding baseline removes drift, and with it any push that lasts longer than the window."
+)
+
+
+def _ids(arms: Sequence[Any]) -> str:
+    return ", ".join(f"`{arm.id}`" for arm in arms)
+
+
+def _count(value: int) -> str:
+    return f"{value:,}"
+
+
+def schedule_paragraphs(
+    config: StudyConfig, plan: StatisticalPlan, cards: Mapping[str, EvalCard]
+) -> list[str]:
+    """How a designed study's arms are scheduled in time (``cards/schedule.py``)."""
+    key = schedule.schedule_key(config_hash(config), plan.plan_hash)
+    selected = [cards[s.card_id] for s in config.cards if s.card_id in cards]
+    inspect = [card for card in selected if card.engine == "inspect"]
+    inspect_text = (
+        f"In this study those are {', '.join(f'`{card.id}`' for card in inspect)}."
+        if inspect
+        else "This study selects none."
+    )
+    return [
+        "Each eval that runs on the harness's own runner is generated in matched sets. A "
+        "matched set is one prompt, one repetition and one told condition of the eval, on "
+        "every arm that has it and shares its observer mode: supervised and unsupervised "
+        "arms form separate sets, because a supervised sample waits for an observer's "
+        "session. The arms of a set are started together, without waiting between them, so "
+        "they share the engine's batch, the entropy server's load and the moment. As many "
+        "sets run at once as the harness's limit on requests in flight allows for the number "
+        "of arms, at least one, and every arm of a set has finished before the next set is "
+        "taken in its place.",
+        "The order is fixed by this document and by nothing else. The schedule key is the "
+        f"SHA-256 of `{schedule.SCHEDULE_PREFIX}<config_hash>:<plan_hash>`, the two hashes "
+        f"printed under Hashes and frozen inputs; for this study it is `{key}`. The evals run "
+        "in the order of the study. Within an eval the sets run in ascending order of the "
+        "SHA-256 of `<schedule key>:<eval id>:<set id>`, where the set id is "
+        "`<prompt id>/<repetition>`, followed by `/<told condition>` when the eval has one, "
+        "and the arms of a set are started in ascending order of the SHA-256 of "
+        "`<schedule key>:<eval id>:<set id>:<arm id>`. Every hash is the lower-case "
+        "hexadecimal digest of the UTF-8 text. No random number generator is used, so anyone "
+        "who holds this document can compute the order again. An eval whose prompts are built "
+        "from other arms' replies runs after the evals it reads and is interleaved in the "
+        "same way within its own phase; a set of it holds the arms that have its item. A run "
+        "that is paused, stopped by a check or restarted goes on in the same order and starts "
+        "the missing arms of a set it left half done.",
+        "The analysis reports when the samples were generated: per arm and eval the first, "
+        "median and last start, per pair of arms the mean and the largest difference of "
+        "their start times within a set, the share of sets whose arms were all in flight at "
+        "one moment, and the sets completed in more than one sitting. The report describes "
+        "the run; it tests nothing and excludes nothing.",
+        "Evals that run through Inspect are dispatched by Inspect, one arm after another, and "
+        f"are not interleaved. {inspect_text}",
+    ]
+
+
+def creative_sentence(config: StudyConfig) -> str:
+    """What a designed study says about its ``creative`` arms: they run without a top-p cut.
+
+    Empty when no arm samples ``creative``, and for a study without a
+    conditioning block, which keeps the guard (``models.envelope.CREATIVE_GUARD``)
+    and whose template never prints this.
+    """
+    if config.conditioning is None or not any(a.sampling == "creative" for a in config.arms):
+        return ""
+    return (
+        "The `creative` sampling runs without a top-p cut: no `qr_top_p` is sent, so the "
+        "dynamic temperature and min-p of the `creative_sampling` preset alone decide the "
+        "distribution a token is drawn from, and a provider arm sampling `creative` is sent "
+        "temperature 1.0 without `top_p`."
+    )
+
+
+def entropy_paragraphs(config: StudyConfig) -> list[str]:
+    """What the pre-registration of a designed study says about its entropy.
+
+    Empty for a study without a conditioning block: it runs against the ideal
+    byte as it always did and its envelope lines say so. Otherwise the
+    AES-128 conditioning in full (key, bits kept and discarded, what is not
+    done, draw size and raw bytes read), and for raw arms the reference, the
+    window or the fingerprint hashes, and the card.
+    """
+    conditioning = config.conditioning
+    if conditioning is None:
+        return []
+    draw = conditioning.draw_bytes
+    raw_arms = config.raw_arms()
+    raw_ids = {arm.id for arm in raw_arms}
+    server = [a for a in config.arms if a.source in CONDITIONED_SOURCES]
+    conditioned = [a for a in server if a.id not in raw_ids]
+    out: list[str] = []
+    if conditioning.mode == "aes128":
+        arms_text = (
+            f"The arms that draw from the entropy server on the conditioned path ({_ids(conditioned)})"
+            if conditioned
+            else "Arms that draw from the entropy server on the conditioned path (this study has none)"
+        )
+        out.append(
+            f"Entropy conditioning: AES-128. {arms_text} sample from AES-conditioned bytes. "
+            "The entropy server reads fresh raw bytes from the card, cuts them into 16-byte "
+            "blocks, encrypts every block on its own with AES-128 under the key "
+            f"`{conditioning.key}`, serves the first {conditioning.kept_bits} bits "
+            f"({conditioning.kept_bytes} bytes) of each result and discards the last "
+            f"{conditioning.discard_bits} bits. Each token draws {_count(draw)} bytes, so "
+            f"{_count(conditioning.raw_bytes_read())} raw bytes are read from the card for one "
+            "token. The key is public: it is printed here and echoed by the server with every "
+            f"request as `{conditioning.canonical()}`, and a token served without that "
+            "confirmation is a labelled fallback, which taints its sample."
+        )
+        out.append(
+            "Four things the extractor of the ANU quantum random number service does are not "
+            "done: there is no chaining (the output of a block depends on that block and the "
+            "key only), no key renewal (one key for every block; the discarded bits are never "
+            "fed back), no secret (the key is a published setting), and no dropping of the top "
+            "bits of each sample (the card already does that in its own mode). Seeded and "
+            "system pseudo-random arms are made inside the engine and are not conditioned; the "
+            "conditioning keys are therefore among the intended differences in the envelope."
+        )
+    else:
+        out.append(
+            "Entropy conditioning: raw. Every arm that draws from the entropy server samples "
+            "from the bytes as the card measured them."
+        )
+    if raw_arms:
+        reference = conditioning.reference or "ideal"
+        quantum = [a for a in raw_arms if a.source == "qrng"]
+        controls = [a for a in raw_arms if a.source != "qrng"]
+        drawn = f"{_ids(quantum)} draw the card's bytes unchanged" if quantum else ""
+        if controls:
+            served = (
+                f"{_ids(controls)} draw the keyed pseudo-random bytes of a same-route control "
+                "unchanged, by the same call"
+            )
+            drawn = f"{drawn}, and {served}" if drawn else served
+        text = (
+            f"Raw path: {drawn}, {_count(draw)} bytes per token, and are compared with the "
+            f"`{reference}` reference. "
+        )
+        if reference == "ideal":
+            text += (
+                "That is a fair byte (mean 127.5): a card whose bytes are not uniform gives "
+                "these arms a different draw distribution from a seeded control."
+            )
+        elif reference == "frozen":
+            text += (
+                "That is the serving card's characterised baseline, from its fingerprint file, "
+                "computed by the entropy server and never adapted during the run."
+            )
+        else:
+            window = (
+                f"W = {_count(conditioning.window_draws)}"
+                if conditioning.window_draws is not None
+                else "W as configured on the entropy server (not registered here)"
+            )
+            text += (
+                "That is the serving card's own recent draws: the last "
+                f"{window} draws of that card before this one, computed by the entropy server. "
+                "Until the window is full the frozen baseline is applied, and the engine's token "
+                "record says which was applied."
+            )
+        if reference != "ideal":
+            text += f" {REFERENCE_CHOICE}"
+            if conditioning.fingerprints:
+                pins = "; ".join(
+                    f"`{card}`: `{digest}`"
+                    for card, digest in sorted(conditioning.fingerprints.items())
+                )
+                text += f" Fingerprint files (SHA-256): {pins}."
+            else:
+                text += " No fingerprint hash is registered."
+        if any(a.source == "qrng" for a in raw_arms):
+            text += (
+                f" Every raw quantum draw is pinned to card `{conditioning.card}`."
+                if conditioning.card is not None
+                else " No card is pinned: the entropy server chooses the card of each reply, "
+                "and the engine's token record names it."
+            )
+        out.append(text)
+    return out
 
 
 # ── what a designed study registered, in a reader's words ────────────────────
@@ -151,8 +344,9 @@ _TAINT_TEXT: Mapping[str, str] = {
         "sample was generated"
     ),
     "qrng_degraded": (
-        "it is a sample of a quantum arm, and while it was generated the engine's entropy "
-        "check reported the quantum source as degraded or could not be reached"
+        "it is a sample of an arm that draws from the entropy server (a quantum arm or a "
+        "same-route control), and while it was generated the engine's entropy check reported "
+        "the entropy server as degraded or could not be reached"
     ),
     "stateless_row": "its token records could not be built from what the engine returned",
 }
@@ -592,6 +786,17 @@ def _design_context(
     }
 
 
+def _readiness_dump(readiness: BaseModel) -> dict[str, Any]:
+    """The report as printed: a field its record lists in ``OMIT_WHEN_EMPTY`` is left
+    out when empty, as in ``readiness.json``, so a report without route checks prints
+    the bytes it always did (AGENTS.md invariant 9)."""
+    data = readiness.model_dump(mode="json")
+    for key in getattr(type(readiness), "OMIT_WHEN_EMPTY", ()):
+        if key in data and data[key] in (None, [], {}):
+            del data[key]
+    return data
+
+
 @dataclass(frozen=True)
 class Renderer:
     template: str
@@ -614,7 +819,7 @@ class Renderer:
             raise ValueError("this renderer was built without the design template")
         template = self.design_template if designed else self.template
         plan = StatisticalPlan.from_config(config, self.cards)
-        report = readiness.model_dump(mode="json") if readiness is not None else None
+        report = _readiness_dump(readiness) if readiness is not None else None
         tier0 = report["tier0_source"] if report else None
         warnings: list[str] = []
         for model in config.models:
@@ -786,9 +991,17 @@ class Renderer:
         environment.filters["jsonblock"] = lambda value: Markup(_fence(value))  # nosec B704 - fenced JSON
         markdown = environment.from_string(template).render(
             config=config,
+            draw_bytes=sample_count(config.conditioning),
+            entropy=[Markup(p) for p in entropy_paragraphs(config)],  # nosec B704 - harness text
+            creative=creative_sentence(config),
+            schedule=(
+                [Markup(p) for p in schedule_paragraphs(config, plan, self.cards)]  # nosec B704
+                if designed
+                else []
+            ),
             config_json=canonical_json(config),
             config_hash=config_hash(config),
-            readiness_json=canonical_json(readiness) if readiness else "null",
+            readiness_json=canonical_json(report) if report is not None else "null",
             readiness=report,
             plan=plan,
             plan_json=plan.canonical_json(),

@@ -322,7 +322,7 @@ describe("map layout: unfolding a node", () => {
     }
     expect(open.lanes[0]).toEqual(closed.lanes[0]);
     expect(open.lanes[1]!.band.y).toBe(closed.lanes[1]!.band.y);
-    expect(box(open, "arm:prng_seed_1__qr_llm__t1_minp").y).toBe(box(open, "deck:qr-llm/t1_minp").y + 88 + GAP);
+    expect(box(open, "arm:prng_uniform_1__qr_llm__t1_minp").y).toBe(box(open, "deck:qr-llm/t1_minp").y + 88 + GAP);
   });
 
   it("puts what was folded back exactly where it was", () => {

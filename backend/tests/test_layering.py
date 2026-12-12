@@ -148,3 +148,28 @@ def test_package_imports_side_effect_free() -> None:
     for sub in sorted(ALLOWED):
         if (SRC / sub / "__init__.py").exists():
             importlib.import_module(f"{PACKAGE}.{sub}")
+
+
+#: Modules of ``cards`` that import nothing of the harness, not even another
+#: module of ``cards``, so that any layer may use them (AGENTS.md layering table).
+STANDALONE: tuple[tuple[str, ...], ...] = (("cards", "arm_roles.py"),)
+
+
+def test_standalone_modules_import_nothing_internal() -> None:
+    for rel, target in _iter_module_imports():
+        if rel.parts in STANDALONE:
+            assert not target.startswith(PACKAGE), f"{rel}: imports internal {target}"
+
+
+def test_arm_roles_is_standard_library_only() -> None:
+    import sys
+
+    path = SRC.joinpath(*STANDALONE[0])
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    roots = {
+        target.split(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        for target in _import_targets(node, [PACKAGE, "cards"])
+    }
+    assert roots <= set(sys.stdlib_module_names) | {"__future__"}, roots

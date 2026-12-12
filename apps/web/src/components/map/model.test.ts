@@ -151,7 +151,7 @@ describe("the camera's places", () => {
     expect(currentNode(graph, order, null)).toBe(order[0]);
     expect(currentNode(graph, order, "family")).toBe("family");
     // A seeded run is folded into its deck.
-    expect(currentNode(graph, order, "arm:prng_seed_7")).toBe("deck:qr-llm/creative");
+    expect(currentNode(graph, order, "arm:prng_uniform_7")).toBe("deck:qr-llm/creative");
     expect(currentNode(graph, order, "no-such-node")).toBe(order[0]);
     expect(currentNode(graph, [], "study")).toBeNull();
   });
@@ -162,7 +162,7 @@ describe("the camera's places", () => {
     const story = layoutGraph(graph, NONE, "story");
     // A node that is still drawn is its own answer; one folded into a drawn node goes to that node.
     expect(nearestDrawn(graph, story.boxes, story.order, "test:H1", design.boxes["test:H1"])).toBe("test:H1");
-    expect(nearestDrawn(graph, design.boxes, design.order, "arm:prng_seed_7", undefined)).toBe("deck:qr-llm/creative");
+    expect(nearestDrawn(graph, design.boxes, design.order, "arm:prng_uniform_7", undefined)).toBe("deck:qr-llm/creative");
     // The Holm family has no holder: the nearest node by place is a test of its station.
     expect(story.boxes["family"]).toBeUndefined();
     expect(nearestDrawn(graph, story.boxes, story.order, "family", design.boxes["family"])).toBe("test:H1");

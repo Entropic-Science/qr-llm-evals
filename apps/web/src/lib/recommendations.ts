@@ -2,12 +2,12 @@ import type { Arm, EvalCard, HypothesisPlan, SampleSize } from "@qr-evals/contra
 import { recommendedRepetitions } from "./config-edits";
 import type { WizardStudyConfig } from "./config-store";
 import {
-  cardMargin, cellArms, compared, draftHypotheses, familySizes, formatG, laneKey, marginRefusal, metaFor, planPermutations,
+  cardMargin, cellControls, draftHypotheses, followsControlRecommendation, familySizes, formatG, laneKey, marginRefusal, metaFor, planPermutations,
   recommendDesign, sourceCells, type Cell,
 } from "./design";
 import { MARGIN_CAP_FRACTION, MARGIN_FLOOR_FRACTION, MIN_COMPLETENESS, POWER, REFERENCE_EFFECT } from "./power";
 import { problems, type Problem, type StepId } from "./problems";
-import { DEFAULT_SEEDS } from "./roster";
+import { RECOMMENDED_CONTROL_SEEDS } from "./roster";
 
 // How every setting of a study compares with what is recommended, as one list.
 //
@@ -190,18 +190,20 @@ function cardRecs(config: WizardStudyConfig, cards: readonly EvalCard[], registr
 }
 
 function seedRecs(config: WizardStudyConfig, cells: readonly Cell[]): Rec[] {
-  const rec = (count: number, nodeId: string): Rec => ({
-    path: "roster.seeds", label: "Control seeds", value: plural(count, "seed"), recommended: String(DEFAULT_SEEDS.length),
-    state: count < 2 ? "invalid" : count === 2 ? "custom" : "recommended",
-    have: `${plural(count, "seeded pseudo-random run")} per comparison.`,
+  // Two same-route controls on distinct seeds are recommended (R58a, `RECOMMENDED_CONTROL_SEEDS` of
+  // `cards/design.py`): they share the quantum arm's call, and their pair is the noise floor of the seed.
+  const rec = (count: number, follows: boolean, nodeId: string): Rec => ({
+    path: "roster.seeds", label: "Control seeds", value: plural(count, "seed"), recommended: `${RECOMMENDED_CONTROL_SEEDS} same-route`,
+    state: count < 2 ? "invalid" : follows ? "recommended" : "custom",
+    have: `${plural(count, "pseudo-random control run")} per comparison${follows ? ", same-route" : ""}.`,
     need: count < 2 ? "Each comparison needs at least 2." : `${plural((count * (count - 1)) / 2, "seed pair")} for the negative control.`,
-    basis: "Their mean is the comparison side; pairs of them are the negative control.",
+    basis: "Their mean is the comparison side; pairs of them are the negative control. Same-route controls draw by the quantum arm's own call, so the two sides differ in the source and the seed alone.",
     stepId: "compare", nodeId,
   });
-  if (cells.length === 0) return [rec(0, "study")];
+  if (cells.length === 0) return [rec(0, false, "study")];
   return cells.map((cell) => {
-    const seeds = cellArms(config, cell).filter((arm) => compared(arm, "prng_seeded")).map((arm) => arm.study_seed ?? null);
-    return rec(new Set(seeds).size, `deck:${laneKey(cell)}`);
+    const seeds = cellControls(config, cell).map((arm) => arm.study_seed ?? null);
+    return rec(new Set(seeds).size, followsControlRecommendation(config, cell), `deck:${laneKey(cell)}`);
   });
 }
 

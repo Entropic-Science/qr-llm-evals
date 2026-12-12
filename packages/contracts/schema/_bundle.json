@@ -455,10 +455,12 @@
         "source": {
           "enum": [
             "qrng",
+            "prng_uniform",
             "prng_seeded",
             "prng_system",
             "prng_epsilon",
             "prng_resample",
+            "prng_markov",
             "provider"
           ],
           "title": "Source",
@@ -476,7 +478,7 @@
             }
           ],
           "default": null,
-          "description": "Required for prng_seeded / prng_epsilon; per-request qr_seed is derived from it.",
+          "description": "Required for prng_seeded, prng_epsilon and prng_uniform; allowed for prng_resample and prng_markov, which are a contrast's control only with one. The per-request qr_seed is derived from it.",
           "title": "Study Seed"
         },
         "epsilon": {
@@ -527,6 +529,20 @@
           ],
           "default": null,
           "title": "Unavailable Reason"
+        },
+        "entropy": {
+          "anyOf": [
+            {
+              "const": "raw",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "'raw' puts this arm on the raw path in a study whose conditioning mode is aes128. Server-drawn sources only. Never serialized as null, so an arm without it keeps its bytes.",
+          "title": "Entropy"
         }
       },
       "required": [
@@ -1289,40 +1305,104 @@
     },
     "Conditioning": {
       "additionalProperties": false,
-      "description": "How entropy-server bytes are conditioned for every arm that draws them.\n\n``hash_truncate`` (the default of a new study): the server cuts its raw\nread into ``in_bytes`` blocks, hashes each on its own and serves the first\n``keep_bytes`` of each digest, so the amplifier sees uniform bytes whatever\nthe device's own byte distribution is. ``raw`` serves the measured bytes\nuntouched; the parameters are then unused and keep their defaults.\n\nTwo rules are fixed and mirror the server's: at most half of every digest\nis kept, and every block holds at least twice the bytes it yields.",
+      "description": "How entropy-server bytes reach every arm that draws them (spec 2.1, 3.6).\n\n``aes128`` (the default of a new study): the server reads fresh raw bytes,\ncuts them into 16-byte blocks, encrypts every block on its own with\nAES-128 under ``key`` and serves the first ``16 - discard_bits / 8`` bytes\nof each result. No chaining, no key renewal, no secret: the key is public.\n``raw`` serves the measured bytes untouched; the AES parameters are then\nunused and keep their defaults.\n\n``draw_bytes`` is what the amplifier draws per token, on both paths.\n``reference``, ``window_draws``, ``fingerprints`` and ``card`` describe the\nraw path (spec 5) and are allowed only in a study that has a raw arm;\nthey are never serialized as null, so a study without them keeps its bytes.",
       "properties": {
         "mode": {
-          "default": "hash_truncate",
+          "default": "aes128",
           "enum": [
             "raw",
-            "hash_truncate"
+            "aes128"
           ],
           "title": "Mode",
           "type": "string"
         },
-        "hash": {
-          "default": "sha256",
-          "enum": [
-            "sha256",
-            "sha512",
-            "sha3_256",
-            "blake2b"
-          ],
-          "title": "Hash",
+        "key": {
+          "default": "00000000000000000000000000000000",
+          "description": "AES-128 key: 32 hexadecimal characters, stored lower case. Public.",
+          "title": "Key",
           "type": "string"
         },
-        "in_bytes": {
-          "default": 128,
-          "maximum": 4096,
-          "minimum": 2,
-          "title": "In Bytes",
+        "discard_bits": {
+          "default": 80,
+          "description": "Bits thrown away of each 128-bit block: one of [64, 72, 80, 88, 96, 104, 112, 120].",
+          "title": "Discard Bits",
           "type": "integer"
         },
-        "keep_bytes": {
-          "default": 16,
+        "draw_bytes": {
+          "default": 4800,
+          "description": "Bytes the amplifier draws per token (qr_sample_count).",
           "minimum": 1,
-          "title": "Keep Bytes",
+          "title": "Draw Bytes",
           "type": "integer"
+        },
+        "reference": {
+          "anyOf": [
+            {
+              "enum": [
+                "ideal",
+                "frozen",
+                "sliding"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What a raw draw is compared with. Raw arms only.",
+          "title": "Reference"
+        },
+        "window_draws": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The entropy server's sliding window W this study registers. Sliding only.",
+          "title": "Window Draws"
+        },
+        "fingerprints": {
+          "anyOf": [
+            {
+              "patternProperties": {
+                "^[A-Za-z0-9][A-Za-z0-9_.-]*$": {
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                }
+              },
+              "propertyNames": {
+                "maxLength": 64
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Fingerprint file hash per card: the frozen reference and sliding's cold start.",
+          "title": "Fingerprints"
+        },
+        "card": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The card every raw quantum draw is pinned to.",
+          "title": "Card"
         }
       },
       "title": "Conditioning",
@@ -2678,6 +2758,28 @@
       "title": "FlagLegend",
       "type": "object"
     },
+    "Freezes": {
+      "additionalProperties": false,
+      "description": "How often, and for how long, the engine froze a research reply (spec 7.5, R51).\n\nWhile a person chats with the engine, qr-sampler holds research replies\nback between two tokens and writes a freeze row to the reply's token log\nwhen it lets one go on. A freeze is not a failure: it writes no taint and\nexcludes nothing.",
+      "properties": {
+        "count": {
+          "minimum": 1,
+          "title": "Count",
+          "type": "integer"
+        },
+        "total_ms": {
+          "minimum": 0,
+          "title": "Total Ms",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "count",
+        "total_ms"
+      ],
+      "title": "Freezes",
+      "type": "object"
+    },
     "GenerationRow": {
       "additionalProperties": false,
       "description": "One line of ``generations.jsonl``.",
@@ -2811,6 +2913,18 @@
         "request_id": {
           "title": "Request Id",
           "type": "string"
+        },
+        "freezes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Freezes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The freezes of the reply, from the freeze rows of its token log. Absent when there was none."
         }
       },
       "required": [
@@ -4420,7 +4534,9 @@
             "system_prng",
             "seeded_prng_biased",
             "resampled_prng",
-            "provider_prng"
+            "provider_prng",
+            "server_uniform_prng",
+            "server_markov_prng"
           ],
           "title": "Source Label",
           "type": "string"
@@ -4505,6 +4621,36 @@
         "pipeline_pinned": {
           "title": "Pipeline Pinned",
           "type": "boolean"
+        },
+        "conditioning": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the request asked of the entropy: the canonical conditioning string (aes128;<key>;<discard_bits>) or raw:<reference>. Absent on older rows.",
+          "title": "Conditioning"
+        },
+        "entropy_devices": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The distinct cards or controls that served the sample's tokens, in order of first use, from the engine's token log. Absent when the log names none.",
+          "title": "Entropy Devices"
         }
       },
       "required": [
@@ -4699,6 +4845,47 @@
       "title": "QuotaView",
       "type": "object"
     },
+    "ReadinessCheck": {
+      "additionalProperties": false,
+      "description": "One check of the entropy server's route, for one arm (spec 9.3).\n\nA check that fails makes its arm unavailable with the same text as reason.",
+      "properties": {
+        "name": {
+          "enum": [
+            "server_control",
+            "same_route_equivalence",
+            "route_test",
+            "raw_reference",
+            "conditioning_applied"
+          ],
+          "title": "Name",
+          "type": "string"
+        },
+        "arm_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9_]+$",
+          "title": "Arm Id",
+          "type": "string"
+        },
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "detail": {
+          "maxLength": 4000,
+          "title": "Detail",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "arm_id",
+        "ok",
+        "detail"
+      ],
+      "title": "ReadinessCheck",
+      "type": "object"
+    },
     "ReadinessReport": {
       "additionalProperties": false,
       "description": "Result of ``POST /api/readiness`` (spec §2.7).",
@@ -4763,6 +4950,22 @@
           ],
           "default": null,
           "title": "Measured Tps"
+        },
+        "checks": {
+          "description": "Checks of the entropy server's route; absent when the study needs none.",
+          "items": {
+            "$ref": "#/$defs/ReadinessCheck"
+          },
+          "title": "Checks",
+          "type": "array"
+        },
+        "warnings": {
+          "description": "Findings that leave every arm available.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
         },
         "prerequisites": {
           "description": "What the selected evals need and this machine does not have: a dataset file, an optional package, the sandbox service. Empty when nothing is missing.",
@@ -5084,6 +5287,29 @@
           "default": null,
           "description": "Version of the result checks the run started under; empty for a run made before result checks.",
           "title": "Checks Version"
+        },
+        "schedule_version": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Version of the interleaved schedule (cards/schedule.py) the run started under: its samples are generated in matched sets, in the order fixed by the config and plan hashes. Empty for a run started before the schedule; such a run keeps the per-arm loops when resumed.",
+          "title": "Schedule Version"
+        },
+        "sittings": {
+          "description": "When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets completed in more than one sitting. Empty for a run without a schedule_version.",
+          "items": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "title": "Sittings",
+          "type": "array"
         }
       },
       "required": [
@@ -6471,6 +6697,19 @@
           "description": "True when every archived run is withdrawn.",
           "title": "Withdrawn",
           "type": "boolean"
+        },
+        "unreadable": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Set when the frozen study cannot be read any more, with the reason (a study made with the retired hash conditioning). Its files and runs are listed as they are.",
+          "title": "Unreadable"
         }
       },
       "required": [
@@ -6972,6 +7211,196 @@
           ],
           "default": null,
           "title": "Is Fallback"
+        },
+        "entropy_device": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The card or control that served the draw.",
+          "title": "Entropy Device"
+        },
+        "conditioning": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Canonical string of the conditioning applied (conditioned draws only).",
+          "title": "Conditioning"
+        },
+        "keying": {
+          "anyOf": [
+            {
+              "maxLength": 16,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How a control keyed its bytes: seed, reply, nonce.",
+          "title": "Keying"
+        },
+        "sample_mean": {
+          "anyOf": [
+            {
+              "maximum": 255,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Mean of the draw's bytes, the amplifier's input.",
+          "title": "Sample Mean"
+        },
+        "ref_kind": {
+          "anyOf": [
+            {
+              "maxLength": 16,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Reference asked.",
+          "title": "Ref Kind"
+        },
+        "ref_applied": {
+          "anyOf": [
+            {
+              "maxLength": 16,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Reference that drove u (cold start: frozen).",
+          "title": "Ref Applied"
+        },
+        "ref_mean": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ref Mean"
+        },
+        "ref_se": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ref Se"
+        },
+        "z_frozen": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Z Frozen"
+        },
+        "z_sliding": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Z Sliding"
+        },
+        "ref_fingerprint": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "SHA-256 of the serving source's fingerprint.",
+          "title": "Ref Fingerprint"
+        },
+        "ref_window": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The server's window W.",
+          "title": "Ref Window"
+        },
+        "ref_fill": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Draws in the window.",
+          "title": "Ref Fill"
+        },
+        "choice_entropy": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Entropy in nats of the distribution the draw selected from.",
+          "title": "Choice Entropy"
         }
       },
       "required": [

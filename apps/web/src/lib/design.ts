@@ -3,6 +3,8 @@ import {
   type HypothesisPlan, type StudyConfig, type StudyDesign,
 } from "@qr-evals/contracts";
 import { MARGIN_CAP_FRACTION, MARGIN_FLOOR_FRACTION, PRECISION, mdeStandardized, rate, sdBound } from "./power";
+import { RECOMMENDED_CONTROL, RECOMMENDED_CONTROL_SEEDS, SAME_ROUTE_CONTROLS, controlPairs, controlsOf } from "./roster";
+import { itemsWithin } from "./estimates";
 import { limitStands } from "./token-limits";
 
 // From a study's design block to its hypotheses, in the browser.
@@ -205,9 +207,30 @@ export function epsilonArms(config: StudyConfig, cell: Cell, epsilon: number): A
   return cellArms(config, cell).filter((arm) => arm.source === "prng_epsilon" && same(arm.epsilon, epsilon));
 }
 
-/** The seeds of a comparison's seeded arms, available or not. */
+/** The seeds of a comparison's seeded control arms, in-engine or same-route, available or not. */
 export function controlSeeds(config: StudyConfig, cell: Cell): (number | null)[] {
-  return cellArms(config, cell).filter((arm) => arm.source === "prng_seeded").map((arm) => arm.study_seed ?? null);
+  return cellArms(config, cell)
+    .filter((arm) => arm.source === "prng_seeded" || (SAME_ROUTE_CONTROLS.has(arm.source) && (arm.study_seed ?? null) !== null))
+    .map((arm) => arm.study_seed ?? null);
+}
+
+/** The arms the comparison's first unobserved quantum arm is compared with (`cell_controls` of `cards/design.py`). */
+export function cellControls(config: StudyConfig, cell: Cell): Arm[] {
+  const quantum = cellArms(config, cell).find((arm) => compared(arm, "qrng"));
+  return quantum === undefined ? [] : controlsOf(quantum, config.arms, config.conditioning);
+}
+
+/** Controls of one kind on at least two distinct seeds (`_seed_pair_possible` of `cards/design.py`). */
+export function seedPairPossible(controls: readonly Arm[]): boolean {
+  const kinds = new Map<string, Set<number | null>>();
+  for (const arm of controls) kinds.set(arm.source, (kinds.get(arm.source) ?? new Set()).add(arm.study_seed ?? null));
+  return [...kinds.values()].some((seeds) => seeds.size >= 2);
+}
+
+/** Whether a comparison is held against at least two same-route controls on distinct seeds (R58a). */
+export function followsControlRecommendation(config: StudyConfig, cell: Cell): boolean {
+  const seeds = new Set(cellControls(config, cell).filter((arm) => arm.source === RECOMMENDED_CONTROL).map((arm) => arm.study_seed ?? null));
+  return seeds.size >= RECOMMENDED_CONTROL_SEEDS;
 }
 
 /** A comparison as prose names it. */
@@ -312,15 +335,21 @@ export function planContrasts(config: StudyConfig): Contrast[] {
     const add = (kind: Contrast["kind"], a: string[], b: string[], epsilon: number | null = null) => {
       if (a.length > 0 && b.length > 0) contrasts.push({ kind, model: cell[0], sampling: cell[1], a, b, epsilon });
     };
-    const seeded = prng.map((arm) => arm.id);
-    for (const arm of baseline.length > 0 ? baseline : qrng) add("source", [arm.id], seeded);
+    const ids = (arms: readonly Arm[]) => arms.map((arm) => arm.id);
+    // Each quantum arm against its controls: the same-route controls of its path and observer mode, else the seeded arms.
+    for (const arm of baseline.length > 0 ? baseline : qrng) add("source", [arm.id], ids(controlsOf(arm, group, config.conditioning)));
     prng.forEach((a, i) => {
       for (const b of prng.slice(i + 1)) {
         if ((a.study_seed ?? null) !== (b.study_seed ?? null)) add("seed_vs_seed", [a.id], [b.id]);
       }
     });
+    for (const [a, b] of controlPairs(group, config.conditioning)) add("seed_vs_seed", [a.id], [b.id]);
+    // A biased arm is held against the seeded arms; a comparison without any holds it against the controls of its
+    // unobserved quantum arm.
+    const first = baseline[0];
+    const positiveSide = prng.length > 0 ? prng : first === undefined ? [] : controlsOf(first, group, config.conditioning);
     for (const arm of group) {
-      if (arm.source === "prng_epsilon") add("epsilon", [arm.id], seeded, arm.epsilon ?? null);
+      if (arm.source === "prng_epsilon") add("epsilon", [arm.id], ids(positiveSide), arm.epsilon ?? null);
     }
     for (const arm of qrng) {
       if (observerMode(arm) === "supervised") for (const b of baseline) add("supervised", [arm.id], [b.id]);
@@ -391,7 +420,7 @@ function selectionsStand(config: StudyConfig, registry: ReadonlyMap<string, Eval
       if (!(lo <= k && k <= hi)) return false;
     }
     const items = selection.overrides?.items ?? null;
-    if (items !== null && !(Number.isInteger(items) && 1 <= items && items <= card.dataset.items)) return false;
+    if (items !== null && !(Number.isInteger(items) && itemsWithin(card, items))) return false;
     // A token limit on an eval that generates nothing, or one outside the eval's bounds, is refused too.
     const maxTokens = selection.overrides?.max_tokens ?? null;
     return maxTokens === null || limitStands(card.id, maxTokens);
@@ -471,10 +500,15 @@ export function draftHypotheses(config: StudyConfig, cards: readonly EvalCard[])
 
   // A cell is tested only where there is something to compare the quantum arm with.
   const cells = sourceCells(config).filter((cell) => index("source", cell).length > 0);
+  // The seed pairs among the arms the quantum arm is compared with.
+  const seedPairs = (cell: Cell) => {
+    const comparedWith = new Set(contrasts[index("source", cell)[0]!]!.b);
+    return index("seed_vs_seed", cell).filter((i) => [...contrasts[i]!.a, ...contrasts[i]!.b].every((id) => comparedWith.has(id)));
+  };
   const m = refs.length * cells.length;
   const mE = margins.filter(([margin]) => margin !== null).length * cells.length;
   // Every seed pair of every hypothesis: the family the negative control is corrected over.
-  const mControl = refs.length * cells.reduce((total, cell) => total + index("seed_vs_seed", cell).length, 0);
+  const mControl = refs.length * cells.reduce((total, cell) => total + seedPairs(cell).length, 0);
   const generations = generationsPerArm(config, registry);
 
   const hypotheses: HypothesisPlan[] = [];
@@ -507,7 +541,7 @@ export function draftHypotheses(config: StudyConfig, cards: readonly EvalCard[])
         test,
         sided: test === "mmd_hamming_permutation" ? "one_sided_upper" : "two_sided",
         contrast: source,
-        negative_controls: index("seed_vs_seed", cell),
+        negative_controls: seedPairs(cell),
         positive_control: positive[0] ?? null,
         margin,
         margin_source: marginSource,

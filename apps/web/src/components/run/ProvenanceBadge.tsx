@@ -9,6 +9,8 @@ const labels: Record<SourceLabel, string> = {
   seeded_prng_biased: "Biased seeded PRNG",
   resampled_prng: "Resampled device-pool PRNG",
   provider_prng: "Provider PRNG",
+  server_uniform_prng: "Same-route PRNG",
+  server_markov_prng: "Markov-model device PRNG",
 };
 
 export function ProvenanceBadge({ sourceLabel }: { sourceLabel: SourceLabel | null | undefined }) {

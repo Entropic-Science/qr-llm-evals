@@ -3,66 +3,84 @@ import type { Conditioning } from "@qr-evals/contracts";
 // Entropy conditioning: what the entropy server does to its raw bytes before it serves them to an arm.
 //
 // The rules mirror `Conditioning` in `backend/src/qr_llm_evals/models/schema.py`, which mirrors the entropy
-// server's own: at most half of every digest is kept, and every block holds at least twice the bytes it yields.
+// server's own: every 16-byte raw block is encrypted on its own with AES-128 under a public key, and of each
+// result the first bytes are served and the rest discarded. At least half of every block is discarded, in
+// whole bytes.
 
 export type ConditioningMode = NonNullable<Conditioning["mode"]>;
-export type ConditioningHash = NonNullable<Conditioning["hash"]>;
-export type ResolvedConditioning = Required<Conditioning>;
+export type RawReference = NonNullable<Conditioning["reference"]>;
+/** The block with every setting filled in. The keys of the raw path stay optional: absent means not set. */
+export type ResolvedConditioning = Required<Pick<Conditioning, "mode" | "key" | "discard_bits" | "draw_bytes">> & Conditioning;
 
-/** Digest size of each hash, in bytes. */
-export const DIGEST_BYTES: Readonly<Record<ConditioningHash, number>> = { sha256: 32, sha512: 64, sha3_256: 32, blake2b: 64 };
-export const HASH_LABELS: Readonly<Record<ConditioningHash, string>> = { sha256: "SHA-256", sha512: "SHA-512", sha3_256: "SHA3-256", blake2b: "BLAKE2b" };
-/** What a study's mode is called. The page shows it and offers no choice: raw comes from a study file only. */
-export const MODE_LABELS: Readonly<Record<ConditioningMode, string>> = {
-  hash_truncate: "Hashed: uniform bytes",
-  raw: "Raw: the device's measured bytes",
+/** Bytes of one AES block. */
+export const AES_BLOCK_BYTES = 16;
+/** Bits of each block that may be discarded: whole bytes, at least half of the block. */
+export const DISCARD_BITS_ALLOWED: readonly number[] = [64, 72, 80, 88, 96, 104, 112, 120];
+/** Bytes drawn per token by a study without the block (`LEGACY_SAMPLE_COUNT` in `models/envelope.py`). */
+export const LEGACY_DRAW_BYTES = 10_000;
+/** The refusal texts every repo of the stack shares. */
+export const HALF_RULE_MESSAGE = "Bits discarded must be a whole number of bytes between 64 and 120. Serving more than half of each block may compromise the integrity of the signal.";
+export const KEY_LENGTH_MESSAGE = "conditioning.key must be exactly 128 bits (32 hexadecimal characters).";
+/** R38, verbatim wherever a raw reference is shown. */
+export const REFERENCE_CHOICE = "A frozen baseline sees a sustained push, and it also reads the card's drift as a push. A sliding baseline removes drift, and with it any push that lasts longer than the window.";
+
+/** What a new study starts with: AES-128 under the zero key, 80 bits discarded, a 4,800-byte draw. */
+export const AES_DEFAULT: ResolvedConditioning = { mode: "aes128", key: "0".repeat(32), discard_bits: 80, draw_bytes: 4800 };
+
+/** Bits served of each block (48 at the default). */
+export function keptBits(discardBits: number): number {
+  return 128 - discardBits;
+}
+
+/** What a study's mode is called, with the numbers of its own settings. The page offers no choice of mode. */
+export function modeLabel(conditioning: Conditioning | null | undefined): string {
+  const { mode, discard_bits } = resolveConditioning(conditioning);
+  if (mode === "raw") return "Raw: the card's measured bytes";
+  return `AES-128: uniform bytes, ${keptBits(discard_bits)} of 128 bits kept`;
+}
+
+export const REFERENCE_LABELS: Readonly<Record<RawReference, string>> = {
+  ideal: "Ideal: a fair byte (mean 127.5)",
+  frozen: "Frozen: the serving card's characterised baseline",
+  sliding: "Sliding: the serving card's own recent draws",
 };
-/** The largest raw block one digest is computed over. */
-export const MAX_IN_BYTES = 4096;
-/** Bytes the amplifier draws per token: `SAMPLE_COUNT` in `models/envelope.py`, which the harness sends with every request. */
-export const BYTES_PER_TOKEN = 10_000;
-
-/** What a new study starts with. */
-export const HASHED_DEFAULT: ResolvedConditioning = { mode: "hash_truncate", hash: "sha256", in_bytes: 128, keep_bytes: 16 };
 
 /** The conditioning a study runs under. A study without the block is from before the setting and ran on raw bytes. */
 export function resolveConditioning(conditioning: Conditioning | null | undefined): ResolvedConditioning {
-  if (conditioning === null || conditioning === undefined) return { ...HASHED_DEFAULT, mode: "raw" };
-  return { ...HASHED_DEFAULT, ...conditioning };
+  if (conditioning === null || conditioning === undefined) return { ...AES_DEFAULT, mode: "raw", draw_bytes: LEGACY_DRAW_BYTES };
+  return { ...AES_DEFAULT, ...conditioning };
 }
 
-/** Raw device bytes read per byte served: 8 at the standard parameters, 1 for raw. */
-export function readRatio(conditioning: Conditioning | null | undefined): number {
-  const { mode, in_bytes, keep_bytes } = resolveConditioning(conditioning);
-  return mode === "raw" || !(keep_bytes >= 1) ? 1 : in_bytes / keep_bytes;
+/** Bytes the amplifier draws per token: the block's `draw_bytes`, 10,000 for a study without the block. */
+export function drawBytes(conditioning: Conditioning | null | undefined): number {
+  return resolveConditioning(conditioning).draw_bytes;
 }
 
-/** Raw device bytes read for one token of `BYTES_PER_TOKEN` bytes. */
+/** Raw card bytes read for one token: 12,800 at the defaults, the draw itself for raw. */
 export function rawBytesPerToken(conditioning: Conditioning | null | undefined): number {
-  const { mode, in_bytes, keep_bytes } = resolveConditioning(conditioning);
-  if (mode === "raw" || !(keep_bytes >= 1)) return BYTES_PER_TOKEN;
-  return Math.ceil(BYTES_PER_TOKEN / keep_bytes) * in_bytes;
+  const { mode, discard_bits, draw_bytes } = resolveConditioning(conditioning);
+  const kept = AES_BLOCK_BYTES - Math.floor(discard_bits / 8);
+  if (mode === "raw" || !(kept >= 1)) return draw_bytes;
+  return Math.ceil(draw_bytes / kept) * AES_BLOCK_BYTES;
 }
 
-/** What the server would refuse in the block, each with the study key it is about. Raw ignores the parameters. */
+/** What the server would refuse in the block, each with the study key it is about. Raw ignores the AES settings. */
 export function conditioningProblems(conditioning: Conditioning | null | undefined): { message: string; path: string }[] {
-  const { mode, hash, in_bytes, keep_bytes } = resolveConditioning(conditioning);
-  if (mode === "raw") return [];
+  if (conditioning === null || conditioning === undefined) return [];
+  const { mode, key, discard_bits, draw_bytes } = resolveConditioning(conditioning);
   const out: { message: string; path: string }[] = [];
-  const half = (DIGEST_BYTES[hash] ?? 32) / 2;
-  if (keep_bytes > half) {
-    out.push({
-      message: `Serving more than half of each digest may compromise the integrity of the signal; keep at most ${half} bytes of a ${HASH_LABELS[hash] ?? hash} digest.`,
-      path: "conditioning.keep_bytes",
-    });
-  } else if (!Number.isInteger(keep_bytes) || keep_bytes < 1) {
-    out.push({ message: "Hashed entropy keeps at least 1 whole byte of each digest.", path: "conditioning.keep_bytes" });
-  }
-  if (!Number.isInteger(in_bytes) || in_bytes < 2 * keep_bytes || in_bytes > MAX_IN_BYTES) {
-    out.push({
-      message: `Hashed entropy hashes blocks of ${in_bytes} raw bytes. A block holds at least twice the bytes kept from it (${2 * keep_bytes}) and at most ${MAX_IN_BYTES}.`,
-      path: "conditioning.in_bytes",
-    });
+  if (!/^[0-9A-Fa-f]{32}$/.test(key)) out.push({ message: KEY_LENGTH_MESSAGE, path: "conditioning.key" });
+  if (!DISCARD_BITS_ALLOWED.includes(discard_bits)) out.push({ message: HALF_RULE_MESSAGE, path: "conditioning.discard_bits" });
+  if (!Number.isInteger(draw_bytes) || draw_bytes < 1) {
+    out.push({ message: "conditioning.draw_bytes must be a whole number of bytes, at least 1.", path: "conditioning.draw_bytes" });
+  } else if (mode === "aes128" && DISCARD_BITS_ALLOWED.includes(discard_bits)) {
+    const kept = AES_BLOCK_BYTES - discard_bits / 8;
+    if (draw_bytes % kept !== 0) {
+      out.push({
+        message: `conditioning.draw_bytes (${draw_bytes}) must be a whole number of blocks: a multiple of the ${kept} bytes kept from each block.`,
+        path: "conditioning.draw_bytes",
+      });
+    }
   }
   return out;
 }

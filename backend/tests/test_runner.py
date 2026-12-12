@@ -172,6 +172,29 @@ def test_task_module_protocol_and_preambles() -> None:
     assert task.has_judge_prompt
 
 
+def test_a_study_may_raise_the_cap_of_a_derived_card_only() -> None:
+    """A derived card's ``items`` is a default cap a study may raise; elsewhere it is the list."""
+    from qr_llm_evals.cards.estimates import tokens_per_arm
+
+    cards = load_cards()
+    derived = cards["source_guessing_self_report"]
+    assert derived.dataset.scheme == "derived" and derived.dataset.items == 3600
+    assert derived.dataset.items_ceiling is None
+    items = [{"prompt_id": f"g{i}"} for i in range(8000)]
+    assert len(select_items(items, derived)) == 3600
+    assert len(select_items(items, derived, CardOverrides(items=7200))) == 7200
+    assert len(select_items(items[:5000], derived, CardOverrides(items=7200))) == 5000
+    assert len(select_items(items, derived, CardOverrides(items=100))) == 100
+    assert tokens_per_arm(derived, CardOverrides(items=7200)) == 2 * tokens_per_arm(derived)
+
+    fixed = cards["self_referential_probe"]
+    assert fixed.dataset.items_ceiling == fixed.dataset.items
+    with pytest.raises(ValueError, match="outside"):
+        tokens_per_arm(fixed, CardOverrides(items=fixed.dataset.items + 1))
+    with pytest.raises(TaskModuleError):
+        select_items([{"prompt_id": "p"}] * 3, fixed, CardOverrides(items=4))
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -422,7 +445,8 @@ def test_stub_engine_rejects_unknown_qr_keys(tmp_path: Path) -> None:
     assert len(orch.store.generations(halt.scope_id, "stub_free")) == 8
 
 
-def test_pause_is_honoured_at_the_item_boundary(tmp_path: Path) -> None:
+def test_pause_is_honoured_at_the_set_boundary(tmp_path: Path) -> None:
+    """A pause is tested before a matched set starts; the set already started finishes."""
     control = RunControl()
     sink = ListEventSink()
     engine = StubEngine(chunk_delay_s=0.02)
@@ -431,9 +455,11 @@ def test_pause_is_honoured_at_the_item_boundary(tmp_path: Path) -> None:
     thread = threading.Thread(target=orch.run_generation, daemon=True)
     thread.start()
     _wait_until(lambda: any(e.data.get("state") == "paused" for e in sink.of_type("run.state")))
-    _wait_until(lambda: len(sink.of_type("sample.finished")) == 1)
+    _wait_until(lambda: len(sink.of_type("sample.finished")) == len(ARMS))
     time.sleep(0.2)  # paused: nothing new must be dispatched meanwhile
-    assert len(sink.of_type("sample.started")) == 1
+    started = [e.data["sample_ref"] for e in sink.of_type("sample.started")]
+    assert len(started) == len(ARMS), "one matched set: every arm of it, nothing more"
+    assert len({ref.split("/", 2)[2] for ref in started}) == 1
     assert orch.run_record.state == "paused"
     control.resume()
     thread.join(timeout=20)
@@ -615,4 +641,6 @@ def test_without_a_log_directory_no_request_asks_for_a_log(tmp_path: Path) -> No
     _orchestrator(
         _run_store(tmp_path), StubEngine(on_request=record), max_inflight=1
     ).run_generation()
-    assert seen and not any("qr_token_log" in x or "qr_request_id" in x for x in seen)
+    assert seen and not any("qr_token_log" in x for x in seen)
+    # the reply's id is sent all the same (spec 6.1)
+    assert all(isinstance(x["qr_request_id"], str) for x in seen)

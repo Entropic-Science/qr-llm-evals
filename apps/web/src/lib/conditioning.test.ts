@@ -1,59 +1,84 @@
 import { describe, expect, it } from "vitest";
 import { setConditioning } from "./config-edits";
-import { HASHED_DEFAULT, conditioningProblems, rawBytesPerToken, readRatio, resolveConditioning } from "./conditioning";
+import {
+  AES_DEFAULT, DISCARD_BITS_ALLOWED, HALF_RULE_MESSAGE, KEY_LENGTH_MESSAGE, REFERENCE_CHOICE, conditioningProblems, drawBytes, keptBits, modeLabel,
+  rawBytesPerToken, resolveConditioning,
+} from "./conditioning";
 import { studyOneTemplate } from "./config-store";
 import { problems } from "./problems";
 
+// The contract every repo of the stack shares (spec 2.1), pinned as constants.
+const CONTRACT = {
+  defaultKey: "00000000000000000000000000000000",
+  defaultDiscardBits: 80,
+  discardBitsAllowed: [64, 72, 80, 88, 96, 104, 112, 120],
+  halfRule: "Bits discarded must be a whole number of bytes between 64 and 120. Serving more than half of each block may compromise the integrity of the signal.",
+  referenceChoice: "A frozen baseline sees a sustained push, and it also reads the card's drift as a push. A sliding baseline removes drift, and with it any push that lasts longer than the window.",
+};
+
 describe("entropy conditioning", () => {
-  it("starts a new study hashed with the standard parameters", () => {
-    expect(studyOneTemplate().conditioning).toEqual({ mode: "hash_truncate", hash: "sha256", in_bytes: 128, keep_bytes: 16 });
-    expect(HASHED_DEFAULT).toEqual(studyOneTemplate().conditioning);
+  it("starts a new study on AES-128 with the zero key, 80 bits discarded and a 4,800-byte draw", () => {
+    expect(studyOneTemplate().conditioning).toEqual({ mode: "aes128", key: "00000000000000000000000000000000", discard_bits: 80, draw_bytes: 4800 });
+    expect(AES_DEFAULT).toEqual(studyOneTemplate().conditioning);
   });
 
-  it("reads a study without the block as raw", () => {
+  it("uses the contract's names and texts", () => {
+    expect(AES_DEFAULT.key).toBe(CONTRACT.defaultKey);
+    expect(AES_DEFAULT.discard_bits).toBe(CONTRACT.defaultDiscardBits);
+    expect(DISCARD_BITS_ALLOWED).toEqual(CONTRACT.discardBitsAllowed);
+    expect(HALF_RULE_MESSAGE).toBe(CONTRACT.halfRule);
+    expect(REFERENCE_CHOICE).toBe(CONTRACT.referenceChoice);
+  });
+
+  it("names the mode with its own numbers", () => {
+    expect(modeLabel(AES_DEFAULT)).toBe("AES-128: uniform bytes, 48 of 128 bits kept");
+    expect(modeLabel({ ...AES_DEFAULT, discard_bits: 64 })).toBe("AES-128: uniform bytes, 64 of 128 bits kept");
+    expect(modeLabel({ mode: "raw" })).toBe("Raw: the card's measured bytes");
+    expect(keptBits(80)).toBe(48);
+  });
+
+  it("reads a study without the block as raw, at 10,000 bytes a token", () => {
     expect(resolveConditioning(undefined).mode).toBe("raw");
     expect(resolveConditioning(null).mode).toBe("raw");
+    expect(drawBytes(undefined)).toBe(10_000);
     expect(rawBytesPerToken(undefined)).toBe(10_000);
     expect(conditioningProblems(undefined)).toEqual([]);
   });
 
-  it("reads 80,000 raw bytes for a hashed token at the standard parameters", () => {
-    expect(readRatio(HASHED_DEFAULT)).toBe(8);
-    expect(readRatio({ ...HASHED_DEFAULT, in_bytes: 40 })).toBe(2.5);
-    expect(readRatio(undefined)).toBe(1);
-    expect(rawBytesPerToken(HASHED_DEFAULT)).toBe(80_000);
-    expect(rawBytesPerToken({ ...HASHED_DEFAULT, in_bytes: 64, keep_bytes: 8 })).toBe(80_000);
-    expect(rawBytesPerToken({ ...HASHED_DEFAULT, hash: "sha512", in_bytes: 256, keep_bytes: 32 })).toBe(80_128);
+  it("reads 12,800 raw bytes for a token at the defaults, and the draw itself for raw", () => {
+    expect(rawBytesPerToken(AES_DEFAULT)).toBe(12_800);
+    expect(rawBytesPerToken({ ...AES_DEFAULT, discard_bits: 64 })).toBe(9_600);
+    expect(rawBytesPerToken({ ...AES_DEFAULT, discard_bits: 120, draw_bytes: 4800 })).toBe(76_800);
+    expect(rawBytesPerToken({ ...AES_DEFAULT, mode: "raw" })).toBe(4800);
   });
 
-  it("names what the server would refuse", () => {
-    expect(conditioningProblems(HASHED_DEFAULT)).toEqual([]);
-    expect(conditioningProblems({ ...HASHED_DEFAULT, keep_bytes: 17 })).toEqual([{
-      message: "Serving more than half of each digest may compromise the integrity of the signal; keep at most 16 bytes of a SHA-256 digest.",
-      path: "conditioning.keep_bytes",
-    }]);
-    expect(conditioningProblems({ ...HASHED_DEFAULT, hash: "sha512", in_bytes: 128, keep_bytes: 33 })[0]?.message).toContain("keep at most 32 bytes of a SHA-512 digest");
-    expect(conditioningProblems({ ...HASHED_DEFAULT, keep_bytes: 16 })).toEqual([]);
-    expect(conditioningProblems({ ...HASHED_DEFAULT, keep_bytes: 0 }).map((problem) => problem.path)).toEqual(["conditioning.keep_bytes"]);
-    expect(conditioningProblems({ ...HASHED_DEFAULT, in_bytes: 31 }).map((problem) => problem.path)).toEqual(["conditioning.in_bytes"]);
-    expect(conditioningProblems({ ...HASHED_DEFAULT, hash: "sha512", keep_bytes: 32, in_bytes: 64 })).toEqual([]);
-    // Raw ignores the parameters.
-    expect(conditioningProblems({ mode: "raw", hash: "sha256", in_bytes: 1, keep_bytes: 99 })).toEqual([]);
+  it("refuses a discard below 64 bits or not in whole bytes, and a key of the wrong length", () => {
+    expect(conditioningProblems(AES_DEFAULT)).toEqual([]);
+    for (const discard_bits of [0, 56, 81, 128]) {
+      expect(conditioningProblems({ ...AES_DEFAULT, discard_bits })).toEqual([{ message: HALF_RULE_MESSAGE, path: "conditioning.discard_bits" }]);
+    }
+    for (const key of ["", "00", "0".repeat(31), "0".repeat(33), "g".repeat(32)]) {
+      expect(conditioningProblems({ ...AES_DEFAULT, key })).toEqual([{ message: KEY_LENGTH_MESSAGE, path: "conditioning.key" }]);
+    }
+    expect(conditioningProblems({ ...AES_DEFAULT, key: "000102030405060708090A0B0C0D0E0F" })).toEqual([]);
+    expect(conditioningProblems({ ...AES_DEFAULT, draw_bytes: 4801 }).map((problem) => problem.path)).toEqual(["conditioning.draw_bytes"]);
+    // 10,000 bytes is not a whole number of 6-byte blocks; raw has no blocks.
+    expect(conditioningProblems({ ...AES_DEFAULT, draw_bytes: 10_000 }).map((problem) => problem.path)).toEqual(["conditioning.draw_bytes"]);
+    expect(conditioningProblems({ mode: "raw", draw_bytes: 10_000 })).toEqual([]);
   });
 
   it("edits one setting and keeps the rest, and gives a study without the block one", () => {
     const template = studyOneTemplate();
-    expect(setConditioning(template, { keep_bytes: 8 }).conditioning).toEqual({ ...HASHED_DEFAULT, keep_bytes: 8 });
+    expect(setConditioning(template, { discard_bits: 64 }).conditioning).toEqual({ ...AES_DEFAULT, discard_bits: 64 });
     const legacy = { ...template, conditioning: null };
-    expect(setConditioning(legacy, { mode: "hash_truncate" }).conditioning).toEqual(HASHED_DEFAULT);
-    expect(setConditioning(legacy, { hash: "sha512" }).conditioning).toEqual({ ...HASHED_DEFAULT, mode: "raw", hash: "sha512" });
+    expect(setConditioning(legacy, { key: "1".repeat(32) }).conditioning).toEqual({ ...AES_DEFAULT, mode: "raw", draw_bytes: 10_000, key: "1".repeat(32) });
   });
 
-  it("lists a refused parameter among the study's problems, on the compare step", () => {
-    const bad = setConditioning(studyOneTemplate(), { keep_bytes: 20 });
+  it("lists a refused setting among the study's problems, on the compare step", () => {
+    const bad = setConditioning(studyOneTemplate(), { discard_bits: 56 });
     const found = problems(bad, []).filter((problem) => problem.code === "compare.conditioning");
     expect(found).toHaveLength(1);
-    expect(found[0]).toMatchObject({ severity: "error", stepId: "compare", path: "conditioning.keep_bytes" });
+    expect(found[0]).toMatchObject({ severity: "error", stepId: "compare", path: "conditioning.discard_bits", message: HALF_RULE_MESSAGE });
     expect(problems(studyOneTemplate(), []).some((problem) => problem.code === "compare.conditioning")).toBe(false);
   });
 });

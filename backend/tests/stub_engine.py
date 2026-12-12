@@ -26,6 +26,30 @@ status, a fixed text, another finish reason or none, a frame that is not JSON,
 tokens without a log-probability, reasoning text), or ``None`` for the normal
 deterministic reply.
 
+With ``token_log_dir`` set, a request that asks for its token log
+(``qr_token_log``) gets one written under its ``qr_request_id``, as qr-sampler
+writes it, with the fields the entropy server reports (spec 5.6): the serving
+card or control (``entropy_device``), the control's ``keying``, the applied
+``conditioning``, the draw's ``sample_mean`` and the reference fields. A seeded
+draw is the keyed generator of spec 2.6, so the in-engine ``seeded_prng`` and
+the server's ``qbert_prng_uniform`` give the same ``sample_mean`` and ``u_value``
+for one seed and position, as the real route does. Knobs make the server
+misbehave: ``devices`` (another serving source), ``keying``, ``conditioning``
+(another applied string), ``fingerprints`` / ``window_draws`` (what a raw read
+reports), ``cold_start`` (sliding asked, frozen applied) and ``route_broken``
+(the server's control draws other bytes than the engine). Every token row
+carries ``choice_entropy`` (ln 2 for the two equal candidates), as qr-sampler
+writes it; ``choice_entropy=None`` writes rows without it, as older logs are.
+
+Freezes (spec 7.5): ``freezes`` maps a request id to ``(k, seconds)``. The
+stream of that request holds back before token ``k`` for that long, while the
+health route reports ``interactive_active: true`` and ``research_frozen`` (the
+number of requests held back); its token log gets the freeze row
+``{"event": "freeze", "token_index": k, "frozen_ms": ...}`` before token
+``k``'s row, as qr-sampler writes it. ``stalls`` does the same silence without
+a freeze (the health route reports none), and ``health_down`` makes the
+health route answer ``503``.
+
 ``StubJudge`` is the Anthropic Messages API twin: ``SCORE: <n>`` derived from
 the user text, with ``fail_first`` calls answering ``500``. Its ``script``
 answers one call with a :class:`JudgeSay` (a status, a text, a stop reason).
@@ -38,14 +62,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import random
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
+import numpy as np
 
 #: Per-request ``qr_*`` keys the real plugin accepts (mirror of qr-sampler's allowlist).
 ALLOWED_QR_KEYS: frozenset[str] = frozenset(
@@ -62,15 +89,17 @@ ALLOWED_QR_KEYS: frozenset[str] = frozenset(
         "qr_entropy_prefetch",
         "qr_sample_count",
         "qr_conditioning_mode",
-        "qr_conditioning_hash",
-        "qr_conditioning_in_bytes",
-        "qr_conditioning_keep_bytes",
+        "qr_conditioning_key",
+        "qr_conditioning_discard_bits",
+        "qr_reference",
+        "qr_entropy_card",
         "qr_top_p",
         "qr_min_p_base",
         "qr_fixed_temperature",
         "qr_temperature_strategy",
         "qr_token_log",
         "qr_request_id",
+        "qr_request_class",
     }
 )
 
@@ -118,27 +147,67 @@ def _sse(obj: dict[str, Any]) -> bytes:
     return b"data: " + json.dumps(obj, ensure_ascii=False).encode("utf-8") + b"\n\n"
 
 
+#: A silence before one frame: ``(seconds, on_start, on_end)``.
+Pause = tuple[float, Callable[[], None], Callable[[], None]]
+
+
 class _FrameStream(httpx.SyncByteStream):
     """Yields SSE frames with an optional delay; records early close."""
 
     def __init__(
-        self, frames: list[bytes], delay_s: float, on_close_early: Callable[[], None]
+        self,
+        frames: list[bytes],
+        delay_s: float,
+        on_close_early: Callable[[], None],
+        pauses: Mapping[int, Pause] | None = None,
     ) -> None:
         self._frames = frames
         self._delay = delay_s
         self._on_close_early = on_close_early
+        self._pauses = dict(pauses or {})
         self._done = False
 
     def __iter__(self) -> Iterator[bytes]:
-        for frame in self._frames:
+        for index, frame in enumerate(self._frames):
             if self._delay:
                 time.sleep(self._delay)
+            pause = self._pauses.get(index)
+            if pause is not None:
+                seconds, on_start, on_end = pause
+                on_start()
+                try:
+                    time.sleep(seconds)
+                finally:
+                    on_end()
             yield frame
         self._done = True
 
     def close(self) -> None:
         if not self._done:
             self._on_close_early()
+
+
+#: The serving source each wire source type reports, as Qbert0G names it.
+SERVER_DEVICES: dict[str, str] = {
+    "quantum_grpc": "dragonfly-0",
+    "qbert_prng_uniform": "prng_uniform",
+    "qbert_prng_resample": "prng_resample",
+    "qbert_prng_markov": "prng_markov",
+}
+#: Standard deviation of one uniform byte (the ideal reference).
+BYTE_STD = math.sqrt((256**2 - 1) / 12)
+#: Draw size when the request names none (qr-sampler's default).
+DEFAULT_SAMPLE_COUNT = 4800
+
+
+def keyed_block(seed: int, position: int, n: int) -> bytes:
+    """The keyed generator of spec 2.6: ``n`` bytes for ``(seed, position)``."""
+    gen = np.random.Generator(np.random.Philox(key=seed, counter=[0, 0, 0, position]))
+    return gen.bytes(n)
+
+
+def _phi(z: float) -> float:
+    return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
 
 
 class StubEngine:
@@ -154,6 +223,18 @@ class StubEngine:
         allowed_qr_keys: frozenset[str] = ALLOWED_QR_KEYS,
         source_type: str = "quantum_grpc",
         script: Callable[[dict[str, Any]], Reply | None] | None = None,
+        token_log_dir: Path | None = None,
+        devices: Mapping[str, str] | None = None,
+        keying: str | None = None,
+        conditioning: str | None = None,
+        fingerprints: Mapping[str, str] | None = None,
+        window_draws: int = 4096,
+        cold_start: bool = False,
+        route_broken: bool = False,
+        freezes: Mapping[str, tuple[int, float]] | None = None,
+        stalls: Mapping[str, tuple[int, float]] | None = None,
+        health_down: bool = False,
+        choice_entropy: float | None = math.log(2),
     ) -> None:
         self.n_tokens = n_tokens
         self.chunk_delay_s = chunk_delay_s
@@ -164,6 +245,19 @@ class StubEngine:
         self.allowed_qr_keys = allowed_qr_keys
         self.source_type = source_type
         self.script = script
+        self.token_log_dir = token_log_dir
+        self.devices = {**SERVER_DEVICES, **(devices or {})}
+        self.keying = keying
+        self.conditioning = conditioning
+        self.fingerprints = dict(fingerprints or {})
+        self.window_draws = window_draws
+        self.cold_start = cold_start
+        self.route_broken = route_broken
+        self.freezes = dict(freezes or {})
+        self.stalls = dict(stalls or {})
+        self.health_down = health_down
+        self.choice_entropy = choice_entropy
+        self.frozen_now = 0
         self.requests: list[dict[str, Any]] = []
         self.closed_early: set[str] = set()
         self.health_reads = 0
@@ -190,6 +284,10 @@ class StubEngine:
         return httpx.Response(404, json={"error": {"message": "not found"}})
 
     def _health(self) -> httpx.Response:
+        if self.health_down:
+            with self._lock:
+                self.health_reads += 1
+            return httpx.Response(503, json={"error": {"message": "unavailable"}})
         with self._lock:
             self.health_reads += 1
             degraded = bool(self._degraded_pending)
@@ -200,6 +298,8 @@ class StubEngine:
                 "currently_degraded": degraded,
                 "fallback_count": self.fallback_count,
                 "source_type": self.source_type,
+                "interactive_active": self.frozen_now > 0,
+                "research_frozen": self.frozen_now,
             }
         return httpx.Response(200, json=body)
 
@@ -236,6 +336,7 @@ class StubEngine:
         # Subclasses in other tests override ``_frames(body)``; only a scripted
         # request needs the second argument.
         frames = self._frames(body) if reply is None else self._frames(body, reply)
+        self._write_token_log(body, reply)
 
         def on_close_early() -> None:
             with self._lock:
@@ -243,9 +344,42 @@ class StubEngine:
                 self._in_flight.discard(ref)
 
         stream = _FrameStreamFinishing(
-            frames, self.chunk_delay_s, on_close_early, lambda: self._finish(ref)
+            frames,
+            self.chunk_delay_s,
+            on_close_early,
+            lambda: self._finish(ref),
+            pauses=self._pauses(body, reply, ref),
         )
         return httpx.Response(200, stream=stream, headers={"content-type": "text/event-stream"})
+
+    def _pauses(self, body: dict[str, Any], reply: Reply | None, ref: str) -> dict[int, Pause]:
+        """The silences of this request's stream, by the frame they come before."""
+        thinking = bool((body.get("chat_template_kwargs") or {}).get("enable_thinking"))
+        first_token = (2 if thinking else 0) + (1 if reply is not None and reply.thinking else 0)
+        malformed = reply is not None and reply.malformed
+        pauses: dict[int, Pause] = {}
+
+        def frozen(delta: int) -> Callable[[], None]:
+            def change() -> None:
+                with self._lock:
+                    self.frozen_now += delta
+
+            return change
+
+        def nothing() -> None:
+            return None
+
+        freeze = self.freezes.get(ref)
+        if freeze is not None:
+            k, seconds = freeze
+            index = first_token + k + (1 if malformed and k > 0 else 0)
+            pauses[index] = (seconds, frozen(1), frozen(-1))
+        stall = self.stalls.get(ref)
+        if stall is not None:
+            k, seconds = stall
+            index = first_token + k + (1 if malformed and k > 0 else 0)
+            pauses[index] = (seconds, nothing, nothing)
+        return pauses
 
     def _finish(self, ref: str) -> None:
         with self._lock:
@@ -266,6 +400,110 @@ class StubEngine:
                 if xargs.get("qr_bypass") and "qr_seed" in xargs:
                     problems.append("qr_seed is not allowed with qr_bypass")
         return problems
+
+    # ── token log (spec 5.6) ──────────────────────────────────────────────
+
+    def fingerprint_of(self, device: str) -> str:
+        """The fingerprint hash the server reports for ``device``."""
+        return self.fingerprints.get(device) or hashlib.sha256(device.encode()).hexdigest()
+
+    def _write_token_log(self, body: dict[str, Any], reply: Reply | None) -> None:
+        xargs = body.get("vllm_xargs") or {}
+        if self.token_log_dir is None or not xargs.get("qr_token_log"):
+            return
+        n = self._token_count(body, reply)
+        rows = [self.token_row(xargs, i) for i in range(n)]
+        freeze = self.freezes.get(str(body.get("request_id")))
+        if freeze is not None:
+            k, seconds = freeze
+            event = {"event": "freeze", "token_index": k, "frozen_ms": int(seconds * 1000)}
+            rows.insert(min(k, len(rows)), event)
+        name = str(xargs.get("qr_request_id") or body.get("request_id")).replace("/", "__")
+        self.token_log_dir.mkdir(parents=True, exist_ok=True)
+        lines = "".join(json.dumps(row) + "\n" for row in rows)
+        (self.token_log_dir / f"{name}.jsonl").write_text(lines, encoding="utf-8", newline="\n")
+
+    def _token_count(self, body: dict[str, Any], reply: Reply | None) -> int:
+        if reply is not None and reply.text is not None:
+            return len(reply.text.split(" ")) if reply.text else 0
+        max_tokens = int(body.get("max_tokens") or self.n_tokens)
+        return min(self.n_tokens, max_tokens) if max_tokens > 0 else self.n_tokens
+
+    def token_row(self, xargs: Mapping[str, Any], index: int) -> dict[str, Any]:
+        """One token's row as qr-sampler writes it for this request."""
+        source = str(xargs.get("qr_entropy_source_type", "quantum_grpc"))
+        count = int(xargs.get("qr_sample_count") or DEFAULT_SAMPLE_COUNT)
+        seed = xargs.get("qr_seed")
+        server = source in SERVER_DEVICES
+        device = (
+            str(xargs.get("qr_entropy_card") or self.devices[source])
+            if source == "quantum_grpc"
+            else self.devices.get(source)
+        )
+        if isinstance(seed, int) and source in ("seeded_prng", "qbert_prng_uniform"):
+            block = keyed_block(seed, index, count)
+            if server and self.route_broken:
+                block = keyed_block(seed + 1, index, count)
+        else:
+            digest = hashlib.sha256(f"{xargs.get('qr_request_id')}/{index}".encode()).digest()
+            block = np.random.default_rng(int.from_bytes(digest[:8], "big")).bytes(count)
+        mean = float(np.frombuffer(block, dtype=np.uint8).mean())
+        reference = str(xargs.get("qr_reference") or "ideal")
+        raw = xargs.get("qr_conditioning_mode", "raw") == "raw"
+        ref_mean = float(xargs.get("qr_population_mean", 127.5))
+        ref_se = BYTE_STD / math.sqrt(count)
+        applied = reference
+        tracked = server and raw and device is not None
+        z = (mean - 127.5) / ref_se
+        if reference in ("frozen", "sliding") and tracked:
+            applied = "frozen" if (reference == "sliding" and self.cold_start) else reference
+            ref_mean = 127.5
+        u = min(max(_phi((mean - ref_mean) / ref_se), 1e-12), 1 - 1e-12)
+        row: dict[str, Any] = {
+            "token_index": index,
+            "token_id": 100 + index,
+            "timestamp_ns": 1_000 + index,
+            "u_value": u,
+            "cdf_lo": 0.0,
+            "cdf_hi": 1.0,
+            "token_rank": 0,
+            "token_prob": 0.5,
+            "temperature_used": 1.0,
+            "min_p_used": 0.0,
+            "num_candidates": 2,
+            "entropy_is_fallback": False,
+            "sample_mean": mean,
+            "sample_count": count,
+            "entropy_device": device,
+            "keying": (
+                (self.keying or ("seed" if isinstance(seed, int) else "reply"))
+                if server and source != "quantum_grpc"
+                else None
+            ),
+            "ref_kind": reference,
+            "ref_applied": applied,
+            "ref_mean": ref_mean,
+            "ref_se": ref_se,
+            "z_frozen": z if tracked else None,
+            "z_sliding": z if tracked else None,
+            "ref_fingerprint": self.fingerprint_of(device) if tracked and device else None,
+            "ref_window": self.window_draws if tracked else None,
+            "ref_fill": (self.window_draws // 2 if self.cold_start else self.window_draws)
+            if tracked
+            else None,
+        }
+        if self.choice_entropy is not None:
+            # Two equal candidates: ln 2 nats. ``None`` writes a log as
+            # qr-sampler did before it reported the field.
+            row["choice_entropy"] = self.choice_entropy
+        if not raw and server:
+            row["conditioning"] = self.conditioning or (
+                f"aes128;{str(xargs.get('qr_conditioning_key')).lower()};"
+                f"{xargs.get('qr_conditioning_discard_bits')}"
+            )
+        if index == 0:
+            row["entropy_source_used"] = source
+        return row
 
     # ── content ───────────────────────────────────────────────────────────
 
@@ -341,8 +579,9 @@ class _FrameStreamFinishing(_FrameStream):
         delay_s: float,
         on_close_early: Callable[[], None],
         on_finish: Callable[[], None],
+        pauses: Mapping[int, Pause] | None = None,
     ) -> None:
-        super().__init__(frames, delay_s, on_close_early)
+        super().__init__(frames, delay_s, on_close_early, pauses)
         self._on_finish = on_finish
 
     def __iter__(self) -> Iterator[bytes]:
@@ -453,4 +692,12 @@ class StubJudge:
         )
 
 
-__all__ = ["ALLOWED_QR_KEYS", "JudgeSay", "Reply", "StubEngine", "StubJudge"]
+__all__ = [
+    "ALLOWED_QR_KEYS",
+    "SERVER_DEVICES",
+    "JudgeSay",
+    "Reply",
+    "StubEngine",
+    "StubJudge",
+    "keyed_block",
+]

@@ -30,7 +30,7 @@ CTX = SampleContext(card_id="creative_diversity", prompt_id="p0001", epoch=0, ma
 
 def _arm(source: str, **kw: Any) -> Arm:
     extra: dict[str, Any] = {}
-    if source in ("prng_seeded", "prng_epsilon"):
+    if source in ("prng_seeded", "prng_epsilon", "prng_uniform"):
         extra["study_seed"] = 7
     if source == "prng_epsilon":
         extra["epsilon"] = 0.01
@@ -82,6 +82,8 @@ def test_label_table_is_the_spec_table() -> None:
         "prng_epsilon": "seeded_prng_biased",
         "prng_resample": "resampled_prng",
         "provider": "provider_prng",
+        "prng_uniform": "server_uniform_prng",
+        "prng_markov": "server_markov_prng",
     }
 
 

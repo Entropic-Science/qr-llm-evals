@@ -127,7 +127,7 @@ def test_design_fixture_covers_the_contract(payload: dict[str, Any]) -> None:
     # browser holds itself to (``problem_codes``) is the backend's own.
     assert payload["problem_codes"] == list(design.PROBLEM_CODES)
     assert codes == set(design.PROBLEM_CODES)
-    assert len(set(design.PROBLEM_CODES)) == len(design.PROBLEM_CODES) == 22
+    assert len(set(design.PROBLEM_CODES)) == len(design.PROBLEM_CODES) == 25
     messages = {problem["message"] for case in cases.values() for problem in case["problems"]}
     # Both forms of an override out of bounds, and every reason a margin is refused.
     for ending in (

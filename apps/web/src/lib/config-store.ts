@@ -1,6 +1,6 @@
 import { StudyConfigSchema, type StudyConfig } from "@qr-evals/contracts";
 import studyOneDesignedJson from "../../../../packages/contracts/fixtures/study1.designed.json";
-import { HASHED_DEFAULT } from "./conditioning";
+import { AES_DEFAULT } from "./conditioning";
 import { DEFAULT_JUDGE } from "./judge";
 
 export type WizardStudyConfig = StudyConfig & { title: string };
@@ -42,6 +42,12 @@ export function parseStudyConfig(value: unknown): WizardStudyConfig | null {
   for (const selection of config.cards) {
     if (selection.overrides && (selection.overrides.max_tokens ?? null) === null) delete selection.overrides.max_tokens;
   }
+  // The same holds of an arm's raw entropy and of the raw path's keys of the conditioning block.
+  for (const arm of config.arms) if ((arm.entropy ?? null) === null) delete arm.entropy;
+  const block = config.conditioning;
+  if (block) {
+    for (const key of ["reference", "window_draws", "fingerprints", "card"] as const) if ((block[key] ?? null) === null) delete block[key];
+  }
   return config;
 }
 
@@ -78,7 +84,11 @@ export function studyOneTemplate(): WizardStudyConfig {
   source.arms = [
     { id: "qrng_supervised", model: "qr-llm", sampling: "creative", source: "qrng", deterministic: true, observer_mode: "supervised" },
     { id: "qrng_unsupervised", model: "qr-llm", sampling: "creative", source: "qrng", deterministic: true },
-    ...[1, 7, 42].map((seed) => ({ id: `prng_seed_${seed}`, model: "qr-llm", sampling: "creative", source: "prng_seeded", study_seed: seed, deterministic: true })),
+    // Same-route controls on Study 1's three seeds (R58a asks for at least two): pseudo-random bytes from the
+    // entropy server, drawn by the quantum arm's own call, so the two sides differ in the source and the seed
+    // alone. Three, as in the designed fixture, whose sample sizes are rated on three. In-engine seeded arms stay
+    // selectable in the comparison panel.
+    ...[1, 7, 42].map((seed) => ({ id: `prng_uniform_${seed}`, model: "qr-llm", sampling: "creative", source: "prng_uniform", study_seed: seed, deterministic: true })),
     ...([0.01, 0.03, 0.10] as const).map((epsilon) => ({ id: `prng_epsilon_0${String(epsilon * 100).padStart(2, "0")}`, model: "qr-llm", sampling: "creative", source: "prng_epsilon", study_seed: epsilonSeed, epsilon, deterministic: true, availability: "unavailable", unavailable_reason: "Optional DEP-2 control; enable only after epsilon readiness succeeds." })),
   ];
   source.cards = [
@@ -92,9 +102,9 @@ export function studyOneTemplate(): WizardStudyConfig {
     { card_id: "self_reported_coincidence", overrides: { k: 10 } },
   ];
   source.judge = { ...DEFAULT_JUDGE };
-  // A new study samples its quantum arm from hashed, uniform bytes. The fixture is the pinned Study 1, which
-  // has no conditioning block and ran on raw bytes.
-  source.conditioning = { ...HASHED_DEFAULT };
+  // A new study samples its quantum arm from AES-conditioned, uniform bytes. The fixture is the pinned Study 1,
+  // which has no conditioning block and ran on raw bytes.
+  source.conditioning = { ...AES_DEFAULT };
   const parsed = parseStudyConfig(source);
   if (!parsed) throw new Error("The bundled Study 1 template does not match StudyConfig.");
   return parsed;

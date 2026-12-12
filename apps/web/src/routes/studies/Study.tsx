@@ -26,6 +26,14 @@ import {
 import { PrimaryEndpoint } from "../../components/results/PrimaryEndpoint";
 import { ProvenanceSummary } from "../../components/results/ProvenanceSummary";
 import { ResultsTable } from "../../components/results/ResultsTable";
+import {
+  SCHEDULE_TABLE,
+  ScheduleReport,
+} from "../../components/results/ScheduleReport";
+import {
+  CHOICE_ENTROPY_TABLE,
+  ChoiceEntropy,
+} from "../../components/results/ChoiceEntropy";
 import { SvgFigure } from "../../components/results/SvgFigure";
 import { TaintBanner } from "../../components/results/TaintBanner";
 import { Verdicts } from "../../components/results/Verdicts";
@@ -117,7 +125,20 @@ export function StudyPage({
   const tables = loaded.map(([, table]) => table).filter(isEndpointTable);
   // A table without comparison rows or a tier describes the run and tests
   // nothing (the top-k coverage of the token records). It is listed apart.
-  const descriptive = loaded.filter(([, table]) => !isEndpointTable(table));
+  // The schedule report of an interleaved run and the choice entropy per arm
+  // have views of their own.
+  const descriptive = loaded.filter(
+    ([name, table]) =>
+      !isEndpointTable(table) &&
+      name !== SCHEDULE_TABLE &&
+      name !== CHOICE_ENTROPY_TABLE,
+  );
+  const scheduleTimes = analysis?.loadedTables[SCHEDULE_TABLE] as
+    | Record<string, unknown>
+    | undefined;
+  const choiceEntropy = analysis?.loadedTables[CHOICE_ENTROPY_TABLE] as
+    | Record<string, unknown>
+    | undefined;
   const tiers = [
     ...new Set(
       tables
@@ -157,6 +178,7 @@ export function StudyPage({
           (page === "results" && selected?.run.withdrawn === true)
         }
       />
+      {study.unreadable ? <p className="validation-note" role="note">The frozen study {study.unreadable}. Its files and runs are kept as they are.</p> : null}
       <HashPanel
         prereg={study.study.prereg_hash}
         config={study.study.config_hash}
@@ -355,6 +377,8 @@ export function StudyPage({
                       )}
                   </section>
                 ))}
+                {scheduleTimes && <ScheduleReport table={scheduleTimes} />}
+                {choiceEntropy && <ChoiceEntropy table={choiceEntropy} />}
                 {descriptive.length > 0 && (
                   <section>
                     <h2>Descriptive tables</h2>

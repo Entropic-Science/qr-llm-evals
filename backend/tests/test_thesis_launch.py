@@ -25,6 +25,9 @@ from qr_llm_evals.prereg import prereg_hash
 from stub_engine import StubEngine
 
 STUDY_DIR = REPO_ROOT / "studies" / "thesis_prompt_or_physics"
+#: The thesis template with the raw path (shelved 2026-12-12): the harness still runs a
+#: study file with raw arms, so the two-path logic is tested on this copy.
+TWO_PATHS = Path(__file__).resolve().parent / "fixtures" / "thesis_study_two_paths.yaml"
 sys.path.insert(0, str(STUDY_DIR))
 
 import thesis_launch  # noqa: E402
@@ -72,7 +75,7 @@ def _auth(client: TestClient) -> dict[str, str]:
 
 def _thesis_study(tmp_path: Path) -> Path:
     """The thesis template with its placeholders filled in, as the runbook asks."""
-    config = yaml.safe_load((STUDY_DIR / "study.yaml").read_text(encoding="utf-8"))
+    config = yaml.safe_load(TWO_PATHS.read_text(encoding="utf-8"))
     config["authors"] = ["Test Author", "Entropic Science"]
     config["contact"] = "study@example.invalid"
     config["expectations"] = (
@@ -80,6 +83,9 @@ def _thesis_study(tmp_path: Path) -> Path:
         .replace("FILL-IN-BEFORE-REGISTRATION", thesis_launch.settings_sha256(SETTINGS_FILE))
         .replace("REPLACE_WITH_THE_THEORY_AUTHORS_PREDICTIONS", "no difference between sources")
     )
+    # The raw reference, registered once both cards are characterised (runbook).
+    config["conditioning"]["window_draws"] = 4096
+    config["conditioning"]["fingerprints"] = {config["conditioning"]["card"]: "a" * 64}
     path = tmp_path / "study.yaml"
     path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
     return path
@@ -218,7 +224,7 @@ def test_launch_refuses_a_study_that_changed_after_the_lock(
 
 
 def test_lock_refuses_a_template_with_placeholders(client: TestClient, tmp_path: Path) -> None:
-    base = [*_files(tmp_path), "--study", str(STUDY_DIR / "study.yaml")]
+    base = [*_files(tmp_path), "--study", str(TWO_PATHS)]
     with pytest.raises(SystemExit, match="template placeholders"):
         thesis_launch.run(
             [*base, "lock", "--out", str(tmp_path / "lock"), "--force"], client=client
@@ -232,7 +238,11 @@ def test_the_pilot_switches_the_quantum_arms_off(client: TestClient, tmp_path: P
         *_files(tmp_path), "--study", str(study),
         "pilot", "--out", str(out), "--judge-key-file", _judge_key_file(tmp_path),
     ]  # fmt: skip
-    assert thesis_launch.run(args, client=client) == 0
+    # The stub engine writes no token log, so the entropy server's checks of the controls
+    # cannot pass: every arm the pilot runs must be ready, or --force is given.
+    with pytest.raises(SystemExit, match="arms not ready: ctrl_aes_a, ctrl_aes_b"):
+        thesis_launch.run(args, client=client)
+    assert thesis_launch.run([*args, "--force"], client=client) == 0
     (token_file,) = out.glob("*.host-token")
     record = _run_record(client, token_file.name.removesuffix(".host-token"))
     assert record["kind"] == "pilot"
@@ -243,12 +253,14 @@ def test_the_pilot_switches_the_quantum_arms_off(client: TestClient, tmp_path: P
 
 
 @pytest.mark.parametrize("name", ["smoke_core.yaml", "smoke_battery.yaml", "smoke_thinking.yaml"])
-def test_a_smoke_file_launches_as_a_pilot_with_the_quantum_arm_on(
-    client: TestClient, tmp_path: Path, name: str
+@pytest.mark.parametrize("with_quantum", [False, True])
+def test_a_smoke_file_launches_as_a_pilot_on_its_controls_unless_asked(
+    client: TestClient, tmp_path: Path, name: str, with_quantum: bool
 ) -> None:
     out = tmp_path / "smoke"
     base = [*_files(tmp_path), "--study", str(STUDY_DIR / "battery" / name), "smoke"]
     key = ["--judge-key-file", _judge_key_file(tmp_path), "--out", str(out)]
+    key += ["--with-quantum"] if with_quantum else []
     # The stub engine writes no token log, which the sampler check needs.
     with pytest.raises(SystemExit, match="engine token log is not available"):
         thesis_launch.run([*base, *key], client=client)
@@ -257,7 +269,34 @@ def test_a_smoke_file_launches_as_a_pilot_with_the_quantum_arm_on(
     record = _run_record(client, token_file.name.removesuffix(".host-token"))
     assert record["kind"] == "pilot" and record["state"] == "created"
     frozen = client.app.state.qr.store.load_study(record["study_id"])  # type: ignore[attr-defined]
-    assert [arm.availability for arm in frozen.arms if arm.source == "qrng"] == ["available"]
+    quantum = [arm.availability for arm in frozen.arms if arm.source == "qrng"]
+    assert quantum == ["available" if with_quantum else "unavailable"]
+    controls = [arm for arm in frozen.arms if arm.source != "qrng"]
+    assert controls and all(arm.availability == "available" for arm in controls)
+    assert all(arm.source == "prng_uniform" for arm in controls)
+
+
+def test_readiness_lines_name_the_servers_checks_and_arms_not_ready() -> None:
+    report = {
+        "tier0_source": "engine_log",
+        "equivalence_ok": True,
+        "determinism_tier": "bitwise",
+        "arms": {"q": {"available": True}, "c": {"available": False, "reason": "route_test: x"}},
+        "checks": [
+            {"name": "route_test", "arm_id": "c", "ok": False, "detail": "replies differ"},
+            {"name": "server_control", "arm_id": "c", "ok": True},
+        ],
+        "warnings": ["max_inflight 2 is below the 3 arms"],
+    }
+    lines = thesis_launch.describe_readiness(report)
+    assert "  check route_test on c: FAILED: replies differ" in lines
+    assert "  check server_control on c: passed" in lines
+    assert "  warning: max_inflight 2 is below the 3 arms" in lines
+    assert "  arm c: not ready (route_test: x)" in lines
+    config = {"arms": [{"id": "q"}, {"id": "c"}, {"id": "off", "availability": "unavailable"}]}
+    problems = thesis_launch.readiness_problems(report, need_token_log=True, config=config)
+    assert problems == ["arms not ready: c"]
+    assert thesis_launch.readiness_problems(report, need_token_log=True) == []
 
 
 def test_the_thesis_template_is_not_a_smoke_test(client: TestClient, tmp_path: Path) -> None:
@@ -297,7 +336,7 @@ def test_a_wrong_password_is_reported_plainly(client: TestClient, tmp_path: Path
 
 
 def test_a_study_file_parses_into_a_full_configuration(client: TestClient) -> None:
-    text = (STUDY_DIR / "study.yaml").read_text(encoding="utf-8")
+    text = TWO_PATHS.read_text(encoding="utf-8")
     parsed = client.post("/api/config/parse", json={"text": text})
     assert parsed.status_code == 200, parsed.text
     body = parsed.json()
@@ -306,7 +345,8 @@ def test_a_study_file_parses_into_a_full_configuration(client: TestClient) -> No
     # defaults the file leaves out are present, which is what the wizard needs
     assert config["judge"]["provider"] == "anthropic" and config["judge"]["max_tokens"] == 1024
     assert all("overrides" in card for card in config["cards"])
-    assert {arm["source"] for arm in config["arms"]} >= {"qrng", "prng_seeded", "prng_epsilon"}
+    assert {arm["source"] for arm in config["arms"]} == {"qrng", "prng_uniform", "prng_resample"}
+    assert config["conditioning"]["reference"] == "sliding"
     # the full form is itself a valid file and hashes the same
     again = client.post("/api/config/parse", json={"text": json.dumps(config)}).json()
     assert again["config_hash"] == body["config_hash"]

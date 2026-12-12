@@ -255,14 +255,21 @@ def effective_k(card: EvalCard, overrides: CardOverrides | None = None) -> int:
 def select_items(
     items: Sequence[Item], card: EvalCard, overrides: CardOverrides | None = None
 ) -> list[Item]:
-    """The first ``n`` items in module order (``n`` = override or the card's ``dataset.items``)."""
+    """The first ``n`` items in module order (``n`` = override or the card's ``dataset.items``).
+
+    On a derived card with items the override replaces the card's cap (it may
+    be larger, :attr:`Dataset.items_ceiling`); on every other card it can only
+    lower it.
+    """
+    derived = card.dataset.scheme == "derived"
+    raised = card.dataset.items_ceiling is None and overrides is not None and overrides.items
     n = len(items)
-    if card.dataset.items:
+    if card.dataset.items and not raised:
         n = min(n, card.dataset.items)
     if overrides is not None and overrides.items is not None:
         # A derived card has as many items as the run's records allow, so an
         # override above that is a cap, not an error.
-        if overrides.items > len(items) and card.dataset.scheme != "derived":
+        if overrides.items > len(items) and not derived:
             raise TaskModuleError(
                 f"card {card.id!r}: items override {overrides.items} exceeds {len(items)} available"
             )

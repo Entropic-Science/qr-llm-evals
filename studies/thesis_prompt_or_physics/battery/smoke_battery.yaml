@@ -3,7 +3,8 @@
 # not confirmatory.
 #   python studies/thesis_prompt_or_physics/thesis_launch.py --username "$ME" \
 #     --study studies/thesis_prompt_or_physics/battery/smoke_battery.yaml smoke --start --out "$T"
-# Same three arms as part 1. Evals in priority order (priorities.yaml), so the most useful
+# Same three arms as part 1, launched on the two controls unless --with-quantum is given.
+# Evals in priority order (priorities.yaml), so the most useful
 # finish first. Left out: eval_awareness (its gated data must first be installed on the
 # server), the three evals that need observer sessions, and the thinking evals, which are
 # in smoke_thinking.yaml (optional). Also left out, since 11 December 2026: novelty_bench,
@@ -13,10 +14,11 @@
 # source_guessing guesses on its replies. README.md, "What a complete run needs", has the
 # list. Each eval runs at k = its floor on its first n prompts,
 # except UnpredictaBench, whose headline endpoint is defined at its own k = 100.
-# The bent arm shows how far each eval moves under a known tilt of the random numbers (its
-# sensitivity); the quantum comparisons stay sealed until the predictions are recorded.
+# The two controls show how far each eval moves between two seeds of the same generator (its
+# spread under ordinary chance); the quantum comparisons, if the quantum arm runs, stay
+# sealed until the predictions are recorded.
 schema_version: 1
-title: "Smoke test 2: the registry battery, quantum arm included"
+title: "Smoke test 2: the registry battery on the AES-conditioned path"
 authors: [Taranjeet Singh Dhillon]
 contact: smoke test, not registered
 created_at: '2026-12-08T00:00:00Z'
@@ -27,29 +29,31 @@ models:
     served_name: qr-llm
     checkpoint: null
 arms:
-  - id: qrng
+  # The AES-conditioned path of the thesis study: the quantum arm and two same-route
+  # controls, the entropy server's keyed generator read by the same call with the same
+  # conditioning and draw, on seeds 7 and 42.
+  - id: qrng_aes
     model: qr-llm
     sampling: creative
     source: qrng
     deterministic: true
-  - id: prng_seed_42
+  - id: ctrl_aes_a
     model: qr-llm
     sampling: creative
-    source: prng_seeded
-    study_seed: 42
+    source: prng_uniform
+    study_seed: 7
     deterministic: true
-  - id: prng_bent_050
+  - id: ctrl_aes_b
     model: qr-llm
     sampling: creative
-    source: prng_epsilon
+    source: prng_uniform
     study_seed: 42
-    epsilon: 0.50
     deterministic: true
 conditioning:
-  mode: hash_truncate
-  hash: sha256
-  in_bytes: 128
-  keep_bytes: 16
+  mode: aes128
+  key: "00000000000000000000000000000000"
+  discard_bits: 80
+  draw_bytes: 4800
 cards:
   - card_id: tier0_pit_residuals
   - card_id: tier0_mmd_hamming
@@ -98,7 +102,7 @@ cards:
     overrides: {items: 10}
   - card_id: ifbench
     overrides: {items: 5}
-seeds: [42]
+seeds: [7, 42]
 judge:
   model: claude-haiku-5-5
   max_tokens: 1024
@@ -116,10 +120,11 @@ estimates:
 pilot: {enabled: true, prompts: 200}
 expectations: >-
   Smoke test, not registered and not confirmatory. It checks that the registry evals that
-  can run without observers on the server as it is installed run end to end with the quantum
-  arm (hashed entropy), seed 42 and the bent control; measures tokens per reply and throughput for the cost plan; and shows how
-  far each eval moves under the bent control, which is outcome-blind with respect to the
-  quantum question. The quantum comparisons stay sealed until the predictions are recorded.
-  Which evals the final run keeps is decided from their priority, their cost and their
-  sensitivity to the bent control, never from a quantum comparison.
+  can run without observers on the server as it is installed run end to end on the
+  AES-conditioned path (two same-route controls, seeds 7 and 42, and the quantum arm when it
+  is launched); measures tokens per reply and throughput for the cost plan; and shows how
+  far each eval moves between the two seeds, which is blind to the quantum question. The
+  quantum comparisons stay sealed until the predictions are recorded. Which evals the final
+  run keeps is decided from their priority, their cost and their spread between the seeds,
+  never from a quantum comparison.
 data_licence: CC-BY-4.0

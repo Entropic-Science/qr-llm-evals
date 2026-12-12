@@ -22,6 +22,7 @@ from pydantic import (
     model_validator,
 )
 
+from qr_llm_evals.cards.arm_roles import control_pairs, controls_of
 from qr_llm_evals.cards.availability import CARD_ENDPOINTS, ENDPOINT_REQUIREMENTS
 from qr_llm_evals.cards.design_schema import PlanDesign
 from qr_llm_evals.cards.estimates import CardOverrides, tokens_per_arm
@@ -260,6 +261,7 @@ class StatisticalPlan(_Frozen):
                 )
         contrasts: list[Contrast] = []
         arms = data["arms"]
+        conditioning = data.get("conditioning")
         # Never pool different models, sampling presets or unavailable arms.
         for model, sampling in sorted({(a["model"], a["sampling"]) for a in arms}):
             group = [
@@ -292,14 +294,27 @@ class StatisticalPlan(_Frozen):
                         )
                     )
 
+            # Each quantum arm against its controls (``arm_roles``): the same-route
+            # controls of its path and observer mode, else the seeded arms above.
             for a in baseline or qrng:
-                add("source", (a["id"],), tuple(p["id"] for p in prng))
+                add(
+                    "source",
+                    (a["id"],),
+                    tuple(c["id"] for c in controls_of(a, group, conditioning)),
+                )
             for a, b in combinations(prng, 2):
                 if a["study_seed"] != b["study_seed"]:
                     add("seed_vs_seed", (a["id"],), (b["id"],))
+            for a, b in control_pairs(group, conditioning):
+                add("seed_vs_seed", (a["id"],), (b["id"],))
+            # A biased arm is held against the seeded arms; a cell without any
+            # holds it against the controls of its unsupervised quantum arm.
+            positive_side = prng or (
+                controls_of(baseline[0], group, conditioning) if baseline else []
+            )
             for a in group:
                 if a["source"] == "prng_epsilon":
-                    add("epsilon", (a["id"],), tuple(p["id"] for p in prng), a["epsilon"])
+                    add("epsilon", (a["id"],), tuple(p["id"] for p in positive_side), a["epsilon"])
             for a in qrng:
                 if a["observer_mode"] == "supervised":
                     for b in baseline:

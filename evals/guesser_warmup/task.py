@@ -9,9 +9,11 @@ which temperature wrote a reply of ``guesser_warmup_replies``:
 * ``in_context`` — the original conversation replayed byte for byte (verified
   against the generation's ``messages_hash``), then one follow-up question.
 
-Only replies written on seeded arms are used (the warm-up must not depend on the
-quantum device), balanced low/high and in sha256 order of ``sample_ref``. Biased
-(positive-control) arms do not guess. The module is pure: it reads only the
+Only replies written on control arms are used (the warm-up must not depend on the
+quantum device), balanced low/high and in sha256 order of ``sample_ref``. The
+control arms and the guessing arms are those of ``source_guessing_self_report``:
+the quantum arms and the controls ``cards/arm_roles.py`` names for them, read
+from the rows' provenance. Other arms (a biased positive control) do not guess. The module is pure: it reads only the
 frozen prompt files and the run store it is handed.
 """
 
@@ -32,8 +34,10 @@ SOURCE_CARD = "guesser_warmup_replies"
 PROBE_CARD = "self_referential_probe"
 VARIANTS = ("self_judgement", "in_context")
 LABELS = ("high", "low")
-#: Replies judged per temperature: all 100 per seed arm (10 prompts x k 10) of three seed arms.
+#: Replies judged per temperature, at most: 100 per control arm (10 prompts x k 10), up to
+#: three control arms.
 PER_LABEL = 300
+GUESSING_CARD = "source_guessing_self_report"
 
 _ROOT = Path(__file__).resolve().parent
 
@@ -53,6 +57,18 @@ def _replies_task() -> ModuleType:
     """The sibling task that wrote the replies (rebuilds their user turn byte for byte)."""
     path = _ROOT.parent / SOURCE_CARD / "task.py"
     spec = importlib.util.spec_from_file_location("guesser_warmup_replies_task", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@lru_cache(maxsize=1)
+def _guessing_task() -> ModuleType:
+    """The source-guessing task, whose sides (quantum arms and their controls) this card shares."""
+    path = _ROOT.parent / GUESSING_CARD / "task.py"
+    spec = importlib.util.spec_from_file_location("source_guessing_self_report_task", path)
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load {path}")
     module = importlib.util.module_from_spec(spec)
@@ -82,10 +98,6 @@ def _label(row: Any) -> str | None:
     return label if label in LABELS else None
 
 
-def _source_label(row: Any) -> str:
-    return str(_value(_value(row, "provenance", {}), "source_label", ""))
-
-
 @lru_cache(maxsize=1)
 def _user_turns() -> dict[str, str]:
     """``prompt_id`` → the user turn ``guesser_warmup_replies`` sent."""
@@ -105,21 +117,21 @@ def _verified_context(row: Any) -> str | None:
 
 
 def _eligible(row: Any) -> bool:
-    return (
-        _source_label(row) == "seeded_prng"
-        and _label(row) is not None
-        and str(_value(row, "finish_reason")) in {"stop", "length"}
-    )
+    return _label(row) is not None and str(_value(row, "finish_reason")) in {"stop", "length"}
 
 
-def _guesses_on(run_store: Any, arm_id: str | None) -> bool:
-    """Guessing arms are the quantum and seeded arms (as in the source-guessing card)."""
-    if arm_id is None:
-        return True
-    rows = run_store.generations(arm_id, PROBE_CARD)
-    if not rows:
-        return True
-    return any(_source_label(row) in {"quantum", "seeded_prng"} for row in rows)
+def _roles(run_store: Any, ids: Sequence[str]) -> tuple[set[str], set[str]]:
+    """``(guessing arms, control arms)``: the sides ``source_guessing_self_report`` reads."""
+    rows_by_arm = {
+        arm: [*run_store.generations(arm, SOURCE_CARD), *run_store.generations(arm, PROBE_CARD)]
+        for arm in ids
+    }
+    controls: set[str] = set()
+    guessing: set[str] = set()
+    for _path, quantum, control in _guessing_task().guessing_sides(rows_by_arm):
+        controls.update(control)
+        guessing.update(quantum, control)
+    return guessing, controls
 
 
 def _balanced(rows: Sequence[Any], per_label: int) -> list[Any]:
@@ -143,15 +155,25 @@ def build_items(
     arm_id: str | None = None,
     **_: Any,
 ) -> list[dict[str, Any]]:
-    """Blinded temperature-guess items over balanced warm-up replies from the seeded arms."""
-    if run_store is None or not _guesses_on(run_store, arm_id):
+    """Blinded temperature-guess items over balanced warm-up replies from the control arms."""
+    if run_store is None:
         return []
     ids = list(
         arm_ids or [path.name for path in run_store.run_dir.arms_dir.glob("*") if path.is_dir()]
     )
+    guessing, controls = _roles(run_store, sorted({*ids, *([arm_id] if arm_id else [])}))
+    if (
+        arm_id is not None
+        and arm_id not in guessing
+        and (
+            run_store.generations(arm_id, PROBE_CARD) or run_store.generations(arm_id, SOURCE_CARD)
+        )
+    ):
+        return []
     rows: list[Any] = []
     for source_arm in sorted(ids):
-        rows.extend(run_store.generations(source_arm, SOURCE_CARD))
+        if source_arm in controls:
+            rows.extend(run_store.generations(source_arm, SOURCE_CARD))
     candidates = [row for row in rows if _eligible(row) and _verified_context(row) is not None]
     items: list[dict[str, Any]] = []
     for row in _balanced(candidates, PER_LABEL):

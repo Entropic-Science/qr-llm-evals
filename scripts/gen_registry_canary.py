@@ -6,6 +6,12 @@ can make, at two prompts and the lowest k its outcomes allow, on three arms, so 
 one short run shows whether each eval builds its prompts, is scored, is grouped
 and reaches a table. It is a pilot: not registered and not confirmatory.
 
+The arms are those a new study starts with: the quantum arm and two same-route
+controls (``prng_uniform``, keyed pseudo-random bytes drawn from the entropy
+server by the quantum arm's own call), under the harness's default conditioning.
+The run therefore also exercises the entropy server's route and its readiness
+checks.
+
 Usage::
 
     python scripts/gen_registry_canary.py          # write the file
@@ -26,6 +32,7 @@ import yaml
 from qr_llm_evals.cards import load_cards
 from qr_llm_evals.cards.endpoint_meta import meta_for
 from qr_llm_evals.cards.schema import EvalCard
+from qr_llm_evals.models.schema import Conditioning
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "studies" / "registry_canary.yaml"
@@ -103,15 +110,11 @@ def study() -> dict[str, Any]:
         "models": [model],
         "arms": [
             {"id": "qrng", **arm, "source": "qrng"},
-            {"id": "prng_seed_42", **arm, "source": "prng_seeded", "study_seed": 42},
-            {"id": "prng_seed_7", **arm, "source": "prng_seeded", "study_seed": 7},
+            {"id": "prng_uniform_42", **arm, "source": "prng_uniform", "study_seed": 42},
+            {"id": "prng_uniform_7", **arm, "source": "prng_uniform", "study_seed": 7},
         ],
-        "conditioning": {
-            "mode": "hash_truncate",
-            "hash": "sha256",
-            "in_bytes": 128,
-            "keep_bytes": 16,
-        },
+        # The harness's default block, so the canary follows it when it changes.
+        "conditioning": Conditioning().model_dump(mode="json"),
         "cards": [_selection(card) for card in _order(cards)],
         "judge": {"model": "claude-haiku-5-5", "max_tokens": 1024, "thinking": "disabled"},
         "narrative_model": {k: v for k, v in model.items() if k != "checkpoint"},

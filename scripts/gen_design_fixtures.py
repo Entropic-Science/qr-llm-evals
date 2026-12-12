@@ -44,7 +44,7 @@ from typing import Any
 
 from qr_llm_evals.cards import design, load_cards, power
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
-from qr_llm_evals.models.schema import StudyConfig
+from qr_llm_evals.models.schema import Conditioning, StudyConfig
 from qr_llm_evals.prereg.render import load_renderer
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -89,29 +89,41 @@ def _select(config: Config, card_ids: list[str]) -> None:
     config["cards"] = [{"card_id": c, "overrides": {"k": None, "items": None}} for c in card_ids]
 
 
+#: The control arms of a template's comparison, by source, and the prefix of their ids.
+CONTROL_IDS = {"prng_seeded": "prng_seed", "prng_uniform": "prng_uniform"}
+
+
+def _control(config: Config, seed: int) -> dict[str, Any]:
+    """The template comparison's control arm on ``seed``, seeded or same-route."""
+    return next(  # type: ignore[no-any-return]
+        a
+        for a in config["arms"]
+        if a["source"] in CONTROL_IDS
+        and a["study_seed"] == seed
+        and (a["model"], a["sampling"]) == ("qr-llm", "creative")
+    )
+
+
 def _add_cell(config: Config, model: str, sampling: str, seeds: tuple[int, ...]) -> None:
-    """A complete comparison: one quantum arm and one seeded arm per seed."""
+    """A complete comparison: one quantum arm and one control arm per seed."""
     suffix = f"__{model}__{sampling}".replace("-", "_")
     quantum = _arm(config, "qrng_unsupervised")
     config["arms"].append(
         {**quantum, "id": f"qrng_unsupervised{suffix}", "model": model, "sampling": sampling}
     )
     for seed in seeds:
+        control = _control(config, seed)
         config["arms"].append(
-            {
-                **_arm(config, f"prng_seed_{seed}"),
-                "id": f"prng_seed_{seed}{suffix}",
-                "model": model,
-                "sampling": sampling,
-            }
+            {**control, "id": f"{control['id']}{suffix}", "model": model, "sampling": sampling}
         )
 
 
 def _more_seeds(config: Config, seeds: tuple[int, ...]) -> None:
-    """One more seeded arm per seed in the template's comparison."""
-    template = _arm(config, "prng_seed_1")
+    """One more control arm per seed in the template's comparison."""
+    template = _control(config, 1)
+    prefix = CONTROL_IDS[template["source"]]
     for seed in seeds:
-        config["arms"].append({**template, "id": f"prng_seed_{seed}", "study_seed": seed})
+        config["arms"].append({**template, "id": f"{prefix}_{seed}", "study_seed": seed})
     config["seeds"] = [*config["seeds"], *seeds]
 
 
@@ -124,12 +136,21 @@ def designed_study() -> Config:
     where an eval's own k leaves its prompts too few for a deciding outcome,
     the template takes the recommended k (``design.recommend_k``). That is the
     self-referential probe, whose 30 prompts need k = 24 once the told cells of
-    a seeded run are counted as one value.
+    a seeded run are counted as one value. Its conditioning block is the AES
+    default (zero key, 80 bits discarded, a 4,800-byte draw), and its three
+    control arms are same-route ones (``prng_uniform``) on Study 1's seeds: the
+    quantum arm and its controls draw by one call and differ in the source and
+    the seed alone.
     """
     cards = load_cards()
     config = _study1()
     config["seeds"] = [*config["seeds"], EPSILON_SEED]
     _arm(config, "prng_epsilon_003")["study_seed"] = EPSILON_SEED
+    for arm in config["arms"]:
+        if arm["source"] == "prng_seeded":
+            arm.update(source="prng_uniform", id=f"prng_uniform_{arm['study_seed']}")
+    # A new study is AES-conditioned with the defaults, as the setup pages make it.
+    config["conditioning"] = Conditioning().model_dump(mode="json")
     config["design"] = design.recommend(config, cards)
     for card_id, k in design.recommend_k(config, cards).items():
         next(c for c in config["cards"] if c["card_id"] == card_id)["overrides"]["k"] = k
@@ -463,7 +484,7 @@ def power_fixture() -> Config:
 def _epsilon_arm(config: Config, epsilon: float, arm_id: str) -> None:
     config["arms"].append(
         {
-            **_arm(config, "prng_seed_1"),
+            **_control(config, 1),
             "id": arm_id,
             "source": "prng_epsilon",
             "study_seed": EPSILON_SEED,
@@ -846,6 +867,83 @@ def _cases() -> list[tuple[str, str, Config]]:
         )
     )
 
+    # ── arm roles: same-route controls, paths and observer modes ──
+
+    config = designed_study()
+    for arm in config["arms"]:
+        if arm["source"] == "prng_uniform":
+            arm.update(source="prng_seeded", id=f"prng_seed_{arm['study_seed']}")
+    out.append(
+        (
+            "in_engine_controls",
+            "The designed template with in-engine seeded controls: valid, and the setup "
+            "recommends same-route controls.",
+            config,
+        )
+    )
+
+    config = designed_study()
+    config["arms"] = [a for a in config["arms"] if a["id"] not in ("prng_uniform_7",)]
+    _arm(config, "prng_uniform_42").update(source="prng_seeded", id="prng_seed_42")
+    config["arms"].append({**_arm(config, "prng_seed_42"), "id": "prng_seed_7", "study_seed": 7})
+    out.append(
+        (
+            "one_same_route_control",
+            "One same-route control and two seeded arms: the quantum arm is compared with the "
+            "same-route control alone, which has no seed pair.",
+            config,
+        )
+    )
+
+    config = designed_study()
+    raw_quantum = {**_arm(config, "qrng_unsupervised"), "id": "qrng_raw", "entropy": "raw"}
+    config["arms"].append(raw_quantum)
+    for seed in (1, 7):
+        config["arms"].append(
+            {
+                **_control(config, seed),
+                "id": f"prng_resample_{seed}",
+                "source": "prng_resample",
+                "entropy": "raw",
+            }
+        )
+    out.append(
+        (
+            "mixed_paths",
+            "A designed study whose comparison has quantum arms on AES-conditioned and on raw "
+            "bytes, and no reference for the raw arms: refused.",
+            config,
+        )
+    )
+
+    config = copy.deepcopy(config)
+    del config["design"]
+    config["conditioning"]["reference"] = "ideal"
+    config["expectations"] = "Both paths on the built-in plan."
+    out.append(
+        (
+            "two_paths_built_in",
+            "Both paths in one study on the built-in plan: each quantum arm against the "
+            "same-route controls of its own path, and a seed pair per path.",
+            config,
+        )
+    )
+
+    config = designed_study()
+    del config["design"]
+    config["arms"] = [a for a in config["arms"] if a["id"] != "qrng_supervised"]
+    for arm in config["arms"]:
+        if arm["source"] in ("qrng", "prng_uniform"):
+            arm["observer_mode"] = "supervised"
+    out.append(
+        (
+            "with_intent",
+            "The study with intent: the quantum arms and the same-route controls supervised. "
+            "The source contrast is formed among supervised arms.",
+            config,
+        )
+    )
+
     # ── token-stream outcomes with nothing planned ──
 
     config = designed_study()
@@ -868,6 +966,15 @@ def _cases() -> list[tuple[str, str, Config]]:
 def _probe(config: Config) -> dict[str, Any]:
     """The selection of the self-referential probe."""
     return next(c for c in config["cards"] if c["card_id"] == PROBE["card_id"])  # type: ignore[no-any-return]
+
+
+def _contrasts(config: Config, cards: Mapping[str, Any]) -> list[Config] | None:
+    """The contrasts of the built-in plan of the arms, or ``None`` where the evals do not stand."""
+    try:
+        plan = StatisticalPlan._legacy({k: v for k, v in config.items() if k != "design"}, cards)
+    except ValueError:
+        return None
+    return [contrast.model_dump(mode="json") for contrast in plan.contrasts]
 
 
 def _case(name: str, shows: str, config: Config) -> Config:
@@ -908,6 +1015,11 @@ def _case(name: str, shows: str, config: Config) -> Config:
         ),
         "reachable_verdicts": {h.id: design.reachable_verdicts(h, claim) for h in hypotheses},
         "problems": design.problems(config, cards),
+        "contrasts": _contrasts(config, cards),
+        "follows_control_recommendation": {
+            f"{model}/{sampling}": design.follows_control_recommendation(config, (model, sampling))
+            for model, sampling in design.source_cells(config)
+        },
         "plan_hash": plan.plan_hash if plan is not None and valid is not None else None,
         "plan_refused": refusal,
     }

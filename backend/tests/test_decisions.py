@@ -258,7 +258,7 @@ def test_token_stream_completeness_is_the_scarcest_arm(case: Callable[..., Case]
     assert planned == study.hypothesis(MMD).planned_pairs > 0
     assert study.row(PIT).completeness == study.row(MMD).completeness == 1.0
     # One arm lost every reply of the largest eval: 40 000 of its 89 500.
-    lost = study.generations["thurstonian_self_outcomes"].pop("prng_seed_7")
+    lost = study.generations["thurstonian_self_outcomes"].pop("prng_uniform_7")
     assert lost == 40_000
     for ref in (PIT, MMD):
         row = study.row(ref)
@@ -269,7 +269,7 @@ def test_token_stream_completeness_is_the_scarcest_arm(case: Callable[..., Case]
 
     # An arm with no token records at all is an arm with nothing present.
     for by_arm in study.generations.values():
-        by_arm.pop("prng_seed_7", None)
+        by_arm.pop("prng_uniform_7", None)
     assert study.row(PIT).completeness == 0.0
 
 
@@ -1159,7 +1159,12 @@ def test_seeds_that_differ_maximally_on_too_few_prompts_do_not_pass_the_control(
         10,
     )
     run_dir = _write_bundle(tmp_path, plan)
-    forced = {"prng_seed_1": 1, "prng_seed_7": 0, "prng_seed_42": 0, "qrng_unsupervised": 1}
+    forced = {
+        "prng_uniform_1": 1,
+        "prng_uniform_7": 0,
+        "prng_uniform_42": 0,
+        "qrng_unsupervised": 1,
+    }
     for arm, score in forced.items():
         path = run_dir / "arms" / arm / "cards" / CARD / "judge" / "study_judge.jsonl"
         rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
@@ -1213,7 +1218,7 @@ def test_a_fully_tainted_arm_decides_nothing(cards: dict[str, EvalCard], tmp_pat
     clean = load_data(run_dir)
     assert clean.scores[CARD][quantum] == []
     assert not clean.tier0[CARD].get(quantum)
-    assert len(clean.scores[CARD]["prng_seed_7"]) == len(refs)
+    assert len(clean.scores[CARD]["prng_uniform_7"]) == len(refs)
 
     table = DecisionsTable.model_validate(execute(clean, plan)["decisions"])
     for row in table.rows:
@@ -1313,7 +1318,7 @@ def test_generations_without_brackets_are_missing_data_for_the_ks_test(
     data = load_data(run_dir)
     assert _generations_present(data)[CARD][quantum] == len(refs)
     assert _generations_bracketed(data)[CARD][quantum] == len(refs) - len(stripped)
-    assert _generations_bracketed(data)[CARD]["prng_seed_7"] == len(refs)
+    assert _generations_bracketed(data)[CARD]["prng_uniform_7"] == len(refs)
 
     tables = execute(data, plan)
     table = DecisionsTable.model_validate(tables["decisions"])
@@ -1442,7 +1447,7 @@ def test_each_cell_has_its_own_positive_control(cards: dict[str, EvalCard], tmp_
 
 def test_each_cell_counts_the_generations_of_its_own_arms(two_cells: Case) -> None:
     study = two_cells
-    lost = study.generations["thurstonian_self_outcomes"].pop("prng_seed_7" + SECOND_CELL_SUFFIX)
+    lost = study.generations["thurstonian_self_outcomes"].pop("prng_uniform_7" + SECOND_CELL_SUFFIX)
     planned = study.hypothesis(PIT, SECOND_CELL).planned_pairs
     for ref in (PIT, MMD):
         second = study.row(ref, SECOND_CELL)

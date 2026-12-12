@@ -166,7 +166,7 @@ describe("public scientific evidence", () => {
     render(<PrimaryEndpoint table={primary} plan={plan} />);
     expect(screen.getByText(plan.claim_rule)).toBeVisible();
     const controls = screen.getByRole("table", {
-      name: "All three baseline contrasts",
+      name: "Every seed-against-seed contrast",
     });
     expect(within(controls).getAllByRole("row")).toHaveLength(4);
     expect(

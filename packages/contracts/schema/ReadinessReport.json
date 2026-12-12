@@ -128,6 +128,47 @@
       ],
       "title": "MissingPrerequisite",
       "type": "object"
+    },
+    "ReadinessCheck": {
+      "additionalProperties": false,
+      "description": "One check of the entropy server's route, for one arm (spec 9.3).\n\nA check that fails makes its arm unavailable with the same text as reason.",
+      "properties": {
+        "name": {
+          "enum": [
+            "server_control",
+            "same_route_equivalence",
+            "route_test",
+            "raw_reference",
+            "conditioning_applied"
+          ],
+          "title": "Name",
+          "type": "string"
+        },
+        "arm_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9_]+$",
+          "title": "Arm Id",
+          "type": "string"
+        },
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "detail": {
+          "maxLength": 4000,
+          "title": "Detail",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "arm_id",
+        "ok",
+        "detail"
+      ],
+      "title": "ReadinessCheck",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -193,6 +234,22 @@
       ],
       "default": null,
       "title": "Measured Tps"
+    },
+    "checks": {
+      "description": "Checks of the entropy server's route; absent when the study needs none.",
+      "items": {
+        "$ref": "#/$defs/ReadinessCheck"
+      },
+      "title": "Checks",
+      "type": "array"
+    },
+    "warnings": {
+      "description": "Findings that leave every arm available.",
+      "items": {
+        "type": "string"
+      },
+      "title": "Warnings",
+      "type": "array"
     },
     "prerequisites": {
       "description": "What the selected evals need and this machine does not have: a dataset file, an optional package, the sandbox service. Empty when nothing is missing.",

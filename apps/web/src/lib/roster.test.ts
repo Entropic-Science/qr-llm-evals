@@ -60,7 +60,7 @@ function rosterOf(config: WizardStudyConfig): Roster {
 }
 
 describe("rosterFromArms then applyRoster", () => {
-  it.each(["study1.yaml", "thesis_prompt_or_physics/study.yaml"])("round-trips the arms of studies/%s byte for byte", (path) => {
+  it.each(["study1.yaml"])("round-trips the arms of studies/%s byte for byte", (path) => {
     for (const config of Object.values(studiesWith(path))) {
       const before = JSON.stringify(config);
       const result = applyRoster(config, rosterOf(config));
@@ -73,31 +73,47 @@ describe("rosterFromArms then applyRoster", () => {
     expect(rosterOf(studiesWith("study1.yaml").served)).toEqual({
       cells: [{ model: "qr-llm", sampling: "creative" }],
       seeds: [1, 7, 42],
+      control: "prng_seeded",
       epsilons: [{ level: 0.01, available: false }, { level: 0.03, available: false }, { level: 0.1, available: false }],
       supervised: true,
       deterministic: true,
     });
   });
 
-  it("reads the thesis study as one comparison with two running controls and no observed arm", () => {
-    expect(rosterOf(studiesWith("thesis_prompt_or_physics/study.yaml").served)).toEqual({
+  it("does not read the two-path thesis study as a roster: its raw arms are written in the file only", () => {
+    const { served } = studiesWith("../backend/tests/fixtures/thesis_study_two_paths.yaml");
+    expect(served.arms.some((arm) => arm.entropy === "raw")).toBe(true);
+    expect(rosterFromArms(served.arms, served.seeds)).toBeNull();
+  });
+
+  it("reads the thesis study's AES trio as one comparison with two same-route controls", () => {
+    const { served } = studiesWith("thesis_prompt_or_physics/study.yaml");
+    const trio = { ...served, arms: served.arms.filter((arm) => !arm.entropy) };
+    expect(trio.arms).toHaveLength(3);
+    const roster = rosterOf(trio);
+    expect(roster).toEqual({
       cells: [{ model: "qr-llm", sampling: "creative" }],
-      seeds: [1, 7, 42],
-      epsilons: [{ level: 0.1, available: true }, { level: 0.5, available: true }],
+      seeds: [7, 42],
+      control: "prng_uniform",
+      epsilons: [],
       supervised: false,
       deterministic: true,
     });
+    const result = applyRoster(trio, roster);
+    expect(result).toBe(trio);
   });
 
   it("keeps the arms an edit does not touch, with their own ids", () => {
     const { served } = studiesWith("thesis_prompt_or_physics/study.yaml");
-    const result = applyRoster(served, withSeedCount(rosterOf(served), 4));
-    // The thesis names its quantum arm `qrng` and its biased arms `prng_bent_…`; those names are the study's.
-    expect(result.arms.map((arm) => arm.id)).toEqual(["qrng", "prng_seed_1", "prng_seed_7", "prng_seed_42", "prng_seed_2", "prng_bent_010", "prng_bent_050"]);
-    for (const id of ["qrng", "prng_seed_1", "prng_seed_7", "prng_seed_42"]) {
-      expect(result.arms.find((arm) => arm.id === id)).toBe(served.arms.find((arm) => arm.id === id));
+    const trio = { ...served, arms: served.arms.filter((arm) => !arm.entropy) };
+    const result = applyRoster(trio, withSeedCount(rosterOf(trio), 3));
+    // The thesis names its arms `qrng_aes` and `ctrl_aes_…`; those names are the study's.
+    expect(result.arms.map((arm) => arm.id).slice(0, 3)).toEqual(["qrng_aes", "ctrl_aes_a", "ctrl_aes_b"]);
+    expect(result.arms).toHaveLength(4);
+    for (const id of ["qrng_aes", "ctrl_aes_a", "ctrl_aes_b"]) {
+      expect(result.arms.find((arm) => arm.id === id)).toBe(trio.arms.find((arm) => arm.id === id));
     }
-    expect(rosterOf(result).seeds).toEqual([1, 7, 42, 2]);
+    expect(rosterOf(result).seeds.slice(0, 2)).toEqual([7, 42]);
   });
 
   it("rebuilds the template's own arms from its roster alone", () => {
@@ -123,17 +139,17 @@ describe("rosterFromArms", () => {
     const cases: Record<string, Arm[]> = {
       "no quantum arm": without(config, "qrng_unsupervised"),
       "a quantum arm that is switched off": changed(config, "qrng_unsupervised", { availability: "unavailable", unavailable_reason: "down" }),
-      "a control arm that is switched off": changed(config, "prng_seed_7", { availability: "unavailable", unavailable_reason: "down" }),
-      "two control arms on one seed": changed(config, "prng_seed_7", { study_seed: 1 }),
-      "an observed control arm": changed(config, "prng_seed_7", { observer_mode: "supervised" }),
-      "greedy sampling": changed(config, "prng_seed_7", { sampling: "greedy" }),
+      "a control arm that is switched off": changed(config, "prng_uniform_7", { availability: "unavailable", unavailable_reason: "down" }),
+      "two control arms on one seed": changed(config, "prng_uniform_7", { study_seed: 1 }),
+      "an observed control arm": changed(config, "prng_uniform_7", { observer_mode: "supervised" }),
+      "greedy sampling": changed(config, "prng_uniform_7", { sampling: "greedy" }),
       "a provider arm": [...config.arms, { id: "provider", model: "qr-llm", sampling: "creative", source: "provider" }],
       "a system pseudo-random arm": [...config.arms, { id: "system", model: "qr-llm", sampling: "creative", source: "prng_system" }],
       "biased arms on different seeds": changed(config, "prng_epsilon_003", { study_seed: 2002 }),
       "a biased level off the registered grid": changed(config, "prng_epsilon_003", { epsilon: 0.2 }),
       "the same biased level twice": changed(config, "prng_epsilon_003", { epsilon: 0.01 }),
-      "mixed determinism": changed(config, "prng_seed_7", { deterministic: false }),
-      "comparisons with different seeds": [...config.arms, ...config.arms.map(second).map((arm) => (arm.id === "prng_seed_7_b" ? { ...arm, study_seed: 8 } : arm))],
+      "mixed determinism": changed(config, "prng_uniform_7", { deterministic: false }),
+      "comparisons with different seeds": [...config.arms, ...config.arms.map(second).map((arm) => (arm.id === "prng_uniform_7_b" ? { ...arm, study_seed: 8 } : arm))],
       "an observed arm in one comparison only": [...config.arms, ...config.arms.filter((arm) => arm.observer_mode !== "supervised").map(second)],
     };
     for (const [name, arms] of Object.entries(cases)) expect(rosterFromArms(arms), name).toBeNull();
@@ -146,16 +162,16 @@ describe("rosterFromArms", () => {
   });
 
   it("reads a study without arms as an empty roster that remembers its seeds", () => {
-    expect(rosterFromArms([], [3, 4])).toEqual({ cells: [], seeds: [3, 4], epsilons: [], supervised: false, deterministic: true });
+    expect(rosterFromArms([], [3, 4])).toEqual({ cells: [], seeds: [3, 4], control: "prng_uniform", epsilons: [], supervised: false, deterministic: true });
     expect(rosterFromArms([])?.seeds).toEqual([...DEFAULT_SEEDS]);
   });
 
   it("gives a study without arms the roles it is told the comparisons last had, and the defaults for those it is not told", () => {
     const remembered = { seeds: [3, 4], epsilons: [{ level: 0.03, available: false }, { level: 0.1, available: true }], supervised: true, deterministic: false };
-    expect(rosterFromArms([], remembered)).toEqual({ cells: [], ...remembered });
+    expect(rosterFromArms([], remembered)).toEqual({ cells: [], control: "prng_uniform", ...remembered });
     // The memory is copied, so an edit of the roster does not reach back into it.
     expect(rosterFromArms([], remembered)!.epsilons[0]).not.toBe(remembered.epsilons[0]);
-    expect(rosterFromArms([], { seeds: [9] })).toEqual({ cells: [], seeds: [9], epsilons: [], supervised: false, deterministic: true });
+    expect(rosterFromArms([], { seeds: [9] })).toEqual({ cells: [], seeds: [9], control: "prng_uniform", epsilons: [], supervised: false, deterministic: true });
     // Arms speak for themselves: a memory is only for a study that has none.
     const template = studyOneTemplate();
     expect(rosterFromArms(template.arms, remembered)).toEqual(rosterFromArms(template.arms, template.seeds));
@@ -285,7 +301,7 @@ describe("applyRoster", () => {
 });
 
 describe("roster edits", () => {
-  const roster = (): Roster => ({ cells: [{ model: "qr-llm", sampling: "creative" }], seeds: [1, 7, 42], epsilons: [], supervised: false, deterministic: true });
+  const roster = (): Roster => ({ cells: [{ model: "qr-llm", sampling: "creative" }], seeds: [1, 7, 42], control: "prng_seeded", epsilons: [], supervised: false, deterministic: true });
 
   it("adds and drops control seeds without repeating one", () => {
     expect(withSeedCount(roster(), 2).seeds).toEqual([1, 7]);
@@ -318,7 +334,7 @@ describe("nearestRoster", () => {
   it("makes a runnable roster of hand-written arms", () => {
     const template = studyOneTemplate();
     const arms: Arm[] = [
-      ...template.arms.filter((arm) => arm.id !== "prng_seed_7" && arm.id !== "prng_seed_42"),
+      ...template.arms.filter((arm) => arm.id !== "prng_uniform_7" && arm.id !== "prng_uniform_42"),
       { id: "provider", model: "gpt", sampling: "greedy", source: "provider" },
     ];
     expect(rosterFromArms(arms)).toBeNull();

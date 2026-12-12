@@ -1,4 +1,5 @@
-import type { Arm } from "@qr-evals/contracts";
+import type { Arm, StudyConfig } from "@qr-evals/contracts";
+import { controlsOf, hasSameRouteControls } from "../roster";
 
 // What the fixed Study 1 plan does with an outcome and with an observed arm. That plan is the plan of every
 // study without a design block (`_legacy` in `cards/statistical_plan.py`; "Study 1 legacy plan", "Secondary
@@ -84,7 +85,7 @@ export const OBSERVED_ARM_IN_FIXED_PLAN = "The fixed Study 1 plan tests it again
 /** What a designed study does with the observed arm. */
 export const OBSERVED_ARM_IN_DESIGN = "Its comparison is exploratory and gets no verdict.";
 
-export function observedArmInFixedPlan(arm: Arm, cell: readonly Arm[]): { sub: string; story: string; design: string } {
+export function observedArmInFixedPlan(arm: Arm, cell: readonly Arm[], conditioning: StudyConfig["conditioning"] = null): { sub: string; story: string; design: string } {
   if (!available(arm)) {
     return {
       sub: "switched off, not compared",
@@ -100,7 +101,15 @@ export function observedArmInFixedPlan(arm: Arm, cell: readonly Arm[]): { sub: s
       design: "Compared with the unobserved quantum arm.",
     };
   }
-  if (running.some((other) => other.source === "prng_seeded" && !observed(other))) {
+  // Observed same-route controls on its path are its controls, as in a study with intent (`controlsOf`).
+  if (hasSameRouteControls(arm, running, conditioning)) {
+    return {
+      sub: "tested against its same-route controls",
+      story: "This comparison has no unobserved quantum arm, and the same-route controls on this arm's path are observed with it, so the fixed Study 1 plan tests this arm against them.",
+      design: "Compared with the observed same-route controls, pooled.",
+    };
+  }
+  if (controlsOf(arm, running, conditioning).length > 0) {
     return {
       sub: "tested against the seeded controls",
       story: "This comparison has no unobserved quantum arm, so the fixed Study 1 plan tests this arm against the seeded controls in its place.",

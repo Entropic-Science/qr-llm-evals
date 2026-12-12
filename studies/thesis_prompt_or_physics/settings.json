@@ -5,6 +5,9 @@
   "tolerance_alpha": 0.05,
   "margin": 0.05,
   "alpha": 0.05,
+  "verdict_paths": [
+    "conditioned"
+  ],
   "cluster": "base_prompt",
   "warmup_card": "guesser_warmup",
   "room_to_move": [

@@ -17,6 +17,7 @@ import logging
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
+from types import EllipsisType
 from typing import Any, Final
 
 import httpx
@@ -116,7 +117,9 @@ class EngineProbe:
         *,
         request_id: str,
         extra_xargs: Mapping[str, Any] | None = None,
+        conditioning: Conditioning | None | EllipsisType = ...,
     ) -> dict[str, Any]:
+        """The request body; ``conditioning`` replaces the study's for this probe only."""
         model = self._models[arm.model]
         body = build_request_body(
             arm,
@@ -126,16 +129,18 @@ class EngineProbe:
             priority=self._priority,
             stream=True,
             top_logprobs=self._top_logprobs,
-            conditioning=self._conditioning,
+            conditioning=self._conditioning
+            if isinstance(conditioning, EllipsisType)
+            else conditioning,
         )
         body["request_id"] = request_id
-        if extra_xargs:
-            xargs = dict(body.get("vllm_xargs") or {})
-            xargs.update(extra_xargs)
-            if xargs.get("qr_token_log"):
-                # The engine names the log file after this id; it must be the
-                # id actually dispatched, unique suffix included.
-                xargs["qr_request_id"] = request_id
+        if "vllm_xargs" in body:
+            xargs = dict(body["vllm_xargs"])
+            xargs.update(extra_xargs or {})
+            # The engine names the log file after this id, and the entropy
+            # server keeps a reply on one card by it: it must be the id
+            # actually dispatched, unique suffix included.
+            xargs["qr_request_id"] = request_id
             body["vllm_xargs"] = xargs
         return body
 
@@ -146,12 +151,15 @@ class EngineProbe:
         *,
         request_id: str,
         extra_xargs: Mapping[str, Any] | None = None,
+        conditioning: Conditioning | None | EllipsisType = ...,
     ) -> ProbeResult:
         """Stream one generation; never raises for engine-side answers."""
         # A replay repeats the sampling context, never the engine's routing ID.
         # Also prevent a prior capability probe's token log from passing this run.
         request_id = f"{request_id}/{uuid.uuid4().hex}"
-        body = self.body(arm, ctx, request_id=request_id, extra_xargs=extra_xargs)
+        body = self.body(
+            arm, ctx, request_id=request_id, extra_xargs=extra_xargs, conditioning=conditioning
+        )
         try:
             completion = self._client.generate(body)
         except UpstreamError as err:

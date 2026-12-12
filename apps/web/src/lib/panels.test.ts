@@ -116,7 +116,7 @@ describe("PANELS", () => {
 
   it("has an arm table in the advanced section that edits every field of an arm", () => {
     const fields = Object.keys((schema.$defs.Arm as { properties: Record<string, unknown> }).properties);
-    expect(fields).toHaveLength(10);
+    expect(fields).toHaveLength(11);
     const table = PANELS.find((panel) => panel.id === "arm-table")!;
     expect(table).toMatchObject({ section: "advanced", advanced: true });
     expect([...table.paths].sort()).toEqual(fields.map((field) => `arms[].${field}`).sort());

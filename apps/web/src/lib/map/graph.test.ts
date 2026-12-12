@@ -106,7 +106,7 @@ describe("study graph: the Study 1 template", () => {
     expect(node(graph, "arm:qrng_supervised")).toMatchObject({ kind: "supervised_arm", lane: LANE, sub: "exploratory, no verdict" });
     const deck = node(graph, `deck:${LANE}`);
     expect(deck).toMatchObject({ kind: "control_deck", tone: "control", sub: "3 seeds: 1, 7, 42", expandable: true });
-    expect(deck.children).toEqual(["arm:prng_seed_1", "arm:prng_seed_7", "arm:prng_seed_42"]);
+    expect(deck.children).toEqual(["arm:prng_uniform_1", "arm:prng_uniform_7", "arm:prng_uniform_42"]);
     for (const id of deck.children) expect(node(graph, id)).toMatchObject({ kind: "seeded_arm", parent: deck.id, pinned: false });
     for (const arm of config.arms) expect(nodeById(graph, `arm:${arm.id}`), arm.id).toBeDefined();
   });
@@ -245,7 +245,7 @@ describe("study graph: the Study 1 template", () => {
     expect(node(graph, "family").describes).toBe("Applies to every test of the study.");
     expect(node(graph, "arm:prng_epsilon_010").describes).toBe("Switched off: the arm is listed, not run. No gate of this design depends on it.");
     expect(node(graph, "group:tier1").describes).toMatch(/^Holds Creative diversity/);
-    expect(node(graph, "arm:prng_seed_7").describes).toBe("One run of the seeded controls.");
+    expect(node(graph, "arm:prng_uniform_7").describes).toBe("One run of the control deck.");
     for (const item of graph.nodes) expect(item.describes, item.id).toMatch(/\.$/);
   });
 
@@ -487,7 +487,7 @@ describe("study graph: a study with problems", () => {
 
   it("draws a resampled device pool arm from a study file as an arm outside the comparison, with no problem", () => {
     const config = structuredClone(studyOneTemplate());
-    config.conditioning = { mode: "raw", hash: "sha256", in_bytes: 128, keep_bytes: 16 };
+    config.conditioning = { mode: "raw", key: "00000000000000000000000000000000", discard_bits: 80, draw_bytes: 4800, reference: "sliding" };
     const before = problemsOf(config, selectableCards).map((problem) => problem.code);
     config.arms.push({ id: "pool", model: "qr-llm", sampling: "creative", source: "prng_resample" });
     const { graph } = build(config);
@@ -589,7 +589,7 @@ describe("study graph: what is drawn", () => {
   it("opens a node's children when it is unfolded, and nothing else", () => {
     const before = ids(visible(graph, NONE, "design").nodes);
     const deck = ids(visible(graph, new Set([`deck:${LANE}`]), "design").nodes);
-    expect(deck.filter((id) => !before.includes(id))).toEqual(["arm:prng_seed_1", "arm:prng_seed_7", "arm:prng_seed_42"]);
+    expect(deck.filter((id) => !before.includes(id))).toEqual(["arm:prng_uniform_1", "arm:prng_uniform_7", "arm:prng_uniform_42"]);
     const card = ids(visible(graph, new Set(["card:self_referential_probe"]), "design").nodes);
     expect(card.filter((id) => !before.includes(id))).toEqual([
       "endpoint:self_referential_probe/semantic_entropy", "endpoint:self_referential_probe/vendi_embed", "endpoint:self_referential_probe/told_main_effect",
@@ -885,9 +885,11 @@ describe("study graph: what is said of tokens and of the sampling envelope", () 
 
   it("says of each arm what holds of its own envelope", () => {
     const last = (id: string, from: StudyGraph = graph) => node(from, id).facts.detail.at(-1);
-    expect(last("arm:qrng_unsupervised")).toBe("Its sampling envelope is the one every compared arm has: amplifier zscore_mean, calibration 0, prefetch off, 10,000 entropy bytes per token.");
-    expect(last("arm:prng_seed_7")).toBe("Its sampling envelope is the one every compared arm has: amplifier zscore_mean, calibration 0, prefetch off, 10,000 entropy bytes per token.");
-    expect(last("arm:prng_epsilon_010")).toBe("It has the sampling envelope of the compared arms (amplifier zscore_mean, calibration 0, prefetch off, 10,000 entropy bytes per token), with one change: the amplifier's reference mean is lowered by ε standard errors. That is the bias.");
+    expect(last("arm:qrng_unsupervised")).toBe("Its sampling envelope is the one every compared arm has: amplifier zscore_mean, calibration 0, prefetch off, 4,800 entropy bytes per token.");
+    expect(last("arm:prng_uniform_7")).toBe("Its sampling envelope is the one every compared arm has: amplifier zscore_mean, calibration 0, prefetch off, 4,800 entropy bytes per token.");
+    expect(last("arm:prng_epsilon_010")).toBe("It has the sampling envelope of the compared arms (amplifier zscore_mean, calibration 0, prefetch off, 4,800 entropy bytes per token), with one change: the amplifier's reference mean is lowered by ε standard errors. That is the bias.");
+    // The draw size follows the study: a study without the conditioning block draws 10,000 bytes.
+    expect(last("arm:qrng_unsupervised", build({ ...config, conditioning: null }).graph)).toBe("Its sampling envelope is the one every compared arm has: amplifier zscore_mean, calibration 0, prefetch off, 10,000 entropy bytes per token.");
     for (const item of graph.nodes) expect(item.facts.detail.join(" "), item.id).not.toContain("same in every arm");
 
     // An arm a provider samples itself, and a greedy arm, are outside the envelope: the pinned setting is not put on them.
@@ -896,7 +898,7 @@ describe("study graph: what is said of tokens and of the sampling envelope", () 
       arms: [
         ...config.arms,
         { ...config.arms[0]!, id: "provider_arm", source: "provider", study_seed: null },
-        { ...config.arms.find((arm) => arm.source === "prng_seeded")!, id: "greedy_arm", sampling: "greedy" },
+        { ...config.arms.find((arm) => arm.source === "prng_uniform")!, id: "greedy_arm", sampling: "greedy" },
       ],
     };
     const built = build(outside);

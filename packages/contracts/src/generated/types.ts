@@ -150,9 +150,17 @@ export interface Arm {
    */
   model: string;
   sampling: "creative" | "t1_minp" | "greedy";
-  source: "qrng" | "prng_seeded" | "prng_system" | "prng_epsilon" | "prng_resample" | "provider";
+  source:
+    | "qrng"
+    | "prng_uniform"
+    | "prng_seeded"
+    | "prng_system"
+    | "prng_epsilon"
+    | "prng_resample"
+    | "prng_markov"
+    | "provider";
   /**
-   * Required for prng_seeded / prng_epsilon; per-request qr_seed is derived from it.
+   * Required for prng_seeded, prng_epsilon and prng_uniform; allowed for prng_resample and prng_markov, which are a contrast's control only with one. The per-request qr_seed is derived from it.
    */
   study_seed?: number | null;
   /**
@@ -166,6 +174,10 @@ export interface Arm {
    */
   availability?: "available" | "unavailable";
   unavailable_reason?: string | null;
+  /**
+   * 'raw' puts this arm on the raw path in a study whose conditioning mode is aes128. Server-drawn sources only. Never serialized as null, so an arm without it keeps its bytes.
+   */
+  entropy?: "raw" | null;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -239,25 +251,59 @@ export interface MarginDecl {
   margin: number;
 }
 /**
- * How entropy-server bytes are conditioned for every arm that draws them.
+ * How entropy-server bytes reach every arm that draws them (spec 2.1, 3.6).
  *
- * ``hash_truncate`` (the default of a new study): the server cuts its raw
- * read into ``in_bytes`` blocks, hashes each on its own and serves the first
- * ``keep_bytes`` of each digest, so the amplifier sees uniform bytes whatever
- * the device's own byte distribution is. ``raw`` serves the measured bytes
- * untouched; the parameters are then unused and keep their defaults.
+ * ``aes128`` (the default of a new study): the server reads fresh raw bytes,
+ * cuts them into 16-byte blocks, encrypts every block on its own with
+ * AES-128 under ``key`` and serves the first ``16 - discard_bits / 8`` bytes
+ * of each result. No chaining, no key renewal, no secret: the key is public.
+ * ``raw`` serves the measured bytes untouched; the AES parameters are then
+ * unused and keep their defaults.
  *
- * Two rules are fixed and mirror the server's: at most half of every digest
- * is kept, and every block holds at least twice the bytes it yields.
+ * ``draw_bytes`` is what the amplifier draws per token, on both paths.
+ * ``reference``, ``window_draws``, ``fingerprints`` and ``card`` describe the
+ * raw path (spec 5) and are allowed only in a study that has a raw arm;
+ * they are never serialized as null, so a study without them keeps its bytes.
  *
  * This interface was referenced by `Contracts`'s JSON-Schema
  * via the `definition` "Conditioning".
  */
 export interface Conditioning {
-  mode?: "raw" | "hash_truncate";
-  hash?: "sha256" | "sha512" | "sha3_256" | "blake2b";
-  in_bytes?: number;
-  keep_bytes?: number;
+  mode?: "raw" | "aes128";
+  /**
+   * AES-128 key: 32 hexadecimal characters, stored lower case. Public.
+   */
+  key?: string;
+  /**
+   * Bits thrown away of each 128-bit block: one of [64, 72, 80, 88, 96, 104, 112, 120].
+   */
+  discard_bits?: number;
+  /**
+   * Bytes the amplifier draws per token (qr_sample_count).
+   */
+  draw_bytes?: number;
+  /**
+   * What a raw draw is compared with. Raw arms only.
+   */
+  reference?: ("ideal" | "frozen" | "sliding") | null;
+  /**
+   * The entropy server's sliding window W this study registers. Sliding only.
+   */
+  window_draws?: number | null;
+  /**
+   * Fingerprint file hash per card: the frozen reference and sliding's cold start.
+   */
+  fingerprints?: {
+    /**
+     * This interface was referenced by `undefined`'s JSON-Schema definition
+     * via the `patternProperty` "^[A-Za-z0-9][A-Za-z0-9_.-]*$".
+     */
+    [k: string]: string | undefined;
+  } | null;
+  /**
+   * The card every raw quantum draw is pinned to.
+   */
+  card?: string | null;
 }
 /**
  * The study's shared judge: an Anthropic Messages API call on the user's own key.
@@ -582,6 +628,14 @@ export interface Run {
    * Version of the result checks the run started under; empty for a run made before result checks.
    */
   checks_version?: number | null;
+  /**
+   * Version of the interleaved schedule (cards/schedule.py) the run started under: its samples are generated in matched sets, in the order fixed by the config and plan hashes. Empty for a run started before the schedule; such a run keeps the per-arm loops when resumed.
+   */
+  schedule_version?: number | null;
+  /**
+   * When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets completed in more than one sitting. Empty for a run without a schedule_version.
+   */
+  sittings?: string[];
 }
 /**
  * Result of ``POST /api/readiness`` (spec §2.7).
@@ -603,6 +657,14 @@ export interface ReadinessReport {
   tier0_source: "engine_log" | "api_logprobs";
   epsilon_supported: boolean;
   measured_tps?: number | null;
+  /**
+   * Checks of the entropy server's route; absent when the study needs none.
+   */
+  checks?: ReadinessCheck[];
+  /**
+   * Findings that leave every arm available.
+   */
+  warnings?: string[];
   /**
    * What the selected evals need and this machine does not have: a dataset file, an optional package, the sandbox service. Empty when nothing is missing.
    */
@@ -639,6 +701,25 @@ export interface ArmReadiness {
   resolved_qr_args?: {
     [k: string]: unknown | undefined;
   };
+}
+/**
+ * One check of the entropy server's route, for one arm (spec 9.3).
+ *
+ * A check that fails makes its arm unavailable with the same text as reason.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "ReadinessCheck".
+ */
+export interface ReadinessCheck {
+  name:
+    | "server_control"
+    | "same_route_equivalence"
+    | "route_test"
+    | "raw_reference"
+    | "conditioning_applied";
+  arm_id: string;
+  ok: boolean;
+  detail: string;
 }
 /**
  * One piece an eval needs that this machine does not have.
@@ -804,6 +885,10 @@ export interface GenerationRow {
   window?: "supervised" | "break" | "unsupervised";
   qr_seed?: number | null;
   request_id: string;
+  /**
+   * The freezes of the reply, from the freeze rows of its token log. Absent when there was none.
+   */
+  freezes?: Freezes | null;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -836,7 +921,9 @@ export interface Provenance {
     | "system_prng"
     | "seeded_prng_biased"
     | "resampled_prng"
-    | "provider_prng";
+    | "provider_prng"
+    | "server_uniform_prng"
+    | "server_markov_prng";
   quantum: boolean;
   study_seed?: number | null;
   qr_seed?: number | null;
@@ -846,6 +933,14 @@ export interface Provenance {
   engine_last_source?: string | null;
   determinism_tier: "none" | "sampling_deterministic" | "serialized_replay" | "load_invariant";
   pipeline_pinned: boolean;
+  /**
+   * What the request asked of the entropy: the canonical conditioning string (aes128;<key>;<discard_bits>) or raw:<reference>. Absent on older rows.
+   */
+  conditioning?: string | null;
+  /**
+   * The distinct cards or controls that served the sample's tokens, in order of first use, from the engine's token log. Absent when the log names none.
+   */
+  entropy_devices?: string[] | null;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -856,6 +951,21 @@ export interface Timing {
   first_token?: string | null;
   finished?: string | null;
   tps?: number | null;
+}
+/**
+ * How often, and for how long, the engine froze a research reply (spec 7.5, R51).
+ *
+ * While a person chats with the engine, qr-sampler holds research replies
+ * back between two tokens and writes a freeze row to the reply's token log
+ * when it lets one go on. A freeze is not a failure: it writes no taint and
+ * excludes nothing.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "Freezes".
+ */
+export interface Freezes {
+  count: number;
+  total_ms: number;
 }
 /**
  * One line of ``judge/<judge_id>.jsonl``.
@@ -933,6 +1043,50 @@ export interface Tier0Record {
   window?: "supervised" | "break" | "unsupervised";
   entropy_source_used?: string | null;
   is_fallback?: boolean | null;
+  /**
+   * The card or control that served the draw.
+   */
+  entropy_device?: string | null;
+  /**
+   * Canonical string of the conditioning applied (conditioned draws only).
+   */
+  conditioning?: string | null;
+  /**
+   * How a control keyed its bytes: seed, reply, nonce.
+   */
+  keying?: string | null;
+  /**
+   * Mean of the draw's bytes, the amplifier's input.
+   */
+  sample_mean?: number | null;
+  /**
+   * Reference asked.
+   */
+  ref_kind?: string | null;
+  /**
+   * Reference that drove u (cold start: frozen).
+   */
+  ref_applied?: string | null;
+  ref_mean?: number | null;
+  ref_se?: number | null;
+  z_frozen?: number | null;
+  z_sliding?: number | null;
+  /**
+   * SHA-256 of the serving source's fingerprint.
+   */
+  ref_fingerprint?: string | null;
+  /**
+   * The server's window W.
+   */
+  ref_window?: number | null;
+  /**
+   * Draws in the window.
+   */
+  ref_fill?: number | null;
+  /**
+   * Entropy in nats of the distribution the draw selected from.
+   */
+  choice_entropy?: number | null;
 }
 /**
  * ``runs/<run_id>/sessions/<session_id>.json``.
@@ -1703,6 +1857,10 @@ export interface StudyView {
    * True when every archived run is withdrawn.
    */
   withdrawn: boolean;
+  /**
+   * Set when the frozen study cannot be read any more, with the reason (a study made with the retired hash conditioning). Its files and runs are listed as they are.
+   */
+  unreadable?: string | null;
 }
 /**
  * The sample counts of one run, read off its health summary (``GET /runs/{id}/health``).

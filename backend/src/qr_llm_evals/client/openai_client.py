@@ -25,6 +25,8 @@ they cannot drift. Transports are injectable for ``httpx.MockTransport`` tests.
 from __future__ import annotations
 
 import copy
+import queue
+import threading
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -32,6 +34,7 @@ from typing import Any
 import httpx
 
 from qr_llm_evals.client.cancel import CancelToken, GenerationCancelled
+from qr_llm_evals.client.idle import POLL_S, IdleRule, IdleWatch
 from qr_llm_evals.client.profiles import CHAT_COMPLETIONS_PATH
 from qr_llm_evals.client.sse import (
     ChatChunk,
@@ -73,6 +76,8 @@ class Completion:
     chunks: int = 0
     cancelled: bool = False
     cancel_reason: str | None = None
+    #: Seconds of silence the engine reported as a freeze (only under an idle rule).
+    frozen_s: float = 0.0
 
     def absorb(self, chunk: ChatChunk) -> None:
         self.text += chunk.delta_text
@@ -120,6 +125,11 @@ class OpenAIClient:
             between chunks.
         extra_headers: Provider-specific headers (``ProviderTarget.extra_headers``).
         transport / async_transport: Injectable ``httpx`` transports (tests).
+        idle_rule: For the engine (a ``qr_server`` target): what a silent stream
+            does (:mod:`qr_llm_evals.client.idle`). A stream is then read on a
+            helper thread with no read timeout of its own, and a silence of
+            ``idle_rule.idle_s`` asks the engine whether it froze the reply.
+            ``None`` keeps the plain read timeout.
     """
 
     def __init__(
@@ -131,6 +141,7 @@ class OpenAIClient:
         extra_headers: Mapping[str, str] | None = None,
         transport: httpx.BaseTransport | None = None,
         async_transport: httpx.AsyncBaseTransport | None = None,
+        idle_rule: IdleRule | None = None,
     ) -> None:
         origin = base_url.strip().rstrip("/")
         if origin.endswith("/v1"):
@@ -141,6 +152,7 @@ class OpenAIClient:
         self.extra_headers: dict[str, str] = dict(extra_headers or {})
         self._transport = transport
         self._async_transport = async_transport
+        self.idle_rule = idle_rule
 
     def __repr__(self) -> str:
         return f"OpenAIClient(base_url={self.base_url!r}, key={'set' if self._api_key else 'none'})"
@@ -200,17 +212,34 @@ class OpenAIClient:
     # ── streaming ─────────────────────────────────────────────────────────
 
     def stream_chat_completion(
-        self, body: Mapping[str, Any], *, cancel: CancelToken | None = None
+        self,
+        body: Mapping[str, Any],
+        *,
+        cancel: CancelToken | None = None,
+        watch: IdleWatch | None = None,
     ) -> Iterator[ChatChunk]:
         """Blocking stream of :class:`ChatChunk`.
 
         Closing the generator early, or a tripped ``cancel`` token (checked
         before every frame), exits the ``httpx`` stream context and aborts the
-        upstream sequence.
+        upstream sequence. Under an idle rule the stream is read by
+        :meth:`_watched_lines`; ``watch`` (made here when not given) keeps its
+        idle clock and the time the engine reported as a freeze.
         """
         if cancel is not None:
             cancel.raise_if_cancelled()
         payload = prepare_body(body, stream=True)
+        if self.idle_rule is not None:
+            watch = watch if watch is not None else IdleWatch(self.idle_rule)
+            for line in self._watched_lines(payload, cancel, watch):
+                if line.strip() == "data: [DONE]":
+                    break
+                obj = parse_sse_line(line)
+                if obj is not None:
+                    yield chunk_from_obj(obj)
+            if cancel is not None:
+                cancel.raise_if_cancelled()
+            return
         with (
             self._client() as client,
             client.stream("POST", self.url, headers=self._headers(), json=payload) as resp,
@@ -228,6 +257,83 @@ class OpenAIClient:
                     yield chunk_from_obj(obj)
             if cancel is not None:
                 cancel.raise_if_cancelled()
+
+    def _watched_lines(
+        self, payload: dict[str, Any], cancel: CancelToken | None, watch: IdleWatch
+    ) -> Iterator[str]:
+        """The lines of one stream, read on a helper thread under the idle rule.
+
+        The helper holds the ``httpx`` stream with no read timeout and hands
+        every line over a queue. This thread waits on the queue: it looks at
+        ``cancel`` every :data:`~qr_llm_evals.client.idle.POLL_S` and, after a
+        silence of the read timeout, lets ``watch`` decide whether to wait on
+        (the engine froze the reply) or to end the stream (:class:`EngineIdle`).
+        Leaving, for whatever reason, closes the response, which aborts the
+        sequence upstream exactly as the plain path does.
+        """
+        lines: queue.Queue[tuple[str, Any]] = queue.Queue()
+        stop = threading.Event()
+        lock = threading.Lock()
+        held: list[httpx.Response] = []
+        timeout = httpx.Timeout(self.timeout, read=None)
+
+        def read() -> None:
+            try:
+                with (
+                    httpx.Client(timeout=timeout, transport=self._transport) as client,
+                    client.stream("POST", self.url, headers=self._headers(), json=payload) as resp,
+                ):
+                    with lock:
+                        if stop.is_set():
+                            return
+                        held.append(resp)
+                    if resp.status_code >= 400:
+                        resp.read()
+                        lines.put(
+                            (
+                                "raise",
+                                UpstreamError(resp.status_code, _excerpt(resp.text), url=self.url),
+                            )
+                        )
+                        return
+                    for line in resp.iter_lines():
+                        if stop.is_set():
+                            return
+                        lines.put(("line", line))
+                        if line.strip() == "data: [DONE]":
+                            break
+                lines.put(("end", None))
+            except BaseException as err:  # noqa: BLE001 - handed to the reading thread
+                if not stop.is_set():
+                    lines.put(("raise", err))
+
+        reader = threading.Thread(target=read, name="qr-evals-stream", daemon=True)
+        reader.start()
+        try:
+            while True:
+                if cancel is not None:
+                    cancel.raise_if_cancelled()
+                wait = watch.remaining()
+                if wait <= 0:
+                    watch.on_silence()
+                    continue
+                try:
+                    kind, value = lines.get(timeout=min(POLL_S, wait))
+                except queue.Empty:
+                    continue
+                watch.on_data()
+                if kind == "line":
+                    yield str(value)
+                elif kind == "raise":
+                    raise value
+                else:
+                    return
+        finally:
+            watch.close()
+            with lock:
+                stop.set()
+                for resp in held:
+                    resp.close()
 
     async def astream_chat_completion(
         self, body: Mapping[str, Any], *, cancel: CancelToken | None = None
@@ -270,8 +376,9 @@ class OpenAIClient:
         sequence); it does not raise. Upstream errors do raise.
         """
         completion = Completion()
+        watch = IdleWatch(self.idle_rule) if self.idle_rule is not None else None
         try:
-            for chunk in self.stream_chat_completion(body, cancel=cancel):
+            for chunk in self.stream_chat_completion(body, cancel=cancel, watch=watch):
                 completion.absorb(chunk)
                 if on_delta is not None:
                     on_delta(chunk)
@@ -279,6 +386,9 @@ class OpenAIClient:
             completion.cancelled = True
             completion.cancel_reason = err.reason
             completion.finish_reason = "cancelled"
+        finally:
+            if watch is not None:
+                completion.frozen_s = watch.frozen_s
         return completion
 
     async def agenerate(
