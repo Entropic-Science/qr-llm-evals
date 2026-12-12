@@ -1270,7 +1270,10 @@ class Orchestrator:
     def _finish_generation(self) -> Run:
         self.progress.flush()
         if self._first_error is not None:
-            self._set_state("aborted")
+            # An error that came while the work was being ended from outside is that
+            # ending's (an Inspect eval answers an abort with an exception): a
+            # shutdown is stored as a pause here too. Any other error ends the run.
+            self._set_state(self._ended_state() if self.control.aborted else "aborted")
             raise self._first_error
         if self._needs_keys is not None:
             self._set_state("needs_keys", needs_keys=True)

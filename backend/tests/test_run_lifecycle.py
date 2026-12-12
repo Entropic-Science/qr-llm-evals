@@ -345,6 +345,32 @@ def test_the_orchestrator_stores_a_shutdown_as_paused_and_an_abort_as_aborted(
         assert h.orchestrator(h.reopen(rs), config, cards, StubEngine()).run().state == "complete"
 
 
+@pytest.mark.parametrize(
+    ("end", "state"), [("shutdown", "paused"), ("abort", "aborted"), ("nothing", "aborted")]
+)
+def test_an_error_the_shutdown_caused_is_stored_as_a_pause_and_any_other_ends_the_run(
+    tmp_path: Path, end: str, state: str
+) -> None:
+    """An Inspect eval answers an abort with an exception, which used to be stored as
+    ``aborted`` whatever had ended the work."""
+    inspect_card = h.card(judged=False).model_copy(update={"engine": "inspect"})
+    config, cards = h.study(), {h.CARD: inspect_card}
+    rs = h.run_store(tmp_path, config)
+    control = RunControl()
+
+    def executor(orch: Any, arm: Any, card: Any) -> None:
+        if end != "nothing":
+            getattr(control, end)()
+        raise RunControlError("Inspect run aborted")
+
+    orch = h.orchestrator(
+        rs, config, cards, StubEngine(), control=control, inspect_executor=executor
+    )
+    with pytest.raises(RunControlError, match="Inspect run aborted"):
+        orch.run()
+    assert rs.read_run().state == state
+
+
 class _Work:
     """A runnable that behaves like an orchestrator at a set boundary.
 
