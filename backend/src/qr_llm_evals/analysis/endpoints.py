@@ -969,6 +969,9 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
                 seed=plan.random_seed,
                 tier0_source=data.tier0_source,  # type: ignore[arg-type]
                 envelope_level=_interval_level(plan),
+                # The tokens outside every session are not a session. A study
+                # without a design block keeps the entry it always had.
+                sessions_only=designed,
             )
         elif designed and endpoint.endpoint in PIT_ARM_CHECKS:
             # One check per arm, on that arm's own stream. A study without a design block

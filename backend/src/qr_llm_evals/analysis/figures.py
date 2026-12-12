@@ -68,6 +68,12 @@ def _primary_figure(table: dict[str, Any], path: Path) -> None:
     plt.close(fig)
 
 
+#: The key of the tokens that belong to no session in a stream-deviation table.
+NO_SESSION = str(None)
+#: The table of a stream-deviation card whose figure is the cumulative deviation.
+CUMULATIVE_ENDPOINT = "cumulative_deviation"
+
+
 def _cumulative_figures(table: dict[str, Any], directory: Path, stem: str) -> list[Path]:
     plt = _matplotlib()
     special = table.get("special") or {}
@@ -76,6 +82,10 @@ def _cumulative_figures(table: dict[str, Any], directory: Path, stem: str) -> li
         return []
     paths: list[Path] = []
     for session_id, session in sorted(sessions.items()):
+        if session_id == NO_SESSION:
+            # The tokens outside every session, which a study without a design
+            # block reports under this key. They are not a session: no figure.
+            continue
         cumulative = session.get("cumulative_deviation", {})
         values = cumulative.get("cumdev", [])
         # A study that registered its own interval level writes ``envelope`` with
@@ -114,7 +124,12 @@ def write_figures(directory: Path, tables: dict[str, dict[str, Any]]) -> list[Pa
             path = directory / f"{name}.svg"
             _primary_figure(table, path)
             written.append(path)
-        if table.get("card_id") == "stream_deviation_windows":
+        # The three tables of the card carry the same series. One figure per
+        # session, from the table of the outcome the figure shows.
+        if (
+            table.get("card_id") == "stream_deviation_windows"
+            and table.get("endpoint", CUMULATIVE_ENDPOINT) == CUMULATIVE_ENDPOINT
+        ):
             written.extend(_cumulative_figures(table, directory, name))
     return written
 
