@@ -13,7 +13,7 @@ import json
 import logging
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, get_args
 
 from fastapi import APIRouter
 
@@ -46,7 +46,15 @@ router = APIRouter(tags=["analysis"])
 NARRATIVE_MAX_TOKENS = 2048
 #: The states of a run that did not complete and that nothing is generating for. A run
 #: waits in ``needs_keys`` after a restart of the backend, with no runner behind it.
-PARTIAL_STATES = ("paused", "needs_keys", "aborted")
+PartialState = Literal["paused", "needs_keys", "aborted"]
+PARTIAL_STATES: tuple[PartialState, ...] = get_args(PartialState)
+
+
+def _partial_state(state: str) -> PartialState | None:
+    """``state`` as one of :data:`PARTIAL_STATES`, or ``None`` for any other state."""
+    return next((at_rest for at_rest in PARTIAL_STATES if at_rest == state), None)
+
+
 #: The frozen analysis plan, next to ``study.json`` and shipped in the bundle.
 PLAN_FILE = "prereg-plan.json"
 
@@ -299,7 +307,9 @@ def _partial_worker(state: AppState, live: HostRun, plan: StatisticalPlan) -> No
         live.end_partial_analysis()
 
 
-def _start_partial(state: AppState, live: HostRun, plan: StatisticalPlan) -> AnalyseResponse:
+def _start_partial(
+    state: AppState, live: HostRun, plan: StatisticalPlan, at_rest: PartialState
+) -> AnalyseResponse:
     run_record = live.read()
     if not live.begin_partial_analysis():
         raise ApiError(409, "a partial analysis of this run is already running")
@@ -317,12 +327,11 @@ def _start_partial(state: AppState, live: HostRun, plan: StatisticalPlan) -> Ana
     except BaseException:
         live.end_partial_analysis()
         raise
-    assert run_record.state in PARTIAL_STATES  # noqa: S101 - narrowed by the caller
     return AnalyseResponse(
         run_id=run_record.run_id,
         study_id=run_record.study_id,
         analysis_id=analysis_id,
-        state=run_record.state,
+        state=at_rest,
         partial=True,
     )
 
@@ -344,8 +353,9 @@ async def analyse_run(run_id: str, live: HostRun, state: State) -> AnalyseRespon
         plan = frozen_plan(state, run_record.study_id)
     except (FileNotFoundError, ValueError, json.JSONDecodeError) as err:
         raise ApiError(409, f"frozen analysis plan is unavailable: {err}") from err
-    if run_record.state in PARTIAL_STATES:
-        return _start_partial(state, live, plan)
+    at_rest = _partial_state(run_record.state)
+    if at_rest is not None:
+        return _start_partial(state, live, plan, at_rest)
     analysis_id = partial.analysis_id(plan.plan_hash, partial=False)
     # Generation closes its event bus. Analysis is a second producer phase and
     # therefore opens a fresh bus before exposing the analysing state.
