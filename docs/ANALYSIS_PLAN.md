@@ -1448,9 +1448,10 @@ And the following is not built:
   stop. The tables, the figures and the narrative do not mention them. They
   are on the run page, on the results page, in the health summary and in the
   files of the run.
-- The analysis does not read the state of a run. Through the API only a
-  complete run is analysed. The command-line analysis analyses whatever the
-  run folder holds and does not say that a run was stopped and never resumed.
+- The analysis reads one thing of a run's record: whether its state says that
+  it completed. A run that was stopped and never resumed is `paused`, so its
+  analysis is a partial one and says so ("Partial analysis of a run that did
+  not complete"). Nothing else of the stop reaches a table.
 - Flags of runs made before result checks are not reconstructed, and stored
   judge rows are not read again with the current reader.
 - The harness does not score a stored reply again. A sample whose scorer
