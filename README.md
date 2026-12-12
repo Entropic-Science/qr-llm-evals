@@ -57,6 +57,11 @@ Follow `.\docs\SETUP_GUIDE.md` for the Linux box, keys-file permissions, and
 the Cloudflare Workers web app. Deployment scripts are **on-box**, committed-tree only:
 `.\scripts\deploy.sh` builds a retained release and verifies commit-specific
 health; `.\scripts\rollback.sh` restores the previous compatible release.
+Both refuse while the backend is working on a run. `.\scripts\release.sh` runs
+on the operator's machine: it carries a pushed commit to the box, deploys it,
+and then moves the branch `release`, from which Cloudflare builds the web app,
+so the backend and the web app are always of one commit. A merge to `main`
+releases nothing.
 Runtime data stays outside releases. No script changes DNS, starts a supervised
 session, or restarts the shared vLLM/QRNG services.
 

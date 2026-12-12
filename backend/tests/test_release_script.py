@@ -135,7 +135,7 @@ def test_a_release_moves_the_box_and_then_the_web_app(site: Site) -> None:
     carried, checked_out, deployed, asked_commit = site.asked()
     assert carried.endswith(f"cat > /tmp/qr-llm-evals-{site.second[:12]}.bundle")
     assert f"checkout --quiet --detach {site.second}" in checked_out
-    assert deployed == "cd /srv/qr-llm-evals && sudo bash scripts/deploy.sh  HEAD"
+    assert deployed == "cd /srv/qr-llm-evals && sudo bash scripts/deploy.sh HEAD"
     assert asked_commit == "cat /opt/qr-llm-evals/current/DEPLOYED_COMMIT"
     # What was carried is a bundle that holds the commit, and no name is left behind here.
     assert (site.box / "bundle").read_bytes().startswith(b"# v")
@@ -169,7 +169,7 @@ def test_a_rollback_takes_the_web_app_back(site: Site) -> None:
     done = site.release("--rollback")
     assert done.returncode == 0, done.stderr
     assert site.web() == site.first
-    assert site.asked()[-2] == "cd /srv/qr-llm-evals && sudo bash scripts/rollback.sh "
+    assert site.asked()[-2] == "cd /srv/qr-llm-evals && sudo bash scripts/rollback.sh"
 
 
 def test_web_only_follows_the_box(site: Site) -> None:

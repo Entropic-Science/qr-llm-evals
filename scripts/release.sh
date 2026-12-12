@@ -33,9 +33,7 @@ fail() {
 run() {
   # A step that changes the box or the release branch.
   if [[ $DRY == 1 ]]; then
-    printf 'would run:'
-    printf ' %q' "$@"
-    printf '\n'
+    echo "would run: $*"
   else
     "$@"
   fi
@@ -99,7 +97,7 @@ main() {
       [[ -n $(git branch --remotes --list "$REMOTE/*" --contains "$commit") ]] ||
         fail "$commit is on no branch of $REMOTE; push it first"
       carry "$commit"
-      run ssh "$BOX" "cd $CHECKOUT && sudo bash scripts/deploy.sh $force HEAD"
+      run ssh "$BOX" "cd $CHECKOUT && sudo bash scripts/deploy.sh${force:+ $force} HEAD"
       if [[ $DRY == 1 ]]; then
         at=$commit
       else
@@ -109,7 +107,7 @@ main() {
       fi
       ;;
     rollback)
-      run ssh "$BOX" "cd $CHECKOUT && sudo bash scripts/rollback.sh $force"
+      run ssh "$BOX" "cd $CHECKOUT && sudo bash scripts/rollback.sh${force:+ $force}"
       at=$(box_commit)
       [[ $DRY != 1 ]] || echo "(the box would then run its previous release, not $at)"
       ;;
