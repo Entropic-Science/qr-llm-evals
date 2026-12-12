@@ -1,7 +1,17 @@
-"""Join codes and heartbeat-backed pseudonymous group presence."""
+"""Join codes, observer tokens and heartbeat-backed pseudonymous group presence.
+
+An observer has no account. What makes one observer the same person from one
+request to the next is a secret, the **observer token**: the server issues it
+at the first join and the browser keeps it. The observer's public id is
+derived from the token (:func:`observer_id_for`), so the server proves who is
+asking by hashing what was presented and keeps no secret of its own. The id
+appears in the session record and in the bundle; the token never does.
+"""
 
 from __future__ import annotations
 
+import hashlib
+import re
 import secrets
 import threading
 from dataclasses import dataclass
@@ -14,8 +24,32 @@ HEARTBEAT_INTERVAL_S = 15.0
 PRESENCE_TTL_S = HEARTBEAT_INTERVAL_S * 2
 
 
+OBSERVER_TOKEN_PREFIX = "obst_"  # nosec B105 - the prefix of a token, not a credential
+OBSERVER_TOKEN_BYTES = 32
+OBSERVER_ID_PREFIX = "obs_"
+#: Hex digits of the token's SHA-256 kept in the id: 128 bits, so finding a
+#: second token with somebody's id is out of reach.
+OBSERVER_ID_HEX = 32
+_OBSERVER_TOKEN = re.compile(r"^obst_[A-Za-z0-9_-]{43}$")
+
+
 def new_join_code() -> str:
     return "".join(secrets.choice(JOIN_ALPHABET) for _ in range(JOIN_CODE_LENGTH))
+
+
+def new_observer_token() -> str:
+    return OBSERVER_TOKEN_PREFIX + secrets.token_urlsafe(OBSERVER_TOKEN_BYTES)
+
+
+def is_observer_token(value: str) -> bool:
+    """Whether ``value`` has the shape of a token :func:`new_observer_token` issues."""
+    return _OBSERVER_TOKEN.fullmatch(value) is not None
+
+
+def observer_id_for(token: str) -> str:
+    """The public, pseudonymous id of the observer who holds ``token``."""
+    digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    return OBSERVER_ID_PREFIX + digest[:OBSERVER_ID_HEX]
 
 
 @dataclass(slots=True)
@@ -68,7 +102,12 @@ __all__ = [
     "HEARTBEAT_INTERVAL_S",
     "JOIN_ALPHABET",
     "JOIN_CODE_LENGTH",
+    "OBSERVER_ID_PREFIX",
+    "OBSERVER_TOKEN_PREFIX",
     "PRESENCE_TTL_S",
     "PresenceTracker",
+    "is_observer_token",
     "new_join_code",
+    "new_observer_token",
+    "observer_id_for",
 ]

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { vi } from "vitest";
-import { PresenceList, presenceFromEvent } from "./PresenceList";
+import { PresenceList } from "./PresenceList";
 import { Questionnaire } from "./Questionnaire";
 import { SessionControls } from "./SessionControls";
 import { Timer, formatRemaining } from "./Timer";
@@ -44,11 +44,14 @@ describe("supervised instrument invariants", () => {
     expect(loadDisplaySettings("tiled", storage)).toEqual(tiled);
   });
 
-  it("populates presence from observer.presence event data", () => {
-    const observers = presenceFromEvent({ session_id: "s1", present: [{ observer_id: "o1", name: "Aster" }] });
-    render(<PresenceList observers={observers} />);
+  it("lists who is present, and lets the host mark an observer as having left", () => {
+    const onMarkLeft = vi.fn();
+    render(<PresenceList observers={[{ observer_id: "o1", name: "Aster" }, { observer_id: "o2", name: "Bryn", left: true }]} onMarkLeft={onMarkLeft} />);
     expect(screen.getByText("Aster")).toBeInTheDocument();
     expect(screen.getByText("o1")).toBeInTheDocument();
+    expect(screen.getByText("1 present")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Mark left" }));
+    expect(onMarkLeft).toHaveBeenCalledWith("o1");
   });
 });
 

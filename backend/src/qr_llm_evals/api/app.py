@@ -31,6 +31,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from qr_llm_evals.accounts import ACCOUNTS_DB_NAME, Accounts, Prices, UsageLedger
 from qr_llm_evals.api.deps import AppState, PreregRenderer, TargetUniformDrawer
 from qr_llm_evals.api.errors import install_handlers
+from qr_llm_evals.api.guards import BodyLimitMiddleware
 from qr_llm_evals.api.ratelimit import TokenBucketLimiter
 from qr_llm_evals.api.registry import OrchestratorFactory, Runnable, RunRegistry, mark_orphans
 from qr_llm_evals.api.routes import ROUTERS
@@ -313,11 +314,19 @@ def create_app(
         redoc_url=None,
     )
     app.state.qr = state
+    # Added first, so CORS wraps it and a refused body still carries the CORS headers.
+    app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),
         allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Host-Token", "X-Observer-Id"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "X-Host-Token",
+            "X-Observer-Id",
+            "X-Observer-Token",
+        ],
         expose_headers=["Retry-After"],
         max_age=600,
     )

@@ -14,8 +14,13 @@
 ``GET /me/usage``
     Token totals and the quota for the signed-in account.
 
-Signup and login are rate-limited per client address, and login per username
-as well. Login failures do not say whether the username exists.
+Signup and login are rate-limited per client address. Login is also limited
+per username, over all addresses the account has never signed in from: that
+slows guesses against one account whatever addresses they come from, and it
+cannot lock the account's owner out of an address they have used before
+(:class:`~qr_llm_evals.api.guards.KnownClients`; the memory is this process's,
+so it starts empty after a restart). Login failures do not say whether the
+username exists.
 """
 
 from __future__ import annotations
@@ -37,7 +42,7 @@ from qr_llm_evals.accounts import (
 )
 from qr_llm_evals.api.deps import AppState, CurrentUser, State
 from qr_llm_evals.api.errors import ApiError
-from qr_llm_evals.api.ratelimit import enforce, enforce_subject
+from qr_llm_evals.api.ratelimit import client_ip, enforce, enforce_subject
 from qr_llm_evals.api.schema import (
     AuthResponse,
     LinkKeyRequest,
@@ -104,7 +109,7 @@ async def signup(body: SignupRequest, request: Request, state: State) -> AuthRes
         raise ApiError(403, "registration is closed")
     identity = await _verify_key(state, body.api_key)
     try:
-        # scrypt takes tens of milliseconds: keep it off the event loop.
+        # scrypt takes a few hundred milliseconds: keep it off the event loop.
         user = await asyncio.to_thread(
             state.accounts.create_user,
             body.username,
@@ -121,6 +126,7 @@ async def signup(body: SignupRequest, request: Request, state: State) -> AuthRes
         raise ApiError(409, str(err), param="username") from err
     except KeyAlreadyLinked as err:
         raise ApiError(409, str(err), param="api_key") from err
+    state.logins.add(user.username, client_ip(request))
     session = state.accounts.create_session(user.user_id)
     log.info(
         "account created",
@@ -132,15 +138,20 @@ async def signup(body: SignupRequest, request: Request, state: State) -> AuthRes
 @router.post("/auth/login", response_model=AuthResponse)
 async def login(body: LoginRequest, request: Request, state: State) -> AuthResponse:
     enforce(state.limiter, request, scope="login")
-    # Also per username, so guesses against one account are slowed whatever
-    # addresses they come from.
-    enforce_subject(state.limiter, "login-user", body.username.strip().lower())
+    username, address = body.username.strip().lower(), client_ip(request)
+    if not state.logins.has(username, address):
+        # One bucket per username for every address that has not signed in to
+        # it: guesses against one account are slowed whatever addresses they
+        # come from. An address the account has used is not held back by it,
+        # or anybody could lock a user out by guessing in their name.
+        enforce_subject(state.limiter, "login-user", username)
     try:
         user = await asyncio.to_thread(state.accounts.authenticate, body.username, body.password)
     except BadCredentials as err:
         raise ApiError(401, str(err)) from err
     except AccountDisabled as err:
         raise ApiError(403, str(err)) from err
+    state.logins.add(username, address)
     session = state.accounts.create_session(user.user_id)
     log.info("signed in", extra={"event": "auth.login", "user_id": user.user_id})
     return _auth_response(user, session)

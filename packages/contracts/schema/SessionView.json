@@ -273,6 +273,10 @@
     "target_pool_hash": {
       "title": "Target Pool Hash",
       "type": "string"
+    },
+    "observer_token": {
+      "title": "Observer Token",
+      "type": "string"
     }
   },
   "required": [
@@ -280,7 +284,8 @@
     "state",
     "join_code",
     "questionnaires_hash",
-    "target_pool_hash"
+    "target_pool_hash",
+    "observer_token"
   ],
   "title": "SessionView",
   "type": "object"
