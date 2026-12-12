@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 import { api, ApiError } from "../../lib/api";
-import { studyOneTemplate } from "../../lib/config-store";
+import { studyTemplate } from "../../lib/config-store";
 import { PANELS, SECTIONS } from "../../lib/panels";
 import { studyFileName, toStudyYaml } from "../../lib/study-file";
 import { useStudy, type SettingsTarget } from "../../routes/configure/StudyContext";
@@ -157,7 +157,7 @@ describe("opening on a place", () => {
   });
 
   it("shows only the problems when asked to, and a later request starts afresh", () => {
-    renderSettings(studyOneTemplate(), { target: { path: "title" }, label: "Open on the title" });
+    renderSettings(studyTemplate(), { target: { path: "title" }, label: "Open on the title" });
     fireEvent.click(document.querySelector<HTMLElement>(".study-bar .validity-pill")!);
     expect(problemsOnly()).toBeChecked();
     search("contact");
@@ -277,8 +277,8 @@ describe("problems", () => {
     expect(document.querySelector(".study-bar .validity-pill")).toHaveTextContent("Ready · 1 to check");
   });
 
-  it("warns, under the section that holds them, about the pins the Study 1 template ships without, and leads to the checkpoint", () => {
-    renderSettings(studyOneTemplate());
+  it("warns, under the section that holds them, about the pins the template ships without, and leads to the checkpoint", () => {
+    renderSettings(studyTemplate());
     fireEvent.click(gear());
     const advanced = dialog()!.querySelector<HTMLElement>("#settings-section-advanced")!;
     const rows = [...advanced.querySelectorAll<HTMLElement>("[role='alert'] .problem")];
@@ -299,7 +299,7 @@ describe("problems", () => {
   });
 
   it("offers a problem's one-click fix", () => {
-    const template = studyOneTemplate();
+    const template = studyTemplate();
     renderSettings({ ...template, design: null });
     fireEvent.click(gear());
     const design = dialog()!.querySelector<HTMLElement>("#settings-section-design")!;
@@ -373,7 +373,7 @@ describe("problems", () => {
 
 describe("footer", () => {
   it("has the file state, Load, Save and Done", () => {
-    renderSettings(studyOneTemplate());
+    renderSettings(studyTemplate());
     fireEvent.click(gear());
     const footer = within(dialog()!.querySelector<HTMLElement>(".modal__footer")!);
     expect(footer.getByRole("status")).toHaveTextContent("Not saved to a file yet");
@@ -384,12 +384,12 @@ describe("footer", () => {
 
   it("saves the study as edited in the dialog, and both file states follow", async () => {
     const downloads = captureDownloads();
-    renderSettings(studyOneTemplate());
+    renderSettings(studyTemplate());
     fireEvent.click(gear());
     fireEvent.change(inDialog().getByLabelText("Contact"), { target: { value: "lab@example.org" } });
     const footer = within(dialog()!.querySelector<HTMLElement>(".modal__footer")!);
     fireEvent.click(footer.getByRole("button", { name: "Save study file" }));
-    const expected = { ...studyOneTemplate(), contact: "lab@example.org" };
+    const expected = { ...studyTemplate(), contact: "lab@example.org" };
     expect(await blobText(downloads.blobs[0]!)).toBe(toStudyYaml(expected));
     const name = studyFileName(expected.title);
     // The test browser has no save dialog, so the file is a download and both states say so.
@@ -403,7 +403,7 @@ describe("footer", () => {
     const loaded = { ...smallStudy(), title: "Loaded in the dialog" };
     vi.spyOn(api, "parseConfig").mockResolvedValue({ config: loaded, config_hash: "c".repeat(64), unknown_cards: [] });
     // The study on screen is the untouched template, so nothing is asked.
-    renderSettings(studyOneTemplate());
+    renderSettings(studyTemplate());
     fireEvent.click(gear());
     const footer = within(dialog()!.querySelector<HTMLElement>(".modal__footer")!);
     fireEvent.change(footer.getByLabelText("Load study file"), { target: { files: [new File(["x"], "small.study.yaml")] } });

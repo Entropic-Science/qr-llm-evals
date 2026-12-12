@@ -1,7 +1,7 @@
 import type { Arm, ModelRef } from "@qr-evals/contracts";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { parseStudyConfig, studyOneTemplate, type WizardStudyConfig } from "./config-store";
+import { parseStudyConfig, studyTemplate, type WizardStudyConfig } from "./config-store";
 import {
   DEFAULT_SEEDS, EPSILON_SEED_FLOOR, applyRoster, epsilonSeedFor, epsilonState, nearestRoster, rosterFromArms, withCell,
   withEpsilon, withSeedCount, type Roster,
@@ -43,7 +43,7 @@ function armsOf(path: string): { arms: Arm[]; seeds: number[] } {
 function studiesWith(path: string): { written: WizardStudyConfig; served: WizardStudyConfig } {
   const { arms, seeds } = armsOf(path);
   const supervised = arms.some((arm) => arm.observer_mode === "supervised");
-  const base = studyOneTemplate();
+  const base = studyTemplate();
   const written: WizardStudyConfig = { ...base, design: null, arms, seeds, supervised: supervised ? base.supervised ?? null : null };
   const served = parseStudyConfig(written);
   if (!served) throw new Error(`${path}: the arms do not make a study`);
@@ -117,7 +117,7 @@ describe("rosterFromArms then applyRoster", () => {
   });
 
   it("rebuilds the template's own arms from its roster alone", () => {
-    const template = studyOneTemplate();
+    const template = studyTemplate();
     const rebuilt = applyRoster({ ...template, arms: [] }, rosterOf(template));
     expect(rebuilt.arms.map((arm) => arm.id)).toEqual(template.arms.map((arm) => arm.id));
     // A switched-off arm made from scratch has the page's reason, not the template's.
@@ -129,7 +129,7 @@ describe("rosterFromArms then applyRoster", () => {
 });
 
 describe("rosterFromArms", () => {
-  const template = () => studyOneTemplate();
+  const template = () => studyTemplate();
   const without = (config: WizardStudyConfig, id: string) => config.arms.filter((arm) => arm.id !== id);
   const changed = (config: WizardStudyConfig, id: string, patch: Partial<Arm>) => config.arms.map((arm) => (arm.id === id ? { ...arm, ...patch } : arm));
 
@@ -173,12 +173,12 @@ describe("rosterFromArms", () => {
     expect(rosterFromArms([], remembered)!.epsilons[0]).not.toBe(remembered.epsilons[0]);
     expect(rosterFromArms([], { seeds: [9] })).toEqual({ cells: [], seeds: [9], control: "prng_uniform", epsilons: [], supervised: false, deterministic: true });
     // Arms speak for themselves: a memory is only for a study that has none.
-    const template = studyOneTemplate();
+    const template = studyTemplate();
     expect(rosterFromArms(template.arms, remembered)).toEqual(rosterFromArms(template.arms, template.seeds));
   });
 
   it("unticks the last comparison and ticks one again without losing a role, given the roster from before", () => {
-    const template = studyOneTemplate();
+    const template = studyTemplate();
     const study: WizardStudyConfig = { ...template, supervised: { ...template.supervised!, intention_timer_min: 5 } };
     const before = rosterFromArms(study.arms, study.seeds)!;
     const cell = before.cells[0]!;
@@ -227,7 +227,7 @@ describe("applyRoster", () => {
   });
 
   it("gives every arm of every comparison an id of its own", () => {
-    const template = studyOneTemplate();
+    const template = studyTemplate();
     const roster = rosterOf(template);
     const cells = [
       { model: "qr-llm", sampling: "creative" }, { model: "qr-llm", sampling: "t1_minp" },
@@ -249,7 +249,7 @@ describe("applyRoster", () => {
 
   it("keeps ids apart when a long model name is cut to fit", () => {
     const long: ModelRef = { ...QR, id: `qr-${"x".repeat(80)}`, served_name: "long" };
-    const template = studyOneTemplate();
+    const template = studyTemplate();
     const result = applyRoster(template, { ...rosterOf(template), cells: [{ model: long.id, sampling: "creative" }, { model: long.id, sampling: "t1_minp" }] }, [long]);
     const ids = result.arms.map((arm) => arm.id);
     expect(new Set(ids).size).toBe(ids.length);
@@ -257,7 +257,7 @@ describe("applyRoster", () => {
   });
 
   it("drops the supervised block with the observed arm, and brings a default one back with it", () => {
-    const template = studyOneTemplate();
+    const template = studyTemplate();
     const off = applyRoster(template, { ...rosterOf(template), supervised: false });
     expect(off.supervised).toBeNull();
     expect(off.arms.some((arm) => arm.observer_mode === "supervised")).toBe(false);
@@ -268,7 +268,7 @@ describe("applyRoster", () => {
   });
 
   it("drops a model no comparison uses and repairs the narrative model", () => {
-    const template = { ...studyOneTemplate(), models: [QR, QR2], narrative_model: QR2 };
+    const template = { ...studyTemplate(), models: [QR, QR2], narrative_model: QR2 };
     const moved = applyRoster(template, { ...rosterOf(template), supervised: false });
     expect(moved.models).toEqual([QR]);
     expect(moved.narrative_model).toEqual(QR);
@@ -284,7 +284,7 @@ describe("applyRoster", () => {
   });
 
   it("leaves a study without comparisons with its models and seeds", () => {
-    const template = studyOneTemplate();
+    const template = studyTemplate();
     const empty = applyRoster(template, { ...rosterOf(template), cells: [] });
     expect(empty.arms).toEqual([]);
     expect(empty.models).toEqual(template.models);
@@ -293,7 +293,7 @@ describe("applyRoster", () => {
   });
 
   it("applies determinism to every arm", () => {
-    const template = studyOneTemplate();
+    const template = studyTemplate();
     const result = applyRoster(template, { ...rosterOf(template), deterministic: false });
     expect(result.arms.every((arm) => arm.deterministic === false)).toBe(true);
     expect(result.arms.map((arm) => arm.id)).toEqual(template.arms.map((arm) => arm.id));
@@ -327,12 +327,12 @@ describe("roster edits", () => {
 
 describe("nearestRoster", () => {
   it("is the roster itself for arms that are one", () => {
-    const template = studyOneTemplate();
+    const template = studyTemplate();
     expect(nearestRoster(template.arms, template.seeds)).toEqual(rosterFromArms(template.arms, template.seeds));
   });
 
   it("makes a runnable roster of hand-written arms", () => {
-    const template = studyOneTemplate();
+    const template = studyTemplate();
     const arms: Arm[] = [
       ...template.arms.filter((arm) => arm.id !== "prng_uniform_7" && arm.id !== "prng_uniform_42"),
       { id: "provider", model: "gpt", sampling: "greedy", source: "provider" },

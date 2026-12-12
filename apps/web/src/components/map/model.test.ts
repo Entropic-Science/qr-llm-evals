@@ -1,4 +1,4 @@
-import { studyOneTemplate } from "../../lib/config-store";
+import { studyTemplate } from "../../lib/config-store";
 import { visible } from "../../lib/map/graph";
 import { layoutGraph } from "../../lib/map/layout";
 import { build, fixtureCase } from "../../lib/map/test-fixtures";
@@ -11,7 +11,7 @@ import {
 } from "./model";
 
 const NONE: ReadonlySet<string> = new Set();
-const template = () => build(studyOneTemplate());
+const template = () => build(studyTemplate());
 const node = (id: string) => {
   const found = template().graph.nodes.find((item) => item.id === id);
   if (!found) throw new Error(`no node ${id}`);
@@ -94,7 +94,7 @@ describe("the caption", () => {
 
   it("says that no finding is within reach where every test could only come out invalid", () => {
     // Three prompts are too few for the seed-against-seed control to fail, on the only outcome that decides the study.
-    const base = studyOneTemplate();
+    const base = studyTemplate();
     const only = {
       ...base,
       cards: base.cards.map((selection) => (selection.card_id === "self_referential_probe" ? { ...selection, overrides: { ...selection.overrides, items: 3 } } : selection)),
@@ -109,7 +109,7 @@ describe("the caption", () => {
   });
 
   it("promises no test for a study without a design", () => {
-    const legacy = storyOf(build({ ...studyOneTemplate(), design: null }).graph);
+    const legacy = storyOf(build({ ...studyTemplate(), design: null }).graph);
     expect(legacy.outcomes).toBe("The outcomes are those of the fixed Study 1 plan.");
     expect(legacy.verdicts).toBe("Tests, gates and verdicts are drawn once a design is declared.");
   });

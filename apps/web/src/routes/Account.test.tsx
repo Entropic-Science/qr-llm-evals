@@ -25,7 +25,13 @@ const usage: UsageResponse = {
 };
 const storage: StorageResponse = { total_bytes: 3 * 1024 ** 3, runs: [{ run_id: "run_abc", study_id: "s_0123456789ab", state: "complete", created_at: "2026-11-18T09:00:00Z", size_bytes: 3 * 1024 ** 3 }] };
 
-function renderAt(path: string) { window.history.pushState({}, "", path); return render(<App />); }
+/** The app at an address, once the page of that address is there: every page but the setup is fetched when it is opened. */
+async function renderAt(path: string) {
+  window.history.pushState({}, "", path);
+  const view = render(<App />);
+  await waitFor(() => expect(document.querySelector(".page-loading")).toBeNull());
+  return view;
+}
 
 beforeEach(() => {
   Object.defineProperty(window, "localStorage", { configurable: true, value: memoryStorage() });
@@ -40,7 +46,7 @@ describe("sign in and sign up", () => {
   it("signs in, stores the session, and shows the account", async () => {
     const login = vi.spyOn(api, "login").mockResolvedValue(authResponse());
     vi.spyOn(api, "usage").mockResolvedValue(usage);
-    renderAt("/login");
+    await renderAt("/login");
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login");
     fireEvent.change(screen.getByLabelText("Username"), { target: { value: "alice" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct horse battery" } });
@@ -53,7 +59,7 @@ describe("sign in and sign up", () => {
 
   it("shows the server's reason when sign-in fails and stores nothing", async () => {
     vi.spyOn(api, "login").mockRejectedValue(new ApiError("wrong username or password", 401));
-    renderAt("/login");
+    await renderAt("/login");
     fireEvent.change(screen.getByLabelText("Username"), { target: { value: "alice" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "nope" } });
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
@@ -64,7 +70,7 @@ describe("sign in and sign up", () => {
   it("sends the key once at sign-up and never stores it", async () => {
     const signup = vi.spyOn(api, "signup").mockResolvedValue(authResponse());
     vi.spyOn(api, "usage").mockResolvedValue(usage);
-    renderAt("/signup?next=/account");
+    await renderAt("/signup?next=/account");
     fireEvent.change(screen.getByLabelText("Username"), { target: { value: "alice" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct horse battery" } });
     fireEvent.change(screen.getByLabelText("api.entropic.science key"), { target: { value: "qrk_typed-once" } });
@@ -78,15 +84,15 @@ describe("sign in and sign up", () => {
 });
 
 describe("account page", () => {
-  it("asks a signed-out visitor to sign in", () => {
-    renderAt("/account");
+  it("asks a signed-out visitor to sign in", async () => {
+    await renderAt("/account");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("You are signed out");
   });
 
   it("shows the quota and the usage tables", async () => {
     setSession(authResponse());
     vi.spyOn(api, "usage").mockResolvedValue(usage);
-    renderAt("/account");
+    await renderAt("/account");
     const meter = await screen.findByRole("progressbar", { name: "Token quota used" });
     expect(meter).toHaveAttribute("aria-valuenow", "1234567");
     expect(screen.getByText(/of 2,000,000 tokens used/)).toBeInTheDocument();
@@ -100,7 +106,7 @@ describe("account page", () => {
   it("splits tokens into QRNG and PRNG, input and output, and prices them", async () => {
     setSession(authResponse());
     vi.spyOn(api, "usage").mockResolvedValue(usage);
-    renderAt("/account");
+    await renderAt("/account");
     const quantum = (await screen.findByRole("rowheader", { name: "Quantum (QRNG)" })).closest("tr")!;
     // 500,000 in at $20 and 120,000 out at $80 per million
     expect([...quantum.querySelectorAll("td")].map((cell) => cell.textContent)).toEqual(["500,000", "120,000", "0", "0", "$19.60"]);
@@ -114,7 +120,7 @@ describe("account page", () => {
   it("shows what is owed and the payments already recorded", async () => {
     setSession(authResponse());
     vi.spyOn(api, "usage").mockResolvedValue(usage);
-    renderAt("/account");
+    await renderAt("/account");
     // $10.00 + $9.60 + $2.47 + $2.40 of usage, less the $4.00 already paid
     expect(await screen.findByText("$20.47")).toBeInTheDocument();
     expect(screen.getByText(/QRNG \$20 in and \$80 out, PRNG \$5 in and \$20 out/)).toBeInTheDocument();
@@ -124,7 +130,7 @@ describe("account page", () => {
   it("lists stored runs and asks for a download", async () => {
     setSession(authResponse());
     vi.spyOn(api, "usage").mockResolvedValue(usage);
-    renderAt("/account");
+    await renderAt("/account");
     expect(await screen.findByText(/Download your finished runs/)).toBeInTheDocument();
     expect(screen.getByText("3.0 GB", { selector: "strong" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Download the data of run_abc" })).toHaveAttribute("href", expect.stringContaining("/studies/s_0123456789ab/bundle.tar.zst"));
@@ -133,7 +139,7 @@ describe("account page", () => {
   it("says so when the quota is used up", async () => {
     setSession(authResponse());
     vi.spyOn(api, "usage").mockResolvedValue({ ...usage, quota: { limit: 100, used: 140, remaining: 0, exhausted: true } });
-    renderAt("/account");
+    await renderAt("/account");
     expect(await screen.findByText(/The quota is used up/)).toBeInTheDocument();
     expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100");
   });
@@ -142,7 +148,7 @@ describe("account page", () => {
     const session = setSession(authResponse());
     vi.spyOn(api, "usage").mockResolvedValue(usage);
     const linkKey = vi.spyOn(api, "linkKey").mockResolvedValue({ ...session.user, key_name: "second-key" });
-    renderAt("/account");
+    await renderAt("/account");
     await screen.findByRole("progressbar");
     fireEvent.change(screen.getByLabelText("Link a different api.entropic.science key"), { target: { value: "qrk_another" } });
     fireEvent.click(screen.getByRole("button", { name: "Link key" }));
@@ -154,7 +160,7 @@ describe("account page", () => {
   it("signs out when the server no longer accepts the session", async () => {
     setSession(authResponse());
     vi.spyOn(api, "usage").mockRejectedValue(new ApiError("session is invalid or has expired; sign in again", 401));
-    renderAt("/account");
+    await renderAt("/account");
     expect(await screen.findByRole("heading", { level: 1, name: "You are signed out" })).toBeInTheDocument();
     expect(getSession()).toBeNull();
   });
@@ -163,7 +169,7 @@ describe("account page", () => {
     setSession(authResponse());
     vi.spyOn(api, "usage").mockResolvedValue(usage);
     const logout = vi.spyOn(api, "logout").mockResolvedValue({ ok: true });
-    renderAt("/account");
+    await renderAt("/account");
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
     await waitFor(() => expect(getSession()).toBeNull());
     expect(logout).toHaveBeenCalled();
@@ -187,7 +193,7 @@ describe("admin page", () => {
     setSession(authResponse());
     vi.spyOn(api, "me").mockResolvedValue(admin.user);
     vi.spyOn(api, "adminUsers").mockResolvedValue(listing);
-    renderAt("/admin");
+    await renderAt("/admin");
     expect(await screen.findByRole("heading", { level: 1, name: "All accounts" })).toBeInTheDocument();
     expect(getSession()?.user.is_admin).toBe(true);
   });
@@ -195,15 +201,15 @@ describe("admin page", () => {
   it("signs out everywhere when the server has revoked the session", async () => {
     setSession(authResponse());
     vi.spyOn(api, "me").mockRejectedValue(new ApiError("session is invalid or has expired; sign in again", 401));
-    renderAt("/");
+    await renderAt("/");
     await waitFor(() => expect(getSession()).toBeNull());
     expect(screen.getByRole("link", { name: "Sign in" })).toBeInTheDocument();
   });
 
-  it("is closed to accounts that are not admins", () => {
+  it("is closed to accounts that are not admins", async () => {
     setSession(authResponse());
     const adminUsers = vi.spyOn(api, "adminUsers");
-    renderAt("/admin");
+    await renderAt("/admin");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Admins only");
     expect(adminUsers).not.toHaveBeenCalled();
   });
@@ -212,7 +218,7 @@ describe("admin page", () => {
     setSession(admin);
     vi.spyOn(api, "adminUsers").mockResolvedValue(listing);
     const update = vi.spyOn(api, "adminUpdateUser").mockResolvedValue(listing.users[1]!);
-    renderAt("/admin");
+    await renderAt("/admin");
     expect(await screen.findByRole("rowheader", { name: /bob/ })).toBeInTheDocument();
     expect(screen.getByText("used up")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Disable alice" })).toBeDisabled();
@@ -241,7 +247,7 @@ describe("admin page", () => {
     vi.spyOn(api, "adminUsers").mockResolvedValue(listing);
     const settle = vi.spyOn(api, "adminSettle").mockResolvedValue(listing.users[1]!);
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-    renderAt("/admin");
+    await renderAt("/admin");
     const bob = (await screen.findByRole("rowheader", { name: /bob/ })).closest("tr")!;
     expect(bob).toHaveTextContent("$60.00");
     expect(bob).toHaveTextContent("5.0 MB");
@@ -263,7 +269,7 @@ describe("admin page", () => {
     vi.spyOn(api, "me").mockResolvedValue(admin.user);
     vi.spyOn(api, "adminUsers").mockResolvedValue(listing);
     vi.spyOn(api, "adminUpdateUser").mockRejectedValue(new ApiError("session is invalid or has expired; sign in again", 401));
-    renderAt("/admin");
+    await renderAt("/admin");
     fireEvent.click(await screen.findByRole("button", { name: "Disable bob" }));
     await waitFor(() => expect(getSession()).toBeNull());
   });

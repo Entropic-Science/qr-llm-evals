@@ -1,5 +1,6 @@
 import type { ResultsTableData } from "../../lib/results";
 import { ResultsTable } from "./ResultsTable";
+import { ExactJson } from "./ExactJson";
 
 /**
  * One endpoint table of a designed analysis: its comparison rows as written.
@@ -25,10 +26,7 @@ export function ComparisonRows({ table }: { table: ResultsTableData }) {
         caption={`${table.endpoint}: all comparisons, uncorrected`}
         correction={null}
       />
-      <details>
-        <summary>Exact table JSON</summary>
-        <pre className="results-json">{JSON.stringify(table, null, 2)}</pre>
-      </details>
+      <ExactJson value={table} />
     </article>
   );
 }
