@@ -26,6 +26,10 @@ import {
 import { PrimaryEndpoint } from "../../components/results/PrimaryEndpoint";
 import { ProvenanceSummary } from "../../components/results/ProvenanceSummary";
 import { ResultsTable } from "../../components/results/ResultsTable";
+import {
+  SCHEDULE_TABLE,
+  ScheduleReport,
+} from "../../components/results/ScheduleReport";
 import { SvgFigure } from "../../components/results/SvgFigure";
 import { TaintBanner } from "../../components/results/TaintBanner";
 import { Verdicts } from "../../components/results/Verdicts";
@@ -117,7 +121,13 @@ export function StudyPage({
   const tables = loaded.map(([, table]) => table).filter(isEndpointTable);
   // A table without comparison rows or a tier describes the run and tests
   // nothing (the top-k coverage of the token records). It is listed apart.
-  const descriptive = loaded.filter(([, table]) => !isEndpointTable(table));
+  // The schedule report of an interleaved run has a view of its own.
+  const descriptive = loaded.filter(
+    ([name, table]) => !isEndpointTable(table) && name !== SCHEDULE_TABLE,
+  );
+  const scheduleTimes = analysis?.loadedTables[SCHEDULE_TABLE] as
+    | Record<string, unknown>
+    | undefined;
   const tiers = [
     ...new Set(
       tables
@@ -356,6 +366,7 @@ export function StudyPage({
                       )}
                   </section>
                 ))}
+                {scheduleTimes && <ScheduleReport table={scheduleTimes} />}
                 {descriptive.length > 0 && (
                   <section>
                     <h2>Descriptive tables</h2>

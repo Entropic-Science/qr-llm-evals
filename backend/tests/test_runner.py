@@ -422,7 +422,8 @@ def test_stub_engine_rejects_unknown_qr_keys(tmp_path: Path) -> None:
     assert len(orch.store.generations(halt.scope_id, "stub_free")) == 8
 
 
-def test_pause_is_honoured_at_the_item_boundary(tmp_path: Path) -> None:
+def test_pause_is_honoured_at_the_set_boundary(tmp_path: Path) -> None:
+    """A pause is tested before a matched set starts; the set already started finishes."""
     control = RunControl()
     sink = ListEventSink()
     engine = StubEngine(chunk_delay_s=0.02)
@@ -431,9 +432,11 @@ def test_pause_is_honoured_at_the_item_boundary(tmp_path: Path) -> None:
     thread = threading.Thread(target=orch.run_generation, daemon=True)
     thread.start()
     _wait_until(lambda: any(e.data.get("state") == "paused" for e in sink.of_type("run.state")))
-    _wait_until(lambda: len(sink.of_type("sample.finished")) == 1)
+    _wait_until(lambda: len(sink.of_type("sample.finished")) == len(ARMS))
     time.sleep(0.2)  # paused: nothing new must be dispatched meanwhile
-    assert len(sink.of_type("sample.started")) == 1
+    started = [e.data["sample_ref"] for e in sink.of_type("sample.started")]
+    assert len(started) == len(ARMS), "one matched set: every arm of it, nothing more"
+    assert len({ref.split("/", 2)[2] for ref in started}) == 1
     assert orch.run_record.state == "paused"
     control.resume()
     thread.join(timeout=20)

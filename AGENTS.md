@@ -66,6 +66,13 @@ cards/arm_roles.py          layer 0, standard library only, no internal import: 
                             mode, else the cell's unsupervised prng_seeded arms), control_pairs; arms
                             as dumped JSON. The built-in plan, the design rules, the runner's taints and
                             stop rules ask it; apps/web/src/lib/roster.ts mirrors it
+cards/schedule.py           layer 0, standard library only: the interleaved schedule. schedule_key of
+                            the config and plan hashes, set_id (prompt_id/epoch[/told]), the set and
+                            arm order by ascending SHA-256, SCHEDULE_VERSION (Run.schedule_version);
+                            no random number generator. The runner and the time report use it
+analysis/schedule_report.py imports store and cards only: the schedule_times table of a run with a
+                            schedule_version (starts per arm, start differences within a set,
+                            overlap, sets completed in more than one sitting)
 cards/endpoint_meta.py      layer 0, pydantic only: what each headline endpoint is; outside the card
                             snapshot, so it never moves a cards_hash
 cards/token_limits.py       layer 0, card schema only: the standard and safe token limit of an eval and
@@ -233,10 +240,10 @@ package must be side-effect free (no network, no writes, no downloads).
 10. **Never promise what the harness does not do.** No UI copy, document or
     pre-registration text may describe a feature that does not exist. Today
     that means pilot subsampling, pilot-derived margins, grouped per-prompt
-    scoring, arm interleaving, a replay control arm, a registration lock, a
-    rating of the positive control, a claim of absence or an effect-size
-    threshold on a token-stream outcome, and a narrative that is held to the
-    verdicts. For the result checks it means a check that asks a model
+    scoring, interleaving of the arms of an Inspect eval, a replay control
+    arm, a registration lock, a rating of the positive control, a claim of
+    absence or an effect-size threshold on a token-stream outcome, and a
+    narrative that is held to the verdicts. For the result checks it means a check that asks a model
     whether a reply makes sense, a flag that excludes a sample, scoring a
     stored reply again, flags for runs made before the checks, and score or
     judge checks on an eval that runs through Inspect.

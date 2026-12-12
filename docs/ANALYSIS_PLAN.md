@@ -118,8 +118,10 @@ included.
 
 Readiness is supplied evidence, not authenticated by a public render request.
 No engine logs means no T0-a or T4-l and only raw-logprob T0-c endpoints.
-Forward-pass nondeterminism, temporal confounding, evaluation awareness, priming,
-judge/embedding bias and observer selection remain validity limits. None of
+Forward-pass nondeterminism, temporal confounding (made smaller, not removed,
+by the interleaved schedule below; on an eval that runs through Inspect not
+made smaller at all), evaluation awareness, priming, judge/embedding bias and
+observer selection remain validity limits. None of
 these tests by itself establishes consciousness or a causal observer mechanism.
 
 ## Designed studies
@@ -682,6 +684,53 @@ computed by the entropy server; Qbert0G's `docs/INSTRUMENT.md` describes
 them, what each can and cannot see, and how a card is characterised. No
 analysis reads the conditioning: arms are compared as they were registered.
 
+### The interleaved schedule
+
+Every run started since the schedule was built (its `run.json` has
+`schedule_version: 1`) generates each eval on the harness's own runner in
+matched sets, in every study, with or without a design block. A matched set
+is one prompt, one repetition and one told condition of an eval, on every
+arm that has it and shares its observer mode: `set_id =
+prompt_id/epoch[/told]`. Supervised and unsupervised arms form separate sets,
+because a supervised sample waits for an observer's session and an
+unsupervised arm in its set would wait with it; every contrast is formed
+within one observer mode, so each mode is interleaved on its own, in the same
+order. The arms of a set are started together, without waiting between them,
+and share the engine's batch, the entropy server's load and the moment.
+`max(1, max_inflight // n_arms)` sets run at once per observer mode; the
+limit on requests in flight stays the hard cap.
+
+The order is a function of two registered hashes
+(`.\backend\src\qr_llm_evals\cards\schedule.py`):
+
+```
+schedule_key = sha256("qr-evals-schedule/1:" + config_hash + ":" + plan_hash)
+set order    = ascending sha256(schedule_key + ":" + card_id + ":" + set_id)
+arm order    = ascending sha256(schedule_key + ":" + card_id + ":" + set_id + ":" + arm_id)
+```
+
+Each hash is the lower-case hexadecimal digest of the UTF-8 text; the plan
+hash is the one the frozen pre-registration states. No random number
+generator is used, and nothing is added to the study or its plan, so no hash
+of any study moves. The evals run in study order; an eval whose prompts are
+built from other arms' replies runs in its own phase after the evals it
+reads and is interleaved the same way there. Pause, abort and a check stop
+are tested before a set is started; sets in flight finish. A resumed run
+plans again from the store, follows the same order and starts the missing
+arms of a set it left half done. A run started before the schedule has no
+`schedule_version` and keeps the per-arm loops when it is resumed. Evals that
+run through Inspect are dispatched by Inspect, one arm after another, and are
+not interleaved.
+
+The analysis of a run with a `schedule_version` writes the descriptive table
+`schedule_times` (`.\backend\src\qr_llm_evals\analysis\schedule_report.py`)
+from the completed generation rows: per arm and eval the first, median and
+last start; per pair of arms the mean and the largest difference of start
+times within a set; the share of sets whose arms were all in flight at one
+moment; and the sets completed in more than one sitting (`run.json` records
+when each sitting began). The results page shows it. It tests nothing and
+excludes nothing, and a run without a `schedule_version` has no such table.
+
 ### Limits of designed studies
 
 These are things the harness does not do. No document or page may promise
@@ -768,8 +817,10 @@ them.
 - **The result checks have limits of their own.** What they do not detect
   and what was not built is listed under "Result checks" ("What the checks
   do not do").
-- **No arm interleaving.** Arms are not randomised against each other in
-  time; temporal confounding remains a validity limit.
+- **Evals that run through Inspect are not interleaved.** Inspect
+  dispatches their samples one arm after another, so on those evals a drift
+  of the engine or of the entropy source during the run is not separated
+  from the difference between the sources ("The interleaved schedule").
 - **No replay control arm.** The negative control is seed against seed, not
   a replay of the same seed.
 - **No registration lock.** The harness freezes a study at launch and hashes

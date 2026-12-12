@@ -153,6 +153,20 @@ def run_store(root: Path, config: StudyConfig, run_id: str = "run1") -> RunStore
     )
 
 
+def per_arm_order(rs: RunStore) -> RunStore:
+    """Make the run one started before the interleaved schedule, now resumed.
+
+    Such a run keeps the per-arm loops: each arm takes its eval's prompts in
+    order, every repetition of a prompt before the next prompt. The tests whose
+    scenario is built on that order use it.
+    """
+    from qr_llm_evals.cards.result_checks import CHECKS_VERSION
+
+    run = rs.read_run()
+    rs.write_run(run.model_copy(update={"state": "paused", "checks_version": CHECKS_VERSION}))
+    return rs
+
+
 def reopen(rs: RunStore) -> RunStore:
     """The same run through a new store, as after a backend restart."""
     return Store(rs.store.root.path).run(rs.study_id, rs.run_id)

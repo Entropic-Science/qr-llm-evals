@@ -162,6 +162,16 @@ Four things the extractor of the ANU quantum random number service does are not 
 
 **Equivalence reported:** unverified. The supplied readiness report is disclosed below, not independently authenticated by this document-rendering endpoint.
 
+## Schedule
+
+Each eval that runs on the harness's own runner is generated in matched sets. A matched set is one prompt, one repetition and one told condition of the eval, on every arm that has it and shares its observer mode: supervised and unsupervised arms form separate sets, because a supervised sample waits for an observer's session. The arms of a set are started together, without waiting between them, so they share the engine's batch, the entropy server's load and the moment. As many sets run at once as the harness's limit on requests in flight allows for the number of arms, at least one, and every arm of a set has finished before the next set is taken in its place.
+
+The order is fixed by this document and by nothing else. The schedule key is the SHA-256 of `qr-evals-schedule/1:<config_hash>:<plan_hash>`, the two hashes printed under Hashes and frozen inputs; for this study it is `fe155a191c1c0be4c3cc5d4959dd07b92dc606ef2eaffc8b7e340c4c7a016ce0`. The evals run in the order of the study. Within an eval the sets run in ascending order of the SHA-256 of `<schedule key>:<eval id>:<set id>`, where the set id is `<prompt id>/<repetition>`, followed by `/<told condition>` when the eval has one, and the arms of a set are started in ascending order of the SHA-256 of `<schedule key>:<eval id>:<set id>:<arm id>`. Every hash is the lower-case hexadecimal digest of the UTF-8 text. No random number generator is used, so anyone who holds this document can compute the order again. An eval whose prompts are built from other arms' replies runs after the evals it reads and is interleaved in the same way within its own phase; a set of it holds the arms that have its item. A run that is paused, stopped by a check or restarted goes on in the same order and starts the missing arms of a set it left half done.
+
+The analysis reports when the samples were generated: per arm and eval the first, median and last start, per pair of arms the mean and the largest difference of their start times within a set, the share of sets whose arms were all in flight at one moment, and the sets completed in more than one sitting. The report describes the run; it tests nothing and excludes nothing.
+
+Evals that run through Inspect are dispatched by Inspect, one arm after another, and are not interleaved. In this study those are `novelty_bench`.
+
 ## Models and exact settings
 
 | Model ID | Provider | Served name | Checkpoint/revision |
@@ -495,14 +505,14 @@ Public by default: frozen config, preregistration, script-generated statistics/f
 
 ## Validity limits
 
-The consciousness/intention mechanism is a hypothesis, not an established physical fact. QRNG-vs-PRNG differences alone would not demonstrate that mechanism. Forward-pass nondeterminism, unequal compute/scheduling, observer selection and timing, prompt dependence, judge/embedding bias, evaluation awareness and told-source priming are nuisance factors. Equivalent sampling is a conditional engineering claim, not proof of quantum purity or of consciousness influence. Raw-logprob fallback does not recover post-truncation probabilities or PIT residuals. T0-a and T4-l require engine logs; T0-c is only partially available on API logprobs. A public render request does not verify the submitted readiness evidence. The sample-size ratings are bounds computed before the run, not achieved power. Arms are not randomised against each other in time, so a drift of the engine or of the entropy source during the run is not separated from the difference between the sources.
+The consciousness/intention mechanism is a hypothesis, not an established physical fact. QRNG-vs-PRNG differences alone would not demonstrate that mechanism. Forward-pass nondeterminism, unequal compute/scheduling, observer selection and timing, prompt dependence, judge/embedding bias, evaluation awareness and told-source priming are nuisance factors. Equivalent sampling is a conditional engineering claim, not proof of quantum purity or of consciousness influence. Raw-logprob fallback does not recover post-truncation probabilities or PIT residuals. T0-a and T4-l require engine logs; T0-c is only partially available on API logprobs. A public render request does not verify the submitted readiness evidence. The sample-size ratings are bounds computed before the run, not achieved power. Within each eval on the harness's own runner the arms are interleaved in matched sets, in an order fixed by the registered hashes (see Schedule). Evals that run through Inspect are not interleaved, so for them a drift of the engine or of the entropy source during the run is not separated from the difference between the sources.
 
 ## Hashes and frozen inputs
 
 - **config_hash:** f51d56edcc5edc9e295faa5b371bf79371126b53ef767117380870ddf73318e6
 - **plan_hash:** 3caea80299fec8e8c8b5e79f63fd103d3c84728310e19d72f1a75a789684bfd6
 - **cards_hash:** 85b017938c945b18f037dbfc25857fbc882b17c4387404db0be4ae1edbe947e3
-- **template_hash:** b7fcee2b48559cebd1e8c103ba1977c81e57334254f240ba0f388b7098c27982
+- **template_hash:** a163b6363f85d0fd3e2e677a4e522b16cf008eb03ac64d758847b7862bf2ec06
 - **prereg_hash:** displayed separately as SHA-256 of these exact UTF-8 LF Markdown bytes; intentionally not embedded in its own preimage.
 
 ### Frozen study config

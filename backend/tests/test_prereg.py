@@ -53,6 +53,7 @@ DESIGNED_SECTIONS = (
     "Decision rules",
     "Sample size",
     "Arms and equivalence",
+    "Schedule",
     "Models and exact settings",
     "Selected eval cards",
     "Statistical plan",
@@ -853,10 +854,11 @@ def test_designed_document_says_what_the_design_cannot_conclude() -> None:
     assert "verdict 4 cannot occur" not in document
     assert "tests on pooled tokens" not in _section(document, "Sample size")
 
-    # Arms run one after another, and the document says what that leaves open.
-    assert "Arms are not randomised against each other in time" in _section(
-        render(designed()), "Validity limits"
-    )
+    # The arms are interleaved, except on an Inspect eval, and the document says what that
+    # leaves open.
+    limits = _section(render(designed()), "Validity limits")
+    assert "the arms are interleaved in matched sets" in limits
+    assert "Evals that run through Inspect are not interleaved, so for them a drift" in limits
 
 
 def test_designed_document_states_the_control_floor_and_the_way_out() -> None:

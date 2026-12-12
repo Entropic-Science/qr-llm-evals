@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from qr_llm_evals.analysis import decisions
+from qr_llm_evals.analysis import decisions, schedule_report
 from qr_llm_evals.analysis.mmd import mmd_hamming_permutation_test
 from qr_llm_evals.analysis.source_detection import (
     chance_test,
@@ -872,6 +872,10 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
     raw_reference = _raw_reference_table(data)
     if raw_reference is not None:
         tables[RAW_REFERENCE_TABLE] = raw_reference
+    # Only a run started under the interleaved schedule has one.
+    times = schedule_report.build(data.run_dir)
+    if times is not None:
+        tables[schedule_report.SCHEDULE_TABLE] = times
 
     if data.questionnaires:
         tables["questionnaire_descriptives_by_belief"] = {

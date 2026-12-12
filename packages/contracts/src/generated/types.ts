@@ -628,6 +628,14 @@ export interface Run {
    * Version of the result checks the run started under; empty for a run made before result checks.
    */
   checks_version?: number | null;
+  /**
+   * Version of the interleaved schedule (cards/schedule.py) the run started under: its samples are generated in matched sets, in the order fixed by the config and plan hashes. Empty for a run started before the schedule; such a run keeps the per-arm loops when resumed.
+   */
+  schedule_version?: number | null;
+  /**
+   * When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets completed in more than one sitting. Empty for a run without a schedule_version.
+   */
+  sittings?: string[];
 }
 /**
  * Result of ``POST /api/readiness`` (spec §2.7).

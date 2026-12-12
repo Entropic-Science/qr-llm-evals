@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -23,6 +22,7 @@ from qr_llm_evals.analysis.run import run as run_analysis
 from qr_llm_evals.api.deps import AppState, HostRun, State
 from qr_llm_evals.api.errors import ApiError
 from qr_llm_evals.api.schema import AnalyseResponse
+from qr_llm_evals.cards.schedule import registered_plan_hash
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.client.openai_client import OpenAIClient
 from qr_llm_evals.client.profiles import target_for
@@ -58,16 +58,6 @@ def archive_plan(study_path: Path, plan: StatisticalPlan) -> None:
     path = study_path / PLAN_FILE
     if not path.is_file():
         path.write_text(plan.canonical_json() + "\n", encoding="utf-8", newline="\n")
-
-
-#: The line of the frozen pre-registration that states the hash of its analysis plan.
-_REGISTERED_PLAN_HASH = re.compile(r"^- \*\*plan_hash:\*\* ([0-9a-f]{64})\s*$", re.MULTILINE)
-
-
-def registered_plan_hash(prereg_md: str) -> str | None:
-    """The plan hash a frozen pre-registration states; ``None`` if it states none."""
-    found = _REGISTERED_PLAN_HASH.search(prereg_md)
-    return found.group(1) if found else None
 
 
 def frozen_plan(state: AppState, study_id: str) -> StatisticalPlan:

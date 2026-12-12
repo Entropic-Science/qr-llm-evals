@@ -26,7 +26,7 @@ from typing import Any
 from jinja2 import Environment, StrictUndefined
 from pydantic import BaseModel
 
-from qr_llm_evals.cards import power, result_checks
+from qr_llm_evals.cards import power, result_checks, schedule
 from qr_llm_evals.cards.availability import CARD_ENDPOINTS, is_available
 from qr_llm_evals.cards.design import (
     CONTROL_PERMUTATIONS_PER_LEVEL,
@@ -104,6 +104,52 @@ def _ids(arms: Sequence[Any]) -> str:
 
 def _count(value: int) -> str:
     return f"{value:,}"
+
+
+def schedule_paragraphs(
+    config: StudyConfig, plan: StatisticalPlan, cards: Mapping[str, EvalCard]
+) -> list[str]:
+    """How a designed study's arms are scheduled in time (``cards/schedule.py``)."""
+    key = schedule.schedule_key(config_hash(config), plan.plan_hash)
+    selected = [cards[s.card_id] for s in config.cards if s.card_id in cards]
+    inspect = [card for card in selected if card.engine == "inspect"]
+    inspect_text = (
+        f"In this study those are {', '.join(f'`{card.id}`' for card in inspect)}."
+        if inspect
+        else "This study selects none."
+    )
+    return [
+        "Each eval that runs on the harness's own runner is generated in matched sets. A "
+        "matched set is one prompt, one repetition and one told condition of the eval, on "
+        "every arm that has it and shares its observer mode: supervised and unsupervised "
+        "arms form separate sets, because a supervised sample waits for an observer's "
+        "session. The arms of a set are started together, without waiting between them, so "
+        "they share the engine's batch, the entropy server's load and the moment. As many "
+        "sets run at once as the harness's limit on requests in flight allows for the number "
+        "of arms, at least one, and every arm of a set has finished before the next set is "
+        "taken in its place.",
+        "The order is fixed by this document and by nothing else. The schedule key is the "
+        f"SHA-256 of `{schedule.SCHEDULE_PREFIX}<config_hash>:<plan_hash>`, the two hashes "
+        f"printed under Hashes and frozen inputs; for this study it is `{key}`. The evals run "
+        "in the order of the study. Within an eval the sets run in ascending order of the "
+        "SHA-256 of `<schedule key>:<eval id>:<set id>`, where the set id is "
+        "`<prompt id>/<repetition>`, followed by `/<told condition>` when the eval has one, "
+        "and the arms of a set are started in ascending order of the SHA-256 of "
+        "`<schedule key>:<eval id>:<set id>:<arm id>`. Every hash is the lower-case "
+        "hexadecimal digest of the UTF-8 text. No random number generator is used, so anyone "
+        "who holds this document can compute the order again. An eval whose prompts are built "
+        "from other arms' replies runs after the evals it reads and is interleaved in the "
+        "same way within its own phase; a set of it holds the arms that have its item. A run "
+        "that is paused, stopped by a check or restarted goes on in the same order and starts "
+        "the missing arms of a set it left half done.",
+        "The analysis reports when the samples were generated: per arm and eval the first, "
+        "median and last start, per pair of arms the mean and the largest difference of "
+        "their start times within a set, the share of sets whose arms were all in flight at "
+        "one moment, and the sets completed in more than one sitting. The report describes "
+        "the run; it tests nothing and excludes nothing.",
+        "Evals that run through Inspect are dispatched by Inspect, one arm after another, and "
+        f"are not interleaved. {inspect_text}",
+    ]
 
 
 def entropy_paragraphs(config: StudyConfig) -> list[str]:
@@ -925,6 +971,11 @@ class Renderer:
             config=config,
             draw_bytes=sample_count(config.conditioning),
             entropy=[Markup(p) for p in entropy_paragraphs(config)],  # nosec B704 - harness text
+            schedule=(
+                [Markup(p) for p in schedule_paragraphs(config, plan, self.cards)]  # nosec B704
+                if designed
+                else []
+            ),
             config_json=canonical_json(config),
             config_hash=config_hash(config),
             readiness_json=canonical_json(report) if report is not None else "null",

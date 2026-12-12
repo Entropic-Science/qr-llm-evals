@@ -1,0 +1,163 @@
+/**
+ * The `schedule_times` table of a run started under the interleaved schedule
+ * (backend `analysis/schedule_report.py`): when each arm's samples started, how
+ * far apart the arms of a set started, how many sets had their arms in flight
+ * together, and which sets were completed in more than one sitting. It tests
+ * nothing; a run started before the schedule has no such table.
+ */
+export const SCHEDULE_TABLE = "schedule_times";
+
+interface ArmTimes {
+  arm_id: string;
+  card_id: string;
+  n_samples: number;
+  first_start: string;
+  median_start: string;
+  last_start: string;
+}
+interface PairTimes {
+  arm_a: string;
+  arm_b: string;
+  n_sets: number;
+  mean_start_difference_s: number;
+  largest_start_difference_s: number;
+}
+interface SplitSet {
+  card_id: string;
+  set_id: string;
+  sittings: number[];
+}
+
+function list<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : [];
+}
+
+function seconds(value: number) {
+  return `${value.toLocaleString("en", { maximumFractionDigits: 3 })} s`;
+}
+
+function time(value: string) {
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime())
+    ? value
+    : parsed.toISOString().replace("T", " ").replace(/\.\d+Z$|Z$/, " UTC");
+}
+
+export function ScheduleReport({ table }: { table: Record<string, unknown> }) {
+  const byArm = list<ArmTimes>(table.by_arm);
+  const pairs = list<PairTimes>(table.pairs);
+  const split = list<SplitSet>(table.split_sets);
+  const overlap =
+    typeof table.overlap === "object" && table.overlap !== null
+      ? (table.overlap as {
+          n_sets?: number;
+          overlapped?: number;
+          share?: number | null;
+        })
+      : {};
+  const sittings = typeof table.sittings === "number" ? table.sittings : null;
+  return (
+    <section aria-labelledby="schedule-report">
+      <h2 id="schedule-report">When the samples were generated</h2>
+      <p>
+        This run generated each eval in matched sets: one prompt, one
+        repetition and one told condition on every arm of one observer mode,
+        started together, in the order its registered hashes fix. The tables below come from the
+        times stored with each completed sample. They describe the run and test
+        nothing. Evals that ran through Inspect were not interleaved.
+      </p>
+      {table.available === false ? (
+        <p>No completed samples to report.</p>
+      ) : (
+        <>
+          <p>
+            {overlap.n_sets
+              ? `${overlap.overlapped ?? 0} of ${overlap.n_sets} sets with more than one arm had all their arms in flight at one moment (${Math.round((overlap.share ?? 0) * 1000) / 10}%).`
+              : "No set had more than one completed arm."}{" "}
+            {sittings !== null &&
+              `Generation ran in ${sittings} sitting${sittings === 1 ? "" : "s"}; ${split.length} set${split.length === 1 ? " was" : "s were"} completed in more than one.`}
+          </p>
+          <div className="results-table" tabIndex={0}>
+            <table>
+              <caption>Start of the samples, by arm and eval</caption>
+              <thead>
+                <tr>
+                  <th>Arm</th>
+                  <th>Eval</th>
+                  <th>Samples</th>
+                  <th>First start</th>
+                  <th>Median start</th>
+                  <th>Last start</th>
+                </tr>
+              </thead>
+              <tbody>
+                {byArm.map((row) => (
+                  <tr key={`${row.arm_id}/${row.card_id}`}>
+                    <th scope="row">
+                      <code>{row.arm_id}</code>
+                    </th>
+                    <td>
+                      <code>{row.card_id}</code>
+                    </td>
+                    <td>{row.n_samples}</td>
+                    <td>{time(row.first_start)}</td>
+                    <td>{time(row.median_start)}</td>
+                    <td>{time(row.last_start)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {pairs.length > 0 && (
+            <div className="results-table" tabIndex={0}>
+              <table>
+                <caption>
+                  Difference of start times within a set, by pair of arms
+                </caption>
+                <thead>
+                  <tr>
+                    <th>Arms</th>
+                    <th>Sets</th>
+                    <th>Mean difference</th>
+                    <th>Largest difference</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pairs.map((row) => (
+                    <tr key={`${row.arm_a}|${row.arm_b}`}>
+                      <th scope="row">
+                        <code>{row.arm_a}</code> and <code>{row.arm_b}</code>
+                      </th>
+                      <td>{row.n_sets}</td>
+                      <td>{seconds(row.mean_start_difference_s)}</td>
+                      <td>{seconds(row.largest_start_difference_s)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {split.length > 0 && (
+            <details>
+              <summary>Sets completed in more than one sitting</summary>
+              <ul>
+                {split.map((row) => (
+                  <li key={`${row.card_id}/${row.set_id}`}>
+                    <code>
+                      {row.card_id}/{row.set_id}
+                    </code>
+                    : sittings {row.sittings.join(", ")}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </>
+      )}
+      <details>
+        <summary>Exact table JSON</summary>
+        <pre className="results-json">{JSON.stringify(table, null, 2)}</pre>
+      </details>
+    </section>
+  );
+}

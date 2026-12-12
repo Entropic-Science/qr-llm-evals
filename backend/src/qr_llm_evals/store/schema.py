@@ -458,7 +458,9 @@ class JudgeRow(_Record):
 class Run(_Record):
     """``runs/<run_id>/run.json``. Secrets never appear here: ``keys_present`` only."""
 
-    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset({"halts", "checks_version"})
+    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset(
+        {"halts", "checks_version", "schedule_version", "sittings"}
+    )
 
     run_id: Identifier
     study_id: Identifier
@@ -500,6 +502,25 @@ class Run(_Record):
         description=(
             "Version of the result checks the run started under; empty for a run made "
             "before result checks."
+        ),
+    )
+    schedule_version: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Version of the interleaved schedule (cards/schedule.py) the run started "
+            "under: its samples are generated in matched sets, in the order fixed by "
+            "the config and plan hashes. Empty for a run started before the schedule; "
+            "such a run keeps the per-arm loops when resumed."
+        ),
+    )
+    sittings: list[AwareDatetime] = Field(
+        default_factory=list,
+        description=(
+            "When each sitting of a scheduled run's generation began: the start, every "
+            "resume and every return from a host pause, oldest first. The schedule "
+            "report reads it to list the matched sets completed in more than one "
+            "sitting. Empty for a run without a schedule_version."
         ),
     )
 

@@ -73,6 +73,25 @@ All notable changes to this project are documented here. The format follows
   ledger shows the asked entropy and the serving sources. Older records and
   reports read as before and keep their bytes.
 
+- Arms are interleaved in time. A run now generates each eval in matched
+  sets (one prompt, one repetition and one told condition on every arm of one
+  observer mode) and starts the arms of a set together, so they share the
+  engine's batch, the entropy server's load and the moment. The order of the
+  sets and of the arms within a set is fixed by the config and plan hashes
+  (`cards/schedule.py`: ascending SHA-256 under the key
+  `sha256("qr-evals-schedule/1:" + config_hash + ":" + plan_hash)`), with no
+  random number generator, and a resumed run follows it and finishes a set it
+  left half done. The guessing evals are interleaved within their own phase;
+  evals that run through Inspect are not interleaved. `run.json` records
+  `schedule_version: 1` and when each sitting began; a run started before
+  this change has neither and keeps the per-arm loops when resumed. The
+  analysis of a scheduled run adds the descriptive table `schedule_times`
+  (starts per arm and eval, start differences within a set, the share of sets
+  whose arms overlapped, the sets completed in more than one sitting), and the
+  results page shows it. The designed pre-registration states the schedule
+  with its key. No study hash moves; the designed fixture's pre-registration
+  text does.
+
 - The battery's smoke test (`smoke_battery.yaml`) leaves out `novelty_bench`,
   `semantic_entropy_sqa` and `sage_consistency`: the server has neither the
   `[inspect]` nor the `[metrics]` extra. The battery's README gains "What a

@@ -9,13 +9,21 @@ even when several workers finish at once. Events go to the injected
 :class:`~qr_llm_evals.runner.events.EventSink`; the sink is the *only*
 difference between a viewed and a headless run.
 
-Concurrency: one dispatcher thread per arm runs a sliding window over that
-arm's jobs; a global ``BoundedSemaphore(max_inflight)`` caps in-flight
-requests across arms (``QR_EVALS_MAX_INFLIGHT`` ≤ engine ``--max-num-seqs``
-minus a reserve). Because each ``(arm, card)`` writes its own files, cross-arm
-scheduling never changes any file's bytes; within an arm a window of 1 gives
-dispatch order, a wider window completion order — readers join on
-``sample_ref``, never row order.
+Concurrency: a run started under the interleaved schedule
+(``Run.schedule_version``, ``cards/schedule.py``) generates each eval in
+matched sets: one prompt, one repetition and one told condition on every arm
+that has it. The sets run in the order the config and plan hashes fix;
+``max(1, max_inflight // n_arms)`` set workers each take the next set, start
+its jobs in the schedule's arm order without waiting between them, and wait
+for all of them, so the arms of a set share the engine's batch, the entropy
+server's load and the moment. A run started before the schedule keeps the old
+loops when resumed: one dispatcher thread per arm runs a sliding window over
+that arm's jobs. Either way a global ``BoundedSemaphore(max_inflight)`` caps
+in-flight requests across arms (``QR_EVALS_MAX_INFLIGHT`` ≤ engine
+``--max-num-seqs`` minus a reserve). Because each ``(arm, card)`` writes its
+own files, the order never changes what a row holds; readers join on
+``sample_ref``, never row order. Evals that run through Inspect are dispatched
+by Inspect, arm by arm, and are not interleaved.
 
 Control (:class:`~qr_llm_evals.runner.control.RunControl`): dispatch needs an
 explicit ``start``; pause gates new dispatch at the item boundary; abort trips
@@ -68,8 +76,10 @@ from typing import Any, Protocol
 import httpx
 
 from qr_llm_evals.cards import result_checks as rc
+from qr_llm_evals.cards import schedule
 from qr_llm_evals.cards.arm_roles import SERVER_DRAWN
 from qr_llm_evals.cards.schema import EvalCard
+from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.client.cancel import CancelToken
 from qr_llm_evals.client.openai_client import Completion, OpenAIClient, UpstreamError
 from qr_llm_evals.client.profiles import ProviderTarget, target_for
@@ -430,6 +440,8 @@ class Orchestrator:
         self._cards_lock = threading.Lock()
         self._jobs_left: dict[tuple[str, str], int] = {}
         self._arms_left: dict[str, int] = {}
+        #: The run's schedule key, worked out when a scheduled phase first needs it.
+        self._schedule_key: str | None = None
 
     # ── events / state ────────────────────────────────────────────────────
 
@@ -612,9 +624,29 @@ class Orchestrator:
                 self.progress.set_total(arm.id, card.id, total, done=n_done)
         return jobs
 
-    def _run_thin_phase(self, arms: Sequence[Arm], cards: Sequence[EvalCard]) -> None:
-        """Plan at phase start, then run all arms; derived phases therefore see stored prerequisites."""
+    @property
+    def scheduled(self) -> bool:
+        """True when this run generates in matched sets (``Run.schedule_version``)."""
+        return self.run_record.schedule_version is not None
+
+    def _run_phase(self, arms: Sequence[Arm], cards: Sequence[EvalCard]) -> None:
+        """Plan at phase start, then run it; derived phases therefore see stored prerequisites."""
         plans = {arm.id: self.plan_arm(arm, cards) for arm in arms}
+        if not self._begin_phase(arms, cards, plans):
+            return
+        if self.scheduled:
+            lanes = [self.matched_sets(lane, cards, plans) for lane in self.lanes(arms)]
+            self._run_set_phase(lanes, len(arms))
+        else:
+            self._run_thin_phase(arms, plans)
+
+    def _begin_phase(
+        self,
+        arms: Sequence[Arm],
+        cards: Sequence[EvalCard],
+        plans: Mapping[str, Sequence[SampleJob]],
+    ) -> bool:
+        """Count the phase's jobs per arm and card; False when a check stop leaves nothing to do."""
         jobs_left: dict[tuple[str, str], int] = {}
         for arm in arms:
             for job in plans[arm.id]:
@@ -630,8 +662,12 @@ class Orchestrator:
         # A card with nothing left to generate has reached the end of its queue.
         for card_id in ended:
             self._note_trip(self._breaker.end_of_card(card_id))
-        if self.stopped:
-            return
+        return not self.stopped
+
+    def _run_thin_phase(
+        self, arms: Sequence[Arm], plans: Mapping[str, Sequence[SampleJob]]
+    ) -> None:
+        """The per-arm loops of a run started before the interleaved schedule."""
         window = self.arm_window(len(arms))
         threads = [
             threading.Thread(
@@ -646,6 +682,143 @@ class Orchestrator:
             thread.start()
         for thread in threads:
             thread.join()
+
+    # ── the interleaved schedule ──────────────────────────────────────────
+
+    def schedule_key(self) -> str:
+        """``cards/schedule.schedule_key`` of the run's config hash and its plan hash.
+
+        The plan hash is the one the frozen pre-registration states. A study
+        whose document states none (only a test's stand-in renderer writes
+        such a document) is planned from its config, which is how the
+        registered plan is made.
+        """
+        if self._schedule_key is None:
+            plan_hash: str | None = None
+            try:
+                prereg_md = self.store.study_dir.prereg_md.read_text(encoding="utf-8")
+            except OSError:
+                prereg_md = ""
+            plan_hash = schedule.registered_plan_hash(prereg_md)
+            if plan_hash is None:
+                plan_hash = StatisticalPlan.from_config(self.study, self.cards).plan_hash
+            self._schedule_key = schedule.schedule_key(self.run_record.config_hash, plan_hash)
+        return self._schedule_key
+
+    @staticmethod
+    def lanes(arms: Sequence[Arm]) -> list[list[Arm]]:
+        """The arms by observer mode, unsupervised first: a matched set never spans two.
+
+        A supervised sample waits for a session; an unsupervised arm in its set
+        would wait with it and stand still between sessions. Every contrast is
+        formed within one observer mode (``cards/arm_roles.controls_of``), so
+        each mode is scheduled on its own, in the same set order.
+        """
+        out: list[list[Arm]] = []
+        for mode in ("unsupervised", "supervised"):
+            lane = [arm for arm in arms if arm.observer_mode == mode]
+            if lane:
+                out.append(lane)
+        return out
+
+    def matched_sets(
+        self,
+        arms: Sequence[Arm],
+        cards: Sequence[EvalCard],
+        plans: Mapping[str, Sequence[SampleJob]],
+    ) -> list[list[SampleJob]]:
+        """The phase's pending jobs as matched sets, in the order they are started.
+
+        The evals in study order; within an eval, the sets in schedule order;
+        within a set, the arms in schedule order. A set holds only the arms
+        of ``arms`` with a pending job for it: the arms a resumed run has not
+        completed, and, in a derived eval, the arms that have the item.
+        """
+        key = self.schedule_key()
+        by_card: dict[str, dict[str, dict[str, SampleJob]]] = {card.id: {} for card in cards}
+        for arm in arms:
+            for job in plans[arm.id]:
+                sid = schedule.set_id(job.ctx.prompt_id, job.epoch, job.told)
+                by_card.setdefault(job.card.id, {}).setdefault(sid, {})[arm.id] = job
+        out: list[list[SampleJob]] = []
+        for card in cards:
+            sets = by_card.get(card.id, {})
+            for sid in schedule.order_sets(key, card.id, sets):
+                members = sets[sid]
+                out.append([members[a] for a in schedule.order_arms(key, card.id, sid, members)])
+        return out
+
+    def schedule_order(self, cards: Sequence[EvalCard] | None = None) -> list[SampleJob]:
+        """Every pending job of ``cards`` (the thin cards) in the order sets start, lane by lane."""
+        arms = self.runnable_arms()
+        chosen = list(cards) if cards is not None else self.thin_cards()
+        plans = {arm.id: self.plan_arm(arm, chosen) for arm in arms}
+        return [
+            job
+            for lane in self.lanes(arms)
+            for jobs in self.matched_sets(lane, chosen, plans)
+            for job in jobs
+        ]
+
+    def set_workers(self, n_arms: int) -> int:
+        """How many matched sets are in flight at once: the global budget over the arms."""
+        return self.arm_window(n_arms)
+
+    def _run_set_phase(self, lanes: Sequence[Sequence[Sequence[SampleJob]]], n_arms: int) -> None:
+        """Each lane's sets by ``set_workers`` workers; the lanes run side by side."""
+        threads: list[threading.Thread] = []
+        for index, sets in enumerate(lanes):
+            queue: deque[Sequence[SampleJob]] = deque(sets)
+            lock = threading.Lock()
+            threads.extend(
+                threading.Thread(
+                    target=self._set_loop,
+                    args=(queue, lock),
+                    name=f"sets-{index}-{i}",
+                    daemon=True,
+                )
+                for i in range(self.set_workers(n_arms))
+            )
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+    def _set_loop(self, queue: deque[Sequence[SampleJob]], lock: threading.Lock) -> None:
+        """One set worker: pause, abort and a check stop are tested before each set."""
+        paused_announced = False
+        while True:
+            if not self._may_go_on():
+                return
+            if self.control.paused:
+                if not paused_announced:
+                    paused_announced = True
+                    self._announce_paused()
+                if not self._wait_while_paused():
+                    return
+                paused_announced = False
+                self._announce_resumed()
+                continue
+            with lock:
+                if self.control.aborted or self.control.paused or self.stopped:
+                    continue
+                if not queue:
+                    return
+                jobs = queue.popleft()
+            self._run_set(jobs)
+
+    def _run_set(self, jobs: Sequence[SampleJob]) -> None:
+        """Start every job of a set in order, without waiting between them; wait for all."""
+        workers = [
+            threading.Thread(
+                target=self._worker, args=(job, None), name=f"sample-{job.sample_ref}", daemon=True
+            )
+            for job in jobs
+        ]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
 
     def _job_done(self, job: SampleJob, outcome: SampleOutcome | None) -> None:
         """Count a dispatched job off its arm and card; say so when the card's queue has ended."""
@@ -812,6 +985,12 @@ class Orchestrator:
             fields["halts"] = self.run_record.with_halts_resumed(self.clock()).halts
         if self._first_start and self.run_record.checks_version is None:
             fields["checks_version"] = rc.CHECKS_VERSION
+        # The schedule is chosen once, when the run starts: a run started
+        # before it keeps the per-arm loops when it is resumed.
+        if self._first_start and self.run_record.schedule_version is None:
+            fields["schedule_version"] = schedule.SCHEDULE_VERSION
+        if "schedule_version" in fields or self.scheduled:
+            fields["sittings"] = [*self.run_record.sittings, self.clock()]
         return fields
 
     def _judge_preflight(self) -> None:
@@ -867,7 +1046,7 @@ class Orchestrator:
             return self._finish_generation()
         self._seed_scored(arms, cards)
 
-        self._run_thin_phase(arms, base_cards)
+        self._run_phase(arms, base_cards)
         # A top-layer composition root injects the optional engine, preserving
         # the no-layer-2-imports rule. Never silently complete selected Inspect cards.
         if self._may_go_on():
@@ -900,7 +1079,7 @@ class Orchestrator:
                 if not self._may_go_on():
                     break
         if self._may_go_on():
-            self._run_thin_phase(arms, derived_cards)
+            self._run_phase(arms, derived_cards)
         if self._may_go_on():
             self._note_trip(
                 self._breaker.end_of_phase(
@@ -1134,12 +1313,17 @@ class Orchestrator:
         with self._state_lock:
             already = self.run_record.state == "running"
         if not already and not self.control.aborted:
-            self._set_state("running")
+            # A return from a host pause begins a new sitting of a scheduled run.
+            extra = (
+                {"sittings": [*self.run_record.sittings, self.clock()]} if self.scheduled else {}
+            )
+            self._set_state("running", **extra)
 
-    def _worker(self, job: SampleJob, arm_slots: threading.BoundedSemaphore) -> None:
+    def _worker(self, job: SampleJob, arm_slots: threading.BoundedSemaphore | None) -> None:
+        """Dispatch one job; ``arm_slots`` is the per-arm window, ``None`` in a matched set."""
         outcome: SampleOutcome | None = None
         try:
-            outcome = self.dispatch(job)
+            outcome = self.dispatch(job, in_started_set=arm_slots is None)
             # A job a check stop kept from being sent was not aborted: it is
             # still to do, and the next plan picks it up.
             if outcome.generation is not None or self.control.aborted:
@@ -1164,19 +1348,23 @@ class Orchestrator:
                 message=self.secrets.redact(f"{type(err).__name__}: {err}"),
             )
         finally:
-            arm_slots.release()
+            if arm_slots is not None:
+                arm_slots.release()
             self._job_done(job, outcome)
 
     # ── one sample ────────────────────────────────────────────────────────
 
-    def dispatch(self, job: SampleJob) -> SampleOutcome:
+    def dispatch(self, job: SampleJob, *, in_started_set: bool = False) -> SampleOutcome:
         """Generate one sample and persist its taints, row, Tier 0 records, score and flags.
 
         Thin and Inspect samples both pass through here, so the result checks
-        and the Breaker see every sample.
+        and the Breaker see every sample. A host pause holds a job back unless
+        it belongs to a matched set already started (``in_started_set``): the
+        pause is tested before a set starts, and a set in flight finishes. An
+        abort and a check stop hold every job back.
         """
         while self._may_go_on():
-            if self.control.paused:
+            if self.control.paused and not in_started_set:
                 self._announce_paused()
                 if not self._wait_while_paused():
                     break
@@ -1186,7 +1374,8 @@ class Orchestrator:
             admitted = False
             outcome = None
             try:
-                if self.control.aborted or self.control.paused or self.stopped:
+                held = self.control.paused and not in_started_set
+                if self.control.aborted or held or self.stopped:
                     continue
                 tags = (
                     self.dispatch_hooks.admit(job)
