@@ -80,8 +80,8 @@ describe("rosterFromArms then applyRoster", () => {
     });
   });
 
-  it("does not read the thesis study as a roster: its raw arms are written in the file only", () => {
-    const { served } = studiesWith("thesis_prompt_or_physics/study.yaml");
+  it("does not read the two-path thesis study as a roster: its raw arms are written in the file only", () => {
+    const { served } = studiesWith("../backend/tests/fixtures/thesis_study_two_paths.yaml");
     expect(served.arms.some((arm) => arm.entropy === "raw")).toBe(true);
     expect(rosterFromArms(served.arms, served.seeds)).toBeNull();
   });
