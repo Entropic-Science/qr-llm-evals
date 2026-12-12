@@ -1,7 +1,7 @@
 import type { CardSelection, EvalCard, TokenLimit } from "@qr-evals/contracts";
 import { setCardMaxTokens } from "../../../lib/config-edits";
 import type { WizardStudyConfig } from "../../../lib/config-store";
-import { TOKEN_LIMIT_PATH, effectiveLimit, tokenLimitFor } from "../../../lib/token-limits";
+import { TOKEN_LIMIT_PATH, effectiveLimit, measuredLimitFor, tokenLimitFor } from "../../../lib/token-limits";
 import { NumberInput, useFieldId, type FieldProps } from "./Field";
 import { Stray, cardTitle } from "./measure";
 
@@ -13,7 +13,7 @@ const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFracti
 /** A card with `told_actual` runs every prompt in three cells: told quantum, told pseudo-random, told nothing. */
 const TOLD_CELLS = 3;
 
-export const TOKEN_LIMITS_NOTE = "Each reply ends when it reaches its eval's token limit, and a reply that does is flagged as cut. Standard is the eval's own limit. Safe is four times that, at least 256 and at most 64,000: a reply should rarely reach it, but nothing guarantees that, and a model that thinks before it answers can use all of it. The limit caps a reply. It does not change the estimate, which rests on the usual length of a reply, so the last column is the most an arm can generate on that eval.";
+export const TOKEN_LIMITS_NOTE = "Each reply ends when it reaches its eval's token limit, and a reply that does is flagged as cut. Standard is the eval's own limit. Safe is four times that, at least 256 and at most 64,000: a reply should rarely reach it, but nothing guarantees that, and a model that thinks before it answers can use all of it. Measured is offered where a run on the engine showed an eval's own limit to be too low; an eval you add starts with it. The limit caps a reply. It does not change the estimate, which rests on the usual length of a reply, so the last column is the most an arm can generate on that eval.";
 
 /** What the study text says about an override on an eval that takes none. */
 const NOT_TAKEN = "this eval generates nothing and takes no token limit";
@@ -54,14 +54,15 @@ export function CardTokenLimitField(props: FieldProps & { cardId: string }) {
   </label>;
 }
 
-/** The two limits offered for one eval. The one the eval runs with is shown pressed. */
+/** The limits offered for one eval: its own, the measured one where there is one, and the safe one. The one the eval runs with is shown pressed. */
 export function CardTokenPresets(props: FieldProps & { cardId: string }) {
   const { config, updateConfig, cards, cardId } = props;
   const card = cards.find((candidate) => candidate.id === cardId);
   const limit = tokenLimitFor(cardId);
   if (card === undefined || limit === undefined) return null;
   const current = effectiveLimit(card, selectionOf(config, cardId));
-  const presets = [["Standard", limit.standard], ["Safe", limit.safe]] as const;
+  const measured = measuredLimitFor(cardId);
+  const presets: (readonly [string, number])[] = [["Standard", limit.standard], ...(measured === undefined ? [] : [["Measured", measured] as const]), ["Safe", limit.safe]];
   return <span className="chip-row" role="group" aria-label={`Token limit presets for ${card.id}`}>
     {presets.map(([name, value]) => <button
       key={name}

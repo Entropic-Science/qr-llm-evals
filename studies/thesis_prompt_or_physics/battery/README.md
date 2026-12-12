@@ -120,8 +120,13 @@ python studies/thesis_prompt_or_physics/battery/plan_costs.py --calibration "$T/
     --calibration "$T/cal_battery.json" scenarios
 ```
 
-The measured tokens per reply replace the registry's estimates card by card, and the
-measured throughput replaces the 4-5 hours per million tokens.
+The measured tokens per reply replace the planning numbers card by card, and the
+measured throughput replaces the planning throughput. Without a calibration file the
+planner uses what the canary run of 12 December 2026 measured on the box
+(`planning` in `priorities.yaml`): 13.4 generated tokens a second per arm with three arms
+side by side, which is 144,720 tokens an hour and 6.9 hours per million, and the mean
+reply length of the five evals that run reached. Every other eval is sized by its
+registry estimate.
 
 ## What a complete run needs
 

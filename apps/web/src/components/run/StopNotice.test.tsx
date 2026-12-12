@@ -44,7 +44,7 @@ describe("StopNotice", () => {
     expect(within(section).queryByText(/Causes, as the harness names them|Missing, by arm and eval/) !== null).toBe(Object.keys(stop.causes ?? {}).length > 0);
     expect(within(section).queryByText("Samples the stop names") !== null).toBe(refs.length > 0);
     // Abort is terminal, and the notice says so for every rule.
-    expect(section).toHaveTextContent("Abort ends the run for good. An aborted run cannot be resumed, and only a complete run can be analysed. What is stored so far is kept.");
+    expect(section).toHaveTextContent("Abort ends the run for good. An aborted run cannot be resumed and never gives a result of the study. What is stored so far is kept, and can be looked at through a partial analysis, which is labelled as not a result.");
   });
 
   it("says where and in which part of the run the check fired", () => {
@@ -126,9 +126,14 @@ describe("StopNotice", () => {
     expect(routes).toMatch(/async def supply_keys\(run_id: str, body: RunKeysRequest, live: HostRun\)/);
     expect(routes.match(/new_host_token\(\)/g)).toHaveLength(1);
     expect(read("deps.py")).toContain('raise ApiError(403, "host token does not match this run")');
-    // An aborted run cannot be resumed and only a complete run is analysed.
+    // An aborted run cannot be resumed. A run that did not complete gets a partial analysis only, in a folder
+    // of its own (`p_`), and the analysis says of itself that it is not a result.
     expect(read("registry.py")).toContain('TERMINAL_STATES: frozenset[str] = frozenset({"complete", "aborted"})');
-    expect(read("routes/analysis.py")).toContain('if run_record.state != "complete":');
+    expect(read("routes/analysis.py")).toContain('PartialState = Literal["paused", "needs_keys", "aborted"]');
+    expect(read("routes/analysis.py")).toContain("analysis_id = partial.analysis_id(plan.plan_hash, partial=True)");
+    const partial = readFileSync(resolve(process.cwd(), "../../backend/src/qr_llm_evals/analysis/partial.py"), "utf-8");
+    expect(partial).toContain('PARTIAL_PREFIX = "p_"');
+    expect(partial).toContain("Not a result of the study.");
   });
 
   describe("the key form", () => {

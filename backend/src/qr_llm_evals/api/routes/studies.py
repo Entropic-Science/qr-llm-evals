@@ -9,6 +9,7 @@ from fastapi import APIRouter, Header, Request
 from fastapi.responses import FileResponse
 
 from qr_llm_evals.analysis.endpoints import excluded_refs
+from qr_llm_evals.analysis.partial import is_partial_id
 from qr_llm_evals.api.deps import HOST_TOKEN_HEADER, State, host_token_matches
 from qr_llm_evals.api.errors import ApiError
 from qr_llm_evals.api.ratelimit import enforce
@@ -55,6 +56,15 @@ def _file(
         raise ApiError(404, f"result artifact {path.name!r} not found")
     headers = {"Cache-Control": IMMUTABLE_CACHE if immutable else REVALIDATE_CACHE}
     return FileResponse(path, media_type=media_type, headers=headers, filename=filename)
+
+
+def _keeps(analysis_id: str) -> bool:
+    """Whether the files of an analysis may be cached for good.
+
+    Those of a partial analysis may not: it is computed again when the run has
+    more replies, under the same name.
+    """
+    return not is_partial_id(analysis_id)
 
 
 def _public_run(run: Run) -> dict[str, object]:
@@ -284,7 +294,7 @@ def get_table(
 ) -> FileResponse:
     output = _analysis(_study(state, study_id), analysis_id, run_id)
     table = _safe(name.removesuffix(".json"), "table name") + ".json"
-    return _file(output / "tables" / table, "application/json")
+    return _file(output / "tables" / table, "application/json", immutable=_keeps(analysis_id))
 
 
 @router.get("/studies/{study_id}/analysis/{analysis_id}/figures/{name}.svg")
@@ -293,7 +303,7 @@ def get_figure(
 ) -> FileResponse:
     output = _analysis(_study(state, study_id), analysis_id, run_id)
     figure = _safe(name, "figure name") + ".svg"
-    return _file(output / "figures" / figure, "image/svg+xml")
+    return _file(output / "figures" / figure, "image/svg+xml", immutable=_keeps(analysis_id))
 
 
 @router.get("/studies/{study_id}/analysis/{analysis_id}/narrative.md")
@@ -301,7 +311,9 @@ def get_narrative(
     study_id: str, analysis_id: str, state: State, run_id: str | None = None
 ) -> FileResponse:
     output = _analysis(_study(state, study_id), analysis_id, run_id)
-    return _file(output / "narrative.md", "text/markdown; charset=utf-8")
+    return _file(
+        output / "narrative.md", "text/markdown; charset=utf-8", immutable=_keeps(analysis_id)
+    )
 
 
 @router.get("/studies/{study_id}/prereg.md")

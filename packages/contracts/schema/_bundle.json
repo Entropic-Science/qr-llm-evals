@@ -411,10 +411,22 @@
           "type": "string"
         },
         "state": {
-          "const": "analysing",
           "default": "analysing",
+          "description": "The state of the run while the analysis is computed. A complete run is analysing; a run that did not complete keeps its state.",
+          "enum": [
+            "analysing",
+            "paused",
+            "needs_keys",
+            "aborted"
+          ],
           "title": "State",
           "type": "string"
+        },
+        "partial": {
+          "default": false,
+          "description": "True for the analysis of a run that did not complete. Its id begins with p_, and every table, figure and file of it says that it is not a result.",
+          "title": "Partial",
+          "type": "boolean"
         }
       },
       "required": [
@@ -1876,7 +1888,8 @@
             {
               "enum": [
                 "pilot_run",
-                "not_first_full_run"
+                "not_first_full_run",
+                "partial_run"
               ],
               "type": "string"
             },
@@ -7155,6 +7168,7 @@
             }
           ],
           "default": null,
+          "description": "Entropy after truncation, on archived records only; see choice_entropy.",
           "title": "Entropy Post"
         },
         "entropy_raw_top20": {
@@ -7294,6 +7308,7 @@
             }
           ],
           "default": null,
+          "description": "The engine's name of the entropy source; on the first token only.",
           "title": "Entropy Source Used"
         },
         "is_fallback": {
@@ -7592,6 +7607,20 @@
           "minimum": 1,
           "title": "Max",
           "type": "integer"
+        },
+        "measured": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The limit a new study should set, where a run showed the standard to be too low and the card cannot change. Absent for every other eval.",
+          "title": "Measured"
         }
       },
       "required": [

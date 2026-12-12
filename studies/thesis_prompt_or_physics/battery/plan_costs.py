@@ -26,8 +26,11 @@ so it is *real*. Everything this script prints is an *estimate* (planning number
 tokens per reply scaled to a planned size); an *actual* cost comes only from a finished run's
 usage. The markdown output marks nominal amounts with an orange circle and real ones with a blue
 square, and puts "≈" before every estimate; the LaTeX output uses the thesis macros \\nomest and
-\\realest. The throughput is the lead's 4-5 hours per million generated tokens. Rates and
-throughput are in priorities.yaml and can be overridden.
+\\realest. The throughput is the one measured on the box with three arms side by side: 13.4
+generated tokens a second per arm, 144,720 an hour together, 6.9 hours per million. The
+tokens per reply are the registry's estimate, or the mean measured in the same run for the
+evals it reached. Rates, throughput and measured lengths are in priorities.yaml; a
+calibration file of a run replaces both the lengths and the throughput.
 
 The arms are never written here. The core is the arms of ``study.yaml``; the battery is the
 arms of the battery file given with ``--battery`` (default ``final_battery_option_B.yaml``).
@@ -378,6 +381,9 @@ def size_study(
         if not card["dataset"]["source"].startswith("derived:"):
             base[card_id] = (_items(card, overrides), _k(card, overrides))
     measured = (calibration or {}).get("cards", {})
+    # Mean reply lengths measured on the box (priorities.yaml), used where the
+    # calibration of a run has nothing better.
+    planned = (priorities.get("planning") or {}).get("measured_output_tokens") or {}
     for card_id, overrides in selections:
         card = cards[card_id]
         if card["est_tokens_per_sample"] <= 0:
@@ -385,7 +391,10 @@ def size_study(
         entry = priorities["by_id"].get(card_id, {})
         m = measured.get(card_id, {})
         enough = m.get("samples", 0) >= 5
-        out = m["output_tokens_per_sample"] if enough else card["est_tokens_per_sample"]
+        if enough:
+            out = m["output_tokens_per_sample"]
+        else:
+            out = planned.get(card_id, card["est_tokens_per_sample"])
         inp = m["input_tokens_per_sample"] if enough else entry.get("input_tokens", 100)
         k = _k(card, overrides)
         told = TOLD_CELLS if card.get("told_actual") else 1
@@ -485,6 +494,8 @@ def hours(t: Totals, planning: dict[str, Any], calibration: dict[str, Any] | Non
     if measured:
         return f"{t.output / measured:.1f} h (measured {measured:,.0f} tok/h)"
     lo, hi = planning["throughput_output_tokens_per_hour"]
+    if lo == hi:
+        return f"{t.output / lo:.1f} h (at {lo:,.0f} tok/h, measured with three arms)"
     return f"{t.output / hi:.1f}-{t.output / lo:.1f} h"
 
 
@@ -914,8 +925,6 @@ SMOKE_PARTS = (
 )
 #: Smoke test part 4: the proposed benchmarks, sized from priorities.yaml on this file's arms.
 SMOKE_NEW = "smoke_new_benchmarks.yaml"
-#: Midpoint of the lead's throughput, for per-eval hours.
-MID_THROUGHPUT_FALLBACK = 225000.0
 
 
 @dataclass

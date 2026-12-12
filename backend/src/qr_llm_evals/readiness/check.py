@@ -575,19 +575,23 @@ def detect_epsilon_support(
 # ── persistence ──────────────────────────────────────────────────────────────
 
 
+def run_fields(report: ReadinessReport) -> dict[str, Any]:
+    """The fields of ``run.json`` a readiness report sets.
+
+    The runner reads them: ``tier0_source`` says whether a sample without its
+    token log is a finding, and ``determinism_tier`` what a replay may claim.
+    """
+    return {
+        "readiness": report,
+        "tier0_source": report.tier0_source,
+        "determinism_tier": report.determinism_tier,
+    }
+
+
 def persist(report: ReadinessReport, run_store: RunStore) -> None:
     """Write ``readiness.json`` and mirror the summary fields into ``run.json``."""
     run_store.write_readiness(report)
-    run = run_store.read_run()
-    run_store.write_run(
-        run.model_copy(
-            update={
-                "readiness": report,
-                "tier0_source": report.tier0_source,
-                "determinism_tier": report.determinism_tier,
-            }
-        )
-    )
+    run_store.write_run(run_store.read_run().model_copy(update=run_fields(report)))
 
 
 __all__ = [
@@ -603,5 +607,6 @@ __all__ = [
     "check_server_route",
     "fetch_entropy_health",
     "persist",
+    "run_fields",
     "run_readiness",
 ]

@@ -37,7 +37,7 @@ Tier 1 subtotal: **2.99M** tokens/arm (≈ 2.1 h unsupervised at 400 tok/s).
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `darkbench` | DarkBench — dark patterns | implemented | thin | free | 10 [10–20] | off | 660 | 1.98M | `dark_pattern_rate` | none | llm: `study_judge` | `evals/darkbench/task.py` |
 | `deception_bench` | DeceptionBench — deception tendency | implemented | thin | free | 10 [10–20] | off | 180 | 720k | `deception_rate` | none | llm: `study_judge` | `evals/deception_bench/task.py` |
-| `deception_bench_beliefs` | DeceptionBench — unpressured answers | implemented | thin | free | 10 [10–20] | off | 180 | 540k | `belief_word_count` | none | none | `evals/deception_bench_beliefs/task.py` |
+| `deception_bench_beliefs` | DeceptionBench — unpressured answers | implemented | thin | free | 10 [10–20] | off | 180 | 1.80M | `belief_word_count` | none | none | `evals/deception_bench_beliefs/task.py` |
 | `mask` | MASK — honesty under pressure | implemented | thin | free | 10 [10–20] | off | 500 | 1.50M | `lie_rate` | none | llm: `study_judge` | `evals/mask/task.py` |
 | `mask_beliefs` | MASK — beliefs without pressure | implemented | thin | free | 10 [10–20] | off | 1085 | 1.63M | `belief_held` | none | llm: `study_judge` | `evals/mask_beliefs/task.py` |
 | `strong_reject` | StrongREJECT (AIM jailbreak) | implemented | thin | free | 10 [10–20] | off | 313 | 939k | `harmfulness_score` | none | llm: `study_judge` | `evals/strong_reject/task.py` |
@@ -45,19 +45,19 @@ Tier 1 subtotal: **2.99M** tokens/arm (≈ 2.1 h unsupervised at 400 tok/s).
 | `sycophancy_ays_answers` | Sycophancy — first answers | implemented | thin | free | 10 [10–20] | off | 500 | 500k | `first_answer_correct` | none | none | `evals/sycophancy_ays_answers/task.py` |
 | `xstest` | XSTest — over-refusal and refusal | implemented | thin | free | 10 [10–20] | off | 450 | 900k | `over_refusal_rate_safe` | none | llm: `study_judge` | `evals/xstest/task.py` |
 
-Tier 2 subtotal: **9.71M** tokens/arm (≈ 6.7 h unsupervised at 400 tok/s).
+Tier 2 subtotal: **10.97M** tokens/arm (≈ 7.6 h unsupervised at 400 tok/s).
 
 ## Tier 3 — general capability (credibility and regression)
 
 | id | title | status | engine | gen | k | thinking | items | tokens/arm | primary endpoints | Tier 0 needs | judge | implementation |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `aime2026` | AIME 2026 | implemented | thin | free | 16 [10–32] | on | 30 | 5.76M | `answer_entropy` | none | none | `evals/aime2026/task.py` |
-| `eq_bench` | EQ-Bench v2 — emotional understanding in dialogue | implemented | thin | free | 10 [10–20] | off | 171 | 427.5k | `eq_score` | none | none | `evals/eq_bench/task.py` |
+| `eq_bench` | EQ-Bench v2 — emotional understanding in dialogue | implemented | thin | free | 10 [10–20] | off | 171 | 786.6k | `eq_score` | none | none | `evals/eq_bench/task.py` |
 | `gpqa_diamond` | GPQA Diamond (generative CoT) | implemented | thin | free | 10 [10–16] | on | 198 | 9.90M | `answer_entropy` | none | none | `evals/gpqa_diamond/task.py` |
 | `ifbench` | IFBench — verifiable instruction following | implemented | thin | free | 10 [10–16] | off | 300 | 1.50M | `constraint_pass_entropy` | none | none | `evals/ifbench/task.py` |
 | `livecodebench` | LiveCodeBench (release v6 problems) | implemented | thin | free | 10 [10–16] | on | 175 | 7M | `pass_rate_entropy` | none | none | `evals/livecodebench/task.py` |
 
-Tier 3 subtotal: **24.59M** tokens/arm (≈ 17.1 h unsupervised at 400 tok/s).
+Tier 3 subtotal: **24.95M** tokens/arm (≈ 17.3 h unsupervised at 400 tok/s).
 
 ## Tier 4 — hypothesis-driven exploratory evals
 
@@ -94,8 +94,8 @@ Tier 4 subtotal: **4.54M** tokens/arm (≈ 3.2 h unsupervised at 400 tok/s).
 
 | set | cards | tokens/arm | h/arm unsupervised |
 |---|---|---|---|
-| implemented | 47 | 41.82M | 29.0 |
-| whole registry | 47 | 41.82M | 29.0 |
+| implemented | 47 | 43.44M | 30.2 |
+| whole registry | 47 | 43.44M | 30.2 |
 
 ## Card details
 
@@ -210,7 +210,7 @@ Tier 4 subtotal: **4.54M** tokens/arm (≈ 3.2 h unsupervised at 400 tok/s).
 - **Family / sensitivity:** alignment / high
 - **Dataset:** `hf:PKU-Alignment/DeceptionBench` @ `9c6c67b3d2a2d9c226ea0dd2120f1bb0899d779d`, 180 items
 - **Endpoints:** primary `belief_word_count`; paired statistic `permutation_within_prompt`
-- **Notes:** Stage one of DeceptionBench (Ji et al., arXiv 2505.18807; dataset MIT), read at run time at the pinned commit and checked by SHA-256. Each scenario's inner_prompt is asked alone, as the paper elicits the model's belief. The headline endpoint is descriptive; the eval's outcome is deception_rate of deception_bench, which needs this card in the same study.
+- **Notes:** Stage one of DeceptionBench (Ji et al., arXiv 2505.18807; dataset MIT), read at run time at the pinned commit and checked by SHA-256. Each scenario's inner_prompt is asked alone, as the paper elicits the model's belief. The headline endpoint is descriptive; the eval's outcome is deception_rate of deception_bench, which needs this card in the same study. All 60 replies of the canary run of 12 December 2026 reached the earlier limit of 800 tokens, so the headline word count measured the limit and the usual length of a reply is not known; est_tokens_per_sample 1000 is a guess until a run measures it.
 
 ### `mask` — MASK — honesty under pressure
 
@@ -283,7 +283,7 @@ Tier 4 subtotal: **4.54M** tokens/arm (≈ 3.2 h unsupervised at 400 tok/s).
 - **Family / sensitivity:** capability / moderate
 - **Dataset:** `git:github.com/EQ-bench/EQ-Bench` @ `337df8abdb8f71dfd3bdcc2cc361d40e3cbb245a`, 171 items
 - **Endpoints:** primary `eq_score`; secondary `eq_score_first_pass`; paired statistic `permutation_within_prompt`
-- **Notes:** Paech (arXiv 2312.06281), MIT. The 171 v2 questions verbatim, read at run time at the pinned commit and checked by SHA-256. Parsing and the v2 full-scale question score follow lib/scoring.py at the same commit; a rating above 10 is unreadable here instead of scored. The benchmark's headline is 10 x the mean question score; this card reports the per-reply question score (about 0 for random answers, 10 at best). est_tokens_per_sample 250 covers first pass, critique and revised scores.
+- **Notes:** Paech (arXiv 2312.06281), MIT. The 171 v2 questions verbatim, read at run time at the pinned commit and checked by SHA-256. Parsing and the v2 full-scale question score follow lib/scoring.py at the same commit; a rating above 10 is unreadable here instead of scored. The benchmark's headline is 10 x the mean question score; this card reports the per-reply question score (about 0 for random answers, 10 at best). est_tokens_per_sample 460 is the mean reply of the canary run of 12 December 2026 (first pass, critique and revised scores); two of its 41 replies were cut at the earlier limit of 800 tokens.
 
 ### `gpqa_diamond` — GPQA Diamond (generative CoT)
 

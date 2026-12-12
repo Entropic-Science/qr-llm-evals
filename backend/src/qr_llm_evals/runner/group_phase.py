@@ -507,11 +507,15 @@ class GroupPhase:
 
         The file names the replies it was computed from. It is written again
         only when that set has changed: a resume generated a missing reply.
+        An arm and card without a clean reply gets no file: there is nothing
+        to summarise, and a file of zero replies would read as a result.
         """
         if not plan.task.has_arm_scores:
             return False
         module = plan.task.module
         replies = self._replies(plan)
+        if not replies:
+            return False
         items = {str(item["prompt_id"]): dict(item) for item in plan.items}
         rows = [
             {**reply, "item": items.get(reply["prompt_id"], {})}
@@ -534,13 +538,13 @@ class GroupPhase:
             "replies_sha256": digest,
         }
         try:
-            values = _numbers(module.arm_scores(rows)) if rows else {}
+            values = _numbers(module.arm_scores(rows))
             summary["values"] = {
                 name: value
                 for name, value in values.items()
                 if value is None or math.isfinite(value)
             }
-            if getattr(module, "ARM_BOOTSTRAP", False) and rows:
+            if getattr(module, "ARM_BOOTSTRAP", False):
                 names = [name for name, value in summary["values"].items() if value is not None]
                 summary["intervals"] = bootstrap_interval(module.arm_scores, rows, names)
                 summary["interval"] = {

@@ -356,7 +356,20 @@ class AnalyseResponse(_Strict):
     run_id: str
     study_id: str
     analysis_id: str
-    state: Literal["analysing"] = "analysing"
+    state: Literal["analysing", "paused", "needs_keys", "aborted"] = Field(
+        default="analysing",
+        description=(
+            "The state of the run while the analysis is computed. A complete run is "
+            "analysing; a run that did not complete keeps its state."
+        ),
+    )
+    partial: bool = Field(
+        default=False,
+        description=(
+            "True for the analysis of a run that did not complete. Its id begins with p_, "
+            "and every table, figure and file of it says that it is not a result."
+        ),
+    )
 
 
 class RunHealthCounts(_Strict):

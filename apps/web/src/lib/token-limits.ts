@@ -13,6 +13,17 @@ export function tokenLimitFor(cardId: string): TokenLimit | undefined {
   return Object.hasOwn(tokenLimits, cardId) ? tokenLimits[cardId] : undefined;
 }
 
+/**
+ * The limit a new study should set for an eval, or `undefined` where the eval's own stands. A run on the engine
+ * showed the eval's own limit to be too low, and the eval's card cannot change because an archived study holds
+ * it (`MEASURED_LIMITS` of `cards/token_limits.py`). It is a limit the study sets, never one applied for it.
+ */
+export function measuredLimitFor(cardId: string): number | undefined {
+  const limit = tokenLimitFor(cardId);
+  const measured = limit?.measured ?? null;
+  return limit !== undefined && measured !== null && measured !== limit.standard ? measured : undefined;
+}
+
 /** The token limit a reply of this eval runs with: the study's, or the card's own. Unchecked. */
 export function effectiveLimit(card: EvalCard, selection: CardSelection | undefined): number {
   return selection?.overrides?.max_tokens ?? card.max_tokens;

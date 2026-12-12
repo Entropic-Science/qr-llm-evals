@@ -114,7 +114,13 @@ export function Run({ params }: RouteProps) {
   async function analyse() {
     if (!hostToken) return;
     setControlBusy(true); setControlMessage("analysis requested…");
-    try { await api.analyseRun(runId, hostToken); setControlMessage("Analysis started on the server. Its tables are on the study page once the run state above is complete again."); await query.refetch(); }
+    try {
+      const started = await api.analyseRun(runId, hostToken);
+      setControlMessage(started.partial
+        ? "Partial analysis started on the server. The run keeps its state. Its tables are on the study page in a moment, under an analysis marked partial: they are not a result of the study."
+        : "Analysis started on the server. Its tables are on the study page once the run state above is complete again.");
+      await query.refetch();
+    }
     catch (error) { setControlMessage(error instanceof Error ? error.message : "The analysis could not be started."); }
     finally { setControlBusy(false); }
   }
@@ -135,6 +141,7 @@ export function Run({ params }: RouteProps) {
     {run.prereg_stale ? <div className="run-alert run-alert--warning" role="alert"><strong>Pre-registration is stale</strong><span>The hash supplied at launch does not match the configuration frozen by the server. Treat comparisons accordingly.</span></div> : null}
     {run.state === "paused" && view.owner_quota_exhausted ? <div className="run-alert run-alert--warning" role="alert"><strong>Token quota used up</strong><span>The account that launched this run has no tokens left, so the run was paused. It can be resumed once an admin raises the quota.</span></div> : null}
     {run.state === "complete" && run.study_id ? <div className="run-alert run-alert--note" role="note"><strong>Keep your own copy</strong><span>This run is finished. <a className="text-link" href={downloadUrl(run.study_id, "bundle.tar.zst")}>Download its data</a> to your machine, or <a className="text-link" href={downloadUrl(run.study_id, "bundle.tar.zst?parts=slim")}>the same without its token records</a>, which is much smaller; the server is working storage, not an archive.</span>{hostToken ? <span>The analysis needs no download: <button type="button" className="text-link" disabled={controlBusy} onClick={() => void analyse()}>Analyse on the server</button> computes the tables there, and the <Link className="text-link" href={`/studies/${encodeURIComponent(run.study_id)}`}>study page</Link> shows them.</span> : null}</div> : null}
+    {(run.state === "paused" || run.state === "aborted" || run.state === "needs_keys") && run.study_id && hostToken ? <div className="run-alert run-alert--note" role="note"><strong>Look at what is stored</strong><span>This run is {run.state === "needs_keys" ? "waiting for its keys" : run.state} and did not complete. <button type="button" className="text-link" disabled={controlBusy} onClick={() => void analyse()}>Analyse what is stored (partial)</button> computes the tables on the server from the replies stored so far, and the <Link className="text-link" href={`/studies/${encodeURIComponent(run.study_id)}`}>study page</Link> shows them. A partial analysis is not a result of the study: every table and figure of it says so, it confirms nothing, and no summary is written for it. The run keeps its state{run.state === "aborted" ? "" : " and can be resumed afterwards"}.</span></div> : null}
     {openHalts(run.halts).map((halt) => <StopNotice key={`${halt.rule}-${halt.at}`} runId={runId} halt={halt} state={run.state} needsKeys={needsKeys} hostToken={hostToken} onKeysSupplied={refreshRecord} />)}
     {needsKeys ? <NeedsKeys runId={runId} hostToken={hostToken} onSupplied={refreshRecord} /> : null}
     <NoticeList notices={view.notices} />

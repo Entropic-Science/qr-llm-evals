@@ -104,7 +104,7 @@ Whether the estimate is larger than every seed-against-seed difference of its co
 
 The study is summarised by one verdict, the first of these that applies:
 
-1. `not_confirmatory`: the analysed run is a pilot run, or it is not the first full run of this study. Every result sentence then starts with "Not confirmatory: ".
+1. `not_confirmatory`: the analysed run did not complete (it is paused or aborted, and what is computed from it is a partial analysis), it is a pilot run, or it is not the first full run of this study. Every result sentence then starts with "Not confirmatory: ".
 2. `invalid`: at least one hypothesis is invalid.
 3. `effect`: at least one hypothesis resolves to effect.
 4. `no_effect_within_margins`: every hypothesis resolves to equivalent.
@@ -515,7 +515,7 @@ The consciousness/intention mechanism is a hypothesis, not an established physic
 - **config_hash:** f51d56edcc5edc9e295faa5b371bf79371126b53ef767117380870ddf73318e6
 - **plan_hash:** 3caea80299fec8e8c8b5e79f63fd103d3c84728310e19d72f1a75a789684bfd6
 - **cards_hash:** 85b017938c945b18f037dbfc25857fbc882b17c4387404db0be4ae1edbe947e3
-- **template_hash:** e86b7e691668cee99d39a9b0ba66fa70ebffd6ef609f49624c58f366c9581de8
+- **template_hash:** 09100082904f634365a0f0cd046b65a891d9a7c3775dd47d773ac390339d4bce
 - **prereg_hash:** displayed separately as SHA-256 of these exact UTF-8 LF Markdown bytes; intentionally not embedded in its own preimage.
 
 ### Frozen study config

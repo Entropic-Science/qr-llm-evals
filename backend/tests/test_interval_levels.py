@@ -251,6 +251,61 @@ def test_envelope_figure_names_its_level(tmp_path: Path) -> None:
         assert label in drawn[0]
 
 
+def _headless_records() -> list[Tier0Record]:
+    """Tokens of a run outside every session, as a headless arm writes them."""
+    records: list[Tier0Record] = synth.synthesize("prng_seed_7", seed=5, epochs=4, tokens=30)
+    assert all(record.session_id is None for record in records)
+    return records
+
+
+def test_tokens_outside_every_session_are_not_a_session_of_a_designed_study() -> None:
+    """The canary's three tables of this card were 958 KB each: one entry per second of the
+    whole run, under a session named ``None``."""
+    records = [*_session_records(), *_headless_records()]
+    kwargs: dict[str, Any] = {"n_permutations": 10, "tier0_source": "engine_log"}
+    # A study without a design block keeps the entry: its tables are pinned.
+    legacy = tier0_endpoints.stream_deviation_table(records, **kwargs)
+    assert set(legacy["sessions"]) == {"None", "sess1"}
+    designed = tier0_endpoints.stream_deviation_table(records, sessions_only=True, **kwargs)
+    assert set(designed["sessions"]) == {"sess1"}
+    # The session's own series is the same either way.
+    assert (
+        designed["sessions"]["sess1"]["cumulative_deviation"]
+        == legacy["sessions"]["sess1"]["cumulative_deviation"]
+    )
+    # A run without a session has nothing to report, and says why.
+    none = tier0_endpoints.stream_deviation_table(_headless_records(), sessions_only=True, **kwargs)
+    assert none["available"] is False and none["sessions"] == {}
+    assert none["reason"] == "no token of a supervised session carries u with an engine timestamp"
+
+
+def test_one_cumulative_figure_per_session_and_none_for_the_tokens_outside(
+    tmp_path: Path,
+) -> None:
+    """The canary's figures were three copies of one series, named ``...--None.svg``."""
+    special = tier0_endpoints.stream_deviation_table(
+        [*_session_records(), *_headless_records()], n_permutations=10, tier0_source="engine_log"
+    )
+    assert "None" in special["sessions"]
+    card = "stream_deviation_windows"
+    tables = {
+        f"{card}--{endpoint}": {
+            "card_id": card,
+            "endpoint": endpoint,
+            "comparisons": [],
+            "special": special,
+        }
+        for endpoint in (
+            "stouffer_z_supervised_vs_unsupervised",
+            "cumulative_deviation",
+            "window_permutation_p",
+        )
+    }
+    written = write_figures(tmp_path, tables)
+    assert [path.name for path in written] == [f"{card}--cumulative_deviation--sess1.svg"]
+    assert not list(tmp_path.glob("*None*"))
+
+
 # ── the executor ─────────────────────────────────────────────────────────────
 
 
