@@ -13,6 +13,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const EVERY_RULE: Record<Halt["rule"], true> = {
   generation_errors: true, entropy_degraded: true, tier0_failed: true, scorer_errors: true, empty_outputs: true, nothing_parsed: true,
   unfinished: true, judge_rejected: true, judge_unusable: true, nothing_judged: true, judge_phase_error: true,
+  engine_unreachable: true, no_progress: true, disk_low: true,
 };
 
 function notice(stop: Halt, props: Partial<Parameters<typeof StopNotice>[0]> = {}) {

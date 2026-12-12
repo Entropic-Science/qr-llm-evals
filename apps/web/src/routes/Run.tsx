@@ -6,6 +6,7 @@ import { OutputHealth, OutputHealthUnavailable } from "../components/results/Out
 import { flagKindsOfEvent, haltFromEvent, openHalts, withHalt } from "../components/run/checks";
 import { ControlBar } from "../components/run/ControlBar";
 import { KeyForm } from "../components/run/KeyForm";
+import { NoticeList } from "../components/run/NoticeList";
 import { ProgressGrid } from "../components/run/ProgressGrid";
 import { ProvenanceBadge } from "../components/run/ProvenanceBadge";
 import { ReadinessPanel } from "../components/run/ReadinessPanel";
@@ -136,6 +137,7 @@ export function Run({ params }: RouteProps) {
     {run.state === "complete" && run.study_id ? <div className="run-alert run-alert--note" role="note"><strong>Keep your own copy</strong><span>This run is finished. <a className="text-link" href={downloadUrl(run.study_id, "bundle.tar.zst")}>Download its data</a> to your machine, or <a className="text-link" href={downloadUrl(run.study_id, "bundle.tar.zst?parts=slim")}>the same without its token records</a>, which is much smaller; the server is working storage, not an archive.</span>{hostToken ? <span>The analysis needs no download: <button type="button" className="text-link" disabled={controlBusy} onClick={() => void analyse()}>Analyse on the server</button> computes the tables there, and the <Link className="text-link" href={`/studies/${encodeURIComponent(run.study_id)}`}>study page</Link> shows them.</span> : null}</div> : null}
     {openHalts(run.halts).map((halt) => <StopNotice key={`${halt.rule}-${halt.at}`} runId={runId} halt={halt} state={run.state} needsKeys={needsKeys} hostToken={hostToken} onKeysSupplied={refreshRecord} />)}
     {needsKeys ? <NeedsKeys runId={runId} hostToken={hostToken} onSupplied={refreshRecord} /> : null}
+    <NoticeList notices={view.notices} />
     <TaintList taints={run.taints} />
     <ControlBar hostToken={hostToken} state={run.state} busy={controlBusy} message={controlMessage} onAction={(action) => void control(action)} />
     <div className="run-provenance-strip"><ProvenanceBadge sourceLabel={null} /><span>Source is shown only when an event supplies a verified <code>source_label</code>; this record does not guess from arm names.</span></div>

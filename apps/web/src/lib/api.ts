@@ -37,6 +37,8 @@ export const api = {
   logout: (bearer: string) => apiFetch<{ ok: boolean }>("/api/auth/logout", { method: "POST", auth: { bearer } }),
   me: (bearer: string) => apiFetch<UserView>("/api/me", { auth: { bearer } }),
   linkKey: (body: LinkKeyRequest, bearer: string) => apiFetch<UserView, LinkKeyRequest>("/api/me/key", { body, auth: { bearer } }),
+  /** Sets, or with `null` removes, the address notices about the account's runs are sent to. */
+  setEmail: (body: { email: string | null }, bearer: string) => apiFetch<UserView, { email: string | null }>("/api/me/email", { body, auth: { bearer } }),
   usage: (bearer: string) => apiFetch<UsageResponse>("/api/me/usage", { auth: { bearer } }),
   storage: (bearer: string) => apiFetch<StorageResponse>("/api/me/storage", { auth: { bearer } }),
   adminSettle: (userId: string, body: SettleRequest, bearer: string) => apiFetch<AdminUserView, SettleRequest>(`/api/admin/users/${encodeURIComponent(userId)}/settle`, { body, auth: { bearer } }),

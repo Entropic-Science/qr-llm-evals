@@ -1129,7 +1129,12 @@ status, the name of an error class), up to three of the samples it counted,
 what Resume recovers after this stop, who can resume, and that Abort is
 final. The live page shows one line with a link to the run page. The same
 record is in `run.json` under `halts` and at
-`GET /api/runs/<run_id>/health`.
+`GET /api/runs/<run_id>/health`. When the server sends mail ("Notices by mail
+and the box watchdog" in section 8), the operator and the account that
+launched the run get one mail for the stop, with the same sentences and the
+link to the run page. The run page lists the notices that were sent for the
+run and says when one could not be sent. A stop is stored and the run pauses
+whether or not a mail goes out.
 
 **What to do, for every stop.**
 
@@ -1183,7 +1188,10 @@ ones in `run.json` and in the health summary.
   draws from the entropy server (a quantum arm or a same-route control), ten
   samples in a row were tainted for an engine fallback or a degraded entropy
   server, or three samples in a row started while the engine's entropy check
-  reported the source degraded or could not be reached. Check
+  reported the source degraded or could not be reached, or at least 10% of
+  the arm's last 40 completed samples were tainted that way. The watchdog
+  also stops the run when the entropy check has reported the source degraded
+  for 120 seconds without a break while replies were being generated. Check
   `curl http://127.0.0.1:8000/health/entropy` (`rpc_ok`,
   `currently_degraded`, `fallback_count`), the entropy server and the quantum
   device behind it. The tainted samples are complete: they stay in the run,
@@ -1271,6 +1279,29 @@ ones in `run.json` and in the health summary.
   the service log has the message. Every row already written is kept. Resume
   starts the judge phase again. If the same error comes back the run stops
   again, every time.
+- **The engine does not answer** (`engine_unreachable`). While replies were
+  being generated, `GET /health` of the engine gave no answer, or an error,
+  for 120 seconds without a break. The tally names the last failure (an HTTP
+  status or an error class). Check `systemctl status qr-sampler-vllm.service`,
+  its journal and `nvidia-smi`. The replies that were under way end as failed
+  generations, some of them only when their own wait runs out, and the run is
+  `paused` after that. Resume once `curl http://127.0.0.1:8000/health`
+  answers: every sample without a completed reply is tried again.
+- **No reply is making progress** (`no_progress`). Replies were being
+  generated and none of them received a token for 300 seconds while the
+  engine was not holding research replies back, or for 1800 seconds while it
+  was ("People first: frozen research replies" below). The engine answers its
+  health route and generates nothing: look at its journal, at `nvidia-smi`
+  and at whether another client is using the engine. After a stop for a long
+  freeze, look at who is chatting and at the scheduler. Resume tries every
+  sample without a completed reply again.
+- **The data disk is nearly full** (`disk_low`). The disk that holds
+  `QR_EVALS_DATA_DIR` has less than 10 GiB free. See `df -h` and
+  `GET /api/admin/users` (the disk each account uses). Make room outside the
+  harness: move old bundles and backups to another machine, or grow the
+  disk. Never delete a run folder to make room. Resume goes on with what is
+  left; on a disk that is still nearly full the run stops again at the
+  watchdog's next look. The box watchdog warns at 20 GiB, before a run stops.
 
 A run made before result checks shows no flag counts under "Output health"
 and says so. If it is resumed under the current harness, the stop rules
@@ -1480,6 +1511,112 @@ sudo install -o qr-llm-evals -g qr-llm-evals -m 0600 \
   /var/backups/qr-llm-evals/accounts-<UTC>.sqlite /var/lib/qr-llm-evals/accounts.sqlite
 sudo systemctl start qr-llm-evals.service
 ```
+
+### Notices by mail and the box watchdog
+
+The harness tells people by mail when a run needs them. Two things send
+mail:
+
+- **The backend**, about a run: when a check or the watchdog stops it, when
+  it completes, when it stops for a missing key, when it ends on an error
+  nobody expected, when it is paused because the account's token quota is
+  used up, and at startup for every run that was running when the backend
+  last stopped. A notice goes
+  to the operator (`QR_EVALS_ADMIN_EMAIL`) and to the address of the account
+  that launched the run, if that account gave one on its Account page
+  (`POST /api/me/email`). The address gets no confirmation message.
+- **The box watchdog**, about the machine: a timer runs
+  `python -m qr_llm_evals.notify watch` every two minutes. One pass looks at
+  the harness (`GET /api/health`), the engine (`GET /health`), the engine's
+  entropy check, the units in `QR_EVALS_WATCH_UNITS` (a unit that failed, or
+  a service that is not running) and the free space of the data disk (a
+  warning below 20 GiB). A check that fails in two passes in a row is an
+  incident: the operator gets one mail when it begins and one when it is
+  over. What was reported is kept in `/var/lib/qr-llm-evals-watch/state.json`.
+  The watchdog only reads and reports: it restarts nothing, resumes nothing
+  and deletes nothing.
+
+Nothing depends on a mail. A mail that cannot be sent is logged
+(`notify.retry`, `notify.failed`), tried again after 30 seconds, 2 minutes,
+10 minutes, 30 minutes and 1 hour, and then given up; the run page shows
+what became of each notice of a run. Notices that were waiting when the
+backend stops are not sent; the restart sends its own.
+
+**The relay.** The box runs no mail server. Mail is handed to the SMTP
+endpoint of a transactional mail service over an encrypted connection:
+port 587 with STARTTLS, or port 465 with TLS from the start. A server that
+offers no encryption is refused.
+
+1. Create an account at the mail service and verify the sender's domain
+   there (the service gives the DNS records, SPF and DKIM, to add for
+   `entropic.science`). Without a verified domain the service refuses the
+   sender address.
+2. Create the SMTP credential. At Resend, create an API key with the
+   permission "Sending access": the SMTP host is `smtp.resend.com`, the user
+   is the word `resend` and the password is the API key. At Brevo, open
+   "SMTP & API", tab "SMTP", and generate an SMTP key: the host is
+   `smtp-relay.brevo.com`, the user is the login shown on that page and the
+   password is the SMTP key.
+3. Put the password in a file that root owns and the service group reads.
+   It goes into no environment file, and the harness reads it only at the
+   moment it sends a mail:
+
+   ```bash
+   sudo install -o root -g qr-llm-evals -m 0640 /dev/null /etc/qr-llm-evals/smtp-password
+   sudoedit /etc/qr-llm-evals/smtp-password      # paste the key, one line, save
+   sudo ls -l /etc/qr-llm-evals/smtp-password    # -rw-r----- root qr-llm-evals
+   ```
+
+   A password file that every user can read is refused. To rotate the key,
+   replace the content of the file: the next mail uses it, without a restart.
+4. Add the settings to `/etc/qr-llm-evals/qr-llm-evals.env`
+   (`.\infra\ENV_REFERENCE.md`, "Notices by mail and the box watchdog"):
+
+   ```
+   QR_EVALS_MAIL_ENABLED=1
+   QR_EVALS_SMTP_HOST=smtp.resend.com
+   QR_EVALS_SMTP_PORT=587
+   QR_EVALS_SMTP_USER=resend
+   QR_EVALS_SMTP_PASSWORD_FILE=/etc/qr-llm-evals/smtp-password
+   QR_EVALS_MAIL_FROM=evals@entropic.science
+   QR_EVALS_ADMIN_EMAIL=<the operator's address>
+   ```
+
+   With `QR_EVALS_MAIL_ENABLED=1` and one of the host, the sender or the
+   operator's address missing, the backend refuses to start and names the
+   variable.
+5. Send one test mail as the service user, then restart the backend at a
+   time when no run is running (a restart interrupts a run):
+
+   ```bash
+   sudo systemd-run --quiet --wait --pipe --collect \
+     -p User=qr-llm-evals -p Group=qr-llm-evals \
+     -p EnvironmentFile=/etc/qr-llm-evals/qr-llm-evals.env \
+     -p EnvironmentFile=/opt/qr-llm-evals/current/release.env \
+     /opt/qr-llm-evals/current/.venv/bin/python -m qr_llm_evals.notify test
+   sudo systemctl restart qr-llm-evals.service
+   ```
+
+   The command prints `sent to <address>`, or `not sent:` with the step that
+   failed and the class of the error (`connect`, `login`, `send`,
+   `password file`). It prints nothing the mail service answered and never
+   the password.
+
+**The timer.** `scripts/deploy.sh` installs `qr-llm-evals-watch.service` and
+`qr-llm-evals-watch.timer` as links through `/opt/qr-llm-evals/current`, like
+the API unit, and enables the timer; they move with every release. To look:
+
+```bash
+systemctl list-timers qr-llm-evals-watch.timer
+sudo journalctl -u qr-llm-evals-watch.service -n 20 --no-pager
+sudo cat /var/lib/qr-llm-evals-watch/state.json
+```
+
+One pass prints `in order`, or one line for each check that fails. With mail
+switched off the passes still run and write to the journal. The watchdog
+uses the same relay as the backend, so it cannot report that the relay
+itself, the box or its network is down: for that, watch
+`https://evals-api.entropic.science/api/health` from another machine.
 
 ### Backup of run artifacts
 

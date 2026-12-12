@@ -40,6 +40,7 @@ from fastapi import Depends, Header, Request
 
 from qr_llm_evals.accounts import SESSION_PREFIX, Accounts, UsageLedger, User
 from qr_llm_evals.api.errors import ApiError
+from qr_llm_evals.api.notices import Notices
 from qr_llm_evals.api.ratelimit import TokenBucketLimiter
 from qr_llm_evals.api.registry import LiveRun, OrchestratorFactory, RunRegistry
 from qr_llm_evals.api.session_runtime import restore_sessions
@@ -107,6 +108,7 @@ class AppState:
     providers: dict[str, ProviderProfile]
     orchestrator_factory: OrchestratorFactory
     prereg_renderer: PreregRenderer
+    notices: Notices
     registry: RunRegistry = field(default_factory=RunRegistry)
     sessions: SessionRegistry = field(default_factory=SessionRegistry)
     limiter: TokenBucketLimiter = field(default_factory=TokenBucketLimiter)

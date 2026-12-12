@@ -28,6 +28,7 @@ from fastapi import APIRouter, Request
 from qr_llm_evals.accounts import (
     AccountDisabled,
     BadCredentials,
+    InvalidEmail,
     InvalidPassword,
     InvalidUsername,
     IssuedSession,
@@ -40,6 +41,7 @@ from qr_llm_evals.api.errors import ApiError
 from qr_llm_evals.api.ratelimit import enforce, enforce_subject
 from qr_llm_evals.api.schema import (
     AuthResponse,
+    EmailRequest,
     LinkKeyRequest,
     LoginRequest,
     LogoutResponse,
@@ -57,6 +59,7 @@ from qr_llm_evals.keys.verify import (
     parse_bearer,
     sha256_hex,
 )
+from qr_llm_evals.notify import valid_address
 
 log = logging.getLogger("qr_llm_evals.api.auth")
 
@@ -72,6 +75,7 @@ def user_view(user: User) -> UserView:
         key_linked_at=user.key_linked_at,
         is_admin=user.is_admin,
         created_at=user.created_at,
+        email=user.email,
     )
 
 
@@ -199,6 +203,29 @@ async def link_key(body: LinkKeyRequest, user: CurrentUser, state: State) -> Use
     log.info(
         "key linked",
         extra={"event": "auth.key", "user_id": user.user_id, "key_name": updated.quota_id},
+    )
+    return user_view(updated)
+
+
+@router.post("/me/email", response_model=UserView)
+async def set_email(body: EmailRequest, user: CurrentUser, state: State) -> UserView:
+    """Set or remove the address the account's run notices go to.
+
+    The address gets no confirmation message. It is only ever sent notices
+    about runs this account launched, and only when the server sends mail.
+    """
+    address = (body.email or "").strip() or None
+    if address is not None and not valid_address(address):
+        raise ApiError(400, "not an email address", param="email")
+    try:
+        updated = state.accounts.set_email(user.user_id, address)
+    except InvalidEmail as err:
+        raise ApiError(400, str(err), param="email") from err
+    # The address is personal data: the log says that it changed, not what it is.
+    log.info(
+        "notice address %s",
+        "set" if address else "removed",
+        extra={"event": "auth.email", "user_id": user.user_id},
     )
     return user_view(updated)
 

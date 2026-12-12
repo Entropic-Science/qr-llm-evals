@@ -138,7 +138,10 @@
             "judge_rejected",
             "judge_unusable",
             "nothing_judged",
-            "judge_phase_error"
+            "judge_phase_error",
+            "engine_unreachable",
+            "no_progress",
+            "disk_low"
           ],
           "title": "Rule",
           "type": "string"
@@ -290,6 +293,85 @@
         "fix"
       ],
       "title": "MissingPrerequisite",
+      "type": "object"
+    },
+    "NoticeView": {
+      "additionalProperties": false,
+      "description": "What became of one notice about a run that the server sent, or tried to send, by mail.\n\nNo address and no text of the mail: the route that serves this is open.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "halt",
+            "complete",
+            "needs_keys",
+            "failed",
+            "quota",
+            "orphaned"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "state": {
+          "description": "queued: waiting for its first or its next attempt. sent: the relay took it. failed: given up after the last attempt.",
+          "enum": [
+            "queued",
+            "sent",
+            "failed"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "recipients": {
+          "description": "How many addresses it goes to.",
+          "minimum": 0,
+          "title": "Recipients",
+          "type": "integer"
+        },
+        "attempts": {
+          "minimum": 0,
+          "title": "Attempts",
+          "type": "integer"
+        },
+        "queued_at": {
+          "format": "date-time",
+          "title": "Queued At",
+          "type": "string"
+        },
+        "sent_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sent At"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The step and the error class of the last failed attempt, in the harness's words.",
+          "title": "Error"
+        }
+      },
+      "required": [
+        "kind",
+        "state",
+        "recipients",
+        "attempts",
+        "queued_at"
+      ],
+      "title": "NoticeView",
       "type": "object"
     },
     "Progress": {
@@ -775,6 +857,14 @@
       "description": "The launching account has no token quota left; start/resume is refused.",
       "title": "Owner Quota Exhausted",
       "type": "boolean"
+    },
+    "notices": {
+      "description": "The notices about this run sent by mail since the server started, oldest first. Empty when the server sends no mail.",
+      "items": {
+        "$ref": "#/$defs/NoticeView"
+      },
+      "title": "Notices",
+      "type": "array"
     }
   },
   "required": [

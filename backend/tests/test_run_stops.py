@@ -1115,7 +1115,7 @@ def test_checks_version_is_set_at_the_first_start_only(tmp_path: Path) -> None:
     assert fresh.read_run().checks_version is None
     first = h.orchestrator(fresh, config, cards, StubEngine()).run()
     assert first.checks_version == rc.CHECKS_VERSION
-    assert rc.CHECKS_VERSION == 2
+    assert rc.CHECKS_VERSION == 3
     again = h.orchestrator(h.reopen(fresh), config, cards, StubEngine()).run()
     assert again.checks_version == rc.CHECKS_VERSION
 

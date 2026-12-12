@@ -60,7 +60,7 @@ def test_every_stop_rule_has_the_scope_and_resume_behaviour_the_design_gives_it(
         rule: (spec.scopes, spec.phases, spec.after_resume) for rule, spec in rc.STOP_RULES.items()
     } == {
         "generation_errors": (("arm", "run"), ("generation",), "counts_start_again"),
-        "entropy_degraded": (("arm",), ("generation",), "counts_start_again"),
+        "entropy_degraded": (("arm", "run"), ("generation",), "counts_start_again"),
         "tier0_failed": (("arm",), ("generation",), "counts_start_again"),
         "scorer_errors": (("card",), ("generation",), "counts_start_again"),
         "empty_outputs": (("card",), ("generation",), "spent_for_the_card"),
@@ -70,6 +70,10 @@ def test_every_stop_rule_has_the_scope_and_resume_behaviour_the_design_gives_it(
         "judge_unusable": (("run",), ("judge",), "counts_start_again"),
         "nothing_judged": (("card",), ("judge",), "spent_for_the_card"),
         "judge_phase_error": (("run",), ("judge",), "always_stops"),
+        # The watchdog's rules: counted over the run, and looked at again after Resume.
+        "engine_unreachable": (("run",), ("generation",), "checked_again"),
+        "no_progress": (("run",), ("generation",), "checked_again"),
+        "disk_low": (("run",), ("generation", "judge"), "checked_again"),
     }
     assert tuple(rc.STOP_RULES) == get_args(rc.StopRule)
     # A rule that reads what a reply says never has arm scope (P4).
@@ -79,7 +83,7 @@ def test_every_stop_rule_has_the_scope_and_resume_behaviour_the_design_gives_it(
 
 def test_the_thresholds_are_the_ones_the_design_states() -> None:
     """Changing one of these changes what is flagged or stopped: raise CHECKS_VERSION with it."""
-    assert rc.CHECKS_VERSION == 2
+    assert rc.CHECKS_VERSION == 3
     assert rc.JUDGE_READER_VERSION == rc.CHECKS_VERSION
     assert (rc.REPETITION_MAX_UNIT, rc.REPETITION_MIN_COPIES, rc.REPETITION_MIN_CHARS) == (
         200,
@@ -91,6 +95,9 @@ def test_the_thresholds_are_the_ones_the_design_states() -> None:
     assert rc.GENERATION_ERRORS_STREAK == 8
     assert (rc.SHARE_WINDOW, rc.SHARE_WINDOW_FROM, rc.SHARE_WINDOW_FRACTION) == (40, 20, 0.5)
     assert (rc.ENTROPY_DEGRADED_STREAK, rc.ENTROPY_PROBE_STREAK) == (10, 3)
+    assert (rc.ENTROPY_SHARE_FRACTION, rc.ENTROPY_WATCH_S) == (0.1, 120)
+    assert (rc.WATCH_INTERVAL_S, rc.ENGINE_UNREACHABLE_S) == (15, 120)
+    assert (rc.NO_PROGRESS_S, rc.FREEZE_ALLOWANCE_S, rc.DISK_MIN_FREE_GIB) == (300, 1800, 10)
     assert rc.TIER0_FAILED_STREAK == 10
     assert rc.SCORER_ERRORS_STREAK == 10
     assert (
@@ -1249,6 +1256,19 @@ def test_every_rule_can_fire_and_every_halt_sentence_is_used() -> None:
             0
         ],
         Breaker().judge_phase_error("RuntimeError"),
+        # The watchdog's observations.
+        feed(
+            Breaker(server_arms=["q"]),
+            [
+                gen("q", n=n, taints=("engine_fallback",) if n % 10 == 0 else ())
+                for n in range(rc.SHARE_WINDOW)
+            ],
+        )[0],
+        Breaker(server_arms=["q"]).watch_entropy(rc.ENTROPY_WATCH_S),
+        Breaker().watch_engine(rc.ENGINE_UNREACHABLE_S, "HTTP 503"),
+        Breaker().watch_progress(rc.NO_PROGRESS_S, 2, frozen=False),
+        Breaker().watch_progress(rc.FREEZE_ALLOWANCE_S, 2, frozen=True),
+        Breaker().watch_disk(0, "judge"),
     ]
     short = Breaker()
     feed(short, [unparsed_("a", "p0", n) for n in range(12)])

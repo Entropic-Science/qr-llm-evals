@@ -61,6 +61,26 @@ Each row gives **name / required / example / source**.
 |---|---|---|---|
 | `QR_EVALS_TIER2_REPLAY_ACTIVE` | no (default `0`) | `1` | Operator declares that the shared engine runs qr-sampler's `deployments/qr-server/tier2-replay.conf.example` (`max_num_seqs=1`, prefix caching off). The harness never flips engine settings; with this flag **and** a passing 5× solo replay the readiness check records `determinism_tier=serialized_replay` and skips the (meaningless) under-load replay. |
 
+## Notices by mail and the box watchdog
+
+Mail is off unless `QR_EVALS_MAIL_ENABLED=1`. The SMTP password is not a
+variable: only the path of its file is (`.\docs\SETUP_GUIDE.md`, "Notices by
+mail and the box watchdog"). The backend and the box watchdog
+(`qr-llm-evals-watch.service`) read the same file.
+
+| Variable | Required | Example | Source / notes |
+|---|---|---|---|
+| `QR_EVALS_MAIL_ENABLED` | no (default `0`) | `1` | Send notices by mail. With `1`, a missing host, sender or operator address stops the backend at boot with the variable named. With `0` nothing is queued and nothing is sent, and the box watchdog only writes to the journal. |
+| `QR_EVALS_SMTP_HOST` | when mail is on | `smtp.resend.com` | SMTP submission host of the relay. |
+| `QR_EVALS_SMTP_PORT` | no (default `587`) | `587` | `587` uses STARTTLS, `465` uses TLS from the start. A server that offers no encryption is refused. |
+| `QR_EVALS_SMTP_USER` | no | `resend` | SMTP login name. Empty means the relay needs no login. |
+| `QR_EVALS_SMTP_PASSWORD_FILE` | when a user is set | `/etc/qr-llm-evals/smtp-password` | **Path** of the file that holds the SMTP password: root-owned, mode `0640`, group `qr-llm-evals`. Read each time a mail is sent, so a rotated key needs no restart. A file every user can read is refused. The password itself is never a variable. |
+| `QR_EVALS_MAIL_FROM` | when mail is on | `evals@entropic.science` | Sender address of every notice; its domain must be verified at the relay. |
+| `QR_EVALS_ADMIN_EMAIL` | when mail is on | `ops@example.org` | The operator's address. Gets every notice about a run and every notice of the box watchdog. |
+| `QR_EVALS_PUBLIC_URL` | no (default `https://evals.entropic.science`) | `https://evals.entropic.science` | Origin of the web app, for the link to the run page in a notice. |
+| `QR_EVALS_WATCH_UNITS` | no (default `qr-llm-evals.service,qr-sampler-vllm.service,qbert0g.service,qr-llm-evals-backup.service`) | `qr-llm-evals.service,qbert0g.service` | Comma-separated systemd units the box watchdog looks at. A unit that failed is a problem; a service that is not of type `oneshot` is also a problem when it is not running. |
+| `QR_EVALS_WATCH_STATE_FILE` | no (default `/var/lib/qr-llm-evals-watch/state.json`) | `/var/lib/qr-llm-evals-watch/state.json` | Where the box watchdog keeps the incidents it has reported, so each is mailed once. Inside the unit's `StateDirectory`. |
+
 ## HTTP server
 
 | Variable | Required | Example | Source / notes |
