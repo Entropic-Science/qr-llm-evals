@@ -449,7 +449,9 @@ async def offline_smoke(temporary: Path) -> None:
             "QR_EVALS_DATA_DIR": str(temporary / "data"),
             "QR_EVALS_KEYS_FILE": str(keys_path),
             "QR_EVALS_VLLM_ORIGIN": "http://stub",
-            "QR_EVALS_MAX_INFLIGHT": "1",
+            # What one matched set of the five arms needs: the three seeded arms and
+            # the two quantum arms, one for each card. A run is not started below it.
+            "QR_EVALS_MAX_INFLIGHT": "5",
         }
     )
     original = load_cards(ROOT / "backend/tests/fixtures/registry/evals")["stub_free"]

@@ -383,3 +383,35 @@ def test_an_eval_whose_items_cannot_be_built_does_not_cost_the_others_their_grou
     assert record.card_id == broken.id
     # The log names the class of the fault and never a path of the machine.
     assert "FileNotFoundError" in record.getMessage() and "/srv/" not in record.getMessage()
+
+
+def test_the_groups_that_miss_a_reply_are_noted_in_one_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A partial analysis of a large study finds thousands of open groups: a file sync for
+    each of them took minutes, and nothing was computed in that time."""
+    orch = _orchestrator(_run_store(tmp_path), StubEngine())
+    cards = orch.cards
+    task = orch._task_for(cards[CARD])
+    task.module.group_scores = _words
+    # Nothing was generated: every group of every arm misses all its replies.
+    plans = group_phase.card_plans(orch.store, orch.study, cards, task_for=lambda card: task)
+    writes: list[int] = []
+    real = group_phase.append_jsonl
+
+    def counting(path: Path, rows: Any) -> int:
+        writes.append(len(rows) if isinstance(rows, list) else 1)
+        return real(path, rows)
+
+    monkeypatch.setattr(group_phase, "append_jsonl", counting)
+    counts = GroupPhase(orch.store).run(plans)
+    per_arm = PROMPTS * TOLDS
+    assert counts["incomplete"] == len(ARMS) * per_arm and counts["computed"] == 0
+    assert writes == [per_arm] * len(ARMS), "one write for each arm's eval"
+    rows = [row for arm in ARMS for row in _group_rows(orch, arm)]
+    assert len(rows) == len(ARMS) * per_arm
+    assert {row[group_phase.INCOMPLETE_FIELD] for row in rows} == {f"0 of {EPOCHS} replies"}
+    # A second pass finds the same reasons stored and writes nothing.
+    writes.clear()
+    assert GroupPhase(orch.store).run(plans)["incomplete"] == len(ARMS) * per_arm
+    assert writes == []

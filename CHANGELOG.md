@@ -43,7 +43,12 @@ All notable changes to this project are documented here. The format follows
   sample's token records are one write, not one write for each token.
 - The group phase leaves out an eval whose items cannot be built on the
   machine and computes the others; one missing dataset file used to cost
-  every eval its group values.
+  every eval its group values. The groups of an eval that still miss a reply
+  are noted in one write: a file sync for each of them made the partial
+  analysis of a paused run take minutes before it computed anything.
+- Readiness opens no more quantum probe streams at once than the entropy
+  server has cards (it opened four), and asks every quantum arm for the card
+  that served it (`quantum_card`).
 - A watchdog stops a run that no single sample shows to be broken. Beside
   every running run a thread looks each 15 seconds at the engine's health
   route, the engine's entropy check, the time since any reply received a

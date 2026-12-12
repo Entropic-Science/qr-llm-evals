@@ -436,6 +436,8 @@ class GroupPhase:
         final, incomplete = self._stored(plan)
         files = self._store.arm_card(plan.arm_id, plan.card.id)
         pending: list[tuple[str, Future[dict[str, Any]] | dict[str, Any]]] = []
+        #: The rows of the groups that miss a reply and have no row saying so yet.
+        still_open: list[dict[str, Any]] = []
         groups = self._groups(plan)
         for carrier, item, members in groups:
             if carrier in final:
@@ -446,10 +448,7 @@ class GroupPhase:
                 reason = f"{len(have)} of {len(members)} replies"
                 counts["incomplete"] += 1
                 if incomplete.get(carrier) != reason:
-                    append_jsonl(
-                        files.scores_jsonl(GROUP_SCORER),
-                        {"sample_ref": carrier, INCOMPLETE_FIELD: reason},
-                    )
+                    still_open.append({"sample_ref": carrier, INCOMPLETE_FIELD: reason})
                 continue
             group = [{**replies[ref], "item": member} for member, ref in have]
             if pool is None:
@@ -465,6 +464,10 @@ class GroupPhase:
                     compute_group, plan.card.id, str(plan.task.path), root, group, item
                 )
                 pending.append((carrier, future))
+        if still_open:
+            # One write for all of them. A partial analysis of a large study finds
+            # thousands of groups that miss a reply, and a file sync for each took minutes.
+            append_jsonl(files.scores_jsonl(GROUP_SCORER), still_open)
         last = time.monotonic()
         total = len(groups)
         for index, (carrier, outcome) in enumerate(pending):
