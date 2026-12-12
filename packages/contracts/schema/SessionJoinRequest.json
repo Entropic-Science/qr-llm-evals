@@ -15,19 +15,6 @@
       "title": "Display Name",
       "type": "string"
     },
-    "observer_id": {
-      "anyOf": [
-        {
-          "maxLength": 128,
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Observer Id"
-    },
     "consent": {
       "const": true,
       "title": "Consent",

@@ -72,6 +72,39 @@ All notable changes to this project are documented here. The format follows
   - `plan_costs.py` sizes with what the box measured: 13.4 generated tokens a
     second per arm with three arms side by side (6.9 hours per million), and
     the mean reply length of the five evals the run reached.
+
+- Observers of a supervised session are known by a token. The server issues
+  an observer token at the first join (and to the host when a session is
+  created), and every later request of that observer presents it as
+  `X-Observer-Token`. The observer's id is derived from the token, so an id
+  read from a session record or a bundle lets nobody send that observer's
+  questionnaire or mark them absent, which the id alone used to do. A client
+  can no longer choose its id (`observer_id` of the join request and
+  `host_observer_id` of the create request are gone). The host can mark an
+  observer as having left with the host token and nothing else in their name.
+  The open event stream no longer names who is present: `observer.presence`
+  is `{session_id, count}` and is sent when the number changes.
+- Open routes cost the server a bounded amount. The event streams of a run
+  share one subscription on its bus, a stream sleeps until it has something
+  to send, and open streams are limited per run (256), per address (32) and
+  on the server (1,024). A study bundle is built once for each state of the
+  study, kept under `_cache/bundles/` of the data directory and served as a
+  file with `Content-Length` and byte ranges; downloads that arrive during a
+  build share it, one bundle is built at a time, and the route is limited per
+  address.
+- `POST /runs/{id}/analyse` asks what a start asks: `403` for a disabled
+  account, a linked key that stopped working or, when the summary is written
+  on the engine, a spent quota. Analyses of one run are limited (three at
+  once, then one every ten minutes) and one analysis computes at a time. The
+  run's provider keys are dropped from memory when the summary model has
+  answered.
+- Smaller hardening. Guessing a password in a user's name no longer locks
+  that user out of a browser they have signed in from. Passwords are hashed
+  with scrypt at N = 2^17 (a hash made at the earlier cost is stored again at
+  the next login). The hostname of a custom model's base URL is looked up
+  and must resolve to public addresses only. A malformed run id answers
+  `404`. A request body over 2 MiB answers `413`. The sandbox unit has an IPC
+  namespace of its own, and the web build ships no source maps.
 - The raw path is shelved: the thesis template runs the AES trio only, and no raw arm runs
   in the study or its smoke tests (the harness still reads a study file with raw arms).
   Study 1 is archived unchanged as the pinned legacy record (never run);

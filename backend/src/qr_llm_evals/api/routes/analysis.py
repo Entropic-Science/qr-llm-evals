@@ -5,6 +5,19 @@ a narrative. A paused or aborted run gets a partial analysis
 (:mod:`qr_llm_evals.analysis.partial`): the same tables and figures from the
 replies stored so far, each labelled as not a result, in a folder of its own,
 and no narrative. The run keeps its state while that is computed.
+
+An analysis costs CPU for the statistics and, for the summary, a model call
+that is charged when it runs on the engine. So the route asks what a start of
+generation asks (the owner's account, key and quota), starts a limited number
+of analyses per run, and the process computes one analysis at a time.
+
+When an analysis has its summary, the run's provider keys are dropped from
+memory: the summary is the last thing that can need one. They are kept when
+the model call failed, so that the host can start the analysis again. A later
+analysis whose summary model needs a key gets it through
+``POST /runs/{id}/keys``.
+A partial analysis asks the same of the account, but not the quota: it writes no
+summary, so nothing of it is charged, and it drops no key.
 """
 
 from __future__ import annotations
@@ -29,6 +42,8 @@ from qr_llm_evals.analysis.run import load_plan
 from qr_llm_evals.analysis.run import run as run_analysis
 from qr_llm_evals.api.deps import AppState, HostRun, State
 from qr_llm_evals.api.errors import ApiError
+from qr_llm_evals.api.gates import check_owner_can_analyse
+from qr_llm_evals.api.ratelimit import RateLimited
 from qr_llm_evals.api.schema import AnalyseResponse
 from qr_llm_evals.cards.schedule import registered_plan_hash
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
@@ -57,6 +72,9 @@ def _partial_state(state: str) -> PartialState | None:
 
 #: The frozen analysis plan, next to ``study.json`` and shipped in the bundle.
 PLAN_FILE = "prereg-plan.json"
+#: One analysis computes at a time in the process; the others wait as ``queued``.
+#: The statistics take a core, and a run that is generating needs the rest.
+_ANALYSIS_SLOT = threading.Lock()
 
 
 def _emit(live: HostRun, analysis_id: str, stage: str, **extra: Any) -> None:
@@ -187,7 +205,13 @@ def _record_narrative_manifest(
 
 
 def _worker(state: AppState, live: HostRun, plan: StatisticalPlan) -> None:
+    with _ANALYSIS_SLOT:
+        _analyse(state, live, plan)
+
+
+def _analyse(state: AppState, live: HostRun, plan: StatisticalPlan) -> None:
     run_record = live.read()
+    summarised = False
     analysis_id = partial.analysis_id(plan.plan_hash, partial=False)
     try:
         _emit(live, analysis_id, "statistics", status="running")
@@ -211,6 +235,7 @@ def _worker(state: AppState, live: HostRun, plan: StatisticalPlan) -> None:
                 state.store.load_study(run_record.study_id).narrative_model,
                 prompt,
             )
+            summarised = True
             offending = verify_numbers(draft, tables)
             rendered = render_narrative(
                 draft,
@@ -249,7 +274,12 @@ def _worker(state: AppState, live: HostRun, plan: StatisticalPlan) -> None:
             status="complete" if published else "withheld",
             offending_numbers=offending,
         )
-        live.set_state("complete")
+        if summarised:
+            # The summary model answered, and nothing after it uses a provider
+            # key (audit S-08). Dropped before the state is stored, so that
+            # the record that says "complete" also says which keys are held.
+            live.secrets.clear()
+        live.set_state("complete", keys_present=live.secrets.keys_present())
         _emit(live, actual_id, "complete", status="complete")
     except Exception as err:  # noqa: BLE001 - background boundary must restore durable state
         log.exception(
@@ -307,6 +337,12 @@ def _partial_worker(state: AppState, live: HostRun, plan: StatisticalPlan) -> No
         live.end_partial_analysis()
 
 
+def _partial_slot_worker(state: AppState, live: HostRun, plan: StatisticalPlan) -> None:
+    """A partial analysis waits for the one analysis slot of the process, as a full one does."""
+    with _ANALYSIS_SLOT:
+        _partial_worker(state, live, plan)
+
+
 def _start_partial(
     state: AppState, live: HostRun, plan: StatisticalPlan, at_rest: PartialState
 ) -> AnalyseResponse:
@@ -319,7 +355,7 @@ def _start_partial(
             live.bus = RunEventBus()
         _emit(live, analysis_id, "queued", status="queued", partial=True)
         threading.Thread(
-            target=_partial_worker,
+            target=_partial_slot_worker,
             args=(state, live, plan),
             name=f"partial-analysis-{run_record.run_id}",
             daemon=True,
@@ -349,11 +385,27 @@ async def analyse_run(run_id: str, live: HostRun, state: State) -> AnalyseRespon
             "run must be complete, or at rest (paused, needs_keys, aborted) for a partial "
             f"analysis (currently {run_record.state})",
         )
+    at_rest = _partial_state(run_record.state)
+    # A partial analysis writes no summary, so the quota does not hold it back.
+    check_owner_can_analyse(
+        state,
+        run_record.owner_id,
+        state.store.load_study(run_record.study_id),
+        summarised=at_rest is None,
+    )
     try:
         plan = frozen_plan(state, run_record.study_id)
     except (FileNotFoundError, ValueError, json.JSONDecodeError) as err:
         raise ApiError(409, f"frozen analysis plan is unavailable: {err}") from err
-    at_rest = _partial_state(run_record.state)
+    try:
+        state.analysis_limiter.take(run_id)
+    except RateLimited as err:
+        retry = max(1, int(err.retry_after_s + 0.999))
+        raise ApiError(
+            429,
+            f"this run was analysed several times just now; retry in {retry}s",
+            headers={"Retry-After": str(retry)},
+        ) from err
     if at_rest is not None:
         return _start_partial(state, live, plan, at_rest)
     analysis_id = partial.analysis_id(plan.plan_hash, partial=False)

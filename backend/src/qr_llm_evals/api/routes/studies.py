@@ -5,13 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Header
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import APIRouter, Header, Request
+from fastapi.responses import FileResponse
 
 from qr_llm_evals.analysis.endpoints import excluded_refs
 from qr_llm_evals.analysis.partial import is_partial_id
 from qr_llm_evals.api.deps import HOST_TOKEN_HEADER, State, host_token_matches
 from qr_llm_evals.api.errors import ApiError
+from qr_llm_evals.api.ratelimit import enforce
 from qr_llm_evals.api.routes.run_health import run_counts
 from qr_llm_evals.api.schema import (
     RunHealthCounts,
@@ -325,22 +326,22 @@ async def get_prereg(study_id: str, state: State) -> FileResponse:
     )
 
 
-@router.get("/studies/{study_id}/bundle.tar.zst", response_class=StreamingResponse)
+@router.get("/studies/{study_id}/bundle.tar.zst", response_class=FileResponse)
 async def get_bundle(
-    study_id: str, state: State, parts: Literal["all", "slim"] = "all"
-) -> StreamingResponse:
-    """The study as an archive. ``parts=slim`` leaves out token records and Inspect logs."""
-    _study(state, study_id)
+    study_id: str, request: Request, state: State, parts: Literal["all", "slim"] = "all"
+) -> FileResponse:
+    """The study as an archive. ``parts=slim`` leaves out token records and Inspect logs.
+
+    The archive is built once for each state of the study and then served as
+    a file (with ``Content-Length`` and byte ranges). The first download of a
+    large study waits for the build; downloads that arrive meanwhile share it.
+    """
+    enforce(state.limiter, request, scope="bundle")
+    study_dir = _study(state, study_id)
     slim = parts == "slim"
-    name = f"{study_id}-slim.tar.zst" if slim else f"{study_id}.tar.zst"
-    return StreamingResponse(
-        state.store.export_bundle(study_id, slim=slim),
-        media_type="application/zstd",
-        headers={
-            "Cache-Control": REVALIDATE_CACHE,
-            "Content-Disposition": f'attachment; filename="{name}"',
-        },
-    )
+    name = f"{study_dir.study_id}-slim.tar.zst" if slim else f"{study_dir.study_id}.tar.zst"
+    path = await state.bundle_downloads().path(study_dir.study_id, slim=slim)
+    return _file(path, "application/zstd", immutable=False, filename=name)
 
 
 @router.post("/studies/{study_id}/withdraw", response_model=WithdrawResponse)

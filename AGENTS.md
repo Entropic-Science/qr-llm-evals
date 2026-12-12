@@ -225,9 +225,16 @@ package must be side-effect free (no network, no writes, no downloads).
    `accounts.sqlite` keeps its SHA-256, name and fingerprint, and session
    tokens as SHA-256 only. Passwords are scrypt hashes. No plaintext secret is
    written anywhere, and `accounts.sqlite` (unlike `index.sqlite`) cannot be
-   rebuilt, so it is never deleted.
+   rebuilt, so it is never deleted. An observer's token is not stored at all:
+   the observer's id is derived from it (`supervised/groups.py`), every
+   observer route asks for the token, and no event of the open stream carries
+   an observer's id, token or name. A run's provider keys are dropped when
+   its analysis has its summary.
 4. **Never `rm` paid-for artifacts.** Runs cost QRNG time and GPU time;
-   `store.quarantine()` moves, never deletes.
+   `store.quarantine()` moves, never deletes. A built bundle under
+   `_cache/bundles/` is derived from a study and is not such an artifact:
+   `api.bundles.BundleCache` removes the ones a newer build replaced, and
+   the store package itself still deletes nothing.
 5. **Figures and statistics come from scripts, never from an LLM.** The
    narrative model may only restate numbers that appear in the tables
    (`analysis.narrative.verify_numbers`).

@@ -2,7 +2,13 @@
 
 Stored form: ``scrypt$<n>$<r>$<p>$<salt b64>$<hash b64>``. The cost parameters
 travel with the hash, so they can be raised later without invalidating old
-rows; :func:`needs_rehash` says when a row is below the current cost.
+rows; :func:`needs_rehash` says when a row is below the current cost, and the
+next successful login stores the password again at that cost.
+
+The cost is N = 2**17 with r = 8 and p = 1 (the OWASP recommendation for
+scrypt): about 128 MiB and a few hundred milliseconds for one hash. Memory is
+therefore what many logins at once would run out of, so at most
+:data:`PARALLEL` hashes are computed at a time and the others wait.
 """
 
 from __future__ import annotations
@@ -12,15 +18,19 @@ import functools
 import hashlib
 import hmac
 import secrets
+import threading
 
 SCHEME = "scrypt"
-SCRYPT_N = 2**14
+SCRYPT_N = 2**17
 SCRYPT_R = 8
 SCRYPT_P = 1
 SALT_BYTES = 16
 HASH_BYTES = 32
-#: scrypt needs ~128 * n * r bytes; leave headroom over the 16 MiB that n=2**14 takes.
-MAXMEM = 64 * 1024 * 1024
+#: scrypt needs ~128 * n * r bytes; leave headroom over the 128 MiB that n=2**17 takes.
+MAXMEM = 256 * 1024 * 1024
+#: Hashes computed at the same time; each takes up to 128 MiB.
+PARALLEL = 2
+_SLOTS = threading.BoundedSemaphore(PARALLEL)
 
 PASSWORD_MIN = 10
 PASSWORD_MAX = 256
@@ -31,9 +41,10 @@ def _b64(raw: bytes) -> str:
 
 
 def _derive(password: str, salt: bytes, n: int, r: int, p: int) -> bytes:
-    return hashlib.scrypt(
-        password.encode("utf-8"), salt=salt, n=n, r=r, p=p, dklen=HASH_BYTES, maxmem=MAXMEM
-    )
+    with _SLOTS:
+        return hashlib.scrypt(
+            password.encode("utf-8"), salt=salt, n=n, r=r, p=p, dklen=HASH_BYTES, maxmem=MAXMEM
+        )
 
 
 def hash_password(password: str, *, n: int = SCRYPT_N) -> str:
@@ -71,8 +82,10 @@ def dummy_hash() -> str:
 
 
 __all__ = [
+    "PARALLEL",
     "PASSWORD_MAX",
     "PASSWORD_MIN",
+    "SCRYPT_N",
     "dummy_hash",
     "hash_password",
     "needs_rehash",
