@@ -459,3 +459,50 @@ def test_the_watchdog_looks_for_as_long_as_the_run_lasts_and_reports_an_error(
     with pytest.raises(KeyError):
         Watched(Boom(), watchdog, on_error=said.append).run()  # type: ignore[arg-type]
     assert said == ["KeyError"] and watchdog._thread is None
+
+
+def test_the_default_probes_read_the_engine_s_own_routes() -> None:
+    """Without injected probes the watchdog asks ``/health`` and ``/health/entropy`` itself."""
+    engine = StubEngine()
+    control = RunControl()
+    control.start()
+    breaker = rc.Breaker(server_arms=["qrng"])
+    trips: list[rc.Trip] = []
+    now = [0.0]
+    watchdog = Watchdog(
+        control,
+        vllm_origin="http://stub",
+        data_dir="/data",
+        transport=engine.transport,
+        disk_free=lambda path: 500 * GIB,
+        monotonic=lambda: now[0],
+    )
+
+    def stop(observe: Any) -> None:
+        trip = observe(breaker)
+        if trip is not None:
+            trips.append(trip)
+
+    watchdog.attach(stop, lambda: breaker.tripped is not None)
+    with control.in_flight():
+        watchdog.tick()
+        now[0] += 10 * rc.ENGINE_UNREACHABLE_S
+        watchdog.note(RunEvent("sample.delta", {"sample_ref": "x", "text": "a"}))
+        watchdog.tick()
+        assert trips == [] and engine.health_reads >= 2  # a healthy engine, asked each time
+        engine.engine_down = True
+        watchdog.tick()
+        now[0] += rc.ENGINE_UNREACHABLE_S
+        watchdog.note(RunEvent("sample.delta", {"sample_ref": "x", "text": "a"}))
+        watchdog.tick()
+    (trip,) = trips
+    assert trip.rule == "engine_unreachable" and trip.causes == {"HTTP 503": 1}
+
+
+def test_a_run_under_test_sees_a_roomy_disk_whatever_this_machine_has() -> None:
+    """``conftest.py`` gives every watchdog built without ``disk_free`` a roomy disk."""
+    from qr_llm_evals.runner import watchdog as module
+
+    assert module.free_bytes("/nowhere/at/all") >= 1000 * GIB
+    built = Watchdog(RunControl(), vllm_origin="http://stub", data_dir="/nowhere/at/all")
+    assert built._disk_free("/nowhere/at/all") >= 1000 * GIB

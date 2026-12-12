@@ -62,6 +62,11 @@ Stop = Callable[[Callable[[rc.Breaker], rc.Trip | None]], None]
 EngineProbe = Callable[[], str | None]
 
 
+def free_bytes(path: str) -> int:
+    """Free space on the disk that holds ``path``."""
+    return shutil.disk_usage(path).free
+
+
 class EngineHealthProbe:
     """``GET /health`` of the engine: ``None`` when it answers, else a status or an error class."""
 
@@ -123,7 +128,8 @@ class Watchdog:
         self._frozen: FrozenProbe = freeze_probe or EngineFreezeProbe(
             vllm_origin, transport=transport
         )
-        self._disk_free = disk_free or (lambda path: shutil.disk_usage(path).free)
+        # Looked up when it is called, so the tests can give every watchdog a roomy disk.
+        self._disk_free = disk_free or (lambda path: free_bytes(path))
         self._monotonic = monotonic
         self._interval = interval_s
         self._stop: Stop | None = None
@@ -278,4 +284,5 @@ __all__ = [
     "Stop",
     "Watchdog",
     "Watched",
+    "free_bytes",
 ]

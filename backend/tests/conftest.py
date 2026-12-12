@@ -35,6 +35,21 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     )
 
 
+@pytest.fixture(autouse=True)
+def _a_run_under_test_is_not_stopped_for_this_machines_disk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every run's watchdog sees a roomy disk, whatever the machine that runs the tests has.
+
+    The watchdog stops a run when the data disk has less than 10 GiB free
+    (``cards/result_checks.py``, ``disk_low``). A run on the stub engine that
+    lasts longer than one look would otherwise pause on a laptop or a CI
+    runner that is short of space. A test of the rule passes its own
+    ``disk_free``.
+    """
+    monkeypatch.setattr("qr_llm_evals.runner.watchdog.free_bytes", lambda path: 1 << 50)
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     if config.getoption("--run-live"):
         return
