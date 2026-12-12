@@ -63,6 +63,12 @@ Where the designed-study modules sit:
 ```
 cards/endpoint_meta.py      layer 0, pydantic only: what each headline endpoint is; outside the card
                             snapshot, so it never moves a cards_hash
+cards/prerequisites.py      layer 0, pydantic only: the optional packages and the sandbox an eval needs,
+                            and MissingPrerequisite. The dataset files an eval needs are in
+                            config/assets.yaml (the `cards` of each asset) and are not repeated here.
+                            readiness/prerequisites.py (layer 2) looks at the machine; it backs
+                            `prerequisites` of POST /readiness, `runnable` and `missing` of GET /cards
+                            and `preflight --cards`. It reports and never refuses
 cards/token_limits.py       layer 0, card schema only: the standard and safe token limit of an eval and
                             the bounds of a study's own (cards[].overrides.max_tokens); outside the
                             card snapshot like endpoint_meta.py. TOKEN_LIMIT_MAX is repeated as

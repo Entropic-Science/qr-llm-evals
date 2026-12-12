@@ -68,6 +68,10 @@ class OperatorAsset(_Frozen):
     path: str = Field(pattern=r"^[a-z0-9_]+(/[a-z0-9_.]+)+$")
     source: str
     licence: str
+    development_path: str | None = Field(
+        default=None,
+        description="Where a checkout may hold the file instead, relative to the repository.",
+    )
 
 
 class Catalogue(_Frozen):

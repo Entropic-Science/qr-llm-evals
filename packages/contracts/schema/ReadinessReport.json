@@ -76,6 +76,56 @@
       ],
       "title": "EntropyHealth",
       "type": "object"
+    },
+    "MissingPrerequisite": {
+      "additionalProperties": false,
+      "description": "One piece an eval needs that this machine does not have.",
+      "properties": {
+        "card": {
+          "description": "The eval that needs it.",
+          "title": "Card",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "dataset",
+            "operator_file",
+            "nltk_data",
+            "package",
+            "sandbox"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "description": "The asset id, the module name or the socket path.",
+          "title": "Name",
+          "type": "string"
+        },
+        "needed_for": {
+          "description": "prompts: a run stops when it reaches the eval. scores: the eval generates and every score is empty.",
+          "enum": [
+            "prompts",
+            "scores"
+          ],
+          "title": "Needed For",
+          "type": "string"
+        },
+        "fix": {
+          "description": "What the operator does about it, in one sentence.",
+          "title": "Fix",
+          "type": "string"
+        }
+      },
+      "required": [
+        "card",
+        "kind",
+        "name",
+        "needed_for",
+        "fix"
+      ],
+      "title": "MissingPrerequisite",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -141,6 +191,14 @@
       ],
       "default": null,
       "title": "Measured Tps"
+    },
+    "prerequisites": {
+      "description": "What the selected evals need and this machine does not have: a dataset file, an optional package, the sandbox service. Empty when nothing is missing.",
+      "items": {
+        "$ref": "#/$defs/MissingPrerequisite"
+      },
+      "title": "Prerequisites",
+      "type": "array"
     }
   },
   "required": [

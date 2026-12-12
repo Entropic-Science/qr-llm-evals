@@ -53,6 +53,18 @@ def dataset_file(asset_id: str, *, root: Path | None = None) -> Path:
     return (root or assets_dir()) / "datasets" / asset.id / asset.sha256
 
 
+def dataset_installed(
+    asset_id: str, *, root: Path | None = None, catalogue: Catalogue | None = None
+) -> bool:
+    """True when the file is there with the catalogue's size; its bytes are not read."""
+    asset = (catalogue or load_catalogue()).dataset(asset_id)
+    path = (root or assets_dir()) / "datasets" / asset.id / asset.sha256
+    try:
+        return path.stat().st_size == asset.bytes
+    except OSError:
+        return False
+
+
 def dataset_bytes(
     asset_id: str, *, root: Path | None = None, catalogue: Catalogue | None = None
 ) -> bytes:
@@ -103,6 +115,12 @@ def nltk_dir(*, root: Path | None = None) -> Path:
     return (root or assets_dir()) / "nltk_data"
 
 
+def nltk_present(resource: str, *, root: Path | None = None) -> bool:
+    """True when the NLTK resource is under ``nltk_data/``, unpacked or as its archive."""
+    base = nltk_dir(root=root)
+    return any(base.glob(f"*/{resource}")) or any(base.glob(f"*/{resource}.zip"))
+
+
 def manifest_path(*, root: Path | None = None) -> Path:
     return (root or assets_dir()) / "manifest.json"
 
@@ -114,9 +132,11 @@ __all__ = [
     "assets_dir",
     "dataset_bytes",
     "dataset_file",
+    "dataset_installed",
     "manifest_path",
     "model_dir",
     "model_path",
     "nltk_dir",
+    "nltk_present",
     "operator_path",
 ]

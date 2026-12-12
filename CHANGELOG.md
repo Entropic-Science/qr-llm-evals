@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Report what an eval needs on the server before a launch. The readiness check
+  now lists every dataset file, operator's file, NLTK resource, optional
+  package and sandbox socket a selected eval needs and the server lacks
+  (`prerequisites` of `POST /readiness`), with what a run does without it and
+  how to fix it. The launch dialog shows the list and creates the run only
+  after "Launch anyway"; `thesis_launch.py` refuses without `--force`.
+  `GET /cards` gains `runnable` and `missing`, and
+  `python -m qr_llm_evals.preflight --cards` prints the list for the whole
+  registry, as a deploy now does at its end. The server itself refuses
+  nothing because of a missing piece.
+
 - Add lock files for the `[inspect]`, `[metrics]` and `[ifbench]` extras, so a
   deploy installs them and nothing is installed by hand any more.
   `requirements-git.lock` lists the three packages that come from a git commit

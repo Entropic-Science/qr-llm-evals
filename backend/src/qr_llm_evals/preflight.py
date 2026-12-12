@@ -17,6 +17,12 @@ Checks (each prints one plain line):
                 will fail readiness instead).
 ``registry``    ``evals/*.yaml`` and ``config/*.yaml`` load.
 
+With ``--cards`` it also prints, one line per missing piece, what each eval of
+the registry needs on this machine and does not find: a dataset file of the
+asset store, an optional package, the sandbox service
+(``readiness/prerequisites.py``). Those lines are warnings: they never change
+the exit code, because the service runs every other eval without them.
+
 Exit ``0`` when everything passes, ``1`` when only non-fatal checks failed,
 ``2`` when a fatal check failed (the same refusal the service would log).
 The entrypoint reuses :func:`run_checks` so the two can never disagree.
@@ -38,6 +44,7 @@ from qr_llm_evals.config import Settings, load_settings
 from qr_llm_evals.keys.verify import FileKeyVerifier, KeyVerifyUnavailable
 from qr_llm_evals.models.catalogue import CatalogueError, load_catalogue
 from qr_llm_evals.models.providers import ProviderProfileError, load_provider_profiles
+from qr_llm_evals.readiness.prerequisites import by_card, missing_prerequisites
 
 EXIT_OK = 0
 EXIT_WARN = 1
@@ -129,6 +136,22 @@ def check_registry() -> Check:
     )
 
 
+def card_lines(settings: Settings) -> list[str]:
+    """One warning line per piece an eval needs and this machine lacks, then a count."""
+    try:
+        cards = load_cards()
+    except (CardLoadError, OSError, ValueError):
+        return []  # the registry check has already said so
+    missing = missing_prerequisites(sorted(cards), root=Path(settings.assets_dir))
+    lacking = by_card(missing)
+    lines = [f"[WARN] cards: {piece.line}" for piece in missing]
+    lines.append(
+        f"[{'WARN' if lacking else 'OK '}] cards: {len(cards) - len(lacking)} of {len(cards)} "
+        "evals have everything they need on this machine"
+    )
+    return lines
+
+
 def run_checks(settings: Settings, *, engine: bool = True) -> Iterator[Check]:
     yield check_data_dir(settings)
     yield check_keys(settings)
@@ -158,6 +181,10 @@ def main(argv: list[str] | None = None) -> int:
             print(check.line, file=sys.stderr)
         if not check.ok:
             worst = max(worst, EXIT_REFUSED if check.fatal else EXIT_WARN)
+    if "--cards" in args:
+        for line in card_lines(settings):
+            if not quiet or line.startswith("[WARN]"):
+                print(line, file=sys.stderr)
     verdict = {EXIT_OK: "OK", EXIT_WARN: "OK with warnings", EXIT_REFUSED: "REFUSED"}[worst]
     print(f"qr-llm-evals preflight: {verdict}", file=sys.stderr)
     return worst
@@ -176,6 +203,7 @@ __all__ = [
     "check_data_dir",
     "check_engine",
     "check_keys",
+    "card_lines",
     "check_registry",
     "main",
     "run_checks",

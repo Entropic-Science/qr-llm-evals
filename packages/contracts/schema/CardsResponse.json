@@ -58,6 +58,20 @@
           ],
           "default": null
         },
+        "runnable": {
+          "default": true,
+          "description": "False when this machine lacks something the eval needs (see ``missing``).",
+          "title": "Runnable",
+          "type": "boolean"
+        },
+        "missing": {
+          "description": "The missing pieces: a dataset file, an optional package, the sandbox.",
+          "items": {
+            "$ref": "#/$defs/MissingPrerequisite"
+          },
+          "title": "Missing",
+          "type": "array"
+        },
         "token_limit": {
           "anyOf": [
             {
@@ -474,6 +488,56 @@
         }
       },
       "title": "Judge",
+      "type": "object"
+    },
+    "MissingPrerequisite": {
+      "additionalProperties": false,
+      "description": "One piece an eval needs that this machine does not have.",
+      "properties": {
+        "card": {
+          "description": "The eval that needs it.",
+          "title": "Card",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "dataset",
+            "operator_file",
+            "nltk_data",
+            "package",
+            "sandbox"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "description": "The asset id, the module name or the socket path.",
+          "title": "Name",
+          "type": "string"
+        },
+        "needed_for": {
+          "description": "prompts: a run stops when it reaches the eval. scores: the eval generates and every score is empty.",
+          "enum": [
+            "prompts",
+            "scores"
+          ],
+          "title": "Needed For",
+          "type": "string"
+        },
+        "fix": {
+          "description": "What the operator does about it, in one sentence.",
+          "title": "Fix",
+          "type": "string"
+        }
+      },
+      "required": [
+        "card",
+        "kind",
+        "name",
+        "needed_for",
+        "fix"
+      ],
+      "title": "MissingPrerequisite",
       "type": "object"
     },
     "Subsample": {

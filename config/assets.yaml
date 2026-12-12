@@ -241,5 +241,6 @@ operator:
   - id: eval_awareness
     cards: [eval_awareness]
     path: eval_awareness/dataset.json
+    development_path: evals/eval_awareness/data/dataset.json
     source: hf:jjpn2/eval_awareness, gated and encrypted (evals/eval_awareness/README.md)
     licence: CC BY-NC-SA 4.0; includes GAIA content that may not be redistributed

@@ -103,20 +103,29 @@ The revision is the first twelve characters of the one on the card. Where the pr
 from the repository and the card still names a revision, it is the upstream commit the
 stored file was taken from.
 
-What happens today when a piece is missing:
+What happens when a piece is missing on the machine:
 
-- A dataset file that is not in the asset store, or whose SHA-256 differs, raises an error
-  that names the asset when the run builds that eval's prompts. Nothing is downloaded.
-  The launch does not check this yet (package A3), so the run fails when it reaches the
-  eval.
-- `novelty_bench` without the `[inspect]` extra aborts the run when the run reaches it. It
-  does not pause.
-- `eval_awareness` without the operator's file stops with an error when the run builds its
-  prompts.
-- `ifbench` without its package or its NLTK data, and `livecodebench` without the sandbox
-  socket, generate and store their replies with every score empty (`verifier_status` gives
-  the reason).
-- An eval whose `Needs eval` is not in the study has no items and generates nothing.
+- **Before a launch it is reported.** The readiness check lists, for the selected evals,
+  every dataset file, operator's file, NLTK resource, optional package and sandbox socket
+  that is not there (`prerequisites` of `POST /readiness`), each with what a run does
+  without it and what the operator does about it. The launch dialog shows the list and
+  creates nothing until the host presses "Launch anyway"; the thesis launcher refuses
+  without `--force`. `GET /cards` marks each eval `runnable` or lists what it lacks, and
+  `python -m qr_llm_evals.preflight --cards` prints the same for the whole registry, which
+  a deploy does at its end. The check looks at file names and sizes, at what can be
+  imported and at the socket's path. It does not check the checkpoints or the `[metrics]`
+  extra, because no run uses them yet, and it reports and refuses nothing: the server
+  creates a run with missing pieces when it is asked to.
+- **A piece needed for the prompts stops the run at that eval.** A dataset file that is not
+  in the asset store, or whose SHA-256 differs, raises an error that names the asset when
+  the run builds that eval's prompts, and nothing is downloaded. `eval_awareness` without
+  the operator's file and `novelty_bench` without the `[inspect]` extra end the same way;
+  the latter aborts the run, it does not pause.
+- **A piece needed for the scores leaves the replies unscored.** `ifbench` without its
+  package or its NLTK data, and `livecodebench` without the sandbox socket, generate and
+  store their replies with every score empty (`verifier_status` gives the reason).
+- An eval whose `Needs eval` is not in the study has no items and generates nothing. The
+  check does not report this.
 
 ## 3. Outcomes
 
@@ -457,7 +466,7 @@ The letters are the ones the outcome table uses.
 
 | Package | What it builds | What it unlocks | Size |
 | --- | --- | --- | --- |
-| **A** | Box foundation. Built: the asset store with its catalogue (A1) and lock files for `[inspect]`, `[metrics]` and `[ifbench]` (A2). Not built: a check of each eval's prerequisites before a launch (A3), and a download of a study without its token records (A4) | No run fails because a host is down (built); the extras survive a deploy (built); no run starts on a missing piece; nothing large on a laptop | medium; everything else builds on it |
+| **A** | Box foundation. Built: the asset store with its catalogue (A1), lock files for `[inspect]`, `[metrics]` and `[ifbench]` (A2) and a check of each eval's prerequisites before a launch (A3). Not built: a download of a study without its token records (A4) | No run fails because a host is down (built); the extras survive a deploy (built); no run starts on a missing piece unnoticed (built); nothing large on a laptop | medium; everything else builds on it |
 | **B** | Grouped scoring without models: a phase at the end of generation that scores the replies of a prompt, a cluster of prompts or an arm together | The 23 outcomes marked B, among them the headline outcomes of `unpredictabench`, `ifbench`, `aime2026`, `gpqa_diamond`, `livecodebench`, `introspection_scales`, `sentience_statements`, `moralchoice_consistency`, `thurstonian_self_outcomes` and `psychobench` | medium to large |
 | **C** | Small repairs: names, text where a number is read, missing mappings, Tier 0 functions that nothing calls | The 21 outcomes marked C | small |
 | **D** | Grouped scoring with models, on the phase of B, with the `[metrics]` extra and three checkpoints (2.4 GB) | The 12 outcomes marked D: `creative_diversity`, `semantic_entropy_sqa`, `sage_consistency` and the two diversity outcomes of `self_referential_probe` | medium |

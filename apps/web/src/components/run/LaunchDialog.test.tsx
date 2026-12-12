@@ -43,6 +43,25 @@ describe("launch dialog", () => {
     expect(onClearKeys).toHaveBeenCalled();
   });
 
+  it("lists what the server lacks and launches only when the host says so", async () => {
+    setSession(authResponse());
+    const report = { prerequisites: [{ card: "aime2026", kind: "dataset", name: "aime2026", needed_for: "prompts", fix: "Run `python -m qr_llm_evals.assets fetch aime2026` on this machine." }] } as ReadinessReport;
+    const readiness = vi.spyOn(api, "readiness").mockResolvedValue(report);
+    const launch = vi.spyOn(api, "launch").mockResolvedValue(launched);
+    const onLaunched = vi.fn();
+    open({ onLaunched });
+    fireEvent.click(screen.getByRole("button", { name: "Check readiness & launch" }));
+    const list = await screen.findByRole("list", { name: "Missing on the server" });
+    expect(list).toHaveTextContent("aime2026: dataset file aime2026 is missing (the run stops at this eval). Run `python -m qr_llm_evals.assets fetch aime2026` on this machine.");
+    expect(screen.getByRole("status")).toHaveTextContent("Nothing has been created.");
+    expect(launch).not.toHaveBeenCalled();
+    // the second press launches with the report the host has just read; readiness is not run again
+    fireEvent.click(screen.getByRole("button", { name: "Launch anyway" }));
+    await waitFor(() => expect(onLaunched).toHaveBeenCalledWith("run_1"));
+    expect(readiness).toHaveBeenCalledTimes(1);
+    expect(launch.mock.calls[0]?.[0].readiness).toBe(report);
+  });
+
   it("sends the pre-registration hash and the chosen run size", async () => {
     setSession(authResponse());
     const report = { tier0_source: "engine_log" } as ReadinessReport;
