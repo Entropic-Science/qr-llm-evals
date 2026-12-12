@@ -597,7 +597,6 @@ async def offline_smoke(temporary: Path) -> None:
                 json={
                     "display": "single",
                     "intention": "Observe clearly; synthetic smoke only.",
-                    "host_observer_id": "smoke_observer",
                     "host_display_name": "Synthetic observer",
                 },
             ),
@@ -611,7 +610,20 @@ async def offline_smoke(temporary: Path) -> None:
             409,
         )
         checked(await client.post(session_base + "/control", json={"action": "start"}), 401)
-        observer = {"X-Observer-Id": "smoke_observer"}
+        # The host observes with the token the session answered with; the id alone opens nothing.
+        observer = {"X-Observer-Token": session["observer_token"]}
+        host_observer_id = session["session"]["host_observer_id"]
+        checked(
+            await client.post(
+                session_base + "/questionnaire",
+                headers={"X-Observer-Id": host_observer_id},
+                json={
+                    "phase": "pre",
+                    "answers": {"influence_belief": 4, "calmness": 3, "focus": 3},
+                },
+            ),
+            401,
+        )
         checked(
             await client.post(
                 session_base + "/questionnaire",
@@ -660,17 +672,20 @@ async def offline_smoke(temporary: Path) -> None:
         next_session = checked(
             await client.post(
                 f"/api/runs/{run_id}/sessions",
-                headers=host,
+                headers={**host, **observer},
                 json={
                     "display": "single",
                     "intention": "Observe clearly; second synthetic sitting.",
-                    "host_observer_id": "smoke_observer",
                     "host_display_name": "Synthetic observer",
                 },
             ),
             201,
         )
         next_id = next_session["session"]["session_id"]
+        require(
+            next_session["session"]["host_observer_id"] == host_observer_id,
+            "the host's observer token did not keep its observer id in the next sitting",
+        )
         next_base = f"/api/sessions/{next_id}"
         checked(
             await client.post(
