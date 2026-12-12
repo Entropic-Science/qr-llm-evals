@@ -99,7 +99,7 @@ describe("config edits", () => {
 
   it("selects an eval whose own token limit proved too low with the measured limit as the study's own", () => {
     // The cards of these two evals are held by the archived Study 1, so the measured limit is not on them.
-    const none = { ...studyOneTemplate(), cards: [] };
+    const none = { ...studyTemplate(), cards: [] };
     expect(toggleCard(none, "altered_state_meq").cards).toEqual([{ card_id: "altered_state_meq", overrides: { max_tokens: 2500 } }]);
     expect(toggleCard(none, "creative_diversity").cards).toEqual([{ card_id: "creative_diversity", overrides: { max_tokens: 900 } }]);
     expect(toggleCard(none, "eq_bench").cards).toEqual([{ card_id: "eq_bench" }]);
