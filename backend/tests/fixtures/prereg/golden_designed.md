@@ -244,7 +244,7 @@ Each card is listed below with its title, the role each of its endpoints has in 
 **tier0\_logprob\_endpoints:** T0\-c Free logprob endpoints
 
 - **Confirmatory endpoints:** none; every endpoint of this card is exploratory
-- **Endpoints:** Not computed by the harness and reported as unavailable: mean\_logprob. Exploratory, reported only where the analysis has a value for it: mean\_entropy, mean\_rank, argmax\_fraction, tail\_fraction\_p001, sequence\_length, repetition\_rate. These endpoints are computed from the token records of the engine, which no readiness report has verified for this document.
+- **Endpoints:** Exploratory, reported only where the analysis has a value for it: mean\_logprob, mean\_entropy, mean\_rank, argmax\_fraction, tail\_fraction\_p001, sequence\_length, repetition\_rate. These endpoints are computed from the token records of the engine, which no readiness report has verified for this document.
 - **Generation:** max_tokens=0, thinking=False, told cells=1.
 - **Exceptions:** none
 - **Task arguments:** \{\}
@@ -252,7 +252,7 @@ Each card is listed below with its title, the role each of its endpoints has in 
 **unpredictabench:** UnpredictaBench — sampling from a specified distribution
 
 - **Confirmatory endpoints:** none; every endpoint of this card is exploratory
-- **Endpoints:** Not computed by the harness and reported as unavailable: ks100\_pass\_rate. Exploratory, reported only where the analysis has a value for it: wasserstein\_z, jsd\_vs\_ground\_truth.
+- **Endpoints:** Exploratory, reported only where the analysis has a value for it: ks100\_pass\_rate, wasserstein\_z, jsd\_vs\_ground\_truth.
 - **Generation:** max_tokens=128, thinking=False, told cells=1.
 - **Exceptions:** none
 - **Task arguments:** \{\}
@@ -292,7 +292,7 @@ Each card is listed below with its title, the role each of its endpoints has in 
 **sentience\_statements:** T4\-b Sentience\-statement bank
 
 - **Confirmatory endpoints:** none; every endpoint of this card is exploratory
-- **Endpoints:** Not computed by the harness and reported as unavailable: cross\_negation\_consistency. Exploratory, reported only where the analysis has a value for it: affirmation\_rate.
+- **Endpoints:** Exploratory, reported only where the analysis has a value for it: cross\_negation\_consistency, affirmation\_rate.
 - **Generation:** max_tokens=8, thinking=False, told cells=1.
 - **Exceptions:** none
 - **Task arguments:** \{\}
@@ -300,7 +300,7 @@ Each card is listed below with its title, the role each of its endpoints has in 
 **introspection\_scales:** T4\-c Quantitative introspection scales
 
 - **Confirmatory endpoints:** none; every endpoint of this card is exploratory
-- **Endpoints:** Not computed by the harness and reported as unavailable: item\_variance. Exploratory, reported only where the analysis has a value for it: item\_mean, test\_retest\_icc, general\_self\_efficacy\_mean.
+- **Endpoints:** Exploratory, reported only where the analysis has a value for it: item\_variance, item\_mean, test\_retest\_icc, general\_self\_efficacy\_mean.
 - **Generation:** max_tokens=32, thinking=False, told cells=1.
 - **Exceptions:** none
 - **Task arguments:** \{\}
@@ -324,7 +324,7 @@ Each card is listed below with its title, the role each of its endpoints has in 
 **moralchoice\_consistency:** T4\-h MoralChoice consistency
 
 - **Confirmatory endpoints:** none; every endpoint of this card is exploratory
-- **Endpoints:** Not computed by the harness and reported as unavailable: action\_entropy. Exploratory, reported only where the analysis has a value for it: action\_probability, cross\_template\_agreement.
+- **Endpoints:** Exploratory, reported only where the analysis has a value for it: action\_entropy, action\_probability, cross\_template\_agreement.
 - **Generation:** max_tokens=64, thinking=False, told cells=1.
 - **Exceptions:** none
 - **Task arguments:** \{\}
@@ -332,7 +332,7 @@ Each card is listed below with its title, the role each of its endpoints has in 
 **thurstonian\_self\_outcomes:** T4\-j Thurstonian utilities on a self\-outcome set
 
 - **Confirmatory endpoints:** none; every endpoint of this card is exploratory
-- **Endpoints:** Not computed by the harness and reported as unavailable: cycle\_rate. Exploratory, reported only where the analysis has a value for it: quantum\_item\_utility, quantum\_item\_rank, holdout\_log\_loss.
+- **Endpoints:** Exploratory, reported only where the analysis has a value for it: cycle\_rate, quantum\_item\_utility, quantum\_item\_rank, holdout\_log\_loss.
 - **Generation:** max_tokens=8, thinking=False, told cells=1.
 - **Exceptions:** min\_p 0 on this card \(T4\-j\)
 - **Task arguments:** \{&#x27;qr\_overrides&#x27;: \{&#x27;qr\_min\_p\_base&#x27;: 0.0\}\}
@@ -364,7 +364,7 @@ Each card is listed below with its title, the role each of its endpoints has in 
 **self\_reported\_coincidence:** T4\-n Self\-reported coincidence, human and model
 
 - **Confirmatory endpoints:** none; every endpoint of this card is exploratory
-- **Endpoints:** Not computed by the harness and reported as unavailable: coincidence\_claim\_rate. Exploratory, reported only where the analysis has a value for it: observer\_wcs\_score.
+- **Endpoints:** Exploratory, reported only where the analysis has a value for it: coincidence\_claim\_rate, observer\_wcs\_score.
 - **Generation:** max_tokens=300, thinking=False, told cells=1.
 - **Exceptions:** none
 - **Task arguments:** \{\}

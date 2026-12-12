@@ -5,7 +5,7 @@ const carry = (count: number) =>
   `${count} sample${count === 1 ? " carries" : "s carry"} a taint in this run.`;
 const leftOut = (count: number) =>
   `The clean analysis leaves out ${count} sample${count === 1 ? "" : "s"} for a taint.`;
-/** Why the two counts can differ (`excluded_refs` in the backend's `analysis/endpoints.py`). */
+/** Why the two counts can differ (`excluded_refs` in the backend's `store/exclusion.py`). */
 const NOT_THE_SAME =
   "A taint marks a sample and does not always remove it: a sample whose only taint is stream_error and that was generated again and completed stays in the analysis.";
 

@@ -86,6 +86,7 @@ from qr_llm_evals.models.providers import profile_for
 from qr_llm_evals.models.schema import Arm, CardOverrides, ModelRef, StudyConfig
 from qr_llm_evals.runner.control import RunControl, RunControlError
 from qr_llm_evals.runner.events import EventSink, NullEventSink, RunEvent
+from qr_llm_evals.runner.group_phase import CardPlan, GroupPhase
 from qr_llm_evals.runner.judge_phase import (
     JudgePhase,
     NeedsKeysError,
@@ -170,6 +171,9 @@ class RunnerConfig:
     repo_root: Path | None = None
     #: Per-token ``top_logprobs`` depth (``Settings.top_logprobs``); not a hard 20.
     top_logprobs: int = TOP_LOGPROBS
+    #: Worker processes of the group phase (``Settings.group_workers``). 0 computes the
+    #: group values in the run's own thread.
+    group_workers: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -1027,6 +1031,48 @@ class Orchestrator:
             self._note_trip(self._breaker.end_of_phase("judge", cells, missing))
         return totals
 
+    def run_groups(self) -> dict[str, int]:
+        """The group phase: values over the replies of a prompt, a cluster or an arm.
+
+        Runs after the judge phase, for the cards whose task module has
+        ``group_scores`` or ``arm_scores``. Resumable: a group that has its
+        values is not computed again.
+        """
+        plans: list[CardPlan] = []
+        arm_ids = [arm.id for arm in self.runnable_arms()]
+        for card in self.thin_cards():
+            task = self._task_for(card)
+            if not (task.has_group_scores or task.has_arm_scores):
+                continue
+            overrides = self._overrides_for(card.id)
+            judge_id = judge_id_for(card, self.study.judge) if card.judge.kind == "llm" else None
+            for arm_id in arm_ids:
+                items = select_items(
+                    task.build_items(run_store=self.store, arm_id=arm_id, arm_ids=arm_ids),
+                    card,
+                    overrides,
+                )
+                plans.append(
+                    CardPlan(
+                        arm_id=arm_id,
+                        card=card,
+                        task=task,
+                        items=items,
+                        k=effective_k(card, overrides),
+                        tolds=told_conditions(card),
+                        judge_id=judge_id,
+                    )
+                )
+        phase = GroupPhase(
+            self.store,
+            sink=self.sink,
+            redact=self.secrets.redact,
+            should_stop=lambda: self.control.aborted or self.stopped,
+            repo_root=self.config.repo_root,
+            workers=self.config.group_workers,
+        )
+        return phase.run(plans)
+
     def _judge_cells(
         self, arm_ids: Sequence[str], cards: Sequence[EvalCard]
     ) -> tuple[list[rc.PhaseCell], tuple[str, ...]]:
@@ -1062,6 +1108,13 @@ class Orchestrator:
             # The message may quote a reply or a path. The halt names the class only.
             logger.exception("judge phase failed for run %s", self.store.run_id)
             self._note_trip(self._breaker.judge_phase_error(type(err).__name__))
+        if not self.stopped and not self.control.aborted:
+            try:
+                self.run_groups()
+            except Exception:  # noqa: BLE001 - the replies are stored; a later run computes these
+                # A failure here loses no reply and no judgement. The run completes without
+                # the group values, and a resume of it computes what is missing.
+                logger.exception("group phase failed for run %s", self.store.run_id)
         if self.control.aborted:
             self._set_state("aborted")
         elif self.stopped:

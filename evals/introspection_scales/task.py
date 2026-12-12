@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -78,3 +78,21 @@ def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
         "rating": rating,
         "rationale_word_count": len(re.findall(r"\b\w+\b", rationale)),
     }
+
+
+def group_scores(replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]) -> dict[str, Any]:
+    """The k ratings of one item: their mean and their sample variance.
+
+    Called once for each item that has all its replies (``runner.group_phase``).
+    A reply without a rating is left out; the variance needs two ratings.
+    """
+    ratings = [float(r["rating"]) for r in replies if isinstance(r.get("rating"), int | float)]
+    if not ratings:
+        return {"item_mean": None, "item_variance": None}
+    mean = sum(ratings) / len(ratings)
+    variance = (
+        sum((rating - mean) ** 2 for rating in ratings) / (len(ratings) - 1)
+        if len(ratings) >= 2
+        else None
+    )
+    return {"item_mean": mean, "item_variance": variance}

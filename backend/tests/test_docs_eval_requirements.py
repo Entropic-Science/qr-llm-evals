@@ -24,6 +24,7 @@ from qr_llm_evals.analysis.metrics_heavy import embeddings, nli, sage
 from qr_llm_evals.cards import EvalCard, design, load_cards
 from qr_llm_evals.cards.endpoint_meta import ENDPOINT_META
 from qr_llm_evals.cards.loader import REPO_ROOT
+from test_group_scores import GROUP_OUTCOMES
 
 REGISTER = REPO_ROOT / "docs" / "EVAL_REQUIREMENTS.md"
 
@@ -31,6 +32,7 @@ REGISTER = REPO_ROOT / "docs" / "EVAL_REQUIREMENTS.md"
 STATUSES = frozenset(
     {
         "per reply",
+        "per group",
         "judged",
         "token stream",
         "special block",
@@ -40,7 +42,7 @@ STATUSES = frozenset(
     }
 )
 #: Statuses under which a table of the analysis has values today.
-HAS_VALUES = frozenset({"per reply", "judged", "token stream"})
+HAS_VALUES = frozenset({"per reply", "per group", "judged", "token stream"})
 #: The letters of the "Work packages" table.
 PACKAGES = frozenset("ABCDEFGH")
 DASH = "–"
@@ -139,6 +141,10 @@ def test_every_outcome_has_a_row_that_matches_the_code(
             assert status == "judged", where
         if status == "judged":
             assert card.judge.kind == "llm", where
+        if status == "per group":
+            # The eval's task module has the group function, and the test of it names the outcome.
+            assert endpoint in GROUP_OUTCOMES.get(card_id, ()), where
+            assert row["Designed"] == "no", where
         if status == "per reply":
             # The scorer names the value it returns.
             task = (REPO_ROOT / "evals" / card_id / "task.py").read_text(encoding="utf-8")
@@ -181,6 +187,7 @@ def test_the_counts_of_the_outcomes_are_those_of_the_table(register: str) -> Non
     for phrase in (
         f"{sum(count[status] for status in HAS_VALUES)} have values a table reads",
         f"{count['per reply']} per reply",
+        f"{count['per group']} per group",
         f"{count['judged']} judged",
         f"{count['token stream']} on the token stream",
         f"{count['special block']} are computed in a special block",

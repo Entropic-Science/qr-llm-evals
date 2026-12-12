@@ -138,6 +138,9 @@ def default_orchestrator_factory(
             determinism_tier=run.determinism_tier,
             repo_root=repo_root,
             top_logprobs=settings.top_logprobs,
+            # One worker process: a distribution test over a prompt's replies takes
+            # seconds of CPU, and the server's own thread stays free for requests.
+            group_workers=1,
         )
         return Orchestrator(
             study,

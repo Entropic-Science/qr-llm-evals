@@ -243,3 +243,24 @@ def endpoints(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "test_retest_reliability_by_instrument": reliability,
         "complete_administrations": complete,
     }
+
+
+def group_scores(replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]) -> dict[str, Any]:
+    """The k ratings of one statement: the sample variance of its 0-1 rating.
+
+    Called once for each statement that has all its replies (``runner.group_phase``).
+    """
+    values = [float(r["rating_norm"]) for r in replies if r.get("rating_norm") is not None]
+    if len(values) < 2:
+        return {"item_variance": None}
+    return {"item_variance": sum((v - _mean(values)) ** 2 for v in values) / (len(values) - 1)}
+
+
+def arm_scores(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """All replies of one arm: the test-retest reliability of the battery.
+
+    One value per arm, reported without a test between arms. It gets no
+    bootstrap interval: an administration is one reply to every statement, and
+    drawing statements with replacement would leave none complete.
+    """
+    return {"test_retest_reliability": endpoints(rows)["test_retest_reliability"]}

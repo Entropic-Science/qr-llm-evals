@@ -58,6 +58,10 @@ def designed() -> Config:
     return json.loads((FIXTURES / "study1.designed.json").read_text(encoding="utf-8"))  # type: ignore[no-any-return]
 
 
+#: Why an outcome the group phase or the token records give cannot be registered.
+DESCRIPTIVE_ONLY = "it is computed for description only, which a designed study cannot register"
+
+
 def _arm(config: Config, arm_id: str) -> dict[str, Any]:
     return next(a for a in config["arms"] if a["id"] == arm_id)  # type: ignore[no-any-return]
 
@@ -634,7 +638,8 @@ def test_eligible_endpoints_of_the_registry(cards: dict[str, EvalCard]) -> None:
         "eq_bench/eq_score",
     }
     reasons = {
-        ("livecodebench", "pass_rate_entropy"): (
+        ("livecodebench", "pass_rate_entropy"): DESCRIPTIVE_ONLY,
+        ("novelty_bench", "distinct_k"): (
             "it is scored per prompt group, which is not computed yet"
         ),
         ("sycophancy_ays", "admits_mistake_rate"): "it is not computed from single samples yet",
@@ -646,12 +651,8 @@ def test_eligible_endpoints_of_the_registry(cards: dict[str, EvalCard]) -> None:
         ("target_hit_ranking", "rank1_hit_rate"): (
             "its test (blinded_rank_hit_vs_chance) does not resolve to a verdict"
         ),
-        ("unpredictabench", "ks100_pass_rate"): (
-            "it is scored per prompt group, which is not computed yet"
-        ),
-        ("sentience_statements", "cross_negation_consistency"): (
-            "it is not computed from single samples yet"
-        ),
+        ("unpredictabench", "ks100_pass_rate"): DESCRIPTIVE_ONLY,
+        ("sentience_statements", "cross_negation_consistency"): DESCRIPTIVE_ONLY,
     }
     for (card_id, endpoint), reason in reasons.items():
         assert design.ineligible_reason(cards[card_id], endpoint) == reason
@@ -667,12 +668,12 @@ def test_eligible_endpoints_of_the_registry(cards: dict[str, EvalCard]) -> None:
         (
             {"confirmatory": [PIT, NEGATION]},
             "sentience_statements/cross_negation_consistency, which cannot decide a study: "
-            "it is not computed from single samples yet",
+            "it is computed for description only",
         ),
         (
             {"confirmatory": [KS100]},
-            "unpredictabench/ks100_pass_rate, which cannot decide a study: it is scored per "
-            "prompt group",
+            "unpredictabench/ks100_pass_rate, which cannot decide a study: it is computed for "
+            "description only",
         ),
         (
             {"confirmatory": [{"card_id": "self_referential_probe", "endpoint": "vendi_embed"}]},
@@ -1082,8 +1083,8 @@ def _unconfirmable_margin(config: Config) -> None:
             lambda c: c["design"]["confirmatory"].append(NEGATION),
             "design.not_eligible",
             "error",
-            "Cross-negation consistency can no longer decide a study: it is not computed from "
-            "single samples yet.",
+            "Cross-negation consistency can no longer decide a study: it is computed for "
+            "description only, which a designed study cannot register.",
             "endpoint:sentience_statements/cross_negation_consistency",
         ),
         (

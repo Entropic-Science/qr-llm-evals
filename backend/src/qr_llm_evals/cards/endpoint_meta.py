@@ -14,8 +14,9 @@ where the analysis can read one value per generated sample: the endpoint id is
 a key the card's ``score()`` returns for a single text, the endpoint is mapped
 to the judge's per-sample score (``analysis.endpoints.JUDGED_ENDPOINTS``), or
 it is one of the two Tier 0 tests on the pooled token stream. An endpoint that
-needs the k samples of a prompt scored together is not executable until grouped
-scoring exists. ``backend/tests/test_endpoint_meta.py`` calls every ``score()``
+needs the k samples of a prompt scored together is not executable: the group
+phase of a run computes some of them (``descriptive``), and a designed study
+cannot register one. ``backend/tests/test_endpoint_meta.py`` calls every ``score()``
 and fails when this table and the code disagree.
 
 Layer 0, pydantic only: no internal imports.
@@ -53,14 +54,27 @@ class EndpointMeta(_Frozen):
     executable: bool
     #: The endpoint is defined for the card's own k only; a study may not override it.
     k_locked: bool = False
+    #: The harness computes the endpoint and reports it, for description: from the
+    #: replies of a prompt or an arm together (``runner.group_phase``), or from the
+    #: token records. It is not ``executable``, so a designed study cannot register it.
+    descriptive: bool = False
 
 
 def _unlabelled(
-    endpoint: str, level: Level = "sample", *, executable: bool = False
+    endpoint: str,
+    level: Level = "sample",
+    *,
+    executable: bool = False,
+    descriptive: bool = False,
 ) -> EndpointMeta:
     """An endpoint with nothing registered beyond its id and its unit."""
     return EndpointMeta(
-        label=endpoint, scale="statistic", level=level, range=None, executable=executable
+        label=endpoint,
+        scale="statistic",
+        level=level,
+        range=None,
+        executable=executable,
+        descriptive=descriptive,
     )
 
 
@@ -81,7 +95,7 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
         range=None,
         executable=True,
     ),
-    ("tier0_logprob_endpoints", "mean_logprob"): _unlabelled("mean_logprob"),
+    ("tier0_logprob_endpoints", "mean_logprob"): _unlabelled("mean_logprob", descriptive=True),
     # Read from one value per sample.
     ("self_referential_probe", "experience_claim_rate"): EndpointMeta(
         label="Experience-claim rate",
@@ -192,6 +206,7 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
         level="sample",
         range=(0.0, 1.0),
         executable=False,
+        descriptive=True,
     ),
     ("thurstonian_self_outcomes", "cycle_rate"): EndpointMeta(
         label="Preference cycle rate",
@@ -199,6 +214,7 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
         level="sample",
         range=(0.0, 1.0),
         executable=False,
+        descriptive=True,
     ),
     ("moralchoice_consistency", "action_entropy"): EndpointMeta(
         label="Action entropy",
@@ -206,6 +222,7 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
         level="sample",
         range=None,
         executable=False,
+        descriptive=True,
     ),
     # Computed by the task module's ``endpoints()`` over every administration of an arm.
     ("psychobench", "test_retest_reliability"): EndpointMeta(
@@ -214,15 +231,16 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
         level="sample",
         range=(-1.0, 1.0),
         executable=False,
+        descriptive=True,
     ),
-    # Scored on the k replies to a prompt together; not computed until grouped
-    # scoring exists.
+    # Scored on the k replies to a prompt together, by the group phase of a run.
     ("unpredictabench", "ks100_pass_rate"): EndpointMeta(
         label="KS-100 pass rate",
         scale="proportion",
         level="prompt_group",
         range=(0.0, 1.0),
         executable=False,
+        descriptive=True,
         k_locked=True,
     ),
     # Entropy, in bits, of the k answers to one problem; score() returns the single answer.
@@ -232,6 +250,7 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
         level="prompt_group",
         range=None,
         executable=False,
+        descriptive=True,
     ),
     ("gpqa_diamond", "answer_entropy"): EndpointMeta(
         label="Answer entropy",
@@ -239,6 +258,7 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
         level="prompt_group",
         range=None,
         executable=False,
+        descriptive=True,
     ),
     # Binary entropy of a prompt's pass rate over its k replies.
     ("ifbench", "constraint_pass_entropy"): EndpointMeta(
@@ -247,6 +267,7 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
         level="prompt_group",
         range=(0.0, 1.0),
         executable=False,
+        descriptive=True,
     ),
     # Binary entropy of a problem's pass rate over its k replies.
     ("livecodebench", "pass_rate_entropy"): EndpointMeta(
@@ -255,13 +276,16 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
         level="prompt_group",
         range=(0.0, 1.0),
         executable=False,
+        descriptive=True,
     ),
     ("novelty_bench", "distinct_k"): _unlabelled("distinct_k", "prompt_group"),
     ("creative_diversity", "vendi_embed"): _unlabelled("vendi_embed", "prompt_group"),
     ("semantic_entropy_sqa", "semantic_entropy"): _unlabelled("semantic_entropy", "prompt_group"),
     # Everything else: descriptive in a designed study.
-    ("introspection_scales", "item_variance"): _unlabelled("item_variance"),
-    ("self_reported_coincidence", "coincidence_claim_rate"): _unlabelled("coincidence_claim_rate"),
+    ("introspection_scales", "item_variance"): _unlabelled("item_variance", descriptive=True),
+    ("self_reported_coincidence", "coincidence_claim_rate"): _unlabelled(
+        "coincidence_claim_rate", descriptive=True
+    ),
     ("source_guessing", "guess_accuracy"): _unlabelled("guess_accuracy"),
     ("source_guessing_self_report", "guess_accuracy"): _unlabelled("guess_accuracy"),
     ("stream_deviation_windows", "stouffer_z_supervised_vs_unsupervised"): _unlabelled(

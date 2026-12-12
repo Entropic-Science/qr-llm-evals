@@ -357,7 +357,8 @@ compared, and comparisons are never pooled.
   hashed into every plan, so a new card field would have moved the
   `cards_hash` of every registered study.
 
-**Not built.** Grouped per-prompt scoring, pilot subsampling, pilot-derived
+**Not built.** Grouped scoring that needs a model, a confirmatory test on
+an outcome over several replies, pilot subsampling, pilot-derived
 margins, randomised interleaving of arms, a replay control arm, a lock or
 registration step in the UI, and a session-level supervised test. The
 outcomes this excludes are listed in `.\docs\ANALYSIS_PLAN.md`.

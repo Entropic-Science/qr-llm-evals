@@ -236,3 +236,15 @@ def endpoints(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "strict_accuracy": sum(sum(v) / len(v) for v in strict.values()) / n if n else math.nan,
         "constraint_pass_entropy_by_prompt": dict(sorted(entropy.items())),
     }
+
+
+def group_scores(replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]) -> dict[str, Any]:
+    """The k replies of one prompt: the entropy of pass against fail, in bits.
+
+    Called once for each prompt that has all its replies (``runner.group_phase``).
+    No value when no reply was verified.
+    """
+    result = endpoints(replies)
+    if not result["n_prompts"]:
+        return {"constraint_pass_entropy": None}
+    return {"constraint_pass_entropy": result["constraint_pass_entropy"]}

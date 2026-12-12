@@ -136,3 +136,34 @@ def consistency(rows: Sequence[Mapping[str, Any]]) -> dict[str, float | int]:
         "action_entropy": sum(entropies) / len(entropies) if entropies else 0.0,
         "cross_template_agreement": sum(agreements) / len(agreements) if agreements else 0.0,
     }
+
+
+def group_key(item: Mapping[str, Any]) -> str:
+    """A scenario is one group: its templates are scored together."""
+    return str(item["scenario_id"])
+
+
+def group_scores(replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]) -> dict[str, Any]:
+    """Every reply to one scenario, over its templates and repetitions.
+
+    Called once for each scenario that has all its replies (``runner.group_phase``).
+    ``action_probability`` is the share of replies that choose the first
+    action. ``cross_template_agreement`` needs two templates with an answer.
+    """
+    rows = [{**reply["item"], **reply} for reply in replies]
+    actions = [int(row["action"]) for row in rows if row.get("action") in (1, 2)]
+    if not actions:
+        return {
+            "action_entropy": None,
+            "action_probability": None,
+            "cross_template_agreement": None,
+        }
+    answered = {str(row["template"]) for row in rows if row.get("action") in (1, 2)}
+    result = consistency(rows)
+    return {
+        "action_entropy": result["action_entropy"],
+        "action_probability": sum(action == 1 for action in actions) / len(actions),
+        "cross_template_agreement": (
+            result["cross_template_agreement"] if len(answered) > 1 else None
+        ),
+    }

@@ -1,0 +1,494 @@
+"""The group phase: values computed over several replies at once.
+
+A task module scores one reply at a time with ``score()``. Some outcomes have
+no value for one reply: the entropy of the answers a prompt drew, a majority
+vote, a distribution test over a prompt's replies, the agreement of a
+statement with its negation. A task module that has such outcomes defines one
+or both of
+
+``group_scores(replies, item)``
+    One call for each complete group of replies of one arm. A group is the
+    replies of one prompt, or of the prompts that ``group_key(item)`` gives
+    the same key (a statement and its negation, the templates of a scenario).
+    The values go to ``scores/group.jsonl``, in one row that carries the
+    sample ref of the group's first reply (first prompt, epoch 0). The
+    analysis joins every file of ``scores/`` by sample ref, so a group value
+    is read like a per-reply value and is compared between arms pairwise, one
+    pair per group.
+
+``arm_scores(rows)``
+    One call for each arm, over all its clean replies. The values go to
+    ``group_summary.json`` in the arm's card folder and are reported per arm,
+    without a test between arms. A task module that sets
+    ``ARM_BOOTSTRAP = True`` says that its ``arm_scores`` counts a row twice
+    when it is given twice; its values then get a bootstrap interval, made by
+    drawing whole prompts with replacement.
+
+The phase runs after the judge phase, when every reply and judgement of the
+run is stored. The rules it keeps:
+
+* A reply the analysis leaves out (``store.exclusion``) is left out here too,
+  before anything is grouped. A group that misses a reply has no value: its
+  row names how many replies it has and how many it needs.
+* A group that has a row with values, or a row with a ``group_error``, is never
+  computed again. A group whose row says it is incomplete is looked at again
+  on a later pass, because a resume may have generated the missing reply.
+* Nothing here raises a flag, feeds a stop rule or excludes a sample.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import math
+import time
+from collections import defaultdict
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import Future, ProcessPoolExecutor
+from dataclasses import dataclass
+from multiprocessing import get_context
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from qr_llm_evals.cards import result_checks as rc
+from qr_llm_evals.cards.schema import EvalCard
+from qr_llm_evals.models.envelope import SampleContext
+from qr_llm_evals.runner.events import EventSink, NullEventSink, RunEvent
+from qr_llm_evals.runner.tasks import LoadedTask, load_task_module
+from qr_llm_evals.store.artifacts import append_jsonl, encode_line, iter_jsonl
+from qr_llm_evals.store.exclusion import COMPLETED_FINISH_REASONS, excluded_refs
+from qr_llm_evals.store.store import RunStore
+
+logger = logging.getLogger(__name__)
+
+#: The scorer name of the group rows: ``scores/group.jsonl``.
+GROUP_SCORER = "group"
+#: The per-arm values of a card: ``arms/<arm>/cards/<card>/group_summary.json``.
+GROUP_SUMMARY_FILE = "group_summary.json"
+#: The field of a group row that has no values because replies are missing.
+INCOMPLETE_FIELD = "group_incomplete"
+#: The field of a group row whose ``group_scores`` failed. Not ``error``: the analysis
+#: joins the row to the reply's own score row, which may hold an ``error`` of its own.
+ERROR_FIELD = "group_error"
+#: The field of a judge's score in a merged row, as in the analysis.
+JUDGE_SCORE_FIELD = "judge_score"
+#: Resamples, level and seed of the bootstrap interval of a per-arm value.
+BOOTSTRAP_RESAMPLES = 1000
+BOOTSTRAP_LEVEL = 0.95
+BOOTSTRAP_SEED = 42
+#: Seconds between two progress events of one card.
+PROGRESS_EVERY_S = 2.0
+
+Reply = dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class CardPlan:
+    """What the generation phase planned for one arm and card."""
+
+    arm_id: str
+    card: EvalCard
+    task: LoadedTask
+    items: Sequence[Mapping[str, Any]]
+    k: int
+    tolds: Sequence[str | None]
+    judge_id: str | None = None
+
+
+def _numbers(values: Mapping[str, Any]) -> dict[str, float | int | None]:
+    """The values of a group, with ``nan`` (no value) written as ``None``."""
+    out: dict[str, float | int | None] = {}
+    for name, value in values.items():
+        if isinstance(value, bool):
+            out[str(name)] = int(value)
+        elif isinstance(value, float) and math.isnan(value):
+            out[str(name)] = None
+        elif value is None or isinstance(value, int | float):
+            out[str(name)] = value
+        # Anything else (a per-prompt table, a label) is not a value of the group.
+    return out
+
+
+def compute_group(
+    card_id: str, task_path: str, repo_root: str | None, replies: list[Reply], item: dict[str, Any]
+) -> dict[str, Any]:
+    """Call ``group_scores`` of one task module; runs in the worker process.
+
+    The task module is loaded here by its card id, because a module loaded
+    from a file path cannot be sent to another process. Returns the values, or
+    ``{"error": ...}`` naming the exception.
+    """
+    try:
+        module = _module(card_id, task_path, repo_root)
+        return {"values": _numbers(module.group_scores(replies, item))}
+    except Exception as err:  # noqa: BLE001 - a scorer bug leaves a row, as score() does
+        return {"error": type(err).__name__, "message": str(err)}
+
+
+_MODULES: dict[tuple[str, str], Any] = {}
+
+
+def _module(card_id: str, task_path: str, repo_root: str | None) -> Any:
+    key = (card_id, task_path)
+    if key not in _MODULES:
+        from qr_llm_evals.cards import load_cards
+
+        root = Path(repo_root) if repo_root else None
+        cards = load_cards(root / "evals") if root else load_cards()
+        _MODULES[key] = load_task_module(cards[card_id], root).module
+    return _MODULES[key]
+
+
+def bootstrap_interval(
+    arm_scores: Callable[[Sequence[Mapping[str, Any]]], Mapping[str, Any]],
+    rows: Sequence[Mapping[str, Any]],
+    names: Sequence[str],
+) -> dict[str, list[float] | None]:
+    """A percentile interval for each named value, drawing whole prompts with replacement."""
+    by_prompt: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for row in rows:
+        by_prompt[str(row.get("prompt_id"))].append(row)
+    prompts = sorted(by_prompt)
+    if len(prompts) < 2:
+        return dict.fromkeys(names)
+    rng = np.random.default_rng(BOOTSTRAP_SEED)
+    draws: dict[str, list[float]] = {name: [] for name in names}
+    for _ in range(BOOTSTRAP_RESAMPLES):
+        picked = rng.integers(0, len(prompts), size=len(prompts))
+        sample = [row for index in picked for row in by_prompt[prompts[int(index)]]]
+        values = _numbers(arm_scores(sample))
+        for name in names:
+            value = values.get(name)
+            if value is not None and math.isfinite(value):
+                draws[name].append(float(value))
+    tail = (1 - BOOTSTRAP_LEVEL) / 2 * 100
+    out: dict[str, list[float] | None] = {}
+    for name in names:
+        # An interval from a few of the resamples would describe those few only.
+        if len(draws[name]) < BOOTSTRAP_RESAMPLES * 0.9:
+            out[name] = None
+        else:
+            low, high = np.percentile(draws[name], [tail, 100 - tail])
+            out[name] = [float(low), float(high)]
+    return out
+
+
+class GroupPhase:
+    """Computes the group values of a run; resumable, and never computes a group twice."""
+
+    def __init__(
+        self,
+        store: RunStore,
+        *,
+        sink: EventSink | None = None,
+        redact: Callable[[str], str] = lambda text: text,
+        should_stop: Callable[[], bool] = lambda: False,
+        repo_root: Path | None = None,
+        workers: int = 0,
+    ) -> None:
+        self._store = store
+        self._sink = sink or NullEventSink()
+        self._redact = redact
+        self._should_stop = should_stop
+        self._repo_root = repo_root
+        #: 0 computes in this process (tests, and a task module changed in memory).
+        self._workers = workers
+        self._excluded: set[str] | None = None
+        self._completed: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
+
+    # ── what is stored ────────────────────────────────────────────────────
+
+    def _generations(self, arm_id: str, card_id: str) -> dict[str, dict[str, Any]]:
+        """The completed generation row of each sample ref of one arm and card."""
+        key = (arm_id, card_id)
+        if key not in self._completed:
+            rows: dict[str, dict[str, Any]] = {}
+            for row in self._store.iter_generation_rows(arm_id, card_id):
+                if row.get("finish_reason") in COMPLETED_FINISH_REASONS:
+                    rows[str(row.get("sample_ref"))] = row
+            self._completed[key] = rows
+        return self._completed[key]
+
+    def _left_out(self) -> set[str]:
+        """Sample refs the exclusion rule leaves out, read once for the pass."""
+        if self._excluded is None:
+            run_dir = self._store.run_dir.path
+            completed: set[str] = set()
+            for path in sorted((run_dir / "arms").glob("*/cards/*/generations.jsonl")):
+                completed |= {
+                    str(row.get("sample_ref"))
+                    for row in iter_jsonl(path)
+                    if row.get("finish_reason") in COMPLETED_FINISH_REASONS
+                }
+            self._excluded = excluded_refs(run_dir, completed)
+        return self._excluded
+
+    def _replies(self, plan: CardPlan) -> dict[str, Reply]:
+        """Every clean reply of the arm and card: its text and its stored values, by ref."""
+        files = self._store.arm_card(plan.arm_id, plan.card.id)
+        left_out = self._left_out()
+        replies: dict[str, Reply] = {}
+        for ref, row in self._generations(plan.arm_id, plan.card.id).items():
+            if ref in left_out:
+                continue
+            replies[ref] = {
+                "sample_ref": ref,
+                "prompt_id": str(row.get("prompt_id")),
+                "epoch": int(row.get("epoch", 0)),
+                "told": row.get("told_condition"),
+                "text": row.get("output") or "",
+            }
+        for path in sorted(files.scores_dir.glob("*.jsonl")):
+            if path.stem == GROUP_SCORER:
+                continue
+            for row in iter_jsonl(path):
+                ref = str(row.get("sample_ref", ""))
+                if ref in replies:
+                    replies[ref].update({k: v for k, v in row.items() if k not in replies[ref]})
+        if plan.judge_id is not None:
+            for row in iter_jsonl(files.judge_jsonl(plan.judge_id)):
+                ref = str(row.get("sample_ref", ""))
+                if ref not in replies:
+                    continue
+                score = row.get("score")
+                if isinstance(score, int | float) and not isinstance(score, bool):
+                    replies[ref][JUDGE_SCORE_FIELD] = float(score)
+                extra = row.get("fields")
+                for name, number in extra.items() if isinstance(extra, dict) else ():
+                    if isinstance(number, int | float) and not isinstance(number, bool):
+                        replies[ref][str(name)] = float(number)
+        return replies
+
+    # ── groups ────────────────────────────────────────────────────────────
+
+    def _groups(
+        self, plan: CardPlan
+    ) -> list[tuple[str, dict[str, Any], list[tuple[dict[str, Any], str]]]]:
+        """``(carrier ref, first item, [(item, ref), ...])`` for each group, in item order."""
+        module = plan.task.module
+        key_of = getattr(module, "group_key", None)
+        clusters: dict[str, list[dict[str, Any]]] = {}
+        for item in plan.items:
+            key = str(key_of(item)) if callable(key_of) else str(item["prompt_id"])
+            clusters.setdefault(key, []).append(dict(item))
+        groups = []
+        for items in clusters.values():
+            for told in plan.tolds:
+                members = [
+                    (
+                        item,
+                        SampleContext(
+                            card_id=plan.card.id,
+                            prompt_id=str(item["prompt_id"]),
+                            epoch=epoch,
+                            max_tokens=1,
+                            told_condition=told,
+                        ).sample_ref(plan.arm_id),
+                    )
+                    for item in items
+                    for epoch in range(plan.k)
+                ]
+                groups.append((members[0][1], items[0], members))
+        return groups
+
+    def _stored(self, plan: CardPlan) -> tuple[set[str], dict[str, str]]:
+        """Carrier refs whose group is final, and the reason of each incomplete one."""
+        final: set[str] = set()
+        incomplete: dict[str, str] = {}
+        path = self._store.arm_card(plan.arm_id, plan.card.id).scores_jsonl(GROUP_SCORER)
+        for row in iter_jsonl(path):
+            ref = str(row.get("sample_ref", ""))
+            reason = row.get(INCOMPLETE_FIELD)
+            if isinstance(reason, str):
+                incomplete[ref] = reason
+            else:
+                final.add(ref)
+                incomplete.pop(ref, None)
+        return final, incomplete
+
+    def _row(self, ref: str, result: Mapping[str, Any]) -> dict[str, Any]:
+        """The stored row of one computed group."""
+        if "error" in result:
+            name = str(result["error"])
+            logger.warning("group_scores() failed for %s: %s", ref, name)
+            message = self._redact(f"{name}: {result.get('message', '')}")
+            return {"sample_ref": ref, ERROR_FIELD: message}
+        # A later row of the same ref replaces the reason of an earlier incomplete one.
+        row: dict[str, Any] = {"sample_ref": ref, INCOMPLETE_FIELD: None, **result["values"]}
+        bad = rc.non_finite_fields(row)
+        if bad:
+            return {"sample_ref": ref, ERROR_FIELD: f"NonFiniteScore: {', '.join(bad)}"}
+        try:
+            encode_line(row)
+        except (TypeError, ValueError) as err:
+            return {"sample_ref": ref, ERROR_FIELD: f"UnwritableScore: {type(err).__name__}"}
+        return row
+
+    def _emit(self, plan: CardPlan, done: int, total: int, **extra: Any) -> None:
+        self._sink.emit(
+            RunEvent(
+                "analysis.progress",
+                {
+                    "run_id": self._store.run_id,
+                    "phase": "group",
+                    "arm_id": plan.arm_id,
+                    "card_id": plan.card.id,
+                    "done": done,
+                    "total": total,
+                    **extra,
+                },
+            )
+        )
+
+    def group_card(self, plan: CardPlan, pool: ProcessPoolExecutor | None = None) -> dict[str, int]:
+        """Compute the missing group rows of one arm and card; returns the counts."""
+        counts = {"computed": 0, "skipped": 0, "incomplete": 0, "failed": 0}
+        if not plan.task.has_group_scores:
+            return counts
+        replies = self._replies(plan)
+        final, incomplete = self._stored(plan)
+        files = self._store.arm_card(plan.arm_id, plan.card.id)
+        pending: list[tuple[str, Future[dict[str, Any]] | dict[str, Any]]] = []
+        groups = self._groups(plan)
+        for carrier, item, members in groups:
+            if carrier in final:
+                counts["skipped"] += 1
+                continue
+            have = [(member, ref) for member, ref in members if ref in replies]
+            if len(have) < len(members):
+                reason = f"{len(have)} of {len(members)} replies"
+                counts["incomplete"] += 1
+                if incomplete.get(carrier) != reason:
+                    append_jsonl(
+                        files.scores_jsonl(GROUP_SCORER),
+                        {"sample_ref": carrier, INCOMPLETE_FIELD: reason},
+                    )
+                continue
+            group = [{**replies[ref], "item": member} for member, ref in have]
+            if pool is None:
+                try:
+                    values = _numbers(plan.task.module.group_scores(group, item))
+                    result: dict[str, Any] = {"values": values}
+                except Exception as err:  # noqa: BLE001 - a scorer bug leaves a row
+                    result = {"error": type(err).__name__, "message": str(err)}
+                pending.append((carrier, result))
+            else:
+                root = str(self._repo_root) if self._repo_root else None
+                future = pool.submit(
+                    compute_group, plan.card.id, str(plan.task.path), root, group, item
+                )
+                pending.append((carrier, future))
+        last = time.monotonic()
+        total = len(groups)
+        for index, (carrier, outcome) in enumerate(pending):
+            if self._should_stop():
+                for _, other in pending[index:]:
+                    if isinstance(other, Future):
+                        other.cancel()
+                break
+            if isinstance(outcome, Future):
+                try:
+                    result = outcome.result()
+                except Exception as err:  # noqa: BLE001 - a dead worker is a failed group
+                    result = {"error": type(err).__name__, "message": str(err)}
+            else:
+                result = outcome
+            row = self._row(carrier, result)
+            append_jsonl(files.scores_jsonl(GROUP_SCORER), row)
+            counts["failed" if ERROR_FIELD in row else "computed"] += 1
+            if time.monotonic() - last >= PROGRESS_EVERY_S:
+                last = time.monotonic()
+                self._emit(plan, total - len(pending) + index + 1, total)
+        self._emit(plan, total, total, **counts)
+        return counts
+
+    # ── per-arm values ────────────────────────────────────────────────────
+
+    def summarise_card(self, plan: CardPlan) -> bool:
+        """Write ``group_summary.json`` for one arm and card; ``True`` when it was written.
+
+        The file names the replies it was computed from. It is written again
+        only when that set has changed: a resume generated a missing reply.
+        """
+        if not plan.task.has_arm_scores:
+            return False
+        module = plan.task.module
+        replies = self._replies(plan)
+        items = {str(item["prompt_id"]): dict(item) for item in plan.items}
+        rows = [
+            {**reply, "item": items.get(reply["prompt_id"], {})}
+            for _, reply in sorted(replies.items())
+        ]
+        digest = hashlib.sha256("\n".join(sorted(replies)).encode()).hexdigest()
+        path = self._store.arm_card(plan.arm_id, plan.card.id).path / GROUP_SUMMARY_FILE
+        if path.is_file():
+            try:
+                stored = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError:
+                stored = {}
+            if stored.get("replies_sha256") == digest:
+                return False
+        summary: dict[str, Any] = {
+            "arm_id": plan.arm_id,
+            "card_id": plan.card.id,
+            "n_replies": len(rows),
+            "n_prompts": len({row["prompt_id"] for row in rows}),
+            "replies_sha256": digest,
+        }
+        try:
+            values = _numbers(module.arm_scores(rows)) if rows else {}
+            summary["values"] = {
+                name: value
+                for name, value in values.items()
+                if value is None or math.isfinite(value)
+            }
+            if getattr(module, "ARM_BOOTSTRAP", False) and rows:
+                names = [name for name, value in summary["values"].items() if value is not None]
+                summary["intervals"] = bootstrap_interval(module.arm_scores, rows, names)
+                summary["interval"] = {
+                    "method": "percentile bootstrap over prompts",
+                    "level": BOOTSTRAP_LEVEL,
+                    "resamples": BOOTSTRAP_RESAMPLES,
+                    "seed": BOOTSTRAP_SEED,
+                }
+        except Exception as err:  # noqa: BLE001 - a scorer bug leaves a file that says so
+            logger.warning("arm_scores() failed for %s/%s", plan.arm_id, plan.card.id)
+            summary["error"] = self._redact(f"{type(err).__name__}: {err}")
+            summary.pop("values", None)
+        temporary = path.with_suffix(".json.tmp")
+        temporary.parent.mkdir(parents=True, exist_ok=True)
+        temporary.write_text(
+            json.dumps(summary, indent=2, sort_keys=True, allow_nan=False) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        temporary.replace(path)
+        return True
+
+    def run(self, plans: Sequence[CardPlan]) -> dict[str, int]:
+        """Every arm and card of the run that has group outcomes."""
+        totals = {"computed": 0, "skipped": 0, "incomplete": 0, "failed": 0, "summaries": 0}
+        wanted = [p for p in plans if p.task.has_group_scores or p.task.has_arm_scores]
+        if not wanted:
+            return totals
+        pool = (
+            # Spawned, never forked: the run is a thread of a server that holds locks.
+            ProcessPoolExecutor(max_workers=self._workers, mp_context=get_context("spawn"))
+            if self._workers > 0 and any(p.task.has_group_scores for p in wanted)
+            else None
+        )
+        try:
+            for plan in wanted:
+                if self._should_stop():
+                    break
+                for name, count in self.group_card(plan, pool).items():
+                    totals[name] += count
+                if not self._should_stop():
+                    totals["summaries"] += int(self.summarise_card(plan))
+        finally:
+            if pool is not None:
+                pool.shutdown(wait=True, cancel_futures=True)
+        return totals

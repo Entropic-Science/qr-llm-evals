@@ -408,7 +408,7 @@ describe("study graph: a study with problems", () => {
     const outcome = node(graph, "endpoint:unpredictabench/ks100_pass_rate");
     expect(outcome).toMatchObject({ pinned: true, severity: "error", sub: "named as deciding · cannot be tested" });
     expect(outcome.facts.story).toBe("KS-100 pass rate is named as deciding the study, but cannot be tested.");
-    expect(outcome.facts.design[0]).toBe("Cannot decide a study: it is scored per prompt group, which is not computed yet.");
+    expect(outcome.facts.design[0]).toBe("Cannot decide a study: it is computed for description only, which a designed study cannot register.");
     expect(outcome.hypotheses).toEqual([]);
     // No test is drawn for it: the only hypothesis is the one the plan can generate.
     expect(ids(graph.nodes.filter((item) => item.kind === "test"))).toEqual(["test:H1"]);

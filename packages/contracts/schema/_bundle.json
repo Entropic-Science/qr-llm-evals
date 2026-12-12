@@ -1977,6 +1977,11 @@
           "default": false,
           "title": "K Locked",
           "type": "boolean"
+        },
+        "descriptive": {
+          "default": false,
+          "title": "Descriptive",
+          "type": "boolean"
         }
       },
       "required": [

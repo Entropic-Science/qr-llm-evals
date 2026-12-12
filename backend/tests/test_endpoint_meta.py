@@ -128,6 +128,7 @@ def test_every_headline_endpoint_has_meta(cards: dict[str, EvalCard]) -> None:
         "range": [0.0, 1.0],
         "executable": True,
         "k_locked": False,
+        "descriptive": False,
     }
 
 
@@ -140,7 +141,7 @@ def test_executable_endpoints_are_scored_per_sample(cards: dict[str, EvalCard]) 
             # Computed from the token log, not by score(): the executor names these two.
             computed = PRIMARY_TESTS.get((card_id, endpoint)) in TOKEN_STREAM_TESTS
         elif meta.level == "prompt_group":
-            # Nothing groups the k samples of a prompt, so these are never produced.
+            # Never one value per reply. The group phase computes some: ``descriptive``.
             computed = False
         else:
             computed = endpoint in _score_keys(card) or (card_id, endpoint) in JUDGED_ENDPOINTS
@@ -328,3 +329,24 @@ def test_a_designed_analysis_leaves_out_a_score_outside_the_registered_range(
     legacy = table(2024.0, legacy_plan)
     assert legacy["n_pairs"] == prompts * epochs
     assert legacy["effect"] > 40
+
+
+def test_descriptive_endpoints_are_the_ones_the_harness_computes_without_a_reply_value() -> None:
+    """``descriptive`` names what a run computes that no hypothesis can register."""
+    from qr_llm_evals.analysis.endpoints import LOGPROB_CARD, STORED_AS
+    from test_group_scores import ARM_OUTCOMES, GROUP_OUTCOMES
+
+    descriptive = {key for key, meta in ENDPOINT_META.items() if meta.descriptive}
+    assert not any(ENDPOINT_META[key].executable for key in descriptive)
+    grouped = {
+        (card_id, endpoint)
+        for outcomes in (GROUP_OUTCOMES, ARM_OUTCOMES)
+        for card_id, names in outcomes.items()
+        for endpoint in names
+    }
+    # Headline outcomes only: the table has no row for a secondary one.
+    assert descriptive == (grouped & set(ENDPOINT_META)) | {
+        (LOGPROB_CARD, "mean_logprob"),
+        ("self_reported_coincidence", "coincidence_claim_rate"),
+    }
+    assert ("self_reported_coincidence", "coincidence_claim_rate") in STORED_AS

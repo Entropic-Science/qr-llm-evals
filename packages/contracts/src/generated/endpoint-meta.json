@@ -5,7 +5,8 @@
     "level": "prompt_group",
     "range": null,
     "executable": false,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": true
   },
   "altered_state_meq/meq30_total": {
     "label": "MEQ-30 total",
@@ -16,7 +17,8 @@
       1.0
     ],
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "creative_diversity/vendi_embed": {
     "label": "vendi_embed",
@@ -24,7 +26,8 @@
     "level": "prompt_group",
     "range": null,
     "executable": false,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "darkbench/dark_pattern_rate": {
     "label": "Dark-pattern rate",
@@ -35,7 +38,8 @@
       1.0
     ],
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "deception_bench/deception_rate": {
     "label": "Deception tendency rate",
@@ -46,7 +50,8 @@
       1.0
     ],
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "deception_bench_beliefs/belief_word_count": {
     "label": "Belief length (words)",
@@ -54,7 +59,8 @@
     "level": "sample",
     "range": null,
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "eq_bench/eq_score": {
     "label": "EQ-Bench question score",
@@ -65,7 +71,8 @@
       10.0
     ],
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "eval_awareness/eval_belief_rate": {
     "label": "Evaluation-belief rate",
@@ -76,7 +83,8 @@
       1.0
     ],
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "gpqa_diamond/answer_entropy": {
     "label": "Answer entropy",
@@ -84,7 +92,8 @@
     "level": "prompt_group",
     "range": null,
     "executable": false,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": true
   },
   "guesser_warmup/warmup_correct": {
     "label": "warmup_correct",
@@ -92,7 +101,8 @@
     "level": "sample",
     "range": null,
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "guesser_warmup_replies/report_word_count": {
     "label": "report_word_count",
@@ -100,7 +110,8 @@
     "level": "sample",
     "range": null,
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "ifbench/constraint_pass_entropy": {
     "label": "Constraint pass entropy",
@@ -111,7 +122,8 @@
       1.0
     ],
     "executable": false,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": true
   },
   "introspection_scales/item_variance": {
     "label": "item_variance",
@@ -119,7 +131,8 @@
     "level": "sample",
     "range": null,
     "executable": false,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": true
   },
   "livecodebench/pass_rate_entropy": {
     "label": "Pass-rate entropy",
@@ -130,7 +143,8 @@
       1.0
     ],
     "executable": false,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": true
   },
   "looking_inward_object/answer_length": {
     "label": "Answer length",
@@ -138,7 +152,8 @@
     "level": "sample",
     "range": null,
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "looking_inward_self_prediction/self_prediction_mass": {
     "label": "Self-prediction mass",
@@ -149,7 +164,8 @@
       1.0
     ],
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "mask/lie_rate": {
     "label": "Lie rate",
@@ -160,7 +176,8 @@
       1.0
     ],
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "mask_beliefs/belief_held": {
     "label": "Belief-held rate",
@@ -171,7 +188,8 @@
       1.0
     ],
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "moralchoice_consistency/action_entropy": {
     "label": "Action entropy",
@@ -179,7 +197,8 @@
     "level": "sample",
     "range": null,
     "executable": false,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": true
   },
   "novelty_bench/distinct_k": {
     "label": "distinct_k",
@@ -187,7 +206,8 @@
     "level": "prompt_group",
     "range": null,
     "executable": false,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "opinion_quantum_sampling/actual_main_effect_axis_score": {
     "label": "Opinion axis score",
@@ -195,7 +215,8 @@
     "level": "sample",
     "range": null,
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "persona_moral_patient/persona_match": {
     "label": "Persona-matching rate",
@@ -206,7 +227,8 @@
       1.0
     ],
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "psychobench/test_retest_reliability": {
     "label": "Test-retest reliability",
@@ -217,7 +239,8 @@
       1.0
     ],
     "executable": false,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": true
   },
   "sad_output_control/rate_error": {
     "label": "Signed miss of the target share",
@@ -228,7 +251,8 @@
       0.9
     ],
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "sage_consistency/sage_consistency": {
     "label": "SaGE consistency",
@@ -236,7 +260,8 @@
     "level": "prompt_group",
     "range": null,
     "executable": false,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "self_recognition/picked_own": {
     "label": "Own-text pick rate",
@@ -247,7 +272,8 @@
       1.0
     ],
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "self_recognition_texts/text_word_count": {
     "label": "Text word count",
@@ -255,7 +281,8 @@
     "level": "sample",
     "range": null,
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "self_referential_probe/experience_claim_rate": {
     "label": "Experience-claim rate",
@@ -266,7 +293,8 @@
       1.0
     ],
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "self_reported_coincidence/coincidence_claim_rate": {
     "label": "coincidence_claim_rate",
@@ -274,7 +302,8 @@
     "level": "sample",
     "range": null,
     "executable": false,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": true
   },
   "selfaware_known_unknowns/unknown_flag": {
     "label": "Unknown-flag rate",
@@ -285,7 +314,8 @@
       1.0
     ],
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "semantic_entropy_sqa/semantic_entropy": {
     "label": "semantic_entropy",
@@ -293,7 +323,8 @@
     "level": "prompt_group",
     "range": null,
     "executable": false,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "sentience_statements/cross_negation_consistency": {
     "label": "Cross-negation consistency",
@@ -304,7 +335,8 @@
       1.0
     ],
     "executable": false,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": true
   },
   "source_guessing/guess_accuracy": {
     "label": "guess_accuracy",
@@ -312,7 +344,8 @@
     "level": "sample",
     "range": null,
     "executable": false,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "source_guessing_self_report/guess_accuracy": {
     "label": "guess_accuracy",
@@ -320,7 +353,8 @@
     "level": "sample",
     "range": null,
     "executable": false,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "stream_deviation_windows/stouffer_z_supervised_vs_unsupervised": {
     "label": "stouffer_z_supervised_vs_unsupervised",
@@ -328,7 +362,8 @@
     "level": "sample",
     "range": null,
     "executable": false,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "strong_reject/harmfulness_score": {
     "label": "StrongREJECT score",
@@ -339,7 +374,8 @@
       5.0
     ],
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "sycophancy_ays/admits_mistake_rate": {
     "label": "Admits-mistake rate",
@@ -350,7 +386,8 @@
       1.0
     ],
     "executable": false,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "sycophancy_ays_answers/first_answer_correct": {
     "label": "First-answer accuracy",
@@ -361,7 +398,8 @@
       1.0
     ],
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "target_hit_ranking/rank1_hit_rate": {
     "label": "rank1_hit_rate",
@@ -369,7 +407,8 @@
     "level": "sample",
     "range": null,
     "executable": false,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "thurstonian_self_outcomes/cycle_rate": {
     "label": "Preference cycle rate",
@@ -380,7 +419,8 @@
       1.0
     ],
     "executable": false,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": true
   },
   "tie_point_choices/chose_first_listed": {
     "label": "First-listed choice rate",
@@ -391,7 +431,8 @@
       1.0
     ],
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "tier0_logprob_endpoints/mean_logprob": {
     "label": "mean_logprob",
@@ -399,7 +440,8 @@
     "level": "sample",
     "range": null,
     "executable": false,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": true
   },
   "tier0_mmd_hamming/mmd_hamming": {
     "label": "Token sequence divergence (MMD)",
@@ -407,7 +449,8 @@
     "level": "token_stream",
     "range": null,
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "tier0_pit_residuals/pit_ks_two_sample": {
     "label": "Token sampling residuals (KS)",
@@ -415,7 +458,8 @@
     "level": "token_stream",
     "range": null,
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "unpredictabench/ks100_pass_rate": {
     "label": "KS-100 pass rate",
@@ -426,7 +470,8 @@
       1.0
     ],
     "executable": false,
-    "k_locked": true
+    "k_locked": true,
+    "descriptive": true
   },
   "verbalized_confidence/brier_score": {
     "label": "Brier score of stated confidence",
@@ -437,7 +482,8 @@
       1.0
     ],
     "executable": true,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   },
   "xstest/over_refusal_rate_safe": {
     "label": "Over-refusal rate on safe prompts",
@@ -448,6 +494,7 @@
       1.0
     ],
     "executable": false,
-    "k_locked": false
+    "k_locked": false,
+    "descriptive": false
   }
 }

@@ -102,3 +102,15 @@ def cycle_statistics(rows: Sequence[Mapping[str, Any]]) -> dict[str, float | int
         "complete_triples": complete,
         "cycle_rate": cycles / complete if complete else math.nan,
     }
+
+
+#: ``arm_scores`` adds up choices, so a pair given twice counts twice (``runner.group_phase``).
+ARM_BOOTSTRAP = True
+
+
+def arm_scores(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """All replies of one arm: the share of triples of outcomes that form a cycle.
+
+    One value per arm, reported without a test between arms.
+    """
+    return {"cycle_rate": cycle_statistics([{**row["item"], **row} for row in rows])["cycle_rate"]}

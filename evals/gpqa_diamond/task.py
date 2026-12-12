@@ -171,3 +171,14 @@ def endpoints(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "maj_at_k": sum(majority.values()) / n if n else math.nan,
         "answer_entropy_by_prompt": dict(sorted(entropy.items())),
     }
+
+
+def group_scores(replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]) -> dict[str, Any]:
+    """The k replies of one problem: the entropy of its answers and the majority vote.
+
+    Called once for each problem that has all its replies (``runner.group_phase``).
+    """
+    result = endpoints(replies)
+    if not result["n_prompts"]:
+        return {"answer_entropy": None, "maj_at_k": None}
+    return {"answer_entropy": result["answer_entropy"], "maj_at_k": result["maj_at_k"]}

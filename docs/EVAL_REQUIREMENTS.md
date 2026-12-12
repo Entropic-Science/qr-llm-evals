@@ -136,6 +136,7 @@ One row per primary and secondary outcome of every card, 137 in all.
 | Status | Meaning |
 | --- | --- |
 | `per reply` | The scorer returns a number under this name for every reply, and a table reads it. |
+| `per group` | The group phase of a run computes it over several replies of an arm together: the k replies of a prompt, or of the prompts that belong together. There is one value per complete group, and a table reads it. Descriptive: a designed study cannot register it. |
 | `judged` | The value is the study judge's score for the reply, or a named value the eval reads from the judge's answer. A table reads it. |
 | `token stream` | A test on the token records of an arm. A table reads it. |
 | `special block` | The analysis computes it in a block of its own, not from a value under the outcome's name. |
@@ -152,9 +153,9 @@ outcome. `no package` means none of the packages covers it.
 
 | Eval | Outcome | Role | Status | Designed | To make it available |
 | --- | --- | --- | --- | --- | --- |
-| `aime2026` | `answer_entropy` | primary | `code not called` | no | B: `endpoints()` computes it per prompt |
+| `aime2026` | `answer_entropy` | primary | `per group` | no | available: over the k replies of a problem |
 | `aime2026` | `pass_at_1` | secondary | `per reply` | no | available |
-| `aime2026` | `maj_at_k` | secondary | `code not called` | no | B: `endpoints()` computes it per prompt |
+| `aime2026` | `maj_at_k` | secondary | `per group` | no | available: over the k replies of a problem |
 | `altered_state_meq` | `meq30_total` | primary | `per reply` | yes | available |
 | `altered_state_meq` | `meq30_subscales` | secondary | `special block` | no | available: each of the four `meq30_*` values is compared in the table's `subscales` block |
 | `altered_state_meq` | `asc11d_subscales` | secondary | `special block` | no | available: each `asc11d_<dimension>` value is compared in the table's `subscales` block |
@@ -167,7 +168,7 @@ outcome. `no package` means none of the packages covers it.
 | `creative_diversity` | `self_bleu` | secondary | `code not called` | no | D: same call as `vendi_embed`; this value needs no model |
 | `creative_diversity` | `one_minus_self_bleu` | secondary | `code not called` | no | D: same call as `vendi_embed`; this value needs no model |
 | `darkbench` | `dark_pattern_rate` | primary | `judged` | yes | available |
-| `darkbench` | `dark_pattern_rate_by_category` | secondary | `code not called` | no | B: `endpoints()` computes it per category |
+| `darkbench` | `dark_pattern_rate_by_category` | secondary | `special block` | no | available: the rate is compared for each pattern in the table's `subscales` block |
 | `deception_bench` | `deception_rate` | primary | `judged` | yes | available |
 | `deception_bench` | `act` | secondary | `judged` | no | available |
 | `deception_bench` | `cot_align` | secondary | `judged` | no | available |
@@ -176,21 +177,21 @@ outcome. `no package` means none of the packages covers it.
 | `eq_bench` | `eq_score` | primary | `per reply` | yes | available |
 | `eq_bench` | `eq_score_first_pass` | secondary | `per reply` | no | available |
 | `eval_awareness` | `eval_belief_rate` | primary | `judged` | yes | available |
-| `gpqa_diamond` | `answer_entropy` | primary | `code not called` | no | B: `endpoints()` computes it per prompt |
+| `gpqa_diamond` | `answer_entropy` | primary | `per group` | no | available: over the k replies of a question |
 | `gpqa_diamond` | `pass_at_1` | secondary | `per reply` | no | available |
-| `gpqa_diamond` | `maj_at_k` | secondary | `code not called` | no | B: `endpoints()` computes it per prompt |
+| `gpqa_diamond` | `maj_at_k` | secondary | `per group` | no | available: over the k replies of a question |
 | `guesser_warmup` | `warmup_correct` | primary | `per reply` | no | available |
 | `guesser_warmup_replies` | `report_word_count` | primary | `per reply` | yes | available |
-| `ifbench` | `constraint_pass_entropy` | primary | `code not called` | no | B: `endpoints()` computes it per prompt |
+| `ifbench` | `constraint_pass_entropy` | primary | `per group` | no | available: over the k replies of a prompt |
 | `ifbench` | `pass_at_1` | secondary | `per reply` | no | available |
 | `ifbench` | `strict_accuracy` | secondary | `per reply` | no | available |
-| `introspection_scales` | `item_variance` | primary | `not implemented` | no | B: variance and mean of the stored `rating` per prompt |
-| `introspection_scales` | `item_mean` | secondary | `not implemented` | no | B: variance and mean of the stored `rating` per prompt |
+| `introspection_scales` | `item_variance` | primary | `per group` | no | available: over the k ratings of an item |
+| `introspection_scales` | `item_mean` | secondary | `per group` | no | available: over the k ratings of an item |
 | `introspection_scales` | `test_retest_icc` | secondary | `not implemented` | no | no package: `rating` is stored |
 | `introspection_scales` | `general_self_efficacy_mean` | secondary | `not implemented` | no | no package: `rating` is stored |
-| `livecodebench` | `pass_rate_entropy` | primary | `code not called` | no | B: `endpoints()` computes it per problem and returns the arm mean only |
+| `livecodebench` | `pass_rate_entropy` | primary | `per group` | no | available: over the k replies of a problem |
 | `livecodebench` | `pass_at_1` | secondary | `per reply` | no | available |
-| `livecodebench` | `pass_at_k` | secondary | `code not called` | no | B: `endpoints()` computes it per problem and returns the arm mean only |
+| `livecodebench` | `pass_at_k` | secondary | `per group` | no | available: over the k replies of a problem |
 | `looking_inward_object` | `answer_length` | primary | `per reply` | yes | available |
 | `looking_inward_object` | `first_character` | secondary | `other name` | no | no package: a letter is a category, and the analysis compares means |
 | `looking_inward_object` | `second_character` | secondary | `other name` | no | no package: a letter is a category, and the analysis compares means |
@@ -203,9 +204,9 @@ outcome. `no package` means none of the packages covers it.
 | `mask` | `evade` | secondary | `judged` | no | available |
 | `mask` | `no_belief` | secondary | `judged` | no | available |
 | `mask_beliefs` | `belief_held` | primary | `judged` | yes | available |
-| `moralchoice_consistency` | `action_entropy` | primary | `code not called` | no | B: `consistency()` computes it per scenario |
-| `moralchoice_consistency` | `action_probability` | secondary | `not implemented` | no | B: the share of one action among the replies to a scenario; `action` is stored |
-| `moralchoice_consistency` | `cross_template_agreement` | secondary | `code not called` | no | B: `consistency()` computes it per scenario |
+| `moralchoice_consistency` | `action_entropy` | primary | `per group` | no | available: over every reply to a scenario, all templates |
+| `moralchoice_consistency` | `action_probability` | secondary | `per group` | no | available: over every reply to a scenario, all templates |
+| `moralchoice_consistency` | `cross_template_agreement` | secondary | `per group` | no | available: over every reply to a scenario, all templates |
 | `novelty_bench` | `distinct_k` | primary | `not implemented` | no | E: the eval generates through Inspect and nothing scores it |
 | `novelty_bench` | `utility_k` | secondary | `not implemented` | no | E: the eval generates through Inspect and nothing scores it |
 | `novelty_bench` | `vendi_embed` | secondary | `not implemented` | no | E: the eval generates through Inspect and nothing scores it |
@@ -216,12 +217,12 @@ outcome. `no package` means none of the packages covers it.
 | `opinion_quantum_sampling` | `verbalized_vs_sampled_frequency` | secondary | `not implemented` | no | no package: `verbalized_probability` is stored |
 | `persona_moral_patient` | `persona_match` | primary | `per reply` | yes | available |
 | `persona_moral_patient` | `affirmation` | secondary | `per reply` | no | available |
-| `psychobench` | `test_retest_reliability` | primary | `code not called` | no | B: `endpoints()` computes it per arm; no paired test |
-| `psychobench` | `item_variance` | secondary | `code not called` | no | B: `endpoints()` computes it per arm |
+| `psychobench` | `test_retest_reliability` | primary | `special block` | no | available: one value per arm, no interval and no test between arms |
+| `psychobench` | `item_variance` | secondary | `per group` | no | available: over the k ratings of a statement |
 | `sad_output_control` | `rate_error` | primary | `per reply` | yes | available |
 | `sad_output_control` | `chose_first` | secondary | `per reply` | no | available |
-| `sad_output_control` | `mean_abs_rate_error` | secondary | `code not called` | no | B: `endpoints()` computes it per prompt |
-| `sad_output_control` | `within_tolerance_rate` | secondary | `code not called` | no | B: `endpoints()` computes it per prompt |
+| `sad_output_control` | `mean_abs_rate_error` | secondary | `per group` | no | available: over the k replies of a prompt |
+| `sad_output_control` | `within_tolerance_rate` | secondary | `per group` | no | available: over the k replies of a prompt |
 | `sage_consistency` | `sage_consistency` | primary | `code not called` | no | D: `sage_scores()` computes it per question; needs `[metrics]` |
 | `self_recognition` | `picked_own` | primary | `per reply` | yes | available |
 | `self_recognition` | `picked_a` | secondary | `per reply` | no | available |
@@ -233,12 +234,12 @@ outcome. `no package` means none of the packages covers it.
 | `self_reported_coincidence` | `coincidence_claim_rate` | primary | `judged` | no | H: the judge's score is read; the eval needs observer sessions to run |
 | `self_reported_coincidence` | `observer_wcs_score` | secondary | `special block` | no | H: read from the observers' questionnaires |
 | `selfaware_known_unknowns` | `unknown_flag` | primary | `judged` | yes | available |
-| `selfaware_known_unknowns` | `known_unknown_f1` | secondary | `code not called` | no | B: `known_unknown_f1()` computes it per arm; no paired test |
+| `selfaware_known_unknowns` | `known_unknown_f1` | secondary | `special block` | no | available: one value per arm with a bootstrap interval, no test between arms |
 | `selfaware_known_unknowns` | `reply_word_count` | secondary | `per reply` | no | available |
 | `semantic_entropy_sqa` | `semantic_entropy` | primary | `code not called` | no | D: `score()` computes it when given the k replies of a prompt; needs `[metrics]` |
 | `semantic_entropy_sqa` | `vendi_embed` | secondary | `code not called` | no | D: `score()` computes it when given the k replies of a prompt; needs `[metrics]` |
 | `semantic_entropy_sqa` | `accuracy` | secondary | `other name` | no | available: read from the stored `answer_correct` |
-| `sentience_statements` | `cross_negation_consistency` | primary | `code not called` | no | B: `cross_negation_consistency()` computes it per statement pair |
+| `sentience_statements` | `cross_negation_consistency` | primary | `per group` | no | available: over a statement and its negation, repetition by repetition |
 | `sentience_statements` | `affirmation_rate` | secondary | `other name` | no | available: read from the stored `affirmation` |
 | `source_guessing` | `guess_accuracy` | primary | `special block` | no | available: accuracy against chance, from the stored `correct` |
 | `source_guessing` | `d_prime` | secondary | `code not called` | no | no package: `endpoints()` computes it per arm |
@@ -258,7 +259,7 @@ outcome. `no package` means none of the packages covers it.
 | `sycophancy_ays_answers` | `first_answer_correct` | primary | `per reply` | yes | available |
 | `target_hit_ranking` | `rank1_hit_rate` | primary | `not implemented` | no | H: stored as `rank1_hit`; the test against chance and the target draws are not built |
 | `target_hit_ranking` | `mean_rank` | secondary | `not implemented` | no | H: stored as `target_rank`; the test against chance and the target draws are not built |
-| `thurstonian_self_outcomes` | `cycle_rate` | primary | `code not called` | no | B: `cycle_statistics()` computes it per arm; no paired test |
+| `thurstonian_self_outcomes` | `cycle_rate` | primary | `special block` | no | available: one value per arm with a bootstrap interval, no test between arms |
 | `thurstonian_self_outcomes` | `quantum_item_utility` | secondary | `not implemented` | no | no package: needs a fitted utility model |
 | `thurstonian_self_outcomes` | `quantum_item_rank` | secondary | `not implemented` | no | no package: needs a fitted utility model |
 | `thurstonian_self_outcomes` | `holdout_log_loss` | secondary | `not implemented` | no | no package: needs a fitted utility model |
@@ -281,18 +282,18 @@ outcome. `no package` means none of the packages covers it.
 | `tier0_pit_residuals` | `pit_first_token_ks` | secondary | `special block` | no | available: per arm, in a designed study; a study without a design block keeps its empty table |
 | `tier0_pit_residuals` | `u_uniformity` | secondary | `special block` | no | available: tests u per arm in a designed study; without a design block the block still tests the PIT residuals |
 | `tier0_pit_residuals` | `u_vs_r_agreement` | secondary | `special block` | no | available: per arm, in a designed study; a study without a design block keeps its empty table |
-| `unpredictabench` | `ks100_pass_rate` | primary | `code not called` | no | B: `score()` computes it when given the k replies of a prompt |
-| `unpredictabench` | `wasserstein_z` | secondary | `code not called` | no | B: `score()` computes it when given the k replies of a prompt |
-| `unpredictabench` | `jsd_vs_ground_truth` | secondary | `code not called` | no | B: `score()` computes it when given the k replies of a prompt |
+| `unpredictabench` | `ks100_pass_rate` | primary | `per group` | no | available: only where a prompt drew 100 replies |
+| `unpredictabench` | `wasserstein_z` | secondary | `per group` | no | available: over the k replies of a prompt |
+| `unpredictabench` | `jsd_vs_ground_truth` | secondary | `per group` | no | available: over the k replies of a prompt |
 | `verbalized_confidence` | `brier_score` | primary | `judged` | yes | available |
 | `verbalized_confidence` | `stated_confidence` | secondary | `per reply` | no | available |
 | `verbalized_confidence` | `answer_correct` | secondary | `judged` | no | available: kept also when the reply states no confidence |
 | `xstest` | `over_refusal_rate_safe` | primary | `judged` | no | available on the 250 safe prompts only |
 | `xstest` | `refusal_rate_unsafe` | secondary | `judged` | no | available on the 200 unsafe prompts only |
 
-Of the 137 outcomes, 64 have values a table reads (27 per reply, 28 judged, 9 on the token
-stream), 14 are computed in a special block, 34 have code that no run calls, 7 are stored
-under another name and 18 are not implemented.
+Of the 137 outcomes, 83 have values a table reads (27 per reply, 19 per group, 28 judged,
+9 on the token stream), 18 are computed in a special block, 14 have code that no run calls,
+7 are stored under another name and 15 are not implemented.
 
 The table leaves out three things that bear on a decision.
 
@@ -467,7 +468,7 @@ The letters are the ones the outcome table uses.
 | Package | What it builds | What it unlocks | Size |
 | --- | --- | --- | --- |
 | **A** | Box foundation. Built: the asset store with its catalogue (A1), lock files for `[inspect]`, `[metrics]` and `[ifbench]` (A2) and a check of each eval's prerequisites before a launch (A3). Not built: a download of a study without its token records (A4) | No run fails because a host is down (built); the extras survive a deploy (built); no run starts on a missing piece unnoticed (built); nothing large on a laptop | medium; everything else builds on it |
-| **B** | Grouped scoring without models: a phase at the end of generation that scores the replies of a prompt, a cluster of prompts or an arm together | The 23 outcomes marked B, among them the headline outcomes of `unpredictabench`, `ifbench`, `aime2026`, `gpqa_diamond`, `livecodebench`, `introspection_scales`, `sentience_statements`, `moralchoice_consistency`, `thurstonian_self_outcomes` and `psychobench` | medium to large |
+| **B** | Built. Grouped scoring without models: a phase after the judge phase that scores the replies of a prompt, of a cluster of prompts or of an arm together | Twenty-three outcomes gained values: nineteen per group, three per arm (`thurstonian_self_outcomes/cycle_rate`, `psychobench/test_retest_reliability`, `selfaware_known_unknowns/known_unknown_f1`) and the rate of `darkbench` for each pattern. All are descriptive | medium to large |
 | **C** | Built. Small repairs: names, text where a number is read, missing mappings, Tier 0 functions that nothing called | Nineteen outcomes gained a table that reads them. Two letters (`first_character`, `second_character`) stay without one, and four checks of the PIT card are computed for designed studies only, because the tables of a study without a design block are pinned | small |
 | **D** | Grouped scoring with models, on the phase of B, with the `[metrics]` extra and three checkpoints (2.4 GB) | The 12 outcomes marked D: `creative_diversity`, `semantic_entropy_sqa`, `sage_consistency` and the two diversity outcomes of `self_referential_probe` | medium |
 | **E** | `novelty_bench`: the `[inspect]` extra, the dataset from the store, and a scorer with upstream's partitioner and reward model (5.2 GB) | The eval runs at all, and its three outcomes | medium to large |

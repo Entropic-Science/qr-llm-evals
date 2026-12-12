@@ -162,7 +162,7 @@ describe("problems, one case per code", () => {
     const computed = study(withDesign({ confirmatory: [...designOf(base).confirmatory, { card_id: "unpredictabench", endpoint: "ks100_pass_rate" }] }));
     expect(find(computed, "design.not_eligible")).toMatchObject({
       severity: "error",
-      message: "KS-100 pass rate can no longer decide a study: it is scored per prompt group, which is not computed yet.",
+      message: "KS-100 pass rate can no longer decide a study: it is computed for description only, which a designed study cannot register.",
       nodeId: "endpoint:unpredictabench/ks100_pass_rate",
     });
     const deselected = study((config) => ({ ...config, cards: config.cards.filter((selection) => selection.card_id !== PROBE.card_id) }));

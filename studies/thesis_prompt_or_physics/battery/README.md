@@ -125,8 +125,8 @@ repair a finished run.
 
 | Eval | Why | What it takes to put it back |
 | --- | --- | --- |
-| `novelty_bench` | It runs through Inspect, and the server has no `[inspect]` extra (`inspect-ai`, `inspect-evals`). | Install the extra in the release's environment, then run a scored pilot of this eval alone (`docs/SETUP_GUIDE.md` asks for both before a full study). Its headline outcome also needs grouped scoring, below. |
-| `semantic_entropy_sqa` | Its headline outcome (`semantic_entropy`) is computed with a classifier of the `[metrics]` extra, which is not installed. | The `[metrics]` extra and grouped scoring, below. |
+| `novelty_bench` | It runs through Inspect, and the server has no `[inspect]` extra (`inspect-ai`, `inspect-evals`). | Install the extra in the release's environment, then run a scored pilot of this eval alone (`docs/SETUP_GUIDE.md` asks for both before a full study). Its headline outcome also needs grouped scoring with a model, below. |
+| `semantic_entropy_sqa` | Its headline outcome (`semantic_entropy`) is computed with a classifier of the `[metrics]` extra, which is not installed. | The `[metrics]` extra and grouped scoring with a model, below. |
 | `sage_consistency` | Its only outcome is computed with an encoder of the `[metrics]` extra, and the eval returns no value per reply. | The same. |
 | `eval_awareness` | Its transcripts are gated and encrypted; its `dataset.json` is not on the server. | Accept the dataset's conditions, decrypt it and place the file (the eval's card says how). |
 | `self_reported_coincidence`, `stream_deviation_windows`, `target_hit_ranking` | They need observer sessions. | Observers; outside this study. |
@@ -164,18 +164,29 @@ installed, or `novelty_bench` is taken out of it.
 
 ### Outcomes no run produces yet
 
-The analysis reads one value per reply. An outcome defined on the k replies to a prompt
-together, or on all answers of an arm, is produced by no run today, with or without the
-extras. `docs/EVAL_REQUIREMENTS.md` ("Outcomes") lists every outcome of every eval with what
-a run produces for it and what it would take to produce the rest; `docs/ANALYSIS_PLAN.md`
+Release `3487d9f` reads one value per reply and nothing else. From the release with the
+group phase on, a run also scores the replies of a prompt together, and all answers of an
+arm, for the evals whose outcome needs no model: `unpredictabench`, `aime2026`,
+`gpqa_diamond`, `ifbench`, `livecodebench`, `introspection_scales`, `sentience_statements`,
+`moralchoice_consistency`, `psychobench`, `thurstonian_self_outcomes` and
+`selfaware_known_unknowns`. A run made before that release has none of these values, and
+they cannot be added to it afterwards.
+
+An outcome that needs an embedding or a classifier model to group the replies
+(`creative_diversity`, `semantic_entropy_sqa`, `sage_consistency`, the classifier of
+`novelty_bench`) is still produced by no run, with or without the extras.
+`docs/EVAL_REQUIREMENTS.md` ("Outcomes") lists every outcome of every eval with what a run
+produces for it and what it would take to produce the rest; `docs/ANALYSIS_PLAN.md`
 ("Limits of designed studies") is the binding list for designed studies.
 
 For the smoke test this means: an eval whose headline outcome is not produced gives the
 smoke test its tokens per reply, and the battery's report shows the sensitivity of the
 per-reply values a table does read (`pass_at_1` and the like), or nothing where there is
-none. The source-guessing evals (`source_guessing`, `source_guessing_self_report`) and
-`guesser_warmup` are tested by the analysis of a study without a design block, which the
-smoke files and the battery options are.
+none. `unpredictabench/ks100_pass_rate` needs 100 replies to a prompt; a smoke file that
+draws fewer gets the two distances of that eval and no pass rate. The source-guessing evals
+(`source_guessing`, `source_guessing_self_report`) and `guesser_warmup` are tested by the
+analysis of a study without a design block, which the smoke files and the battery options
+are.
 
 ### While it runs
 
