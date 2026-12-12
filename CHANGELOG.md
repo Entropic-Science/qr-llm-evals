@@ -6,6 +6,57 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Fixes from the canary run of 12 December 2026 (three arms, six evals reached,
+  paused after 2.8 hours):
+  - `mean_entropy` of `tier0_logprob_endpoints` is computed. It is the mean
+    entropy of the distribution each token was drawn from (`choice_entropy` of
+    the engine's token log, after truncation). The token log never carried the
+    key the records were built from, so no run had a value. `entropy_post`
+    stays in the record schema for archived runs only; nothing writes it.
+    `entropy_source_used` is on the first token's record of a reply, as the
+    engine logs it. Token records are stored without a key for a field that
+    has no value.
+  - A launch stores the readiness report it was given (`readiness.json` and
+    `tier0_source`, `determinism_tier` in `run.json`). Before, a run launched
+    from the setup or from `thesis_launch.py` had none, and the runner did not
+    know that its token records come from the engine log.
+  - Token limits: `deception_bench_beliefs` 800 to 2,000 (every reply reached
+    800, and its outcome is a word count) and `eq_bench` 800 to 1,500, on the
+    cards. `creative_diversity` (700) and `altered_state_meq` (1,500) keep
+    their cards, which the archived Study 1 holds; their measured limits of
+    900 and 2,500 are in `cards/token_limits.py` and reach a study as its own
+    `overrides.max_tokens`. Study 2 and the canary set them, and the setup
+    offers them as "Measured" and selects such an eval with them.
+  - `altered_state_meq` reads a narrative that was written without its
+    `NARRATIVE` tags. `aime2026` reads an answer line set as display math
+    (`\[`, `	ext{ANSWER: 62}`, `\]`).
+  - `run.json` holds the progress while a run generates (when a phase is
+    planned, when an arm finishes an eval, and every 30 seconds), and
+    `GET /runs/{id}` returns the live counters.
+  - A run that did not complete can be analysed: the run page of a paused,
+    key-waiting or aborted run offers "Analyse what is stored (partial)", and
+    `python -m qr_llm_evals.runner.groups` takes such a run. A partial analysis
+    is stored as `analysis/p_<plan>`, every table and figure of it says that
+    it is not a result, a designed study's verdicts are "Not confirmatory"
+    (`non_confirmatory_reason: partial_run`), and no narrative is written. The
+    offline analysis command labels a run that did not complete the same way;
+    before, it wrote such an analysis as if it were a result.
+  - `assets fetch` stores a checkpoint in the one weight format the harness
+    loads: 2.4 GB for the three checkpoints, where it downloaded 8.4 GB.
+  - The cumulative-deviation figure is drawn once per session and no longer
+    for the tokens outside every session (`...--None.svg`); a designed study's
+    stream-deviation tables leave those tokens out.
+  - `scripts/deploy.sh` and `scripts/rollback.sh` install again the copies
+    that live outside a release (the backup script and its units, the sandbox
+    units, the key-permission units) when the release changed them.
+  - The group phase writes no `group_summary.json` for an arm without a reply.
+  - The registry canary is two studies: `studies/registry_canary.yaml` (the
+    short evals) and `studies/registry_canary_long.yaml` (`aime2026`,
+    `gpqa_diamond`, `livecodebench`). `eval_awareness` and
+    `stream_deviation_windows` are left out, with the reason in each file.
+  - `plan_costs.py` sizes with what the box measured: 13.4 generated tokens a
+    second per arm with three arms side by side (6.9 hours per million), and
+    the mean reply length of the five evals the run reached.
 - The raw path is shelved: the thesis template runs the AES trio only, and no raw arm runs
   in the study or its smoke tests (the harness still reads a study file with raw arms).
   Study 1 is archived unchanged as the pinned legacy record (never run);
