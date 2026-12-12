@@ -10,9 +10,9 @@ by `scripts/export_schemas.py`; the SPA's typed client uses those, never a
 hand-copied type.
 
 This page covers the core routes, the pre-registration render, the analysis
-trigger and the public study artifacts. The supervised-session routes
-(`/sessions/*`, `POST /runs/{id}/sessions`) are not described here; their
-shapes are in the OpenAPI document.
+trigger and the public study artifacts. For the supervised-session routes
+(`/sessions/*`, `POST /runs/{id}/sessions`) it says who may call them
+("Supervised sessions" below); their shapes are in the OpenAPI document.
 
 ## Authentication
 
@@ -21,7 +21,7 @@ shapes are in the OpenAPI document.
 | `Authorization: Bearer qrs_…` | A signed-in account: the session token returned by `POST /auth/signup` or `POST /auth/login`; the server stores only its SHA-256 | `POST /auth/logout`, `GET /me`, `POST /me/key`, `POST /readiness`, `POST /runs` |
 | `Authorization: Bearer qrk_…` | Bare launch key (an api.entropic.science key, verified against the same keys file or by an edge probe — `QR_EVALS_KEY_VERIFY`). Accepted only when `QR_EVALS_ALLOW_KEY_LAUNCH=1`, for operator tooling: such a run has no owner, is not metered and bypasses token quotas. Off by default, in which case these routes answer `401` and ask for a session | `POST /readiness`, `POST /runs` |
 | `X-Host-Token: host_…` | The run's host: the random token returned **once** by `POST /runs`; the record stores only its SHA-256 | `POST /runs/{id}/control`, `POST /runs/{id}/keys` |
-| `X-Observer-Id` | A self-chosen observer id (localStorage; no account behind it) | observer routes (supervised mode) |
+| `X-Observer-Token: obst_…` | An observer of a supervised session (no account behind it): the random token the server issues at the observer's first join. The server keeps no copy. The observer's public id is `obs_` plus the first 32 hex characters of the token's SHA-256, so the token proves the id | `POST /sessions/{id}/presence`, `POST /sessions/{id}/questionnaire`; optional on `POST /sessions/{id}/join` and `POST /runs/{id}/sessions` to keep the id of an earlier sitting |
 
 An account is a username, a password (stored as an scrypt hash) and one linked
 api.entropic.science key. The key is verified when it is linked and then
@@ -60,7 +60,11 @@ validation, has the OpenAI-style shape:
 | Limit | Scope | Response |
 |---|---|---|
 | `QR_EVALS_MAX_ACTIVE_RUNS_PER_KEY` (default 1) active (not `complete`/`aborted`) runs | per launch key, which is also per account (one key links to one account) | `429` + `Retry-After: 60` |
-| Token bucket, 10 burst / 30 per minute sustained | per client IP (`CF-Connecting-IP`, else the last `X-Forwarded-For` hop, else peer) on the open `POST` routes (`/estimates`, later `/prereg/render`, `/sessions/{id}/join`), and separately on `/auth/signup` and `/auth/login`; `/auth/login` also per username | `429` + `Retry-After` |
+| Token bucket, 10 burst / 30 per minute sustained | per client IP (`CF-Connecting-IP`, else the last `X-Forwarded-For` hop, else peer) on the open `POST` routes (`/estimates`, later `/prereg/render`, `/sessions/{id}/join`), on the bundle download, and separately on `/auth/signup` and `/auth/login` | `429` + `Retry-After` |
+| The same bucket per username on `/auth/login` | every address the account has never signed in from shares it, so guesses against one account are slowed whatever addresses they come from. An address the account has signed up or signed in from (since the server last started) is not held back by it, so guessing in a user's name does not lock that user out of a browser they have used | `429` + `Retry-After` |
+| Open event streams: 256 on one run, 32 from one address, 1,024 on the server | `GET /runs/{id}/events` | `429` + `Retry-After: 15` |
+| Analyses of one run: 3 at once, then one every ten minutes; one analysis computes at a time on the server and the others wait as `queued` | `POST /runs/{id}/analyse` | `429` + `Retry-After` |
+| Request body: 2 MiB | every route | `413` |
 | `QR_EVALS_DEFAULT_TOKEN_QUOTA` (default 2 000 000; `0` = unlimited), or the per-account value an admin set | per account, lifetime, counting input + output tokens of calls on the qr-server engine only | `403` on `POST /runs` and `POST /readiness` when the budget is spent, or when a `full` run's estimate exceeds what is left; `403` on `start` / `resume`; a running run is paused when the budget reaches zero (`quota.exhausted` event). A study with no qr-server arm is never held back. Judge and narrative calls count too when the judge or narrative model is itself on the qr-server engine |
 | `QR_EVALS_MAX_INFLIGHT` (default 3) | global in-flight generations | enforced by the runner, not by HTTP |
 
@@ -94,7 +98,7 @@ validation, has the OpenAI-style shape:
 | GET | `/runs/{id}/health` | none | → `HealthSummary {run_id, study_id, state, checks_version, note, halts, cells, taints, tainted_samples, cautions, flag_kinds}` | What the run folder holds for each arm and eval, the stops of the run and the cautions. Open, like `GET /runs/{id}`: it holds counts and sentences the harness wrote, and nothing about the launching account. It works for a run in any state, also one that is still going. `404 param=run_id` for an unknown run. The answer is kept per run and computed again only after one of the run's files or its recorded progress changed, so the route can be polled. See "Result checks" below. |
 | POST | `/runs/{id}/control` | host | `{action: start \| pause \| resume \| abort}` → `RunControlResponse` | `start` (from `created`/`ready`) and `resume` (from `paused`) are the only ways into `running`; nothing auto-starts. `pause` takes effect at the next item boundary. Invalid transition → `409`. `resume` on a `needs_keys` run → `409` until keys are supplied. After a result check stopped the run, `resume` starts a new pass over the run (see "Result checks" below). While the requests that were under way when the check fired are still finishing, the run is `running` with the stop already in `run.halts`, and `resume` answers `409 param=action` with "a check has stopped this run and the samples that were already being generated are still finishing; resume once the run is paused". |
 | POST | `/runs/{id}/keys` | host | `{provider_keys}` → `RunKeysResponse` | Re-supply BYO keys (after a backend restart the run is `needs_keys`); the run becomes `paused` and can be resumed. On a run that is already `paused`, for example one a result check stopped because the judge refused its key, the key replaces the one the run holds, the state stays `paused` and `run.halts` is unchanged. Supplying a key never resumes a run. |
-| POST | `/runs/{id}/analyse` | host | → `202 AnalyseResponse {run_id, study_id, analysis_id, state}` | Starts the script analysis of a `complete` run in a worker thread; progress arrives as `analysis.progress` events. The plan is the one archived with the study (`prereg-plan.json`); for a study without a `design` block it is built and archived now if this is the study's first analysis. For a study with a `design` block the archived plan must have the plan hash the frozen pre-registration states, and a missing file is rebuilt only if the current eval registry still gives exactly that plan. `analysis_id` is `a_` plus the first 16 hex characters of the plan hash. `409` when the run is withdrawn, not `complete`, already `analysing`, or when the frozen plan cannot be read, is not the registered one, or is missing and cannot be rebuilt. For a study with a `design` block the analysis also writes the `decisions` table and, on a full run's first analysis, `run-order.json` beside `run.json`. |
+| POST | `/runs/{id}/analyse` | host | → `202 AnalyseResponse {run_id, study_id, analysis_id, state}` | Starts the script analysis of a `complete` run in a worker thread; progress arrives as `analysis.progress` events. The plan is the one archived with the study (`prereg-plan.json`); for a study without a `design` block it is built and archived now if this is the study's first analysis. For a study with a `design` block the archived plan must have the plan hash the frozen pre-registration states, and a missing file is rebuilt only if the current eval registry still gives exactly that plan. `analysis_id` is `a_` plus the first 16 hex characters of the plan hash. `409` when the run is withdrawn, not `complete`, already `analysing`, or when the frozen plan cannot be read, is not the registered one, or is missing and cannot be rebuilt. `403` when the launching account is disabled, its linked key stopped working, or (for a study whose summary is written on the qr-server engine, which is charged) its token quota is spent. `429` after several analyses of the run in a short time. When the summary model has answered, the run's provider keys are dropped from memory and `keys_present` becomes all false; they are kept when the model call failed, so the analysis can be started again. A later analysis whose summary model needs a key gets it through `POST /runs/{id}/keys`. For a study with a `design` block the analysis also writes the `decisions` table and, on a full run's first analysis, `run-order.json` beside `run.json`. |
 | GET | `/runs/{id}/events` | none | SSE | See below. |
 
 Run states: `created → running ⇄ paused → complete`, plus `needs_keys`
@@ -250,7 +254,9 @@ Only this route accepts a draft. `POST /runs`, `/prereg/render`,
 
 `Content-Type: text/event-stream`; frames are `event:` / `id:` / `data:` (JSON,
 one line). Open to viewers — it carries prompts, outputs and provenance, never
-keys.
+keys and never an observer's id, token or name. The number of open streams is
+limited (see "Quotas and rate limits"); a stream over a limit is refused with
+`429`.
 
 | Event | Data |
 |---|---|
@@ -260,17 +266,34 @@ keys.
 | `sample.delta` | `{sample_ref, text?, thinking?}` — coalesced to ≤ 20 Hz per stream |
 | `sample.finished` | `{sample_ref, finish_reason, tokens, tps, provenance, flags}`. `flags` is always present: one `{kind, detail, count}` for each result-check flag raised on the reply, its token records and its score, and an empty list for a sample without one. Flags on a judgement are not sent as events; they are in the health summary and in `flags.jsonl` |
 | `taint` | a `Taint` record |
-| `session.state`, `session.timer`, `observer.presence` | supervised mode |
+| `session.state`, `session.timer` | supervised mode |
+| `observer.presence` | `{session_id, count}`: the number of observers present changed. Who is present is in the answer to an observer's own `POST /sessions/{id}/presence` |
 | `check.stopped` | `{run_id, rule, scope, scope_id, phase, at, sentence, recovery, counts, causes, sample_refs, resumed_at}`: a result check stopped the run. The data are the stored stop (a `Halt`, see "Result checks" below) plus `run_id`; `resumed_at` is `null`. Sent once per stop, at the moment the rule fires. The `run.state` event with `paused` follows when the requests under way have finished |
 | `quota.exhausted` | `{run_id, limit, used}` — the owner's token quota ran out and the run was paused; resuming needs a higher quota |
-| `analysis.progress` | analysis phase; also the judge phase and the group phase of a run (`phase` is `judge` or `group`, with the arm, the eval and the counts) |
+| `analysis.progress` | analysis phase; also the judge phase and the group phase of a run (`phase` is `judge` or `group`, with the eval and the counts; the group phase also names the arm) |
 | `error` | `{sample_ref?, message, code?}` |
-| `resync` | `{dropped}` — the per-subscriber queue (2 000 events, drop-oldest) overflowed; refetch `GET /runs/{id}` |
+| `resync` | `{dropped}` — the stream's backlog (2 000 events, drop-oldest) overflowed; refetch `GET /runs/{id}` |
 
 A `: keep-alive` comment is written after 10 s of silence. The stream ends
 when the run reaches a terminal state (the bus closes) or the client
 disconnects. A run that is not live in this process (finished, or orphaned by
 a restart) still answers with its current `run.state` and then closes.
+
+## Supervised sessions
+
+| Route | Who | Notes |
+|---|---|---|
+| `POST /runs/{id}/sessions` | host (`X-Host-Token`) | Creates the next sitting. The host observes too: the answer carries `observer_token`, the host's observer token, and `session.host_observer_id`, the id derived from it. A host who presents the token of an earlier sitting as `X-Observer-Token` keeps that id. |
+| `POST /sessions/{id}/control` | host | `start`, `resume`, `stop_at_boundary`, `end_break`. |
+| `POST /sessions/{id}/join` | anybody with the join code (IP bucket) | `{join_code, display_name, consent: true}` → the `observer` record and `observer_token`. A browser without a token is issued one, and with it a new observer id. A browser that presents its token as `X-Observer-Token` (a reload, the next sitting) joins again under the id it had. A client cannot choose its id. |
+| `POST /sessions/{id}/presence` | observer (`X-Observer-Token`), or host | An observer's heartbeat, or with `{left: true}` their departure. The answer lists who is present. The host may only mark an observer as having left: `X-Host-Token`, the observer's id in `X-Observer-Id` and `{left: true}`; anything else from the host is `400`. |
+| `POST /sessions/{id}/questionnaire` | observer (`X-Observer-Token`) | One `pre` and one `post` questionnaire per observer and session. |
+
+An observer's id is public: it is in the session record, in
+`questionnaires.jsonl` and in the bundle. It lets nobody act as that observer,
+because every observer route asks for the token the id is derived from. `401`
+when the token is missing or is not an observer token; `403` when its observer
+has not joined this run.
 
 ## Result checks
 
@@ -465,7 +488,7 @@ All of these GET routes are unauthenticated under `/api/studies/{study_id}`.
 | (none) | Frozen study configuration, public run summaries (each with its `halts` and `checks_version`), the sample counts of each run under `health`, analysis IDs keyed by run, withdrawal status. |
 | `/prereg.md` | Exact archived preregistration Markdown download. |
 | `/LICENSE-data` | Archived data licence download (CC BY 4.0; prose is CC BY-SA 4.0). |
-| `/bundle.tar.zst` | Complete retained bundle, including withdrawn runs. With `?parts=slim`, the same without the token records (`tier0.jsonl`) and the Inspect logs (`*.eval`), and with a `SLIM.md` at its root that says so; the file is named `<study_id>-slim.tar.zst`. Any other value of `parts` but `all` answers `400`. |
+| `/bundle.tar.zst` | Complete retained bundle, including withdrawn runs. The archive is built once for each state of the study and kept under `<QR_EVALS_DATA_DIR>/_cache/bundles/`; a download is that file, served with `Content-Length` and byte ranges. The first download after the study changed waits for the build (minutes for a large study), downloads that arrive meanwhile share it, and the server builds one bundle at a time. Limited per address (see "Quotas and rate limits"). With `?parts=slim`, the same without the token records (`tier0.jsonl`) and the Inspect logs (`*.eval`), and with a `SLIM.md` at its root that says so; the file is named `<study_id>-slim.tar.zst`. Any other value of `parts` but `all` answers `400`. |
 | `/analysis/{analysis_id}/index` | Archived `plan`, `manifest`, table and figure stems, actual sample provenance counts by arm and source label, and the analysed run's sample counts under `health`. See "Counts on the study routes" above. |
 | `/analysis/{analysis_id}/plan.json` | Frozen statistical plan, including the claim rule. |
 | `/analysis/{analysis_id}/manifest.json` | Reproducibility manifest and narrative publication gate. |

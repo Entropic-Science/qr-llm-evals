@@ -42,6 +42,8 @@ DEFAULT_TOP_LOGPROBS: int = 20
 #: generated token, so the stream grows linearly with it; the engine's own
 #: ``--max-logprobs`` must be raised to at least the configured value.
 MAX_TOP_LOGPROBS: int = 1000
+#: The most judge calls the judge phase runs at a time, whatever is configured.
+MAX_JUDGE_CONCURRENCY: int = 16
 
 
 def _env_str(env: _Env, name: str, default: str) -> str:
@@ -116,6 +118,15 @@ class Settings(BaseModel):
     keys_file: str
     max_active_runs_per_key: int = Field(ge=1)
     max_inflight: int = Field(ge=1)
+    judge_concurrency: int = Field(
+        default=4,
+        ge=1,
+        le=MAX_JUDGE_CONCURRENCY,
+        description=(
+            "Judge calls under way at a time in the judge phase. It changes how long the "
+            "phase takes, never the order in which replies are judged or stored."
+        ),
+    )
 
     # ── user accounts ─────────────────────────────────────────────────────
     signup_enabled: bool = Field(description="Whether POST /auth/signup accepts new accounts.")
@@ -258,6 +269,12 @@ def load_settings(env: _Env | None = None) -> Settings:
             missing.append("QR_EVALS_SMTP_PASSWORD_FILE")
         if missing:
             raise SystemExit(f"QR_EVALS_MAIL_ENABLED=1 needs {', '.join(missing)}")
+    judge_concurrency = _env_int(e, "QR_EVALS_JUDGE_CONCURRENCY", 4)
+    if not 1 <= judge_concurrency <= MAX_JUDGE_CONCURRENCY:
+        raise SystemExit(
+            f"QR_EVALS_JUDGE_CONCURRENCY={judge_concurrency} must be between 1 and "
+            f"{MAX_JUDGE_CONCURRENCY}"
+        )
     return Settings(
         vllm_origin=normalise_origin(_env_str(e, "QR_EVALS_VLLM_ORIGIN", "http://127.0.0.1:8000")),
         edge_origin=normalise_origin(_env_str(e, "QR_EVALS_EDGE_ORIGIN", "http://127.0.0.1:8820")),
@@ -265,6 +282,7 @@ def load_settings(env: _Env | None = None) -> Settings:
         keys_file=_env_str(e, "QR_EVALS_KEYS_FILE", "/etc/qr-llm-api/api-keys.json"),
         max_active_runs_per_key=_env_int(e, "QR_EVALS_MAX_ACTIVE_RUNS_PER_KEY", 1),
         max_inflight=_env_int(e, "QR_EVALS_MAX_INFLIGHT", 3),
+        judge_concurrency=judge_concurrency,
         signup_enabled=_env_bool(e, "QR_EVALS_SIGNUP_ENABLED", True),
         allow_key_launch=_env_bool(e, "QR_EVALS_ALLOW_KEY_LAUNCH", False),
         session_ttl_hours=_env_int(e, "QR_EVALS_SESSION_TTL_HOURS", 168),

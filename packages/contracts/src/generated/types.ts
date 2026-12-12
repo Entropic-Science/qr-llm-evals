@@ -317,6 +317,9 @@ export interface Conditioning {
  */
 export interface JudgeSpec {
   provider?: "anthropic";
+  /**
+   * The exact model id sent with every judge call. A study with a design or a conditioning block must name one that cannot move: a dated snapshot (-YYYYMMDD) or an id the provider publishes as fixed.
+   */
   model?: string;
   /**
    * Sampling temperature sent with each judge call; None sends none. Current Claude models reject the parameter, so it is only for older models that accept it.
@@ -521,6 +524,9 @@ export interface Judge {
    * Judge model; 'study_judge' resolves to the study's shared judge.
    */
   model?: string | null;
+  /**
+   * Must be 0 for an LLM judge. A judge model the eval names itself is called at it; the study's shared judge is sent a temperature only when the study sets one.
+   */
   temperature?: number | null;
   /**
    * Repo-relative rubric path.
@@ -985,6 +991,10 @@ export interface JudgeRow {
   sample_ref: string;
   judge_id: string;
   model: string;
+  /**
+   * The model id the judge's API named in its reply. `model` is the id the harness asked for; the two differ when the provider resolved the request to another model. Empty when no reply came, when the API named none, and on rows written before the field.
+   */
+  served_model?: string | null;
   rubric_hash: string;
   score?: number | null;
   /**
@@ -1774,7 +1784,6 @@ export interface JudgeCheckResponse {
 export interface CreateSessionRequest {
   display: "single" | "tiled";
   intention: string;
-  host_observer_id?: string;
   host_display_name?: string;
 }
 /**
@@ -1787,6 +1796,7 @@ export interface SessionView {
   join_code: string;
   questionnaires_hash: string;
   target_pool_hash: string;
+  observer_token: string;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -1811,7 +1821,6 @@ export interface SessionControlResponse {
 export interface SessionJoinRequest {
   join_code: string;
   display_name: string;
-  observer_id?: string | null;
   consent: true;
 }
 /**
@@ -1822,6 +1831,7 @@ export interface SessionJoinResponse {
   observer: Observer;
   session_id: string;
   pre_required?: boolean;
+  observer_token: string;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema

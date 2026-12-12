@@ -5,6 +5,7 @@
     <root>/
     ├── index.sqlite                      the SQLite index (rebuildable; never exported)
     ├── _quarantine/<date>/…              invalidated artifacts, moved never deleted
+    ├── _cache/bundles/<study_id>/…       built bundles (derived; rebuilt when a study changes)
     └── studies/<study_id>/
         ├── study.json · prereg.md · prereg.sha256 · expectations.md · LICENSE-data · README.md
         └── runs/<run_id>/
@@ -28,6 +29,7 @@ from pathlib import Path
 INDEX_DB_NAME = "index.sqlite"
 STUDIES_DIR = "studies"
 QUARANTINE_DIR = "_quarantine"
+CACHE_DIR = "_cache"
 
 _SEGMENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
@@ -207,6 +209,11 @@ class DataRoot:
     def quarantine_dir(self) -> Path:
         return self.path / QUARANTINE_DIR
 
+    @property
+    def bundle_cache_dir(self) -> Path:
+        """Built bundles, outside ``studies/`` so that no bundle holds one."""
+        return self.path / CACHE_DIR / "bundles"
+
     def study(self, study_id: str) -> StudyDir:
         return StudyDir(self.studies_dir / safe_segment(study_id, what="study_id"))
 
@@ -225,6 +232,7 @@ class DataRoot:
 
 
 __all__ = [
+    "CACHE_DIR",
     "INDEX_DB_NAME",
     "QUARANTINE_DIR",
     "STUDIES_DIR",

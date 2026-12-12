@@ -341,7 +341,14 @@ def test_sandbox_units_isolate_the_program(task: Any) -> None:
     assert service["ExecStart"].startswith("/usr/bin/python3 -I ")
     assert worker_path == "/opt/qr-llm-evals/current/evals/livecodebench/sandbox_worker.py"
     assert (REPO_ROOT / "evals" / CARD / "sandbox_worker.py").is_file()
-    for option in ("DynamicUser", "PrivateNetwork", "PrivateTmp", "ProtectHome", "NoNewPrivileges"):
+    for option in (
+        "DynamicUser",
+        "PrivateNetwork",
+        "PrivateTmp",
+        "PrivateIPC",
+        "ProtectHome",
+        "NoNewPrivileges",
+    ):
         assert service[option] == "yes", option
     assert service["ProtectSystem"] == "strict" and service["CapabilityBoundingSet"] == ""
     assert service["RestrictAddressFamilies"] == "none"

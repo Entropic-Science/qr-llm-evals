@@ -14,7 +14,7 @@ export const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.r
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string | null, readonly type?: string | null, readonly param?: string | null) { super(message); this.name = "ApiError"; }
 }
-type Headers = { bearer?: string; hostToken?: string; observerId?: string };
+type Headers = { bearer?: string; hostToken?: string; observerToken?: string | undefined; observerId?: string };
 type ErrorEnvelope = { error?: { message?: string; code?: string | null; type?: string | null; param?: string | null } };
 
 export async function apiFetch<Response, Body = never>(path: string, options: { method?: "GET" | "POST"; body?: Body; auth?: Headers; signal?: AbortSignal } = {}): Promise<Response> {
@@ -22,6 +22,7 @@ export async function apiFetch<Response, Body = never>(path: string, options: { 
   if (options.body !== undefined) headers.set("Content-Type", "application/json");
   if (options.auth?.bearer) headers.set("Authorization", `Bearer ${options.auth.bearer}`);
   if (options.auth?.hostToken) headers.set("X-Host-Token", options.auth.hostToken);
+  if (options.auth?.observerToken) headers.set("X-Observer-Token", options.auth.observerToken);
   if (options.auth?.observerId) headers.set("X-Observer-Id", options.auth.observerId);
   const init: RequestInit = { method: options.method ?? (options.body === undefined ? "GET" : "POST"), headers };
   if (options.body !== undefined) init.body = JSON.stringify(options.body);
@@ -72,11 +73,16 @@ export const api = {
   analyseRun: (runId: string, hostToken: string) => apiFetch<AnalyseResponse>(`/api/runs/${encodeURIComponent(runId)}/analyse`, { method: "POST", auth: { hostToken } }),
   controlRun: (runId: string, body: RunControlRequest, hostToken: string) => apiFetch<RunControlResponse, RunControlRequest>(`/api/runs/${encodeURIComponent(runId)}/control`, { body, auth: { hostToken } }),
   supplyKeys: (runId: string, body: RunKeysRequest, hostToken: string) => apiFetch<RunKeysResponse, RunKeysRequest>(`/api/runs/${encodeURIComponent(runId)}/keys`, { body, auth: { hostToken } }),
-  createSession: (runId: string, body: CreateSessionRequest, hostToken: string) => apiFetch<SessionView, CreateSessionRequest>(`/api/runs/${encodeURIComponent(runId)}/sessions`, { body, auth: { hostToken } }),
+  /** The host observes too: with the observer token this browser already holds, the host keeps the observer ID of the earlier sitting. */
+  createSession: (runId: string, body: CreateSessionRequest, hostToken: string, observerToken?: string) => apiFetch<SessionView, CreateSessionRequest>(`/api/runs/${encodeURIComponent(runId)}/sessions`, { body, auth: { hostToken, observerToken } }),
   controlSession: (sessionId: string, body: SessionControlRequest, hostToken: string) => apiFetch<SessionControlResponse, SessionControlRequest>(`/api/sessions/${encodeURIComponent(sessionId)}/control`, { body, auth: { hostToken } }),
-  joinSession: (sessionId: string, body: SessionJoinRequest) => apiFetch<SessionJoinResponse, SessionJoinRequest>(`/api/sessions/${encodeURIComponent(sessionId)}/join`, { body }),
-  presence: (sessionId: string, body: SessionPresenceRequest, observerId: string) => apiFetch<SessionPresenceResponse, SessionPresenceRequest>(`/api/sessions/${encodeURIComponent(sessionId)}/presence`, { body, auth: { observerId } }),
-  questionnaire: (sessionId: string, body: SessionQuestionnaireRequest, observerId: string) => apiFetch<Questionnaire, SessionQuestionnaireRequest>(`/api/sessions/${encodeURIComponent(sessionId)}/questionnaire`, { body, auth: { observerId } }),
+  /** Joins a session. The answer carries the observer token every later request of this observer presents. */
+  joinSession: (sessionId: string, body: SessionJoinRequest, observerToken?: string) => apiFetch<SessionJoinResponse, SessionJoinRequest>(`/api/sessions/${encodeURIComponent(sessionId)}/join`, { body, auth: { observerToken } }),
+  /** An observer's own heartbeat or departure; the answer lists who is present. */
+  presence: (sessionId: string, body: SessionPresenceRequest, observerToken: string) => apiFetch<SessionPresenceResponse, SessionPresenceRequest>(`/api/sessions/${encodeURIComponent(sessionId)}/presence`, { body, auth: { observerToken } }),
+  /** The host marks an observer as having left. The host can do nothing else in an observer's name. */
+  markObserverLeft: (sessionId: string, observerId: string, hostToken: string) => apiFetch<SessionPresenceResponse, SessionPresenceRequest>(`/api/sessions/${encodeURIComponent(sessionId)}/presence`, { body: { left: true }, auth: { hostToken, observerId } }),
+  questionnaire: (sessionId: string, body: SessionQuestionnaireRequest, observerToken: string) => apiFetch<Questionnaire, SessionQuestionnaireRequest>(`/api/sessions/${encodeURIComponent(sessionId)}/questionnaire`, { body, auth: { observerToken } }),
 };
 
 export const RUN_EVENT_TYPES = ["run.state", "run.progress", "sample.started", "sample.delta", "sample.finished", "taint", "session.state", "session.timer", "observer.presence", "analysis.progress", "quota.exhausted", "check.stopped", "error", "resync"] as const;

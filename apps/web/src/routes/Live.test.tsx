@@ -1,6 +1,6 @@
 import type { RunView, SessionView } from "@qr-evals/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { halt, runView } from "../components/run/checks-fixture";
 import { clearHostToken, setHostToken } from "../lib/host-token";
@@ -8,7 +8,9 @@ import { Live } from "./Live";
 
 const RUN_ID = "run-fixture";
 const SESSION_KEY = `qr-evals.live-session.v1.${RUN_ID}`;
-const session: SessionView = {
+const OBSERVER_TOKEN = `obst_${"h".repeat(43)}`;
+/** What the page keeps of a session: not the observer token, which has its own place in storage. */
+const session: Omit<SessionView, "observer_token"> = {
   session: { session_id: "ses-1", run_id: RUN_ID, index: 0, display: "single", target_s: 600, host_observer_id: "obs-host", target: null },
   state: "running",
   join_code: "JOIN42",
@@ -32,6 +34,11 @@ function memoryStorage(): Storage {
 }
 
 let view: RunView;
+let present: { observer_id: string; name: string }[];
+/** The requests the page made to the presence route, with the headers that say who asked. */
+function presenceCalls() {
+  return vi.mocked(fetch).mock.calls.filter(([input]) => String(input).includes("/presence")).map(([, init]) => ({ headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) as unknown }));
+}
 function renderLive() {
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Live params={{ runId: RUN_ID }} /></QueryClientProvider>);
 }
@@ -40,11 +47,12 @@ const line = () => screen.queryByRole("alert");
 beforeEach(() => {
   FakeEventSource.instances = [];
   view = runView({ state: "running" }, { live: true });
+  present = [];
   setHostToken(RUN_ID, "host-token");
   vi.stubGlobal("localStorage", memoryStorage());
   localStorage.setItem(SESSION_KEY, JSON.stringify(session));
   vi.stubGlobal("EventSource", FakeEventSource);
-  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input).includes("/presence") ? new Response(JSON.stringify({ observers: [] })) : new Response(JSON.stringify(view))));
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input).includes("/presence") ? new Response(JSON.stringify({ session_id: "ses-1", present })) : new Response(JSON.stringify(view))));
 });
 afterEach(() => { cleanup(); clearHostToken(RUN_ID); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -129,5 +137,43 @@ describe("Live page: a stop by a check", () => {
     expect(line()).not.toBeInTheDocument();
     act(() => FakeEventSource.instances[0]!.emit("check.stopped", { run_id: RUN_ID, rule: "generation_errors" }));
     expect(line()).not.toBeInTheDocument();
+  });
+});
+
+// Audit S-03: the event stream is open to anybody, so it says how many observers are present and not who. The
+// host's page asks with the host's own observer token, and acts for another observer only to mark them as gone.
+describe("Live page: who is present", () => {
+  beforeEach(() => { localStorage.setItem("qr-evals.observer-token.v1", OBSERVER_TOKEN); });
+
+  it("asks who is present when the stream says the number changed, and takes no name from the stream", async () => {
+    renderLive();
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    await waitFor(() => expect(presenceCalls().length).toBeGreaterThan(0));
+    expect(presenceCalls()[0]!.headers.get("X-Observer-Token")).toBe(OBSERVER_TOKEN);
+    expect(presenceCalls()[0]!.headers.get("X-Observer-Id")).toBeNull();
+    expect(screen.getByText("0 present")).toBeInTheDocument();
+
+    const before = presenceCalls().length;
+    present = [{ observer_id: "obs-host", name: "Host" }, { observer_id: "obs-ada", name: "Ada" }];
+    act(() => FakeEventSource.instances[0]!.emit("observer.presence", { session_id: "ses-1", count: 2, present: [{ observer_id: "obs-eve", name: "Eve" }] }));
+    expect(await screen.findByText("Ada")).toBeInTheDocument();
+    expect(screen.getByText("2 present")).toBeInTheDocument();
+    expect(screen.queryByText("Eve")).not.toBeInTheDocument();
+    expect(presenceCalls().length).toBe(before + 1);
+    // An event of another session changes nothing here.
+    act(() => FakeEventSource.instances[0]!.emit("observer.presence", { session_id: "ses-other", count: 9 }));
+    expect(presenceCalls().length).toBe(before + 1);
+  });
+
+  it("marks an observer as having left with the host token, never with that observer's token", async () => {
+    present = [{ observer_id: "obs-host", name: "Host" }, { observer_id: "obs-ada", name: "Ada" }];
+    renderLive();
+    const row = (await screen.findByText("Ada")).closest("li")!;
+    fireEvent.click(within(row).getByRole("button", { name: "Mark left" }));
+    await waitFor(() => expect(presenceCalls().some((call) => call.headers.get("X-Observer-Id") === "obs-ada")).toBe(true));
+    const marked = presenceCalls().find((call) => call.headers.get("X-Observer-Id") === "obs-ada")!;
+    expect(marked.headers.get("X-Host-Token")).toBe("host-token");
+    expect(marked.headers.get("X-Observer-Token")).toBeNull();
+    expect(marked.body).toEqual({ left: true });
   });
 });

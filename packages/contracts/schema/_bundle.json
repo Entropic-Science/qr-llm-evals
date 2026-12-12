@@ -1536,13 +1536,6 @@
           "title": "Intention",
           "type": "string"
         },
-        "host_observer_id": {
-          "default": "host",
-          "maxLength": 128,
-          "minLength": 1,
-          "title": "Host Observer Id",
-          "type": "string"
-        },
         "host_display_name": {
           "default": "Host",
           "maxLength": 64,
@@ -3433,6 +3426,7 @@
             }
           ],
           "default": null,
+          "description": "Must be 0 for an LLM judge. A judge model the eval names itself is called at it; the study's shared judge is sent a temperature only when the study sets one.",
           "title": "Temperature"
         },
         "rubric": {
@@ -3551,6 +3545,20 @@
           "title": "Model",
           "type": "string"
         },
+        "served_model": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The model id the judge's API named in its reply. `model` is the id the harness asked for; the two differ when the provider resolved the request to another model. Empty when no reply came, when the API named none, and on rows written before the field.",
+          "title": "Served Model"
+        },
         "rubric_hash": {
           "pattern": "^[0-9a-f]{64}$",
           "title": "Rubric Hash",
@@ -3666,6 +3674,7 @@
         },
         "model": {
           "default": "claude-haiku-5-5",
+          "description": "The exact model id sent with every judge call. A study with a design or a conditioning block must name one that cannot move: a dated snapshot (-YYYYMMDD) or an id the provider publishes as fixed.",
           "minLength": 1,
           "title": "Model",
           "type": "string"
@@ -6002,19 +6011,6 @@
           "title": "Display Name",
           "type": "string"
         },
-        "observer_id": {
-          "anyOf": [
-            {
-              "maxLength": 128,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Observer Id"
-        },
         "consent": {
           "const": true,
           "title": "Consent",
@@ -6043,11 +6039,16 @@
           "default": true,
           "title": "Pre Required",
           "type": "boolean"
+        },
+        "observer_token": {
+          "title": "Observer Token",
+          "type": "string"
         }
       },
       "required": [
         "observer",
-        "session_id"
+        "session_id",
+        "observer_token"
       ],
       "title": "SessionJoinResponse",
       "type": "object"
@@ -6159,6 +6160,10 @@
         "target_pool_hash": {
           "title": "Target Pool Hash",
           "type": "string"
+        },
+        "observer_token": {
+          "title": "Observer Token",
+          "type": "string"
         }
       },
       "required": [
@@ -6166,7 +6171,8 @@
         "state",
         "join_code",
         "questionnaires_hash",
-        "target_pool_hash"
+        "target_pool_hash",
+        "observer_token"
       ],
       "title": "SessionView",
       "type": "object"

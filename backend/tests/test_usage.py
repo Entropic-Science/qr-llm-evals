@@ -640,6 +640,8 @@ async def test_spent_quota_does_not_block_a_study_that_costs_nothing(tmp_path: P
         )
         assert readiness.status_code == 403 and "quota" in readiness.json()["error"]["message"]
 
+        # The host of a custom model is looked up; a test asks no real name server.
+        site.h.state.resolve_host = lambda _host: ["93.184.216.34"]
         external = _external_study(_custom("https://llm.example.org/v1"))
         free = await site.launch(alice, config=external)
         assert free.status_code == 201, free.text

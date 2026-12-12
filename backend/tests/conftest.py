@@ -7,7 +7,11 @@ the suite is green on a developer laptop with no on-box services.
 
 from __future__ import annotations
 
+import threading
+
 import pytest
+
+from qr_llm_evals.client import anthropic_judge
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -57,3 +61,33 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     for item in items:
         if "live" in item.keywords:
             item.add_marker(skip_live)
+
+
+class JudgeClock:
+    """Stands in for the judge client's clock: a wait takes no time and is written down."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.waits: list[float] = []
+        self._lock = threading.Lock()
+
+    def sleep(self, seconds: float) -> None:
+        with self._lock:
+            self.waits.append(seconds)
+            self.now += seconds
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+@pytest.fixture(autouse=True)
+def judge_clock(monkeypatch: pytest.MonkeyPatch) -> JudgeClock:
+    """A judge call that is tried again waits on this clock, so no test sleeps.
+
+    The judge client waits minutes for a rate limit or a failing provider.
+    Every test gets the fake clock, also one that does not ask for it.
+    """
+    clock = JudgeClock()
+    monkeypatch.setattr(anthropic_judge, "_sleep", clock.sleep)
+    monkeypatch.setattr(anthropic_judge, "_monotonic", clock.monotonic)
+    return clock

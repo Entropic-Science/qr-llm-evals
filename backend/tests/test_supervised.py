@@ -19,7 +19,7 @@ from qr_llm_evals.keys.verify import FileKeyVerifier
 from qr_llm_evals.models.schema import StudyConfig
 from qr_llm_evals.store import Run, Store
 from qr_llm_evals.supervised.boundary import BoundaryEstimator, should_dispatch
-from qr_llm_evals.supervised.groups import JOIN_ALPHABET, new_join_code
+from qr_llm_evals.supervised.groups import JOIN_ALPHABET, new_join_code, observer_id_for
 from qr_llm_evals.supervised.questionnaires import (
     QuestionnaireGate,
     load_questionnaires,
@@ -288,6 +288,9 @@ async def test_session_routes_enforce_host_and_observer_gates(tmp_path: Path) ->
         assert created.status_code == 201, created.text
         session_id = created.json()["session"]["session_id"]
         assert len(created.json()["join_code"]) == 8
+        host = {"X-Observer-Token": created.json()["observer_token"]}
+        host_id = created.json()["session"]["host_observer_id"]
+        assert host_id == observer_id_for(host["X-Observer-Token"])
         blocked = await client.post(
             f"/api/sessions/{session_id}/control",
             json={"action": "start"},
@@ -300,7 +303,7 @@ async def test_session_routes_enforce_host_and_observer_gates(tmp_path: Path) ->
                 "phase": "pre",
                 "answers": {"influence_belief": 4, "calmness": 3, "focus": 5},
             },
-            headers={"X-Observer-Id": "host"},
+            headers=host,
         )
         assert pre.status_code == 200, pre.text
         started = await client.post(
@@ -312,10 +315,10 @@ async def test_session_routes_enforce_host_and_observer_gates(tmp_path: Path) ->
         heartbeat = await client.post(
             f"/api/sessions/{session_id}/presence",
             json={},
-            headers={"X-Observer-Id": "host"},
+            headers=host,
         )
         assert heartbeat.status_code == 200
-        assert heartbeat.json()["present"][0]["observer_id"] == "host"
+        assert heartbeat.json()["present"][0]["observer_id"] == host_id
 
 
 def test_questionnaire_gate_allows_explicit_departure() -> None:

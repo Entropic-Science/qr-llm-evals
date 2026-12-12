@@ -24,12 +24,15 @@ from qr_llm_evals.runner.orchestrator import Orchestrator
 from qr_llm_evals.runner.watchdog import Watched
 from qr_llm_evals.store import Run, RunStore, Store
 from qr_llm_evals.store.artifacts import iter_jsonl
+from qr_llm_evals.supervised.groups import observer_id_for
 from qr_llm_evals.supervised.session import SessionController
 from stub_engine import StubEngine
 from test_supervised import CARD_FIXTURES, NOW, ROOT, _study
 
 HOST = {"X-Host-Token": "integration_host"}
-OBSERVER = {"X-Observer-Id": "host"}
+#: The host's observer token: presented when a session is created, so the host keeps one id.
+OBSERVER = {"X-Observer-Token": "obst_" + "h" * 43}
+HOST_OBSERVER_ID = observer_id_for(OBSERVER["X-Observer-Token"])
 PRE = {"influence_belief": 4, "calmness": 3, "focus": 3}
 POST = {"meaningful_coincidence": 1, "unusual_relevance": 1, "surprise": 1}
 
@@ -57,7 +60,7 @@ class Harness:
     async def session(self, *, display: str = "single") -> SessionController:
         response = await self.client.post(
             "/api/runs/run/sessions",
-            headers=HOST,
+            headers={**HOST, **OBSERVER},
             json={"display": display, "intention": "Observe the synthetic sequence"},
         )
         assert response.status_code == 201, response.text
@@ -172,7 +175,7 @@ async def test_production_dispatch_boundaries_and_multi_sitting_resume(
         # admission here, not the elapsed-time tick. Keep the observer present.
         cutoff = first._session_start_perf + first.record.target_s - 0.001
         first.perf = lambda: cutoff
-        first.presence.heartbeat("host", "Host", cutoff)
+        first.presence.heartbeat(HOST_OBSERVER_ID, "Host", cutoff)
     await eventually(lambda: first.state == "break")
     if boundary == "natural":
         assert first.record.overrun_s < 0
@@ -245,7 +248,7 @@ async def test_no_host_or_post_gate_bypass(harness: Harness) -> None:
     assert response.status_code == 409
 
     # Expired host presence cannot turn the pre gate into an empty-set success.
-    first.presence.mark_left("host", time.monotonic())
+    first.presence.mark_left(HOST_OBSERVER_ID, time.monotonic())
     await h.session_control(first, "start", 409)
     response = await h.client.post(
         "/api/runs/run/sessions", headers=HOST, json={"display": "single", "intention": "bypass"}
@@ -315,18 +318,18 @@ async def test_runtime_timers_and_late_observer_pre_gate(harness: Harness) -> No
         json={
             "join_code": controller.join_code,
             "display_name": "Late observer",
-            "observer_id": "late",
             "consent": True,
         },
     )
     assert response.status_code == 201, response.text
+    late = {"X-Observer-Token": response.json()["observer_token"]}
     await eventually(lambda: bool(h.run_store.completed_refs("qrng_supervised", "stub_free")))
     count = len(h.supervised_requests())
     await asyncio.sleep(0.2)
     assert len(h.supervised_requests()) == count, "late observer's missing pre was ignored"
     response = await h.client.post(
         path + "/questionnaire",
-        headers={"X-Observer-Id": "late"},
+        headers=late,
         json={"phase": "pre", "answers": PRE},
     )
     assert response.status_code == 200, response.text

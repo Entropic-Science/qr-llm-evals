@@ -12,5 +12,7 @@ export default defineConfig({
       "/api": { target: "http://127.0.0.1:8830", changeOrigin: true },
     },
   },
-  build: { outDir: "dist", sourcemap: true },
+  // No source maps in the deployed build: the source is public in the repository, and a
+  // map only adds bytes and a second copy of it on the site.
+  build: { outDir: "dist", sourcemap: false },
 });

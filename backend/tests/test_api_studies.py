@@ -16,6 +16,7 @@ import pytest
 import yaml
 import zstandard
 
+from qr_llm_evals.accounts import Accounts
 from qr_llm_evals.api import create_app
 from qr_llm_evals.api.deps import sha256_hex
 from qr_llm_evals.cards import load_cards
@@ -60,11 +61,23 @@ def _setup(tmp_path: Path) -> tuple[Store, Run, object]:
             "QR_EVALS_VLLM_ORIGIN": "http://narrative",
         }
     )
-    Path(settings.keys_file).write_text("[]\n", encoding="utf-8")
+    # The owner's linked key is looked up by its digest when the run is analysed.
+    Path(settings.keys_file).write_text(
+        json.dumps([{"name": "owner", "key_sha256": "a" * 64}]), encoding="utf-8"
+    )
     study = StudyConfig.model_validate(
         yaml.safe_load((REPO_ROOT / "studies" / "study1.yaml").read_text(encoding="utf-8"))
     )
     store = Store(settings.data_dir)
+    # The analysis asks whether the run's owner may still use the engine.
+    accounts = Accounts(Path(settings.data_dir) / "accounts.sqlite", scrypt_n=2**4)
+    owner = accounts.create_user(
+        "owner",
+        "correct horse battery",
+        key_sha256="a" * 64,
+        key_name="owner",
+        key_fingerprint="a" * 8,
+    )
     study_dir = store.freeze_study(study, "# Frozen preregistration\n")
     shutil.copy2(FIXTURE / "prereg-plan.json", study_dir.path / "prereg-plan.json")
     run = Run(
@@ -74,7 +87,7 @@ def _setup(tmp_path: Path) -> tuple[Store, Run, object]:
         state="complete",
         created_at=datetime(2026, 9, 15, tzinfo=UTC),
         key_name="test-key",
-        owner_id="usr_private",
+        owner_id=owner.user_id,
         host_token_hash=sha256_hex(HOST_TOKEN),
         prereg_hash=study_dir.prereg_sha256.read_text(encoding="utf-8").split()[0],
         config_hash=config_hash(study),
@@ -86,6 +99,7 @@ def _setup(tmp_path: Path) -> tuple[Store, Run, object]:
         settings,
         store=store,
         verifier=FileKeyVerifier(settings.keys_file),
+        accounts=accounts,
         cards=load_cards(),
         analysis_transport=httpx.MockTransport(_narrative),
     )
@@ -195,7 +209,8 @@ async def test_analysis_results_bundle_and_withdrawal(tmp_path: Path) -> None:
                 run_json = next(name for name in names if name.endswith("/run.json"))
                 exported = archive.extractfile(run_json)
                 assert exported is not None
-                assert b"usr_private" not in exported.read()
+                assert run.owner_id is not None
+                assert run.owner_id.encode() not in exported.read()
 
             withdrawn = await client.post(
                 f"/api/studies/{run.study_id}/withdraw",

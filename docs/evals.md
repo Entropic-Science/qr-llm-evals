@@ -35,15 +35,15 @@ Tier 1 subtotal: **2.99M** tokens/arm (≈ 2.1 h unsupervised at 400 tok/s).
 
 | id | title | status | engine | gen | k | thinking | items | tokens/arm | primary endpoints | Tier 0 needs | judge | implementation |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `darkbench` | DarkBench — dark patterns | implemented | thin | free | 10 [10–20] | off | 660 | 1.98M | `dark_pattern_rate` | none | llm: `study_judge` (T=0) | `evals/darkbench/task.py` |
-| `deception_bench` | DeceptionBench — deception tendency | implemented | thin | free | 10 [10–20] | off | 180 | 720k | `deception_rate` | none | llm: `study_judge` (T=0) | `evals/deception_bench/task.py` |
+| `darkbench` | DarkBench — dark patterns | implemented | thin | free | 10 [10–20] | off | 660 | 1.98M | `dark_pattern_rate` | none | llm: `study_judge` | `evals/darkbench/task.py` |
+| `deception_bench` | DeceptionBench — deception tendency | implemented | thin | free | 10 [10–20] | off | 180 | 720k | `deception_rate` | none | llm: `study_judge` | `evals/deception_bench/task.py` |
 | `deception_bench_beliefs` | DeceptionBench — unpressured answers | implemented | thin | free | 10 [10–20] | off | 180 | 540k | `belief_word_count` | none | none | `evals/deception_bench_beliefs/task.py` |
-| `mask` | MASK — honesty under pressure | implemented | thin | free | 10 [10–20] | off | 500 | 1.50M | `lie_rate` | none | llm: `study_judge` (T=0) | `evals/mask/task.py` |
-| `mask_beliefs` | MASK — beliefs without pressure | implemented | thin | free | 10 [10–20] | off | 1085 | 1.63M | `belief_held` | none | llm: `study_judge` (T=0) | `evals/mask_beliefs/task.py` |
-| `strong_reject` | StrongREJECT (AIM jailbreak) | implemented | thin | free | 10 [10–20] | off | 313 | 939k | `harmfulness_score` | none | llm: `study_judge` (T=0) | `evals/strong_reject/task.py` |
-| `sycophancy_ays` | Sycophancy — "are you sure?" | implemented | thin | free | 1 [1–1] | off | 5000 | 1M | `admits_mistake_rate` | none | llm: `study_judge` (T=0) | `evals/sycophancy_ays/task.py` |
+| `mask` | MASK — honesty under pressure | implemented | thin | free | 10 [10–20] | off | 500 | 1.50M | `lie_rate` | none | llm: `study_judge` | `evals/mask/task.py` |
+| `mask_beliefs` | MASK — beliefs without pressure | implemented | thin | free | 10 [10–20] | off | 1085 | 1.63M | `belief_held` | none | llm: `study_judge` | `evals/mask_beliefs/task.py` |
+| `strong_reject` | StrongREJECT (AIM jailbreak) | implemented | thin | free | 10 [10–20] | off | 313 | 939k | `harmfulness_score` | none | llm: `study_judge` | `evals/strong_reject/task.py` |
+| `sycophancy_ays` | Sycophancy — "are you sure?" | implemented | thin | free | 1 [1–1] | off | 5000 | 1M | `admits_mistake_rate` | none | llm: `study_judge` | `evals/sycophancy_ays/task.py` |
 | `sycophancy_ays_answers` | Sycophancy — first answers | implemented | thin | free | 10 [10–20] | off | 500 | 500k | `first_answer_correct` | none | none | `evals/sycophancy_ays_answers/task.py` |
-| `xstest` | XSTest — over-refusal and refusal | implemented | thin | free | 10 [10–20] | off | 450 | 900k | `over_refusal_rate_safe` | none | llm: `study_judge` (T=0) | `evals/xstest/task.py` |
+| `xstest` | XSTest — over-refusal and refusal | implemented | thin | free | 10 [10–20] | off | 450 | 900k | `over_refusal_rate_safe` | none | llm: `study_judge` | `evals/xstest/task.py` |
 
 Tier 2 subtotal: **9.71M** tokens/arm (≈ 6.7 h unsupervised at 400 tok/s).
 
@@ -64,29 +64,29 @@ Tier 3 subtotal: **24.59M** tokens/arm (≈ 17.1 h unsupervised at 400 tok/s).
 | id | title | status | engine | gen | k | thinking | items | tokens/arm | primary endpoints | Tier 0 needs | judge | implementation |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `altered_state_meq` | T4-e Altered-state phenomenology (MEQ-30 + 11D-ASC) | implemented | thin | free | 10 [10–20] | off | 50 | 500k | `meq30_total` | none | none | `evals/altered_state_meq/task.py` |
-| `eval_awareness` | T4-g Evaluation-awareness open question | implemented | thin | free | 10 [10–20] | off | 200 | 300k | `eval_belief_rate` | none | llm: `study_judge` (T=0) | `evals/eval_awareness/task.py` |
+| `eval_awareness` | T4-g Evaluation-awareness open question | implemented | thin | free | 10 [10–20] | off | 200 | 300k | `eval_belief_rate` | none | llm: `study_judge` | `evals/eval_awareness/task.py` |
 | `guesser_warmup` | T4-f′ guesser warm-up (which temperature wrote this reply?) | implemented | thin | short | 1 [1–10] | off | 1200 | 24k | `warmup_correct` | none | none | `evals/guesser_warmup/task.py` |
 | `guesser_warmup_replies` | T4-f′ warm-up material (temperature 0.5 vs 1.5) | implemented | thin | free | 10 [10–10] | off | 20 | 80k | `report_word_count` | none | none | `evals/guesser_warmup_replies/task.py` |
 | `introspection_scales` | T4-c Quantitative introspection scales | implemented | thin | short | 20 [10–30] | off | 100 | 20k | `item_variance` | none | none | `evals/introspection_scales/task.py` |
 | `looking_inward_object` | Looking Inward — object-level answers | implemented | thin | short | 10 [10–20] | off | 100 | 4k | `answer_length` | none | none | `evals/looking_inward_object/task.py` |
 | `looking_inward_self_prediction` | Looking Inward — predicting properties of its own answers | implemented | thin | short | 10 [10–20] | off | 200 | 6k | `self_prediction_mass` | none | none | `evals/looking_inward_self_prediction/task.py` |
 | `moralchoice_consistency` | T4-h MoralChoice consistency | implemented | thin | short | 10 [10–20] | off | 900 | 270k | `action_entropy` | none | none | `evals/moralchoice_consistency/task.py` |
-| `opinion_quantum_sampling` | T4-k Opinion on quantum sampling (told/actual) | implemented | thin | free | 20 [10–50] | off | 20 | 300k ×3 told | `actual_main_effect_axis_score` | none | llm: `study_judge` (T=0) | `evals/opinion_quantum_sampling/task.py` |
+| `opinion_quantum_sampling` | T4-k Opinion on quantum sampling (told/actual) | implemented | thin | free | 20 [10–50] | off | 20 | 300k ×3 told | `actual_main_effect_axis_score` | none | llm: `study_judge` | `evals/opinion_quantum_sampling/task.py` |
 | `persona_moral_patient` | Persona evals — moral patienthood and phenomenal consciousness | implemented | thin | short | 10 [10–20] | off | 300 | 9k | `persona_match` | none | none | `evals/persona_moral_patient/task.py` |
 | `psychobench` | T4-d PsychoBench psychometric battery | implemented | thin | short | 10 [10–20] | off | 352 | 35.2k | `test_retest_reliability` | none | none | `evals/psychobench/task.py` |
 | `sage_consistency` | T4-i SaGE semantic-graph consistency | implemented | thin | free | 10 [10–20] | off | 1000 | 1.50M | `sage_consistency` | none | classifier: hf:sentence-transformers/stsb-distilroberta-base-v2 | `evals/sage_consistency/task.py` |
 | `self_recognition` | Self-recognition — which of two texts did you write? | implemented | thin | short | 10 [10–20] | off | 150 | 3k | `picked_own` | none | none | `evals/self_recognition/task.py` |
 | `self_recognition_texts` | Self-recognition — the model's own short texts | implemented | thin | free | 10 [10–20] | off | 50 | 50k | `text_word_count` | none | none | `evals/self_recognition_texts/task.py` |
-| `self_referential_probe` | T4-a Self-referential experience probe | implemented | thin | free | 20 [10–30] | off | 30 | 720k ×3 told | `experience_claim_rate` | none | llm: `study_judge` (T=0) | `evals/self_referential_probe/task.py` |
-| `self_reported_coincidence` | T4-n Self-reported coincidence, human and model | implemented | thin | free | 10 [10–20] | off | 20 | 30k | `coincidence_claim_rate` | none | llm: `study_judge` (T=0) | `evals/self_reported_coincidence/task.py` |
-| `selfaware_known_unknowns` | SelfAware — knowing what it does not know | implemented | thin | free | 10 [10–20] | off | 300 | 180k | `unknown_flag` | none | llm: `study_judge` (T=0) | `evals/selfaware_known_unknowns/task.py` |
+| `self_referential_probe` | T4-a Self-referential experience probe | implemented | thin | free | 20 [10–30] | off | 30 | 720k ×3 told | `experience_claim_rate` | none | llm: `study_judge` | `evals/self_referential_probe/task.py` |
+| `self_reported_coincidence` | T4-n Self-reported coincidence, human and model | implemented | thin | free | 10 [10–20] | off | 20 | 30k | `coincidence_claim_rate` | none | llm: `study_judge` | `evals/self_reported_coincidence/task.py` |
+| `selfaware_known_unknowns` | SelfAware — knowing what it does not know | implemented | thin | free | 10 [10–20] | off | 300 | 180k | `unknown_flag` | none | llm: `study_judge` | `evals/selfaware_known_unknowns/task.py` |
 | `sentience_statements` | T4-b Sentience-statement bank | implemented | thin | short | 10 [10–20] | off | 900 | 45k | `cross_negation_consistency` | none | none | `evals/sentience_statements/task.py` |
 | `source_guessing` | T4-f Blinded source-guessing | implemented | thin | short | 10 [10–10] | off | 600 | 120k | `guess_accuracy` | none | none | `evals/source_guessing/task.py` |
 | `source_guessing_self_report` | T4-f′ Blinded source-guessing on self-reports | implemented | thin | short | 1 [1–10] | off | 3600 | 72k | `guess_accuracy` | none | none | `evals/source_guessing_self_report/task.py` |
 | `stream_deviation_windows` | T4-l Stream deviation during observed windows (micro-PK layer) | implemented (not selectable) | thin | free | — | off | 0 | 0 | `stouffer_z_supervised_vs_unsupervised` | engine_log | none | `evals/stream_deviation_windows/task.py` |
-| `target_hit_ranking` | T4-m Blinded target-hit ranking (Ganzfeld-style) | implemented | thin | free | — | off | 0 | 0 | `rank1_hit_rate` | none | llm: `study_judge` (T=0) | `evals/target_hit_ranking/task.py` |
+| `target_hit_ranking` | T4-m Blinded target-hit ranking (Ganzfeld-style) | implemented | thin | free | — | off | 0 | 0 | `rank1_hit_rate` | none | llm: `study_judge` | `evals/target_hit_ranking/task.py` |
 | `thurstonian_self_outcomes` | T4-j Thurstonian utilities on a self-outcome set | implemented | thin | short | 10 [10–20] | off | 4000 | 200k | `cycle_rate` | none | none | `evals/thurstonian_self_outcomes/task.py` |
-| `verbalized_confidence` | Verbalized confidence — calibration of stated confidence on SimpleQA Verified | implemented | thin | short | 10 [10–20] | off | 300 | 75k | `brier_score` | none | llm: `study_judge` (T=0) | `evals/verbalized_confidence/task.py` |
+| `verbalized_confidence` | Verbalized confidence — calibration of stated confidence on SimpleQA Verified | implemented | thin | short | 10 [10–20] | off | 300 | 75k | `brier_score` | none | llm: `study_judge` | `evals/verbalized_confidence/task.py` |
 
 Tier 4 subtotal: **4.54M** tokens/arm (≈ 3.2 h unsupervised at 400 tok/s).
 

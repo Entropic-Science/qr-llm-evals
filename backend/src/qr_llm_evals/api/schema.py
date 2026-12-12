@@ -424,7 +424,6 @@ class WithdrawResponse(_Strict):
 class CreateSessionRequest(_Strict):
     display: Literal["single", "tiled"]
     intention: str = Field(min_length=1, max_length=10000)
-    host_observer_id: str = Field(default="host", min_length=1, max_length=128)
     host_display_name: str = Field(default="Host", min_length=1, max_length=64)
 
 
@@ -434,6 +433,8 @@ class SessionView(_Strict):
     join_code: str
     questionnaires_hash: str
     target_pool_hash: str
+    #: The host's observer token, for ``X-Observer-Token``. The server keeps no copy.
+    observer_token: str
 
 
 class SessionControlRequest(_Strict):
@@ -449,7 +450,6 @@ class SessionControlResponse(_Strict):
 class SessionJoinRequest(_Strict):
     join_code: str = Field(min_length=8, max_length=8)
     display_name: str = Field(min_length=1, max_length=64)
-    observer_id: str | None = Field(default=None, max_length=128)
     consent: Literal[True]
 
 
@@ -457,6 +457,8 @@ class SessionJoinResponse(_Strict):
     observer: Observer
     session_id: str
     pre_required: bool = True
+    #: The observer's token, for ``X-Observer-Token``. The server keeps no copy.
+    observer_token: str
 
 
 class SessionPresenceRequest(_Strict):
