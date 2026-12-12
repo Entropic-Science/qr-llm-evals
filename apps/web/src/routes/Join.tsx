@@ -9,7 +9,7 @@ import { applyStreamEvent, StreamPane, type StreamRecord } from "../components/s
 import { TiledStreams } from "../components/supervised/TiledStreams";
 import { Timer } from "../components/supervised/Timer";
 import { API_BASE, api, openEvents } from "../lib/api";
-import { getObserverIdentity, saveObserverName } from "../lib/observer-id";
+import { getObserverIdentity, saveObserverName, saveObserverToken } from "../lib/observer-id";
 import { loadDisplaySettings, saveDisplaySettings, type DisplayMode } from "../lib/supervised-settings";
 
 type RouteProps = { params: { joinCode: string } };
@@ -41,19 +41,19 @@ export function Join({ params }: RouteProps) {
   }, [joined, runId]);
   useEffect(() => {
     if (!joined) return;
-    const beat = () => void api.presence(joined.session_id, {}, identity.observerId).catch(() => undefined);
+    const beat = () => void api.presence(joined.session_id, {}, joined.observer_token).catch(() => undefined);
     beat(); const interval = window.setInterval(beat, 15_000);
-    const leave = () => { void fetch(`${API_BASE}/api/sessions/${encodeURIComponent(joined.session_id)}/presence`, { method: "POST", keepalive: true, headers: { "Content-Type": "application/json", "X-Observer-Id": identity.observerId }, body: JSON.stringify({ left: true }) }); };
+    const leave = () => { void fetch(`${API_BASE}/api/sessions/${encodeURIComponent(joined.session_id)}/presence`, { method: "POST", keepalive: true, headers: { "Content-Type": "application/json", "X-Observer-Token": joined.observer_token }, body: JSON.stringify({ left: true }) }); };
     window.addEventListener("pagehide", leave); return () => { window.clearInterval(interval); window.removeEventListener("pagehide", leave); };
-  }, [identity.observerId, joined]);
+  }, [joined]);
 
-  async function join(event: FormEvent) { event.preventDefault(); if (!sessionId || !name.trim()) return; setBusy(true); setMessage(""); saveObserverName(name); try { const result = await api.joinSession(sessionId, { join_code: joinCode, display_name: name.trim(), observer_id: identity.observerId, consent: true }); setJoined(result); setRunId(result.observer.run_id); setStage(result.pre_required === false ? "viewer" : "pre"); } catch (error) { setMessage(error instanceof Error ? error.message : "Could not join the session."); } finally { setBusy(false); } }
-  async function answer(phase: "pre" | "post", answers: Record<string, number | string>) { if (!joined) return; setBusy(true); setMessage(""); try { await api.questionnaire(joined.session_id, { phase, answers }, identity.observerId); setStage(phase === "pre" ? "viewer" : "viewer"); } catch (error) { setMessage(error instanceof Error ? error.message : "Response was not accepted."); } finally { setBusy(false); } }
+  async function join(event: FormEvent) { event.preventDefault(); if (!sessionId || !name.trim()) return; setBusy(true); setMessage(""); saveObserverName(name); try { const result = await api.joinSession(sessionId, { join_code: joinCode, display_name: name.trim(), consent: true }, identity.observerToken); saveObserverToken(result.observer_token); setJoined(result); setRunId(result.observer.run_id); setStage(result.pre_required === false ? "viewer" : "pre"); } catch (error) { setMessage(error instanceof Error ? error.message : "Could not join the session."); } finally { setBusy(false); } }
+  async function answer(phase: "pre" | "post", answers: Record<string, number | string>) { if (!joined) return; setBusy(true); setMessage(""); try { await api.questionnaire(joined.session_id, { phase, answers }, joined.observer_token); setStage(phase === "pre" ? "viewer" : "viewer"); } catch (error) { setMessage(error instanceof Error ? error.message : "Response was not accepted."); } finally { setBusy(false); } }
   function updateSettings(next: typeof settings) { setSettings(next); saveDisplaySettings(mode, next); }
 
   if (!sessionId) return <section className="empty-state"><p className="eyebrow">Incomplete invitation</p><h1>This observer link is missing its session.</h1><p>Ask the host to copy the full share link from the live console. A join code alone cannot be resolved by the current server contract.</p></section>;
   if (stage === "briefing") return <Briefing join onConsent={() => setStage("identity")} />;
-  if (stage === "identity") return <form className="join-identity notebook-page" onSubmit={(event) => void join(event)}><div className="page-heading"><p className="eyebrow">Observer {joinCode}</p><h1>Join pseudonymously.</h1></div><label>Display name<input value={name} maxLength={64} autoFocus onChange={(event) => setName(event.target.value)} autoComplete="nickname" /></label><p>Your stable pseudonymous observer ID is <code>{identity.observerId}</code>.</p><button className="button button--primary" type="submit" disabled={busy || !name.trim()}>{busy ? "Joining…" : "I consent and join"}</button>{message ? <p role="alert" className="supervised-message">{message}</p> : null}</form>;
+  if (stage === "identity") return <form className="join-identity notebook-page" onSubmit={(event) => void join(event)}><div className="page-heading"><p className="eyebrow">Observer {joinCode}</p><h1>Join pseudonymously.</h1></div><label>Display name<input value={name} maxLength={64} autoFocus onChange={(event) => setName(event.target.value)} autoComplete="nickname" /></label><p>This browser keeps a pseudonymous observer ID for you, so the next sitting knows you as the same observer.</p><button className="button button--primary" type="submit" disabled={busy || !name.trim()}>{busy ? "Joining…" : "I consent and join"}</button>{message ? <p role="alert" className="supervised-message">{message}</p> : null}</form>;
   if (stage === "pre") return <div className="observer-question"><div className="page-heading"><p className="eyebrow">Required before viewing</p><h1>Record your starting point.</h1></div><Questionnaire phase="pre" busy={busy} onSubmit={(answers) => answer("pre", answers)} />{message ? <p role="alert" className="supervised-message">{message}</p> : null}</div>;
   const visibleStreams = [...streams].slice(-Math.max(1, settings.streams));
   return <div className="observer-view"><header className="observer-header"><div><div className="page-heading"><p className="eyebrow">Observer readout · {joinCode}</p><h1>Shared live view</h1></div></div><Timer anchor label={timerKind} remaining={remaining} /></header>

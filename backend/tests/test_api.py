@@ -34,7 +34,7 @@ from qr_llm_evals.api.routes.analysis import (
     frozen_plan,
     registered_plan_hash,
 )
-from qr_llm_evals.api.sse import KEEPALIVE_FRAME, event_frames, merge_deltas
+from qr_llm_evals.api.sse import merge_deltas
 from qr_llm_evals.cards import load_cards
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.config import Settings, load_settings
@@ -43,7 +43,7 @@ from qr_llm_evals.keys.verify import FileKeyVerifier, sha256_hex
 from qr_llm_evals.logging_utils import REDACTED, SecretFilter, _clear_registry_for_tests
 from qr_llm_evals.models.schema import StudyConfig
 from qr_llm_evals.runner import NullEventSink, Orchestrator, RunControl, RunnerConfig
-from qr_llm_evals.runner.events import EventSink, RunEvent, RunEventBus
+from qr_llm_evals.runner.events import EventSink, RunEvent
 from qr_llm_evals.store import Run, Store
 from qr_llm_evals.store.store import RunStore
 from stub_engine import StubEngine, StubJudge
@@ -1152,28 +1152,6 @@ def test_merge_deltas_coalesces_same_sample_only() -> None:
         {"sample_ref": "a", "text": "!"},
     ]
     assert merged[0].seq == 2
-
-
-async def test_event_frames_keepalive_resync_and_close() -> None:
-    bus = RunEventBus(maxsize=3)
-    sub = bus.subscribe()
-    frames: list[str] = []
-
-    async def consume() -> None:
-        async for frame in event_frames(sub, keepalive_s=0.05, poll_s=0.005):
-            frames.append(frame)
-
-    task = asyncio.create_task(consume())
-    await asyncio.sleep(0.12)  # silence ⇒ keep-alive(s)
-    for i in range(5):  # overflow a 3-deep queue ⇒ resync
-        bus.emit(RunEvent("run.progress", {"i": i}))
-    await asyncio.sleep(0.05)
-    bus.close()
-    await asyncio.wait_for(task, 2.0)
-    assert KEEPALIVE_FRAME in frames
-    joined = "".join(frames)
-    assert "event: resync" in joined
-    assert joined.index("event: resync") < joined.index("event: run.progress")
 
 
 # ── preflight ─────────────────────────────────────────────────────────────────

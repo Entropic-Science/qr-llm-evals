@@ -7,13 +7,16 @@ Three questions, asked at launch, at readiness and at start/resume:
   address, the engine's or the edge's own origin) it would reach the shared
   engine without being a ``qr_server`` arm, so it would generate unmetered and
   outside the pinned pipeline. Custom base URLs must therefore be ``https://``
-  on a public host; the engine speaks plain HTTP on loopback, so a hostname
-  that merely resolves to this box fails the TLS handshake instead of
-  reaching it.
+  on a public host. The hostname is looked up when the study is checked, and
+  every address it resolves to must be a public one. A name that is pointed
+  at this box only later still fails: the engine speaks plain HTTP on
+  loopback, so the TLS handshake does not complete.
 * **Does this study use the engine at all?** Only ``qr_server`` arms are
   charged. A study with none is never held back by the token quota.
 * **May this account generate right now?** Not if it is disabled, its linked
   key stopped working, or its quota is spent on a study that would be charged.
+  The analysis asks the same (:func:`check_owner_can_analyse`): its summary is
+  written by a model, and on the engine that is charged like a generation.
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ from __future__ import annotations
 import ipaddress
 from urllib.parse import urlsplit
 
-from qr_llm_evals.accounts import Quota, UnknownUser
+from qr_llm_evals.accounts import Quota, UnknownUser, User
 from qr_llm_evals.api.deps import AppState, recheck_linked_key
 from qr_llm_evals.api.errors import ApiError
 from qr_llm_evals.models.catalogue import custom_base_url
@@ -45,16 +48,26 @@ def _custom_problem(state: AppState, model: ModelRef) -> str | None:
         return "a custom base URL must start with https://"
     if host == "localhost" or host.endswith(_LOCAL_SUFFIXES):
         return "a custom base URL cannot point at this machine or a private network"
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        address = None
-    if address is not None and not address.is_global:
-        return "a custom base URL cannot point at this machine or a private network"
     own = {_host(state.settings.vllm_origin), _host(state.settings.edge_origin)}
     if host in own:
         return "a custom base URL cannot be this service's own engine"
+    try:
+        addresses = [str(ipaddress.ip_address(host))]
+    except ValueError:
+        try:
+            addresses = state.resolve_host(host)
+        except LookupError as err:
+            return f"the host of a custom base URL must resolve ({err})"
+    if not addresses or not all(_is_public(address) for address in addresses):
+        return "a custom base URL cannot point at this machine or a private network"
     return None
+
+
+def _is_public(address: str) -> bool:
+    try:
+        return ipaddress.ip_address(address.split("%", 1)[0]).is_global
+    except ValueError:
+        return False
 
 
 def check_external_models(state: AppState, config: StudyConfig) -> None:
@@ -80,6 +93,24 @@ def quota_message(quota: Quota) -> str:
     )
 
 
+def _active_owner(state: AppState, owner_id: str) -> User:
+    """The run's owner, or 403 when the account is gone, disabled or without a working key."""
+    try:
+        user = state.accounts.get_user(owner_id)
+    except UnknownUser as err:
+        raise ApiError(403, "the account that launched this run no longer exists") from err
+    if user.disabled:
+        raise ApiError(403, "the account that launched this run is disabled")
+    recheck_linked_key(state, user)
+    return user
+
+
+def _check_quota(state: AppState, user: User) -> None:
+    quota = state.ledger.quota(user)
+    if quota.exhausted:
+        raise ApiError(403, quota_message(quota))
+
+
 def check_owner_can_generate(state: AppState, owner_id: str | None, config: StudyConfig) -> None:
     """Refuse (403) when the run's owner may not put work on the engine right now.
 
@@ -89,22 +120,28 @@ def check_owner_can_generate(state: AppState, owner_id: str | None, config: Stud
     """
     if owner_id is None:
         return
-    try:
-        user = state.accounts.get_user(owner_id)
-    except UnknownUser as err:
-        raise ApiError(403, "the account that launched this run no longer exists") from err
-    if user.disabled:
-        raise ApiError(403, "the account that launched this run is disabled")
-    recheck_linked_key(state, user)
-    if not has_charged_arms(config):
+    user = _active_owner(state, owner_id)
+    if has_charged_arms(config):
+        _check_quota(state, user)
+
+
+def check_owner_can_analyse(state: AppState, owner_id: str | None, config: StudyConfig) -> None:
+    """Refuse (403) when the run's owner may not have the run analysed right now.
+
+    The same account checks as for generating. The quota holds the analysis
+    back only when the summary is written on the engine, which is the part of
+    an analysis that is charged.
+    """
+    if owner_id is None:
         return
-    quota = state.ledger.quota(user)
-    if quota.exhausted:
-        raise ApiError(403, quota_message(quota))
+    user = _active_owner(state, owner_id)
+    if config.narrative_model.provider == "qr_server":
+        _check_quota(state, user)
 
 
 __all__ = [
     "check_external_models",
+    "check_owner_can_analyse",
     "check_owner_can_generate",
     "has_charged_arms",
     "quota_message",

@@ -1536,13 +1536,6 @@
           "title": "Intention",
           "type": "string"
         },
-        "host_observer_id": {
-          "default": "host",
-          "maxLength": 128,
-          "minLength": 1,
-          "title": "Host Observer Id",
-          "type": "string"
-        },
         "host_display_name": {
           "default": "Host",
           "maxLength": 64,
@@ -5912,19 +5905,6 @@
           "title": "Display Name",
           "type": "string"
         },
-        "observer_id": {
-          "anyOf": [
-            {
-              "maxLength": 128,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Observer Id"
-        },
         "consent": {
           "const": true,
           "title": "Consent",
@@ -5953,11 +5933,16 @@
           "default": true,
           "title": "Pre Required",
           "type": "boolean"
+        },
+        "observer_token": {
+          "title": "Observer Token",
+          "type": "string"
         }
       },
       "required": [
         "observer",
-        "session_id"
+        "session_id",
+        "observer_token"
       ],
       "title": "SessionJoinResponse",
       "type": "object"
@@ -6069,6 +6054,10 @@
         "target_pool_hash": {
           "title": "Target Pool Hash",
           "type": "string"
+        },
+        "observer_token": {
+          "title": "Observer Token",
+          "type": "string"
         }
       },
       "required": [
@@ -6076,7 +6065,8 @@
         "state",
         "join_code",
         "questionnaires_hash",
-        "target_pool_hash"
+        "target_pool_hash",
+        "observer_token"
       ],
       "title": "SessionView",
       "type": "object"

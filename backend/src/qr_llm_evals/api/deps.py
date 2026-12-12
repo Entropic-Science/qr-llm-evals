@@ -17,8 +17,11 @@ Four identities cross the wire, each checked by its own dependency:
 ``X-Host-Token``                  → :func:`require_host`
     The random token returned once at launch; the record stores its SHA-256
     and the check is a constant-time digest compare.
-``X-Observer-Id``                 → :func:`require_observer_id`
-    The self-chosen observer id (localStorage); no account behind it.
+``X-Observer-Token``              → :func:`require_observer`
+    The secret an observer was issued at their first join; no account behind
+    it. The observer's public id is derived from it
+    (:func:`~qr_llm_evals.supervised.groups.observer_id_for`), so presenting
+    the token is what proves the id, and the server stores neither.
 
 Failures are ``401`` (nothing presented / not recognised) or ``403``
 (presented, recognised, but not allowed here), always in the error envelope.
@@ -39,10 +42,13 @@ import httpx
 from fastapi import Depends, Header, Request
 
 from qr_llm_evals.accounts import SESSION_PREFIX, Accounts, UsageLedger, User
+from qr_llm_evals.api.bundles import BundleCache, BundleDownloads
 from qr_llm_evals.api.errors import ApiError
+from qr_llm_evals.api.guards import AddressResolver, KnownClients, resolve_addresses
 from qr_llm_evals.api.ratelimit import TokenBucketLimiter
 from qr_llm_evals.api.registry import LiveRun, OrchestratorFactory, RunRegistry
 from qr_llm_evals.api.session_runtime import restore_sessions
+from qr_llm_evals.api.sse import EventStreams
 from qr_llm_evals.api.storage import StorageMeter
 from qr_llm_evals.api.usage import UsageRecorder
 from qr_llm_evals.cards.schema import EvalCard
@@ -61,12 +67,17 @@ from qr_llm_evals.models.schema import StudyConfig
 from qr_llm_evals.runner.preview import PreviewCache
 from qr_llm_evals.store.schema import ReadinessReport
 from qr_llm_evals.store.store import RunStore, Store
+from qr_llm_evals.supervised.groups import is_observer_token, observer_id_for
 from qr_llm_evals.supervised.session import SessionRegistry
 
 HOST_TOKEN_HEADER = "X-Host-Token"  # nosec B105 - a header name, not a credential
+OBSERVER_TOKEN_HEADER = "X-Observer-Token"  # nosec B105 - a header name, not a credential
+#: Names an observer in a host action (marking one as having left); proves nothing.
 OBSERVER_HEADER = "X-Observer-Id"
 HOST_TOKEN_BYTES = 32
-OBSERVER_ID_MAX = 128
+#: Analyses of one run: three at once, then one every ten minutes.
+ANALYSIS_BURST = 3
+ANALYSIS_RATE_PER_S = 1 / 600
 
 
 #: Renders the pre-registration Markdown for a config at launch (S12 provides the real one).
@@ -110,6 +121,18 @@ class AppState:
     registry: RunRegistry = field(default_factory=RunRegistry)
     sessions: SessionRegistry = field(default_factory=SessionRegistry)
     limiter: TokenBucketLimiter = field(default_factory=TokenBucketLimiter)
+    #: Starts of ``POST /runs/{id}/analyse``, per run.
+    analysis_limiter: TokenBucketLimiter = field(
+        default_factory=lambda: TokenBucketLimiter(ANALYSIS_RATE_PER_S, ANALYSIS_BURST)
+    )
+    #: The open event streams and their limits.
+    streams: EventStreams = field(default_factory=EventStreams)
+    #: Addresses an account has signed in from, which a full login bucket does not hold back.
+    logins: KnownClients = field(default_factory=KnownClients)
+    #: Looks a custom model's hostname up; tests replace it.
+    resolve_host: AddressResolver = resolve_addresses
+    #: Built bundles; made from the store unless one is given.
+    bundles: BundleDownloads | None = None
     storage: StorageMeter = field(default_factory=StorageMeter)
     previews: PreviewCache = field(default_factory=PreviewCache)
     engine_transport: httpx.AsyncBaseTransport | None = None
@@ -122,6 +145,11 @@ class AppState:
     clock: Clock = lambda: datetime.now(UTC)
     target_uniform_drawer: TargetUniformDrawer | None = None
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+    def bundle_downloads(self) -> BundleDownloads:
+        if self.bundles is None:
+            self.bundles = BundleDownloads(BundleCache(self.store.root))
+        return self.bundles
 
     def run_store(self, run_id: str) -> RunStore:
         rs = self.store.find_run(run_id)
@@ -296,34 +324,42 @@ async def require_host(
 HostRun = Annotated[LiveRun, Depends(require_host)]
 
 
-# ── observer id ───────────────────────────────────────────────────────────────
+# ── observer token ────────────────────────────────────────────────────────────
 
 
-async def require_observer_id(
-    x_observer_id: Annotated[str | None, Header()] = None,
-) -> str:
-    if not x_observer_id or not x_observer_id.strip():
-        raise ApiError(401, f"{OBSERVER_HEADER} header is required")
-    value = x_observer_id.strip()
-    if len(value) > OBSERVER_ID_MAX or not value.isprintable():
-        raise ApiError(400, f"{OBSERVER_HEADER} must be a printable id ≤ {OBSERVER_ID_MAX} chars")
+def observer_token(presented: str | None) -> str | None:
+    """The presented observer token, ``None`` when there is none; 401 when it is not one."""
+    value = (presented or "").strip()
+    if not value:
+        return None
+    if not is_observer_token(value):
+        raise ApiError(401, f"{OBSERVER_TOKEN_HEADER} is not an observer token")
     return value
 
 
-ObserverId = Annotated[str, Depends(require_observer_id)]
+async def require_observer(
+    x_observer_token: Annotated[str | None, Header()] = None,
+) -> str:
+    """The id of the observer who holds the presented token."""
+    token = observer_token(x_observer_token)
+    if token is None:
+        raise ApiError(401, f"{OBSERVER_TOKEN_HEADER} header is required")
+    return observer_id_for(token)
+
+
+ObserverId = Annotated[str, Depends(require_observer)]
 
 
 def request_headers_without_secrets(headers: Mapping[str, str]) -> dict[str, str]:
-    """For log lines: never the authorization / host-token values."""
-    return {
-        k: ("[REDACTED]" if k.lower() in ("authorization", "x-host-token") else v)
-        for k, v in headers.items()
-    }
+    """For log lines: never the authorization, host-token or observer-token values."""
+    secret = ("authorization", "x-host-token", "x-observer-token")
+    return {k: ("[REDACTED]" if k.lower() in secret else v) for k, v in headers.items()}
 
 
 __all__ = [
     "HOST_TOKEN_HEADER",
     "OBSERVER_HEADER",
+    "OBSERVER_TOKEN_HEADER",
     "AdminUser",
     "AppState",
     "CurrentUser",
@@ -338,13 +374,14 @@ __all__ = [
     "get_state",
     "host_token_matches",
     "new_host_token",
+    "observer_token",
     "recheck_linked_key",
     "require_admin",
     "request_headers_without_secrets",
     "require_host",
     "require_launch_key",
     "require_launcher",
-    "require_observer_id",
+    "require_observer",
     "require_user",
     "sha256_hex",
 ]

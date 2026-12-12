@@ -1741,7 +1741,6 @@ export interface JudgeCheckResponse {
 export interface CreateSessionRequest {
   display: "single" | "tiled";
   intention: string;
-  host_observer_id?: string;
   host_display_name?: string;
 }
 /**
@@ -1754,6 +1753,7 @@ export interface SessionView {
   join_code: string;
   questionnaires_hash: string;
   target_pool_hash: string;
+  observer_token: string;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -1778,7 +1778,6 @@ export interface SessionControlResponse {
 export interface SessionJoinRequest {
   join_code: string;
   display_name: string;
-  observer_id?: string | null;
   consent: true;
 }
 /**
@@ -1789,6 +1788,7 @@ export interface SessionJoinResponse {
   observer: Observer;
   session_id: string;
   pre_required?: boolean;
+  observer_token: string;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema

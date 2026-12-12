@@ -17,13 +17,6 @@
       "title": "Intention",
       "type": "string"
     },
-    "host_observer_id": {
-      "default": "host",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Host Observer Id",
-      "type": "string"
-    },
     "host_display_name": {
       "default": "Host",
       "maxLength": 64,

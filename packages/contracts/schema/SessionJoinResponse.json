@@ -66,11 +66,16 @@
       "default": true,
       "title": "Pre Required",
       "type": "boolean"
+    },
+    "observer_token": {
+      "title": "Observer Token",
+      "type": "string"
     }
   },
   "required": [
     "observer",
-    "session_id"
+    "session_id",
+    "observer_token"
   ],
   "title": "SessionJoinResponse",
   "type": "object"

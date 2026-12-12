@@ -39,7 +39,7 @@ from qr_llm_evals.store.bundle import (
     write_frozen_study,
 )
 from qr_llm_evals.store.db import Index
-from qr_llm_evals.store.paths import ArmCardDir, DataRoot, RunDir, StudyDir
+from qr_llm_evals.store.paths import ArmCardDir, DataRoot, RunDir, StudyDir, safe_segment
 from qr_llm_evals.store.quarantine import quarantine, withdraw
 from qr_llm_evals.store.schema import (
     ArmProgress,
@@ -401,7 +401,15 @@ class Store:
         return RunStore(self, study_dir, run_dir)
 
     def find_run(self, run_id: str) -> RunStore | None:
-        """Locate a run by id via the index (falls back to scanning the studies)."""
+        """Locate a run by id via the index (falls back to scanning the studies).
+
+        An id that cannot be a folder name names no run: it is answered at
+        once, without a look at the index or the disk.
+        """
+        try:
+            safe_segment(run_id, what="run_id")
+        except ValueError:
+            return None
         indexed = self.index.get_run(run_id)
         if indexed is not None:
             try:
