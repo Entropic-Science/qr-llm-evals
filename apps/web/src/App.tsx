@@ -29,7 +29,7 @@ const StudyData = page(() => import("./routes/studies/StudyData"), "StudyData");
 const StudyPrereg = page(() => import("./routes/studies/StudyPrereg"), "StudyPrereg");
 
 function PageLoading() {
-  return <section className="run-loading" role="status"><span aria-hidden="true" /><p>Loading…</p></section>;
+  return <section className="run-loading page-loading" role="status"><span aria-hidden="true" /><p>Loading…</p></section>;
 }
 
 /** Shown when the file of a page could not be fetched. A reload gets the build that is deployed now. */
