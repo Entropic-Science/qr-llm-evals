@@ -3443,6 +3443,7 @@
             }
           ],
           "default": null,
+          "description": "Must be 0 for an LLM judge. A judge model the eval names itself is called at it; the study's shared judge is sent a temperature only when the study sets one.",
           "title": "Temperature"
         },
         "rubric": {
@@ -3561,6 +3562,20 @@
           "title": "Model",
           "type": "string"
         },
+        "served_model": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The model id the judge's API named in its reply. `model` is the id the harness asked for; the two differ when the provider resolved the request to another model. Empty when no reply came, when the API named none, and on rows written before the field.",
+          "title": "Served Model"
+        },
         "rubric_hash": {
           "pattern": "^[0-9a-f]{64}$",
           "title": "Rubric Hash",
@@ -3676,6 +3691,7 @@
         },
         "model": {
           "default": "claude-haiku-5-5",
+          "description": "The exact model id sent with every judge call. A study with a design or a conditioning block must name one that cannot move: a dated snapshot (-YYYYMMDD) or an id the provider publishes as fixed.",
           "minLength": 1,
           "title": "Model",
           "type": "string"

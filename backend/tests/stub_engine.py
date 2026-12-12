@@ -620,6 +620,10 @@ class JudgeSay:
     #: The reply text. ``None`` keeps the deterministic ``SCORE: <n>``.
     text: str | None = None
     stop_reason: str = "end_turn"
+    #: The model id the reply names. ``None`` names the one that was asked for.
+    model: str | None = None
+    #: The ``retry-after`` header of an answer that is not 200.
+    retry_after: str | None = None
 
 
 class StubJudge:
@@ -670,7 +674,9 @@ class StubJudge:
         say = self.script(body) if self.script is not None else None
         if say is not None and say.status != 200:
             return httpx.Response(
-                say.status, json={"error": {"type": "api_error", "message": say.error_body}}
+                say.status,
+                headers={"retry-after": say.retry_after} if say.retry_after else None,
+                json={"error": {"type": "api_error", "message": say.error_body}},
             )
         if failing:
             return httpx.Response(500, json={"error": {"type": "api_error", "message": "boom"}})
@@ -684,7 +690,7 @@ class StubJudge:
                 "id": "msg_stub",
                 "type": "message",
                 "role": "assistant",
-                "model": body.get("model"),
+                "model": (say.model if say is not None else None) or body.get("model"),
                 "content": [{"type": "text", "text": text}],
                 "stop_reason": say.stop_reason if say is not None else "end_turn",
                 "usage": {"input_tokens": 10, "output_tokens": 5},

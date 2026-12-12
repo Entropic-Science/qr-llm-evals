@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from qr_llm_evals.api.schema import PreregRenderRequest
@@ -35,12 +36,16 @@ from qr_llm_evals.cards.design import recommend, recommend_k
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.models.schema import (
     ALPHA_LEVELS,
+    DEFAULT_JUDGE_MODEL,
+    FIXED_JUDGE_MODELS,
     Arm,
     EstimateAssumptions,
     StudyConfig,
     StudyDesign,
     canonical_json,
     config_hash,
+    judge_model_pinned,
+    read_draft,
 )
 from qr_llm_evals.store.schema import Provenance, Run, Taint
 from qr_llm_evals.supervised.schema import Session, Window
@@ -220,6 +225,64 @@ def _designed(study1_raw: dict[str, Any], **design: Any) -> dict[str, Any]:
     _arm_by_id(raw, "prng_epsilon_003")["study_seed"] = 1001
     raw["design"] = {"claim": "difference", "confirmatory": [PIT, MMD, PROBE], **design}
     return raw
+
+
+# ── the judge model of a study with a design or a conditioning block (audit T-01) ──
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "claude-haiku-5-5",  # published as a fixed id: no dated snapshot exists
+        "claude-sonnet-5-5",
+        "claude-haiku-4-5-20251001",  # a dated snapshot
+        "some-future-model-20270131",
+    ],
+)
+def test_a_pinned_judge_model_is_accepted(study1_raw: dict[str, Any], model: str) -> None:
+    assert judge_model_pinned(model)
+    for raw in (_designed(study1_raw), {**study1_raw, "conditioning": {}}):
+        raw["judge"] = {**raw["judge"], "model": model}
+        assert StudyConfig.model_validate(raw).judge.model == model
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "claude-haiku-4-5",  # an alias: the provider can point it at a newer snapshot
+        "claude-sonnet-4-5",
+        "claude-haiku-latest",
+        "claude-haiku-5-5-20261301",  # not a date
+        "claude-haiku-5-5-2026",
+    ],
+)
+def test_a_judge_model_that_can_move_is_refused_in_a_designed_or_conditioned_study(
+    study1_raw: dict[str, Any], model: str
+) -> None:
+    """The judge phase takes hours: a name that moves would judge the arms with two models."""
+    assert not judge_model_pinned(model)
+    for raw in (_designed(study1_raw), {**study1_raw, "conditioning": {}}):
+        raw["judge"] = {**raw["judge"], "model": model}
+        with pytest.raises(ValidationError, match="is not a pinned model id"):
+            StudyConfig.model_validate(raw)
+        # A draft loads with the problem named, as with every rule that spans fields.
+        draft, problems = read_draft(raw)
+        assert draft.judge.model == model
+        assert [p for p in problems if "is not a pinned model id" in p]
+
+    # A study without either block is from before the rule and keeps what it names.
+    legacy = {**study1_raw, "judge": {**study1_raw["judge"], "model": model}}
+    assert StudyConfig.model_validate(legacy).judge.model == model
+
+
+def test_the_default_judge_and_every_study_file_name_a_pinned_model() -> None:
+    assert judge_model_pinned(DEFAULT_JUDGE_MODEL)
+    assert DEFAULT_JUDGE_MODEL in FIXED_JUDGE_MODELS
+    named = {
+        path.name: yaml.safe_load(path.read_text(encoding="utf-8"))["judge"]["model"]
+        for path in sorted((REPO_ROOT / "studies").glob("*.yaml"))
+    }
+    assert named and all(judge_model_pinned(model) for model in named.values()), named
 
 
 def _arm_by_id(raw: dict[str, Any], arm_id: str) -> dict[str, Any]:
