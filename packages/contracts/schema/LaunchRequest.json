@@ -493,6 +493,7 @@
         },
         "model": {
           "default": "claude-haiku-5-5",
+          "description": "The exact model id sent with every judge call. A study with a design or a conditioning block must name one that cannot move: a dated snapshot (-YYYYMMDD) or an id the provider publishes as fixed.",
           "minLength": 1,
           "title": "Model",
           "type": "string"

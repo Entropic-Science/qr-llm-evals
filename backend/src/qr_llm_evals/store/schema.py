@@ -455,12 +455,22 @@ class JudgeRow(_Record):
     """
 
     OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset(
-        {"status", "stop_reason", "reader_version"}
+        {"status", "stop_reason", "reader_version", "served_model"}
     )
 
     sample_ref: SampleRef
     judge_id: Identifier
     model: str
+    served_model: str | None = Field(
+        default=None,
+        max_length=200,
+        description=(
+            "The model id the judge's API named in its reply. `model` is the id the harness "
+            "asked for; the two differ when the provider resolved the request to another "
+            "model. Empty when no reply came, when the API named none, and on rows written "
+            "before the field."
+        ),
+    )
     rubric_hash: Sha256Hex
     score: float | None = None
     fields: dict[str, float | None] = Field(

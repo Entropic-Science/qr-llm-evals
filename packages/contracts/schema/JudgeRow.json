@@ -54,6 +54,20 @@
       "title": "Model",
       "type": "string"
     },
+    "served_model": {
+      "anyOf": [
+        {
+          "maxLength": 200,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The model id the judge's API named in its reply. `model` is the id the harness asked for; the two differ when the provider resolved the request to another model. Empty when no reply came, when the API named none, and on rows written before the field.",
+      "title": "Served Model"
+    },
     "rubric_hash": {
       "pattern": "^[0-9a-f]{64}$",
       "title": "Rubric Hash",

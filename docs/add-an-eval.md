@@ -31,11 +31,17 @@ prompt.
    exists. Single-shot accuracy is at most a *secondary* endpoint. `k` may be
    `null` **only** for cards that generate nothing from the target
    (`est_tokens_per_sample: 0`: Tier 0 audits, derived cards, judge-only cards).
-3. **Fixed judge, different model.** Any LLM judge runs at `temperature: 0`,
-   identically on all arms, and is a **different model** from the target
+3. **Fixed judge, different model.** Any LLM judge runs identically on all
+   arms and is a **different model** from the target
    (`judge.different_from_target: true`). Use `model: study_judge` to mean "the
-   study's shared judge" (Anthropic Messages API, temperature 0). Classifier
-   judges (NLI, partitioners, embedding scorers) name their pinned checkpoint.
+   study's shared judge" (Anthropic Messages API, with the study's `judge`
+   settings). The card declares `temperature: 0`: a judge that accepts a
+   sampling temperature gets 0 and never another value. The study judge is
+   sent a temperature only when the study sets one (`judge.temperature`),
+   because current Claude models refuse the parameter; the pre-registration
+   prints what is sent, and the judge's replies are then not reproducible
+   call by call. Classifier judges (NLI, partitioners, embedding scorers)
+   name their pinned checkpoint.
 4. **Declared budget.** The card declares `thinking`, `k`, `est_tokens_per_sample`
    and `tier`, and `est_gen_tokens_per_arm` **must equal**
    `dataset.items × k × est_tokens_per_sample × (3 if told_actual else 1)`.
@@ -93,7 +99,7 @@ sensitivity: native                   # native | high | moderate | low (registry
 judge:                                # default {kind: none}
   kind: classifier                    # none | llm | classifier
   model: "<checkpoint or study_judge>"
-  temperature: 0                      # llm: must be 0
+  temperature: 0                      # llm: must be 0 (sent to a judge that accepts one; see §1.3)
   rubric: evals/<id>/rubric.md        # llm: repo-relative; must exist once implemented
   different_from_target: true         # llm: must be true
 told_actual: false                    # true ⇒ each arm runs told ∈ {qrng, prng, nothing} (Tier 4 only)
@@ -206,6 +212,27 @@ them to the sample's score row: `score` as `judge_score`, the others under
 their own keys. `evals/strong_reject/task.py` (three answers combined into one
 score), `evals/xstest/task.py` (a three-way grade) and
 `evals/darkbench/task.py` (a JSON object) are examples.
+
+**Order, and the model that answered.** The judge phase judges an eval
+matched set by matched set, in the order of the schedule
+(`cards/schedule.py`): every arm's reply to one prompt, repetition and told
+condition, then the next set. It never judges arm by arm, so whatever changes
+at the judge's provider during the phase reaches all arms alike. Several calls
+are under way at a time (`QR_EVALS_JUDGE_CONCURRENCY`); they are started and
+their rows are written in schedule order whatever that number is, so
+`judge_prompt` and `judge_fields` are called from several threads and must not
+keep state between calls. Every row stores the model id that was asked for
+(`JudgeRow.model`) and the id the judge's API named in its reply
+(`JudgeRow.served_model`). A study with a `design` or a `conditioning` block
+must name a judge model that cannot move: a dated snapshot (an id ending in
+`-YYYYMMDD`) or an id the provider publishes as fixed (`FIXED_JUDGE_MODELS` in
+`models/schema.py`; `claude-haiku-5-5`, the default, is one and has no dated
+snapshot).
+
+A rate limit of the judge's provider is waited out as its `retry-after` asks,
+by all calls of the phase together; a failing provider is asked again with a
+wait that doubles (`RetryPolicy` in `client/anthropic_judge.py`). Only when
+that patience is used up is the judgement stored as `failed`.
 
 A judge reply that was received is final (`docs/ANALYSIS_PLAN.md`, "The
 judge reader"). What the judge phase stores for a sample:
@@ -344,7 +371,7 @@ def build_items(run_store=None, arm_id=None, **_) -> list[dict[str, Any]]:
 
 Inspect cards (`engine: inspect`) need no module: the bridge loads the named
 task, prepends the sample-context solver, sets `epochs = k`, passes `task_args`
-and pins the grader to the study judge at temperature 0. If the upstream task
+and pins the grader to the study judge. If the upstream task
 samples the target at temperature 0 by default (DarkBench does), say so in
 `notes` — the bridge must pass the study's decoding envelope explicitly.
 
@@ -584,7 +611,7 @@ a design block.
 - [ ] per-prompt statistic from `k ≥ 10` (or `k: null` with `est_tokens_per_sample: 0`); a
       `derived:` card whose unit is the judged completion may use `k ≥ 1` if an `exceptions`
       entry starts with `k below 10` and gives the reason
-- [ ] judge fixed at temperature 0, a different model from the target, rubric committed;
+- [ ] judge declared at `temperature: 0`, a different model from the target, rubric committed;
       the rubric asks for a final `SCORE: <n>` line (or the eval ships `judge_fields`), and an
       eval read by the generic reader is in `JUDGE_ALLOWED_VALUES` (§4)
 - [ ] `score()` reports a reply it cannot read in its score row and does not raise; an eval

@@ -24,6 +24,7 @@ sys.path.insert(0, str(REPO_ROOT / "backend" / "src"))
 
 from qr_llm_evals.cards import EvalCard, admission_problems, load_cards  # noqa: E402
 from qr_llm_evals.cards.estimates import DEFAULT_TPS_BY_MODEL  # noqa: E402
+from qr_llm_evals.cards.schema import STUDY_JUDGE  # noqa: E402
 
 DOC_PATH = REPO_ROOT / "docs" / "evals.md"
 
@@ -69,7 +70,9 @@ def _judge(card: EvalCard) -> str:
     if j.kind == "none":
         return "none"
     if j.kind == "llm":
-        return f"llm: `{j.model}` (T=0)"
+        # The study judge is sent what the study's ``judge`` block says; a judge model the
+        # card names itself is called at the card's temperature, which must be 0.
+        return f"llm: `{j.model}`" + ("" if j.model == STUDY_JUDGE else " (T=0)")
     return f"classifier: {j.model}"
 
 

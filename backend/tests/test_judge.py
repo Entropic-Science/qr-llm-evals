@@ -1,12 +1,14 @@
 """Anthropic judge client (spec §2.3, D-9): the study's model and call
 parameters, a frozen system prompt, ``metadata.user_id`` = judge run id, native
-Messages headers, retries and error excerpts that never carry the key.
-``httpx.MockTransport`` only.
+Messages headers, retries with their waits and error excerpts that never carry
+the key. ``httpx.MockTransport`` only; the waits pass on the clock of
+``conftest.judge_clock`` and take no time.
 """
 
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -17,9 +19,12 @@ from qr_llm_evals.cards.loader import load_cards
 from qr_llm_evals.client.anthropic_judge import (
     ANTHROPIC_VERSION,
     DEFAULT_JUDGE_MODEL,
+    NO_RETRY,
     AnthropicJudgeClient,
     JudgeError,
     JudgeRequest,
+    JudgeStopped,
+    RetryPolicy,
 )
 from qr_llm_evals.models.schema import DEFAULT_JUDGE_MODEL as SPEC_DEFAULT_JUDGE_MODEL
 from qr_llm_evals.models.schema import JudgeSpec
@@ -51,10 +56,7 @@ class _Recorder:
         return self.responses.pop(0) if len(self.responses) > 1 else self.responses[0]
 
     def client(self, **kw: Any) -> AnthropicJudgeClient:
-        transport = httpx.MockTransport(self)
-        return AnthropicJudgeClient(
-            KEY, transport=transport, async_transport=transport, sleep=False, **kw
-        )
+        return AnthropicJudgeClient(KEY, transport=httpx.MockTransport(self), **kw)
 
 
 def test_default_body_is_the_current_haiku_in_a_single_pass() -> None:
@@ -143,46 +145,123 @@ def test_multiple_text_blocks_concatenate_and_non_text_ignored() -> None:
     assert rec.client().judge(REQ).text == "ab"
 
 
-async def test_ajudge_matches_sync() -> None:
-    rec = _Recorder([httpx.Response(200, json=_ok("x"))])
-    resp = await rec.client().ajudge(REQ)
-    assert resp.text == "x"
-    assert json.loads(rec.requests[0].content)["metadata"]["user_id"] == "judge_run_abc"
+def _refused(status: int, **headers: str) -> httpx.Response:
+    return httpx.Response(status, headers=headers, json={"error": {"message": "later"}})
 
 
-def test_retries_on_429_then_succeeds() -> None:
+def test_a_rate_limit_is_waited_out_as_long_as_the_answer_asks(judge_clock: Any) -> None:
+    """R-04: the retries used to go out at once and fail, and the judgement was lost."""
     rec = _Recorder(
-        [
-            httpx.Response(429, headers={"retry-after": "0"}, json={"error": {"message": "slow"}}),
-            httpx.Response(529, json={"error": {"message": "overloaded"}}),
-            httpx.Response(200, json=_ok("ok")),
-        ]
+        [_refused(429, **{"retry-after": "7"}), _refused(529), httpx.Response(200, json=_ok("ok"))]
     )
-    assert rec.client(max_retries=2).judge(REQ).text == "ok"
+    assert rec.client().judge(REQ).text == "ok"
     assert len(rec.requests) == 3
+    # The answer's own wait first; then the client's, which doubles with every attempt.
+    assert judge_clock.waits == [7.0, RetryPolicy().backoff_s(1)]
+
+
+def test_the_waits_double_up_to_a_cap_and_a_header_cannot_ask_for_more_than_its_own() -> None:
+    policy = RetryPolicy(max_retries=9, base_s=2.0, cap_s=60.0, retry_after_cap_s=300.0)
+    now = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
+    assert [policy.backoff_s(n) for n in range(7)] == [2, 4, 8, 16, 32, 60, 60]
+    assert policy.delay_s({"retry-after": "12"}, 0, now=now) == 12
+    assert policy.delay_s({"retry-after": "100000"}, 0, now=now) == 300
+    assert policy.delay_s({"retry-after": "-3"}, 0, now=now) == 0
+    assert policy.delay_s({"retry-after": "Sat, 12 Dec 2026 12:00:30 GMT"}, 0, now=now) == 30
+    for unreadable in ("soon", "nan", "inf", ""):
+        assert policy.delay_s({"retry-after": unreadable}, 3, now=now) == policy.backoff_s(3)
+
+
+def test_a_server_error_makes_only_its_own_call_wait(judge_clock: Any) -> None:
+    rec = _Recorder([_refused(500), httpx.Response(200, json=_ok("ok"))])
+    client = rec.client()
+    assert client.judge(REQ).text == "ok"
+    assert judge_clock.waits == [RetryPolicy().backoff_s(0)]
+    # The next call of the same client is sent at once.
+    assert client.judge(REQ).text == "ok" and len(judge_clock.waits) == 1
+
+
+def test_a_rate_limit_holds_back_every_call_of_the_client(judge_clock: Any) -> None:
+    """The limit is the key's: a second call must not be sent into it."""
+    sent_at: list[float] = []
+    answers = [_refused(429, **{"retry-after": "20"})]
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent_at.append(judge_clock.now)
+        return answers.pop(0) if answers else httpx.Response(200, json=_ok("ok"))
+
+    client = AnthropicJudgeClient(KEY, transport=httpx.MockTransport(handle), retry=NO_RETRY)
+    with pytest.raises(JudgeError):
+        client.judge(REQ)  # refused, and with no retry left; the wait it was told stays
+    assert client.judge(REQ).text == "ok"
+    assert sent_at == [0.0, 20.0]
+
+
+def test_a_request_that_could_not_be_delivered_is_tried_again(judge_clock: Any) -> None:
+    calls: list[int] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        if len(calls) < 3:
+            raise httpx.ConnectError("no route", request=request)
+        return httpx.Response(200, json=_ok("ok"))
+
+    client = AnthropicJudgeClient(KEY, transport=httpx.MockTransport(handle))
+    assert client.judge(REQ).text == "ok"
+    assert judge_clock.waits == [2.0, 4.0]
+
+    def never(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("no route", request=request)
+
+    always_down = AnthropicJudgeClient(
+        KEY, transport=httpx.MockTransport(never), retry=RetryPolicy(max_retries=1)
+    )
+    with pytest.raises(httpx.ConnectError):
+        always_down.judge(REQ)
+
+
+def test_a_wait_that_is_cut_short_gives_the_call_up_without_a_further_request() -> None:
+    rec = _Recorder([_refused(429, **{"retry-after": "30"})])
+    stop = {"now": False}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        stop["now"] = True  # the phase stops while this call is refused
+        return rec(request)
+
+    client = AnthropicJudgeClient(
+        KEY, transport=httpx.MockTransport(handle), should_stop=lambda: stop["now"]
+    )
+    with pytest.raises(JudgeStopped):
+        client.judge(REQ)
+    assert len(rec.requests) == 1
 
 
 def test_error_after_retries_exhausted_and_no_key_in_message() -> None:
     rec = _Recorder([httpx.Response(500, json={"error": {"message": "boom"}})])
     with pytest.raises(JudgeError) as err:
-        rec.client(max_retries=1).judge(REQ)
+        rec.client(retry=RetryPolicy(max_retries=1)).judge(REQ)
     assert err.value.status == 500 and "boom" in err.value.excerpt
     assert KEY not in str(err.value)
     assert len(rec.requests) == 2
 
 
-def test_4xx_is_not_retried() -> None:
-    rec = _Recorder([httpx.Response(400, json={"error": {"message": "bad"}})])
-    with pytest.raises(JudgeError) as err:
-        rec.client().judge(REQ)
-    assert err.value.status == 400 and len(rec.requests) == 1
+def test_4xx_is_not_retried(judge_clock: Any) -> None:
+    for status in (400, 401, 403, 404):
+        rec = _Recorder([httpx.Response(status, json={"error": {"message": "bad"}})])
+        with pytest.raises(JudgeError) as err:
+            rec.client().judge(REQ)
+        assert err.value.status == status and len(rec.requests) == 1
+    assert judge_clock.waits == []
 
 
-async def test_async_error_path() -> None:
-    rec = _Recorder([httpx.Response(401, json={"error": {"message": "unauthorized"}})])
-    with pytest.raises(JudgeError) as err:
-        await rec.client().ajudge(REQ)
-    assert err.value.status == 401
+def test_one_connection_pool_serves_the_calls_of_a_client_until_it_is_closed() -> None:
+    rec = _Recorder([httpx.Response(200, json=_ok("ok"))])
+    with rec.client() as client:
+        client.judge(REQ)
+        pool = client._http
+        client.judge(REQ)
+        assert client._http is pool and pool is not None and not pool.is_closed
+    assert pool.is_closed and client._http is None
 
 
 def test_requires_key_and_repr_hides_it() -> None:

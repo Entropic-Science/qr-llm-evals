@@ -51,7 +51,7 @@ DATASET_SCHEMES: tuple[str, ...] = ("hf", "git", "repo", "derived")
 REVISION_REQUIRED_SCHEMES: frozenset[str] = frozenset({"hf", "git"})
 
 #: The literal ``judge.model`` value meaning "the study's shared judge"
-#: (``StudyConfig.judge``, Anthropic Messages API at temperature 0, spec D-9).
+#: (``StudyConfig.judge``, Anthropic Messages API with the study's settings, spec D-9).
 STUDY_JUDGE = "study_judge"
 
 
@@ -103,7 +103,14 @@ class Judge(_Strict):
         default=None,
         description=f"Judge model; '{STUDY_JUDGE}' resolves to the study's shared judge.",
     )
-    temperature: float | None = Field(default=None, ge=0)
+    temperature: float | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Must be 0 for an LLM judge. A judge model the eval names itself is called at "
+            "it; the study's shared judge is sent a temperature only when the study sets one."
+        ),
+    )
     rubric: str | None = Field(default=None, description="Repo-relative rubric path.")
     different_from_target: bool | None = None
 

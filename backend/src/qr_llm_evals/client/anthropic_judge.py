@@ -20,17 +20,35 @@ harness, fixes the sampling. ``thinking`` is ``{"type": "disabled"}`` by
 default, which keeps the judge a single pass; models that refuse that value
 need ``thinking=None``, which sends nothing.
 
+The reply names the model that answered (:attr:`JudgeResponse.model`). The
+judge phase stores it on every row, so a model string that the provider
+resolves to something else is visible in the data.
+
+**Waiting.** A ``429``, a ``5xx`` and a request that could not be delivered
+are tried again, at most :attr:`RetryPolicy.max_retries` times. Before each
+new attempt the client waits: as long as the answer's ``retry-after`` asks,
+else twice as long as before, starting at :attr:`RetryPolicy.base_s`. A rate
+limit (``429``) and an overloaded provider (``529``) concern every call on the
+key, so the wait they ask for is shared: every call of this client holds back
+until it is over, not only the one that was refused. The waits use no random
+number, and one client is safe to use from several threads.
+
 Errors surface as :class:`JudgeError` with the status and a body excerpt
-(server text only; the ``x-api-key`` header never enters any message). ``429``
-and ``5xx`` are retried with the ``retry-after`` hint, at most ``max_retries``.
+(server text only; the ``x-api-key`` header never enters any message).
+:class:`JudgeStopped` means the caller's ``should_stop`` cut a wait short: no
+reply came and nothing may be recorded for the call.
 """
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
+import math
+import threading
 import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
@@ -44,6 +62,27 @@ THINKING_DISABLED = "disabled"
 DEFAULT_TIMEOUT_S = 120.0
 ERROR_EXCERPT_CHARS = 500
 RETRY_STATUSES: frozenset[int] = frozenset({429, 500, 502, 503, 504, 529})
+#: The statuses that are about the key or the provider as a whole, not about one request.
+SHARED_WAIT_STATUSES: frozenset[int] = frozenset({429, 529})
+
+#: How often a wait asks its caller whether to go on.
+WAIT_STEP_S = 0.5
+
+# All time of this module passes through these two names, so a test can replace them.
+_sleep = time.sleep
+_monotonic = time.monotonic
+
+
+def pause(seconds: float, should_stop: Callable[[], bool] | None = None) -> bool:
+    """Wait ``seconds``. False, and at once, when ``should_stop`` says to give up."""
+    deadline = _monotonic() + seconds
+    while True:
+        if should_stop is not None and should_stop():
+            return False
+        left = deadline - _monotonic()
+        if left <= 0:
+            return True
+        _sleep(left if should_stop is None else min(left, WAIT_STEP_S))
 
 
 class JudgeError(Exception):
@@ -53,6 +92,58 @@ class JudgeError(Exception):
         super().__init__(f"anthropic judge {status}: {excerpt}")
         self.status = status
         self.excerpt = excerpt
+
+
+class JudgeStopped(Exception):
+    """A wait before an attempt was cut short by the caller; the call has no reply."""
+
+
+@dataclass(frozen=True, slots=True)
+class RetryPolicy:
+    """How often a judge call is tried again and how long it waits in between."""
+
+    #: Further attempts after the first. Six with the defaults below is about two minutes.
+    max_retries: int = 6
+    #: The wait before the first new attempt when the answer names none; doubled each time.
+    base_s: float = 2.0
+    #: The longest wait the client chooses by itself.
+    cap_s: float = 60.0
+    #: The longest wait a ``retry-after`` header can ask for.
+    retry_after_cap_s: float = 300.0
+
+    def backoff_s(self, attempt: int) -> float:
+        """The wait before attempt ``attempt + 1`` when the answer asks for none."""
+        return float(min(self.cap_s, self.base_s * 2 ** max(0, attempt)))
+
+    def delay_s(self, headers: Mapping[str, str], attempt: int, *, now: datetime) -> float:
+        """The wait a refused attempt asks for: its ``retry-after``, else the backoff."""
+        asked = _retry_after_s(headers.get("retry-after"), now)
+        if asked is None:
+            return self.backoff_s(attempt)
+        return min(self.retry_after_cap_s, asked)
+
+
+#: One attempt and no wait: for a connection check, where the first answer is the result.
+NO_RETRY = RetryPolicy(max_retries=0)
+
+
+def _retry_after_s(hint: str | None, now: datetime) -> float | None:
+    """A ``retry-after`` header in seconds: a number, or an HTTP date (RFC 9110)."""
+    if not hint:
+        return None
+    try:
+        seconds = float(hint)
+    except ValueError:
+        try:
+            when = parsedate_to_datetime(hint)
+        except (TypeError, ValueError):
+            return None
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=UTC)
+        seconds = (when - now).total_seconds()
+    if not math.isfinite(seconds):
+        return None
+    return max(0.0, seconds)
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +168,7 @@ class JudgeResponse:
     """Text blocks concatenated, plus the metadata the analysis keeps."""
 
     text: str
+    #: The model id the API named in its reply; empty when it named none.
     model: str
     stop_reason: str | None
     usage: dict[str, Any] = field(default_factory=dict)
@@ -92,18 +184,12 @@ def _concat_text_blocks(data: dict[str, Any]) -> str:
     return "".join(parts)
 
 
-def _retry_after_s(resp: httpx.Response, attempt: int) -> float:
-    hint = resp.headers.get("retry-after")
-    if hint:
-        try:
-            return min(60.0, max(0.0, float(hint)))
-        except ValueError:
-            pass
-    return float(min(30, 2**attempt))
-
-
 class AnthropicJudgeClient:
-    """Deterministic judge calls against the Messages API with a BYO key."""
+    """Judge calls against the Messages API with a BYO key; safe to share between threads.
+
+    The client keeps one connection pool for its lifetime: use it as a context
+    manager, or call :meth:`close` when the work is done.
+    """
 
     def __init__(
         self,
@@ -112,13 +198,13 @@ class AnthropicJudgeClient:
         model: str = DEFAULT_JUDGE_MODEL,
         base_url: str = DEFAULT_BASE_URL,
         timeout: float = DEFAULT_TIMEOUT_S,
-        max_retries: int = 2,
+        retry: RetryPolicy | None = None,
         max_tokens: int = DEFAULT_MAX_TOKENS,
         temperature: float | None = None,
         thinking: str | None = THINKING_DISABLED,
         transport: httpx.BaseTransport | None = None,
-        async_transport: httpx.AsyncBaseTransport | None = None,
-        sleep: bool = True,
+        should_stop: Callable[[], bool] | None = None,
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
         if not api_key:
             raise ValueError("anthropic judge needs an API key (from the run's SecretBag)")
@@ -126,16 +212,34 @@ class AnthropicJudgeClient:
         self.model = model
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
-        self.max_retries = max(0, max_retries)
+        self.retry = retry if retry is not None else RetryPolicy()
         self.max_tokens = max_tokens
         self.temperature = temperature
         self.thinking = thinking
         self._transport = transport
-        self._async_transport = async_transport
-        self._sleep = sleep
+        #: Asked during every wait; True gives the waiting call up (:class:`JudgeStopped`).
+        self._should_stop = should_stop
+        self._clock = clock or (lambda: datetime.now(UTC))
+        self._lock = threading.Lock()
+        self._http: httpx.Client | None = None
+        #: The moment (``monotonic``) before which no call of this client is sent.
+        self._not_before = 0.0
 
     def __repr__(self) -> str:
         return f"AnthropicJudgeClient(model={self.model!r}, key=set)"
+
+    def __enter__(self) -> AnthropicJudgeClient:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        """Close the connection pool. A later call opens a new one."""
+        with self._lock:
+            http, self._http = self._http, None
+        if http is not None:
+            http.close()
 
     @property
     def url(self) -> str:
@@ -179,48 +283,72 @@ class AnthropicJudgeClient:
             raw=data,
         )
 
-    def judge(self, req: JudgeRequest) -> JudgeResponse:
-        """Blocking judge call with bounded retries on 429/5xx."""
-        body = self.build_body(req)
-        with httpx.Client(timeout=self.timeout, transport=self._transport) as client:
-            attempt = 0
-            while True:
-                resp = client.post(self.url, headers=self._headers(), json=body)
-                if resp.status_code < 400:
-                    return self._parse(resp)
-                if resp.status_code in RETRY_STATUSES and attempt < self.max_retries:
-                    if self._sleep:
-                        time.sleep(_retry_after_s(resp, attempt))
-                    attempt += 1
-                    continue
-                raise JudgeError(resp.status_code, resp.text[:ERROR_EXCERPT_CHARS])
+    def _client(self) -> httpx.Client:
+        with self._lock:
+            if self._http is None:
+                self._http = httpx.Client(timeout=self.timeout, transport=self._transport)
+            return self._http
 
-    async def ajudge(self, req: JudgeRequest) -> JudgeResponse:
-        """Async twin of :meth:`judge`."""
+    def _pause(self, seconds: float) -> None:
+        """Wait ``seconds``; :class:`JudgeStopped` when the caller says to give up."""
+        if seconds > 0 and not pause(seconds, self._should_stop):
+            raise JudgeStopped("the wait before a judge call was cut short")
+
+    def _hold_back(self) -> None:
+        """Wait out the shared wait that a call of this client was told to keep."""
+        with self._lock:
+            left = self._not_before - _monotonic()
+        self._pause(left)
+
+    def _share_wait(self, seconds: float) -> None:
+        with self._lock:
+            self._not_before = max(self._not_before, _monotonic() + seconds)
+
+    def judge(self, req: JudgeRequest) -> JudgeResponse:
+        """One judge call. Tried again after a 429, a 5xx and an undelivered request."""
         body = self.build_body(req)
-        async with httpx.AsyncClient(
-            timeout=self.timeout, transport=self._async_transport
-        ) as client:
-            attempt = 0
-            while True:
-                resp = await client.post(self.url, headers=self._headers(), json=body)
-                if resp.status_code < 400:
-                    return self._parse(resp)
-                if resp.status_code in RETRY_STATUSES and attempt < self.max_retries:
-                    if self._sleep:
-                        await asyncio.sleep(_retry_after_s(resp, attempt))
-                    attempt += 1
-                    continue
-                raise JudgeError(resp.status_code, resp.text[:ERROR_EXCERPT_CHARS])
+        http = self._client()
+        attempt = 0
+        while True:
+            self._hold_back()
+            try:
+                resp = http.post(self.url, headers=self._headers(), json=body)
+            except httpx.TransportError:
+                if attempt >= self.retry.max_retries:
+                    raise
+                self._pause(self.retry.backoff_s(attempt))
+                attempt += 1
+                continue
+            if resp.status_code < 400:
+                return self._parse(resp)
+            status = resp.status_code
+            delay = 0.0
+            if status in RETRY_STATUSES:
+                delay = self.retry.delay_s(resp.headers, attempt, now=self._clock())
+            if status in SHARED_WAIT_STATUSES:
+                # Kept by every call of this client (``_hold_back``): the next attempt of
+                # this one, and the other calls also when this one has no attempt left.
+                self._share_wait(delay)
+            if status not in RETRY_STATUSES or attempt >= self.retry.max_retries:
+                raise JudgeError(status, resp.text[:ERROR_EXCERPT_CHARS])
+            if status not in SHARED_WAIT_STATUSES:
+                self._pause(delay)
+            attempt += 1
 
 
 __all__ = [
     "ANTHROPIC_VERSION",
     "DEFAULT_JUDGE_MODEL",
     "DEFAULT_MAX_TOKENS",
+    "NO_RETRY",
+    "RETRY_STATUSES",
+    "SHARED_WAIT_STATUSES",
     "THINKING_DISABLED",
     "AnthropicJudgeClient",
     "JudgeError",
     "JudgeRequest",
     "JudgeResponse",
+    "JudgeStopped",
+    "RetryPolicy",
+    "pause",
 ]
