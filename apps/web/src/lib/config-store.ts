@@ -22,11 +22,11 @@ export interface LoadedConfig {
 
 /** What to tell the researcher when a saved source could not be read, or null when nothing was rejected. */
 export function rejectedNote({ source, rejected }: LoadedConfig): string | null {
-  if (rejected === "storage") return "Your saved draft no longer matches this version and was replaced by the Study 1 template. The draft that could not be read is kept in this browser.";
+  if (rejected === "storage") return "Your saved draft no longer matches this version and was replaced by the template. The draft that could not be read is kept in this browser.";
   if (rejected === "share") {
     return source === "storage"
       ? "The shared link could not be read; your saved draft was loaded instead."
-      : "The shared link could not be read; the Study 1 template was loaded instead.";
+      : "The shared link could not be read; the template was loaded instead.";
   }
   return null;
 }
@@ -64,22 +64,26 @@ function base64UrlToUtf8(value: string): string {
   return new TextDecoder().decode(Uint8Array.from(binary, (character) => character.charCodeAt(0)));
 }
 
-export function studyOneTemplate(): WizardStudyConfig {
-  // Browser-ready editable copy of studies/study1.yaml as a designed study. The designed contract fixture
-  // supplies the typed base, the recommended design block and the seed list; these values preserve the YAML's
-  // optional positive-control arms and preregistration-time placeholders.
+/** The title the template ships with. It names no study by number: the researcher gives the study its own. */
+export const TEMPLATE_TITLE = "Quantum-random vs pseudo-random token sampling, AES-128 conditioned";
+
+export function studyTemplate(): WizardStudyConfig {
+  // The study a new visitor starts from: a designed, AES-conditioned study with same-route controls. It is not
+  // Study 1 (studies/study1.yaml), which is archived, has no conditioning block and is kept only as the pinned
+  // legacy record. The designed contract fixture of that study supplies the typed base, the recommended design
+  // block and the seed list; the arms, the evals, the conditioning and the title are set here.
   const source = structuredClone(studyOneDesignedJson) as Record<string, unknown>;
   // The biased arms run on the fixture's own seed for them. On a control seed a positive control would share
   // that arm's random stream, and a design that names it would be refused.
   const epsilonSeed = studyOneDesignedJson.arms.find((arm) => arm.source === "prng_epsilon")?.study_seed;
-  if (typeof epsilonSeed !== "number") throw new Error("The bundled Study 1 template has no seed for its biased arms.");
+  if (typeof epsilonSeed !== "number") throw new Error("The bundled template has no seed for its biased arms.");
   // The repetitions the fixture recommends. Where an eval's own k leaves its prompts too few for an outcome
   // that decides the study, the designed template runs it at the fewest repetitions that make them enough
   // (`recommend_k` of `cards/design.py`): the self-referential probe at 24, where its card says 20.
   const recommendedK = new Map(studyOneDesignedJson.cards.flatMap((selection) => (
     typeof selection.overrides?.k === "number" ? [[selection.card_id, selection.overrides.k] as const] : []
   )));
-  source.title = "Study 1 — quantum randomness and supervised observation";
+  source.title = TEMPLATE_TITLE;
   source.contact = "REPLACE_WITH_STUDY_CONTACT";
   source.arms = [
     { id: "qrng_supervised", model: "qr-llm", sampling: "creative", source: "qrng", deterministic: true, observer_mode: "supervised" },
@@ -103,10 +107,10 @@ export function studyOneTemplate(): WizardStudyConfig {
   ];
   source.judge = { ...DEFAULT_JUDGE };
   // A new study samples its quantum arm from AES-conditioned, uniform bytes. The fixture is the pinned Study 1,
-  // which has no conditioning block and ran on raw bytes.
+  // which has no conditioning block.
   source.conditioning = { ...AES_DEFAULT };
   const parsed = parseStudyConfig(source);
-  if (!parsed) throw new Error("The bundled Study 1 template does not match StudyConfig.");
+  if (!parsed) throw new Error("The bundled template does not match StudyConfig.");
   return parsed;
 }
 
@@ -184,7 +188,7 @@ export interface LoadOptions {
 }
 
 /**
- * The study to open: a share link first, then the saved draft, then the Study 1 template.
+ * The study to open: a share link first, then the saved draft, then the template.
  *
  * Reading changes nothing unless `consume` is set. A consumed share link is saved as the draft and `c` leaves
  * the address bar, so reloading the page does not put the link's study back over what was edited since.
@@ -204,7 +208,7 @@ export function loadConfig(storage: Storage | null = browserStorage(), search = 
   if (stored.config) return { config: stored.config, source: "storage", rejected };
   // A draft that was lost matters more than a link that could not be read.
   if (stored.rejected) rejected = "storage";
-  return { config: studyOneTemplate(), source: "template", rejected };
+  return { config: studyTemplate(), source: "template", rejected };
 }
 
 /**

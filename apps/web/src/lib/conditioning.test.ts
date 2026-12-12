@@ -4,7 +4,7 @@ import {
   AES_DEFAULT, DISCARD_BITS_ALLOWED, HALF_RULE_MESSAGE, KEY_LENGTH_MESSAGE, REFERENCE_CHOICE, conditioningProblems, drawBytes, keptBits, modeLabel,
   rawBytesPerToken, resolveConditioning,
 } from "./conditioning";
-import { studyOneTemplate } from "./config-store";
+import { studyTemplate } from "./config-store";
 import { problems } from "./problems";
 
 // The contract every repo of the stack shares (spec 2.1), pinned as constants.
@@ -18,8 +18,8 @@ const CONTRACT = {
 
 describe("entropy conditioning", () => {
   it("starts a new study on AES-128 with the zero key, 80 bits discarded and a 4,800-byte draw", () => {
-    expect(studyOneTemplate().conditioning).toEqual({ mode: "aes128", key: "00000000000000000000000000000000", discard_bits: 80, draw_bytes: 4800 });
-    expect(AES_DEFAULT).toEqual(studyOneTemplate().conditioning);
+    expect(studyTemplate().conditioning).toEqual({ mode: "aes128", key: "00000000000000000000000000000000", discard_bits: 80, draw_bytes: 4800 });
+    expect(AES_DEFAULT).toEqual(studyTemplate().conditioning);
   });
 
   it("uses the contract's names and texts", () => {
@@ -68,17 +68,17 @@ describe("entropy conditioning", () => {
   });
 
   it("edits one setting and keeps the rest, and gives a study without the block one", () => {
-    const template = studyOneTemplate();
+    const template = studyTemplate();
     expect(setConditioning(template, { discard_bits: 64 }).conditioning).toEqual({ ...AES_DEFAULT, discard_bits: 64 });
     const legacy = { ...template, conditioning: null };
     expect(setConditioning(legacy, { key: "1".repeat(32) }).conditioning).toEqual({ ...AES_DEFAULT, mode: "raw", draw_bytes: 10_000, key: "1".repeat(32) });
   });
 
   it("lists a refused setting among the study's problems, on the compare step", () => {
-    const bad = setConditioning(studyOneTemplate(), { discard_bits: 56 });
+    const bad = setConditioning(studyTemplate(), { discard_bits: 56 });
     const found = problems(bad, []).filter((problem) => problem.code === "compare.conditioning");
     expect(found).toHaveLength(1);
     expect(found[0]).toMatchObject({ severity: "error", stepId: "compare", path: "conditioning.discard_bits", message: HALF_RULE_MESSAGE });
-    expect(problems(studyOneTemplate(), []).some((problem) => problem.code === "compare.conditioning")).toBe(false);
+    expect(problems(studyTemplate(), []).some((problem) => problem.code === "compare.conditioning")).toBe(false);
   });
 });

@@ -3,15 +3,15 @@ import { resolve } from "node:path";
 import { cards } from "@qr-evals/contracts";
 import { cleanup, render, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { studyOneTemplate } from "../../../lib/config-store";
-import { getDocSlugs } from "../../../lib/markdown";
+import { studyTemplate } from "../../../lib/config-store";
+import { getDocSlugs } from "../../../lib/docs";
 import { rate } from "../../../lib/recommendations";
 import { FixedRules, RESULT_CHECKS_DOC, RESULT_CHECKS_TEXT, fixedRules } from "./FixedRules";
 
 afterEach(cleanup);
 
 describe("FixedRules: result checks", () => {
-  const recs = rate(studyOneTemplate(), cards);
+  const recs = rate(studyTemplate(), cards);
 
   it("says in one sentence what the harness checks, and links to the analysis plan", () => {
     const { container } = render(<FixedRules recs={recs} />);

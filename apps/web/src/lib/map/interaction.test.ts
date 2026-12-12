@@ -1,5 +1,5 @@
 import type { CardItem, CardItemsResponse } from "@qr-evals/contracts";
-import { studyOneTemplate } from "../config-store";
+import { studyTemplate } from "../config-store";
 import { layoutGraph } from "./layout";
 import { NODE_NOTE_H, STATION_NOTE_H, STATION_NOTE_REACH, boundsWithNotes, buildNotes, isNoteId, layoutNotes } from "./notes";
 import { LEAN_MAX, POPOVER_GAP, POPOVER_PAD, keepInView, lean, popoverBox, unionBox } from "./popover";
@@ -19,7 +19,7 @@ const page = (offset: number, count: number, total: number, more: Partial<CardIt
 });
 
 describe("marginal notes", () => {
-  const config = studyOneTemplate();
+  const config = studyTemplate();
   const { graph, problems, recs } = build(config);
   const notes = buildNotes(graph, config, recs, problems);
   const byId = (id: string) => notes.find((note) => note.id === id)!;
@@ -237,7 +237,7 @@ describe("prompts", () => {
   });
 
   it("follows a prompt from the arms that answer it to the hypothesis it feeds", () => {
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     const { graph } = build(config);
     const probe = promptLineage(graph, "self_referential_probe");
     expect(probe.runs).toBe(true);

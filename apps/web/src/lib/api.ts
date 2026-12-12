@@ -92,23 +92,69 @@ export const RUN_EVENT_TYPES = ["run.state", "run.progress", "sample.started", "
 export type RunEventType = typeof RUN_EVENT_TYPES[number];
 export interface RunEvent<T = unknown> { id?: string; type: RunEventType; data: T }
 export interface ResyncData { reason?: string; dropped?: number }
-export interface OpenEventsOptions { hostToken?: string; authTransport?: "query"; onEvent: (event: RunEvent) => void; onResync: (event: RunEvent<ResyncData>) => void; onError?: (event: Event) => void }
+/** The states that end a run's event stream: the server sends the state and closes (`TERMINAL_STATES` in `api/registry.py`). */
+export const TERMINAL_RUN_STATES: readonly string[] = ["complete", "aborted"];
+export function isTerminalRunState(state: unknown): boolean { return typeof state === "string" && TERMINAL_RUN_STATES.includes(state); }
 
+export interface OpenEventsOptions {
+  onEvent: (event: RunEvent) => void;
+  onResync: (event: RunEvent<ResyncData>) => void;
+  /** The stream is connected. `again` is true after an interruption: what was sent meanwhile was not received. */
+  onOpen?: (again: boolean) => void;
+  /** The connection was lost. The next attempt follows by itself. */
+  onError?: () => void;
+  /** The run reached a state that ends its stream. Nothing more is sent and nothing connects again. */
+  onEnd?: () => void;
+}
+
+/** The first wait before this module connects again, doubled after every failure up to the longest. */
+export const RECONNECT_MIN_MS = 3_000;
+export const RECONNECT_MAX_MS = 30_000;
+/** `EventSource.CLOSED`: the browser has given up on the connection. */
+const SOURCE_CLOSED = 2;
+
+/**
+ * The event stream of a run, until the returned function is called or the run ends.
+ *
+ * The route is open and takes no token: nothing that identifies the host is put in the address, where every proxy
+ * would log it. A run that is complete or aborted gets its state and then the end of the stream, which a browser
+ * takes for a lost connection and answers by connecting again, for ever. So the stream is closed here when that
+ * state arrives. A browser also gives up for good when the server answers with an HTTP error (the tunnel does
+ * while the backend restarts), and then the next attempt is made here.
+ */
 export function openEvents(runId: string, options: OpenEventsOptions): () => void {
-  const url = new URL(`${API_BASE}/api/runs/${encodeURIComponent(runId)}/events`);
-  if (options.hostToken) {
-    if (options.authTransport !== "query") throw new Error("EventSource cannot send X-Host-Token; opt in to authTransport: 'query' or use viewer access.");
-    url.searchParams.set("host_token", options.hostToken);
-  }
-  const source = new EventSource(url);
-  for (const type of RUN_EVENT_TYPES) source.addEventListener(type, (raw) => {
-    const message = raw as MessageEvent<string>;
-    let data: unknown = message.data;
-    try { data = JSON.parse(message.data) as unknown; } catch { /* Plain text events remain plain text. */ }
-    const event: RunEvent = { type, data };
-    if (message.lastEventId) event.id = message.lastEventId;
-    if (type === "resync") options.onResync(event as RunEvent<ResyncData>); else options.onEvent(event);
-  });
-  if (options.onError) source.addEventListener("error", options.onError);
-  return () => source.close();
+  const url = `${API_BASE}/api/runs/${encodeURIComponent(runId)}/events`;
+  let source: EventSource | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let wait = RECONNECT_MIN_MS;
+  let interrupted = false;
+  let stopped = false;
+  const stop = () => { stopped = true; if (retry !== undefined) clearTimeout(retry); source?.close(); };
+  const connect = () => {
+    retry = undefined;
+    const current = new EventSource(url);
+    source = current;
+    current.addEventListener("open", () => { if (stopped) return; wait = RECONNECT_MIN_MS; options.onOpen?.(interrupted); interrupted = false; });
+    for (const type of RUN_EVENT_TYPES) current.addEventListener(type, (raw) => {
+      const message = raw as MessageEvent<string>;
+      // The runner's own event is named "error", as the browser's event for a lost connection is. Only the first has data.
+      if (stopped || typeof message.data !== "string") return;
+      let data: unknown = message.data;
+      try { data = JSON.parse(message.data) as unknown; } catch { /* Plain text events remain plain text. */ }
+      const event: RunEvent = { type, data };
+      if (message.lastEventId) event.id = message.lastEventId;
+      if (type === "resync") options.onResync(event as RunEvent<ResyncData>); else options.onEvent(event);
+      if (type === "run.state" && typeof data === "object" && data !== null && isTerminalRunState((data as { state?: unknown }).state)) { stop(); options.onEnd?.(); }
+    });
+    current.addEventListener("error", (raw) => {
+      if (stopped || typeof (raw as MessageEvent).data === "string") return;
+      interrupted = true;
+      options.onError?.();
+      if (current.readyState !== SOURCE_CLOSED) return;
+      retry = setTimeout(connect, wait);
+      wait = Math.min(wait * 2, RECONNECT_MAX_MS);
+    });
+  };
+  connect();
+  return stop;
 }

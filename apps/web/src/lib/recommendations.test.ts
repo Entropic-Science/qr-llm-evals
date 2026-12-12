@@ -1,6 +1,6 @@
 import { cards, type StudyDesign } from "@qr-evals/contracts";
 import fixture from "../../../../packages/contracts/fixtures/design.json";
-import { parseStudyConfig, studyOneTemplate, type WizardStudyConfig } from "./config-store";
+import { parseStudyConfig, studyTemplate, type WizardStudyConfig } from "./config-store";
 import { draftHypotheses } from "./design";
 import { problems } from "./problems";
 import { REC_STATES, rate, recFor, throughAmplifier, type Rec, type RecState } from "./recommendations";
@@ -42,7 +42,7 @@ describe("REC_STATES", () => {
 });
 
 describe("rate: sample sizes", () => {
-  const template = studyOneTemplate();
+  const template = studyTemplate();
 
   it("rates Study 1's probe sufficient, with the numbers behind it", () => {
     const probe = rec(template, "cards.self_referential_probe.items");
@@ -128,7 +128,7 @@ describe("rate: sample sizes", () => {
 });
 
 describe("rate: repetitions", () => {
-  const template = studyOneTemplate();
+  const template = studyTemplate();
 
   it("is recommended at the card's k, custom inside its bounds and invalid outside", () => {
     const k = rec(template, "cards.self_referential_probe.k");
@@ -204,7 +204,7 @@ describe("rate: repetitions", () => {
 
 describe("rate: control seeds", () => {
   const withSeeds = (keep: number[]): WizardStudyConfig => {
-    const template = studyOneTemplate();
+    const template = studyTemplate();
     return { ...template, arms: template.arms.filter((arm) => arm.source !== "prng_uniform" || keep.includes(arm.study_seed ?? -1)) };
   };
   const inEngine = (config: WizardStudyConfig): WizardStudyConfig => ({
@@ -228,10 +228,10 @@ describe("rate: control seeds", () => {
 });
 
 describe("rate: design", () => {
-  const template = studyOneTemplate();
+  const template = studyTemplate();
   const DESIGN_PATHS = ["design.claim", "design.confirmatory", "design.alpha", "design.sensitivity_epsilon"];
 
-  it("is recommended throughout for the Study 1 template", () => {
+  it("is recommended throughout for the template", () => {
     for (const path of DESIGN_PATHS) expect(stateOf(template, path), path).toBe("recommended");
     expect(rec(template, "design.alpha").value).toBe("α = 0.05");
     expect(rec(template, "design.claim").value).toBe("A difference only");
@@ -340,7 +340,7 @@ describe("rate: design", () => {
 });
 
 describe("rate: a study on the built-in plan", () => {
-  const legacy = parseStudyConfig({ ...studyOneTemplate(), design: null })!;
+  const legacy = parseStudyConfig({ ...studyTemplate(), design: null })!;
 
   it("has no design settings and rates no sample size", () => {
     const all = rate(legacy, cards);
@@ -354,7 +354,7 @@ describe("rate: a study on the built-in plan", () => {
 
 describe("rate: every rec", () => {
   it("names a step, a node and a known state, with three tooltip lines", () => {
-    for (const { name, config } of [...fixtureConfigs, { name: "template", config: studyOneTemplate() }]) {
+    for (const { name, config } of [...fixtureConfigs, { name: "template", config: studyTemplate() }]) {
       for (const item of rate(config, cards)) {
         expect(Object.keys(REC_STATES), `${name}: ${item.path}`).toContain(item.state);
         expect(["compare", "measure", "design", "instruments", "review"]).toContain(item.stepId);
@@ -367,7 +367,7 @@ describe("rate: every rec", () => {
   });
 
   it("accepts the problem list the caller already has", () => {
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     expect(rate(config, cards, [])).toEqual(rate(config, cards));
   });
 });

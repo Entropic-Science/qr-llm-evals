@@ -1,6 +1,6 @@
 import { cards } from "@qr-evals/contracts";
 import studyOneJson from "../../../../../packages/contracts/fixtures/study1.json";
-import { parseStudyConfig, studyOneTemplate, type WizardStudyConfig } from "../../lib/config-store";
+import { parseStudyConfig, studyTemplate, type WizardStudyConfig } from "../../lib/config-store";
 import { PANELS } from "../../lib/panels";
 import { REGISTRY_CODES, type Problem, type StepId } from "../../lib/problems";
 import { problemPath } from "./problem-target";
@@ -33,7 +33,7 @@ describe("step registry", () => {
   });
 
   it("gives every setting that is not advanced a step, and no step an advanced panel", () => {
-    const template = studyOneTemplate();
+    const template = studyTemplate();
     const drawn = new Set(STEPS.flatMap((candidate) => candidate.panels(template, cards).map((panel) => panel.id)));
     for (const candidate of STEPS) {
       for (const panel of candidate.panels(template, cards)) expect(panel.advanced ?? false, `${candidate.id}: ${panel.id}`).toBe(false);
@@ -44,7 +44,7 @@ describe("step registry", () => {
   });
 
   it("composes each step from its panels", () => {
-    const template = studyOneTemplate();
+    const template = studyTemplate();
     expect(panelIds("compare", template)).toEqual(["comparison", "conditioning"]);
     expect(panelIds("measure", template)).toEqual(["evals", "prompts", "token-limits"]);
     expect(panelIds("design", template)).toEqual(["claim", "outcomes", "alpha", "prompts", "positive-control", "margins", "expectations"]);
@@ -57,7 +57,7 @@ describe("step registry", () => {
   });
 
   it("offers Instruments only for a study with a judged eval or supervised sessions", () => {
-    const template = studyOneTemplate();
+    const template = studyTemplate();
     const tokenLevel = template.cards.filter((selection) => selection.card_id.startsWith("tier0_"));
     expect(step("instruments").shown(template, cards)).toBe(true);
     expect(step("instruments").shown({ ...template, supervised: null }, cards)).toBe(true);

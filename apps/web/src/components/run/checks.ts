@@ -7,8 +7,6 @@ import { HaltSchema, type Halt, type RunView } from "@qr-evals/contracts";
  * nothing here describes a rule. A halt is open until the run the host resumes stamps `resumed_at` on it.
  */
 
-export type StopRule = Halt["rule"];
-
 export function openHalts(halts: readonly Halt[] | null | undefined): Halt[] {
   return (halts ?? []).filter((halt) => halt.resumed_at == null);
 }

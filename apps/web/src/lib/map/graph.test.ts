@@ -1,6 +1,6 @@
 import { cards, selectableCards } from "@qr-evals/contracts";
 import fixture from "../../../../../packages/contracts/fixtures/design.json";
-import { studyOneTemplate, type WizardStudyConfig } from "../config-store";
+import { studyTemplate, type WizardStudyConfig } from "../config-store";
 import {
   FOLD_ABOVE, LEGACY_BANNER, POOLED_TOKENS, STATIONS, TOKEN_AUDITS, UNREACHABLE_TEXT, VERDICT_LABELS, VERDICT_ORDER, VERDICT_RULES, buildStudyGraph,
   lineage, nodeById, shownByExpansion, visible, type MapNode, type StudyGraph,
@@ -83,8 +83,8 @@ function expectWellFormed(graph: StudyGraph, name: string) {
   }
 }
 
-describe("study graph: the Study 1 template", () => {
-  const config = studyOneTemplate();
+describe("study graph: the template", () => {
+  const config = studyTemplate();
   const { graph, problems, recs } = build(config);
 
   it("is well formed", () => expectWellFormed(graph, "template"));
@@ -436,7 +436,7 @@ describe("study graph: a study with problems", () => {
   });
 
   it("draws an eval the design names without selecting it, as a placeholder", () => {
-    const config = structuredClone(studyOneTemplate());
+    const config = structuredClone(studyTemplate());
     config.cards = config.cards.filter((selection) => selection.card_id !== "self_referential_probe");
     const { graph, problems } = build(config);
     expectWellFormed(graph, "unselected");
@@ -447,7 +447,7 @@ describe("study graph: a study with problems", () => {
   });
 
   it("draws an eval and an outcome the registry does not have", () => {
-    const config = structuredClone(studyOneTemplate());
+    const config = structuredClone(studyTemplate());
     config.cards.push({ card_id: "no_such_eval" });
     config.design!.confirmatory.push({ card_id: "also_missing", endpoint: "made_up" });
     const { graph, problems } = build(config);
@@ -461,7 +461,7 @@ describe("study graph: a study with problems", () => {
   });
 
   it("draws placeholders for a study with no arm and no eval", () => {
-    const config = structuredClone(studyOneTemplate());
+    const config = structuredClone(studyTemplate());
     config.arms = [];
     config.cards = [];
     const { graph, problems } = build(config);
@@ -475,7 +475,7 @@ describe("study graph: a study with problems", () => {
   });
 
   it("draws arms that belong to no comparison in a lane of their own", () => {
-    const config = structuredClone(studyOneTemplate());
+    const config = structuredClone(studyTemplate());
     config.arms.push({ id: "provider_default", model: "qr-llm", sampling: "greedy", source: "provider" });
     const { graph } = build(config);
     expectWellFormed(graph, "hand-written");
@@ -486,7 +486,7 @@ describe("study graph: a study with problems", () => {
   });
 
   it("draws a resampled device pool arm from a study file as an arm outside the comparison, with no problem", () => {
-    const config = structuredClone(studyOneTemplate());
+    const config = structuredClone(studyTemplate());
     config.conditioning = { mode: "raw", key: "00000000000000000000000000000000", discard_bits: 80, draw_bytes: 4800, reference: "sliding" };
     const before = problemsOf(config, selectableCards).map((problem) => problem.code);
     config.arms.push({ id: "pool", model: "qr-llm", sampling: "creative", source: "prng_resample" });
@@ -500,7 +500,7 @@ describe("study graph: a study with problems", () => {
   });
 
   it("puts a problem that names no node on the study", () => {
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     const stray = { code: "review.server_rejected", severity: "error", message: "Refused.", stepId: "review", nodeId: "nowhere" } as const;
     const graph = buildStudyGraph(config, cards, [stray], []);
     expect(node(graph, "study").problems).toEqual([stray]);
@@ -509,7 +509,7 @@ describe("study graph: a study with problems", () => {
 
 describe("study graph: folding", () => {
   const withEvals = (count: number): WizardStudyConfig => {
-    const config = structuredClone(studyOneTemplate());
+    const config = structuredClone(studyTemplate());
     config.design = null;
     config.cards = selectableCards.filter((card) => card.tier !== 0).slice(0, count).map((card) => ({ card_id: card.id }));
     return config;
@@ -528,14 +528,14 @@ describe("study graph: folding", () => {
   });
 
   it("never folds an eval whose outcome decides the study", () => {
-    const { graph } = build(studyOneTemplate());
+    const { graph } = build(studyTemplate());
     expect(node(graph, "card:self_referential_probe").parent).toBeNull();
     for (const id of ["card:tier0_pit_residuals", "card:tier0_mmd_hamming"]) expect(shownByExpansion(graph, NONE).has(id), id).toBe(true);
   });
 });
 
 describe("study graph: what is drawn", () => {
-  const { graph } = build(studyOneTemplate());
+  const { graph } = build(studyTemplate());
 
   it("draws the roots and what is pinned when nothing is unfolded", () => {
     expect(ids(visible(graph, NONE, "design").nodes)).toEqual([
@@ -633,7 +633,7 @@ describe("study graph: what is drawn", () => {
 });
 
 describe("study graph: lineage", () => {
-  const { graph } = build(studyOneTemplate());
+  const { graph } = build(studyTemplate());
 
   it("follows a test up to the question and down to its verdict", () => {
     expect(lineage(graph, "test:H3")).toEqual({
@@ -766,7 +766,7 @@ describe("study graph: what the story zoom leaves out", () => {
   });
 
   it("hands a problem on an eval that decides nothing to the eval's station, with what is folded into it", () => {
-    const base = studyOneTemplate();
+    const base = studyTemplate();
     const config: WizardStudyConfig = { ...base, cards: base.cards.map((selection) => (selection.card_id === "novelty_bench" ? { ...selection, overrides: { items: 5000 } } : selection)) };
     const { graph } = build(config);
     expect(codes(node(graph, "card:novelty_bench").problems)).toEqual(["measure.out_of_bounds"]);
@@ -829,7 +829,7 @@ describe("study graph: a study on the fixed Study 1 plan", () => {
   });
 
   it("still calls them exploratory in a designed study, where it is true", () => {
-    const designed = build(studyOneTemplate()).graph;
+    const designed = build(studyTemplate()).graph;
     expect(node(designed, "card:novelty_bench").facts.story).toBe("Measured for exploration: no outcome of this eval decides the study.");
     expect(node(designed, "group:tier1").facts.design).toEqual(["No outcome of these evals decides the study."]);
   });
@@ -842,7 +842,7 @@ describe("study graph: a study on the fixed Study 1 plan", () => {
     expect(observed.facts.design).toEqual(["In qr-llm · Creative sampling.", "Compared with the unobserved quantum arm."]);
     for (const text of [observed.sub, observed.facts.story, ...observed.facts.design]) expect(text).not.toMatch(/exploratory|verdict/);
 
-    const designed = node(build(studyOneTemplate()).graph, "arm:qrng_supervised");
+    const designed = node(build(studyTemplate()).graph, "arm:qrng_supervised");
     expect(designed.sub).toBe("exploratory, no verdict");
     expect(designed.facts.story).toBe("An observed quantum arm. Its comparison is exploratory and gets no verdict.");
   });
@@ -858,7 +858,7 @@ describe("study graph: a study on the fixed Study 1 plan", () => {
 });
 
 describe("study graph: what is said of tokens and of the sampling envelope", () => {
-  const config = studyOneTemplate();
+  const config = studyTemplate();
   const { graph } = build(config);
 
   it("does not say that a pooled test reads every generated token", () => {
@@ -932,13 +932,13 @@ describe("study graph: what the design says of sample sizes and controls", () =>
     expect(Number(k.recommended)).toBeGreaterThan(10);
     expect(probe.facts.design).toContain(`Experience-claim rate: with k = ${k.recommended}, the 30 prompts of the eval are enough.`);
     // With the recommended repetitions there is nothing to add.
-    const template = node(build(studyOneTemplate()).graph, "card:self_referential_probe");
+    const template = node(build(studyTemplate()).graph, "card:self_referential_probe");
     expect(template.recs.find((rec) => rec.path === "cards.self_referential_probe.k")).toMatchObject({ value: "k = 24", state: "recommended" });
     expect(template.facts.design.join(" ")).not.toContain("with k =");
   });
 
   it("says on the test and on the negative control from how many prompts the control can fail", () => {
-    const { graph } = build(studyOneTemplate());
+    const { graph } = build(studyTemplate());
     const test = node(graph, "test:H3");
     const floor = test.ref.type === "test" ? test.ref.hypothesis.sample_size.control_floor : null;
     expect(floor).toBe(10);
@@ -989,7 +989,7 @@ describe("study graph: what the design says of sample sizes and controls", () =>
     expect(gate.facts.detail.at(-1)).toBe("Whether a sampler bias of ε = 0.10 moves an outcome that far is not known before the run.");
     expect(gate.facts.design).toEqual(["'Equivalent' is only returned on an outcome if this arm is detected on that outcome."]);
     // Where 'equivalent' is not on offer, nothing is said of a shift.
-    expect(node(build(studyOneTemplate()).graph, `gate:pos:${LANE}`).facts.detail).toEqual(["A deliberately biased pseudo-random arm, on a seed of its own."]);
+    expect(node(build(studyTemplate()).graph, `gate:pos:${LANE}`).facts.detail).toEqual(["A deliberately biased pseudo-random arm, on a seed of its own."]);
   });
 
   it("draws the new problems of the design on the nodes the setup names", () => {

@@ -16,8 +16,8 @@ describe("DraftBoundary", () => {
     const onLoadTemplate = vi.fn();
     const broken = { title: "Broken", broken: true };
     const view = render(<DraftBoundary resetKey={broken} onLoadTemplate={onLoadTemplate}><Drawing study={broken} /></DraftBoundary>);
-    expect(screen.getByRole("alert")).toHaveTextContent("This draft could not be drawn. Load the Study 1 template.");
-    fireEvent.click(screen.getByRole("button", { name: "Load the Study 1 template" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("This draft could not be drawn. Load the template.");
+    fireEvent.click(screen.getByRole("button", { name: "Load the template" }));
     expect(onLoadTemplate).toHaveBeenCalledTimes(1);
 
     // The same study drawn again stays failed; another study gets a fresh attempt.

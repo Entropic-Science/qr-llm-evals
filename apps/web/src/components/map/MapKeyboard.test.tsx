@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, within } from "@testing-library/react"
 import { useRef } from "react";
 import { afterEach, vi } from "vitest";
 import { api } from "../../lib/api";
-import { studyOneTemplate } from "../../lib/config-store";
+import { studyTemplate } from "../../lib/config-store";
 import { STEPS } from "../../routes/configure/steps";
 import { StudyProvider } from "../../routes/configure/StudyContext";
 import { resetBrowser, storeDraft } from "../study/study-test-kit";
@@ -38,7 +38,7 @@ function Shell() {
 }
 
 function renderMap() {
-  storeDraft(studyOneTemplate());
+  storeDraft(studyTemplate());
   return render(<StudyProvider steps={STEPS}><Shell /></StudyProvider>);
 }
 

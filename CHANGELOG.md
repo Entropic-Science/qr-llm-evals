@@ -170,6 +170,34 @@ All notable changes to this project are documented here. The format follows
   and must resolve to public addresses only. A malformed run id answers
   `404`. A request body over 2 MiB answers `413`. The sandbox unit has an IPC
   namespace of its own, and the web build ships no source maps.
+- The web app's run page no longer reconnects for ever to a finished run: the
+  event stream closes when the run is complete or aborted and is not opened
+  for a run already in one of those states. A lost connection is shown as
+  such, is no longer listed as a runner error, and the record is read once
+  when the stream is back (not on every failed attempt); where the browser
+  gives up on an HTTP error, as during a backend restart, the page connects
+  again by itself. The counts and the sample taints the stream reported stay
+  on the page when the record is read again. The host token is no longer put
+  in the address of the event stream.
+- The results page shows the tables that loaded when some fail, names the
+  failed ones in a notice, and asks for a few tables at a time. The JSON of a
+  table is written into the page when its disclosure is opened.
+- The web app loads the setup first and every other page, the Markdown
+  renderer and each document when first opened: the first file went from
+  1,817 kB to 684 kB plus a 403 kB vendor file that a deploy of the app leaves
+  cached. A page whose file cannot be fetched (a tab opened before a deploy)
+  offers a reload. The `/home` page, which described the setup as not built,
+  is removed.
+- The setup's starting study is called "the template" and titled without a
+  study number (it is AES-conditioned with same-route controls, and Study 1
+  is archived). The estimate no longer says a pilot refines the token counts.
+  The raw arms listed with a study's reference are every arm on the raw path,
+  with `prng_uniform` and `prng_markov`.
+- New fixtures `packages/contracts/fixtures/file-only.raw.*` and
+  `file-only.aes-with-raw-arms.*`: a raw study and an AES-conditioned study
+  with raw arms, with the `prng_resample` and `prng_markov` sources. The web
+  tests hold the page to loading, showing and saving both unchanged, and
+  compare the constants the app repeats by hand with the backend's source.
 - The raw path is shelved: the thesis template runs the AES trio only, and no raw arm runs
   in the study or its smoke tests (the harness still reads a study file with raw arms).
   Study 1 is archived unchanged as the pinned legacy record (never run);
