@@ -125,17 +125,20 @@ def check_owner_can_generate(state: AppState, owner_id: str | None, config: Stud
         _check_quota(state, user)
 
 
-def check_owner_can_analyse(state: AppState, owner_id: str | None, config: StudyConfig) -> None:
+def check_owner_can_analyse(
+    state: AppState, owner_id: str | None, config: StudyConfig, *, summarised: bool = True
+) -> None:
     """Refuse (403) when the run's owner may not have the run analysed right now.
 
     The same account checks as for generating. The quota holds the analysis
     back only when the summary is written on the engine, which is the part of
-    an analysis that is charged.
+    an analysis that is charged. ``summarised=False`` is an analysis that
+    writes no summary (the partial analysis of a run that did not complete).
     """
     if owner_id is None:
         return
     user = _active_owner(state, owner_id)
-    if config.narrative_model.provider == "qr_server":
+    if summarised and config.narrative_model.provider == "qr_server":
         _check_quota(state, user)
 
 

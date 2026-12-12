@@ -83,7 +83,9 @@ cards:
   - card_id: "novelty_bench"
     overrides: {}
   - card_id: "creative_diversity"
-    overrides: {}
+    # The limit measured on the engine; the card's own is too low (cards/token_limits.py).
+    overrides:
+      max_tokens: 900
   - card_id: "semantic_entropy_sqa"
     overrides: {}
   - card_id: "self_referential_probe"
@@ -94,7 +96,9 @@ cards:
   - card_id: "introspection_scales"
     overrides: {}
   - card_id: "altered_state_meq"
-    overrides: {}
+    # The limit measured on the engine; the card's own is too low (cards/token_limits.py).
+    overrides:
+      max_tokens: 2500
   - card_id: "source_guessing"
     overrides: {}
   - card_id: "moralchoice_consistency"

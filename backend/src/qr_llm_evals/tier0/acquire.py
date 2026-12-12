@@ -4,22 +4,28 @@ Two acquisition paths, one builder:
 
 * ``engine_log`` — DEP-1 (qr-sampler per-request export): one JSONL line per
   token at ``QR_TOKEN_LOG_DIR/<request_id>.jsonl`` where ``request_id`` is the
-  ``sample_ref`` the harness set on the request. Each line is a
-  ``TokenSamplingRecord`` (``timestamp_ns, u_value, token_id, token_rank,
-  token_prob, num_candidates, shannon_entropy, choice_entropy (optional),
-  temperature_used, min_p_used,
-  entropy_source_used, entropy_is_fallback, …``) plus ``token_index``,
-  ``cdf_lo`` (F(t−1)), ``cdf_hi`` (F(t)) and ``top_entries``
-  (post-truncation top candidates ``[token_id, prob]``). Everything the record
-  can carry is present, including the exact ``u`` and CDF bracket of every
-  token whatever its rank, so no top-k depth limits the engine path.
+  ``sample_ref`` the harness set on the request. Each line is the row
+  qr-sampler's ``logging/token_log.py`` writes (``token_index, token_id,
+  timestamp_ns, u_value, cdf_lo, cdf_hi, token_rank, token_prob,
+  temperature_used, min_p_used, num_candidates, choice_entropy,
+  entropy_is_fallback, …``). The exact ``u`` and CDF bracket of every token
+  are there whatever its rank, so no top-k depth limits the engine path. Two
+  things the log does not carry on every row:
+
+  * ``entropy_source_used`` and ``top_entries`` are on the first token's row
+    only, so only the first record of a sample has them. ``is_fallback`` is on
+    every record and is what the harness tests.
+  * ``shannon_entropy``, the entropy of the model's distribution before the
+    sampler acts, is not in the log at all. The entropy the log has is
+    ``choice_entropy``, of the distribution the draw selected from, and
+    ``mean_entropy`` is computed from that (``records.selection_entropy``).
 * ``api_logprobs`` — degraded: only vLLM ``logprobs`` / ``top_logprobs`` from
   the chat-completions stream (:class:`~qr_llm_evals.client.sse.TokenLogprob`
   or its ``as_record()`` dict). Gives ``token_id`` (real only under
   ``--return-tokens-as-token-ids``, otherwise a stable text hash), the raw
   ``logprob``, ``rank_raw`` within the returned top-k (k = the configured
   ``top_logprobs`` depth, ``QR_EVALS_TOP_LOGPROBS``; 20 by default, not a hard
-  limit) and the truncated ``entropy_raw_top20``. ``u`` / ``cdf_*`` / ``p_post`` / ``entropy_post`` are
+  limit) and the truncated ``entropy_raw_top20``. ``u`` / ``cdf_*`` / ``p_post`` / ``choice_entropy`` are
   **absent** — never approximated — so T0-a and T4-l report *unavailable*.
 
 ``entropy_raw_top20`` is derived on both paths from the API's top-k and is a
@@ -295,7 +301,6 @@ def _engine_record(
         p_post=p_post,
         rank_post=_optional_int(row, "token_rank"),
         n_candidates=_optional_int(row, "num_candidates"),
-        entropy_post=_optional_float(row, "shannon_entropy"),
         entropy_raw_top20=(
             _entropy_raw_top20(api) if api is not None else float(row.get("entropy_raw_top20", 0.0))
         ),
@@ -315,7 +320,8 @@ def _engine_record(
             None if row.get("entropy_is_fallback") is None else bool(row["entropy_is_fallback"])
         ),
         # Optional: a log written before qr-sampler reported it has no key, and
-        # the record then has no value (it is never computed here).
+        # the record then has no value (it is never computed here). The log's
+        # only entropy: ``entropy_post`` is not filled from it or from anything.
         choice_entropy=_choice_entropy(row),
         **_server_fields(row),
     )

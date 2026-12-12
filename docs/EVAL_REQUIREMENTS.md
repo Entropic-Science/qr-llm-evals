@@ -442,7 +442,8 @@ write into a release.
 | `novelty_bench` (reward model) | `Skywork/Skywork-Reward-V2-Qwen3-1.7B` | not pinned in the harness | 3.44 GB | Apache-2.0 |
 
 The first three are pinned in `backend/src/qr_llm_evals/analysis/metrics_heavy/` and in the
-catalogue, come to about 2.4 GB, and are loaded from the store; the service runs with
+catalogue, come to about 2.4 GB in the one weight format `assets fetch` stores (the
+repositories publish several more, 9 GB in all), and are loaded from the store; the service runs with
 `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`, so no library downloads one. The two of
 `novelty_bench` (about 5.2 GB) are not in the catalogue. The group phase of a run loads
 the first three, in its worker process and on the CPU, and writes the checkpoints each

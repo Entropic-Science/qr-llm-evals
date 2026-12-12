@@ -16,10 +16,22 @@
       "type": "string"
     },
     "state": {
-      "const": "analysing",
       "default": "analysing",
+      "description": "The state of the run while the analysis is computed. A complete run is analysing; a run that did not complete keeps its state.",
+      "enum": [
+        "analysing",
+        "paused",
+        "needs_keys",
+        "aborted"
+      ],
       "title": "State",
       "type": "string"
+    },
+    "partial": {
+      "default": false,
+      "description": "True for the analysis of a run that did not complete. Its id begins with p_, and every table, figure and file of it says that it is not a result.",
+      "title": "Partial",
+      "type": "boolean"
     }
   },
   "required": [

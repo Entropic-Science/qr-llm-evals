@@ -83,6 +83,7 @@
         }
       ],
       "default": null,
+      "description": "Entropy after truncation, on archived records only; see choice_entropy.",
       "title": "Entropy Post"
     },
     "entropy_raw_top20": {
@@ -222,6 +223,7 @@
         }
       ],
       "default": null,
+      "description": "The engine's name of the entropy source; on the first token only.",
       "title": "Entropy Source Used"
     },
     "is_fallback": {

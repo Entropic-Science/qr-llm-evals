@@ -39,6 +39,7 @@ from qr_llm_evals.tier0.records import (
     group_by_sample,
     independent_streams,
     parse_sample_ref,
+    selection_entropy,
 )
 from qr_llm_evals.tier0.schema import Tier0Record
 
@@ -435,7 +436,7 @@ def sample_features(seq: Sequence[Tier0Record]) -> dict[str, float | int | None]
     n = len(seq)
     logprobs = np.array([r.logprob for r in seq], dtype=np.float64)
     ranks = np.array([r.rank_raw for r in seq], dtype=np.float64)
-    ent_post = [r.entropy_post for r in seq if r.entropy_post is not None]
+    ent_post = [h for h in map(selection_entropy, seq) if h is not None]
     p_post = [r.p_post for r in seq if r.p_post is not None]
     ids = [r.token_id for r in seq]
     return {
@@ -663,6 +664,7 @@ def stream_deviation_table(
     seed: int = 42,
     tier0_source: Tier0Source | None = None,
     envelope_level: float | None = None,
+    sessions_only: bool = False,
 ) -> Table:
     """T4-l per session: Stouffer-Z of supervised vs unsupervised seconds, cumulative deviation, permutation p.
 
@@ -675,6 +677,12 @@ def stream_deviation_table(
     the envelope is then the two-sided band at that level, written as
     ``envelope`` beside ``envelope_level``. Without it the table carries the
     ``envelope_95`` it always did.
+
+    ``sessions_only`` leaves out the tokens that belong to no session. Without
+    it they are reported as a session of their own, named ``None``: every
+    second of the rest of the run, with no supervised second to compare, which
+    is a series as long as the run. A study without a design block keeps that
+    entry, because its tables are pinned (AGENTS.md invariant 9).
     """
     half_width = (
         1.96 if envelope_level is None else float(sp.norm.ppf(1 - (1 - envelope_level) / 2))
@@ -683,6 +691,8 @@ def stream_deviation_table(
     if blocked is not None:
         return {**blocked, "card": "stream_deviation_windows"}
     bins = second_bins(records)
+    if sessions_only:
+        bins = [b for b in bins if b.session_id is not None]
     rng = np.random.default_rng(seed)
     sessions: dict[str, Any] = {}
     for sid in sorted({b.session_id for b in bins}, key=str):
@@ -729,7 +739,15 @@ def stream_deviation_table(
         "endpoint": "stouffer_z_supervised_vs_unsupervised",
         "requires_tier0": requirement_for("stouffer_z_supervised_vs_unsupervised"),
         "available": bool(bins),
-        **({} if bins else {"reason": "no record carries u with an engine timestamp"}),
+        **(
+            {}
+            if bins
+            else {
+                "reason": "no token of a supervised session carries u with an engine timestamp"
+                if sessions_only
+                else "no record carries u with an engine timestamp"
+            }
+        ),
         "bit": "u >= 0.5",
         "bin": "1 s of engine timestamp_ns",
         "seed": seed,

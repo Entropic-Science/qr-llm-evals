@@ -345,3 +345,129 @@ def test_the_service_reads_the_store_and_downloads_nothing() -> None:
     assert f"-{default}" in sandbox["Service"]["InaccessiblePaths"].split()
     example = (REPO_ROOT / "infra" / "qr-llm-evals.env.example").read_text(encoding="utf-8")
     assert f"QR_EVALS_ASSETS_DIR={default}" in example.splitlines()
+
+
+# ── checkpoints: only the format the harness loads ───────────────────────────
+
+#: The large files of the three pinned repositories at their revisions, in MB (the Hub's
+#: file listing of 12 December 2026).
+REPO_FILES = {
+    "all_mpnet_base_v2": {
+        "model.safetensors": 438.0,
+        "pytorch_model.bin": 438.0,
+        "onnx/model.onnx": 435.8,
+        "onnx/model_O1.onnx": 435.7,
+        "onnx/model_O2.onnx": 435.7,
+        "onnx/model_O3.onnx": 435.7,
+        "onnx/model_O4.onnx": 217.9,
+        "onnx/model_qint8_arm64.onnx": 110.1,
+        "onnx/model_qint8_avx512.onnx": 110.1,
+        "onnx/model_qint8_avx512_vnni.onnx": 110.1,
+        "onnx/model_quint8_avx2.onnx": 110.2,
+        "openvino/openvino_model.bin": 435.6,
+        "openvino/openvino_model_qint8_quantized.bin": 110.0,
+        "config.json": 0.0,
+        "1_Pooling/config.json": 0.0,
+        "tokenizer.json": 0.5,
+    },
+    "deberta_large_mnli": {
+        "pytorch_model.bin": 1624.9,
+        "bpe_encoder.bin": 3.9,
+        "config.json": 0.0,
+    },
+    "stsb_distilroberta_base_v2": {
+        "model.safetensors": 328.5,
+        "pytorch_model.bin": 328.5,
+        "flax_model.msgpack": 328.5,
+        "tf_model.h5": 328.6,
+        "onnx/model.onnx": 326.2,
+        "onnx/model_O1.onnx": 326.2,
+        "onnx/model_O2.onnx": 326.1,
+        "onnx/model_O3.onnx": 326.1,
+        "onnx/model_O4.onnx": 163.1,
+        "onnx/model_qint8_arm64.onnx": 82.2,
+        "onnx/model_qint8_avx512.onnx": 82.2,
+        "onnx/model_qint8_avx512_vnni.onnx": 82.2,
+        "onnx/model_quint8_avx2.onnx": 82.2,
+        "openvino/openvino_model.bin": 326.1,
+        "openvino/openvino_model_qint8_quantized.bin": 82.2,
+        "config.json": 0.0,
+        "tokenizer.json": 1.4,
+    },
+}
+
+
+def _kept(files: dict[str, float]) -> dict[str, float]:
+    import fnmatch
+
+    patterns = fetching.skipped_files(files)
+    return {
+        name: size
+        for name, size in files.items()
+        if not any(fnmatch.fnmatch(name, pattern) for pattern in patterns)
+    }
+
+
+def test_a_checkpoint_is_stored_in_the_one_format_that_is_loaded() -> None:
+    """``assets fetch`` took every weight format of each repository: 8.4 GB on the box where
+    the documents say 2.4 GB."""
+    assert set(REPO_FILES) == {model.id for model in load_catalogue().models}
+    kept = {asset: _kept(files) for asset, files in REPO_FILES.items()}
+    # One weight file each: safetensors where the repository has it, else the pickle.
+    assert "model.safetensors" in kept["all_mpnet_base_v2"]
+    assert "pytorch_model.bin" not in kept["all_mpnet_base_v2"]
+    assert "pytorch_model.bin" in kept["deberta_large_mnli"]
+    assert "model.safetensors" in kept["stsb_distilroberta_base_v2"]
+    assert not [
+        name
+        for files in kept.values()
+        for name in files
+        if name.startswith(("onnx/", "openvino/")) or name.endswith((".h5", ".msgpack"))
+    ]
+    # The small files a loader needs beside the weights are kept.
+    assert {"config.json", "1_Pooling/config.json", "tokenizer.json"} <= set(
+        kept["all_mpnet_base_v2"]
+    )
+    everything = sum(sum(files.values()) for files in REPO_FILES.values())
+    stored = sum(sum(files.values()) for files in kept.values())
+    assert everything > 8_900 and 2_390 < stored < 2_410  # MB: 9.0 GB against 2.4 GB
+
+
+def test_fetching_a_checkpoint_asks_the_hub_for_the_pinned_revision_without_the_other_formats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import fnmatch
+    import sys
+    import types
+
+    asset = next(m for m in load_catalogue().models if m.id == "stsb_distilroberta_base_v2")
+    calls: list[dict[str, Any]] = []
+
+    def list_repo_files(repo: str, *, revision: str) -> list[str]:
+        assert (repo, revision) == (asset.repo, asset.revision)
+        return list(REPO_FILES[asset.id])
+
+    def snapshot_download(*, repo_id: str, revision: str, local_dir: str, **kwargs: Any) -> str:
+        calls.append({"repo_id": repo_id, "revision": revision, **kwargs})
+        for name in REPO_FILES[asset.id]:
+            if any(fnmatch.fnmatch(name, pattern) for pattern in kwargs["ignore_patterns"]):
+                continue
+            target = Path(local_dir) / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(name, encoding="utf-8")
+        return local_dir
+
+    hub = types.ModuleType("huggingface_hub")
+    hub.list_repo_files = list_repo_files  # type: ignore[attr-defined]
+    hub.snapshot_download = snapshot_download  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+
+    assert fetching.fetch_model(asset, tmp_path) == "fetched"
+    assert [(call["repo_id"], call["revision"]) for call in calls] == [(asset.repo, asset.revision)]
+    assert "pytorch_model.bin" in calls[0]["ignore_patterns"]
+    stored = store.model_dir(asset.repo, asset.revision, root=tmp_path)
+    names = {file.relative_to(stored).as_posix() for file in stored.rglob("*") if file.is_file()}
+    assert names == {"model.safetensors", "config.json", "tokenizer.json"}
+    # The manifest names exactly the stored files, and the store verifies against it.
+    report = fetching.verify(load_catalogue(), tmp_path, [asset.id])
+    assert [(r.id, r.state) for r in report] == [(asset.id, "ok")]

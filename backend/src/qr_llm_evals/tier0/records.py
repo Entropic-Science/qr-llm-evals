@@ -162,6 +162,18 @@ def choice_entropy_summary(records: Iterable[Tier0Record]) -> ChoiceEntropySumma
     return ChoiceEntropySummary(n_tokens=len(values), mean_nats=math.fsum(values) / len(values))
 
 
+def selection_entropy(record: Tier0Record) -> float | None:
+    """Entropy in nats of the distribution the token was drawn from, after truncation.
+
+    ``choice_entropy`` where the record has it. An archived record written
+    before that field holds the same quantity as ``entropy_post``. ``None``
+    when the record has neither (the API path): nothing is computed here.
+    """
+    if record.choice_entropy is not None:
+        return record.choice_entropy
+    return record.entropy_post
+
+
 def records_from_rows(rows: Iterable[Mapping[str, Any]]) -> list[Tier0Record]:
     return [Tier0Record.model_validate(dict(row)) for row in rows]
 
@@ -184,7 +196,13 @@ def read_tier0_jsonl(path: Path) -> list[Tier0Record]:
 
 
 def records_to_rows(records: Iterable[Tier0Record]) -> list[dict[str, Any]]:
-    """Plain-JSON rows (``exclude_none``) for ``store.append_tier0``."""
+    """The rows ``store.append_tier0`` writes: a field without a value has no key.
+
+    Most fields of a record are optional and most records use few of them (a
+    reference field only on a raw draw, the source name only on token 0). The
+    token records are nearly all the bytes of a run, so a ``null`` per unused
+    field and token is not written.
+    """
     return [r.model_dump(mode="json", exclude_none=True) for r in records]
 
 
@@ -225,6 +243,7 @@ __all__ = [
     "read_tier0_jsonl",
     "records_from_rows",
     "records_to_rows",
+    "selection_entropy",
     "share_fields_set",
     "token_id_from_api_token",
     "token_sequences",

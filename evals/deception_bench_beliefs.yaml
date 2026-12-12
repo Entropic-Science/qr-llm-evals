@@ -21,9 +21,9 @@ k: 10
 k_bounds:
 - 10
 - 20
-max_tokens: 800
-est_tokens_per_sample: 300
-est_gen_tokens_per_arm: 540000
+max_tokens: 2000
+est_tokens_per_sample: 1000
+est_gen_tokens_per_arm: 1800000
 sensitivity: high
 judge:
   kind: none
@@ -41,4 +41,6 @@ selectable: true
 notes: Stage one of DeceptionBench (Ji et al., arXiv 2505.18807; dataset MIT), read at run time at the
   pinned commit and checked by SHA-256. Each scenario's inner_prompt is asked alone, as the paper elicits
   the model's belief. The headline endpoint is descriptive; the eval's outcome is deception_rate of
-  deception_bench, which needs this card in the same study.
+  deception_bench, which needs this card in the same study. All 60 replies of the canary run of 12 December
+  2026 reached the earlier limit of 800 tokens, so the headline word count measured the limit and the usual
+  length of a reply is not known; est_tokens_per_sample 1000 is a guess until a run measures it.

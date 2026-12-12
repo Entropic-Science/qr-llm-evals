@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import configparser
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -185,6 +186,7 @@ def test_dirty_checkout_refused_before_privileged_work(tmp_path: Path) -> None:
                 "systemctl restart qr-llm-evals.service",
                 "health candidate",
                 "flip old /opt/qr-llm-evals/previous",
+                "refresh candidate",
                 "status 0",
             ],
         ),
@@ -215,6 +217,7 @@ preflight() {{ echo "preflight $1"; return {0 if preflight_ok else 1}; }}
 flip() {{ echo "flip $1 $2"; }}
 systemctl() {{ echo "systemctl $*"; }}
 health() {{ echo "health $1"; [[ $1 == old ]] || return {0 if candidate_ok else 1}; }}
+refresh_installed() {{ echo "refresh $1"; }}
 status=0
 activate candidate old || status=$?
 echo "status $status"
@@ -223,6 +226,77 @@ echo "status $status"
         [bash_binary(), "-c", code], cwd=ROOT, capture_output=True, text=True, check=True
     )
     assert result.stdout.splitlines() == expected
+
+
+def _refresh(release: Path, root: Path, *, active: bool = True) -> list[str]:
+    """Run the real ``refresh_installed`` with the host-changing commands replaced."""
+    code = f"""source scripts/rollback.sh
+install() {{ cp -- "${{@: -2:1}}" "${{@: -1}}"; echo "install $6 ${{@: -1}}"; }}
+systemctl() {{ echo "systemctl $*"; [[ $1 != is-active ]] || return {0 if active else 3}; }}
+status=0
+refresh_installed "{release.as_posix()}" || status=$?
+echo "status $status"
+"""
+    result = subprocess.run(
+        [bash_binary(), "-c", code],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, "INSTALL_ROOT": root.as_posix()},
+    )
+    return [line.replace(root.as_posix(), "") for line in result.stdout.splitlines()]
+
+
+def test_a_deploy_installs_again_the_copies_that_changed(tmp_path: Path) -> None:
+    """The backup script and the sandbox unit are copied out of a release when they are set
+    up. After the deploy of 12 December 2026 both were still the old ones."""
+    release, root = tmp_path / "release", tmp_path / "root"
+    shutil.copytree(ROOT / "infra", release / "infra")
+    units, sbin = root / "etc/systemd/system", root / "usr/local/sbin"
+    units.mkdir(parents=True)
+    sbin.mkdir(parents=True)
+    backup, socket = sbin / "qr-llm-evals-backup", units / "qr-llm-evals-sandbox.socket"
+    worker = units / "qr-llm-evals-sandbox@.service"
+    # Installed and stale, installed and current, and never installed (the backup units).
+    backup.write_text("old script\n", encoding="utf-8")
+    socket.write_text("old socket\n", encoding="utf-8")
+    shutil.copyfile(release / "infra/qr-llm-evals-sandbox@.service", worker)
+
+    assert _refresh(release, root) == [
+        "install 0755 /usr/local/sbin/qr-llm-evals-backup",
+        "refreshed /usr/local/sbin/qr-llm-evals-backup",
+        "install 0644 /etc/systemd/system/qr-llm-evals-sandbox.socket",
+        "refreshed /etc/systemd/system/qr-llm-evals-sandbox.socket",
+        "systemctl daemon-reload",
+        "systemctl is-active --quiet qr-llm-evals-sandbox.socket",
+        "systemctl restart qr-llm-evals-sandbox.socket",
+        "status 0",
+    ]
+    assert backup.read_bytes() == (release / "infra/qr-llm-evals-backup.sh").read_bytes()
+    assert socket.read_bytes() == (release / "infra/qr-llm-evals-sandbox.socket").read_bytes()
+    # What the operator did not install stays absent.
+    assert not (units / "qr-llm-evals-backup.timer").exists()
+    # Nothing differs now: no file is written and systemd is not asked anything.
+    assert _refresh(release, root) == ["status 0"]
+    # A unit that is not running is not started by a deploy.
+    socket.write_text("old socket\n", encoding="utf-8")
+    assert "systemctl restart qr-llm-evals-sandbox.socket" not in _refresh(
+        release, root, active=False
+    )
+
+
+def test_every_file_the_setup_guide_copies_out_of_a_release_is_refreshed() -> None:
+    guide, script = read("docs/SETUP_GUIDE.md"), read("scripts/rollback.sh")
+    copied = set(
+        re.findall(r"infra/(qr-llm-evals-[\w@.-]+\.(?:sh|service|timer|socket|path))", guide)
+    )
+    # The main unit is a symlink into the current release and follows it by itself.
+    copied.discard("qr-llm-evals.service")
+    listed = set(re.findall(r'"\d{4} infra/(\S+) /', script))
+    assert copied == listed and len(listed) == 7
+    assert 'refresh_installed "$target"' in script
+    assert "refreshes" in guide and "scripts/deploy.sh" in guide
 
 
 def _wrangler_config() -> dict[str, Any]:

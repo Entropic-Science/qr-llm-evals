@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 import threading
+import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -539,6 +540,50 @@ async def test_analysis_asks_what_a_start_asks_of_the_owner(tmp_path: Path) -> N
         started = await _analyse(client, run.run_id)
         assert started.status_code == 202, started.text
         await test_api_studies._wait_complete(client, run.run_id)
+
+
+async def test_a_partial_analysis_asks_the_account_but_not_the_quota(tmp_path: Path) -> None:
+    """A partial analysis of a run that did not complete writes no summary, so nothing of
+    it is charged: a spent quota does not hold it back, a disabled account does, and its
+    starts count against the same limit as a full analysis."""
+    store, run, app = test_api_studies._setup(tmp_path, state="paused")
+    state = app.state.qr
+    state.analysis_limiter = TokenBucketLimiter(rate_per_s=0.001, burst=1)
+    owner = state.accounts.get_user(run.owner_id)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        state.accounts.set_disabled(owner.user_id, True)
+        disabled = await _analyse(client, run.run_id)
+        assert disabled.status_code == 403 and "disabled" in disabled.json()["error"]["message"]
+        state.accounts.set_disabled(owner.user_id, False)
+
+        state.accounts.set_quota(owner.user_id, 1)
+        state.ledger.record(
+            UsageEvent(
+                user_id=owner.user_id,
+                run_id=run.run_id,
+                kind="generation",
+                model="qr-llm",
+                prompt_tokens=100,
+                completion_tokens=40,
+                at=datetime(2026, 9, 15, tzinfo=UTC),
+                charged=True,
+            )
+        )
+        started = await _analyse(client, run.run_id)
+        assert started.status_code == 202, started.text
+        assert started.json()["partial"] is True
+        live = state.live_run(run.run_id)
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline and live.partial_analysis_running:
+            await asyncio.sleep(0.02)
+        assert not live.partial_analysis_running
+        assert store.run(run.study_id, run.run_id).read_run().state == "paused"
+
+        limited = await _analyse(client, run.run_id)
+        assert limited.status_code == 429 and limited.headers["Retry-After"]
 
 
 async def test_analysis_starts_are_limited_per_run(tmp_path: Path) -> None:

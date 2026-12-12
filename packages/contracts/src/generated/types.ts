@@ -1037,6 +1037,9 @@ export interface Tier0Record {
   p_post?: number | null;
   rank_post?: number | null;
   n_candidates?: number | null;
+  /**
+   * Entropy after truncation, on archived records only; see choice_entropy.
+   */
   entropy_post?: number | null;
   entropy_raw_top20: number;
   temperature?: number | null;
@@ -1051,6 +1054,9 @@ export interface Tier0Record {
   timestamp_ns: number;
   session_id?: string | null;
   window?: "supervised" | "break" | "unsupervised";
+  /**
+   * The engine's name of the entropy source; on the first token only.
+   */
   entropy_source_used?: string | null;
   is_fallback?: boolean | null;
   /**
@@ -1275,6 +1281,10 @@ export interface TokenLimit {
    * The highest limit a study may set.
    */
   max: number;
+  /**
+   * The limit a new study should set, where a run showed the standard to be too low and the card cannot change. Absent for every other eval.
+   */
+  measured?: number | null;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -1834,7 +1844,14 @@ export interface AnalyseResponse {
   run_id: string;
   study_id: string;
   analysis_id: string;
-  state?: "analysing";
+  /**
+   * The state of the run while the analysis is computed. A complete run is analysing; a run that did not complete keeps its state.
+   */
+  state?: "analysing" | "paused" | "needs_keys" | "aborted";
+  /**
+   * True for the analysis of a run that did not complete. Its id begins with p_, and every table, figure and file of it says that it is not a result.
+   */
+  partial?: boolean;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -2245,7 +2262,7 @@ export interface DecisionsTable {
   precision: number;
   matrix_version?: 1;
   confirmatory: boolean;
-  non_confirmatory_reason: ("pilot_run" | "not_first_full_run") | null;
+  non_confirmatory_reason: ("pilot_run" | "not_first_full_run" | "partial_run") | null;
   claim: string;
   alpha: number;
   power: number;

@@ -56,6 +56,10 @@ class LiveRun:
         self.bus = RunEventBus(queue_size)
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
+        #: Set while a partial analysis reads the run folder. The run keeps its
+        #: state (paused, aborted), so a crash cannot leave it in another one;
+        #: this is what keeps a start or a resume out meanwhile.
+        self._partial_analysis = threading.Lock()
 
     @property
     def run_id(self) -> str:
@@ -84,17 +88,38 @@ class LiveRun:
         )
         return run
 
+    # ── partial analysis ──────────────────────────────────────────────────
+
+    def begin_partial_analysis(self) -> bool:
+        """Claim the run folder for a partial analysis; ``False`` when one is running."""
+        return self._partial_analysis.acquire(blocking=False)
+
+    def end_partial_analysis(self) -> None:
+        self._partial_analysis.release()
+
+    @property
+    def partial_analysis_running(self) -> bool:
+        return self._partial_analysis.locked()
+
+    def _refuse_during_partial_analysis(self, action: str) -> None:
+        if self.partial_analysis_running:
+            raise RunControlError(
+                f"a partial analysis of this run is being computed; {action} it when that has ended"
+            )
+
     # ── host controls ─────────────────────────────────────────────────────
 
     def start(self, factory: OrchestratorFactory) -> Run:
         run = self.read()
         if run.state not in STARTABLE:
             raise RunControlError(f"cannot start a run in state {run.state!r}")
+        self._refuse_during_partial_analysis("start")
         self._launch(factory)
         return self.read()
 
     def resume(self, factory: OrchestratorFactory) -> Run:
         run = self.read()
+        self._refuse_during_partial_analysis("resume")
         if run.state in TERMINAL_STATES:
             raise RunControlError(f"cannot resume a run in state {run.state!r}")
         if run.state == "needs_keys" or run.needs_keys:

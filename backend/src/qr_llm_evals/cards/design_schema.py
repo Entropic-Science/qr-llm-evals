@@ -41,7 +41,7 @@ PositiveControlStatus = Literal["passed", "failed", "absent"]
 StudyVerdict = Literal[
     "not_confirmatory", "invalid", "effect", "no_effect_within_margins", "mixed_or_inconclusive"
 ]
-NonConfirmatoryReason = Literal["pilot_run", "not_first_full_run"]
+NonConfirmatoryReason = Literal["pilot_run", "not_first_full_run", "partial_run"]
 
 
 class _Frozen(BaseModel):

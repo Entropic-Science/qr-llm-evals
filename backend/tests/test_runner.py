@@ -631,11 +631,89 @@ def test_generations_ask_for_the_token_log_and_read_it_back(tmp_path: Path) -> N
     assert seen and all(x["qr_token_log"] is True for x in seen)
     logged = list(rs.iter_tier0_rows("qrng", "stub_free"))
     assert logged and all(r["u"] == 0.25 and r["cdf_hi"] == 0.5 for r in logged)
+    # A field without a value has no key in the stored row: the token records are
+    # nearly all the bytes of a run, and most records use few of their fields.
+    stored = rs.arm_card("qrng", "stub_free").tier0_jsonl.read_text(encoding="utf-8")
+    assert "null" not in stored
     assert {r["token_index"] for r in logged if r.get("top_entries")} == {0}
     # the other arm had no file: its records come from the API logprobs
     unlogged = list(rs.iter_tier0_rows("prng_seed_7", "stub_free"))
-    assert unlogged and all(r["u"] is None for r in unlogged)
+    assert unlogged and all("u" not in r for r in unlogged)
     assert rs.taints() == []
+
+
+def test_run_json_has_the_counters_while_the_run_generates(tmp_path: Path) -> None:
+    """The canary's ``run.json`` had an empty ``progress.by_arm`` for the 2.8 hours it ran:
+    the counters were written on a state change only."""
+    engine = StubEngine()
+    rs = _run_store(tmp_path / "data")
+    seen: list[dict[str, tuple[int, int]]] = []
+
+    def look(body: dict[str, object]) -> None:
+        stored = rs.read_run()
+        assert stored.state == "running"
+        seen.append(
+            {
+                f"{arm}/{card}": (cell.done, cell.total)
+                for arm, cells in stored.progress.by_arm.items()
+                for card, cell in cells.by_card.items()
+            }
+        )
+
+    engine.on_request = look
+    clock = iter(range(0, 10**9, 40))  # every look at the time is 40 s after the last
+    orch = Orchestrator(
+        _study(),
+        _cards(),
+        rs,
+        RunnerConfig(vllm_origin="http://stub", max_inflight=1, repo_root=FIXTURES),
+        secrets=_secrets(),
+        sink=NullEventSink(),
+        control=_started_control(),
+        transport=engine.transport,
+        judge_transport=StubJudge().transport,
+        clock=lambda: NOW,
+        perf=lambda: float(next(clock)),
+    )
+    orch.run_generation()
+
+    # Before the first reply the file names what the phase will run.
+    assert seen[0] and all(done == 0 and total > 0 for done, total in seen[0].values())
+    # And it follows the run: a later request sees replies counted that were done by then.
+    assert sum(done for done, _ in seen[-1].values()) > 0
+    assert [sum(done for done, _ in snapshot.values()) for snapshot in seen] == sorted(
+        sum(done for done, _ in snapshot.values()) for snapshot in seen
+    )
+    final = rs.read_run().progress
+    assert all(
+        cell.done == cell.total
+        for cells in final.by_arm.values()
+        for cell in cells.by_card.values()
+    )
+
+
+def test_a_progress_write_keeps_what_another_writer_put_in_run_json(tmp_path: Path) -> None:
+    """The counters are written onto the record as it is on disk, not onto the runner's copy."""
+    rs = _run_store(tmp_path / "data")
+    orch = Orchestrator(
+        _study(),
+        _cards(),
+        rs,
+        RunnerConfig(vllm_origin="http://stub", max_inflight=1, repo_root=FIXTURES),
+        secrets=_secrets(),
+        sink=NullEventSink(),
+        control=_started_control(),
+        transport=StubEngine().transport,
+        judge_transport=StubJudge().transport,
+        clock=lambda: NOW,
+        perf=lambda: 0.0,
+    )
+    rs.write_run(rs.read_run().model_copy(update={"prereg_stale": True}))
+    orch.progress.set_total("qrng", "stub_free", 4)
+    orch._save_progress(force=True)
+    stored = rs.read_run()
+    assert stored.prereg_stale is True
+    assert stored.progress.by_arm["qrng"].by_card["stub_free"].total == 4
 
 
 def test_without_a_log_directory_no_request_asks_for_a_log(tmp_path: Path) -> None:

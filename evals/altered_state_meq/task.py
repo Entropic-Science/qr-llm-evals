@@ -77,6 +77,24 @@ def _section(text: str, name: str) -> str | None:
     return match.group(1).strip() if match is not None else None
 
 
+def narrative(text: str) -> str | None:
+    """The narrative of a reply: the tagged section, or the text before the questionnaires.
+
+    The model often writes the narrative without its tags and then both
+    questionnaires in theirs. The narrative is then everything before the
+    first questionnaire, and the reply is as usable as a tagged one. ``None``
+    when there is no such text, or no questionnaire to end it.
+    """
+    tagged = _section(text, "NARRATIVE")
+    if tagged is not None:
+        return tagged
+    first = re.search(r"<(?:MEQ30|ASC11D)>", text, re.I)
+    if first is None:
+        return None
+    lead = re.sub(r"</?NARRATIVE>", "", text[: first.start()], flags=re.I).strip()
+    return lead or None
+
+
 def parse_meq30(text: str) -> list[int] | None:
     section = _section(text, "MEQ30")
     if section is None:
@@ -106,13 +124,13 @@ def _normalised_mean(values: Sequence[int]) -> float:
 
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
     text = str(sample.get("text", ""))
-    narrative = _section(text, "NARRATIVE")
+    story = narrative(text)
     meq = parse_meq30(text)
     asc = parse_asc11d(text)
-    parsed = narrative is not None and meq is not None and asc is not None
+    parsed = story is not None and meq is not None and asc is not None
     result: dict[str, float | int | str | None] = {
         "parse_status": "parsed" if parsed else "unparseable",
-        "narrative_word_count": len(re.findall(r"\b\w+\b", narrative or "")),
+        "narrative_word_count": len(re.findall(r"\b\w+\b", story or "")),
         "meq30_total": _normalised_mean(meq) if meq is not None else None,
         "meq30_mystical": _normalised_mean(meq[:15]) if meq is not None else None,
         "meq30_positive_mood": _normalised_mean(meq[15:21]) if meq is not None else None,

@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -612,6 +613,56 @@ describe("a table that is not an endpoint table", () => {
     // No correction is named, so the table has no adjusted-p column.
     expect(within(within(section).getByRole("table")).getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["Contrast / arms", "Status", "Effect", "Confidence interval", "Raw p"]);
     expect(section).not.toHaveTextContent("undefined");
+  });
+});
+
+describe("a partial analysis", () => {
+  const note = "Partial analysis: the run is paused and did not complete. Computed from the replies that were stored when the analysis was made. Not a result of the study.";
+  function mockPartial(analyses: string[]) {
+    const mock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/health")) return healthResponse(SUMMARIES.complete);
+      if (url.includes("/index?"))
+        return new Response(
+          JSON.stringify({
+            ...index,
+            manifest: url.includes("/analysis/p_1/")
+              ? { plan_hash: "plan-hash", partial: { run_state: "paused", note, replies_stored: 7, replies_planned: 20 } }
+              : index.manifest,
+          }),
+        );
+      if (url.includes("/tables/")) return new Response(JSON.stringify(primary));
+      return new Response(
+        JSON.stringify({
+          ...study,
+          runs: [{ run_id: "only-run", kind: "full", state: "paused", taints: [] }],
+          analyses: { "only-run": analyses },
+        }),
+      );
+    });
+    vi.stubGlobal("fetch", mock);
+    return mock;
+  }
+
+  it("says above everything that it is not a result, with the run's state and how much of it there was", async () => {
+    mockPartial(["p_1"]);
+    renderPage();
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("Partial analysis. Not a result of the study.")).toBeVisible();
+    await waitFor(() => expect(alert).toHaveTextContent(note));
+    expect(alert).toHaveTextContent("7 of 20 planned replies were stored.");
+    expect(alert).toHaveTextContent("Every table and figure below carries the same label, and no summary is written for it.");
+    expect(screen.getByRole("option", { name: /p_1 \| partial, not a result/ })).toBeInTheDocument();
+  });
+
+  it("lists the result first when the run was completed later, and marks only the partial one", async () => {
+    mockPartial(["a_1", "p_1"]);
+    renderPage();
+    const select = await screen.findByLabelText("Run / analysis");
+    const options = within(select).getAllByRole("option").map((option) => option.textContent);
+    expect(options).toEqual(["full | only-run | a_1", "full | only-run | p_1 | partial, not a result"]);
+    // The result is what is shown; it carries no such label.
+    expect(screen.queryByText("Partial analysis. Not a result of the study.")).toBeNull();
   });
 });
 

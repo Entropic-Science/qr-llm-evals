@@ -689,7 +689,15 @@ async def test_designed_study_takes_runs_only_from_its_launcher(settings: Settin
         full = await _dialog_launch(c, config, "full", "2026-11-23T10:00:00Z")
         assert full.status_code == 201, full.text
         run_dir = store.study(study_id).path / "runs" / full.json()["run_id"]
+        # Launched and not started, so it confirms nothing yet (a run that did not
+        # complete never does); completed, it is the study's first full run.
+        assert non_confirmatory_reason(run_dir) == "partial_run"
+        record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+        (run_dir / "run.json").write_text(
+            json.dumps({**record, "state": "complete"}), encoding="utf-8"
+        )
         assert non_confirmatory_reason(run_dir) is None
+        (run_dir / "run.json").write_text(json.dumps(record), encoding="utf-8")
 
         # The way out the message names: the same design under a title of one's own.
         own = await _dialog_launch(
@@ -1096,6 +1104,24 @@ def test_mark_orphans_pauses_a_run_that_held_no_key() -> None:
     assert [(r.state, r.needs_keys) for r in written] == [("paused", False), ("paused", False)]
 
 
+async def test_the_run_view_shows_the_live_counters_before_the_file_has_them(
+    client: httpx.AsyncClient, harness: Harness
+) -> None:
+    """``run.json`` is written on a state change and every half minute. A page that opens in
+    between gets the counters the runner keeps in the index, which is what its events carry."""
+    launched = await _launch(client)
+    run_store = harness.store.find_run(launched["run_id"])
+    assert run_store is not None
+    assert run_store.read_run().progress.by_arm == {}
+    run_store.set_progress("qrng", "stub_free", done=3, total=12)
+    view = (await client.get(f"{API}/runs/{launched['run_id']}")).json()
+    assert view["run"]["progress"]["by_arm"] == {
+        "qrng": {"by_card": {"stub_free": {"done": 3, "total": 12, "aborted": 0}}}
+    }
+    # The file itself is not touched by a read.
+    assert run_store.read_run().progress.by_arm == {}
+
+
 # ── readiness route ───────────────────────────────────────────────────────────
 
 
@@ -1115,6 +1141,32 @@ async def test_readiness_route_runs_the_check_and_persists_on_a_run(
     view = (await client.get(f"{API}/runs/{launched['run_id']}")).json()
     assert view["readiness"]["at"] == report["at"]
     assert view["run"]["determinism_tier"] == report["determinism_tier"]
+
+
+async def test_a_launch_stores_the_readiness_report_it_was_given(
+    client: httpx.AsyncClient, harness: Harness
+) -> None:
+    """The setup checks readiness and then launches with the report. The run must keep it:
+    the canary's ``run.json`` had no ``tier0_source``, so the runner did not know that its
+    token records come from the engine log and would not have missed one."""
+    resp = await client.post(f"{API}/readiness", json={"config": _study_dict()}, headers=_auth())
+    assert resp.status_code == 200, resp.text
+    report = resp.json()
+    launched = await _launch(client, readiness=report)
+    view = (await client.get(f"{API}/runs/{launched['run_id']}")).json()
+    assert view["run"]["tier0_source"] == report["tier0_source"]
+    assert view["run"]["determinism_tier"] == report["determinism_tier"]
+    assert view["readiness"]["at"] == report["at"]
+    stored = harness.store.find_run(launched["run_id"])
+    assert stored is not None
+    on_disk = stored.read_readiness()
+    assert on_disk is not None and on_disk.tier0_source == report["tier0_source"]
+
+
+async def test_a_launch_without_a_readiness_report_records_none(client: httpx.AsyncClient) -> None:
+    launched = await _launch(client)
+    view = (await client.get(f"{API}/runs/{launched['run_id']}")).json()
+    assert view["run"]["tier0_source"] is None and view["readiness"] is None
 
 
 async def test_readiness_equivalence_refusal_is_409(client: httpx.AsyncClient) -> None:

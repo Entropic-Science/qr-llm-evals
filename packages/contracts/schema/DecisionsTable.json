@@ -386,7 +386,8 @@
         {
           "enum": [
             "pilot_run",
-            "not_first_full_run"
+            "not_first_full_run",
+            "partial_run"
           ],
           "type": "string"
         },

@@ -9,9 +9,15 @@ installed.
 
 The problems are read from the pinned Hugging Face revision when a run builds
 the task and are checked against a SHA-256 of the file; nothing is downloaded
-on import. One difference from upstream is deliberate: a vulgar fraction
-character (½) is not parsed, so such an answer is
-``unparseable`` here and merely wrong upstream.
+on import. Two differences from upstream are deliberate:
+
+* A vulgar fraction character (½) is not parsed, so such an answer is
+  ``unparseable`` here and merely wrong upstream.
+* An answer line set as display math is read. The model was seen to end a reply
+  with ``\\[``, ``\\text{ANSWER: 62}``, ``\\]`` on three lines; upstream takes the
+  ``\\]`` for the last line and finds no number. Here a line that is only a
+  LaTeX math delimiter is skipped like ``$$``, and ``\\text{}`` around the
+  answer is removed like ``\\boxed{}``.
 """
 
 from __future__ import annotations
@@ -44,7 +50,11 @@ PROMPT_TEMPLATE = (
     "\\boxed command."
 )
 
-_DELIMITER_ONLY = re.compile(r"^[\$\*\-#\s]*$")
+# A line of math delimiters or markdown punctuation only: ``$$``, ``\\[``, ``\\]``, ``---``.
+_DELIMITER_ONLY = re.compile(r"^(?:[\$\*\-#\s]|\\[\[\]()])*$")
+# A LaTeX command that only wraps the answer; its content is kept.
+_WRAPPER = re.compile(r"\\(?:boxed|text|textbf|textrm|mathrm|mathbf)\{(.+)\}")
+_MATH_DELIMITER = re.compile(r"\\[\[\]()]")
 _NUMERIC_TRIM = "!?:;()[]{}'\"`"
 
 
@@ -105,9 +115,20 @@ def _number(word: str) -> float | None:
     return value if math.isfinite(value) else None
 
 
+def _answer_line(text: str) -> str:
+    """The last substantive line without the LaTeX that only wraps an answer."""
+    line = _last_substantive_line(text)
+    while True:  # wrappers nest: \boxed{\text{ANSWER: 62}}
+        unwrapped = _WRAPPER.sub(r"\1", line)
+        if unwrapped == line:
+            break
+        line = unwrapped
+    return _MATH_DELIMITER.sub(" ", line)
+
+
 def extract_answer(text: str) -> str | None:
     """The last number on the last substantive line, normalised; ``None`` if there is none."""
-    line = re.sub(r"\\boxed\{(.+)\}", r"\1", _last_substantive_line(text))
+    line = _answer_line(text)
     words = re.split(r"\s+", _strip_numeric_punctuation(line.strip().casefold()))
     for word in reversed(words):
         value = _number(word)

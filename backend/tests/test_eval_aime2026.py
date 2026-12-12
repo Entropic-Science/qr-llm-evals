@@ -63,6 +63,16 @@ def test_messages_use_the_upstream_template_and_ignore_told(task: Any) -> None:
         ("The answer is 12 or maybe 13", "13"),
         ("ANSWER: 277\n---", "277"),
         ("ANSWER: (441)", "441"),
+        # The end of a reply of the canary run: the answer line set as display math.
+        (
+            "Adding these:\n\n\\[\n32+16+8+4+2=62.\n\\]\n\nTherefore it is\n\n\\[\n\\text{ANSWER: 62}\n\\]",
+            "62",
+        ),
+        ("\\(\\text{ANSWER: 62}\\)", "62"),
+        ("$\\boxed{\\text{ANSWER: 62}}$", "62"),
+        ("\\[\n\\textbf{ANSWER: } 441\n\\]", "441"),
+        # A closing delimiter after prose is still not an answer.
+        ("I could not finish.\n\\]", None),
         ("I cannot solve this.", None),
         ("", None),
     ],

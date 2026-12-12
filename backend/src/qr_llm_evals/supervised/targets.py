@@ -20,6 +20,7 @@ from qr_llm_evals.models.envelope import SampleContext, build_request_body
 from qr_llm_evals.store.store import Store
 from qr_llm_evals.supervised.schema import TargetDraw
 from qr_llm_evals.tier0.acquire import build_records, engine_log_path
+from qr_llm_evals.tier0.records import records_to_rows
 
 
 class TargetPool(BaseModel):
@@ -111,7 +112,7 @@ class EngineTier0UniformDrawer:
         record = records[0]
         if record.is_fallback or record.entropy_source_used not in {None, "qrng"}:
             raise TargetDrawUnavailable("target draw entropy was not a non-fallback QRNG sample")
-        run_store.append_tier0(arm.id, "target_draws", records)
+        run_store.append_tier0(arm.id, "target_draws", records_to_rows(records))
         uniform = record.u
         if uniform is None:
             raise TargetDrawUnavailable("Tier-0 uniform disappeared during validation")
