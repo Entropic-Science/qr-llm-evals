@@ -501,6 +501,14 @@ sudo git log --oneline -1          # the commit you reviewed
 sudo bash scripts/deploy.sh HEAD
 ```
 
+A few files are copied out of a release when they are set up: the backup
+script and its two units, the two sandbox units and the two key-permission
+units. A copy does not follow the release, so `scripts/deploy.sh` (and
+`scripts/rollback.sh`) refreshes each one that is installed and differs from
+the release it has just activated, reloads systemd, and restarts a changed
+socket, timer or path unit that is running. It prints a `refreshed` line per
+file. A file you never installed is left absent.
+
 A change that touches only the web app, documentation or tests does not need
 a backend deploy; the web app is deployed by Cloudflare from `main` (section 5).
 
