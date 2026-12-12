@@ -8,6 +8,7 @@ orchestrator against the stub engine.
 
 from __future__ import annotations
 
+import json
 import math
 from pathlib import Path
 from typing import Any
@@ -475,3 +476,84 @@ def test_artifacts_with_flags_and_a_stop_are_byte_identical_with_and_without_a_s
         written = getattr(headless.run_dir, name).read_bytes()
         assert written and written == getattr(viewed.run_dir, name).read_bytes(), name
     assert {"check.stopped", "taint", "sample.finished"} <= {e.type for e in sub.drain()}
+
+
+# ── the log against the request (audit R-09) ─────────────────────────────────
+
+
+def test_a_log_that_contradicts_the_request_taints_the_sample(tmp_path: Path) -> None:
+    """The token log is the engine's own account of how a reply was sampled.
+
+    A reply the engine routed to another entropy source than the arm's, and a
+    reply with a token drawn from another number of bytes than the study's,
+    were not sampled as the study registers. Their rows look healthy (no
+    fallback, every draw in its bracket), so nothing else would notice.
+    """
+    rerouted = f"{QRNG}/p1/0/told_qrng"
+    short_draw = f"{QRNG}/p2/0/told_nothing"
+    engine = StubEngine()
+    log_dir = tmp_path / "token-log"
+
+    def rows_for(ref: str) -> list[dict[str, Any]]:
+        rows = [h.log_row(i, sample_count=10_000) for i in range(engine.n_tokens)]
+        if ref == rerouted:
+            header = {
+                "event": "header",
+                "log_version": 2,
+                "sampler_version": "0.9.0+stub",
+                "entropy_source": "system",
+            }
+            return [header, *rows]
+        if ref == short_draw:
+            rows[3]["sample_count"] = 5_000
+        return rows
+
+    h.engine_writes_logs(engine, log_dir, rows_for)
+    config, cards = h.study(), {h.CARD: h.card()}
+    rs = h.run_store(tmp_path / "data", config)
+    orch = h.orchestrator(
+        rs, config, cards, engine, runner_config=h.log_config(log_dir), tier0_source="engine_log"
+    )
+    assert orch.run().state == "complete"
+
+    taints = {t.sample_ref: t for t in rs.taints()}
+    assert set(taints) == {rerouted, short_draw}
+    assert {t.kind for t in taints.values()} == {"stateless_row"}
+    assert "routed the request to 'system' where it asked for 'quantum_grpc'" in (
+        taints[rerouted].detail
+    )
+    assert "drawn from 5000 bytes where the request asked for 10000" in taints[short_draw].detail
+    # No token records for the two, every record for the rest; the replies are kept.
+    refs = _tier0_refs(rs, "qrng")
+    assert rerouted not in refs and short_draw not in refs and len(refs) == 10
+    assert {rerouted, short_draw} <= set(rs.completed_refs("qrng", h.CARD))
+    assert rs.flags() == []
+
+
+def test_a_log_from_a_sampler_older_than_the_header_taints_the_sample(tmp_path: Path) -> None:
+    """Readiness refuses such an engine; a run that meets one all the same
+    stores no token records it would misread."""
+    engine = StubEngine()
+    log_dir = tmp_path / "token-log"
+    old = f"{QRNG}/p1/0/told_prng"
+
+    def write(body: dict[str, Any]) -> None:
+        ref = str(body["vllm_xargs"]["qr_request_id"])
+        rows = [h.log_row(i) for i in range(engine.n_tokens)]
+        if ref != old:  # every reply but one gets the header the sampler writes today
+            rows = [h.log_header(body), *rows]
+        path = log_dir / (ref.replace("/", "__") + ".jsonl")
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+    log_dir.mkdir(parents=True)
+    engine.on_request = write
+    config, cards = h.study(), {h.CARD: h.card()}
+    rs = h.run_store(tmp_path / "data", config)
+    orch = h.orchestrator(
+        rs, config, cards, engine, runner_config=h.log_config(log_dir), tier0_source="engine_log"
+    )
+    assert orch.run().state == "complete"
+    (taint,) = rs.taints()
+    assert (taint.sample_ref, taint.kind) == (old, "stateless_row")
+    assert "no header row" in taint.detail
+    assert old not in _tier0_refs(rs, "qrng")

@@ -98,7 +98,13 @@ from qr_llm_evals.readiness.server_route import (
 from qr_llm_evals.readiness.throughput import DEFAULT_STREAMS, DEFAULT_TOKENS, measure_throughput
 from qr_llm_evals.store.schema import ArmReadiness, EntropyHealth, ReadinessReport
 from qr_llm_evals.store.store import RunStore
-from qr_llm_evals.tier0.acquire import AcquisitionError, engine_log_path, parse_engine_log
+from qr_llm_evals.tier0.acquire import (
+    AcquisitionError,
+    engine_log_path,
+    log_version_problem,
+    parse_engine_log,
+    read_engine_log,
+)
 
 logger = logging.getLogger("qr_llm_evals.readiness")
 
@@ -532,7 +538,8 @@ def detect_tier0_source(
     sleep: Sleep = time.sleep,
     perf: Callable[[], float] = time.perf_counter,
 ) -> tuple[Tier0Source, str]:
-    """DEP-1: ``qr_token_log`` accepted **and** its file lands in ``token_log_dir`` ⇒ ``engine_log``."""
+    """DEP-1: ``engine_log`` when ``qr_token_log`` is accepted, its file lands in
+    ``token_log_dir`` and the file has a layout this harness reads."""
     rid = request_id(arm.id, "token_log")
     result = probe.generate(
         arm,
@@ -545,9 +552,17 @@ def detect_tier0_source(
     if config.token_log_dir is None:
         return "api_logprobs", "qr_token_log accepted but QR_EVALS_TOKEN_LOG_DIR is unset"
     path = engine_log_path(Path(config.token_log_dir), result.request_id)
-    if _wait_for(path, timeout_s=config.token_log_wait_s, sleep=sleep, perf=perf):
-        return "engine_log", f"qr_token_log accepted; log file present at {path}"
-    return "api_logprobs", f"qr_token_log accepted but no log file appeared at {path}"
+    if not _wait_for(path, timeout_s=config.token_log_wait_s, sleep=sleep, perf=perf):
+        return "api_logprobs", f"qr_token_log accepted but no log file appeared at {path}"
+    # A log this harness cannot read is no token log: every sample's records
+    # would be refused one by one. Say so once, here.
+    try:
+        unreadable = log_version_problem(read_engine_log(path).header)
+    except (AcquisitionError, OSError) as err:
+        unreadable = f"the token log could not be read ({type(err).__name__})"
+    if unreadable is not None:
+        return "api_logprobs", f"qr_token_log accepted but {unreadable}"
+    return "engine_log", f"qr_token_log accepted; log file present at {path}"
 
 
 def detect_epsilon_support(

@@ -143,6 +143,7 @@ from qr_llm_evals.store.schema import (
 from qr_llm_evals.store.store import RunStore
 from qr_llm_evals.tier0.acquire import (
     AcquisitionError,
+    LogExpectation,
     MissingLogprobError,
     build_records,
     engine_log_path,
@@ -1911,6 +1912,9 @@ class Orchestrator:
                 timestamp_ns=int(finished.timestamp() * 1_000_000_000),
                 session_id=session_id,
                 window=window,
+                # The log must be of the lane and the draw size the request
+                # asked for; a log that says otherwise taints the sample.
+                expect=LogExpectation.of_request(body.get("vllm_xargs")),
             )
         except MissingLogprobError as err:
             findings.append(rc.Finding("tier0_missing", str(err)))

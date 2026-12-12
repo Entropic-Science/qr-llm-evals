@@ -9,7 +9,6 @@ table tests nothing, enters no verdict and excludes nothing.
 
 from __future__ import annotations
 
-import json
 import math
 from pathlib import Path
 from typing import Any
@@ -24,16 +23,14 @@ from qr_llm_evals.tier0.acquire import AcquisitionError, build_records
 from qr_llm_evals.tier0.endpoints import CHOICE_ENTROPY_TABLE, choice_entropy_table
 from qr_llm_evals.tier0.records import choice_entropy_summary, records_to_rows
 from qr_llm_evals.tier0.schema import Tier0Record
-from run_check_helpers import log_row
+from run_check_helpers import log_row, write_log
 from stub_engine import StubEngine
 
 REF = "qrng/stub_free/p01/0"
 API = [{"token": "a", "logprob": -0.5, "top_logprobs": []} for _ in range(3)]
 
 
-def _write_log(path: Path, rows: list[dict[str, Any]]) -> Path:
-    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
-    return path
+_write_log = write_log
 
 
 def _record(ref: str, index: int, entropy: float | None) -> Tier0Record:

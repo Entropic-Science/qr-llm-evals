@@ -198,6 +198,9 @@ SERVER_DEVICES: dict[str, str] = {
 BYTE_STD = math.sqrt((256**2 - 1) / 12)
 #: Draw size when the request names none (qr-sampler's default).
 DEFAULT_SAMPLE_COUNT = 4800
+#: qr-sampler's ``TOKEN_LOG_VERSION`` and what a healthy engine says of its entropy server.
+TOKEN_LOG_VERSION = 2
+DEFAULT_ENTROPY_SERVER: Mapping[str, Any] = {"api_level": 2, "version": "1.1.0"}
 
 
 def keyed_block(seed: int, position: int, n: int) -> bytes:
@@ -235,6 +238,10 @@ class StubEngine:
         stalls: Mapping[str, tuple[int, float]] | None = None,
         health_down: bool = False,
         choice_entropy: float | None = math.log(2),
+        log_version: int | None = TOKEN_LOG_VERSION,
+        sampler_version: str | None = "0.9.0+stub",
+        entropy_server: Mapping[str, Any] | None = DEFAULT_ENTROPY_SERVER,
+        routed_source: str | None = None,
     ) -> None:
         self.n_tokens = n_tokens
         self.chunk_delay_s = chunk_delay_s
@@ -257,6 +264,14 @@ class StubEngine:
         self.stalls = dict(stalls or {})
         self.health_down = health_down
         self.choice_entropy = choice_entropy
+        # What the engine says of itself (GET /health/entropy) and writes at the
+        # head of a token log. ``log_version=None`` is a qr-sampler from before
+        # the header: no header row, no versions on the health route.
+        self.log_version = log_version
+        self.sampler_version = sampler_version
+        self.entropy_server = dict(entropy_server) if entropy_server is not None else None
+        #: A lane the engine routes every request to, whatever it asked for.
+        self.routed_source = routed_source
         self.frozen_now = 0
         self.requests: list[dict[str, Any]] = []
         self.closed_early: set[str] = set()
@@ -301,6 +316,10 @@ class StubEngine:
                 "interactive_active": self.frozen_now > 0,
                 "research_frozen": self.frozen_now,
             }
+            if self.log_version is not None:
+                body["sampler_version"] = self.sampler_version
+                body["token_log_version"] = self.log_version
+                body["entropy_server"] = self.entropy_server
         return httpx.Response(200, json=body)
 
     def _chat(self, request: httpx.Request) -> httpx.Response:
@@ -418,6 +437,8 @@ class StubEngine:
             k, seconds = freeze
             event = {"event": "freeze", "token_index": k, "frozen_ms": int(seconds * 1000)}
             rows.insert(min(k, len(rows)), event)
+        if self.log_version is not None:
+            rows.insert(0, self.header_row(xargs))
         name = str(xargs.get("qr_request_id") or body.get("request_id")).replace("/", "__")
         self.token_log_dir.mkdir(parents=True, exist_ok=True)
         lines = "".join(json.dumps(row) + "\n" for row in rows)
@@ -428,6 +449,16 @@ class StubEngine:
             return len(reply.text.split(" ")) if reply.text else 0
         max_tokens = int(body.get("max_tokens") or self.n_tokens)
         return min(self.n_tokens, max_tokens) if max_tokens > 0 else self.n_tokens
+
+    def header_row(self, xargs: Mapping[str, Any]) -> dict[str, Any]:
+        """The first line of a token log, as qr-sampler writes it for this request."""
+        return {
+            "event": "header",
+            "log_version": self.log_version,
+            "sampler_version": self.sampler_version,
+            "entropy_source": self.routed_source
+            or str(xargs.get("qr_entropy_source_type", "quantum_grpc")),
+        }
 
     def token_row(self, xargs: Mapping[str, Any], index: int) -> dict[str, Any]:
         """One token's row as qr-sampler writes it for this request."""
@@ -451,7 +482,9 @@ class StubEngine:
         reference = str(xargs.get("qr_reference") or "ideal")
         raw = xargs.get("qr_conditioning_mode", "raw") == "raw"
         ref_mean = float(xargs.get("qr_population_mean", 127.5))
-        ref_se = BYTE_STD / math.sqrt(count)
+        # The engine's default is one uniform byte's; a study with a
+        # conditioning block pins the same value.
+        ref_se = float(xargs.get("qr_population_std", BYTE_STD)) / math.sqrt(count)
         applied = reference
         tracked = server and raw and device is not None
         z = (mean - 127.5) / ref_se
@@ -501,8 +534,6 @@ class StubEngine:
                 f"aes128;{str(xargs.get('qr_conditioning_key')).lower()};"
                 f"{xargs.get('qr_conditioning_discard_bits')}"
             )
-        if index == 0:
-            row["entropy_source_used"] = source
         return row
 
     # ── content ───────────────────────────────────────────────────────────

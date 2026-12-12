@@ -19,7 +19,12 @@ from qr_llm_evals.client.profiles import target_for
 from qr_llm_evals.models.envelope import SampleContext, build_request_body
 from qr_llm_evals.store.store import Store
 from qr_llm_evals.supervised.schema import TargetDraw
-from qr_llm_evals.tier0.acquire import build_records, engine_log_path
+from qr_llm_evals.tier0.acquire import (
+    AcquisitionError,
+    LogExpectation,
+    build_records,
+    engine_log_path,
+)
 from qr_llm_evals.tier0.records import records_to_rows
 
 
@@ -84,6 +89,9 @@ class EngineTier0UniformDrawer:
             ctx,
             [{"role": "user", "content": "Return one token."}],
             priority=self.priority,
+            # The draw is read from the engine's token log, so the request has
+            # to ask for one; without the flag the engine writes none.
+            token_log=True,
             conditioning=study.conditioning,
             # Drawn for an observer's sitting, which a person is watching.
             request_class="interactive",
@@ -98,19 +106,30 @@ class EngineTier0UniformDrawer:
             time.sleep(0.01)
         if not path.is_file():
             raise TargetDrawUnavailable("dedicated QRNG generation produced no Tier-0 log")
-        records = build_records(
-            request_id,
-            completion.logprobs,
-            path,
-            session_id=session_id,
-            window="supervised",
-        )
+        # The log's header names the lane the engine routed the request to: it
+        # must be the quantum lane the request asked for (``quantum_grpc`` on
+        # the wire; the harness's own word ``qrng`` never appears in a log).
+        try:
+            records = build_records(
+                request_id,
+                completion.logprobs,
+                path,
+                session_id=session_id,
+                window="supervised",
+                expect=LogExpectation.of_request(body.get("vllm_xargs")),
+            )
+        except AcquisitionError as err:
+            raise TargetDrawUnavailable(
+                f"the Tier-0 log of the target draw cannot be used: {err}"
+            ) from err
         if len(records) != 1 or records[0].u is None:
             raise TargetDrawUnavailable(
                 "dedicated QRNG generation did not yield exactly one uniform"
             )
         record = records[0]
-        if record.is_fallback or record.entropy_source_used not in {None, "qrng"}:
+        # Only a token the log marks as not a fallback is a quantum draw; a
+        # row that does not say is not taken on trust.
+        if record.is_fallback is not False:
             raise TargetDrawUnavailable("target draw entropy was not a non-fallback QRNG sample")
         run_store.append_tier0(arm.id, "target_draws", records_to_rows(records))
         uniform = record.u
