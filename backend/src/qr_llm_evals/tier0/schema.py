@@ -1,8 +1,9 @@
 """``Tier0Record`` — one sampled token as the sampler saw it (spec §4.4, §2.6).
 
 The record is the union of what the two acquisition paths can provide. From
-the engine's token log (``tier0_source == "engine_log"``) every field is
-present, including the uniform ``u`` and the CDF interval it fell in; from vLLM
+the engine's token log (``tier0_source == "engine_log"``) every field the
+log carries is present, including the uniform ``u`` and the CDF interval it
+fell in (``tier0/acquire.py`` names the two it does not carry on every row); from vLLM
 ``logprobs``/``top_logprobs`` (``api_logprobs``) only the ``*_raw`` /
 ``top_entries`` fields are, and the endpoints that need ``u`` (T0-a) are
 reported *unavailable* rather than approximated. Optional fields are therefore
@@ -38,7 +39,15 @@ class Tier0Record(BaseModel):
     p_post: float | None = Field(default=None, ge=0, le=1)
     rank_post: int | None = Field(default=None, ge=0)
     n_candidates: int | None = Field(default=None, ge=1)
-    entropy_post: float | None = Field(default=None, ge=0)
+    # Nothing writes this field. The engine's token log never carried the value
+    # it was meant for, so a record built from one never had it; it stays in the
+    # schema because the archived legacy bundles hold it and must still load.
+    # The entropy after truncation of a new record is ``choice_entropy``.
+    entropy_post: float | None = Field(
+        default=None,
+        ge=0,
+        description="Entropy after truncation, on archived records only; see choice_entropy.",
+    )
     entropy_raw_top20: float = Field(ge=0)
     temperature: float | None = Field(default=None, ge=0)
     min_p: float | None = Field(default=None, ge=0, le=1)
@@ -49,7 +58,12 @@ class Tier0Record(BaseModel):
     timestamp_ns: int = Field(ge=0)
     session_id: str | None = None
     window: Window = "unsupervised"
-    entropy_source_used: str | None = None
+    # The engine names the source once per request, on its first token's row, so
+    # only the record of token 0 has it. ``is_fallback`` is on every record.
+    entropy_source_used: str | None = Field(
+        default=None,
+        description="The engine's name of the entropy source; on the first token only.",
+    )
     is_fallback: bool | None = None
     # What the entropy server reported for the token's draw (spec 5.6, 9.5). All
     # optional: absent on records written before them, on the API path, on a

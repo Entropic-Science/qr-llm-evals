@@ -1117,6 +1117,32 @@ async def test_readiness_route_runs_the_check_and_persists_on_a_run(
     assert view["run"]["determinism_tier"] == report["determinism_tier"]
 
 
+async def test_a_launch_stores_the_readiness_report_it_was_given(
+    client: httpx.AsyncClient, harness: Harness
+) -> None:
+    """The setup checks readiness and then launches with the report. The run must keep it:
+    the canary's ``run.json`` had no ``tier0_source``, so the runner did not know that its
+    token records come from the engine log and would not have missed one."""
+    resp = await client.post(f"{API}/readiness", json={"config": _study_dict()}, headers=_auth())
+    assert resp.status_code == 200, resp.text
+    report = resp.json()
+    launched = await _launch(client, readiness=report)
+    view = (await client.get(f"{API}/runs/{launched['run_id']}")).json()
+    assert view["run"]["tier0_source"] == report["tier0_source"]
+    assert view["run"]["determinism_tier"] == report["determinism_tier"]
+    assert view["readiness"]["at"] == report["at"]
+    stored = harness.store.find_run(launched["run_id"])
+    assert stored is not None
+    on_disk = stored.read_readiness()
+    assert on_disk is not None and on_disk.tier0_source == report["tier0_source"]
+
+
+async def test_a_launch_without_a_readiness_report_records_none(client: httpx.AsyncClient) -> None:
+    launched = await _launch(client)
+    view = (await client.get(f"{API}/runs/{launched['run_id']}")).json()
+    assert view["run"]["tier0_source"] is None and view["readiness"] is None
+
+
 async def test_readiness_equivalence_refusal_is_409(client: httpx.AsyncClient) -> None:
     config = _study_dict(
         arms=[

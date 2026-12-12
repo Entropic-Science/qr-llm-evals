@@ -55,6 +55,7 @@ from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.keys.secrets import SecretBag
 from qr_llm_evals.models.schema import StudyConfig, config_hash
+from qr_llm_evals.readiness.check import run_fields
 from qr_llm_evals.runner.control import RunControlError
 from qr_llm_evals.runner.judge_phase import needs_study_judge
 from qr_llm_evals.store.artifacts import read_json
@@ -305,8 +306,13 @@ async def launch_run(body: LaunchRequest, state: State, key: LaunchAuth) -> Laun
         config_hash=config_hash(body.config),
         prereg_stale=prereg_stale,
         keys_present=secrets.keys_present(),
+        # The report the host checked before this launch is the run's own: the
+        # runner reads tier0_source and determinism_tier from the record.
+        **(run_fields(body.readiness) if body.readiness is not None else {}),
     )
     run_store = state.store.create_run(run)
+    if body.readiness is not None:
+        run_store.write_readiness(body.readiness)
     state.registry.register(run_store, secrets)
     log.info(
         "run launched",

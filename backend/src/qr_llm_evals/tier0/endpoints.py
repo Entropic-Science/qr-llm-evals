@@ -39,6 +39,7 @@ from qr_llm_evals.tier0.records import (
     group_by_sample,
     independent_streams,
     parse_sample_ref,
+    selection_entropy,
 )
 from qr_llm_evals.tier0.schema import Tier0Record
 
@@ -435,7 +436,7 @@ def sample_features(seq: Sequence[Tier0Record]) -> dict[str, float | int | None]
     n = len(seq)
     logprobs = np.array([r.logprob for r in seq], dtype=np.float64)
     ranks = np.array([r.rank_raw for r in seq], dtype=np.float64)
-    ent_post = [r.entropy_post for r in seq if r.entropy_post is not None]
+    ent_post = [h for h in map(selection_entropy, seq) if h is not None]
     p_post = [r.p_post for r in seq if r.p_post is not None]
     ids = [r.token_id for r in seq]
     return {

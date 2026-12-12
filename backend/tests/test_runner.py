@@ -623,10 +623,14 @@ def test_generations_ask_for_the_token_log_and_read_it_back(tmp_path: Path) -> N
     assert seen and all(x["qr_token_log"] is True for x in seen)
     logged = list(rs.iter_tier0_rows("qrng", "stub_free"))
     assert logged and all(r["u"] == 0.25 and r["cdf_hi"] == 0.5 for r in logged)
+    # A field without a value has no key in the stored row: the token records are
+    # nearly all the bytes of a run, and most records use few of their fields.
+    stored = rs.arm_card("qrng", "stub_free").tier0_jsonl.read_text(encoding="utf-8")
+    assert "null" not in stored
     assert {r["token_index"] for r in logged if r.get("top_entries")} == {0}
     # the other arm had no file: its records come from the API logprobs
     unlogged = list(rs.iter_tier0_rows("prng_seed_7", "stub_free"))
-    assert unlogged and all(r["u"] is None for r in unlogged)
+    assert unlogged and all("u" not in r for r in unlogged)
     assert rs.taints() == []
 
 

@@ -375,7 +375,7 @@ def test_a_token_record_marked_fallback_taints_the_sample_and_withholds_quantum(
         {"token_prob": 1.2},
         {"num_candidates": 0},
         {"logprob": float("-inf")},
-        {"shannon_entropy": float("inf")},
+        {"choice_entropy": float("inf")},
         {"top_entries": [[1]]},
     ],
     ids=lambda bad: next(iter(bad)),

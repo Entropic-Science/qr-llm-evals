@@ -148,6 +148,7 @@ from qr_llm_evals.tier0.acquire import (
     engine_log_path,
     read_freezes,
 )
+from qr_llm_evals.tier0.records import records_to_rows
 from qr_llm_evals.tier0.schema import Tier0Record
 
 logger = logging.getLogger("qr_llm_evals.runner")
@@ -1651,7 +1652,7 @@ class Orchestrator:
                 self.store.append_taint(taint)
             self.store.append_generation(row)
             if tier0_records:
-                self.store.append_tier0(arm.id, card.id, tier0_records)
+                self.store.append_tier0(arm.id, card.id, records_to_rows(tier0_records))
             if score_row is not None:
                 self.store.append_score(arm.id, card.id, TASK_SCORER, score_row)
             self.store.append_flags(flags)

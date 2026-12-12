@@ -1027,6 +1027,9 @@ export interface Tier0Record {
   p_post?: number | null;
   rank_post?: number | null;
   n_candidates?: number | null;
+  /**
+   * Entropy after truncation, on archived records only; see choice_entropy.
+   */
   entropy_post?: number | null;
   entropy_raw_top20: number;
   temperature?: number | null;
@@ -1041,6 +1044,9 @@ export interface Tier0Record {
   timestamp_ns: number;
   session_id?: string | null;
   window?: "supervised" | "break" | "unsupervised";
+  /**
+   * The engine's name of the entropy source; on the first token only.
+   */
   entropy_source_used?: string | null;
   is_fallback?: boolean | null;
   /**

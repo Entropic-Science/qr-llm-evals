@@ -19,6 +19,7 @@ from qr_llm_evals.readiness.check import (
     detect_tier0_source,
     fetch_entropy_health,
     persist,
+    run_fields,
     run_readiness,
 )
 from qr_llm_evals.readiness.determinism import (
@@ -44,6 +45,7 @@ __all__ = [
     "measure_determinism",
     "measure_throughput",
     "persist",
+    "run_fields",
     "probe_context",
     "replays_identical",
     "request_id",
