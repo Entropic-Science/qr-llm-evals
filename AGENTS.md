@@ -26,7 +26,7 @@ packages/contracts/         @qr-evals/contracts — src/generated is written by 
                             fixtures/ holds the vectors and study files the backend and the web app
                             are both checked against (see invariant 7)
 evals/                      the eval registry: <id>.yaml cards + <id>/ task modules
-studies/                    study templates (study1.yaml); a study's own decision code, scripts
+studies/                    study templates (study1.yaml), the generated registry_canary.yaml; a study's own decision code, scripts
                             and runbook live in its folder (studies/thesis_prompt_or_physics/)
 config/                     providers.yaml, models.yaml, questionnaires.yaml
 docs/                       DESIGN, SETUP_GUIDE, API, ANALYSIS_PLAN, ACCEPTANCE, determinism, add-an-eval,
@@ -35,7 +35,7 @@ docs/                       DESIGN, SETUP_GUIDE, API, ANALYSIS_PLAN, ACCEPTANCE,
                             prereg-design-template.md.j2 (a study with one)
 infra/                      systemd units, env templates, ENV_REFERENCE.md
 scripts/                    check.py (the gate), export_schemas.py, gen_design_fixtures.py, gen_checks_fixture.py,
-                            gen_evals_doc.py, smoke.py, deploy.sh
+                            gen_evals_doc.py, gen_registry_canary.py, audit_endpoints.py, smoke.py, deploy.sh
 ```
 
 The web app's setup is `apps/web/src/routes/configure/` (five steps listed as
@@ -221,6 +221,7 @@ package must be side-effect free (no network, no writes, no downloads).
    | `packages/contracts/src/generated/` (types, zod, `endpoint-meta.json`, `token-limits.json`) and `packages/contracts/schema/` | pydantic schemas, `cards/endpoint_meta.py`, `cards/token_limits.py`, the registry | `python scripts/export_schemas.py` |
    | `packages/contracts/fixtures/study1.designed.json`, `power.json`, `design.json` and `backend/tests/fixtures/prereg/golden_designed.md` | `cards/power.py`, `cards/design.py`, `cards/endpoint_meta.py`, `cards/result_checks.py` (the "Result checks" section of the designed pre-registration is printed from it), `prereg/render.py`, `docs/prereg-design-template.md.j2`, the registry | `python scripts/gen_design_fixtures.py` |
    | `apps/web/src/components/run/checks-fixture.json` (the stops and health summaries the web tests read) | `cards/result_checks.py`, `store/health.py`, `store/schema.py` | `python scripts/gen_checks_fixture.py` |
+   | `studies/registry_canary.yaml` (the acceptance run: every eval at its smallest size) | `evals/*.yaml`, `scripts/gen_registry_canary.py` | `python scripts/gen_registry_canary.py` |
    | `packages/contracts/fixtures/study1.study.yaml`, `study1.designed.study.yaml` | `apps/web/src/lib/study-file.ts` and the two JSON fixtures | `cd apps/web && UPDATE_STUDY_FIXTURES=1 pnpm exec vitest run src/lib/study-file.test.ts` |
 
    A regenerated designed fixture moves the pins `STUDY1_DESIGNED_PLAN_HASH`
