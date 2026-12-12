@@ -75,6 +75,8 @@ class SessionController:
         self.state: SessionState = "briefing"
         self.presence = PresenceTracker()
         self.questionnaires = QuestionnaireGate()
+        #: The observers of the last ``observer.presence`` event, by id.
+        self._announced: tuple[str, ...] | None = None
         self._active_slots: set[int] = set()
         self._stopped_slots: set[int] = set()
         self._session_start_perf: float | None = None
@@ -252,13 +254,7 @@ class SessionController:
                     self.store.write_session(self.record)
                     self._open_window(current.kind)
                     return
-            self.emit(
-                "observer.presence",
-                {
-                    "session_id": self.session_id,
-                    "present": [p.model_dump(mode="json") for p in present],
-                },
-            )
+            self._emit_presence(present)
 
     def current_present(self, now: float) -> list[ObserverPresence]:
         return self.presence.present(now)
@@ -304,13 +300,19 @@ class SessionController:
         )
         self.record = self.record.model_copy(update={"windows": [*self.record.windows, window]})
         self.store.write_session(self.record)
-        self.emit(
-            "observer.presence",
-            {
-                "session_id": self.session_id,
-                "present": [p.model_dump(mode="json") for p in present],
-            },
-        )
+        self._emit_presence(present)
+
+    def _emit_presence(self, present: list[ObserverPresence]) -> None:
+        """Tell the run's viewers how many observers are present, and not who.
+
+        The event stream is open to anybody. Who is present is in the session
+        record and in the answer to an observer's own heartbeat.
+        """
+        ids = tuple(item.observer_id for item in present)
+        if ids == self._announced:
+            return  # the timer asks twice a second; viewers hear of changes only
+        self._announced = ids
+        self.emit("observer.presence", {"session_id": self.session_id, "count": len(ids)})
 
     def _close_window(self) -> None:
         if not self.record.windows or self.record.windows[-1].end is not None:

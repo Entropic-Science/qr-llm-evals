@@ -10,6 +10,9 @@
     README.md         how to verify the hashes and re-run the analysis
 
 :func:`iter_bundle` streams ``<study_id>.tar.zst`` of the whole study tree.
+:func:`bundle_state` names what a bundle of a study would hold now; the API
+keeps built bundles by that name (``qr_llm_evals.api.bundles``), so that a
+study is compressed once for each state it has.
 Every ``.json`` / ``.jsonl`` file passes through
 :func:`strip_provider_metadata` on the way out (R-6): provider header dumps
 and provider-side request ids never leave the box. The harness's own
@@ -495,6 +498,40 @@ def write_bundle(root: DataRoot, study_id: str, dest: Path, *, level: int = ZSTD
     return dest
 
 
+# -- the state of a bundle --------------------------------------------------------
+
+
+def _export_rules() -> str:
+    """What the export does to a file, as text: a change to it makes every built bundle stale."""
+    return json.dumps(
+        [
+            BUNDLE_SCHEMA_VERSION,
+            sorted(STRIPPED_KEYS),
+            sorted(STRIPPED_PREFIXES),
+            sorted(_SKIP_SUFFIXES),
+            sorted(SLIM_SKIPPED_NAMES),
+            sorted(SLIM_SKIPPED_SUFFIXES),
+            SLIM_NOTE,
+        ]
+    )
+
+
+def bundle_state(study_dir: StudyDir, *, slim: bool = False) -> str:
+    """A name for what a bundle of the study would hold now.
+
+    The path, size and modification time of every file the bundle exports, and
+    the export rules. It reads no file, so it costs one directory walk. Two
+    calls give the same name exactly when no exported file was written,
+    added or removed in between.
+    """
+    digest = hashlib.sha256(_export_rules().encode("utf-8"))
+    for path in _export_files(study_dir, slim=slim):
+        stat = path.stat()
+        rel = path.relative_to(study_dir.path).as_posix()
+        digest.update(f"{rel}\0{stat.st_size}\0{stat.st_mtime_ns}\n".encode())
+    return digest.hexdigest()[:32]
+
+
 def extract_bundle(source: Path, dest: Path) -> Path:
     """Unpack a downloaded ``<study_id>.tar.zst`` under ``dest``; returns the study directory.
 
@@ -556,6 +593,7 @@ __all__ = [
     "STRIPPED_PREFIXES",
     "ZSTD_LEVEL",
     "UnreadableStudyError",
+    "bundle_state",
     "derive_study_id",
     "extract_bundle",
     "frozen_study_note",

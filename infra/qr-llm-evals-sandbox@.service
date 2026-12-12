@@ -24,6 +24,8 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
+# No shared memory or message queue of the host: the job has an IPC namespace of its own.
+PrivateIPC=yes
 PrivateUsers=yes
 ProtectProc=invisible
 ProcSubset=pid
