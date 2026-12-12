@@ -262,6 +262,20 @@
           ],
           "default": null,
           "title": "Tps"
+        },
+        "card_wait_s": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Seconds a card-drawing reply stood in line for a free card of the entropy server before its request was sent (cards/schedule.CARD_STREAMS). `started` is the moment after the wait. Absent when a card was free for the reply at once, and on every reply that draws from no card.",
+          "title": "Card Wait S"
         }
       },
       "required": [

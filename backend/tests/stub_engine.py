@@ -18,7 +18,10 @@
 Knobs: ``chunk_delay_s`` (lets tests pause/abort mid-stream), ``fail_refs``
 (``500``), ``on_request`` (hook to drive ``RunControl`` from inside the
 engine), and ``closed_early`` records streams the client closed before
-completion (abort ⇒ engine-side sequence abort).
+completion (abort ⇒ engine-side sequence abort). ``open_now`` counts the
+requests whose stream is open, by ``qr_entropy_source_type``, and ``peak_open``
+keeps the largest number seen of each, so a test can say how many replies of a
+source were ever in flight together.
 
 ``script`` makes one request misbehave the way a real engine or proxy can: it
 is called with the request body and answers with a :class:`Reply` (an HTTP
@@ -66,6 +69,7 @@ import math
 import random
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -266,6 +270,10 @@ class StubEngine:
         self.fallback_count = 0
         self._degraded_pending: set[str] = set()
         self._in_flight: set[str] = set()
+        #: Requests whose stream is open, and the most there ever were, by wire source.
+        self.open_now: Counter[str] = Counter()
+        self.peak_open: Counter[str] = Counter()
+        self._open_source: dict[str, str] = {}
         self._lock = threading.Lock()
 
     @property
@@ -334,6 +342,10 @@ class StubEngine:
             return httpx.Response(reply.status, json={"error": {"message": reply.error_body}})
         with self._lock:
             self._in_flight.add(ref)
+            source = str((body.get("vllm_xargs") or {}).get("qr_entropy_source_type"))
+            self._open_source[ref] = source
+            self.open_now[source] += 1
+            self.peak_open[source] = max(self.peak_open[source], self.open_now[source])
             if ref in self.fallback_refs:
                 self.fallback_count += 1
             if ref in self.degrade_refs:
@@ -346,7 +358,7 @@ class StubEngine:
         def on_close_early() -> None:
             with self._lock:
                 self.closed_early.add(ref)
-                self._in_flight.discard(ref)
+                self._closed(ref)
 
         stream = _FrameStreamFinishing(
             frames,
@@ -388,7 +400,14 @@ class StubEngine:
 
     def _finish(self, ref: str) -> None:
         with self._lock:
-            self._in_flight.discard(ref)
+            self._closed(ref)
+
+    def _closed(self, ref: str) -> None:
+        """The stream of ``ref`` has ended; the lock is held."""
+        self._in_flight.discard(ref)
+        source = self._open_source.pop(ref, None)
+        if source is not None:
+            self.open_now[source] -= 1
 
     def _validate(self, body: dict[str, Any]) -> list[str]:
         problems: list[str] = []

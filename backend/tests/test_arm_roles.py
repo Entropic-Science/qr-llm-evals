@@ -381,7 +381,8 @@ def test_an_entropy_server_outage_taints_both_sides_alike(tmp_path: Path) -> Non
     engine = StubEngine(degrade_refs=degraded)
     config = _same_route_study()
     rs = h.run_store(tmp_path / "data", config)
-    orch = h.orchestrator(rs, config, {h.CARD: h.card()}, engine)
+    # A study that registers its entropy is started only with the engine's token log found.
+    orch = h.orchestrator(rs, config, {h.CARD: h.card()}, engine, tier0_source="engine_log")
     assert orch.run().state == "complete"
     taints = {(t.sample_ref, t.kind): t for t in rs.taints()}
     for ref in degraded:

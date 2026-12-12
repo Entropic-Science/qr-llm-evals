@@ -441,7 +441,7 @@ The exclusion of error samples has one exception, stated under "Result checks" b
 
 ## Result checks
 
-The harness checks every reply and its token records while the run stores them. On an eval that runs on the harness's own runner it also checks every score and every judgement. On an eval that runs through Inspect, Inspect scores and grades the samples itself, and the harness checks neither. This document describes version 3 of these checks. They are fixed by the harness and are the same for every arm and every study: no setting of this study changes them. No check asks a model whether a reply makes sense.
+The harness checks every reply and its token records while the run stores them. On an eval that runs on the harness's own runner it also checks every score and every judgement. On an eval that runs through Inspect, Inspect scores and grades the samples itself, and the harness checks neither. This document describes version 4 of these checks. They are fixed by the harness and are the same for every arm and every study: no setting of this study changes them. No check asks a model whether a reply makes sense.
 
 **A flag excludes nothing.** A flag marks a sample and changes nothing else. A flagged sample stays in every analysis exactly as an unflagged one, and no test or verdict reads a flag. The flags are counted for each arm and eval on the results page. The kinds of flag are:
 
@@ -464,7 +464,7 @@ The checks do not detect the following: a loop with a counter in it; a loop that
 **A taint excludes.** Under the exclusion rule above, a tainted sample is left out of the clean analysis. A sample is tainted in these cases:
 
 - stream\_error: its generation ended in an error before the reply was complete.
-- engine\_fallback: the engine reported that it fell back from the arm&#x27;s entropy source while the sample was generated.
+- engine\_fallback: one of its own token records says that the token was not drawn from the arm&#x27;s entropy source: the engine marked it as drawn from its fallback source, or, on a quantum arm, the record names no card of the entropy server. A sample that has no token records of the engine is tainted when the engine&#x27;s count of fallbacks rose while it was generated.
 - qrng\_degraded: it is a sample of an arm that draws from the entropy server \(a quantum arm or a same\-route control\), and while it was generated the engine&#x27;s entropy check reported the entropy server as degraded or could not be reached.
 - stateless\_row: its token records could not be built from what the engine returned.
 

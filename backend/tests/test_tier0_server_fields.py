@@ -96,7 +96,8 @@ def test_the_server_fields_are_read_from_the_token_log_and_round_trip(tmp_path: 
 
 
 def test_an_older_token_log_gives_the_records_it_always_gave(tmp_path: Path) -> None:
-    rows = [log_row(i) for i in range(3)]
+    # A log from before the sampler reported what served a draw.
+    rows = [{k: v for k, v in log_row(i).items() if k != "entropy_device"} for i in range(3)]
     records = build_records(REF, API, _write_log(tmp_path / "old.jsonl", rows))
     for record in records:
         assert not NEW_FIELDS & record.model_fields_set

@@ -145,13 +145,14 @@ def test_an_aes_study_on_a_healthy_server_passes_every_route_check(tmp_path: Pat
     assert probes[0]["messages"] == probes[1]["messages"]
 
 
-def test_a_study_without_server_controls_or_the_block_has_no_route_checks(
+def test_a_study_without_server_controls_or_the_block_is_asked_for_the_card_only(
     tmp_path: Path,
 ) -> None:
     engine = StubEngine(n_tokens=8, token_log_dir=tmp_path)
     report = _run(_study([QRNG, SEEDED]), engine, tmp_path)
-    assert report.checks == [] and report.warnings == []
-    assert not any("/server_route/" in rid or "/route/" in rid for rid in engine.request_ids)
+    assert [(c.name, c.arm_id, c.ok) for c in report.checks] == [("quantum_card", "qrng", True)]
+    assert report.warnings == []
+    assert not any("/route/" in rid for rid in engine.request_ids)
 
 
 # ── server_control ───────────────────────────────────────────────────────────
@@ -342,11 +343,12 @@ def test_another_window_makes_the_raw_arm_unavailable(tmp_path: Path) -> None:
 # ── max_inflight ─────────────────────────────────────────────────────────────
 
 
-def test_max_inflight_below_the_number_of_arms_is_a_warning(tmp_path: Path) -> None:
+def test_max_inflight_below_what_a_matched_set_needs_is_said_in_the_report(tmp_path: Path) -> None:
     engine = StubEngine(n_tokens=8, token_log_dir=tmp_path)
     report = _run(_aes_study(), engine, tmp_path, max_inflight=2)
     assert len(report.warnings) == 1
-    assert "max_inflight is 2, below the study's 3 arms" in report.warnings[0]
+    assert "(QR_EVALS_MAX_INFLIGHT) is 2" in report.warnings[0]
+    assert "a matched set of this study's 3 arms needs 3 in flight" in report.warnings[0]
     assert all(a.available for a in report.arms.values())
 
     engine = StubEngine(n_tokens=8, token_log_dir=tmp_path)
@@ -380,3 +382,86 @@ def test_the_route_checks_are_written_and_absent_when_there_are_none(tmp_path: P
         readiness=ReadinessReport.model_validate(json.loads(json.dumps(legacy_data))),
     )
     assert "checks" not in dump_row(run)["readiness"]
+
+
+# ── quantum_card ─────────────────────────────────────────────────────────────
+
+
+def test_a_quantum_arm_served_by_a_card_passes_and_the_report_names_the_card(
+    tmp_path: Path,
+) -> None:
+    report = _run(_aes_study(), StubEngine(n_tokens=8, token_log_dir=tmp_path), tmp_path)
+    check = _checks(report, "quantum_card")
+    assert set(check) == {"qrng"}, "only a quantum arm is asked for a card"
+    assert check["qrng"].ok
+    assert "name the card ['dragonfly-0'] and carry no keying" in check["qrng"].detail
+
+    # A study without a conditioning block is checked too: the label is the same.
+    legacy = _run(_study([QRNG, SEEDED]), StubEngine(n_tokens=8, token_log_dir=tmp_path), tmp_path)
+    assert _checks(legacy, "quantum_card")["qrng"].ok and legacy.arms["qrng"].available
+
+
+def test_a_quantum_lane_bound_to_a_pseudo_random_source_makes_the_arm_unavailable(
+    tmp_path: Path,
+) -> None:
+    """Audit D-14: the rows say ``is_fallback: false``, and nothing else looked at the device."""
+    engine = StubEngine(
+        n_tokens=8, token_log_dir=tmp_path, devices={"quantum_grpc": "prng_uniform"}
+    )
+    report = _run(_aes_study(), engine, tmp_path)
+    check = _checks(report, "quantum_card")["qrng"]
+    assert not check.ok
+    assert "name no card of the entropy server" in check.detail
+    assert "entropy_device ['prng_uniform']" in check.detail
+    arm = report.arms["qrng"]
+    assert not arm.available and arm.reason is not None and "quantum_card:" in arm.reason
+    # The controls are served as they should be and stay available.
+    assert report.arms["prng_uniform_1"].available
+
+
+def test_without_the_token_log_a_quantum_arm_cannot_be_confirmed(tmp_path: Path) -> None:
+    report = _run(_aes_study(), StubEngine(n_tokens=8), None)
+    check = _checks(report, "quantum_card")["qrng"]
+    assert not check.ok and "QR_EVALS_TOKEN_LOG_DIR is unset" in check.detail
+    assert not report.arms["qrng"].available
+
+    # A study without a conditioning block, where no token log is read, is checked as it
+    # always was: nothing on such a deployment says what served a draw.
+    legacy = _run(_study([QRNG, SEEDED]), StubEngine(n_tokens=8), None)
+    assert legacy.checks == [] and legacy.arms["qrng"].available
+
+
+# ── the limit on requests in flight ──────────────────────────────────────────
+
+
+def test_the_report_says_when_the_limit_does_not_carry_a_matched_set(tmp_path: Path) -> None:
+    quantum = [{**QRNG, "id": f"qrng_{name}"} for name in "abc"]
+    study = _study([*quantum, _uniform(1), _uniform(7), _uniform(42)], {"mode": "aes128"})
+    engine = StubEngine(n_tokens=8, token_log_dir=tmp_path)
+    # Three controls and two of the three quantum arms, one for each card: five.
+    below = _run(study, engine, tmp_path, max_inflight=4)
+    (warning,) = below.warnings
+    assert warning.startswith("a run of this study will not start: the limit on requests")
+    assert "is 4" in warning and "needs 5 in flight" in warning and "to 5 or more" in warning
+    assert _run(study, engine, tmp_path, max_inflight=5).warnings == []
+    # Six arms are not asked for: the third quantum arm of a set waits for a card.
+    assert _run(study, engine, tmp_path, max_inflight=None).warnings == []
+
+
+def test_readiness_opens_no_more_quantum_streams_than_there_are_cards(tmp_path: Path) -> None:
+    """The check's own load and throughput probes keep the rule of a run: one reply a card."""
+    engine = StubEngine(n_tokens=8, token_log_dir=tmp_path, chunk_delay_s=0.01)
+    report = _run(
+        _aes_study(),
+        engine,
+        tmp_path,
+        load_streams=4,
+        throughput_probe=True,
+        throughput_streams=4,
+        throughput_tokens=8,
+    )
+    assert all(a.available for a in report.arms.values()) and report.measured_tps is not None
+    load = [rid for rid in engine.request_ids if "/qrng/load/" in rid]
+    throughput = [rid for rid in engine.request_ids if "/qrng/throughput/" in rid]
+    assert len(load) == 2 and len(throughput) == 2
+    assert engine.peak_open["quantum_grpc"] <= 2

@@ -283,6 +283,7 @@ ReadinessCheckName = Literal[
     "route_test",
     "raw_reference",
     "conditioning_applied",
+    "quantum_card",
 ]
 
 
@@ -395,10 +396,22 @@ class Usage(_Record):
 
 
 class Timing(_Record):
+    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset({"card_wait_s"})
+
     started: AwareDatetime
     first_token: AwareDatetime | None = None
     finished: AwareDatetime | None = None
     tps: float | None = Field(default=None, ge=0)
+    card_wait_s: float | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Seconds a card-drawing reply stood in line for a free card of the entropy "
+            "server before its request was sent (cards/schedule.CARD_STREAMS). `started` is "
+            "the moment after the wait. Absent when a card was free for the reply at once, "
+            "and on every reply that draws from no card."
+        ),
+    )
 
 
 class Freezes(_Record):

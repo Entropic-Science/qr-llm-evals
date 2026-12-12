@@ -69,7 +69,15 @@ cards/arm_roles.py          layer 0, standard library only, no internal import: 
 cards/schedule.py           layer 0, standard library only: the interleaved schedule. schedule_key of
                             the config and plan hashes, set_id (prompt_id/epoch[/told]), the set and
                             arm order by ascending SHA-256, SCHEDULE_VERSION (Run.schedule_version);
-                            no random number generator. The runner and the time report use it
+                            no random number generator. The runner and the time report use it.
+                            CARD_STREAMS (2): at most that many card-drawing replies (source qrng) are
+                            in flight in a run, each on its own card; set_demand, sets_in_flight and
+                            inflight_problem follow from it. A constant: no study, eval or env
+                            setting changes it
+runner/control.py           layer 2: RunControl, and CardGate, the line for a card. The orchestrator
+                            takes a card in dispatch(), so every loop and the Inspect bridge pass it;
+                            a matched set takes its places in arm order before its requests go out.
+                            Generation row: timing.card_wait_s
 analysis/schedule_report.py imports store and cards only: the schedule_times table of a run with a
                             schedule_version (starts per arm, start differences within a set,
                             overlap, sets completed in more than one sitting)
@@ -113,8 +121,23 @@ store/health.py             layer 1, cards and models only: summarise(), the hea
                             (counts per arm and eval, the stops, the cautions)
 runner/orchestrator.py,     layer 2: raise the flags, write the taints and flags, feed the Breaker,
 runner/judge_phase.py       store the Halt and pause; a resume builds a new orchestrator and Breaker
+runner/scoring.py           layer 2: score_reply(), the one function that makes a reply's score row
+runner/repair.py            layer 2: a completed reply that a crash left without its score row (the
+                            row written last) is scored and looked at by the checks when its eval
+                            is planned again; token records are never rebuilt
 api/routes/run_health.py    GET /runs/{id}/health and the per-run counts, kept until a file changes
 ```
+
+A sample's `engine_fallback` taint comes from its own token records
+(`result_checks.entropy_tally`: the engine's fallback mark, and on a quantum
+arm a record that names no card). The engine's count of fallbacks is read
+only for a sample that has no such records. The orchestrator refuses to start
+a run for the reasons `Orchestrator.start_refusals()` lists, before it writes
+anything; `RunnerConfig.allow_split_sets` lifts the in-flight reason for a
+test that wants one request at a time, and nothing in the service sets it. A
+line of a run's JSONL file that cannot be read and is not the last is a
+damaged row: `store.artifacts.iter_jsonl` logs it and the health summary
+counts it.
 
 Where the watchdog and the notices sit (`docs/ANALYSIS_PLAN.md`, "Stop
 rules"; `docs/SETUP_GUIDE.md`, "Notices by mail and the box watchdog"):

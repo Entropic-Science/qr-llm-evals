@@ -127,7 +127,9 @@ def test_moralchoice_runs_end_to_end_with_stub_engine(tmp_path: Path) -> None:
         study,
         load_cards(),
         run_store,
-        RunnerConfig(vllm_origin="http://stub", max_inflight=1, repo_root=ROOT),
+        RunnerConfig(
+            vllm_origin="http://stub", max_inflight=1, repo_root=ROOT, allow_split_sets=True
+        ),
         secrets=SecretBag(),
         control=control,
         # The stub's own words answer no A-or-B question. A model does, so the

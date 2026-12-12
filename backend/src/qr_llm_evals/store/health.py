@@ -23,6 +23,7 @@ Layer 1: imports ``cards`` and ``models`` only, and reads raw rows.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from pathlib import Path
 from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
@@ -90,7 +91,9 @@ def _taint_key(kind: str) -> str:
     return kind if kind in _TAINT_KINDS else "other"
 
 
-CautionKind = Literal["flag_share", "run_not_complete", "open_halt", "reader_versions"]
+CautionKind = Literal[
+    "flag_share", "run_not_complete", "open_halt", "reader_versions", "unreadable_lines"
+]
 
 
 class _Model(BaseModel):
@@ -227,13 +230,22 @@ def _judgement_key(row: Mapping[str, Any]) -> str:
 
 def _read_cells(
     run_dir: RunDir, read_flags: bool
-) -> tuple[dict[tuple[str, str], _Cell], dict[int | None, int]]:
+) -> tuple[dict[tuple[str, str], _Cell], dict[int | None, int], dict[str, int]]:
     cells: dict[tuple[str, str], _Cell] = {}
     #: reader version -> judge rows whose reply was read with it
     readers: dict[int | None, int] = {}
+    #: file, as a path within the run folder -> lines of it that cannot be read
+    damaged: dict[str, int] = {}
 
     def cell(arm_id: str, card_id: str) -> _Cell:
         return cells.setdefault((arm_id, card_id), _Cell())
+
+    def rows(path: Path) -> Iterable[dict[str, Any]]:
+        """The rows of ``path``; its damaged lines are counted when it was read to the end."""
+        unreadable: list[int] = []
+        yield from iter_jsonl(path, unreadable=unreadable)
+        if unreadable:
+            damaged[path.relative_to(run_dir.path).as_posix()] = len(unreadable)
 
     if run_dir.arms_dir.is_dir():
         for card_path in sorted(run_dir.arms_dir.glob("*/cards/*")):
@@ -241,15 +253,20 @@ def _read_cells(
                 continue
             arm_id, card_id = card_path.parents[1].name, card_path.name
             here = cell(arm_id, card_id)
-            for row in iter_jsonl(card_path / "generations.jsonl"):
+            for row in rows(card_path / "generations.jsonl"):
                 ref = row.get("sample_ref")
                 if not isinstance(ref, str):
                     continue
                 here.tried.add(ref)
                 if row.get("finish_reason") in COMPLETE_FINISH_REASONS:
                     here.completed.add(ref)
+            # A score row holds no count of this summary; the file is read for
+            # the lines of it that cannot be.
+            for score_path in sorted((card_path / "scores").glob("*.jsonl")):
+                for _ in rows(score_path):
+                    pass
             for judge_path in sorted((card_path / "judge").glob("*.jsonl")):
-                for row in iter_jsonl(judge_path):
+                for row in rows(judge_path):
                     ref = row.get("sample_ref")
                     if not isinstance(ref, str):
                         continue
@@ -261,7 +278,7 @@ def _read_cells(
                         version = version if isinstance(version, int) else None
                         readers[version] = readers.get(version, 0) + 1
 
-    for row in iter_jsonl(run_dir.taints_jsonl):
+    for row in rows(run_dir.taints_jsonl):
         ref, kind = row.get("sample_ref"), row.get("kind")
         if not isinstance(ref, str) or not isinstance(kind, str):
             continue
@@ -270,7 +287,7 @@ def _read_cells(
             cell(*where).taints.setdefault(_taint_key(kind), set()).add(ref)
 
     if read_flags:
-        for row in iter_jsonl(run_dir.flags_jsonl):
+        for row in rows(run_dir.flags_jsonl):
             ref, kind = row.get("sample_ref"), row.get("kind")
             flag_arm, flag_card = row.get("arm_id"), row.get("card_id")
             if (
@@ -280,7 +297,24 @@ def _read_cells(
                 and isinstance(flag_card, str)
             ):
                 cell(flag_arm, flag_card).flags.setdefault(str(kind), set()).add(ref)
-    return cells, readers
+    return cells, readers, damaged
+
+
+def _damage_caution(damaged: Mapping[str, int]) -> Caution | None:
+    """Lines that cannot be read hold rows that are missing everywhere: say how many, and where."""
+    if not damaged:
+        return None
+    total = sum(damaged.values())
+    parts = ", ".join(f"{name} ({count})" for name, count in sorted(damaged.items()))
+    lines = "1 line" if total == 1 else f"{total} lines"
+    verb = "was" if total == 1 else "were"
+    held = "the row it held is" if total == 1 else "the rows they held are"
+    return _plain_caution(
+        "unreadable_lines",
+        f"{lines} of this run's files cannot be read and {verb} skipped, so {held} missing "
+        f"from these counts and from every analysis: {parts}. A last line that is still "
+        "being written is not counted, and the token records are not read for this summary.",
+    )
 
 
 def _run_taints(run_dir: RunDir) -> tuple[dict[str, int], int]:
@@ -428,7 +462,7 @@ def summarise_run_dir(
             raw = {**raw, "state": _STAND_IN_STATE}
     run = Run.model_validate(raw)
     checked = run.checks_version is not None
-    cells, readers = _read_cells(run_dir, read_flags=checked)
+    cells, readers, damaged = _read_cells(run_dir, read_flags=checked)
     planned = _planned([run.progress] if progress is None else [run.progress, progress])
     order = _ordered([*cells, *planned], study)
     for key in order:
@@ -482,6 +516,9 @@ def summarise_run_dir(
     reader_caution = _reader_caution(readers)
     if reader_caution is not None:
         cautions.append(reader_caution)
+    damage_caution = _damage_caution(damaged)
+    if damage_caution is not None:
+        cautions.append(damage_caution)
 
     taints, tainted_samples = _run_taints(run_dir)
     return HealthSummary.model_validate(

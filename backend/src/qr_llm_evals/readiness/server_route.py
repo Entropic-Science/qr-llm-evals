@@ -22,10 +22,22 @@ makes its arm unavailable with the same text as reason.
   ``ref_window`` with ``conditioning.fingerprints`` and ``window_draws``.
 * ``conditioning_applied``: an arm on the conditioned path gets token rows
   that carry the canonical string the study registers.
+* ``quantum_card``: a quantum arm's token rows each name a card of the entropy
+  server as the source that served the draw, and carry no keying. A lane of
+  the engine that is bound to a pseudo-random source by mistake names that
+  source, or keys its bytes, and its replies would otherwise be labelled
+  quantum. The runner applies the same rule to every reply
+  (``cards/result_checks.entropy_tally``). It is asked of every quantum arm
+  of a study with a conditioning block, and of any quantum arm where the
+  engine's token log was found.
 
 A check cannot be confirmed without the token log, so a study that needs one
 of them and has no log directory, or whose log does not appear, gets the
 check failed with that reason.
+
+The module also says whether the limit on requests in flight carries one
+matched set of the study (:func:`inflight_warning`): the runner refuses to
+start a run whose sets it does not carry.
 
 Layer 2: imports ``cards``, ``models``, ``store`` and the probe.
 """
@@ -37,7 +49,7 @@ from dataclasses import dataclass, field
 from types import EllipsisType
 from typing import Any, Final
 
-from qr_llm_evals.cards import arm_roles
+from qr_llm_evals.cards import arm_roles, result_checks, schedule
 from qr_llm_evals.models.schema import Arm, Conditioning, StudyConfig
 from qr_llm_evals.readiness.probe import EngineProbe, ProbeResult, probe_context, request_id
 from qr_llm_evals.store.schema import ArmReadiness, ReadinessCheck, ReadinessCheckName
@@ -199,8 +211,18 @@ def check_server_arms(
     available: Mapping[str, bool],
     read_rows: ReadRows,
     findings: RouteFindings,
+    *,
+    token_log: bool = True,
 ) -> None:
-    """One token-log probe per server-drawn arm that has something to confirm."""
+    """One token-log probe per server-drawn arm that has something to confirm.
+
+    ``token_log`` says whether readiness found the engine's token log
+    (``tier0_source == "engine_log"``). A quantum arm is asked for its card
+    where the study registers its entropy (a conditioning block: such a study
+    needs the log anyway) and wherever the log was found. A study without the
+    block on an engine without the log is checked as it always was: nothing
+    there can say what served a draw.
+    """
     _arms, block = _dumped(study)
     canonical = None if study.conditioning is None else study.conditioning.canonical()
     for arm in study.arms:
@@ -209,9 +231,12 @@ def check_server_arms(
             continue
         keyed_control = arm_roles.same_route_control(dumped) and arm.study_seed is not None
         conditioned = arm_roles.path_of(dumped, block) == "conditioned"
-        if not (keyed_control or conditioned):
+        quantum = arm.source == arm_roles.QUANTUM_SOURCE and (block is not None or token_log)
+        if not (keyed_control or conditioned or quantum):
             continue
         rows, problem = _rows_of(_probe(probe, arm, "server_route"), read_rows)
+        if quantum:
+            findings.add("quantum_card", arm.id, *_card_verdict(rows, problem))
         if keyed_control:
             findings.add(
                 "server_control",
@@ -224,6 +249,28 @@ def check_server_arms(
                 arm.id,
                 *_conditioning_verdict(canonical, rows, problem),
             )
+
+
+def _card_verdict(rows: Sequence[Mapping[str, Any]], problem: str | None) -> tuple[bool, str]:
+    """Whether a quantum arm's probe was served by a card, by the runner's own rule."""
+    if problem is not None:
+        return False, f"cannot confirm that a card of the entropy server serves this arm: {problem}"
+    tally = result_checks.entropy_tally(
+        ((r.get("entropy_is_fallback"), r.get("entropy_device"), r.get("keying")) for r in rows),
+        quantum=True,
+    )
+    devices = _values(rows, "entropy_device")
+    if tally is None:
+        return False, "the token rows do not say whether the engine fell back"
+    if tally.fallback:
+        return False, f"the engine fell back to its own source at tokens {_fallbacks(rows)}"
+    if tally.off_card:
+        return False, (
+            f"{tally.off_card} of {tally.tokens} token rows name no card of the entropy server "
+            f"(entropy_device {devices}, keying {_values(rows, 'keying')}): the arm's bytes "
+            "are not a card's"
+        )
+    return True, f"{tally.tokens} token rows name the card {devices} and carry no keying"
 
 
 def _control_verdict(
@@ -470,14 +517,26 @@ def check_route(
 
 
 def inflight_warning(study: StudyConfig, max_inflight: int | None) -> str | None:
-    """Spec 9.3: below the number of arms, a matched set cannot all be in flight together."""
-    if max_inflight is None or max_inflight >= len(study.arms):
+    """Spec 9.3: why the limit on requests in flight does not carry a matched set, if it does not.
+
+    A matched set needs a request for every arm that draws from no card and
+    for as many quantum arms as there are cards (``cards/schedule.set_demand``).
+    The runner refuses to start a run below that, with the same words, so the
+    report says it before the launch.
+    """
+    if max_inflight is None:
         return None
-    return (
-        f"max_inflight is {max_inflight}, below the study's {len(study.arms)} arms: the arms "
-        "of one matched set cannot all be in flight together, so they do not share the "
-        "engine's batch and the server's load at the same moment"
+    models = {model.id: model for model in study.models}
+    arms = [arm for arm in study.arms if arm.availability == "available"]
+    card_arms = sum(
+        1
+        for arm in arms
+        if arm.source == arm_roles.QUANTUM_SOURCE and models[arm.model].provider == "qr_server"
     )
+    problem = schedule.inflight_problem(card_arms, len(arms) - card_arms, max_inflight)
+    if problem is None:
+        return None
+    return f"a run of this study will not start: {problem}"
 
 
 __all__ = [

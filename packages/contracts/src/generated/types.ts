@@ -722,7 +722,8 @@ export interface ReadinessCheck {
     | "same_route_equivalence"
     | "route_test"
     | "raw_reference"
-    | "conditioning_applied";
+    | "conditioning_applied"
+    | "quantum_card";
   arm_id: string;
   ok: boolean;
   detail: string;
@@ -960,6 +961,10 @@ export interface Timing {
   first_token?: string | null;
   finished?: string | null;
   tps?: number | null;
+  /**
+   * Seconds a card-drawing reply stood in line for a free card of the entropy server before its request was sent (cards/schedule.CARD_STREAMS). `started` is the moment after the wait. Absent when a card was free for the reply at once, and on every reply that draws from no card.
+   */
+  card_wait_s?: number | null;
 }
 /**
  * How often, and for how long, the engine froze a research reply (spec 7.5, R51).
@@ -2530,7 +2535,7 @@ export interface CellHealth {
  * via the `definition` "Caution".
  */
 export interface Caution {
-  kind: "flag_share" | "run_not_complete" | "open_halt" | "reader_versions";
+  kind: "flag_share" | "run_not_complete" | "open_halt" | "reader_versions" | "unreadable_lines";
   /**
    * The caution as one complete sentence.
    */

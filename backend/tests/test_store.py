@@ -227,6 +227,86 @@ def test_completed_refs_counts_only_finished_rows(tmp_path: Path) -> None:
     }
 
 
+def test_a_line_that_cannot_be_read_in_the_middle_of_a_file_is_reported_not_forgiven(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Only the last line can be the one a writer was still writing (audit R-11)."""
+    path = tmp_path / "rows.jsonl"
+    path.write_text(
+        '{"n": 1}\n{"n": 2, "cut\n\n{"n": 3}\n[1, 2]\n{"n": 4}\n{"n": 5, "cu',
+        encoding="utf-8",
+        newline="\n",
+    )
+    unreadable: list[int] = []
+    with caplog.at_level("WARNING", logger="qr_llm_evals.store"):
+        rows = list(iter_jsonl(path, unreadable=unreadable))
+        again = list(iter_jsonl(path))
+    assert rows == again == [{"n": 1}, {"n": 3}, {"n": 4}]
+    # Line 2 is damaged and line 5 is no row; line 7 is the last and is forgiven.
+    assert unreadable == [2, 5]
+    logged = [r for r in caplog.records if getattr(r, "event", "") == "store.damaged_line"]
+    assert [(r.line, Path(r.path).name) for r in logged] == [(2, "rows.jsonl"), (5, "rows.jsonl")]
+    # The same file read twice is named once.
+    assert len(logged) == 2
+
+    clean = tmp_path / "clean.jsonl"
+    clean.write_text('{"n": 1}\n{"n": 2}\n{"n": 3, "cu', encoding="utf-8", newline="\n")
+    found: list[int] = []
+    assert list(iter_jsonl(clean, unreadable=found)) == [{"n": 1}, {"n": 2}]
+    assert found == []
+
+
+def test_a_row_appended_after_a_cut_line_starts_a_line_of_its_own(tmp_path: Path) -> None:
+    """Before, the next row was joined to the fragment and both were lost."""
+    path = tmp_path / "rows.jsonl"
+    with JsonlWriter(path) as w:
+        w.append({"n": 1})
+    with open(path, "a", encoding="utf-8", newline="\n") as fh:
+        fh.write('{"n": 2, "cu')  # the process died here
+    with JsonlWriter(path) as w:
+        w.append({"n": 3})
+    assert path.read_text(encoding="utf-8") == '{"n": 1}\n{"n": 2, "cu\n{"n": 3}\n'
+    unreadable: list[int] = []
+    assert list(iter_jsonl(path, unreadable=unreadable)) == [{"n": 1}, {"n": 3}]
+    assert unreadable == [2]  # the fragment stays in the file and is counted
+    # A file that ends as it should gets no extra line.
+    with JsonlWriter(path) as w:
+        w.append({"n": 4})
+    assert path.read_text(encoding="utf-8").endswith('{"n": 3}\n{"n": 4}\n')
+
+
+def test_the_rows_of_one_call_are_one_write_and_all_or_nothing(tmp_path: Path) -> None:
+    """A sample's token records are thousands of rows: one write, not one per row (audit E-02)."""
+
+    class Recorder:
+        def __init__(self) -> None:
+            self.writes: list[str] = []
+            self.flushes = 0
+
+        def write(self, text: str) -> int:
+            self.writes.append(text)
+            return len(text)
+
+        def flush(self) -> None:
+            self.flushes += 1
+
+    writer = JsonlWriter(tmp_path / "tier0.jsonl")
+    recorder = Recorder()
+    writer._fh = recorder  # type: ignore[assignment]
+    assert writer.extend({"token_index": i} for i in range(1000)) == 1000
+    assert len(recorder.writes) == 1 and recorder.flushes == 1
+    assert recorder.writes[0].count("\n") == 1000 and writer.lines_written == 1000
+    assert writer.extend([]) == 0 and len(recorder.writes) == 1
+
+    # A row that cannot be written leaves none of its call's rows in the file.
+    path = tmp_path / "rows.jsonl"
+    with JsonlWriter(path) as w:
+        w.append({"n": 1})
+        with pytest.raises(ValueError):
+            w.extend([{"n": 2}, {"n": float("nan")}])
+    assert path.read_text(encoding="utf-8") == '{"n": 1}\n'
+
+
 # -- frozen study --------------------------------------------------------------
 
 

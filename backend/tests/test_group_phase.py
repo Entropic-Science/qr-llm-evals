@@ -22,7 +22,7 @@ from qr_llm_evals.analysis.endpoints import AnalysisData, _per_arm_block, load_d
 from qr_llm_evals.cards import load_cards
 from qr_llm_evals.cards.loader import REPO_ROOT
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
-from qr_llm_evals.models.schema import StudyConfig
+from qr_llm_evals.models.schema import CardSelection, StudyConfig
 from qr_llm_evals.runner import group_phase
 from qr_llm_evals.runner.group_phase import (
     BOOTSTRAP_RESAMPLES,
@@ -354,3 +354,32 @@ def test_the_operator_command_computes_the_open_groups_of_a_complete_run(tmp_pat
         (arm, EPOCHS, PROMPTS, TOLDS) for arm in ARMS
     ]
     assert GroupPhase(orch.store).run(plans)["computed"] == len(ARMS) * PROMPTS * TOLDS
+
+
+def test_an_eval_whose_items_cannot_be_built_does_not_cost_the_others_their_groups(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """One eval's dataset file is missing on this machine: the other evals are still planned."""
+    orch = _orchestrator(_run_store(tmp_path), StubEngine())
+    assert orch.run().state == "complete"
+    base = orch.cards[CARD]
+    broken = base.model_copy(update={"id": "stub_broken"})
+    cards = {CARD: base, broken.id: broken}
+    study = orch.study.model_copy(
+        update={"cards": [CardSelection(card_id=broken.id), CardSelection(card_id=CARD)]}
+    )
+    task = orch._task_for(base)
+    task.module.group_scores = _words
+
+    def task_for(card: Any) -> Any:
+        if card.id == broken.id:
+            raise FileNotFoundError("/srv/assets/stub_broken/prompts.jsonl")
+        return task
+
+    with caplog.at_level("WARNING", logger=group_phase.__name__):
+        plans = group_phase.card_plans(orch.store, study, cards, task_for=task_for)
+    assert {plan.card.id for plan in plans} == {CARD} and len(plans) == len(ARMS)
+    (record,) = [r for r in caplog.records if getattr(r, "event", "") == "group.plan_failed"]
+    assert record.card_id == broken.id
+    # The log names the class of the fault and never a path of the machine.
+    assert "FileNotFoundError" in record.getMessage() and "/srv/" not in record.getMessage()

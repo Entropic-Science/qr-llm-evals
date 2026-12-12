@@ -270,7 +270,16 @@ default data root; custom state paths also require sandbox/drop-in changes.
 Keep `QR_EVALS_MAX_INFLIGHT=3` with the shared engine's four-sequence capacity
 (one slot reserved for other users), unless its operator explicitly revises the
 allocation. A replay profile with one sequence needs the harness cap reduced
-to one. `QR_EVALS_TIER2_REPLAY_ACTIVE=1` is an operator declaration, not a switch
+to one. The cap must carry one matched set of the study that is run: one
+request for each arm that draws from no card and one for each quantum arm up
+to two, because at most two card-drawing replies are in flight at a time, one
+for each card of the entropy server. That is 2 for a study of one quantum arm
+and one control, 3 for one quantum arm and two controls, and 5 for three
+quantum arms and three controls. A run is not started under a cap below it,
+and the engine's own limit (`--max-num-seqs`) has to carry the cap. A study
+with one quantum arm runs two sets at once when the cap is twice what a set
+needs; no study runs more sets at once than the two cards serve.
+`QR_EVALS_TIER2_REPLAY_ACTIVE=1` is an operator declaration, not a switch
 that configures the engine; readiness must still verify replay.
 
 ### Accounts, quotas, and the first admin
@@ -1445,9 +1454,15 @@ scheduled run adds `freezes_by_arm` and the sensitivity table
   control. A failed check makes the arm unavailable and the readiness panel
   shows why. What the server computes, how a card is characterised and how
   `u` is recomputed from a token's record is Qbert0G's `docs/INSTRUMENT.md`;
-  this guide does not repeat it. Set `QR_EVALS_MAX_INFLIGHT` to at least the
-  number of arms, or readiness warns that the arms of a matched set cannot
-  all be in flight together.
+  this guide does not repeat it. Readiness also probes every quantum arm
+  once and reads its token rows: each must name a card of the entropy server
+  (`dragonfly-0`, `dragonfly-1`) as the source that served the draw and carry
+  no keying. A quantum lane of the engine whose key is bound to a
+  pseudo-random source fails this check (`quantum_card`) and the arm is
+  unavailable. Set `QR_EVALS_MAX_INFLIGHT` to at least what one matched set
+  needs (every arm that draws from no card, and the quantum arms up to two),
+  or readiness says that a run of the study will not start, and the run is
+  refused when the host starts it.
 - **Stop/go**: absent primary measurements or required dependencies require a
   documented protocol decision before preregistration. Never silently count
   missing tests as evidence for a null effect. Do not claim consciousness

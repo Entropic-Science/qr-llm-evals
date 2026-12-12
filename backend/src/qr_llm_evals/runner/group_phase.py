@@ -131,6 +131,11 @@ def card_plans(
 
     The items, the repetitions and the told conditions are derived as the
     generation phase derives them, so a group is the replies that phase planned.
+
+    An eval whose task module or items cannot be built here (its dataset file
+    is not on this machine, for one) is left out with a line in the log, and
+    the others are planned: one eval must not cost every eval its group values.
+    A later call computes what is still open.
     """
     load = task_for or (lambda card: load_task_module(card, repo_root))
     arm_ids = [arm.id for arm in study.arms if arm.availability == "available"]
@@ -141,27 +146,37 @@ def card_plans(
             continue
         if card.status != "implemented":
             continue
-        task = load(card)
-        if not (task.has_group_scores or task.has_arm_scores):
-            continue
-        judge_id = judge_id_for(card, study.judge) if card.judge.kind == "llm" else None
-        for arm_id in arm_ids:
-            items = select_items(
-                task.build_items(run_store=store, arm_id=arm_id, arm_ids=arm_ids),
-                card,
-                selection.overrides,
-            )
-            plans.append(
+        try:
+            task = load(card)
+            if not (task.has_group_scores or task.has_arm_scores):
+                continue
+            judge_id = judge_id_for(card, study.judge) if card.judge.kind == "llm" else None
+            of_card = [
                 CardPlan(
                     arm_id=arm_id,
                     card=card,
                     task=task,
-                    items=items,
+                    items=select_items(
+                        task.build_items(run_store=store, arm_id=arm_id, arm_ids=arm_ids),
+                        card,
+                        selection.overrides,
+                    ),
                     k=effective_k(card, selection.overrides),
                     tolds=told_conditions(card),
                     judge_id=judge_id,
                 )
+                for arm_id in arm_ids
+            ]
+        except Exception as err:  # noqa: BLE001 - one eval's fault is not every eval's
+            # The message may quote a path of this machine; the log names the class.
+            logger.warning(
+                "the group values of eval %s are not computed: its items could not be built (%s)",
+                card.id,
+                type(err).__name__,
+                extra={"event": "group.plan_failed", "card_id": card.id},
             )
+            continue
+        plans.extend(of_card)
     return plans
 
 

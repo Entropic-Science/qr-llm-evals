@@ -1,6 +1,6 @@
 {
   "_written_by": "scripts/gen_checks_fixture.py; do not edit by hand",
-  "checks_version": 3,
+  "checks_version": 4,
   "rules": [
     "generation_errors",
     "entropy_degraded",
@@ -476,7 +476,7 @@
       "run_id": "run-checked",
       "study_id": "s_1f1fefa8f29b",
       "state": "complete",
-      "checks_version": 3,
+      "checks_version": 4,
       "note": null,
       "halts": [
         {
@@ -789,7 +789,7 @@
       "run_id": "run-stopped",
       "study_id": "s_1f1fefa8f29b",
       "state": "paused",
-      "checks_version": 3,
+      "checks_version": 4,
       "note": null,
       "halts": [
         {
@@ -1235,7 +1235,7 @@
       "run_id": "run-fresh",
       "study_id": "s_1f1fefa8f29b",
       "state": "ready",
-      "checks_version": 3,
+      "checks_version": 4,
       "note": null,
       "halts": [],
       "cells": [],

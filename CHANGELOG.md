@@ -6,6 +6,44 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- At most two card-drawing replies are in flight at any moment of a run, each
+  on a card of its own: the entropy server has two cards. A reply of a
+  quantum arm stands in line for a card and is sent when one is free; a reply
+  that draws from no card is not held back. In a matched set with more than
+  two quantum arms, the first two in the set's arm order start with the
+  controls and each further one starts when a card is free, so the registered
+  hashes decide which arm waits. A reply's row records the wait
+  (`timing.card_wait_s`). A study with one quantum arm runs two sets at once,
+  a study with more runs one. The number is a constant of the harness.
+- A run is not started when it could not be generated as its pre-registration
+  says. The runner refuses, before it writes anything, a run whose stored
+  readiness report found an arm unavailable, a run of a study with a
+  `conditioning` block and server-drawn arms whose record does not say
+  `tier0_source: engine_log`, and a run generated in matched sets under a
+  `QR_EVALS_MAX_INFLIGHT` below what one set needs (it used to warn only).
+  The host sees an `error` event with `code: start_refused` and the reasons.
+- A sample's `engine_fallback` taint comes from its own token records. The
+  engine's count of fallbacks is one number for the whole engine: one
+  fallback token of one reply tainted every reply in flight at that moment,
+  the controls among them. A sample of a quantum arm is now also tainted,
+  and never labelled quantum, when one of its token records names no card of
+  the entropy server; readiness makes the same check on a probe
+  (`quantum_card`). `CHECKS_VERSION` is 4.
+- A run that is launched, then meets a backend restart, then is started gets
+  the interleaved schedule and the result checks like any first start. It
+  was taken for a run from before both, because its state had been renamed.
+- A completed reply that the harness was killed while storing is finished
+  when the run is resumed: it is scored (it never was), and the checks look
+  at it. A reply's score row is now written last, so a completed reply
+  without one is recognised. Token records are never rebuilt.
+- A line of a run's file that cannot be read and is not the last one is
+  reported: once in the log, and as a caution with a count for each file in
+  the health summary. A row appended after a line that a crash cut starts a
+  line of its own; before, it was joined to the fragment and lost with it. A
+  sample's token records are one write, not one write for each token.
+- The group phase leaves out an eval whose items cannot be built on the
+  machine and computes the others; one missing dataset file used to cost
+  every eval its group values.
 - A watchdog stops a run that no single sample shows to be broken. Beside
   every running run a thread looks each 15 seconds at the engine's health
   route, the engine's entropy check, the time since any reply received a
