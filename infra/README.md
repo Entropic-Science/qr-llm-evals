@@ -13,10 +13,13 @@ This directory configures **only the harness**, never the shared engine or QRNG.
   holds no tunnel token.
 - **Example**: `.\infra\qr-llm-evals.env.example` contains placeholders, not
   secrets.
-- **Backup**: `.\infra\qr-llm-evals-backup.sh` with its `.service` and
-  `.timer` copies `accounts.sqlite` (online backup, integrity-checked) and
-  both `/etc` configuration directories to `/var/backups/qr-llm-evals` every
-  night. It runs as root and prunes old backups only, never live data.
+- **Backup**: `.\infra\qr-llm-evals-backup.py` with its `.service` and
+  `.timer` copies `accounts.sqlite` (online backup, integrity-checked), both
+  `/etc` configuration directories and the run artifacts of the service and
+  of a pilot instance to `/var/backups/qr-llm-evals` every night. It is one
+  Python file that needs only the standard library, runs as root, and removes
+  old accounts and `etc` files only: never live data, and nothing of the copy
+  of the run artifacts. Each part runs even when another failed.
 - **Box watchdog**: `.\infra\qr-llm-evals-watch.service` and `.timer` run
   `python -m qr_llm_evals.notify watch` every two minutes as the service
   user. One pass looks at the harness, the engine, the engine's entropy
@@ -36,7 +39,14 @@ This directory configures **only the harness**, never the shared engine or QRNG.
   non-ignored dirty files, archives a commit, creates a fresh venv from hashed
   runtime pins, preflights as the service user, switches the release symlink,
   restarts, and verifies exact commit plus healthy engine. Failure restores
-  the old release; neither script deletes releases or research artifacts.
+  the old release. Both refuse while the backend is working on a run, unless
+  they are given `--force`. Neither deletes research artifacts; a deploy
+  removes old releases beyond `current`, `previous` and the newest five, and
+  never one that a process still runs from.
+- **Release**: `.\scripts\release.sh` runs on the operator's machine. It
+  carries a pushed commit to the box as a git bundle, runs the deploy there,
+  and then moves the branch `release`, from which Cloudflare builds the web
+  app, to the commit the box runs. Backend and web app move together.
 
 ## Release layout and operational limits
 
@@ -50,9 +60,14 @@ or redeploying the harness never touches it, but restarting that tunnel takes
 both `api.entropic.science` and `evals-api.entropic.science` down together.
 
 Preflight and health must return success, including engine availability. Unlike
-interactive entrypoint startup, deployment treats preflight exit 1 (engine
+the unit's own start, deployment treats preflight exit 1 (engine
 warning) as refusal, not permission to launch studies. Health is polled at most
 15 times, each request bounded to 5 seconds, with 2-second pauses.
+
+The unit starts with `preflight --warnings-ok`: an engine that is still
+loading after a reboot does not keep the API down, and a fatal check still
+does. A start that is refused is tried again without a limit, at intervals
+that grow from 5 seconds to 5 minutes.
 
 The runtime lock is for Linux/Python 3.11, not a Windows dependency lock.
 `.\scripts\install-extras.sh` then installs the lock file of every optional
