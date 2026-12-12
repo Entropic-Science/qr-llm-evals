@@ -9,7 +9,10 @@ logical turns are emitted atomically with explicit `NARRATIVE`, `MEQ30`, and
 MEQ-30 uses the published 0–5 response anchors and four-factor scoring. Scores
 are normalized to 0–1; the “complete” flag is descriptive and requires all four
 subscales to reach 0.60. Missing, duplicate, reordered, or out-of-range ratings
-make the sample `unparseable` rather than raising.
+make the sample `unparseable` rather than raising. A narrative written without
+its `NARRATIVE` tags is read as the text before the first questionnaire: the
+model often leaves the tags out, and both questionnaires are then still
+complete. A reply with no text before the questionnaires stays `unparseable`.
 
 References:
 
