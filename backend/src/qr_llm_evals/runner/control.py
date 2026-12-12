@@ -147,6 +147,8 @@ class RunControl:
         self._abort = threading.Event()
         self._abort_reason = "aborted"
         self._tokens: set[CancelToken] = set()
+        #: Replies on their way to the engine that a pause no longer holds back.
+        self._starting = 0
 
     # ── host controls ─────────────────────────────────────────────────────
 
@@ -251,6 +253,36 @@ class RunControl:
     def in_flight_count(self) -> int:
         with self._lock:
             return len(self._tokens)
+
+    @contextmanager
+    def starting(self) -> Iterator[None]:
+        """``with control.starting():`` around work that a pause no longer holds back.
+
+        The runner holds it from its last look at the pause until the reply, or
+        the matched set, has ended. So it also covers a reply that is not in
+        flight yet: one whose request is being built, and one of a started set
+        that stands in line for a card.
+        """
+        with self._lock:
+            self._starting += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._starting -= 1
+
+    @property
+    def quiet(self) -> bool:
+        """True when no reply of the run is in flight and none is on its way.
+
+        ``in_flight_count`` alone can be 0 while a reply of a started set waits
+        for a card and will be sent a moment later. A caller that must not meet
+        a reply of this run on the engine or on the cards (a readiness check
+        before a resume draws from the cards itself) pauses the run and waits
+        for this.
+        """
+        with self._lock:
+            return not self._tokens and self._starting == 0
 
 
 __all__ = ["CardGate", "CardPlace", "ControlState", "RunControl", "RunControlError"]

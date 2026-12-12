@@ -774,7 +774,7 @@ set's arm order start with the controls, and each further one starts when a
 card is free. The arm order is the schedule's own and differs from set to set,
 so which quantum arm waits is fixed by the registered hashes and is not always
 the same arm. Each reply's row records how long it stood in line
-(`timing.card_wait_s`; absent when a card was free for it at once), and
+(`card_wait_ms`, in milliseconds; absent when a card was free for it at once), and
 `timing.started` is the moment after the wait.
 
 A matched set therefore needs, at its start, one request in flight for each

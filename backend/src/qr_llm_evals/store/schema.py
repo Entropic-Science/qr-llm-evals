@@ -396,22 +396,10 @@ class Usage(_Record):
 
 
 class Timing(_Record):
-    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset({"card_wait_s"})
-
     started: AwareDatetime
     first_token: AwareDatetime | None = None
     finished: AwareDatetime | None = None
     tps: float | None = Field(default=None, ge=0)
-    card_wait_s: float | None = Field(
-        default=None,
-        ge=0,
-        description=(
-            "Seconds a card-drawing reply stood in line for a free card of the entropy "
-            "server before its request was sent (cards/schedule.CARD_STREAMS). `started` is "
-            "the moment after the wait. Absent when a card was free for the reply at once, "
-            "and on every reply that draws from no card."
-        ),
-    )
 
 
 class Freezes(_Record):
@@ -430,7 +418,7 @@ class Freezes(_Record):
 class GenerationRow(_Record):
     """One line of ``generations.jsonl``."""
 
-    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset({"freezes"})
+    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset({"freezes", "card_wait_ms"})
 
     sample_ref: SampleRef
     arm_id: ArmId
@@ -454,6 +442,17 @@ class GenerationRow(_Record):
         description=(
             "The freezes of the reply, from the freeze rows of its token log. Absent when "
             "there was none."
+        ),
+    )
+    card_wait_ms: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Milliseconds a card-drawing reply stood in line for a free card of the entropy "
+            "server (cards/schedule.CARD_STREAMS), from the moment it asked for one (its "
+            "matched set was started) to the moment it had one; at least 1. `timing.started` "
+            "is the moment after the wait. Absent when a card was free for the reply at once, "
+            "and on every reply that draws from no card."
         ),
     )
 

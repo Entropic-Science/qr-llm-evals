@@ -450,12 +450,12 @@ key.
   one matched set of the study needs. Such a run is not started (see `error`
   with `code: start_refused` under the events). Both keys are left out when
   empty.
-- `timing.card_wait_s` of a generation row is the time in seconds that a
-  reply of a quantum arm stood in line for a free card of the entropy server
-  before its request was sent; `timing.started` is the moment after the wait.
-  At most two card-drawing replies are in flight at any moment of a run. The
-  key is left out when a card was free for the reply at once, and on every
-  reply that draws from no card.
+- `card_wait_ms` of a generation row is the time in milliseconds (at least
+  1) that a reply of a quantum arm stood in line for a free card of the
+  entropy server before its request was sent; `timing.started` is the moment
+  after the wait. At most two card-drawing replies are in flight at any
+  moment of a run. The key is left out when a card was free for the reply at
+  once, and on every reply that draws from no card.
 - An analysis of a run whose tokens asked for the `frozen` or `sliding`
   reference writes the descriptive table `tier0_raw_reference`: per arm the
   referenced tokens, those served another reference than they asked (the

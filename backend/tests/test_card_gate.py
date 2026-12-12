@@ -245,7 +245,7 @@ def test_a_set_of_three_quantum_arms_starts_two_and_the_third_when_a_card_is_fre
     waiting_arms: set[str] = set()
     for sid, members in by_set.items():
         assert len(members) == 6
-        waited = [arm for arm, row in members.items() if row.timing.card_wait_s is not None]
+        waited = [arm for arm, row in members.items() if row.card_wait_ms is not None]
         # The quantum arm that is last in the set's registered arm order, and only it.
         order = [a for a in schedule.order_arms(key, h.CARD, sid, members) if a in quantum_arms]
         assert waited == [order[-1]], sid
@@ -253,7 +253,7 @@ def test_a_set_of_three_quantum_arms_starts_two_and_the_third_when_a_card_is_fre
         late, early = members[order[-1]], [members[a] for a in order[:2]]
         # It was sent when one of the other two had ended, not before.
         assert late.timing.started >= min(row.timing.finished for row in early)
-        assert late.timing.card_wait_s > 0
+        assert late.card_wait_ms >= 1
         # The controls and the first two quantum arms started together: all five
         # were in flight before the first of them had ended.
         together = [row.timing for arm, row in members.items() if arm != order[-1]]
@@ -266,7 +266,7 @@ def test_a_set_of_three_quantum_arms_starts_two_and_the_third_when_a_card_is_fre
     assert all(row.provenance.quantum == (row.arm_id in quantum_arms) for row in _rows(rs, config))
     # The wait is left out of the row of a reply that did not wait.
     control_file = rs.arm_card("prng_uniform_1", h.CARD).generations_jsonl
-    assert "card_wait_s" not in control_file.read_text(encoding="utf-8")
+    assert "card_wait_ms" not in control_file.read_text(encoding="utf-8")
 
 
 def test_a_pause_lets_a_started_set_finish_also_the_quantum_arm_that_waits(tmp_path: Path) -> None:
@@ -310,7 +310,7 @@ def test_two_sets_in_flight_each_have_a_card_and_nobody_waits(tmp_path: Path) ->
     assert orch.set_workers(config.arms) == 2
     assert orch.run().state == "complete"
     assert engine.peak_open[QUANTUM] == 2 and engine.peak_open[CONTROL] == 2
-    assert all(row.timing.card_wait_s is None for row in _rows(rs, config))
+    assert all(row.card_wait_ms is None for row in _rows(rs, config))
 
 
 def test_more_sets_than_cards_still_never_open_a_third_card_request(tmp_path: Path) -> None:
@@ -325,7 +325,7 @@ def test_more_sets_than_cards_still_never_open_a_third_card_request(tmp_path: Pa
     assert len(engine.requests) == 24
     assert engine.peak_open[QUANTUM] == 2
     # Only replies of the quantum arm stood in line; no control was held back.
-    waited = [row for row in _rows(rs, config) if row.timing.card_wait_s is not None]
+    waited = [row for row in _rows(rs, config) if row.card_wait_ms is not None]
     assert waited and all(row.arm_id == "qrng_a" for row in waited)
 
 
@@ -341,7 +341,7 @@ def test_the_per_arm_loops_of_an_old_run_pass_the_same_gate(tmp_path: Path) -> N
     run = orch.run()
     assert run.state == "complete" and run.schedule_version is None
     assert engine.peak_open[QUANTUM] == 2
-    waited = {row.arm_id for row in _rows(rs, config) if row.timing.card_wait_s is not None}
+    waited = {row.arm_id for row in _rows(rs, config) if row.card_wait_ms is not None}
     assert waited == {"qrng"}, "the quantum arm's third reply stood in line, the seeded arm's never"
 
 
@@ -419,3 +419,62 @@ def h_sink() -> Any:
     from qr_llm_evals.runner import ListEventSink
 
     return ListEventSink()
+
+
+# ── when nothing of a run is on the engine or on its way ─────────────────────
+
+
+def test_quiet_also_counts_a_reply_that_is_on_its_way_and_not_yet_in_flight() -> None:
+    control = RunControl()
+    assert control.quiet and control.in_flight_count == 0
+    with control.starting():
+        # Its request is being built, or it stands in line for a card: nothing is in flight.
+        assert control.in_flight_count == 0 and not control.quiet
+        with control.in_flight():
+            assert control.in_flight_count == 1 and not control.quiet
+        assert not control.quiet
+    assert control.quiet
+    with control.in_flight():
+        assert not control.quiet
+    assert control.quiet
+
+
+def test_a_run_is_never_quiet_between_the_replies_of_a_started_set(tmp_path: Path) -> None:
+    """A readiness check before a resume draws from the cards: it waits for ``quiet``."""
+    config = designed_study()
+    rs = h.run_store(tmp_path / "data", config)
+    control = RunControl()
+    engine = StubEngine(chunk_delay_s=0.03, token_log_dir=tmp_path / "logs")
+    seen: list[bool] = []
+    stop = threading.Event()
+
+    def pause_on_the_first(body: dict[str, Any]) -> None:
+        if len(engine.requests) == 1:
+            control.pause()
+
+    def watch() -> None:
+        while not stop.is_set():
+            # From the first request to the end of the set, its sixth request included.
+            if engine.requests and len(engine.requests) < 6:
+                seen.append(control.quiet)
+            time.sleep(0.002)
+
+    engine.on_request = pause_on_the_first
+    orch = _orchestrator(rs, config, engine, 5, control=control)
+    watcher = threading.Thread(target=watch, daemon=True)
+    runner = threading.Thread(target=orch.run, daemon=True)
+    watcher.start()
+    runner.start()
+    deadline = time.monotonic() + 180  # a bound for a failure; a busy machine is slow
+    while rs.read_run().state != "paused" or len(engine.requests) < 6:
+        assert time.monotonic() < deadline, "the first set did not finish under the pause"
+        time.sleep(0.01)
+    # The set has ended and the pause holds the next one: now a check may use the cards.
+    while not control.quiet:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    assert len(engine.requests) == 6
+    assert seen and not any(seen), "quiet while a reply of the started set was still to come"
+    stop.set()
+    control.abort("test over")
+    runner.join(timeout=600)

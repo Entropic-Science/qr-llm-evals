@@ -35,7 +35,7 @@ card-drawing replies are in flight at any moment of a run, each on a card of
 its own. A matched set takes its quantum arms' places in the line in the
 set's arm order before it starts its requests, so where a set has more quantum
 arms than cards, the registered hashes decide which of them wait.
-``timing.card_wait_s`` of the reply's row records the wait.
+``card_wait_ms`` of the reply's row records the wait.
 
 Starting: :meth:`Orchestrator.start_refusals` lists what would make the run
 other than its pre-registration says (an arm the stored readiness report found
@@ -1059,13 +1059,16 @@ class Orchestrator:
                 paused_announced = False
                 self._announce_resumed()
                 continue
-            with lock:
-                if self.control.aborted or self.control.paused or self.stopped:
-                    continue
-                if not queue:
-                    return
-                jobs = queue.popleft()
-            self._run_set(jobs)
+            # From the last look at the pause to the end of the set, its replies are
+            # on their way (RunControl.quiet), also the one that waits for a card.
+            with self.control.starting():
+                with lock:
+                    if self.control.aborted or self.control.paused or self.stopped:
+                        continue
+                    if not queue:
+                        return
+                    jobs = queue.popleft()
+                self._run_set(jobs)
 
     def _run_set(self, jobs: Sequence[SampleJob]) -> None:
         """Start every job of a set in order, without waiting between them; wait for all.
@@ -1721,19 +1724,26 @@ class Orchestrator:
                 admitted = False
                 outcome = None
                 try:
-                    held = self.control.paused and not in_started_set
-                    if self.control.aborted or held or self.stopped:
-                        continue
-                    tags = (
-                        self.dispatch_hooks.admit(job)
-                        if self.dispatch_hooks is not None
-                        else self.tagger(job)
-                    )
-                    if tags is not None:
-                        admitted = True
-                        card_wait_s = waited[1] if holds_card and waited[0] else None
-                        outcome = self._dispatch(job, tags, card_wait_s=card_wait_s)
-                        return outcome
+                    # On its way from the last look at the pause (RunControl.quiet).
+                    with self.control.starting():
+                        held = self.control.paused and not in_started_set
+                        if self.control.aborted or held or self.stopped:
+                            continue
+                        tags = (
+                            self.dispatch_hooks.admit(job)
+                            if self.dispatch_hooks is not None
+                            else self.tagger(job)
+                        )
+                        if tags is not None:
+                            admitted = True
+                            # A reply that stood in line records at least a millisecond.
+                            card_wait_ms = (
+                                max(1, round(waited[1] * 1000))
+                                if holds_card and waited[0]
+                                else None
+                            )
+                            outcome = self._dispatch(job, tags, card_wait_ms=card_wait_ms)
+                            return outcome
                 finally:
                     try:
                         if admitted and self.dispatch_hooks is not None:
@@ -1758,7 +1768,7 @@ class Orchestrator:
         job: SampleJob,
         tags: tuple[GenerationWindow, str | None],
         *,
-        card_wait_s: float | None = None,
+        card_wait_ms: int | None = None,
     ) -> SampleOutcome:
         arm, model, card, ctx = job.arm, job.model, job.card, job.ctx
         sample_ref = job.sample_ref
@@ -1900,13 +1910,13 @@ class Orchestrator:
                 first_token=coalescer.first_token_at,
                 finished=finished,
                 tps=tps,
-                card_wait_s=card_wait_s,
             ),
             session_id=session_id,
             window=window,
             qr_seed=qr_seed,
             request_id=str(body.get("request_id") or sample_ref),
             freezes=freezes,
+            card_wait_ms=card_wait_ms,
         )
         score_row: dict[str, Any] | None = None
         if completed:

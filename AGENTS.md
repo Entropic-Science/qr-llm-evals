@@ -77,7 +77,8 @@ cards/schedule.py           layer 0, standard library only: the interleaved sche
 runner/control.py           layer 2: RunControl, and CardGate, the line for a card. The orchestrator
                             takes a card in dispatch(), so every loop and the Inspect bridge pass it;
                             a matched set takes its places in arm order before its requests go out.
-                            Generation row: timing.card_wait_s
+                            Generation row: card_wait_ms. RunControl.quiet: nothing in flight
+                            and nothing on its way, also no reply that waits for a card
 analysis/schedule_report.py imports store and cards only: the schedule_times table of a run with a
                             schedule_version (starts per arm, start differences within a set,
                             overlap, sets completed in more than one sitting)

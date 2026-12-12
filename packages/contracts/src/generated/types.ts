@@ -899,6 +899,10 @@ export interface GenerationRow {
    * The freezes of the reply, from the freeze rows of its token log. Absent when there was none.
    */
   freezes?: Freezes | null;
+  /**
+   * Milliseconds a card-drawing reply stood in line for a free card of the entropy server (cards/schedule.CARD_STREAMS), from the moment it asked for one (its matched set was started) to the moment it had one; at least 1. `timing.started` is the moment after the wait. Absent when a card was free for the reply at once, and on every reply that draws from no card.
+   */
+  card_wait_ms?: number | null;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -961,10 +965,6 @@ export interface Timing {
   first_token?: string | null;
   finished?: string | null;
   tps?: number | null;
-  /**
-   * Seconds a card-drawing reply stood in line for a free card of the entropy server before its request was sent (cards/schedule.CARD_STREAMS). `started` is the moment after the wait. Absent when a card was free for the reply at once, and on every reply that draws from no card.
-   */
-  card_wait_s?: number | null;
 }
 /**
  * How often, and for how long, the engine froze a research reply (spec 7.5, R51).

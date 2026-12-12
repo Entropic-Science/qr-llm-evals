@@ -13,7 +13,7 @@ All notable changes to this project are documented here. The format follows
   two quantum arms, the first two in the set's arm order start with the
   controls and each further one starts when a card is free, so the registered
   hashes decide which arm waits. A reply's row records the wait
-  (`timing.card_wait_s`). A study with one quantum arm runs two sets at once,
+  (`card_wait_ms`). A study with one quantum arm runs two sets at once,
   a study with more runs one. The number is a constant of the harness.
 - A run is not started when it could not be generated as its pre-registration
   says. The runner refuses, before it writes anything, a run whose stored
