@@ -443,19 +443,31 @@ the launch dialog and `thesis_launch.py` show it before a run is created.
 
 ### The acceptance run
 
-`studies/registry_canary.yaml` is a study that takes every eval of the
-registry at two prompts and the lowest k its outcomes allow, on three arms
-(the quantum arm and two seeds). It is generated from the registry
-(`python scripts/gen_registry_canary.py`) and leaves out only
-`self_reported_coincidence`, which needs a supervised session. Run it as a
-pilot after a deploy that changed an eval, a scorer, the asset store or an
-optional package. It is small in prompts and not in tokens: the three evals
-with long reasoning (`aime2026`, `gpqa_diamond`, `livecodebench`) make up most
-of its estimate of about 580,000 generated tokens per arm, which the planner
-puts at seven to nine hours of GPU time for the three arms. Size it first:
+The acceptance run is two studies, generated from the registry
+(`python scripts/gen_registry_canary.py`). Each takes its evals at two prompts
+and the lowest k their outcomes allow, on three arms (the quantum arm and two
+same-route controls):
+
+- `studies/registry_canary.yaml`: every eval but the three with long
+  reasoning. Run it first.
+- `studies/registry_canary_long.yaml`: `aime2026`, `gpqa_diamond` and
+  `livecodebench`.
+
+They are two because one study runs its evals in the order of the file: in the
+run of 12 December 2026 `aime2026` alone took 1.5 of 2.8 hours, and 26 evals
+had not started when the run was paused. Three evals are in neither file:
+`self_reported_coincidence` and `stream_deviation_windows` need a supervised
+session, and `eval_awareness` needs a gated file that is not on the server. Each
+file names them with the reason.
+
+Run both as pilots after a deploy that changed an eval, a scorer, the asset
+store or an optional package. The planner puts each part at about half a
+million generated tokens over the three arms and a little under four hours of
+GPU time, at the 13.4 tokens a second per arm measured with three arms side by
+side. Size them first:
 
 ```bash
-python studies/thesis_prompt_or_physics/battery/plan_costs.py estimate studies/registry_canary.yaml
+python studies/thesis_prompt_or_physics/battery/plan_costs.py estimate     studies/registry_canary.yaml studies/registry_canary_long.yaml
 ```
 
 When the run is complete and analysed, compare its tables with the register of
