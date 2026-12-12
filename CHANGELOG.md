@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Download a study without its token records. `GET
+  /studies/{id}/bundle.tar.zst?parts=slim` leaves out every `tier0.jsonl` and
+  Inspect log and adds a `SLIM.md` that says so; the run page and the study
+  page link to it. The run page's host can start the analysis on the server
+  ("Analyse on the server"), so the tables need no download at all.
+  `scripts/pull-backup.sh` gains `--study <study_id>` and `--slim`, and the
+  nightly backup copies the operator's files of the asset store.
+
 - Compute the group outcomes that need a model. The group phase now scores
   `creative_diversity`, `semantic_entropy_sqa`, `sage_consistency` and the
   two diversity outcomes of `self_referential_probe` with the frozen encoders

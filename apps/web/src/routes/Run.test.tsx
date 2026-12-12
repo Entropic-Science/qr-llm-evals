@@ -23,12 +23,14 @@ class FakeEventSource {
 interface Served { view: RunView; health: HealthSummary | number; holdRunAfterFirst?: boolean }
 let served: Served;
 let controls: unknown[];
+let analyses: unknown[];
 
 function mockApi() {
   let runReads = 0;
   const mock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith("/health")) return typeof served.health === "number" ? new Response(JSON.stringify({ error: { message: "run health is not available" } }), { status: served.health }) : new Response(JSON.stringify(served.health));
+    if (url.endsWith("/analyse")) { analyses.push({ method: init?.method, token: new Headers(init?.headers).get("X-Host-Token") }); return new Response(JSON.stringify({ run_id: RUN_ID, study_id: "study", analysis_id: "a_1", state: "analysing" }), { status: 202 }); }
     if (url.endsWith("/control")) { controls.push(JSON.parse(String(init?.body))); return new Response(JSON.stringify({ run_id: RUN_ID, action: "resume", state: "running" })); }
     runReads += 1;
     // The record as it was before the stop is never served again, so only the event can bring the stop to the page.
@@ -48,6 +50,7 @@ const notices = () => screen.queryAllByRole("alert", { name: "Stopped by a check
 beforeEach(() => {
   FakeEventSource.instances = [];
   controls = [];
+  analyses = [];
   served = { view: runView({ state: "running" }, { live: true }), health: SUMMARIES.fresh };
   vi.stubGlobal("EventSource", FakeEventSource);
   mockApi();
@@ -257,5 +260,26 @@ describe("eventSummary", () => {
     const stop = halt("nothing_parsed/first");
     expect(eventSummary({ type: "check.stopped", data: { run_id: RUN_ID, ...stop } })).toBe(`stopped by a check · ${stop.sentence}`);
     expect(eventSummary({ type: "check.stopped", data: {} })).toBe("stopped by a check · see the notice above");
+  });
+});
+
+describe("Run page: a complete run", () => {
+  it("offers both downloads to everyone and the analysis on the server to the host", async () => {
+    served = { view: runView({ state: "complete", study_id: "study" }), health: SUMMARIES.fresh };
+    renderRun();
+    const slim = await screen.findByRole("link", { name: "the same without its token records" });
+    expect(slim).toHaveAttribute("href", expect.stringContaining("/api/studies/study/bundle.tar.zst?parts=slim"));
+    expect(screen.getByRole("link", { name: "Download its data" })).toHaveAttribute("href", expect.stringMatching(/bundle\.tar\.zst$/));
+    expect(screen.queryByRole("button", { name: "Analyse on the server" })).toBeNull();
+  });
+
+  it("starts the analysis with the host token and says where the tables appear", async () => {
+    setHostToken(RUN_ID, "host-token");
+    served = { view: runView({ state: "complete", study_id: "study" }), health: SUMMARIES.fresh };
+    renderRun();
+    fireEvent.click(await screen.findByRole("button", { name: "Analyse on the server" }));
+    await waitFor(() => expect(analyses).toEqual([{ method: "POST", token: "host-token" }]));
+    expect(await screen.findByText(/Analysis started on the server/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "study page" })).toHaveAttribute("href", "/studies/study");
   });
 });

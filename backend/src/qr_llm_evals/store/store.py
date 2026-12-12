@@ -440,9 +440,12 @@ class Store:
 
     # -- export / invalidation ---------------------------------------------
 
-    def export_bundle(self, study_id: str) -> Iterator[bytes]:
-        """``tar.zst`` chunks of ``studies/<study_id>/`` with provider metadata stripped."""
-        return iter_bundle(self.root, study_id)
+    def export_bundle(self, study_id: str, *, slim: bool = False) -> Iterator[bytes]:
+        """``tar.zst`` chunks of ``studies/<study_id>/`` with provider metadata stripped.
+
+        ``slim`` leaves out the token records and the Inspect logs.
+        """
+        return iter_bundle(self.root, study_id, slim=slim)
 
     def write_bundle(self, study_id: str, dest: Path) -> Path:
         return write_bundle(self.root, study_id, dest)

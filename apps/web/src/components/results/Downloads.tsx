@@ -14,6 +14,7 @@ export function Downloads({ studyId }: { studyId: string }) {
       <ul>
         {[
           ["bundle.tar.zst", "Complete reproducibility bundle"],
+          ["bundle.tar.zst?parts=slim", "Bundle without token records (smaller)"],
           ["prereg.md", "Published preregistration (Markdown)"],
           ["LICENSE-data", "Data licence (LICENSE-data)"],
         ].map(([file, label]) => (

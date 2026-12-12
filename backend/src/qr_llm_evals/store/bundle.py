@@ -69,6 +69,22 @@ STRIPPED_PREFIXES: tuple[str, ...] = ("x_",)
 _WRITE_BLOCK = 1 << 20
 #: Files never exported: the rebuildable index, temp files, quarantine.
 _SKIP_SUFFIXES = {".tmp", ".sqlite", ".sqlite-wal", ".sqlite-shm"}
+#: What a slim bundle leaves out: the token records of every reply and the logs Inspect
+#: writes. They are most of a study's bytes. The analysis needs the token records for the
+#: Tier 0 outcomes and for the evals that read them, and for nothing else.
+SLIM_SKIPPED_NAMES = frozenset({"tier0.jsonl"})
+SLIM_SKIPPED_SUFFIXES = frozenset({".eval"})
+#: The note a slim bundle carries at its root, so that it is not taken for a complete one.
+SLIM_NOTE_NAME = "SLIM.md"
+SLIM_NOTE = (
+    "# Slim bundle\n\n"
+    "This archive is a study without its token records (`tier0.jsonl`) and without the\n"
+    "logs of Inspect (`*.eval`). Everything else is here: the frozen study, the\n"
+    "pre-registration, every reply, score, judgement, flag and taint, and the analyses.\n\n"
+    "An analysis run on this archive has no value for the outcomes computed from the\n"
+    "token records: the evals on the token stream and the evals that guess the source\n"
+    "of a reply. Download the complete bundle to reproduce those.\n"
+)
 
 
 # -- helpers -------------------------------------------------------------------
@@ -266,9 +282,11 @@ def load_frozen_study(study_dir: StudyDir) -> StudyConfig:
 # -- bundle export -------------------------------------------------------------
 
 
-def _export_files(study_dir: StudyDir) -> Iterator[Path]:
+def _export_files(study_dir: StudyDir, *, slim: bool = False) -> Iterator[Path]:
     for path in sorted(p for p in study_dir.path.rglob("*") if p.is_file()):
         if path.suffix in _SKIP_SUFFIXES or path.name.endswith(".tmp"):
+            continue
+        if slim and (path.name in SLIM_SKIPPED_NAMES or path.suffix in SLIM_SKIPPED_SUFFIXES):
             continue
         yield path
 
@@ -349,19 +367,33 @@ class _ZstdSink(io.RawIOBase):
 
 
 def iter_bundle(
-    root: DataRoot, study_id: str, *, level: int = ZSTD_LEVEL, chunk_files: int = 1
+    root: DataRoot,
+    study_id: str,
+    *,
+    level: int = ZSTD_LEVEL,
+    chunk_files: int = 1,
+    slim: bool = False,
 ) -> Iterator[bytes]:
     """Stream ``studies/<study_id>/`` as a ``tar.zst`` (R-6 stripping applied).
 
     Yields compressed chunks as files are added, so a multi-GB study never
     sits in memory. Member names are ``<study_id>/<relative path>``.
+    ``slim`` leaves out the token records and the Inspect logs and adds
+    ``SLIM.md``, which says so.
     """
     study_dir = root.study(study_id)
     if not study_dir.study_json.is_file():
         raise FileNotFoundError(f"study {study_id!r} is not frozen under {root.studies_dir}")
     sink = _ZstdSink(level)
     with tarfile.open(fileobj=sink, mode="w|", format=tarfile.PAX_FORMAT) as tar:
-        for n, path in enumerate(_export_files(study_dir), start=1):
+        if slim:
+            note = SLIM_NOTE.encode("utf-8")
+            note_info = tarfile.TarInfo(name=f"{study_id}/{SLIM_NOTE_NAME}")
+            note_info.size = len(note)
+            note_info.mtime = int(study_dir.study_json.stat().st_mtime)
+            note_info.mode = 0o644
+            tar.addfile(note_info, io.BytesIO(note))
+        for n, path in enumerate(_export_files(study_dir, slim=slim), start=1):
             rel = path.relative_to(study_dir.path).as_posix()
             info = tarfile.TarInfo(name=f"{study_id}/{rel}")
             info.mtime = int(path.stat().st_mtime)

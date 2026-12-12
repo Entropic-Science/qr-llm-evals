@@ -1,5 +1,5 @@
 import type {
-  AdminUsersResponse, AdminUserUpdate, AdminUserView, AuthResponse, LinkKeyRequest, LoginRequest,
+  AnalyseResponse, AdminUsersResponse, AdminUserUpdate, AdminUserView, AuthResponse, LinkKeyRequest, LoginRequest,
   SettleRequest, SignupRequest, StorageResponse, UsageResponse, UserView,
   CardsResponse, ConfigParseRequest, ConfigParseResponse, CreateSessionRequest, JudgeCheckRequest, JudgeCheckResponse, EstimatesResponse, LaunchRequest, LaunchResponse,
   ModelsResponse, PreregRenderRequest, PreregRenderResponse, ReadinessReport, ReadinessRequest,
@@ -66,6 +66,8 @@ export const api = {
     if (!parsed.success) throw new ApiError("The run service answered with a health summary this page cannot read.", 502, "contract_mismatch");
     return parsed.data;
   },
+  /** Starts the analysis of a complete run on the server; the tables are computed there, from every stored file. */
+  analyseRun: (runId: string, hostToken: string) => apiFetch<AnalyseResponse>(`/api/runs/${encodeURIComponent(runId)}/analyse`, { method: "POST", auth: { hostToken } }),
   controlRun: (runId: string, body: RunControlRequest, hostToken: string) => apiFetch<RunControlResponse, RunControlRequest>(`/api/runs/${encodeURIComponent(runId)}/control`, { body, auth: { hostToken } }),
   supplyKeys: (runId: string, body: RunKeysRequest, hostToken: string) => apiFetch<RunKeysResponse, RunKeysRequest>(`/api/runs/${encodeURIComponent(runId)}/keys`, { body, auth: { hostToken } }),
   createSession: (runId: string, body: CreateSessionRequest, hostToken: string) => apiFetch<SessionView, CreateSessionRequest>(`/api/runs/${encodeURIComponent(runId)}/sessions`, { body, auth: { hostToken } }),
