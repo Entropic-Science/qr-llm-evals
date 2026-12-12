@@ -747,7 +747,8 @@ def test_a_failed_migration_rolls_back_and_can_be_retried(
     tables = {r["name"] for r in acc._conn.execute("SELECT name FROM sqlite_master")}
     assert "half_done" not in tables and "usage_events" in tables
     versions = [r["version"] for r in acc._conn.execute("SELECT version FROM schema_migrations")]
-    assert sorted(versions) == [1, 2, 3]
+    # every real migration, whatever their number is today
+    assert sorted(versions) == [version for version, _ in good] and len(good) >= 4
     acc.close()
 
 

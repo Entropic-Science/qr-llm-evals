@@ -36,7 +36,11 @@ from typing import Any, Literal, get_args
 #: pre-registration. Raise it with any change that could flag or stop differently.
 #: Version 2: the entropy rule watches every arm that draws from the entropy
 #: server (the quantum arm and its same-route controls), not the quantum arm alone.
-CHECKS_VERSION = 2
+#: Version 3: the watchdog. Three rules that read a clock, the engine's health
+#: route or the data disk (``engine_unreachable``, ``no_progress``, ``disk_low``),
+#: and two more clauses of ``entropy_degraded`` (a share of an arm's last
+#: samples, and the engine's entropy check failing for a time).
+CHECKS_VERSION = 3
 #: Stored on every judge row. The reader is part of the checks, so one number covers both.
 JUDGE_READER_VERSION = CHECKS_VERSION
 
@@ -69,6 +73,9 @@ StopRule = Literal[
     "judge_unusable",
     "nothing_judged",
     "judge_phase_error",
+    "engine_unreachable",
+    "no_progress",
+    "disk_low",
 ]
 StopScope = Literal["arm", "card", "phase", "run"]
 #: The part of a run in which it stopped. ``preflight`` is the one judge
@@ -148,6 +155,27 @@ JUDGE_UNUSABLE_STREAK = 10
 NOTHING_JUDGED_FIRST = 30
 #: A halt names at most this many samples.
 HALT_SAMPLE_REFS = 3
+
+# The watchdog: rules that read a clock, the engine's health route or the data
+# disk while a run is running. ``runner/watchdog.py`` measures; the Breaker decides.
+
+#: Seconds between two looks of the watchdog.
+WATCH_INTERVAL_S = 15
+#: ``engine_unreachable``: seconds the engine's health route may fail without a break.
+ENGINE_UNREACHABLE_S = 120
+#: ``entropy_degraded``: seconds the engine's entropy check may report trouble without a break.
+ENTROPY_WATCH_S = 120
+#: ``entropy_degraded``: the share of an arm's last ``SHARE_WINDOW`` completed samples
+#: that may be tainted for the entropy source. Looked at once the arm has that many,
+#: so that two samples at the start of a run cannot stop it.
+ENTROPY_SHARE_FRACTION = 0.1
+#: ``no_progress``: seconds every reply being generated may stay without a new token
+#: while the engine is not holding research replies back,
+NO_PROGRESS_S = 300
+#: and while it is holding them back for a person who chats (the freeze allowance).
+FREEZE_ALLOWANCE_S = 1800
+#: ``disk_low``: free space on the disk of the data folder, in GiB, below which a run stops.
+DISK_MIN_FREE_GIB = 10
 
 #: The harness's own phrases for what went wrong with a sample when there is no
 #: HTTP status and no exception class to name. A cause of several words is kept
@@ -408,13 +436,18 @@ _RULE_SPECS: tuple[RuleSpec, ...] = (
     RuleSpec(
         "entropy_degraded",
         ("generation",),
-        ("arm",),
+        ("arm", "run"),
         "the entropy server is degraded",
         "On an arm that draws from the entropy server (a quantum arm or a same-route control), "
         f"{ENTROPY_DEGRADED_STREAK} samples in a row were tainted for an engine fallback or a "
         f"degraded entropy server, or {ENTROPY_PROBE_STREAK} samples in a row started while "
         "the engine's entropy check already reported the source degraded or could not be "
-        "reached.",
+        f"reached, or at least {_pct(ENTROPY_SHARE_FRACTION)} of the arm's last {SHARE_WINDOW} "
+        f"completed samples were tainted that way (looked at once the arm has {SHARE_WINDOW}). "
+        "A run that has such an arm is also stopped when, while it is generating, the "
+        "engine's entropy check, which the harness asks every "
+        f"{WATCH_INTERVAL_S} seconds, has reported the source degraded for "
+        f"{ENTROPY_WATCH_S} seconds without a break.",
         "counts_start_again",
         "The tainted samples are complete. They stay in the run, they are excluded from the "
         "analysis under the registered rule, and Resume does not generate them again. Resume "
@@ -536,6 +569,45 @@ _RULE_SPECS: tuple[RuleSpec, ...] = (
         "every judgement that has no reply. If the same error comes back the run stops again: "
         "this check is never switched off.",
     ),
+    RuleSpec(
+        "engine_unreachable",
+        ("generation",),
+        ("run",),
+        "the engine does not answer",
+        f"While the run was generating, the engine's health route gave no answer, or an "
+        f"error, for {ENGINE_UNREACHABLE_S} seconds without a break. The harness asks every "
+        f"{WATCH_INTERVAL_S} seconds.",
+        "checked_again",
+        "Nothing that was generated is lost. A reply that was being generated when the engine "
+        "went away ends as a failed generation, and Resume tries every sample that has no "
+        "completed reply again. This check is made again after Resume.",
+    ),
+    RuleSpec(
+        "no_progress",
+        ("generation",),
+        ("run",),
+        "no reply is making progress",
+        f"Replies were being generated and none of them received a token for {NO_PROGRESS_S} "
+        "seconds while the engine was not holding research replies back, or for "
+        f"{FREEZE_ALLOWANCE_S} seconds while it was holding them back for a person who chats.",
+        "checked_again",
+        "Nothing that was generated is lost. A reply that stays silent ends as a failed "
+        "generation when the engine closes it or the harness gives it up, and Resume tries "
+        "every sample that has no completed reply again. This check is made again after "
+        "Resume.",
+    ),
+    RuleSpec(
+        "disk_low",
+        ("generation", "judge"),
+        ("run",),
+        "the data disk is nearly full",
+        f"The disk that holds the data folder has less than {DISK_MIN_FREE_GIB} GiB free.",
+        "checked_again",
+        "Nothing is removed, by the check or by Resume. Free space on the disk outside the "
+        "harness, never by deleting a run, then Resume: it goes on with the samples and "
+        "judgements that are left. This check is made again after Resume, so a run on a disk "
+        "that is still nearly full stops again.",
+    ),
 )
 #: Every stop rule, in the order of the design's table.
 STOP_RULES: dict[str, RuleSpec] = {spec.rule: spec for spec in _RULE_SPECS}
@@ -566,6 +638,14 @@ _SAW: dict[tuple[str, str], str] = {
         "{in_a_row} samples in a row on arm {scope_id}, which draws from the entropy server, "
         "started while the engine's entropy check reported the entropy server degraded or "
         "could not be reached."
+    ),
+    ("entropy_degraded", "share"): (
+        "{tainted} of the last {of_last} completed samples on arm {scope_id}, which draws from "
+        "the entropy server, were tainted for an engine fallback or a degraded entropy server."
+    ),
+    ("entropy_degraded", "watch"): (
+        "The engine's entropy check reported the entropy server degraded for {seconds} seconds "
+        "without a break while the run was generating."
     ),
     ("tier0_failed", "arm"): (
         "{in_a_row} samples in a row on arm {scope_id} have no usable token records."
@@ -607,6 +687,23 @@ _SAW: dict[tuple[str, str], str] = {
         "No score could be read from any of the first {replies} judge replies for card {scope_id}."
     ),
     ("judge_phase_error", "run"): "The judge phase ended on an error the harness did not expect.",
+    ("engine_unreachable", "run"): (
+        "The engine's health route gave no answer, or an error, for {seconds} seconds without "
+        "a break while the run was generating."
+    ),
+    ("no_progress", "silent"): (
+        "{streams} replies were being generated and none of them received a token for "
+        "{seconds} seconds. The engine was not holding research replies back."
+    ),
+    ("no_progress", "frozen"): (
+        "{streams} replies were being generated and none of them received a token for "
+        "{seconds} seconds, while the engine reported that it was holding research replies "
+        "back for a person who chats."
+    ),
+    ("disk_low", "run"): (
+        "The disk that holds the data folder had {free_gib} GiB free, less than the "
+        "{min_free_gib} GiB a run needs to go on."
+    ),
 }
 
 
@@ -1081,18 +1178,23 @@ class _Streak:
 class _Share:
     """The last ``SHARE_WINDOW`` calls and whether enough of them failed."""
 
-    __slots__ = ("calls", "seen")
+    __slots__ = ("calls", "fraction", "seen", "start")
 
-    def __init__(self) -> None:
+    def __init__(
+        self, fraction: float = SHARE_WINDOW_FRACTION, start: int = SHARE_WINDOW_FROM
+    ) -> None:
         self.calls: deque[tuple[bool, str, str | None]] = deque(maxlen=SHARE_WINDOW)
         self.seen = 0
+        self.fraction = fraction
+        #: Calls that must have ended before the share is looked at.
+        self.start = start
 
     def add(self, failed: bool, sample_ref: str, cause: str | None) -> bool:
         self.calls.append((failed, sample_ref, cause))
         self.seen += 1
-        if self.seen < SHARE_WINDOW_FROM:
+        if self.seen < self.start:
             return False
-        return self.failed >= SHARE_WINDOW_FRACTION * len(self.calls)
+        return self.failed >= self.fraction * len(self.calls)
 
     @property
     def failed(self) -> int:
@@ -1209,6 +1311,7 @@ class Breaker:
         self._run_errors = _Share()
         self._entropy_tainted: dict[str, _Streak] = {}
         self._entropy_probe: dict[str, _Streak] = {}
+        self._entropy_share: dict[str, _Share] = {}
         self._tier0: dict[str, _Streak] = {}
         self._scorer: dict[str, _Streak] = {}
         self._empty: dict[str, _EmptyRun] = {}
@@ -1358,6 +1461,8 @@ class Breaker:
             probe.extend(outcome.sample_ref)
         else:
             probe.reset()
+        share = self._entropy_share.setdefault(arm, _Share(ENTROPY_SHARE_FRACTION, SHARE_WINDOW))
+        over_share = share.add(bool(kinds), outcome.sample_ref, "+".join(kinds) or None)
         for clause, streak, threshold in (
             ("tainted", tainted, ENTROPY_DEGRADED_STREAK),
             ("probe", probe, ENTROPY_PROBE_STREAK),
@@ -1373,6 +1478,21 @@ class Breaker:
                     streak.causes,
                     streak.refs,
                 )
+        if over_share:
+            causes: Counter[str] = Counter()
+            for failed, _, cause in share.calls:
+                if failed and cause:
+                    causes.update(cause.split("+"))
+            return self._fire(
+                "entropy_degraded",
+                "share",
+                "arm",
+                arm,
+                "generation",
+                {"tainted": share.failed, "of_last": len(share.calls)},
+                causes,
+                share.refs(),
+            )
         return None
 
     def _tier0_failed(self, outcome: GenerationOutcome) -> Trip | None:
@@ -1661,6 +1781,68 @@ class Breaker:
                 "judge_phase_error", "run", "run", None, "judge", {}, {error_class: 1}
             )
 
+    # -- the watchdog ------------------------------------------------------
+
+    def _watch(
+        self,
+        rule: StopRule,
+        clause: str,
+        phase: HaltPhase,
+        counts: dict[str, int],
+        cause: str | None = None,
+    ) -> Trip | None:
+        with self._lock:
+            if self._trip is not None:
+                return None
+            return self._fire(rule, clause, "run", None, phase, counts, {cause: 1} if cause else {})
+
+    def watch_engine(self, down_s: float, cause: str | None = None) -> Trip | None:
+        """The engine's health route has failed for ``down_s`` seconds without a break.
+
+        ``cause`` is the harness's own name for the last failure: an HTTP
+        status or the class of the error.
+        """
+        if down_s < ENGINE_UNREACHABLE_S:
+            return None
+        return self._watch(
+            "engine_unreachable", "run", "generation", {"seconds": int(down_s)}, cause
+        )
+
+    def watch_entropy(self, degraded_s: float) -> Trip | None:
+        """The engine's entropy check has reported the source degraded for ``degraded_s`` seconds.
+
+        Fires only for a run that has an arm which draws from the entropy server.
+        """
+        if not self._server_arms or degraded_s < ENTROPY_WATCH_S:
+            return None
+        return self._watch("entropy_degraded", "watch", "generation", {"seconds": int(degraded_s)})
+
+    def watch_progress(self, silent_s: float, streams: int, *, frozen: bool) -> Trip | None:
+        """``streams`` replies are being generated and none got a token for ``silent_s`` seconds.
+
+        ``frozen``: the engine reports that it holds research replies back, so
+        the silence is allowed for ``FREEZE_ALLOWANCE_S``.
+        """
+        if streams <= 0 or silent_s < (FREEZE_ALLOWANCE_S if frozen else NO_PROGRESS_S):
+            return None
+        return self._watch(
+            "no_progress",
+            "frozen" if frozen else "silent",
+            "generation",
+            {"seconds": int(silent_s), "streams": streams},
+        )
+
+    def watch_disk(self, free_bytes: int, phase: HaltPhase = "generation") -> Trip | None:
+        """The disk of the data folder has ``free_bytes`` free."""
+        if free_bytes >= DISK_MIN_FREE_GIB * 2**30:
+            return None
+        return self._watch(
+            "disk_low",
+            "run",
+            phase,
+            {"free_gib": free_bytes // 2**30, "min_free_gib": DISK_MIN_FREE_GIB},
+        )
+
     # -- end of a phase ----------------------------------------------------
 
     def end_of_phase(
@@ -1709,16 +1891,21 @@ __all__ = [
     "CAUTION_SHARE",
     "CHECKS_VERSION",
     "COMPLETED_FINISH_REASONS",
+    "DISK_MIN_FREE_GIB",
     "EMPTY_OUTPUTS_MIN_ARMS",
     "EMPTY_OUTPUTS_MIN_PER_ARM",
     "EMPTY_OUTPUTS_MIN_PROMPTS",
     "EMPTY_OUTPUTS_STREAK",
+    "ENGINE_UNREACHABLE_S",
     "ENTROPY_DEGRADED_STREAK",
     "ENTROPY_PROBE_STREAK",
+    "ENTROPY_SHARE_FRACTION",
     "ENTROPY_TAINTS",
+    "ENTROPY_WATCH_S",
     "FINAL_JUDGE_STATUSES",
     "FLAG_KINDS",
     "FLAG_PHASE",
+    "FREEZE_ALLOWANCE_S",
     "GARBLED_MIN_CHARS",
     "GARBLED_MIN_LENGTH",
     "GARBLED_MIN_SHARE",
@@ -1736,6 +1923,7 @@ __all__ = [
     "NOTHING_PARSED_QUEUE_END_MIN",
     "NOT_DETECTED",
     "NO_CAUTION_KINDS",
+    "NO_PROGRESS_S",
     "ONE_SHOT_CARD_RULES",
     "PARSE_STATUS_CARDS",
     "PARSE_STATUS_NOT_THE_ANALYSED_VALUE",
@@ -1750,6 +1938,7 @@ __all__ = [
     "TIER0_FAILED_STREAK",
     "UNFINISHED_MAX_SHARE",
     "UNFINISHED_MIN_MISSING",
+    "WATCH_INTERVAL_S",
     "AfterResume",
     "Breaker",
     "Finding",

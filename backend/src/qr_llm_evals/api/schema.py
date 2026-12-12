@@ -301,6 +301,29 @@ class RunKeysResponse(_Strict):
     needs_keys: bool
 
 
+class NoticeView(_Strict):
+    """What became of one notice about a run that the server sent, or tried to send, by mail.
+
+    No address and no text of the mail: the route that serves this is open.
+    """
+
+    kind: Literal["halt", "complete", "needs_keys", "failed", "quota", "orphaned"]
+    state: Literal["queued", "sent", "failed"] = Field(
+        description=(
+            "queued: waiting for its first or its next attempt. sent: the relay took it. "
+            "failed: given up after the last attempt."
+        )
+    )
+    recipients: int = Field(ge=0, description="How many addresses it goes to.")
+    attempts: int = Field(ge=0)
+    queued_at: AwareDatetime
+    sent_at: AwareDatetime | None = None
+    error: str | None = Field(
+        default=None,
+        description="The step and the error class of the last failed attempt, in the harness's words.",
+    )
+
+
 class RunView(_Strict):
     """``GET /runs/{id}``: the stored record plus live facts the record does not hold."""
 
@@ -312,6 +335,13 @@ class RunView(_Strict):
     owner_quota_exhausted: bool = Field(
         default=False,
         description="The launching account has no token quota left; start/resume is refused.",
+    )
+    notices: list[NoticeView] = Field(
+        default_factory=list,
+        description=(
+            "The notices about this run sent by mail since the server started, oldest first. "
+            "Empty when the server sends no mail."
+        ),
     )
 
 
@@ -485,6 +515,16 @@ class LinkKeyRequest(_Strict):
     api_key: str = Field(min_length=8, max_length=256)
 
 
+class EmailRequest(_Strict):
+    email: str | None = Field(
+        max_length=254,
+        description=(
+            "Where notices about the account's runs are sent (a stop, a run that is complete, "
+            "needs a key or was interrupted). Null removes the address."
+        ),
+    )
+
+
 class UserView(_Strict):
     """What the API says about an account. No password hash, no key, no key digest."""
 
@@ -495,6 +535,9 @@ class UserView(_Strict):
     key_linked_at: AwareDatetime
     is_admin: bool
     created_at: AwareDatetime
+    email: str | None = Field(
+        default=None, description="Where notices about the account's runs are sent, if anywhere."
+    )
 
 
 class AuthResponse(_Strict):

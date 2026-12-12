@@ -999,11 +999,15 @@ token records; see "Which evals the checks cover"). What it finds has one of
 three consequences. A **flag** marks a
 sample and changes nothing else. A **taint** leaves the sample out of the
 clean analysis. A **stop** pauses the run until the host, the holder of the
-run's host token, resumes it. This section describes version 2 of the checks
+run's host token, resumes it. This section describes version 3 of the checks
 (`CHECKS_VERSION`). Version 2 differs from version 1 in one rule: the entropy
 rule and the `qrng_degraded` taint watch every arm that draws from the entropy
 server, the quantum arm and its same-route controls alike, so an outage of the
-server excludes samples of both sides of a comparison.
+server excludes samples of both sides of a comparison. Version 3 adds the
+watchdog: three rules that read a clock, the engine's health route or the
+data disk instead of a stored sample (`engine_unreachable`, `no_progress`,
+`disk_low`), and two more clauses of the entropy rule. No flag kind, no taint
+and no exclusion changed with it.
 
 The checks are fixed by the harness and are the same for every arm and every
 study, with or without a design block. No setting of a study, no eval card and
@@ -1232,7 +1236,7 @@ out (`include_tainted`) is unchanged.
 
 ### Stop rules
 
-A check stops a run when one of the eleven rules below holds. Each entry gives
+A check stops a run when one of the fourteen rules below holds. Each entry gives
 the label a page prints, the name in the records, what the rule is counted
 over, the rule in the catalogue's words with its thresholds, and what the
 host's Resume does after it.
@@ -1246,11 +1250,15 @@ host's Resume does after it.
   Resume tries every sample that has no completed reply again, with the keys
   the run holds at that time. This check then counts again from zero.
 - **the entropy server is degraded** (`entropy_degraded`; scope: one arm that
-  draws from the entropy server). On an arm that draws from the entropy server
+  draws from the entropy server, or the run). On an arm that draws from the entropy server
   (a quantum arm or a same-route control), 10 samples in a row were tainted for
   an engine fallback or a degraded entropy server, or 3 samples in a row
   started while the engine's entropy check already reported the source
-  degraded or could not be reached. *After Resume:* The tainted samples are complete. They stay in
+  degraded or could not be reached, or at least 10% of the arm's last 40
+  completed samples were tainted that way (looked at once the arm has 40). A
+  run that has such an arm is also stopped when, while it is generating, the
+  engine's entropy check, which the harness asks every 15 seconds, has
+  reported the source degraded for 120 seconds without a break. *After Resume:* The tainted samples are complete. They stay in
   the run, they are excluded from the analysis under the registered rule, and
   Resume does not generate them again. Resume goes on with the samples that
   are left. This check then counts again from zero.
@@ -1318,6 +1326,58 @@ host's Resume does after it.
   row already written is kept. Resume starts the judge phase again and asks
   every judgement that has no reply. If the same error comes back the run
   stops again: this check is never switched off.
+- **the engine does not answer** (`engine_unreachable`; scope: the run). While
+  the run was generating, the engine's health route gave no answer, or an
+  error, for 120 seconds without a break. The harness asks every 15 seconds.
+  *After Resume:* Nothing that was generated is lost. A reply that was being
+  generated when the engine went away ends as a failed generation, and Resume
+  tries every sample that has no completed reply again. This check is made
+  again after Resume.
+- **no reply is making progress** (`no_progress`; scope: the run). Replies
+  were being generated and none of them received a token for 300 seconds while
+  the engine was not holding research replies back, or for 1800 seconds while
+  it was holding them back for a person who chats. *After Resume:* Nothing
+  that was generated is lost. A reply that stays silent ends as a failed
+  generation when the engine closes it or the harness gives it up, and Resume
+  tries every sample that has no completed reply again. This check is made
+  again after Resume.
+- **the data disk is nearly full** (`disk_low`; scope: the run). The disk that
+  holds the data folder has less than 10 GiB free. *After Resume:* Nothing is
+  removed, by the check or by Resume. Free space on the disk outside the
+  harness, never by deleting a run, then Resume: it goes on with the samples
+  and judgements that are left. This check is made again after Resume, so a
+  run on a disk that is still nearly full stops again.
+
+The last three rules, and the last clause of `entropy_degraded`, are the
+watchdog's. They are stop rules like the others, with one difference in where
+they look: a result check reads a sample when it is stored, and the watchdog
+is a thread beside the run that looks every 15 seconds at what no stored
+sample shows.
+
+- The watchdog measures and the catalogue decides. A stop by the watchdog is
+  stored, shown and resumed exactly like a stop by a result check. The
+  watchdog aborts nothing, cancels no request and resumes nothing.
+- The engine's health route and its entropy check are watched only while
+  replies are being generated, and only that time is counted. A run that
+  waits for its host, for a key or for an observer, or that is judging, is
+  not stopped for an engine it is not using.
+- An engine that refuses connections fails every generation at once, and
+  `generation_errors` stops that run within seconds. `engine_unreachable` is
+  for the engine that still takes requests and has stopped answering.
+- An entropy check that cannot be read, or that has no status because the
+  engine has not drawn since it started, does not count as degraded for the
+  watchdog. A run without an arm that draws from the entropy server is never
+  stopped for the entropy check.
+- `no_progress` reads the run's own events: a token that arrived on any reply,
+  or a reply that ended, starts the count again. The count also starts when a
+  reply begins after a time in which none was being generated.
+- The replies that were under way when the watchdog stopped the run are not
+  cut off. A reply that stays silent ends when the engine closes it or when
+  the harness's own wait for it ends (`QR_EVALS_FREEZE_MAX_S` and the read
+  timeout of the engine client), and only then does the run become `paused`.
+- `disk_low` is checked in every part of a run. It reads the free space of the
+  disk that holds the data folder and nothing else: it does not know how much
+  the rest of the run will write.
 
 What the wording of the rules leaves open:
 
@@ -1418,7 +1478,9 @@ Resume after a stop always starts a new pass over the run:
   (`empty_outputs`, `nothing_parsed`, `nothing_judged`) is not applied again
   to the eval it stopped. `unfinished` is not applied again to the part of the
   run it stopped. `judge_rejected` is checked again, and `judge_phase_error`
-  stops the run every time it happens.
+  stops the run every time it happens. The watchdog's rules
+  (`engine_unreachable`, `no_progress`, `disk_low`) are checked again, each
+  with its count from zero.
 
 A restart of the server is the same case. The run is then in the state
 `needs_keys` with its stop still open; once the host has supplied the keys it
@@ -1429,8 +1491,8 @@ A run can be stopped more than once, and `halts` keeps every stop in order.
 ### The judge reader
 
 The judge's score is read from its reply by one reader (`parse_score`, reader
-version 2; version 1 read replies the same way), for every eval that does not
-read its own judge replies:
+version 3; versions 1 and 2 read replies the same way), for every eval that
+does not read its own judge replies:
 
 1. The last line of the reply that is `SCORE: n` or `SCORE = n`, in any letter
    case, once markdown emphasis, backticks, the whitespace around the line and
@@ -1516,6 +1578,12 @@ And the following is not built:
   ends the judge phase before it is through.
 - No stop rule ends a run. Every stop is a pause, and whether to resume or
   abort is the host's decision.
+- The watchdog does not look at a reply, a score or a judgement, and it does
+  not predict: it does not estimate how much disk a run still needs or how
+  long a reply should take.
+- A notice by mail is not part of the checks. A stop is stored and the run
+  pauses whether or not the server sends mail, and nothing about a run
+  depends on a mail having been sent.
 - A complete run cannot be resumed. When fewer samples failed than the
   `unfinished` rule needs to stop a run (at most 2% of the planned samples
   of an arm and eval, or fewer than 3), the run completes without them, and

@@ -326,7 +326,10 @@
             "judge_rejected",
             "judge_unusable",
             "nothing_judged",
-            "judge_phase_error"
+            "judge_phase_error",
+            "engine_unreachable",
+            "no_progress",
+            "disk_low"
           ],
           "title": "Rule",
           "type": "string"

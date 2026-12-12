@@ -6,6 +6,7 @@ import { OutputHealth, OutputHealthUnavailable } from "../components/results/Out
 import { flagKindsOfEvent, haltFromEvent, openHalts, withHalt } from "../components/run/checks";
 import { ControlBar } from "../components/run/ControlBar";
 import { KeyForm } from "../components/run/KeyForm";
+import { NoticeList } from "../components/run/NoticeList";
 import { ProgressGrid } from "../components/run/ProgressGrid";
 import { ProvenanceBadge } from "../components/run/ProvenanceBadge";
 import { ReadinessPanel } from "../components/run/ReadinessPanel";
@@ -161,6 +162,7 @@ function RunRecord({ runId }: { runId: string }) {
     {(run.state === "paused" || run.state === "aborted" || run.state === "needs_keys") && run.study_id && hostToken ? <div className="run-alert run-alert--note" role="note"><strong>Look at what is stored</strong><span>This run is {run.state === "needs_keys" ? "waiting for its keys" : run.state} and did not complete. <button type="button" className="text-link" disabled={controlBusy} onClick={() => void analyse()}>Analyse what is stored (partial)</button> computes the tables on the server from the replies stored so far, and the <Link className="text-link" href={`/studies/${encodeURIComponent(run.study_id)}`}>study page</Link> shows them. A partial analysis is not a result of the study: every table and figure of it says so, it confirms nothing, and no summary is written for it. The run keeps its state{run.state === "aborted" ? "" : " and can be resumed afterwards"}.</span></div> : null}
     {openHalts(run.halts).map((halt) => <StopNotice key={`${halt.rule}-${halt.at}`} runId={runId} halt={halt} state={run.state} needsKeys={needsKeys} hostToken={hostToken} onKeysSupplied={refreshRecord} />)}
     {needsKeys ? <NeedsKeys runId={runId} hostToken={hostToken} onSupplied={refreshRecord} /> : null}
+    <NoticeList notices={view.notices} />
     <TaintList taints={liveState ? listedTaints(liveState) : run.taints} />
     <ControlBar hostToken={hostToken} state={run.state} busy={controlBusy} message={controlMessage} onAction={(action) => void control(action)} />
     <div className="run-provenance-strip"><ProvenanceBadge sourceLabel={null} /><span>Source is shown only when an event supplies a verified <code>source_label</code>; this record does not guess from arm names.</span></div>

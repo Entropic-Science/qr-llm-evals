@@ -17,6 +17,12 @@ This directory configures **only the harness**, never the shared engine or QRNG.
   `.timer` copies `accounts.sqlite` (online backup, integrity-checked) and
   both `/etc` configuration directories to `/var/backups/qr-llm-evals` every
   night. It runs as root and prunes old backups only, never live data.
+- **Box watchdog**: `.\infra\qr-llm-evals-watch.service` and `.timer` run
+  `python -m qr_llm_evals.notify watch` every two minutes as the service
+  user. One pass looks at the harness, the engine, the engine's entropy
+  check, the configured units and the data disk, and mails the operator once
+  when a problem begins and once when it is over. It only reads and reports.
+  `.\scripts\deploy.sh` installs both as links through `current`.
 - **Keys-file access**: `.\infra\qr-llm-evals-keys-perms.path` and
   `.service` restore the harness group's read access to qr-llm-api's keys
   file each time that file is replaced.

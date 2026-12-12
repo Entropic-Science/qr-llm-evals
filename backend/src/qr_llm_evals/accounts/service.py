@@ -107,7 +107,17 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
         CREATE INDEX settlements_user ON settlements(user_id);
         """,
     ),
+    (
+        4,
+        # Where the notices about the account's runs go. Empty until the user gives one.
+        """
+        ALTER TABLE users ADD COLUMN email TEXT;
+        """,
+    ),
 )
+
+#: The longest address kept for an account (RFC 5321 path limit).
+EMAIL_MAX = 254
 
 
 class AccountError(Exception):
@@ -138,6 +148,10 @@ class AccountDisabled(AccountError):
     pass
 
 
+class InvalidEmail(AccountError):
+    pass
+
+
 class UnknownUser(AccountError):
     pass
 
@@ -155,6 +169,8 @@ class User:
     key_linked_at: datetime
     #: Lifetime token budget; ``None`` = the configured default, ``0`` = unlimited.
     token_quota: int | None = None
+    #: Where notices about the account's runs are sent; ``None`` = nowhere.
+    email: str | None = None
 
     @property
     def quota_id(self) -> str:
@@ -205,6 +221,7 @@ def _user(row: sqlite3.Row) -> User:
         created_at=datetime.fromisoformat(row["created_at"]),
         key_linked_at=datetime.fromisoformat(row["key_linked_at"]),
         token_quota=row["token_quota"],
+        email=row["email"],
     )
 
 
@@ -397,6 +414,26 @@ class Accounts:
             )
         return self.get_user(user_id)
 
+    def set_email(self, user_id: str, email: str | None) -> User:
+        """Set, or with ``None`` remove, the address notices about the account's runs go to.
+
+        The address is not verified by a message: it is only ever sent notices
+        about runs this account launched. The caller checks its form; this
+        guards what is stored (one line, one ``@``, a bounded length).
+        """
+        address = (email or "").strip() or None
+        if address is not None and (
+            len(address) > EMAIL_MAX
+            or not address.isprintable()
+            or any(ch.isspace() for ch in address)
+            or address.count("@") != 1
+        ):
+            raise InvalidEmail("not an email address")
+        self.get_user(user_id)
+        with self._tx() as conn:
+            conn.execute("UPDATE users SET email = ? WHERE user_id = ?", (address, user_id))
+        return self.get_user(user_id)
+
     def set_quota(self, user_id: str, token_quota: int | None) -> User:
         """Set the lifetime token budget: ``None`` = configured default, ``0`` = unlimited."""
         if token_quota is not None and token_quota < 0:
@@ -455,6 +492,8 @@ __all__ = [
     "Accounts",
     "BadCredentials",
     "InvalidPassword",
+    "EMAIL_MAX",
+    "InvalidEmail",
     "InvalidUsername",
     "IssuedSession",
     "KeyAlreadyLinked",

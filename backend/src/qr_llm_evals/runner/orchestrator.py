@@ -584,6 +584,10 @@ class Orchestrator:
             except Exception:  # noqa: BLE001 - a session that will not stop must not undo the halt
                 logger.warning("dispatch hook raised on a check stop; ignoring", exc_info=True)
 
+    def stop_for(self, observe: Callable[[rc.Breaker], rc.Trip | None]) -> None:
+        """Hand the Breaker an observation from outside the loops (``runner/watchdog.py``)."""
+        self._note_trip(observe(self._breaker))
+
     def _may_go_on(self) -> bool:
         """False once anything has ended the run's generation."""
         return (

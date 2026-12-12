@@ -868,7 +868,10 @@ export interface Halt {
     | "judge_rejected"
     | "judge_unusable"
     | "nothing_judged"
-    | "judge_phase_error";
+    | "judge_phase_error"
+    | "engine_unreachable"
+    | "no_progress"
+    | "disk_low";
   scope: "arm" | "card" | "phase" | "run";
   /**
    * The arm or the card the rule fired for; empty otherwise.
@@ -1719,6 +1722,36 @@ export interface RunView {
    * The launching account has no token quota left; start/resume is refused.
    */
   owner_quota_exhausted?: boolean;
+  /**
+   * The notices about this run sent by mail since the server started, oldest first. Empty when the server sends no mail.
+   */
+  notices?: NoticeView[];
+}
+/**
+ * What became of one notice about a run that the server sent, or tried to send, by mail.
+ *
+ * No address and no text of the mail: the route that serves this is open.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "NoticeView".
+ */
+export interface NoticeView {
+  kind: "halt" | "complete" | "needs_keys" | "failed" | "quota" | "orphaned";
+  /**
+   * queued: waiting for its first or its next attempt. sent: the relay took it. failed: given up after the last attempt.
+   */
+  state: "queued" | "sent" | "failed";
+  /**
+   * How many addresses it goes to.
+   */
+  recipients: number;
+  attempts: number;
+  queued_at: string;
+  sent_at?: string | null;
+  /**
+   * The step and the error class of the last failed attempt, in the harness's words.
+   */
+  error?: string | null;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -2014,6 +2047,10 @@ export interface UserView {
   key_linked_at: string;
   is_admin: boolean;
   created_at: string;
+  /**
+   * Where notices about the account's runs are sent, if anywhere.
+   */
+  email?: string | null;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema

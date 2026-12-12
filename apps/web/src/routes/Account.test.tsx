@@ -157,6 +157,36 @@ describe("account page", () => {
     expect(screen.getByLabelText("Link a different api.entropic.science key")).toHaveValue("");
   });
 
+  it("saves the address notices go to, shows the server's refusal, and removes the address again", async () => {
+    const session = setSession(authResponse());
+    vi.spyOn(api, "usage").mockResolvedValue(usage);
+    const setEmail = vi.spyOn(api, "setEmail").mockImplementation((body) => body.email === "nonsense@x"
+      ? Promise.reject(new ApiError("not an email address", 400))
+      : Promise.resolve({ ...session.user, email: body.email }));
+    renderAt("/account");
+    await screen.findByRole("progressbar");
+    const field = screen.getByLabelText("Email address for notices");
+    expect(field).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Save address" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Remove address" })).toBeNull();
+
+    fireEvent.change(field, { target: { value: "nonsense@x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save address" }));
+    expect(await screen.findByText("not an email address")).toBeInTheDocument();
+    expect(getSession()?.user.email ?? null).toBeNull();
+
+    fireEvent.change(field, { target: { value: " alice@example.org " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save address" }));
+    expect(await screen.findByText("Notices about your runs go to alice@example.org.")).toBeInTheDocument();
+    expect(setEmail).toHaveBeenLastCalledWith({ email: "alice@example.org" }, session.token);
+    expect(getSession()?.user.email).toBe("alice@example.org");
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove address" }));
+    expect(await screen.findByText("Address removed. No notices are sent to you.")).toBeInTheDocument();
+    expect(setEmail).toHaveBeenLastCalledWith({ email: null }, session.token);
+    await waitFor(() => expect(screen.getByLabelText("Email address for notices")).toHaveValue(""));
+  });
+
   it("signs out when the server no longer accepts the session", async () => {
     setSession(authResponse());
     vi.spyOn(api, "usage").mockRejectedValue(new ApiError("session is invalid or has expired; sign in again", 401));
