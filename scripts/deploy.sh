@@ -34,6 +34,15 @@ bash "$RELEASE/scripts/install-extras.sh" "$RELEASE/.venv/bin/python" "$RELEASE"
 "$RELEASE/.venv/bin/python" -m pip check
 chmod -R go-w "$RELEASE"
 activate "$RELEASE" "$OLD"
+# The box watchdog. Its unit and timer are links through `current`, like the API unit,
+# so they move with every release and need no reinstall. It only reads and reports.
+for watch_unit in qr-llm-evals-watch.service qr-llm-evals-watch.timer; do
+  [[ -e /etc/systemd/system/$watch_unit || -L /etc/systemd/system/$watch_unit ]] || \
+    ln -s -- "$ROOT/current/infra/$watch_unit" "/etc/systemd/system/$watch_unit"
+done
+systemctl daemon-reload
+systemctl enable --now qr-llm-evals-watch.timer || \
+  echo "warning: the box watchdog timer could not be started; see docs/SETUP_GUIDE.md" >&2
 # What the evals of the registry need on this machine and do not find (asset store,
 # optional packages, sandbox). A warning: the service runs every other eval without them.
 env PYTHONPATH="$RELEASE/backend/src" "$RELEASE/.venv/bin/python" -m qr_llm_evals.preflight --cards --quiet 2>&1 \

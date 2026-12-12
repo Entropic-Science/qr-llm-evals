@@ -53,6 +53,8 @@ class UsageRecorder:
         self._clock = clock
         self._owners: dict[str, str | None] = {}
         self._lock = threading.Lock()
+        #: Called with ``(run_id, used, limit)`` when a run is paused for a spent quota.
+        self.on_quota_pause: Callable[[str, int, int], None] | None = None
 
     def owner_of(self, run_id: str) -> str | None:
         """The run's ``owner_id`` (cached: it never changes after launch)."""
@@ -177,6 +179,11 @@ class UsageRecorder:
             live.bus.emit(
                 RunEvent(QUOTA_EVENT, {"run_id": run_id, "limit": quota.limit, "used": quota.used})
             )
+        if self.on_quota_pause is not None:
+            try:
+                self.on_quota_pause(run_id, quota.used, quota.limit)
+            except Exception:  # noqa: BLE001 - telling somebody must not undo the pause
+                log.warning("quota hook raised; ignoring", exc_info=True)
         log.warning(
             "run paused: token quota exhausted",
             extra={

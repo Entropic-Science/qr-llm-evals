@@ -46,6 +46,7 @@ from qr_llm_evals.api.routes.run_health import run_health
 from qr_llm_evals.api.schema import (
     LaunchRequest,
     LaunchResponse,
+    NoticeView,
     RunControlRequest,
     RunControlResponse,
     RunKeysRequest,
@@ -359,6 +360,18 @@ async def get_run(run_id: str, state: State) -> RunView:
         control_state=live.control.state if live is not None else None,
         subscribers=live.bus.subscriber_count if live is not None else 0,
         readiness=run_store.read_readiness(),
+        notices=[
+            NoticeView(
+                kind=delivery.kind,  # type: ignore[arg-type]
+                state=delivery.state,
+                recipients=delivery.recipients,
+                attempts=delivery.attempts,
+                queued_at=delivery.queued_at,
+                sent_at=delivery.sent_at,
+                error=delivery.error,
+            )
+            for delivery in state.notices.deliveries(run_id)
+        ],
     )
 
 
