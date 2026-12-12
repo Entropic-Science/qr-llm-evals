@@ -25,6 +25,7 @@ from qr_llm_evals.api.registry import LiveRun, RunRegistry, mark_orphans
 from qr_llm_evals.api.session_runtime import SessionDispatch
 from qr_llm_evals.cards import load_cards
 from qr_llm_evals.cards import result_checks as rc
+from qr_llm_evals.client.anthropic_judge import RetryPolicy
 from qr_llm_evals.keys.secrets import SecretBag
 from qr_llm_evals.models.envelope import SampleContext
 from qr_llm_evals.runner import (
@@ -900,7 +901,8 @@ def test_judgements_without_a_reply_stop_the_run_once_at_the_end_of_judging(
 
     failing_again = StubJudge(script=_BySample(lambda n: JudgeSay(status=500)))
     resumed, _ = _resume(rs, config, cards, judge=failing_again)
-    assert len(failing_again.calls) == 3 * 3, "only the three without a reply, with retries"
+    attempts = 1 + RetryPolicy().max_retries
+    assert len(failing_again.calls) == 3 * attempts, "only the three without a reply"
     assert resumed.state == "complete" and len(resumed.halts) == 1
     assert sum(1 for row in _judged(rs).values() if row.status == "failed") == 3
 
