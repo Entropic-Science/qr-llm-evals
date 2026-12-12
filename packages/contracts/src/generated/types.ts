@@ -1271,6 +1271,10 @@ export interface TokenLimit {
    * The highest limit a study may set.
    */
   max: number;
+  /**
+   * The limit a new study should set, where a run showed the standard to be too low and the card cannot change. Absent for every other eval.
+   */
+  measured?: number | null;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema

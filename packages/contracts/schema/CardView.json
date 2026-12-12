@@ -549,6 +549,20 @@
           "minimum": 1,
           "title": "Max",
           "type": "integer"
+        },
+        "measured": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The limit a new study should set, where a run showed the standard to be too low and the card cannot change. Absent for every other eval.",
+          "title": "Measured"
         }
       },
       "required": [

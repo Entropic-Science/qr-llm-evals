@@ -21,9 +21,9 @@ k: 10
 k_bounds:
 - 10
 - 20
-max_tokens: 800
-est_tokens_per_sample: 250
-est_gen_tokens_per_arm: 427500
+max_tokens: 1500
+est_tokens_per_sample: 460
+est_gen_tokens_per_arm: 786600
 sensitivity: moderate
 judge:
   kind: none
@@ -43,4 +43,5 @@ notes: Paech (arXiv 2312.06281), MIT. The 171 v2 questions verbatim, read at run
   and checked by SHA-256. Parsing and the v2 full-scale question score follow lib/scoring.py at the same
   commit; a rating above 10 is unreadable here instead of scored. The benchmark's headline is 10 x the mean
   question score; this card reports the per-reply question score (about 0 for random answers, 10 at best).
-  est_tokens_per_sample 250 covers first pass, critique and revised scores.
+  est_tokens_per_sample 460 is the mean reply of the canary run of 12 December 2026 (first pass, critique
+  and revised scores); two of its 41 replies were cut at the earlier limit of 800 tokens.
