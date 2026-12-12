@@ -7,7 +7,6 @@ import type { Conditioning } from "@qr-evals/contracts";
 // result the first bytes are served and the rest discarded. At least half of every block is discarded, in
 // whole bytes.
 
-export type ConditioningMode = NonNullable<Conditioning["mode"]>;
 export type RawReference = NonNullable<Conditioning["reference"]>;
 /** The block with every setting filled in. The keys of the raw path stay optional: absent means not set. */
 export type ResolvedConditioning = Required<Pick<Conditioning, "mode" | "key" | "discard_bits" | "draw_bytes">> & Conditioning;

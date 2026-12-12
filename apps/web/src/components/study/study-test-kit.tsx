@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import type { ReactNode } from "react";
-import { CONFIG_STORAGE_KEY, studyOneTemplate, type WizardStudyConfig } from "../../lib/config-store";
+import { CONFIG_STORAGE_KEY, studyTemplate, type WizardStudyConfig } from "../../lib/config-store";
 import type { StudyFileHandle } from "../../lib/study-file";
 import { STEPS } from "../../routes/configure/steps";
 import { StudyProvider } from "../../routes/configure/StudyContext";
@@ -63,7 +63,7 @@ export function fakeSavePicker(answer: "pick" | "cancel" = "pick", pickedName = 
  * would plan no data for them, which is a problem of its own.
  */
 export function smallStudy(): WizardStudyConfig {
-  const template = studyOneTemplate();
+  const template = studyTemplate();
   const tokenLevel = (cardId: string) => cardId.startsWith("tier0_") || cardId === "introspection_scales";
   return {
     ...template,
@@ -80,12 +80,12 @@ export function smallStudy(): WizardStudyConfig {
 }
 
 /**
- * The Study 1 template as a researcher would launch it: its model checkpoint and the assets of its supervised
+ * The template as a researcher would launch it: its model checkpoint and the assets of its supervised
  * sessions pinned. The template itself ships without the pins, and the page warns about each; a test that
  * counts the problems of a study starts from this one so that it counts only its own.
  */
 export function pinnedTemplate(): WizardStudyConfig {
-  const template = studyOneTemplate();
+  const template = studyTemplate();
   const hash = "a".repeat(64);
   return {
     ...template,

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { vi } from "vitest";
 import studyOneJson from "../../../../../../packages/contracts/fixtures/study1.json";
 import { setMargin, toggleConfirmatory } from "../../../lib/config-edits";
-import { parseStudyConfig, studyOneTemplate, type WizardStudyConfig } from "../../../lib/config-store";
+import { parseStudyConfig, studyTemplate, type WizardStudyConfig } from "../../../lib/config-store";
 import { observedArmInFixedPlan } from "../../../lib/map/fixed-plan";
 import { PANELS, type PanelDef } from "../../../lib/panels";
 import { rate } from "../../../lib/recommendations";
@@ -32,13 +32,13 @@ function legacy(): WizardStudyConfig {
 
 /** A study whose arms no roster stands for: one arm on the system generator. */
 function byHand(): WizardStudyConfig {
-  const config = studyOneTemplate();
+  const config = studyTemplate();
   return { ...config, arms: [...config.arms, { id: "system", model: "qr-llm", sampling: "creative", source: "prng_system" }] };
 }
 
 /** A raw study from a study file, with the control matched to raw bytes: an arm on the resampled device pool. */
 function withPool(): WizardStudyConfig {
-  const config = studyOneTemplate();
+  const config = studyTemplate();
   return {
     ...config,
     conditioning: { mode: "raw", key: "00000000000000000000000000000000", discard_bits: 80, draw_bytes: 4800, reference: "sliding" },
@@ -47,7 +47,7 @@ function withPool(): WizardStudyConfig {
 }
 
 /** The panels over one study held in state, as the setup shell holds it. `latest` is the study after the last edit. */
-function mount(ids: readonly string[], initial: WizardStudyConfig = studyOneTemplate()) {
+function mount(ids: readonly string[], initial: WizardStudyConfig = studyTemplate()) {
   const state = { latest: initial, edits: 0 };
   function Shell() {
     const [config, setConfig] = useState(initial);
@@ -63,7 +63,7 @@ const group = (name: string) => screen.getByRole("group", { name });
 
 describe("every panel", () => {
   it.each([
-    ["the Study 1 template", studyOneTemplate],
+    ["the template", studyTemplate],
     ["a legacy study without a design block", legacy],
     ["a study with hand-written arms", byHand],
     ["a raw study with a resampled device pool arm", withPool],
@@ -81,7 +81,7 @@ describe("every panel", () => {
   });
 
   it("gives each field one id on the page, and a prefixed one inside a scope", () => {
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     const props = { config, updateConfig: () => undefined, cards, modelOptions: [QR], recs: rate(config, cards) };
     const { container } = render(<>
       {PANELS.map(({ id, Component }) => <Component key={id} {...props} />)}
@@ -138,7 +138,7 @@ describe("every key a panel claims", () => {
   /** A study with every block, and a margin declared on an outcome that takes one. */
   function full(): WizardStudyConfig {
     const meq = { card_id: "altered_state_meq", endpoint: "meq30_total" };
-    return setMargin(toggleConfirmatory(studyOneTemplate(), meq), meq, 0.05);
+    return setMargin(toggleConfirmatory(studyTemplate(), meq), meq, 0.05);
   }
 
   it("has a control that works, or is listed as recorded and not set", () => {
@@ -173,7 +173,7 @@ describe("every key a panel claims", () => {
       ...config, cards: config.cards.map((selection) => (selection.card_id === cardId ? { ...selection, overrides } : selection)),
     });
     // target_hit_ranking takes no k, and the free logprob endpoints have no prompts of their own: neither had a row to see such a value in.
-    const { state } = mount(["prompts"], stray("tier0_logprob_endpoints", { items: 5 })(stray("target_hit_ranking", { k: 7 })(studyOneTemplate())));
+    const { state } = mount(["prompts"], stray("tier0_logprob_endpoints", { items: 5 })(stray("target_hit_ranking", { k: 7 })(studyTemplate())));
     fireEvent.click(screen.getByText(/Evals that do not decide the study/));
     const row = (id: string) => screen.getAllByRole("row").find((candidate) => within(candidate).queryByText(id, { selector: "code" }))!;
     expect(within(row("target_hit_ranking")).getByText(/set in this study, but this eval takes no repetitions/)).toBeInTheDocument();
@@ -326,7 +326,7 @@ describe("the arm table", () => {
   });
 
   it("edits every field of an arm", () => {
-    const initial = studyOneTemplate();
+    const initial = studyTemplate();
     const { state } = mount(["arm-table"], initial);
     const arm = () => state.latest.arms[2]!;
     const fields = within(row("prng_uniform_1"));
@@ -433,7 +433,7 @@ describe("the other advanced panels", () => {
 
   it("show what is recorded and not set, and edit the session displays and the narrative model", () => {
     const second: ModelRef = { ...QR, id: "qr-llm-2", served_name: "qr-llm-2" };
-    const { state, container } = mount(["record", "display-settings", "narrative"], { ...studyOneTemplate(), models: [QR, second] });
+    const { state, container } = mount(["record", "display-settings", "narrative"], { ...studyTemplate(), models: [QR, second] });
     const record = container.querySelector(`#${panelId("record")}`)!;
     // One thing here can be set: the configuration date, which the template would otherwise carry into every study.
     expect([...record.querySelectorAll("input, select, textarea, button")].map((control) => control.textContent)).toEqual(["Set to now"]);
@@ -533,7 +533,7 @@ describe("the token limits panel", () => {
 
   it("lists every selected eval that generates replies with its own limit, and says what a limit does and does not do", () => {
     mount(["token-limits"]);
-    const template = studyOneTemplate();
+    const template = studyTemplate();
     const limited = template.cards.map((selection) => selection.card_id).filter((id) => tokenLimits[id] !== undefined);
     expect(limited.length).toBeGreaterThan(5);
     expect(table().getAllByRole("row")).toHaveLength(limited.length + 1);
@@ -557,7 +557,7 @@ describe("the token limits panel", () => {
 
   it("sets the limit typed, and removes the override when the eval's own limit is typed", () => {
     const { state } = mount(["token-limits"]);
-    const before = JSON.stringify(studyOneTemplate());
+    const before = JSON.stringify(studyTemplate());
     const input = screen.getByLabelText(`Token limit for ${PROBE}`);
     fireEvent.change(input, { target: { value: "1000" } });
     expect(limitOf(state.latest, PROBE)).toBe(1000);
@@ -566,12 +566,12 @@ describe("the token limits panel", () => {
     fireEvent.change(input, { target: { value: "800" } });
     expect(hasKey(state.latest, PROBE)).toBe(false);
     expect(JSON.stringify(state.latest)).toBe(before);
-    expect(toStudyYaml(state.latest)).toBe(toStudyYaml(studyOneTemplate()));
+    expect(toStudyYaml(state.latest)).toBe(toStudyYaml(studyTemplate()));
   });
 
   it("sets an eval to its safe limit and back to its standard one, which deletes the key", () => {
     const { state } = mount(["token-limits"]);
-    const before = JSON.stringify(studyOneTemplate());
+    const before = JSON.stringify(studyTemplate());
     fireEvent.click(preset(PROBE, /^Safe/));
     expect(limitOf(state.latest, PROBE)).toBe(3200);
     expect(screen.getByLabelText(`Token limit for ${PROBE}`)).toHaveValue(3200);
@@ -585,7 +585,7 @@ describe("the token limits panel", () => {
 
   it("sets all evals to safe and all back to standard, which leaves the study as it was", () => {
     const { state } = mount(["token-limits"]);
-    const template = studyOneTemplate();
+    const template = studyTemplate();
     const limited = template.cards.map((selection) => selection.card_id).filter((id) => tokenLimits[id] !== undefined);
     fireEvent.click(screen.getByRole("button", { name: "Set all to safe" }));
     expect(state.edits).toBe(1);
@@ -606,7 +606,7 @@ describe("the token limits panel", () => {
     expect(limitOf(state.latest, PROBE)).toBe(3200);
     cleanup();
     // Fewer prompts and repetitions of the study count; an eval the study leaves alone counts with its card's own.
-    const fewer = studyOneTemplate();
+    const fewer = studyTemplate();
     mount(["token-limits"], { ...fewer, cards: fewer.cards.map((selection) => (selection.card_id === PROBE ? { ...selection, overrides: { k: 20, items: 10 } } : selection)) });
     expect(within(row(PROBE)).getByRole("cell", { name: "480K tokens" })).toBeInTheDocument();
     const guessing = cards.find((card) => card.id === "source_guessing")!;
@@ -615,7 +615,7 @@ describe("the token limits panel", () => {
   });
 
   it("shows a limit the study carries for an eval that generates nothing, with the way back", () => {
-    const template = studyOneTemplate();
+    const template = studyTemplate();
     const { state } = mount(["token-limits"], { ...template, cards: template.cards.map((selection) => (selection.card_id === "target_hit_ranking" ? { ...selection, overrides: { max_tokens: 500 } } : selection)) });
     expect(within(row("target_hit_ranking")).getByText(/set in this study, but this eval generates nothing and takes no token limit/)).toBeInTheDocument();
     expect(within(row("target_hit_ranking")).queryByRole("spinbutton")).toBeNull();
@@ -639,7 +639,7 @@ describe("the token limits panel", () => {
 describe("the conditioning panel", () => {
   const RAW = /This study runs on raw entropy: the quantum arm samples from the bytes exactly as the card measured them, compared with the reference the study names\. Raw entropy is set in the study file only; this page makes AES-conditioned studies and has no setting for it\./;
   const RAW_BLOCK = { mode: "raw", key: "00000000000000000000000000000000", discard_bits: 80, draw_bytes: 4800, reference: "sliding", window_draws: 4096, fingerprints: { "dragonfly-0": "a".repeat(64) }, card: "dragonfly-0" } as const;
-  const raw = (): WizardStudyConfig => ({ ...studyOneTemplate(), conditioning: { ...RAW_BLOCK, fingerprints: { ...RAW_BLOCK.fingerprints } } });
+  const raw = (): WizardStudyConfig => ({ ...studyTemplate(), conditioning: { ...RAW_BLOCK, fingerprints: { ...RAW_BLOCK.fingerprints } } });
 
   it("has no control that sets raw on an AES-conditioned study", () => {
     const { state, container } = mount(["conditioning"]);
@@ -720,7 +720,7 @@ describe("the conditioning panel", () => {
   });
 
   it("refuses a discard below 64 bits from a study file before the study is submitted", () => {
-    const initial: WizardStudyConfig = { ...studyOneTemplate(), conditioning: { mode: "aes128", key: "0".repeat(32), discard_bits: 56, draw_bytes: 4800 } };
+    const initial: WizardStudyConfig = { ...studyTemplate(), conditioning: { mode: "aes128", key: "0".repeat(32), discard_bits: 56, draw_bytes: 4800 } };
     mount(["conditioning"], initial);
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Bits discarded must be a whole number of bytes between 64 and 120. Serving more than half of each block may compromise the integrity of the signal.",
@@ -837,7 +837,7 @@ describe("the design panels", () => {
     expect([...select().options].map((option) => option.textContent)).toEqual(["None"]);
     cleanup();
     // A study that names a level whose arm is switched off still shows it, for what it is.
-    const off = mount(DESIGN, { ...studyOneTemplate(), design: { ...studyOneTemplate().design!, sensitivity_epsilon: 0.03 } });
+    const off = mount(DESIGN, { ...studyTemplate(), design: { ...studyTemplate().design!, sensitivity_epsilon: 0.03 } });
     expect([...select().options].map((option) => option.textContent)).toEqual(["None", "ε 0.03 (switched off)"]);
     fireEvent.change(select(), { target: { value: "" } });
     expect(off.state.latest.design?.sensitivity_epsilon ?? null).toBeNull();
@@ -846,7 +846,7 @@ describe("the design panels", () => {
 
   it("states both limits of a declared margin", () => {
     const meq = { card_id: "altered_state_meq", endpoint: "meq30_total" };
-    mount(DESIGN, toggleConfirmatory(studyOneTemplate(), meq));
+    mount(DESIGN, toggleConfirmatory(studyTemplate(), meq));
     const field = screen.getByLabelText("MEQ-30 total: smallest difference that matters (±)");
     expect(field).toHaveAttribute("min", "0.001");
     expect(field).toHaveAttribute("max", "0.1");

@@ -38,7 +38,7 @@ export function ReplaceConfirm() {
   </Modal>;
   if (pendingReplace === null) return null;
   const incoming = pendingReplace.source === "file" ? `"${pendingReplace.name}"`
-    : pendingReplace.source === "share" ? "The study from the share link you opened" : "The Study 1 template";
+    : pendingReplace.source === "share" ? "The study from the share link you opened" : "The template";
   const standing = fileState === "changed" && fileMark
     ? `The study you are editing has changed since ${fileMark.name}.`
     : fileState === "saved" && fileMark?.loadsBack === false

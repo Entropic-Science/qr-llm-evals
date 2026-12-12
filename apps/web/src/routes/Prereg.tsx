@@ -103,7 +103,7 @@ function shownInstead(unread: Unread, title: string): { shows: string; instead: 
 const SOURCE_TEXT: Readonly<Record<LoadedConfig["source"], string>> = {
   share: "It comes from the share link you opened. Your saved draft is not changed; the link below opens this study in the setup.",
   storage: "It is the draft saved in this browser.",
-  template: "It is the Study 1 template.",
+  template: "It is the template the setup starts from.",
 };
 
 function SectionLink({ section }: { section: PreregSection }) {
