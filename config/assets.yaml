@@ -210,12 +210,12 @@ datasets:
 # Checkpoints of the [metrics] extra, at the revisions pinned in analysis/metrics_heavy/.
 models:
   - id: all_mpnet_base_v2
-    cards: [creative_diversity, semantic_entropy_sqa]
+    cards: [creative_diversity, semantic_entropy_sqa, self_referential_probe]
     repo: sentence-transformers/all-mpnet-base-v2
     revision: e8c3b32edf5434bc2275fc9bab85f82640a19130
     licence: Apache-2.0
   - id: deberta_large_mnli
-    cards: [semantic_entropy_sqa]
+    cards: [semantic_entropy_sqa, self_referential_probe]
     repo: microsoft/deberta-large-mnli
     revision: 7296194b9009373def4f7c5dad292651e4b5cf4e
     licence: MIT

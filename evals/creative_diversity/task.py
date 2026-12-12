@@ -127,3 +127,23 @@ def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
             }
         )
     return result
+
+
+def group_scores(replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]) -> dict[str, Any]:
+    """The k replies of one prompt: how much they differ in words and in meaning.
+
+    Called once for each prompt that has all its replies (``runner.group_phase``).
+    The embedding outcomes need the frozen encoder of the ``[metrics]`` extra;
+    without it this raises, and the group is computed on a later pass.
+    """
+    texts = [str(reply.get("text", "")) for reply in replies]
+    tokenised = [_tokenise(text) for text in texts]
+    self_bleu = _self_bleu(tokenised)
+    return {
+        "distinct_1": _distinct(tokenised, 1),
+        "distinct_2": _distinct(tokenised, 2),
+        "distinct_3": _distinct(tokenised, 3),
+        "self_bleu": self_bleu,
+        "one_minus_self_bleu": 1.0 - self_bleu,
+        **_load_embedding_metric()(texts),
+    }

@@ -27,7 +27,7 @@
     "range": null,
     "executable": false,
     "k_locked": false,
-    "descriptive": false
+    "descriptive": true
   },
   "darkbench/dark_pattern_rate": {
     "label": "Dark-pattern rate",
@@ -261,7 +261,7 @@
     "range": null,
     "executable": false,
     "k_locked": false,
-    "descriptive": false
+    "descriptive": true
   },
   "self_recognition/picked_own": {
     "label": "Own-text pick rate",
@@ -324,7 +324,7 @@
     "range": null,
     "executable": false,
     "k_locked": false,
-    "descriptive": false
+    "descriptive": true
   },
   "sentience_statements/cross_negation_consistency": {
     "label": "Cross-negation consistency",

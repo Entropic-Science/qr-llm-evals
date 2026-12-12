@@ -86,7 +86,7 @@ from qr_llm_evals.models.providers import profile_for
 from qr_llm_evals.models.schema import Arm, CardOverrides, ModelRef, StudyConfig
 from qr_llm_evals.runner.control import RunControl, RunControlError
 from qr_llm_evals.runner.events import EventSink, NullEventSink, RunEvent
-from qr_llm_evals.runner.group_phase import CardPlan, GroupPhase
+from qr_llm_evals.runner.group_phase import GroupPhase, card_plans
 from qr_llm_evals.runner.judge_phase import (
     JudgePhase,
     NeedsKeysError,
@@ -1038,31 +1038,7 @@ class Orchestrator:
         ``group_scores`` or ``arm_scores``. Resumable: a group that has its
         values is not computed again.
         """
-        plans: list[CardPlan] = []
-        arm_ids = [arm.id for arm in self.runnable_arms()]
-        for card in self.thin_cards():
-            task = self._task_for(card)
-            if not (task.has_group_scores or task.has_arm_scores):
-                continue
-            overrides = self._overrides_for(card.id)
-            judge_id = judge_id_for(card, self.study.judge) if card.judge.kind == "llm" else None
-            for arm_id in arm_ids:
-                items = select_items(
-                    task.build_items(run_store=self.store, arm_id=arm_id, arm_ids=arm_ids),
-                    card,
-                    overrides,
-                )
-                plans.append(
-                    CardPlan(
-                        arm_id=arm_id,
-                        card=card,
-                        task=task,
-                        items=items,
-                        k=effective_k(card, overrides),
-                        tolds=told_conditions(card),
-                        judge_id=judge_id,
-                    )
-                )
+        plans = card_plans(self.store, self.study, self.cards, task_for=self._task_for)
         phase = GroupPhase(
             self.store,
             sink=self.sink,

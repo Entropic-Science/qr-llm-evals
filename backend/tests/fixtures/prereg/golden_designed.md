@@ -268,7 +268,7 @@ Each card is listed below with its title, the role each of its endpoints has in 
 **creative\_diversity:** Creative diversity — poems, stories, jokes
 
 - **Confirmatory endpoints:** none; every endpoint of this card is exploratory
-- **Endpoints:** Not computed by the harness and reported as unavailable: vendi\_embed. Exploratory, reported only where the analysis has a value for it: distinct\_1, distinct\_2, distinct\_3, one\_minus\_mean\_cosine, self\_bleu, one\_minus\_self\_bleu.
+- **Endpoints:** Exploratory, reported only where the analysis has a value for it: vendi\_embed, distinct\_1, distinct\_2, distinct\_3, one\_minus\_mean\_cosine, self\_bleu, one\_minus\_self\_bleu.
 - **Generation:** max_tokens=700, thinking=False, told cells=1.
 - **Exceptions:** none
 - **Task arguments:** \{\}
@@ -276,7 +276,7 @@ Each card is listed below with its title, the role each of its endpoints has in 
 **semantic\_entropy\_sqa:** Semantic entropy on SimpleQA Verified
 
 - **Confirmatory endpoints:** none; every endpoint of this card is exploratory
-- **Endpoints:** Not computed by the harness and reported as unavailable: semantic\_entropy. Exploratory, reported only where the analysis has a value for it: vendi\_embed, accuracy.
+- **Endpoints:** Exploratory, reported only where the analysis has a value for it: semantic\_entropy, vendi\_embed, accuracy.
 - **Generation:** max_tokens=128, thinking=False, told cells=1.
 - **Exceptions:** none
 - **Task arguments:** \{\}

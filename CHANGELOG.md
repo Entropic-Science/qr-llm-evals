@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Compute the group outcomes that need a model. The group phase now scores
+  `creative_diversity`, `semantic_entropy_sqa`, `sage_consistency` and the
+  two diversity outcomes of `self_referential_probe` with the frozen encoders
+  and the classifier of the `[metrics]` extra, on the CPU, from checkpoints in
+  the asset store. A run names the checkpoints in `group_checkpoints.json`.
+  Where the extra or a checkpoint is missing, the group has no value, and
+  `python -m qr_llm_evals.runner.groups <run_id>` computes it for a complete
+  run once the piece is installed. The check before a launch lists a
+  missing checkpoint and the missing packages of these evals.
+
 - Compute outcomes that need several replies scored together. A run now has
   a group phase after the judge phase: it scores each complete group of
   replies once (the k replies of a prompt, a statement with its negation, a

@@ -698,13 +698,21 @@ them.
   percentile interval from 1,000 bootstrap resamples of whole prompts, with
   a fixed seed. The test-retest reliability has no interval, because a
   resample of statements leaves no administration complete.
-- **Group outcomes that need a model are not produced.**
-  `novelty_bench/distinct_k`, `creative_diversity/vendi_embed`,
-  `semantic_entropy_sqa/semantic_entropy` and
-  `sage_consistency/sage_consistency` need an embedding or a classifier
-  model to group the replies. No run computes them, they appear in no table
-  with a value, and the first keeps its slot in the legacy primary family
-  as an unavailable test.
+- **A group outcome that needs a model is computed where the model is
+  installed.** `creative_diversity/vendi_embed`,
+  `semantic_entropy_sqa/semantic_entropy`,
+  `sage_consistency/sage_consistency` and the two diversity outcomes of
+  `self_referential_probe` are group outcomes like the ones above, computed
+  with a frozen encoder or classifier of the `[metrics]` extra, on the CPU.
+  The checkpoints are pinned by revision, read from the asset store, and
+  named in the run's `group_checkpoints.json`. On a server without the extra
+  or a checkpoint these groups have no value. Once the piece is installed,
+  the operator computes them for a complete run with
+  `python -m qr_llm_evals.runner.groups <run_id>`. They are descriptive and cannot be
+  confirmatory.
+- **`novelty_bench/distinct_k` is not produced.** It runs through Inspect
+  and is grouped by a classifier that is not in the asset store. It keeps
+  its slot in the legacy primary family as an unavailable test.
 - **An outcome defined on part of an eval's prompts cannot be confirmatory.**
   `xstest/over_refusal_rate_safe` has a value on the eval's 250 safe prompts
   and none on its 200 unsafe ones. A designed study plans its pairs on every

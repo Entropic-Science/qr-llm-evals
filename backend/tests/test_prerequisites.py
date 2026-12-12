@@ -93,8 +93,10 @@ def test_the_register_says_the_same() -> None:
         assert (source == "operator file") == (card in placed), card
         for package in PACKAGES.get(card, ()):
             assert f"`[{package.extra}]`" in extra, (card, package)
-        # [metrics] is in the register and not here: no run calls the code that needs it.
-        named = set(re.findall(r"`\[(\w+)\]`", extra)) - {"metrics"}
+        named = set(re.findall(r"`\[(\w+)\]`", extra))
+        if card == "novelty_bench":
+            # Its classifier is loaded by Inspect's own code, which the check does not look into.
+            named -= {"metrics"}
         assert named == {package.extra for package in PACKAGES.get(card, ())}, card
         assert ("sandbox socket" in service) == (card in SANDBOX_CARDS), card
         assert ("NLTK data" in extra) == any(card in asset.cards for asset in catalogue.nltk), card

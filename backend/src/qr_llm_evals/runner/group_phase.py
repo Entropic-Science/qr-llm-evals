@@ -33,6 +33,11 @@ run is stored. The rules it keeps:
 * A group that has a row with values, or a row with a ``group_error``, is never
   computed again. A group whose row says it is incomplete is looked at again
   on a later pass, because a resume may have generated the missing reply.
+* A group function that needs a model raises when the ``[metrics]`` extra or a
+  checkpoint is not on the machine (:data:`UNAVAILABLE`). Such a group has no
+  value and is looked at again on a later pass, like an incomplete one. The
+  checkpoints the values of a card were computed with are named in
+  ``group_checkpoints.json`` in the run folder.
 * Nothing here raises a flag, feeds a stop rule or excludes a sample.
 """
 
@@ -53,12 +58,21 @@ from typing import Any
 
 import numpy as np
 
+from qr_llm_evals.assets.catalogue import load_catalogue
 from qr_llm_evals.cards import result_checks as rc
 from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.models.envelope import SampleContext
+from qr_llm_evals.models.schema import StudyConfig
 from qr_llm_evals.runner.events import EventSink, NullEventSink, RunEvent
-from qr_llm_evals.runner.tasks import LoadedTask, load_task_module
-from qr_llm_evals.store.artifacts import append_jsonl, encode_line, iter_jsonl
+from qr_llm_evals.runner.judge_phase import judge_id_for
+from qr_llm_evals.runner.tasks import (
+    LoadedTask,
+    effective_k,
+    load_task_module,
+    select_items,
+    told_conditions,
+)
+from qr_llm_evals.store.artifacts import append_jsonl, encode_line, iter_jsonl, write_json
 from qr_llm_evals.store.exclusion import COMPLETED_FINISH_REASONS, excluded_refs
 from qr_llm_evals.store.store import RunStore
 
@@ -75,6 +89,13 @@ INCOMPLETE_FIELD = "group_incomplete"
 ERROR_FIELD = "group_error"
 #: The field of a judge's score in a merged row, as in the analysis.
 JUDGE_SCORE_FIELD = "judge_score"
+#: Exceptions of a group function that say a package or a stored file is missing on this
+#: machine, by class name. They say nothing about the replies, so the group stays open.
+UNAVAILABLE = frozenset(
+    {"MetricsUnavailable", "AssetMissing", "ImportError", "ModuleNotFoundError"}
+)
+#: The checkpoints each card's group values were computed with, in the run folder.
+GROUP_CHECKPOINTS_FILE = "group_checkpoints.json"
 #: Resamples, level and seed of the bootstrap interval of a per-arm value.
 BOOTSTRAP_RESAMPLES = 1000
 BOOTSTRAP_LEVEL = 0.95
@@ -96,6 +117,52 @@ class CardPlan:
     k: int
     tolds: Sequence[str | None]
     judge_id: str | None = None
+
+
+def card_plans(
+    store: RunStore,
+    study: StudyConfig,
+    cards: Mapping[str, EvalCard],
+    *,
+    task_for: Callable[[EvalCard], LoadedTask] | None = None,
+    repo_root: Path | None = None,
+) -> list[CardPlan]:
+    """One plan per available arm and eval of the study that has a group function.
+
+    The items, the repetitions and the told conditions are derived as the
+    generation phase derives them, so a group is the replies that phase planned.
+    """
+    load = task_for or (lambda card: load_task_module(card, repo_root))
+    arm_ids = [arm.id for arm in study.arms if arm.availability == "available"]
+    plans: list[CardPlan] = []
+    for selection in study.cards:
+        card = cards.get(selection.card_id)
+        if card is None or card.engine != "thin" or not card.generates:
+            continue
+        if card.status != "implemented":
+            continue
+        task = load(card)
+        if not (task.has_group_scores or task.has_arm_scores):
+            continue
+        judge_id = judge_id_for(card, study.judge) if card.judge.kind == "llm" else None
+        for arm_id in arm_ids:
+            items = select_items(
+                task.build_items(run_store=store, arm_id=arm_id, arm_ids=arm_ids),
+                card,
+                selection.overrides,
+            )
+            plans.append(
+                CardPlan(
+                    arm_id=arm_id,
+                    card=card,
+                    task=task,
+                    items=items,
+                    k=effective_k(card, selection.overrides),
+                    tolds=told_conditions(card),
+                    judge_id=judge_id,
+                )
+            )
+    return plans
 
 
 def _numbers(values: Mapping[str, Any]) -> dict[str, float | int | None]:
@@ -313,6 +380,8 @@ class GroupPhase:
         """The stored row of one computed group."""
         if "error" in result:
             name = str(result["error"])
+            if name in UNAVAILABLE:
+                return {"sample_ref": ref, INCOMPLETE_FIELD: f"unavailable: {name}"}
             logger.warning("group_scores() failed for %s: %s", ref, name)
             message = self._redact(f"{name}: {result.get('message', '')}")
             return {"sample_ref": ref, ERROR_FIELD: message}
@@ -397,13 +466,39 @@ class GroupPhase:
             else:
                 result = outcome
             row = self._row(carrier, result)
+            if isinstance(row.get(INCOMPLETE_FIELD), str):
+                counts["incomplete"] += 1
+                if incomplete.get(carrier) != row[INCOMPLETE_FIELD]:
+                    append_jsonl(files.scores_jsonl(GROUP_SCORER), row)
+                continue
             append_jsonl(files.scores_jsonl(GROUP_SCORER), row)
             counts["failed" if ERROR_FIELD in row else "computed"] += 1
             if time.monotonic() - last >= PROGRESS_EVERY_S:
                 last = time.monotonic()
                 self._emit(plan, total - len(pending) + index + 1, total)
+        if counts["computed"]:
+            self._note_checkpoints(plan.card.id)
         self._emit(plan, total, total, **counts)
         return counts
+
+    def _note_checkpoints(self, card_id: str) -> None:
+        """Name the checkpoints a card's group values were computed with, once per card."""
+        used = [
+            {"id": model.id, "repo": model.repo, "revision": model.revision}
+            for model in load_catalogue().models
+            if card_id in model.cards
+        ]
+        if not used:
+            return
+        path = self._store.run_dir.path / GROUP_CHECKPOINTS_FILE
+        stored: dict[str, Any] = {}
+        if path.is_file():
+            try:
+                stored = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError:
+                stored = {}
+        if stored.get(card_id) != used:
+            write_json(path, {**stored, card_id: used})
 
     # ── per-arm values ────────────────────────────────────────────────────
 

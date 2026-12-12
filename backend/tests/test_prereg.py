@@ -713,17 +713,15 @@ def test_designed_document_promises_no_outcome_the_harness_does_not_compute() ->
             and not ENDPOINT_META[(card_id, endpoint)].executable
             and not ENDPOINT_META[(card_id, endpoint)].descriptive
         ]
-        # The outcomes that need a model to group the replies are among them.
-        assert {
-            ("novelty_bench", "distinct_k"),
-            ("creative_diversity", "vendi_embed"),
-            ("semantic_entropy_sqa", "semantic_entropy"),
-        } <= set(not_computed)
+        # The outcome that runs through Inspect and is grouped by a classifier is among them.
+        assert ("novelty_bench", "distinct_k") in not_computed
         # What the group phase of a run computes is listed with the exploratory outcomes.
         for card_id, endpoint in (
             ("unpredictabench", "ks100_pass_rate"),
             ("sentience_statements", "cross_negation_consistency"),
             ("moralchoice_consistency", "action_entropy"),
+            ("creative_diversity", "vendi_embed"),
+            ("semantic_entropy_sqa", "semantic_entropy"),
         ):
             line = next(
                 line

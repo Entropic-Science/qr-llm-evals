@@ -19,7 +19,13 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from qr_llm_evals.assets.catalogue import Catalogue, load_catalogue
-from qr_llm_evals.assets.store import assets_dir, dataset_installed, nltk_present, operator_path
+from qr_llm_evals.assets.store import (
+    assets_dir,
+    dataset_installed,
+    model_dir,
+    nltk_present,
+    operator_path,
+)
 from qr_llm_evals.cards.loader import REPO_ROOT
 from qr_llm_evals.cards.prerequisites import (
     ASSET_NEEDED_FOR,
@@ -94,6 +100,18 @@ def missing_prerequisites(
                         name=resource.id,
                         needed_for=ASSET_NEEDED_FOR["nltk_data"],
                         fix=_fetch(resource.id),
+                    )
+                )
+        for model in catalogue.models:
+            checkpoint = model_dir(model.repo, model.revision, root=root) / "config.json"
+            if card in model.cards and not checkpoint.is_file():
+                found.append(
+                    MissingPrerequisite(
+                        card=card,
+                        kind="checkpoint",
+                        name=model.id,
+                        needed_for=ASSET_NEEDED_FOR["checkpoint"],
+                        fix=_fetch(model.id),
                     )
                 )
         for package in PACKAGES.get(card, ()):

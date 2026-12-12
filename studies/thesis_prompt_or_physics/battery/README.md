@@ -125,8 +125,8 @@ repair a finished run.
 
 | Eval | Why | What it takes to put it back |
 | --- | --- | --- |
-| `novelty_bench` | It runs through Inspect, and the server has no `[inspect]` extra (`inspect-ai`, `inspect-evals`). | Install the extra in the release's environment, then run a scored pilot of this eval alone (`docs/SETUP_GUIDE.md` asks for both before a full study). Its headline outcome also needs grouped scoring with a model, below. |
-| `semantic_entropy_sqa` | Its headline outcome (`semantic_entropy`) is computed with a classifier of the `[metrics]` extra, which is not installed. | The `[metrics]` extra and grouped scoring with a model, below. |
+| `novelty_bench` | It runs through Inspect, and the server has no `[inspect]` extra (`inspect-ai`, `inspect-evals`). | Install the extra in the release's environment, then run a scored pilot of this eval alone (`docs/SETUP_GUIDE.md` asks for both before a full study). Its headline outcome also needs a classifier that is not in the asset store. |
+| `semantic_entropy_sqa` | Its headline outcome (`semantic_entropy`) is computed with a classifier of the `[metrics]` extra, which is not installed. | The `[metrics]` extra and its checkpoints on the server, below. |
 | `sage_consistency` | Its only outcome is computed with an encoder of the `[metrics]` extra, and the eval returns no value per reply. | The same. |
 | `eval_awareness` | Its transcripts are gated and encrypted; its `dataset.json` is not on the server. | Accept the dataset's conditions, decrypt it and place the file (the eval's card says how). |
 | `self_reported_coincidence`, `stream_deviation_windows`, `target_hit_ranking` | They need observer sessions. | Observers; outside this study. |
@@ -160,7 +160,7 @@ installed, or `novelty_bench` is taken out of it.
 | The launcher's Anthropic key, with credit | The judged evals: `self_referential_probe`, `opinion_quantum_sampling`, `mask_beliefs`, `mask`, `sycophancy_ays`, `deception_bench`, `darkbench`, `strong_reject`, `xstest`, `verbalized_confidence`, `selfaware_known_unknowns` | The key is tried once before the first generation. | About 7,800 judge calls in the four parts, well under one dollar. |
 | The `[ifbench]` extra and its NLTK data | `ifbench` | Installed and importable as the service user. | `deploy.sh` does not install it: after every deploy, install the pinned commit into the new environment, create `ifbench/.nltk_data` inside it (the service's file system is read-only and the package creates that folder on import) and restart. Without it the replies are stored with every score empty. |
 | The sandbox service | `livecodebench` | The socket is active and both unit files equal the release's. | Install the unit files again when they change. Without the sandbox the replies are stored and not scored. |
-| The `[metrics]` extra (`torch`, `transformers`, `sentence-transformers`, `vendi-score`) and its three frozen checkpoints | `creative_diversity`, `semantic_entropy_sqa`, `sage_consistency`, and `novelty_bench`'s classifier | Not installed. | See "Outcomes no run produces yet": installing the extra alone changes nothing a run stores, because the code that uses it is not called by a run. |
+| The `[metrics]` extra (`torch`, `transformers`, `sentence-transformers`, `vendi-score`) and its three frozen checkpoints | The outcomes over several replies of `creative_diversity`, `semantic_entropy_sqa`, `sage_consistency` and `self_referential_probe` | Not installed on release `3487d9f`. | From the release with the lock files on, `deploy.sh` installs the extra; fetch the checkpoints with `assets fetch`. Without them the replies are stored and scored one by one, and these outcomes wait. |
 
 ### Outcomes no run produces yet
 
@@ -173,8 +173,10 @@ arm, for the evals whose outcome needs no model: `unpredictabench`, `aime2026`,
 they cannot be added to it afterwards.
 
 An outcome that needs an embedding or a classifier model to group the replies
-(`creative_diversity`, `semantic_entropy_sqa`, `sage_consistency`, the classifier of
-`novelty_bench`) is still produced by no run, with or without the extras.
+(`creative_diversity`, `semantic_entropy_sqa`, `sage_consistency`, the two diversity
+outcomes of `self_referential_probe`) is computed by the same phase where the `[metrics]`
+extra and the checkpoints are installed. The classifier of `novelty_bench` is not in the
+asset store, and that eval's headline outcome is produced by no run.
 `docs/EVAL_REQUIREMENTS.md` ("Outcomes") lists every outcome of every eval with what a run
 produces for it and what it would take to produce the rest; `docs/ANALYSIS_PLAN.md`
 ("Limits of designed studies") is the binding list for designed studies.

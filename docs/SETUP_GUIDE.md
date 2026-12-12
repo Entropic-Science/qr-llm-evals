@@ -126,7 +126,13 @@ file may instead lie in the checkout at
 `xstest`, `strong_reject`, `darkbench` and `eval_awareness` are scored by the
 study judge, so a study that selects one of them needs the Anthropic key at
 launch like every judged eval. `sage_consistency` needs the `[metrics]` extra
-for its score (`evals/sage_consistency/README.md`).
+and its checkpoint for its score (`evals/sage_consistency/README.md`), which
+the group phase of a run computes; so do the diversity outcomes of
+`creative_diversity`, `semantic_entropy_sqa` and `self_referential_probe`.
+Without them the replies are stored and scored one by one, and those
+outcomes have no value. After the pieces are installed, run
+`python -m qr_llm_evals.runner.groups <run_id>` as the service user on a complete run: it
+computes the groups that are still open and nothing else.
 
 Three evals come as a pair of cards, because they ask the model twice and the
 runner sends one request per sample. The first card writes the replies the
@@ -209,7 +215,7 @@ release's environment with `scripts/install-extras.sh`:
 | `requirements-analysis.lock` | matplotlib, statsmodels | the analysis figures |
 | `requirements-mask.lock` | pyarrow | `mask_beliefs`, `mask` |
 | `requirements-inspect.lock` | Inspect AI and the dependencies of inspect-evals | `novelty_bench` |
-| `requirements-metrics.lock` | torch (CPU build), transformers, sentence-transformers, vendi-score | the text metrics of `creative_diversity`, `semantic_entropy_sqa` and `sage_consistency` |
+| `requirements-metrics.lock` | torch (CPU build), transformers, sentence-transformers, vendi-score | the text metrics of `creative_diversity`, `semantic_entropy_sqa`, `sage_consistency` and `self_referential_probe` |
 | `requirements-ifbench.lock` | the dependencies of the IFBench verifier | `ifbench` |
 | `requirements-git.lock` | inspect-evals, the IFBench verifier and model_equality_testing, each at one git commit | the three above |
 

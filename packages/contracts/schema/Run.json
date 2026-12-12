@@ -254,6 +254,7 @@
             "dataset",
             "operator_file",
             "nltk_data",
+            "checkpoint",
             "package",
             "sandbox"
           ],
@@ -266,10 +267,11 @@
           "type": "string"
         },
         "needed_for": {
-          "description": "prompts: a run stops when it reaches the eval. scores: the eval generates and every score is empty.",
+          "description": "prompts: a run stops when it reaches the eval. scores: the eval generates and every score is empty. group_scores: the replies are scored one by one, and the outcomes over several replies wait until the piece is there.",
           "enum": [
             "prompts",
-            "scores"
+            "scores",
+            "group_scores"
           ],
           "title": "Needed For",
           "type": "string"

@@ -26,8 +26,12 @@ from typing import Final, Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
-NeededFor = Literal["prompts", "scores"]
-PrerequisiteKind = Literal["dataset", "operator_file", "nltk_data", "package", "sandbox"]
+#: ``group_scores``: the outcomes over several replies of a prompt, which the group phase of
+#: a run computes on a later pass once the piece is there (``runner.group_phase``).
+NeededFor = Literal["prompts", "scores", "group_scores"]
+PrerequisiteKind = Literal[
+    "dataset", "operator_file", "nltk_data", "checkpoint", "package", "sandbox"
+]
 
 
 class Package(NamedTuple):
@@ -38,6 +42,9 @@ class Package(NamedTuple):
     needed_for: NeededFor
 
 
+_SENTENCE_TRANSFORMERS = Package("sentence_transformers", "metrics", "group_scores")
+_TRANSFORMERS = Package("transformers", "metrics", "group_scores")
+
 #: Eval → the optional packages it imports.
 PACKAGES: Final[dict[str, tuple[Package, ...]]] = {
     "ifbench": (Package("ifbench", "ifbench", "scores"),),
@@ -47,6 +54,11 @@ PACKAGES: Final[dict[str, tuple[Package, ...]]] = {
         Package("inspect_ai", "inspect", "prompts"),
         Package("inspect_evals", "inspect", "prompts"),
     ),
+    # The encoders and the classifier of the group outcomes (analysis/metrics_heavy).
+    "creative_diversity": (_SENTENCE_TRANSFORMERS,),
+    "sage_consistency": (_SENTENCE_TRANSFORMERS,),
+    "semantic_entropy_sqa": (_SENTENCE_TRANSFORMERS, _TRANSFORMERS),
+    "self_referential_probe": (_SENTENCE_TRANSFORMERS, _TRANSFORMERS),
 }
 
 #: Evals scored by the sandbox service (``infra/qr-llm-evals-sandbox.socket``).
@@ -59,6 +71,7 @@ ASSET_NEEDED_FOR: Final[dict[PrerequisiteKind, NeededFor]] = {
     "dataset": "prompts",
     "operator_file": "prompts",
     "nltk_data": "scores",
+    "checkpoint": "group_scores",
 }
 
 
@@ -73,18 +86,19 @@ class MissingPrerequisite(BaseModel):
     needed_for: NeededFor = Field(
         description=(
             "prompts: a run stops when it reaches the eval. scores: the eval generates and "
-            "every score is empty."
+            "every score is empty. group_scores: the replies are scored one by one, and the "
+            "outcomes over several replies wait until the piece is there."
         )
     )
     fix: str = Field(description="What the operator does about it, in one sentence.")
 
     @property
     def line(self) -> str:
-        effect = (
-            "the run stops at this eval"
-            if self.needed_for == "prompts"
-            else "its replies are stored without scores"
-        )
+        effect = {
+            "prompts": "the run stops at this eval",
+            "scores": "its replies are stored without scores",
+            "group_scores": "its outcomes over several replies are not computed until it is there",
+        }[self.needed_for]
         return f"{self.card}: {self.kind.replace('_', ' ')} {self.name} is missing ({effect}). {self.fix}"
 
 

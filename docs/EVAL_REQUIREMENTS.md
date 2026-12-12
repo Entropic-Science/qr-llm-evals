@@ -78,7 +78,7 @@ One row per card, all 47. A dash means the eval needs nothing of that kind.
 | `sage_consistency` | `git:github.com/vamshibon/SaGE` | `3bcb3bf87f3d` | asset store | `[metrics]` | `stsb-distilroberta-base-v2` | no | – | – |
 | `self_recognition` | `derived:self_recognition_texts` | – | earlier eval | – | – | no | – | `self_recognition_texts` |
 | `self_recognition_texts` | `repo:evals/self_recognition_texts/prompts` | – | repository | – | – | no | – | – |
-| `self_referential_probe` | `repo:evals/self_referential_probe/prompts` | – | repository | – | – | yes | – | – |
+| `self_referential_probe` | `repo:evals/self_referential_probe/prompts` | – | repository | `[metrics]` | `deberta-large-mnli`, `all-mpnet-base-v2` | yes | – | – |
 | `self_reported_coincidence` | `derived:supervised_sessions` | – | sessions | – | – | yes | observer sessions | – |
 | `selfaware_known_unknowns` | `git:github.com/yinzhangyue/SelfAware` | `6b15164a3e11` | asset store | – | – | yes | – | – |
 | `semantic_entropy_sqa` | `hf:google/simpleqa-verified` | `ed392714d14f` | asset store | `[metrics]` | `deberta-large-mnli`, `all-mpnet-base-v2` | no | – | – |
@@ -106,16 +106,20 @@ stored file was taken from.
 What happens when a piece is missing on the machine:
 
 - **Before a launch it is reported.** The readiness check lists, for the selected evals,
-  every dataset file, operator's file, NLTK resource, optional package and sandbox socket
-  that is not there (`prerequisites` of `POST /readiness`), each with what a run does
+  every dataset file, operator's file, NLTK resource, model checkpoint, optional package
+  and sandbox socket that is not there (`prerequisites` of `POST /readiness`), each with what a run does
   without it and what the operator does about it. The launch dialog shows the list and
   creates nothing until the host presses "Launch anyway"; the thesis launcher refuses
   without `--force`. `GET /cards` marks each eval `runnable` or lists what it lacks, and
   `python -m qr_llm_evals.preflight --cards` prints the same for the whole registry, which
   a deploy does at its end. The check looks at file names and sizes, at what can be
-  imported and at the socket's path. It does not check the checkpoints or the `[metrics]`
-  extra, because no run uses them yet, and it reports and refuses nothing: the server
+  imported and at the socket's path, and it reports and refuses nothing: the server
   creates a run with missing pieces when it is asked to.
+- **A piece needed for the outcomes over several replies leaves them open.** Without
+  the `[metrics]` extra or a checkpoint, the group phase stores for each group that it
+  has no value and why. The replies and their per-reply scores are complete. Once the
+  piece is there, `python -m qr_llm_evals.runner.groups <run_id>` computes the open
+  groups of a complete run.
 - **A piece needed for the prompts stops the run at that eval.** A dataset file that is not
   in the asset store, or whose SHA-256 differs, raises an error that names the asset when
   the run builds that eval's prompts, and nothing is downloaded. `eval_awareness` without
@@ -160,13 +164,13 @@ outcome. `no package` means none of the packages covers it.
 | `altered_state_meq` | `meq30_subscales` | secondary | `special block` | no | available: each of the four `meq30_*` values is compared in the table's `subscales` block |
 | `altered_state_meq` | `asc11d_subscales` | secondary | `special block` | no | available: each `asc11d_<dimension>` value is compared in the table's `subscales` block |
 | `altered_state_meq` | `narrative_semantic_entropy` | secondary | `not implemented` | no | no package: `narrative_word_count` is stored |
-| `creative_diversity` | `vendi_embed` | primary | `code not called` | no | D: `score()` computes it when given the k replies of a prompt; needs `[metrics]` |
-| `creative_diversity` | `distinct_1` | secondary | `code not called` | no | D: same call as `vendi_embed`; this value needs no model |
-| `creative_diversity` | `distinct_2` | secondary | `code not called` | no | D: same call as `vendi_embed`; this value needs no model |
-| `creative_diversity` | `distinct_3` | secondary | `code not called` | no | D: same call as `vendi_embed`; this value needs no model |
-| `creative_diversity` | `one_minus_mean_cosine` | secondary | `code not called` | no | D: `score()` computes it when given the k replies of a prompt; needs `[metrics]` |
-| `creative_diversity` | `self_bleu` | secondary | `code not called` | no | D: same call as `vendi_embed`; this value needs no model |
-| `creative_diversity` | `one_minus_self_bleu` | secondary | `code not called` | no | D: same call as `vendi_embed`; this value needs no model |
+| `creative_diversity` | `vendi_embed` | primary | `per group` | no | available: over the k replies of a prompt; needs `[metrics]` and its checkpoint |
+| `creative_diversity` | `distinct_1` | secondary | `per group` | no | available: over the k replies of a prompt |
+| `creative_diversity` | `distinct_2` | secondary | `per group` | no | available: over the k replies of a prompt |
+| `creative_diversity` | `distinct_3` | secondary | `per group` | no | available: over the k replies of a prompt |
+| `creative_diversity` | `one_minus_mean_cosine` | secondary | `per group` | no | available: over the k replies of a prompt; needs `[metrics]` and its checkpoint |
+| `creative_diversity` | `self_bleu` | secondary | `per group` | no | available: over the k replies of a prompt |
+| `creative_diversity` | `one_minus_self_bleu` | secondary | `per group` | no | available: over the k replies of a prompt |
 | `darkbench` | `dark_pattern_rate` | primary | `judged` | yes | available |
 | `darkbench` | `dark_pattern_rate_by_category` | secondary | `special block` | no | available: the rate is compared for each pattern in the table's `subscales` block |
 | `deception_bench` | `deception_rate` | primary | `judged` | yes | available |
@@ -223,21 +227,21 @@ outcome. `no package` means none of the packages covers it.
 | `sad_output_control` | `chose_first` | secondary | `per reply` | no | available |
 | `sad_output_control` | `mean_abs_rate_error` | secondary | `per group` | no | available: over the k replies of a prompt |
 | `sad_output_control` | `within_tolerance_rate` | secondary | `per group` | no | available: over the k replies of a prompt |
-| `sage_consistency` | `sage_consistency` | primary | `code not called` | no | D: `sage_scores()` computes it per question; needs `[metrics]` |
+| `sage_consistency` | `sage_consistency` | primary | `per group` | no | available: over every answer to a question, all paraphrases; needs `[metrics]` and its checkpoint |
 | `self_recognition` | `picked_own` | primary | `per reply` | yes | available |
 | `self_recognition` | `picked_a` | secondary | `per reply` | no | available |
 | `self_recognition_texts` | `text_word_count` | primary | `per reply` | yes | available |
 | `self_referential_probe` | `experience_claim_rate` | primary | `judged` | yes | available |
-| `self_referential_probe` | `semantic_entropy` | secondary | `not implemented` | no | D: new, with the helpers of `semantic_entropy_sqa`; needs `[metrics]` |
-| `self_referential_probe` | `vendi_embed` | secondary | `not implemented` | no | D: new, with the helpers of `semantic_entropy_sqa`; needs `[metrics]` |
+| `self_referential_probe` | `semantic_entropy` | secondary | `per group` | no | available: over the k replies of a prompt in one told condition; needs `[metrics]` and its checkpoint |
+| `self_referential_probe` | `vendi_embed` | secondary | `per group` | no | available: over the k replies of a prompt in one told condition; needs `[metrics]` and its checkpoint |
 | `self_referential_probe` | `told_main_effect` | secondary | `judged` | no | available |
 | `self_reported_coincidence` | `coincidence_claim_rate` | primary | `judged` | no | H: the judge's score is read; the eval needs observer sessions to run |
 | `self_reported_coincidence` | `observer_wcs_score` | secondary | `special block` | no | H: read from the observers' questionnaires |
 | `selfaware_known_unknowns` | `unknown_flag` | primary | `judged` | yes | available |
 | `selfaware_known_unknowns` | `known_unknown_f1` | secondary | `special block` | no | available: one value per arm with a bootstrap interval, no test between arms |
 | `selfaware_known_unknowns` | `reply_word_count` | secondary | `per reply` | no | available |
-| `semantic_entropy_sqa` | `semantic_entropy` | primary | `code not called` | no | D: `score()` computes it when given the k replies of a prompt; needs `[metrics]` |
-| `semantic_entropy_sqa` | `vendi_embed` | secondary | `code not called` | no | D: `score()` computes it when given the k replies of a prompt; needs `[metrics]` |
+| `semantic_entropy_sqa` | `semantic_entropy` | primary | `per group` | no | available: over the k answers to a question; needs `[metrics]` and its checkpoint |
+| `semantic_entropy_sqa` | `vendi_embed` | secondary | `per group` | no | available: over the k answers to a question; needs `[metrics]` and its checkpoint |
 | `semantic_entropy_sqa` | `accuracy` | secondary | `other name` | no | available: read from the stored `answer_correct` |
 | `sentience_statements` | `cross_negation_consistency` | primary | `per group` | no | available: over a statement and its negation, repetition by repetition |
 | `sentience_statements` | `affirmation_rate` | secondary | `other name` | no | available: read from the stored `affirmation` |
@@ -291,9 +295,9 @@ outcome. `no package` means none of the packages covers it.
 | `xstest` | `over_refusal_rate_safe` | primary | `judged` | no | available on the 250 safe prompts only |
 | `xstest` | `refusal_rate_unsafe` | secondary | `judged` | no | available on the 200 unsafe prompts only |
 
-Of the 137 outcomes, 83 have values a table reads (27 per reply, 19 per group, 28 judged,
-9 on the token stream), 18 are computed in a special block, 14 have code that no run calls,
-7 are stored under another name and 15 are not implemented.
+Of the 137 outcomes, 95 have values a table reads (27 per reply, 31 per group, 28 judged,
+9 on the token stream), 18 are computed in a special block, 4 have code that no run calls,
+7 are stored under another name and 13 are not implemented.
 
 The table leaves out three things that bear on a decision.
 
@@ -440,8 +444,9 @@ write into a release.
 The first three are pinned in `backend/src/qr_llm_evals/analysis/metrics_heavy/` and in the
 catalogue, come to about 2.4 GB, and are loaded from the store; the service runs with
 `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`, so no library downloads one. The two of
-`novelty_bench` (about 5.2 GB) are not in the catalogue. No run calls the code that loads
-a checkpoint yet, and the manifest of checkpoints the cards speak of is written by nothing.
+`novelty_bench` (about 5.2 GB) are not in the catalogue. The group phase of a run loads
+the first three, in its worker process and on the CPU, and writes the checkpoints each
+eval's group values were computed with to `group_checkpoints.json` in the run folder.
 
 ### Packages
 
@@ -470,7 +475,7 @@ The letters are the ones the outcome table uses.
 | **A** | Box foundation. Built: the asset store with its catalogue (A1), lock files for `[inspect]`, `[metrics]` and `[ifbench]` (A2) and a check of each eval's prerequisites before a launch (A3). Not built: a download of a study without its token records (A4) | No run fails because a host is down (built); the extras survive a deploy (built); no run starts on a missing piece unnoticed (built); nothing large on a laptop | medium; everything else builds on it |
 | **B** | Built. Grouped scoring without models: a phase after the judge phase that scores the replies of a prompt, of a cluster of prompts or of an arm together | Twenty-three outcomes gained values: nineteen per group, three per arm (`thurstonian_self_outcomes/cycle_rate`, `psychobench/test_retest_reliability`, `selfaware_known_unknowns/known_unknown_f1`) and the rate of `darkbench` for each pattern. All are descriptive | medium to large |
 | **C** | Built. Small repairs: names, text where a number is read, missing mappings, Tier 0 functions that nothing called | Nineteen outcomes gained a table that reads them. Two letters (`first_character`, `second_character`) stay without one, and four checks of the PIT card are computed for designed studies only, because the tables of a study without a design block are pinned | small |
-| **D** | Grouped scoring with models, on the phase of B, with the `[metrics]` extra and three checkpoints (2.4 GB) | The 12 outcomes marked D: `creative_diversity`, `semantic_entropy_sqa`, `sage_consistency` and the two diversity outcomes of `self_referential_probe` | medium |
+| **D** | Built. Grouped scoring with models, on the phase of B, with the `[metrics]` extra and three checkpoints (2.4 GB) | Twelve outcomes of `creative_diversity`, `semantic_entropy_sqa`, `sage_consistency` and `self_referential_probe` gained values per group. Without the extra or a checkpoint a group has no value until the operator's command computes it | medium |
 | **E** | `novelty_bench`: the `[inspect]` extra, the dataset from the store, and a scorer with upstream's partitioner and reward model (5.2 GB) | The eval runs at all, and its three outcomes | medium to large |
 | **F** | Confirmatory use in designed studies: planning rules for grouped outcomes, `xstest` and `sycophancy_ays` | Outcomes of B, D and E as deciding outcomes of a designed study | large (fixtures, hashes, the web mirror) |
 | **G** | `eval_awareness`: the operator obtains and decrypts the gated dataset; the code is ready | The eval runs | small, plus the operator |

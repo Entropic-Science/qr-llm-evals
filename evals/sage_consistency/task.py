@@ -189,3 +189,28 @@ def sage_scores(
         ),
         "sage_consistency_by_question": by_question,
     }
+
+
+def group_key(item: Mapping[str, Any]) -> str:
+    """A question is one group: its paraphrases are scored together."""
+    return str(item["question_id"])
+
+
+def _similarity() -> Callable[[Sequence[str]], Matrix]:
+    from qr_llm_evals.analysis.metrics_heavy.sage import cosine_matrix
+
+    return cosine_matrix
+
+
+def group_scores(replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]) -> dict[str, Any]:
+    """Every answer to one question, over its paraphrases and repetitions.
+
+    Called once for each question that has all its replies (``runner.group_phase``).
+    The score needs the frozen encoder of the ``[metrics]`` extra; without it
+    this raises, and the group is computed on a later pass. No value when
+    fewer than two answers have text.
+    """
+    kept = [text for reply in replies if (text := str(reply.get("text", ""))).strip()]
+    if len(kept) < 2:
+        return {"sage_consistency": None}
+    return {"sage_consistency": graph_score(_similarity()(kept))}
