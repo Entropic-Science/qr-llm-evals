@@ -1350,8 +1350,10 @@ removed, and the run does not continue by itself.
    in that interval is refused.
 
 Only the host can go on from there, with Resume or Abort. Both need the run's
-host token. Abort is final: an aborted run cannot be resumed, and through the
-API only a complete run is analysed.
+host token. Abort is final: an aborted run cannot be resumed and never gives a
+result of the study. Through the API it gets a partial analysis only, which
+is labelled as not a result ("Partial analysis of a run that did not
+complete").
 
 Resume after a stop always starts a new pass over the run:
 
