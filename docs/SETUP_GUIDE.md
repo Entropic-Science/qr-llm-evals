@@ -101,7 +101,12 @@ HTTPS to `huggingface.co`, `raw.githubusercontent.com` and
 download five times, and stores a file only when its size and SHA-256 are the
 catalogue's. Name ids to fetch some assets only (`fetch aime2026 xstest`);
 `list` prints every id with its state. The dataset files come to 161 MB and the
-three checkpoints to 2.4 GB. Fetching a checkpoint uses `huggingface_hub` and
+three checkpoints to 2.4 GB: a checkpoint is stored in the one format the
+harness loads (PyTorch, `model.safetensors` where the repository has it), not
+in the ONNX, OpenVINO, TensorFlow and Flax copies the repositories also
+publish. A store filled by a release before 12 December 2026 holds those
+copies too, 8.4 GB in all; nothing reads them, and `verify` still expects the
+files it recorded then. Fetching a checkpoint uses `huggingface_hub` and
 fetching the four NLTK resources uses `nltk`; both are in the release's
 environment (`requirements-metrics.lock`, `requirements-ifbench.lock`).
 
