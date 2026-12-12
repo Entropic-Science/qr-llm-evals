@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HALTS, SUMMARIES, halt, runView } from "../components/run/checks-fixture";
-import { clearHostToken, setHostToken } from "../lib/host-token";
+import { setHostToken } from "../lib/host-token";
 import { eventSummary, freezeText, Run } from "./Run";
 
 const RUN_ID = "run-fixture";
@@ -14,7 +14,12 @@ class FakeEventSource {
   private listeners = new Map<string, ((event: unknown) => void)[]>();
   constructor(readonly url: string | URL) { FakeEventSource.instances.push(this); }
   addEventListener(type: string, listener: (event: unknown) => void) { this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]); }
-  close() { /* nothing to release */ }
+  closed = false;
+  readyState = 1;
+  close() { this.closed = true; }
+  /** The connection is there (again), or lost with the browser trying again by itself. */
+  open() { for (const listener of this.listeners.get("open") ?? []) listener({}); }
+  fail() { for (const listener of this.listeners.get("error") ?? []) listener({}); }
   /** True when the page listens for this event type at all. */
   listensFor(type: string) { return (this.listeners.get(type) ?? []).length > 0; }
   emit(type: string, data: unknown) { for (const listener of this.listeners.get(type) ?? []) listener({ data: JSON.stringify(data), lastEventId: "" }); }
@@ -55,7 +60,7 @@ beforeEach(() => {
   vi.stubGlobal("EventSource", FakeEventSource);
   mockApi();
 });
-afterEach(() => { cleanup(); clearHostToken(RUN_ID); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); window.sessionStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("Run page: stopped by a check", () => {
   it("shows the notice of an open stop beside the run controls", async () => {
@@ -156,7 +161,7 @@ describe("Run page: stopped by a check", () => {
     expect(within(notice).getByText("Supply a judge key")).toBeInTheDocument();
     expect(screen.getAllByLabelText("Provider key")).toHaveLength(1);
     cleanup();
-    clearHostToken(RUN_ID);
+    window.sessionStorage.clear();
     renderRun();
     const viewed = await screen.findByRole("alert", { name: "Stopped by a check" });
     expect(screen.queryByLabelText("Provider key")).not.toBeInTheDocument();
@@ -173,6 +178,109 @@ describe("Run page: stopped by a check", () => {
     expect(screen.getAllByLabelText("Provider key")).toHaveLength(1);
     expect(within(notice).queryByLabelText("Provider key")).not.toBeInTheDocument();
     expect(screen.getByText("Provider keys required")).toBeInTheDocument();
+  });
+});
+
+describe("Run page: the event stream", () => {
+  const status = () => within(screen.getByRole("region", { name: "Recent activity" })).getByRole("status");
+  const runReads = (mock: ReturnType<typeof mockApi>) => mock.mock.calls.filter(([url]) => String(url).endsWith(`/runs/${RUN_ID}`)).length;
+  const cell = () => screen.getByRole("table", { name: "Progress by arm and evaluation card" }).querySelector(".progress-cell__count")?.textContent;
+  const counts = (done: number) => ({ by_arm: { qrng: { by_card: { poetry: { done, total: 8, aborted: 0 } } } } });
+
+  it.each(["complete", "aborted"] as const)("opens no stream for a run that is %s, and says the stream has ended", async (state) => {
+    served.view = runView({ state });
+    renderRun();
+    expect(await screen.findByText(`This run is ${state}, so it sends no more events. The run record above is what was stored.`)).toBeInTheDocument();
+    expect(status()).toHaveTextContent("ended");
+    expect(FakeEventSource.instances).toHaveLength(0);
+  });
+
+  it("closes the stream when the run ends and opens no other", async () => {
+    renderRun();
+    expect(await screen.findByText("running")).toBeInTheDocument();
+    act(() => source().open());
+    expect(status()).toHaveTextContent("live");
+    served.view = runView({ state: "complete", study_id: "study" });
+    act(() => source().emit("run.state", { run_id: RUN_ID, state: "complete", at: "2026-11-22T13:00:00Z" }));
+    expect(await screen.findByText("Keep your own copy")).toBeInTheDocument();
+    expect(source().closed).toBe(true);
+    expect(status()).toHaveTextContent("ended");
+    // The server ends the stream after that state. The page does not take it for a lost connection.
+    act(() => source().fail());
+    expect(status()).toHaveTextContent("ended");
+    expect(FakeEventSource.instances).toHaveLength(1);
+  });
+
+  it("opens the stream again when a finished run is analysed", async () => {
+    setHostToken(RUN_ID, "host-token");
+    served.view = runView({ state: "complete", study_id: "study" });
+    renderRun();
+    const analyse = await screen.findByRole("button", { name: "Analyse on the server" });
+    expect(FakeEventSource.instances).toHaveLength(0);
+    served.view = runView({ state: "analysing", study_id: "study" });
+    fireEvent.click(analyse);
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    expect(await screen.findByText("analysing")).toBeInTheDocument();
+  });
+
+  it("does not read the record again for a lost connection, and reads it once when the stream is back", async () => {
+    const fetchMock = mockApi();
+    renderRun();
+    expect(await screen.findByText("running")).toBeInTheDocument();
+    act(() => source().open());
+    const before = runReads(fetchMock);
+    for (let attempt = 0; attempt < 5; attempt += 1) act(() => source().fail());
+    expect(status()).toHaveTextContent("reconnecting");
+    // A lost connection is not an event of the runner, so the list has nothing for it.
+    expect(screen.queryByText("runner error")).not.toBeInTheDocument();
+    await new Promise((done) => setTimeout(done, 20));
+    expect(runReads(fetchMock)).toBe(before);
+    act(() => source().open());
+    expect(status()).toHaveTextContent("live");
+    await waitFor(() => expect(runReads(fetchMock)).toBe(before + 1));
+  });
+
+  it("keeps the counts of the stream when the record read again has none", async () => {
+    // The record of a run under way holds the counts of its last change of state: none yet.
+    const fetchMock = mockApi();
+    renderRun();
+    expect(await screen.findByText("Progress is unavailable until the runner reports its first work unit.")).toBeInTheDocument();
+    act(() => source().emit("run.progress", { done: 3, total: 8, ...counts(3) }));
+    expect(cell()).toBe("3 / 8");
+    const before = runReads(fetchMock);
+    // A state event has the record read again, and the record still has no counts.
+    act(() => source().emit("run.state", { run_id: RUN_ID, state: "running", at: "2026-11-22T13:00:00Z" }));
+    await waitFor(() => expect(runReads(fetchMock)).toBeGreaterThan(before));
+    await new Promise((done) => setTimeout(done, 20));
+    expect(cell()).toBe("3 / 8");
+    // A record that is further along is taken.
+    served.view = runView({ state: "paused", progress: counts(5) });
+    act(() => source().emit("run.state", { run_id: RUN_ID, state: "paused", at: "2026-11-22T13:05:00Z" }));
+    await waitFor(() => expect(cell()).toBe("5 / 8"));
+  });
+
+  it("keeps a sample's taint listed after the record is read again", async () => {
+    const fetchMock = mockApi();
+    renderRun();
+    expect(await screen.findByText("running")).toBeInTheDocument();
+    act(() => source().emit("taint", { kind: "engine_fallback", sample_ref: "qrng/poetry/p1/0", detail: "2 of 300 tokens fell back", at: "2026-11-22T13:00:00Z" }));
+    expect(await screen.findByText("1 taint recorded")).toBeInTheDocument();
+    const before = runReads(fetchMock);
+    act(() => source().emit("run.state", { run_id: RUN_ID, state: "running", at: "2026-11-22T13:00:01Z" }));
+    await waitFor(() => expect(runReads(fetchMock)).toBeGreaterThan(before));
+    await new Promise((done) => setTimeout(done, 20));
+    expect(screen.getByText("1 taint recorded")).toBeInTheDocument();
+    expect(screen.getByText("2 of 300 tokens fell back")).toBeInTheDocument();
+  });
+
+  it("lists no reply text under way among the recent activity", async () => {
+    renderRun();
+    expect(await screen.findByText("running")).toBeInTheDocument();
+    act(() => { for (let token = 0; token < 100; token += 1) source().emit("sample.delta", { sample_ref: "qrng/poetry/p1/0", text: "word " }); });
+    act(() => source().emit("sample.started", { sample_ref: "qrng/poetry/p1/1", arm_id: "qrng", card_id: "poetry" }));
+    const activity = screen.getByRole("region", { name: "Recent activity" });
+    expect(within(activity).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(activity).getByText("qrng · poetry")).toBeInTheDocument();
   });
 });
 

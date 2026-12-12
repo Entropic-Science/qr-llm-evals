@@ -100,10 +100,19 @@ export interface AnalysisIndex {
   figures: string[];
   provenance: ProvenanceArm[];
 }
+/** A table the index lists and that could not be loaded, with what the server or the network said. */
+export interface FailedTable {
+  name: string;
+  message: string;
+}
 export interface AnalysisResults extends AnalysisIndex {
   loadedTables: Record<string, ResultsTableData>;
+  /** The tables that are missing from `loadedTables`. Every view that reads a table must say so when this is not empty. */
+  failedTables: FailedTable[];
   narrative: string | null;
 }
+/** Table requests under way at once. An analysis has about a hundred tables, some of them large. */
+export const TABLE_REQUESTS_AT_ONCE = 6;
 export function studyPath(id: string) {
   return `/api/studies/${encodeURIComponent(id)}`;
 }
@@ -139,17 +148,25 @@ export async function loadAnalysis(
   const path = (artifact: string) =>
     artifactPath(studyId, analysisId, runId, artifact);
   const index = await apiFetch<AnalysisIndex>(path("index"), { signal });
-  const tables = await Promise.all(
-    index.tables.map(
-      async (name) =>
-        [
-          name,
-          await apiFetch<ResultsTableData>(
-            path(`tables/${encodeURIComponent(name)}.json`),
-            { signal },
-          ),
-        ] as const,
-    ),
+  // Each table is settled on its own: one that fails is named as missing and the others are still shown.
+  const loadedTables: Record<string, ResultsTableData> = {};
+  const failed = new Map<string, string>();
+  const waiting = [...index.tables];
+  const worker = async () => {
+    for (let name = waiting.shift(); name !== undefined; name = waiting.shift()) {
+      try {
+        loadedTables[name] = await apiFetch<ResultsTableData>(
+          path(`tables/${encodeURIComponent(name)}.json`),
+          { signal },
+        );
+      } catch (error) {
+        if (signal.aborted) throw error;
+        failed.set(name, error instanceof Error ? error.message : "The table could not be loaded.");
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(TABLE_REQUESTS_AT_ONCE, waiting.length) }, worker),
   );
   let narrative: string | null = null;
   if (index.manifest.narrative?.published === true) {
@@ -160,7 +177,15 @@ export async function loadAnalysis(
         throw error; /* Optional narrative must not hide numerical results. */
     }
   }
-  return { ...index, loadedTables: Object.fromEntries(tables), narrative };
+  // Both in the order of the index, whatever order the answers came in.
+  return {
+    ...index,
+    loadedTables: Object.fromEntries(
+      index.tables.filter((name) => name in loadedTables).map((name) => [name, loadedTables[name]!]),
+    ),
+    failedTables: index.tables.filter((name) => failed.has(name)).map((name) => ({ name, message: failed.get(name)! })),
+    narrative,
+  };
 }
 /**
  * How many samples the clean analysis leaves out, summed over the arm ledger; nothing when the ledger is

@@ -24,11 +24,3 @@ export function setHostToken(runId: string, token: string): void {
     // Storage can be disabled; the run remains available in viewer mode.
   }
 }
-
-export function clearHostToken(runId: string): void {
-  try {
-    storage()?.removeItem(`${PREFIX}${runId}`);
-  } catch {
-    // Treat unavailable storage as already cleared.
-  }
-}

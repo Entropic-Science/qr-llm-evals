@@ -48,6 +48,7 @@ export function Live({ params }: RouteProps) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const runQuery = useQuery({ queryKey: ["run", runId], queryFn: () => api.run(runId), enabled: Boolean(hostToken) });
+  const refetchRun = runQuery.refetch;
   // A stop by a check that arrived as an event; `null` once the run is running again. Until either, the run record decides.
   const [eventStop, setEventStop] = useState<Halt | null | undefined>(undefined);
   const checkStop = eventStop === undefined ? openHalts(runQuery.data?.run.halts).at(-1) : eventStop ?? undefined;
@@ -59,20 +60,21 @@ export function Live({ params }: RouteProps) {
   useEffect(() => { setSettings(loadDisplaySettings(mode)); }, [mode]);
   useEffect(() => {
     if (!session) return;
-    const close = openEvents(runId, { hostToken: hostToken!, authTransport: "query", onEvent: (event) => {
+    // The stream is open to every viewer and carries no token. The host's own answers are added where the list is drawn, so sending one does not open the stream again.
+    const close = openEvents(runId, { onEvent: (event) => {
       const data = eventObject(event);
       if ((event.type === "session.state" || event.type === "session.timer" || event.type === "observer.presence") && data.session_id !== session.session.session_id) return;
       if (event.type === "session.state" && typeof data.state === "string") { setSessionState(data.state); if (data.state === "refocus") setResumeRequired(true); }
       if (event.type === "session.timer" && typeof data.remaining_s === "number") { setRemaining(data.remaining_s); setTimerKind(typeof data.kind === "string" ? data.kind : "session"); }
-      if (event.type === "observer.presence") { const present = presenceFromEvent(event.data); setPresence((prior) => present.map((item) => ({ ...item, pre: item.observer_id === identity.observerId ? preSubmitted : prior.find((old) => old.observer_id === item.observer_id)?.pre, post: item.observer_id === identity.observerId ? postSubmitted : prior.find((old) => old.observer_id === item.observer_id)?.post }))); }
+      if (event.type === "observer.presence") { const present = presenceFromEvent(event.data); setPresence((prior) => present.map((item) => { const old = prior.find((row) => row.observer_id === item.observer_id); return { ...item, pre: old?.pre, post: old?.post }; })); }
       if (event.type.startsWith("sample.")) setStreams((value) => applyStreamEvent(value, event.type, data));
       if (event.type === "check.stopped") { const halt = haltFromEvent(event.data); if (halt) setEventStop(halt); }
       // Only a host resume moves a stopped run back to running, and the run that starts then closes the stop.
       if (event.type === "run.state" && typeof data.state === "string") setEventRunState(data.state);
       if (event.type === "run.state" && data.state === "running") setEventStop(null);
-    }, onResync: () => { setMessage("The event stream skipped history. The run record is being refreshed."); void runQuery.refetch(); }, onError: () => setMessage("Live connection interrupted; reconnecting automatically.") });
+    }, onResync: () => { setMessage("The event stream skipped history. The run record is being refreshed."); void refetchRun(); }, onOpen: (again) => { if (again) { setMessage("Live connection restored."); void refetchRun(); } }, onError: () => setMessage("Live connection interrupted; reconnecting automatically.") });
     return close;
-  }, [hostToken, identity.observerId, postSubmitted, preSubmitted, runId, session]);
+  }, [refetchRun, runId, session]);
 
   useEffect(() => {
     if (!session) return;
@@ -112,6 +114,6 @@ export function Live({ params }: RouteProps) {
     {sessionState === "boundary_pending" ? <div className="boundary-notice" role="status"><strong>Boundary pending</strong><span>No new generations are being dispatched. In-flight generations are finishing before the break.</span></div> : null}
     {checkStop ? <CheckStopLine runId={runId} halt={checkStop} state={runState} needsKeys={runNeedsKeys} /> : null}
     {message ? <p className="supervised-message" role="status">{message}</p> : null}
-    <div className="console-grid"><main>{!preSubmitted ? <Questionnaire phase="pre" busy={busy} onSubmit={(answers) => answer("pre", answers)} /> : null}{sessionState === "break" ? <BreakScreen remaining={remaining} /> : sessionState === "refocus" ? <RefocusScreen remaining={remaining} intention={intention} /> : mode === "tiled" ? <TiledStreams streams={visibleStreams} count={settings.streams} showThinking={settings.show_thinking} textSize={settings.text_size} /> : <StreamPane stream={visibleStreams.at(-1)} showThinking={settings.show_thinking} textSize={settings.text_size} />}{sessionState === "break" && !postSubmitted ? <Questionnaire phase="post" busy={busy} onSubmit={(answers) => answer("post", answers)} /> : null}</main><aside><DisplaySettings mode={mode} settings={settings} onMode={setMode} onChange={updateSettings} /><PresenceList observers={presence} onMarkLeft={(id) => void markLeft(id)} /><section className="host-blind"><p className="eyebrow">Blinding intact</p><strong>Target hidden from host</strong><p>Target themes and decoys are observer-only and are never inserted into prompts.</p></section></aside></div>
+    <div className="console-grid"><main>{!preSubmitted ? <Questionnaire phase="pre" busy={busy} onSubmit={(answers) => answer("pre", answers)} /> : null}{sessionState === "break" ? <BreakScreen remaining={remaining} /> : sessionState === "refocus" ? <RefocusScreen remaining={remaining} intention={intention} /> : mode === "tiled" ? <TiledStreams streams={visibleStreams} count={settings.streams} showThinking={settings.show_thinking} textSize={settings.text_size} /> : <StreamPane stream={visibleStreams.at(-1)} showThinking={settings.show_thinking} textSize={settings.text_size} />}{sessionState === "break" && !postSubmitted ? <Questionnaire phase="post" busy={busy} onSubmit={(answers) => answer("post", answers)} /> : null}</main><aside><DisplaySettings mode={mode} settings={settings} onMode={setMode} onChange={updateSettings} /><PresenceList observers={presence.map((row) => row.observer_id === identity.observerId ? { ...row, pre: preSubmitted, post: postSubmitted } : row)} onMarkLeft={(id) => void markLeft(id)} /><section className="host-blind"><p className="eyebrow">Blinding intact</p><strong>Target hidden from host</strong><p>Target themes and decoys are observer-only and are never inserted into prompts.</p></section></aside></div>
   </div>;
 }
