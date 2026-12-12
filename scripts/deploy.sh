@@ -27,13 +27,9 @@ printf '%s\n' "$COMMIT" > "$RELEASE/DEPLOYED_COMMIT"
 printf 'QR_EVALS_COMMIT=%s\nPYTHONPATH=%s/backend/src\n' "$COMMIT" "$RELEASE" > "$RELEASE/release.env"
 python3.11 -m venv "$RELEASE/.venv"
 "$RELEASE/.venv/bin/python" -m pip install --require-hashes -r "$RELEASE/requirements.lock"
+# The extras whose lock file the release carries, and the packages pinned to a git commit.
+bash "$RELEASE/scripts/install-extras.sh" "$RELEASE/.venv/bin/python" "$RELEASE"
 # Import from the archive, keeping registry/config paths beside the source.
-# Optional reviewed Linux locks can be supplied by a future committed release.
-for extra in analysis inspect metrics mask; do
-  if [[ -f $RELEASE/requirements-$extra.lock ]]; then
-    "$RELEASE/.venv/bin/python" -m pip install --require-hashes -r "$RELEASE/requirements.lock" -r "$RELEASE/requirements-$extra.lock"
-  fi
-done
 "$RELEASE/.venv/bin/python" -m pip install --no-deps -e "$RELEASE"
 "$RELEASE/.venv/bin/python" -m pip check
 chmod -R go-w "$RELEASE"

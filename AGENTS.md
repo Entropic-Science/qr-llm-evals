@@ -265,6 +265,13 @@ Lock files: `requirements.lock` (runtime) and `requirements-dev.lock` (runtime +
 dev tools) are **Linux/3.11 pins for the box**, generated cross-platform with
 `uv pip compile --python-platform linux --python-version 3.11 --generate-hashes`
 (see the header comment in each file). `pyproject.toml` keeps the ranges.
+`requirements-<extra>.lock` (analysis, mask, inspect, metrics, ifbench) are
+written together by `python scripts/gen_extra_locks.py`, because
+`scripts/deploy.sh` installs all of them into one environment and they must
+agree on every shared pin; never compile one alone. A package that comes from
+a git commit is in none of them: its pin is a line of `requirements-git.lock`,
+kept by hand in step with `pyproject.toml` (`backend/tests/test_infra.py`
+compares them).
 
 ## Windows notes
 

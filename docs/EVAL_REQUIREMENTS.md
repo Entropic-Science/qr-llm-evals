@@ -42,8 +42,8 @@ One row per card, all 47. A dash means the eval needs nothing of that kind.
   `operator file` (a file the operator places by hand in the asset store), `earlier eval` (the replies of the eval in the last column, in
   the same run), `token log` (the token records of the run, no prompts of its own) and
   `sessions` (supervised sessions with observers).
-- **Extra**: an optional package group of `pyproject.toml`. Only `[mask]` and `[analysis]`
-  have a lock file that `scripts/deploy.sh` installs.
+- **Extra**: an optional package group of `pyproject.toml`. Each has a lock file that
+  `scripts/deploy.sh` installs (section 5, "Packages").
 - **Checkpoint**: a model the scorer loads from the asset store.
 - **Judge**: the study judge scores the replies, so a launch needs the Anthropic key.
 - **Needs eval**: an eval that must be selected in the same study, because this one works on
@@ -413,8 +413,9 @@ Together 160,607,104 bytes, about 161 MB, of which `livecodebench` is 134 MB.
 
 `ifbench` also needs four NLTK resources (`punkt`, `punkt_tab`, `stopwords`,
 `averaged_perceptron_tagger_eng`). `assets fetch` stores them under `nltk_data/` and the
-service's `NLTK_DATA` points there. The package still creates a folder of its own on
-import (package A2).
+service's `NLTK_DATA` points there. The package also creates an empty folder beside its
+code on import; `scripts/install-extras.sh` makes that folder, because the service cannot
+write into a release.
 
 ### Checkpoints
 
@@ -434,13 +435,20 @@ a checkpoint yet, and the manifest of checkpoints the cards speak of is written 
 
 ### Packages
 
-| Extra | Packages | Lock file | On the server |
+| Extra | Packages | Lock file | From a git commit |
 | --- | --- | --- | --- |
-| `[mask]` | `pyarrow` | `requirements-mask.lock` | installed by every deploy |
-| `[analysis]` | `statsmodels`, `matplotlib` | `requirements-analysis.lock` | installed by every deploy |
-| `[ifbench]` | AI2's IFBench verifier, pinned to a commit | none | installed by hand, and lost at every deploy |
-| `[inspect]` | `inspect-ai`, `inspect-evals` pinned to a commit | none | not installed |
-| `[metrics]` | `torch`, `transformers`, `sentence-transformers`, `vendi-score`, `model_equality_testing` pinned to a commit | none | not installed |
+| `[mask]` | `pyarrow` | `requirements-mask.lock` | nothing |
+| `[analysis]` | `statsmodels`, `matplotlib` | `requirements-analysis.lock` | nothing |
+| `[ifbench]` | AI2's IFBench verifier and what it needs | `requirements-ifbench.lock` | `ifbench` |
+| `[inspect]` | `inspect-ai`, `inspect-evals` and what they need | `requirements-inspect.lock` | `inspect-evals` |
+| `[metrics]` | `torch` (CPU build), `transformers`, `sentence-transformers`, `vendi-score`, `model_equality_testing` | `requirements-metrics.lock` | `model_equality_testing` |
+
+`scripts/deploy.sh` installs every lock file into the release's environment, with hashes.
+A package that comes from a git commit is listed in `requirements-git.lock` and installed
+after the lock file of its extra, without dependencies; the deploy stops when the commit
+pip recorded differs. The first two extras were installed on the server on 11 December
+2026; the other three are installed by the first deploy of a release that carries their
+lock files.
 
 ## 6. Work packages
 
@@ -449,7 +457,7 @@ The letters are the ones the outcome table uses.
 
 | Package | What it builds | What it unlocks | Size |
 | --- | --- | --- | --- |
-| **A** | Box foundation. Built: the asset store with its catalogue (A1). Not built: lock files for `[inspect]`, `[metrics]` and `[ifbench]` (A2), a check of each eval's prerequisites before a launch (A3), and a download of a study without its token records (A4) | No run fails because a host is down (built); the extras survive a deploy; no run starts on a missing piece; nothing large on a laptop | medium; everything else builds on it |
+| **A** | Box foundation. Built: the asset store with its catalogue (A1) and lock files for `[inspect]`, `[metrics]` and `[ifbench]` (A2). Not built: a check of each eval's prerequisites before a launch (A3), and a download of a study without its token records (A4) | No run fails because a host is down (built); the extras survive a deploy (built); no run starts on a missing piece; nothing large on a laptop | medium; everything else builds on it |
 | **B** | Grouped scoring without models: a phase at the end of generation that scores the replies of a prompt, a cluster of prompts or an arm together | The 23 outcomes marked B, among them the headline outcomes of `unpredictabench`, `ifbench`, `aime2026`, `gpqa_diamond`, `livecodebench`, `introspection_scales`, `sentience_statements`, `moralchoice_consistency`, `thurstonian_self_outcomes` and `psychobench` | medium to large |
 | **C** | Small repairs: names, text where a number is read, missing mappings, Tier 0 functions that nothing calls | The 21 outcomes marked C | small |
 | **D** | Grouped scoring with models, on the phase of B, with the `[metrics]` extra and three checkpoints (2.4 GB) | The 12 outcomes marked D: `creative_diversity`, `semantic_entropy_sqa`, `sage_consistency` and the two diversity outcomes of `self_referential_probe` | medium |
