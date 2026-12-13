@@ -1038,7 +1038,7 @@ def test_designed_document_of_three_quantum_arms_and_three_controls() -> None:
     assert "the share of replies that were sent in a later wave" in schedule_text
     # The plan in the document is the plan that is executed.
     plan = StatisticalPlan.from_config(config, load_cards())
-    assert plan.comparison_version == 2 and f'"comparison_version":2' in document
+    assert plan.comparison_version == 2 and '"comparison_version":2' in document
     assert plan.design is not None and plan.design.matrix_version == 2
     assert "under decision matrix version 2." in rules
 
