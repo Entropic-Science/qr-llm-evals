@@ -307,7 +307,7 @@ def test_the_scan_for_deletions_sees_every_spelling() -> None:
         assert len(_deletions(ast.parse(source))) == expected, source
 
 
-def test_no_module_deletes_a_file_but_the_two_that_remove_derived_ones() -> None:
+def test_no_module_deletes_a_file_but_the_ones_that_remove_derived_files() -> None:
     """Invariant 4: nothing in the package removes a file, whatever layer it is in.
 
     ``test_store.py`` holds the store package. A run's files are also within reach of the
