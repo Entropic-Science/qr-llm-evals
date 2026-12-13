@@ -29,10 +29,9 @@ Failures are ``401`` (nothing presented / not recognised) or ``403``
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import secrets as _secrets
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -57,6 +56,7 @@ from qr_llm_evals.cards.schedule import CARD_STREAMS
 from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.client.card_gate import CardGate
 from qr_llm_evals.config import Settings
+from qr_llm_evals.hashing import sha256_hex
 from qr_llm_evals.keys.verify import (
     DigestVerifier,
     KeyIdentity,
@@ -98,10 +98,6 @@ TargetUniformDrawer = Callable[[str, str], float]
 #: Makes the readiness check of a study on the engine. The app's own is
 #: ``readiness.check.run_readiness``; a test that is not about the engine gives another.
 ReadinessChecker = Callable[[StudyConfig, ReadinessConfig], ReadinessReport]
-
-
-def sha256_hex(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 def new_host_token() -> str:
@@ -381,12 +377,6 @@ async def require_observer(
 ObserverId = Annotated[str, Depends(require_observer)]
 
 
-def request_headers_without_secrets(headers: Mapping[str, str]) -> dict[str, str]:
-    """For log lines: never the authorization, host-token or observer-token values."""
-    secret = ("authorization", "x-host-token", "x-observer-token")
-    return {k: ("[REDACTED]" if k.lower() in secret else v) for k, v in headers.items()}
-
-
 __all__ = [
     "HOST_TOKEN_HEADER",
     "OBSERVER_HEADER",
@@ -411,7 +401,6 @@ __all__ = [
     "observer_token",
     "recheck_linked_key",
     "require_admin",
-    "request_headers_without_secrets",
     "require_host",
     "require_launch_key",
     "require_launcher",

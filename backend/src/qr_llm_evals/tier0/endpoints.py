@@ -38,9 +38,9 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy import stats as sp
 
+from qr_llm_evals.cards.availability import CARD_ENDPOINTS, is_available, requirement_for
 from qr_llm_evals.models.schema import Tier0Source
 from qr_llm_evals.tier0.acquire import ENTROPY_RAW_TOP20_LABEL
-from qr_llm_evals.tier0.availability import CARD_ENDPOINTS, is_available, requirement_for
 from qr_llm_evals.tier0.records import (
     choice_entropy_summary,
     independent_streams,

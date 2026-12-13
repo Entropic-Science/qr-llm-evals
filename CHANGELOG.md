@@ -22,6 +22,20 @@ All notable changes to this project are documented here. The format follows
   first one only. The message of the problem `design.legacy_plan` and the
   schema description of the `design` block follow (`cards/design.py`,
   `models/schema.py`); `design.json` has a case of this shape. No pin moved.
+- **The gate no longer passes with a skipped row.** `python scripts/check.py`
+  exits 1 when a selected row was skipped (the `web` row on a machine without
+  pnpm); `--allow-skipped` gives the earlier behaviour. The `schemas` row also
+  runs `scripts/gen_checks_fixture.py --check`, so the stops and health
+  summaries the web tests read cannot drift from what the backend writes.
+- **One definition for each shared helper** (no change to any stored byte, hash
+  or table). Canonical JSON and SHA-256 are `qr_llm_evals.hashing`, the sample
+  reference is `qr_llm_evals.sample_refs`, the rule that leaves an empty field
+  out of a stored record is `qr_llm_evals.records.stored_form`, and the walk
+  over a run's generation rows is `store.artifacts.iter_card_dirs` and
+  `iter_completed_generations`. Removed, with no caller left: the modules
+  `supervised/timers.py`, `analysis/metrics_heavy/intent.py`, `analysis/plan.py`
+  and `tier0/availability.py` (import `cards.statistical_plan` and
+  `cards.availability`), and six functions.
 - **Breaking for a study file that names no discard.** A new study discards 88
   bits of every AES block, so 40 of every 128 bits are served (5 bytes of a
   block; 15,360 raw bytes for the 4,800 a token draws). It was 80. The

@@ -2,11 +2,11 @@
 
 from fastapi import APIRouter, Request
 
-from qr_llm_evals.analysis.plan import StatisticalPlan
 from qr_llm_evals.api.deps import State
 from qr_llm_evals.api.errors import ApiError
 from qr_llm_evals.api.ratelimit import enforce
 from qr_llm_evals.api.schema import PreregRenderRequest, PreregRenderResponse
+from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.models.schema import config_hash
 from qr_llm_evals.prereg import prereg_hash
 

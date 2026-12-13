@@ -43,8 +43,6 @@ The config arrives as dumped JSON (``StudyConfig.model_dump(mode="json")``):
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal, TypedDict, cast, get_args
@@ -74,6 +72,7 @@ from qr_llm_evals.cards.statistical_plan import (
     replicate_groups,
 )
 from qr_llm_evals.cards.token_limits import token_limit
+from qr_llm_evals.hashing import canonical_sha256
 
 #: The tests a hypothesis can be registered on: the three the analysis resolves to a verdict.
 HYPOTHESIS_TESTS: tuple[str, ...] = get_args(HypothesisTest)
@@ -876,13 +875,6 @@ def draft_hypotheses(
 # ── the plan of a designed study ─────────────────────────────────────────────
 
 
-def _digest(value: object) -> str:
-    encoded = json.dumps(
-        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
-    )
-    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-
-
 def _refusals(data: Mapping[str, Any], cards: Mapping[str, EvalCard]) -> list[str]:
     """Everything in the design block that the plan cannot be built from."""
     design = data["design"]
@@ -974,7 +966,7 @@ def project(
         endpoints.append(EndpointPlan.model_validate(fields))
 
     return plan_cls(
-        config_hash=_digest(dict(data)),
+        config_hash=canonical_sha256(dict(data)),
         cards_hash=legacy.cards_hash,
         cards_json=legacy.cards_json,
         endpoints=tuple(endpoints),

@@ -73,8 +73,15 @@ from qr_llm_evals.runner.tasks import (
     select_items,
     told_conditions,
 )
-from qr_llm_evals.store.artifacts import append_jsonl, encode_line, iter_jsonl, write_json
-from qr_llm_evals.store.exclusion import COMPLETED_FINISH_REASONS, excluded_refs
+from qr_llm_evals.store.artifacts import (
+    COMPLETED_FINISH_REASONS,
+    append_jsonl,
+    encode_line,
+    iter_completed_generations,
+    iter_jsonl,
+    write_json,
+)
+from qr_llm_evals.store.exclusion import excluded_refs
 from qr_llm_evals.store.store import RunStore
 
 logger = logging.getLogger(__name__)
@@ -312,13 +319,9 @@ class GroupPhase:
         """Sample refs the exclusion rule leaves out, read once for the pass."""
         if self._excluded is None:
             run_dir = self._store.run_dir.path
-            completed: set[str] = set()
-            for path in sorted((run_dir / "arms").glob("*/cards/*/generations.jsonl")):
-                completed |= {
-                    str(row.get("sample_ref"))
-                    for row in iter_jsonl(path)
-                    if row.get("finish_reason") in COMPLETED_FINISH_REASONS
-                }
+            completed = {
+                str(row.get("sample_ref")) for _, _, row in iter_completed_generations(run_dir)
+            }
             self._excluded = excluded_refs(run_dir, completed)
         return self._excluded
 

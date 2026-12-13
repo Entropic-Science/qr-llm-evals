@@ -54,14 +54,13 @@ compared live by ``backend/tests/test_envelope.py`` (``@pytest.mark.live``).
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
 from qr_llm_evals.config import DEFAULT_TOP_LOGPROBS, MAX_TOP_LOGPROBS
+from qr_llm_evals.hashing import canonical_json, sha256_hex
 from qr_llm_evals.models.providers import UNKNOWN_PROFILE, ProviderProfile
 from qr_llm_evals.models.schema import (
     CONDITIONED_SOURCES,
@@ -529,12 +528,12 @@ def request_class_xargs(request_class: str) -> dict[str, Any]:
 
 def envelope_json(envelope: Mapping[str, Any]) -> str:
     """Canonical bytes (sorted keys, no whitespace) — what :func:`envelope_hash` hashes."""
-    return json.dumps(dict(envelope), sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return canonical_json(dict(envelope), ensure_ascii=True)
 
 
 def envelope_hash(envelope: Mapping[str, Any]) -> str:
     """``sha256(envelope_json)``; stored in ``Provenance.envelope_hash``."""
-    return hashlib.sha256(envelope_json(envelope).encode("utf-8")).hexdigest()
+    return sha256_hex(envelope_json(envelope))
 
 
 def pipeline_signature(envelope: Mapping[str, Any]) -> dict[str, Any]:

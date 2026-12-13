@@ -21,7 +21,12 @@ from qr_llm_evals.api.schema import (
     WithdrawResponse,
 )
 from qr_llm_evals.runner.events import RunEvent
-from qr_llm_evals.store.artifacts import COMPLETE_FINISH_REASONS, iter_jsonl, read_json
+from qr_llm_evals.store.artifacts import (
+    COMPLETED_FINISH_REASONS,
+    iter_card_dirs,
+    iter_jsonl,
+    read_json,
+)
 from qr_llm_evals.store.paths import StudyDir, safe_segment
 from qr_llm_evals.store.schema import Run
 
@@ -126,13 +131,12 @@ def _provenance(run_dir: Path) -> list[dict[str, object]]:
     }
     # (arm, sample) -> (completed, provenance of the row that decides the label)
     samples: dict[tuple[str, str], tuple[bool, dict[str, object]]] = {}
-    for path in sorted((run_dir / "arms").glob("*/cards/*/generations.jsonl")):
-        arm_id = path.parents[2].name
-        for number, row in enumerate(iter_jsonl(path)):
+    for arm_id, card_id, card_dir in iter_card_dirs(run_dir):
+        for number, row in enumerate(iter_jsonl(card_dir / "generations.jsonl")):
             ref = row.get("sample_ref")
             # A row without a ref (older fixtures) is a sample of its own.
-            key = (arm_id, ref if isinstance(ref, str) else f"{path.parent.name}#{number}")
-            completed = row.get("finish_reason") in COMPLETE_FINISH_REASONS
+            key = (arm_id, ref if isinstance(ref, str) else f"{card_id}#{number}")
+            completed = row.get("finish_reason") in COMPLETED_FINISH_REASONS
             if completed or not samples.get(key, (False, {}))[0]:
                 provenance = row.get("provenance")
                 samples[key] = (completed, provenance if isinstance(provenance, dict) else {})

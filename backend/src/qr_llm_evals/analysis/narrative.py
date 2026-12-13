@@ -9,13 +9,13 @@ inventing or silently rounding a result.
 
 from __future__ import annotations
 
-import hashlib
 import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from qr_llm_evals.analysis.tables import table_bytes
+from qr_llm_evals.hashing import sha256_hex
 
 NARRATIVE_SYSTEM_PROMPT = """You write a concise scientific results summary.
 Use only the supplied preregistration and machine-generated tables. Never
@@ -64,7 +64,7 @@ def build_prompt(tables: Mapping[str, Table], prereg_md: str) -> str:
 
 def prompt_hash(prompt: str) -> str:
     """SHA-256 of the exact UTF-8 prompt sent to the narrative model."""
-    return hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+    return sha256_hex(prompt)
 
 
 def numeric_tokens(text: str) -> list[str]:
