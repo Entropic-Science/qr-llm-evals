@@ -615,7 +615,9 @@ class MarginDecl(EndpointRef):
 class StudyDesign(_Strict):
     """What the study claims and tests, declared by the researcher before launch.
 
-    Without this block the analysis plan is the built-in Study 1 plan. With it,
+    Without this block the analysis plan is the built-in one: the Study 1 plan,
+    and in a study with a ``conditioning`` block that plan with all the quantum
+    arms of a comparison held against all its controls. With this block,
     the plan is projected from these declarations: the confirmatory endpoints,
     the significance level, whether the absence of an effect may be claimed, and
     the biased-sampler level that has to be detected for that claim to stand.

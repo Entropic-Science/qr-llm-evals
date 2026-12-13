@@ -33,7 +33,11 @@ from qr_llm_evals.analysis.stats import holm_bonferroni, paired_permutation_test
 from qr_llm_evals.cards import EvalCard, design, load_cards, power
 from qr_llm_evals.cards.design_schema import FamilySizes, HypothesisPlan
 from qr_llm_evals.cards.endpoint_meta import ENDPOINT_META
-from qr_llm_evals.cards.statistical_plan import StatisticalPlan
+from qr_llm_evals.cards.statistical_plan import (
+    COMPARISON_VERSION,
+    StatisticalPlan,
+    registers_comparison,
+)
 from qr_llm_evals.models.schema import StudyConfig, config_hash
 from qr_llm_evals.prereg.render import render as render_prereg
 
@@ -1128,16 +1132,35 @@ def test_problems_of_the_templates(designed: Config, cards: dict[str, EvalCard])
     ]
     designed["expectations"] = "No difference."
     assert design.problems(designed, cards) == []
-    legacy = {key: value for key, value in designed.items() if key != "design"}
-    assert design.problems(legacy, cards) == [
+    # Without a design block the study is on one of two plans, and the setup names
+    # the one the server builds: with a conditioning block the built-in plan under
+    # the symmetric rule, without one the Study 1 plan as it always was.
+    conditioned = {key: value for key, value in designed.items() if key != "design"}
+    assert registers_comparison(conditioned)
+    assert (
+        StatisticalPlan.from_config(
+            StudyConfig.model_validate(conditioned), cards
+        ).comparison_version
+        == COMPARISON_VERSION
+    )
+    assert design.problems(conditioned, cards) == [
         {
             "code": "design.legacy_plan",
             "severity": "warning",
-            "message": "This draft uses the fixed Study 1 plan.",
+            "message": (
+                "This draft uses the built-in plan, which resolves no hypothesis to a verdict."
+            ),
             "step_id": "design",
             "node_id": "family",
         }
     ]
+    legacy = {key: value for key, value in conditioned.items() if key != "conditioning"}
+    assert not registers_comparison(legacy)
+    assert [
+        (problem["code"], problem["message"])
+        for problem in design.problems(legacy, cards)
+        if problem["code"] == "design.legacy_plan"
+    ] == [("design.legacy_plan", "This draft uses the fixed Study 1 plan.")]
 
 
 def _no_cell(config: Config) -> None:

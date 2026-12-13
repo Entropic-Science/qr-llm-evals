@@ -3,6 +3,7 @@ import { Link } from "wouter";
 import { encodeShareConfig } from "../../lib/config-store";
 import { draftHypotheses, sourceCells } from "../../lib/design";
 import { hasErrors } from "../../lib/problems";
+import { builtInPlanText } from "../../lib/study-plan";
 import { KeysPanel } from "./KeysPanel";
 import { useLaunch } from "./Launch";
 import { ProblemGroups } from "./ProblemList";
@@ -70,7 +71,7 @@ export function Review({ step }: StepProps) {
       <div><dt>Models</dt><dd>{config.models.length}</dd></div>
       <div><dt>Arms</dt><dd>{config.arms.length}</dd></div>
       <div><dt>Evals</dt><dd>{config.cards.length}</dd></div>
-      <div><dt>Hypotheses</dt><dd>{designed ? draftHypotheses(config, cards).length : "None of its own: the built-in Study 1 plan applies."}</dd></div>
+      <div><dt>Hypotheses</dt><dd>{designed ? draftHypotheses(config, cards).length : builtInPlanText(config)?.hypotheses}</dd></div>
     </dl>
     <ServerHashes />
     <KeysPanel />

@@ -9,6 +9,7 @@ import { rosterFromArms } from "../../lib/roster";
 import { clearSession, setSession } from "../../lib/session";
 import { authResponse } from "../../lib/session-fixture";
 import { pinnedTemplate } from "../../components/study/study-test-kit";
+import { fixtureCase } from "../../lib/map/test-fixtures";
 import { Configure } from "./index";
 
 function memoryStorage(): Storage {
@@ -291,6 +292,29 @@ describe("Instruments step", () => {
 });
 
 describe("a study without a design block", () => {
+  it("loads a file with a conditioning block and names the built-in plan, not the fixed Study 1 plan", async () => {
+    // The shape of the thesis template (`studies/thesis_prompt_or_physics/study.yaml`).
+    const study = parseStudyConfig(fixtureCase("three_quantum_arms_no_design").config)!;
+    expect(study.conditioning ?? null).not.toBeNull();
+    vi.spyOn(api, "parseConfig").mockResolvedValue({ config: study, config_hash: "c".repeat(64), unknown_cards: [] });
+    const { container } = render(<Configure />);
+    fireEvent.change(screen.getByLabelText("Load study file"), { target: { files: [new File(["title: Thesis\n"], "study.yaml", { type: "text/yaml" })] } });
+    const loaded = await report("loaded");
+    expect(loaded).toHaveTextContent(
+      `Loaded study.yaml: ${study.arms.length} arms, ${study.cards.length} evals. No design block: the analysis plan will be the built-in plan, `
+      + "which tests all the quantum arms of a comparison together against all its controls and resolves no hypothesis to a verdict, until you add a design on the Design step.",
+    );
+    expect(loaded).not.toHaveTextContent("Study 1 plan");
+    await waitFor(() => expect(saved().design ?? null).toBeNull());
+    expect(within(screen.getByLabelText("Evidence preview")).getByText("This draft uses the built-in plan, which resolves no hypothesis to a verdict, so no sample size is rated here.")).toBeInTheDocument();
+    open("Design");
+    expect(container.querySelector(".design-note")).toHaveAttribute("data-plan", "symmetric");
+    // Declaring a design leaves the built-in plan, and the report still says what the file held.
+    fireEvent.click(screen.getByRole("button", { name: "Declare a design" }));
+    await waitFor(() => expect(saved().design).toMatchObject({ claim: "difference" }));
+    expect(container.querySelector(".design-note")).toBeNull();
+  });
+
   it("loads from a file and shows the built-in plan with the way to declare a design", async () => {
     const study = legacy();
     vi.spyOn(api, "parseConfig").mockResolvedValue({ config: study, config_hash: "c".repeat(64), unknown_cards: [] });

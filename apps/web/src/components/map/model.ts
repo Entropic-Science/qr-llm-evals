@@ -131,12 +131,19 @@ export function storyOf(graph: StudyGraph): { question: string; arms: string; ou
   const unique = (labels: string[]) => [...new Set(labels)];
   const open = unique(findings.filter((stamp) => stamp.reachable).map((stamp) => stamp.label.toLowerCase()));
   const closed = unique(findings.filter((stamp) => !stamp.reachable).map((stamp) => stamp.label.toLowerCase())).filter((label) => !open.includes(label));
+  // The unobserved quantum arms that run, for each comparison. Several are one side of a test under the
+  // symmetric rule (a study with a design or a conditioning block); on the fixed Study 1 plan each is tested on its own.
+  const quantum = compared.map((lane) => graph.nodes.filter((node) => node.kind === "quantum_arm" && node.lane === lane.key && node.ref.type === "arm" && node.ref.available).length);
+  const most = Math.max(1, ...quantum);
+  const side = most === 1 ? "the quantum arm"
+    : graph.plan.kind === "fixed" ? "each quantum arm"
+      : quantum.every((count) => count === most) ? `the ${most} quantum arms together` : "the quantum arms together";
   return {
     question: study?.facts.story ?? "What the study asks.",
     arms: compared.length === 0 ? "No comparison is ticked yet."
-      : compared.length === 1 ? `One comparison, ${compared[0]!.label}: the quantum arm against the seeded pseudo-random controls.`
-        : `${compared.length} comparisons, each on its own: the quantum arm against the seeded pseudo-random controls.`,
-    outcomes: graph.legacy ? "The outcomes are those of the fixed Study 1 plan."
+      : compared.length === 1 ? `One comparison, ${compared[0]!.label}: ${side} against the seeded pseudo-random controls.`
+        : `${compared.length} comparisons, each on its own: ${side} against the seeded pseudo-random controls.`,
+    outcomes: graph.plan.text !== null ? `The outcomes are those of ${graph.plan.text.name}.`
       : deciding.length === 0 ? "No outcome decides the study yet."
         : `Decided on ${listed(unique(deciding.map((node) => node.label)))}.`,
     verdicts: graph.legacy ? "Tests, gates and verdicts are drawn once a design is declared."

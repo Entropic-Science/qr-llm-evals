@@ -1,6 +1,7 @@
 import type { Arm, ModelRef } from "@qr-evals/contracts";
-import { OBSERVED_ARM_IN_DESIGN, OBSERVED_ARM_IN_FIXED_PLAN } from "../../../lib/map/fixed-plan";
+import { OBSERVED_ARM_IN_DESIGN } from "../../../lib/map/fixed-plan";
 import { recFor } from "../../../lib/recommendations";
+import { builtInPlanText } from "../../../lib/study-plan";
 import {
   DEFAULT_SEEDS, EPSILON_LEVELS, MAX_CONTROL_SEEDS, MAX_QUANTUM_ARMS, MIN_CONTROL_SEEDS, MIN_QUANTUM_ARMS, RECOMMENDED_CONTROL,
   ROSTER_CONTROLS, ROSTER_SAMPLINGS, applyRoster, epsilonState, nearestRoster, quantumArmsOf, rosterFromArms, withCell, withEpsilon,
@@ -178,8 +179,8 @@ export function SupervisedToggleField(props: FieldProps) {
       <input type="checkbox" checked={roster.supervised} onChange={(event) => setRoster({ ...roster, supervised: event.target.checked })} />
       Supervised sessions
     </label>
-    {/* A study without a design block is analysed with the fixed plan, which does test the observed arm. */}
-    <p className="field-note">Adds an observed quantum arm. {props.config.design != null ? OBSERVED_ARM_IN_DESIGN : OBSERVED_ARM_IN_FIXED_PLAN}</p>
+    {/* A study without a design block is analysed on a plan that does test the observed arm. */}
+    <p className="field-note">Adds an observed quantum arm. {builtInPlanText(props.config)?.observedArm ?? OBSERVED_ARM_IN_DESIGN}</p>
   </div>;
 }
 

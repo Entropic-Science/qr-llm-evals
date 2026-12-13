@@ -1085,6 +1085,24 @@ def _cases() -> list[tuple[str, str, Config]]:
     )
 
     config = designed_study()
+    del config["design"]
+    config["supervised"] = None
+    config["arms"] = [a for a in config["arms"] if a["id"] != "qrng_supervised"]
+    quantum = _arm(config, "qrng_unsupervised")
+    config["arms"] += [{**quantum, "id": f"qrng_unsupervised_{n}"} for n in (2, 3)]
+    out.append(
+        (
+            "three_quantum_arms_no_design",
+            "Three quantum arms and three control seeds with a conditioning block and no "
+            "design block, the shape of the thesis template: the built-in plan under the "
+            "symmetric rule. One source contrast of all six arms and the six pairs of "
+            "replicate arms; no hypothesis, no check of replicate arms, and the setup says "
+            "that the draft is on the built-in plan, not on the fixed Study 1 plan.",
+            config,
+        )
+    )
+
+    config = designed_study()
     config["arms"] = [
         a for a in config["arms"] if a["id"] not in ("prng_uniform_7", "prng_uniform_42")
     ]

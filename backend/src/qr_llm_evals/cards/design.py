@@ -1234,7 +1234,16 @@ def problems(data: Mapping[str, Any], cards: Mapping[str, EvalCard]) -> list[Pro
 
     design = data.get("design")
     if design is None:
-        add("design.legacy_plan", "warning", "This draft uses the fixed Study 1 plan.", "family")
+        # A study with a conditioning block is planned under the symmetric rule,
+        # so it is not on the Study 1 plan as that plan always was.
+        add(
+            "design.legacy_plan",
+            "warning",
+            "This draft uses the built-in plan, which resolves no hypothesis to a verdict."
+            if symmetric
+            else "This draft uses the fixed Study 1 plan.",
+            "family",
+        )
         return out
 
     if not design["confirmatory"]:

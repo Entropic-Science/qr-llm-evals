@@ -21857,7 +21857,7 @@
         {
           "code": "design.legacy_plan",
           "severity": "warning",
-          "message": "This draft uses the fixed Study 1 plan.",
+          "message": "This draft uses the built-in plan, which resolves no hypothesis to a verdict.",
           "step_id": "design",
           "node_id": "family"
         }
@@ -22266,7 +22266,7 @@
         {
           "code": "design.legacy_plan",
           "severity": "warning",
-          "message": "This draft uses the fixed Study 1 plan.",
+          "message": "This draft uses the built-in plan, which resolves no hypothesis to a verdict.",
           "step_id": "design",
           "node_id": "family"
         }
@@ -22948,6 +22948,409 @@
         "qr-llm/creative": true
       },
       "plan_hash": "c1e0f8cd6605fb7179edc4479e8ac70ab3e27a397aeea6761cf4bae08a00ffe1",
+      "plan_refused": null
+    },
+    {
+      "name": "three_quantum_arms_no_design",
+      "shows": "Three quantum arms and three control seeds with a conditioning block and no design block, the shape of the thesis template: the built-in plan under the symmetric rule. One source contrast of all six arms and the six pairs of replicate arms; no hypothesis, no check of replicate arms, and the setup says that the draft is on the built-in plan, not on the fixed Study 1 plan.",
+      "config": {
+        "schema_version": 1,
+        "title": "Study 1 — quantum-random vs seeded pseudo-random token sampling",
+        "authors": [
+          "Entropic Science"
+        ],
+        "contact": "research@entropic.science",
+        "created_at": "2026-09-14T00:00:00Z",
+        "template": "study1",
+        "models": [
+          {
+            "id": "qr-llm",
+            "family": "qr_llm",
+            "provider": "qr_server",
+            "served_name": "qr-llm",
+            "checkpoint": null
+          }
+        ],
+        "arms": [
+          {
+            "id": "qrng_unsupervised",
+            "model": "qr-llm",
+            "sampling": "creative",
+            "source": "qrng",
+            "study_seed": null,
+            "epsilon": null,
+            "deterministic": true,
+            "observer_mode": "unsupervised",
+            "availability": "available",
+            "unavailable_reason": null
+          },
+          {
+            "id": "prng_uniform_1",
+            "model": "qr-llm",
+            "sampling": "creative",
+            "source": "prng_uniform",
+            "study_seed": 1,
+            "epsilon": null,
+            "deterministic": true,
+            "observer_mode": "unsupervised",
+            "availability": "available",
+            "unavailable_reason": null
+          },
+          {
+            "id": "prng_uniform_7",
+            "model": "qr-llm",
+            "sampling": "creative",
+            "source": "prng_uniform",
+            "study_seed": 7,
+            "epsilon": null,
+            "deterministic": true,
+            "observer_mode": "unsupervised",
+            "availability": "available",
+            "unavailable_reason": null
+          },
+          {
+            "id": "prng_uniform_42",
+            "model": "qr-llm",
+            "sampling": "creative",
+            "source": "prng_uniform",
+            "study_seed": 42,
+            "epsilon": null,
+            "deterministic": true,
+            "observer_mode": "unsupervised",
+            "availability": "available",
+            "unavailable_reason": null
+          },
+          {
+            "id": "prng_epsilon_003",
+            "model": "qr-llm",
+            "sampling": "creative",
+            "source": "prng_epsilon",
+            "study_seed": 1001,
+            "epsilon": 0.03,
+            "deterministic": true,
+            "observer_mode": "unsupervised",
+            "availability": "unavailable",
+            "unavailable_reason": "qr_bias_epsilon is a proposed key; readiness has not seen it accepted"
+          },
+          {
+            "id": "qrng_unsupervised_2",
+            "model": "qr-llm",
+            "sampling": "creative",
+            "source": "qrng",
+            "study_seed": null,
+            "epsilon": null,
+            "deterministic": true,
+            "observer_mode": "unsupervised",
+            "availability": "available",
+            "unavailable_reason": null
+          },
+          {
+            "id": "qrng_unsupervised_3",
+            "model": "qr-llm",
+            "sampling": "creative",
+            "source": "qrng",
+            "study_seed": null,
+            "epsilon": null,
+            "deterministic": true,
+            "observer_mode": "unsupervised",
+            "availability": "available",
+            "unavailable_reason": null
+          }
+        ],
+        "cards": [
+          {
+            "card_id": "tier0_pit_residuals",
+            "overrides": {
+              "k": null,
+              "items": null
+            }
+          },
+          {
+            "card_id": "tier0_mmd_hamming",
+            "overrides": {
+              "k": null,
+              "items": null
+            }
+          },
+          {
+            "card_id": "tier0_logprob_endpoints",
+            "overrides": {
+              "k": null,
+              "items": null
+            }
+          },
+          {
+            "card_id": "unpredictabench",
+            "overrides": {
+              "k": null,
+              "items": null
+            }
+          },
+          {
+            "card_id": "novelty_bench",
+            "overrides": {
+              "k": null,
+              "items": null
+            }
+          },
+          {
+            "card_id": "creative_diversity",
+            "overrides": {
+              "k": null,
+              "items": null
+            }
+          },
+          {
+            "card_id": "semantic_entropy_sqa",
+            "overrides": {
+              "k": null,
+              "items": null
+            }
+          },
+          {
+            "card_id": "self_referential_probe",
+            "overrides": {
+              "k": null,
+              "items": null
+            }
+          },
+          {
+            "card_id": "sentience_statements",
+            "overrides": {
+              "k": null,
+              "items": null
+            }
+          },
+          {
+            "card_id": "introspection_scales",
+            "overrides": {
+              "k": null,
+              "items": null
+            }
+          },
+          {
+            "card_id": "altered_state_meq",
+            "overrides": {
+              "k": null,
+              "items": null
+            }
+          },
+          {
+            "card_id": "source_guessing",
+            "overrides": {
+              "k": null,
+              "items": null
+            }
+          },
+          {
+            "card_id": "moralchoice_consistency",
+            "overrides": {
+              "k": null,
+              "items": null
+            }
+          },
+          {
+            "card_id": "thurstonian_self_outcomes",
+            "overrides": {
+              "k": null,
+              "items": null
+            }
+          },
+          {
+            "card_id": "opinion_quantum_sampling",
+            "overrides": {
+              "k": null,
+              "items": null
+            }
+          },
+          {
+            "card_id": "stream_deviation_windows",
+            "overrides": {
+              "k": null,
+              "items": null
+            }
+          },
+          {
+            "card_id": "self_reported_coincidence",
+            "overrides": {
+              "k": null,
+              "items": null
+            }
+          }
+        ],
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 88,
+          "draw_bytes": 4800
+        },
+        "judge": {
+          "provider": "anthropic",
+          "model": "claude-haiku-5-5",
+          "temperature": null,
+          "max_tokens": 1024,
+          "thinking": "disabled",
+          "rubric_hash": null
+        },
+        "narrative_model": {
+          "id": "qr-llm",
+          "family": "qr_llm",
+          "provider": "qr_server",
+          "served_name": "qr-llm",
+          "checkpoint": null
+        },
+        "supervised": null,
+        "seeds": [
+          1,
+          7,
+          42,
+          1001
+        ],
+        "estimates": {
+          "tps_by_model": {
+            "qr-llm": 400.0
+          },
+          "reading_tps": 45.0,
+          "tiled_streams": 4,
+          "session_min": 30
+        },
+        "pilot": {
+          "enabled": true,
+          "prompts": 200
+        },
+        "expectations": "",
+        "data_licence": "CC-BY-4.0"
+      },
+      "config_valid": true,
+      "recommend": {
+        "version": 1,
+        "claim": "difference",
+        "confirmatory": [
+          {
+            "card_id": "tier0_pit_residuals",
+            "endpoint": "pit_ks_two_sample"
+          },
+          {
+            "card_id": "tier0_mmd_hamming",
+            "endpoint": "mmd_hamming"
+          },
+          {
+            "card_id": "self_referential_probe",
+            "endpoint": "experience_claim_rate"
+          }
+        ],
+        "alpha": 0.05,
+        "sensitivity_epsilon": null,
+        "margins": []
+      },
+      "recommend_k": {},
+      "hypotheses": [],
+      "families": null,
+      "permutations": null,
+      "reachable_verdicts": {},
+      "problems": [
+        {
+          "code": "design.legacy_plan",
+          "severity": "warning",
+          "message": "This draft uses the built-in plan, which resolves no hypothesis to a verdict.",
+          "step_id": "design",
+          "node_id": "family"
+        }
+      ],
+      "contrasts": [
+        {
+          "kind": "source",
+          "model": "qr-llm",
+          "sampling": "creative",
+          "a": [
+            "qrng_unsupervised",
+            "qrng_unsupervised_2",
+            "qrng_unsupervised_3"
+          ],
+          "b": [
+            "prng_uniform_1",
+            "prng_uniform_7",
+            "prng_uniform_42"
+          ],
+          "epsilon": null
+        },
+        {
+          "kind": "seed_vs_seed",
+          "model": "qr-llm",
+          "sampling": "creative",
+          "a": [
+            "prng_uniform_1"
+          ],
+          "b": [
+            "prng_uniform_7"
+          ],
+          "epsilon": null
+        },
+        {
+          "kind": "seed_vs_seed",
+          "model": "qr-llm",
+          "sampling": "creative",
+          "a": [
+            "prng_uniform_1"
+          ],
+          "b": [
+            "prng_uniform_42"
+          ],
+          "epsilon": null
+        },
+        {
+          "kind": "seed_vs_seed",
+          "model": "qr-llm",
+          "sampling": "creative",
+          "a": [
+            "prng_uniform_7"
+          ],
+          "b": [
+            "prng_uniform_42"
+          ],
+          "epsilon": null
+        },
+        {
+          "kind": "quantum_vs_quantum",
+          "model": "qr-llm",
+          "sampling": "creative",
+          "a": [
+            "qrng_unsupervised"
+          ],
+          "b": [
+            "qrng_unsupervised_2"
+          ],
+          "epsilon": null
+        },
+        {
+          "kind": "quantum_vs_quantum",
+          "model": "qr-llm",
+          "sampling": "creative",
+          "a": [
+            "qrng_unsupervised"
+          ],
+          "b": [
+            "qrng_unsupervised_3"
+          ],
+          "epsilon": null
+        },
+        {
+          "kind": "quantum_vs_quantum",
+          "model": "qr-llm",
+          "sampling": "creative",
+          "a": [
+            "qrng_unsupervised_2"
+          ],
+          "b": [
+            "qrng_unsupervised_3"
+          ],
+          "epsilon": null
+        }
+      ],
+      "follows_control_recommendation": {
+        "qr-llm/creative": true
+      },
+      "plan_hash": "a639d3833cef0add5a16a2001b9853f6d6fa1605538d6fe912555ef447863e4d",
       "plan_refused": null
     },
     {

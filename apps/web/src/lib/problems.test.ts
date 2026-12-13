@@ -162,7 +162,11 @@ describe("problems, one case per code", () => {
   it("design.legacy_plan, with the way to a design", () => {
     const legacy = study((config) => ({ ...config, design: null }));
     const problem = find(legacy, "design.legacy_plan");
-    expect(problem).toMatchObject({ severity: "warning", message: "This draft uses the fixed Study 1 plan.", stepId: "design", nodeId: "family" });
+    // The template has a conditioning block, so without its design it is on the built-in plan under the
+    // symmetric rule; only a study with neither block is on the fixed Study 1 plan.
+    expect(legacy.conditioning ?? null).not.toBeNull();
+    expect(problem).toMatchObject({ severity: "warning", message: "This draft uses the built-in plan, which resolves no hypothesis to a verdict.", stepId: "design", nodeId: "family" });
+    expect(find({ ...legacy, conditioning: null }, "design.legacy_plan").message).toBe("This draft uses the fixed Study 1 plan.");
     expect(problem.fix?.label).toBe("Declare a design");
     const declared = problem.fix!.apply(legacy, cards);
     expect(declared.design).toEqual(study().design);

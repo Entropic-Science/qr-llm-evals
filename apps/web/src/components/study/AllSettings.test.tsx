@@ -303,9 +303,11 @@ describe("problems", () => {
     renderSettings({ ...template, design: null });
     fireEvent.click(gear());
     const design = dialog()!.querySelector<HTMLElement>("#settings-section-design")!;
-    const row = within(design.querySelector<HTMLElement>("[role='alert']")!).getByText("This draft uses the fixed Study 1 plan.").closest("li")!;
+    // The template has a conditioning block, so without its design it is on the built-in plan.
+    const uses = "This draft uses the built-in plan, which resolves no hypothesis to a verdict.";
+    const row = within(design.querySelector<HTMLElement>("[role='alert']")!).getByText(uses).closest("li")!;
     fireEvent.click(within(row).getByRole("button", { name: "Declare a design" }));
-    expect(within(design).queryByText("This draft uses the fixed Study 1 plan.")).toBeNull();
+    expect(within(design).queryByText(uses)).toBeNull();
     expect(storedDraft().design).toMatchObject({ claim: "difference", alpha: 0.05 });
   });
 
