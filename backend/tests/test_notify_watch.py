@@ -225,7 +225,11 @@ def test_the_command_runs_one_pass_and_ends_with_zero(
 ) -> None:
     """``watch`` ends with 0 whatever it finds: a problem is not a failure of its own unit."""
     refuse = httpx.MockTransport(lambda request: httpx.Response(503))
-    monkeypatch.setattr("qr_llm_evals.notify.__main__.Watch", lambda s: Watch(s, transport=refuse))
+    # The units and the disk are the box's, so the pass reads nothing of this machine.
+    monkeypatch.setattr(
+        "qr_llm_evals.notify.__main__.Watch",
+        lambda s: Watch(s, transport=refuse, units=box._unit, disk=lambda path: box.free),
+    )
     assert watch_once(box.settings, box, box.state_file) == 0
     out = capsys.readouterr().out
     assert "harness: GET /api/health gave no good answer (HTTP 503)" in out

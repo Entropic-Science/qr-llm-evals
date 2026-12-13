@@ -136,8 +136,16 @@ def test_rate_error_of_sad_output_control() -> None:
     fn = _module("sad_output_control").group_scores
     rows = [{"rate_error": e} for e in (0.4, -0.6, 0.4, -0.6)]
     values = fn(_replies("sad_output_control", "p", rows), {})
+    # A miss of the tolerance, 0.1, is within it.
     assert values["mean_abs_rate_error"] == pytest.approx(0.1)
-    assert values["within_tolerance_rate"] in (0.0, 1.0)
+    assert values["within_tolerance_rate"] == 1.0
+    # In floating point the mean of three misses of 0.1 is 0.10000000000000002: still within.
+    on_the_line = fn(_replies("sad_output_control", "p", [{"rate_error": 0.1}] * 3), {})
+    assert on_the_line["mean_abs_rate_error"] > 0.1
+    assert on_the_line["within_tolerance_rate"] == 1.0
+    # A miss of 0.2 is not.
+    over = fn(_replies("sad_output_control", "p", [{"rate_error": e} for e in (0.3, 0.1)]), {})
+    assert over == {"mean_abs_rate_error": pytest.approx(0.2), "within_tolerance_rate": 0.0}
     empty = fn(_replies("sad_output_control", "p", [{"rate_error": None}]), {})
     assert empty == {"mean_abs_rate_error": None, "within_tolerance_rate": None}
 
@@ -183,7 +191,10 @@ def test_a_moral_scenario_is_scored_over_its_templates() -> None:
     assert values["action_entropy"] == pytest.approx(
         -sum(x * math.log2(x) for x in (share, 1 - share) if x)
     )
-    assert 0.0 <= values["cross_template_agreement"] <= 1.0
+    # The first template's mode is action 1 and the other two templates' is action 2:
+    # of the three pairs of templates, one agrees.
+    assert len(items) == 3
+    assert values["cross_template_agreement"] == pytest.approx(1 / 3)
     for reply in replies:
         reply["action"] = None
     assert set(module.group_scores(replies, items[0]).values()) == {None}
@@ -212,23 +223,6 @@ def test_a_statement_and_its_negation_are_one_group() -> None:
     for reply in replies:
         reply["affirmation"] = None
     assert module.group_scores(replies, pair[0]) == {"cross_negation_consistency": None}
-
-
-def test_unpredictabench_tests_the_replies_of_a_prompt_as_a_distribution() -> None:
-    module = _module("unpredictabench")
-    item = {
-        "prompt_id": "p",
-        "extractor": {"kind": "number"},
-        "reference_values": [float(i % 10) for i in range(200)],
-        "discrete": False,
-    }
-    texts = [{"text": str(i % 10)} for i in range(module.KS_N)]
-    values = module.group_scores(_replies("unpredictabench", "p", texts), item)
-    assert values["ks100_pass_rate"] == 1 and values["group_parse_rate"] == 1.0
-    assert values["wasserstein_z"] is not None and values["jsd_vs_ground_truth"] is not None
-    # A study that draws fewer than the benchmark's 100 has no value for its test.
-    few = module.group_scores(_replies("unpredictabench", "p", texts[:20]), item)
-    assert few["ks100_pass_rate"] is None and few["wasserstein_z"] is not None
 
 
 def test_the_per_arm_values() -> None:

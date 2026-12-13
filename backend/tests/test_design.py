@@ -59,10 +59,16 @@ def cards() -> dict[str, EvalCard]:
     return load_cards()
 
 
-@pytest.fixture()
-def designed() -> Config:
-    """The designed Study 1 template: PIT, MMD and the probe; one cell; three seeds."""
+@pytest.fixture(scope="module")
+def designed_raw() -> Config:
+    """The designed Study 1 template as read once. Tests get a copy through ``designed``."""
     return json.loads((FIXTURES / "study1.designed.json").read_text(encoding="utf-8"))  # type: ignore[no-any-return]
+
+
+@pytest.fixture()
+def designed(designed_raw: Config) -> Config:
+    """The designed Study 1 template: PIT, MMD and the probe; one cell; three seeds."""
+    return copy.deepcopy(designed_raw)
 
 
 #: Why an outcome the group phase or the token records give cannot be registered.
@@ -2024,9 +2030,10 @@ def test_the_smallest_margin_that_stands_is_planned_for(
     designed["design"].update(confirmatory=[PIT, MEQ], margins=[{**MEQ, "margin": 0.001}])
     meq = _hypotheses(_plan(designed, cards))[1]
     assert (meq.margin, meq.margin_source) == (0.001, "declared")
-    # (2.241403 + 0.841621) / (0.001 / 0.182574), squared: about 317 000 prompts.
-    assert meq.sample_size.n_recommended is not None
-    assert 300_000 < meq.sample_size.n_recommended < 330_000
+    # (z(1 - 0.05 / 4) + z(0.80)) / (0.001 / 0.182574), squared:
+    # (2.241403 + 0.841621) / 0.0054772 = 562.89, squared 316 834.56, so 316 835 prompts.
+    assert meq.sample_size.sd_bound == pytest.approx(0.182574, abs=1e-6)
+    assert meq.sample_size.n_recommended == 316_835
 
 
 # ── what the registered design cannot conclude ──────────────────────────────

@@ -333,11 +333,19 @@ def test_clear_unregisters_and_redact_handles_overlaps() -> None:
     bag = SecretBag({"openai": "sk-proj-QWERTYUIOPASDFGHJKL"})
     assert redact("k=sk-proj-QWERTYUIOPASDFGHJKL") == f"k={REDACTED}"
     bag.clear()
-    # The value shape is still scrubbed by pattern; a shapeless value is not once cleared.
-    plain = SecretBag({"custom": "plain-value-with-no-prefix-123"})
-    assert redact("v=plain-value-with-no-prefix-123") == f"v={REDACTED}"
-    plain.clear()
-    assert redact("v=plain-value-with-no-prefix-123") == "v=plain-value-with-no-prefix-123"
+    assert not any(bag.keys_present().values())
+    # The value shape is still scrubbed by pattern once the bag lets it go. That a
+    # shapeless value is not is tested in test_secret_registry.py.
+    assert redact("k=sk-proj-QWERTYUIOPASDFGHJKL") == f"k={REDACTED}"
+
+    # One held value is the start of another, and the shorter is registered first:
+    # the longer is scrubbed whole, with no tail left behind.
+    short, long = "shapeless-held-key-1", "shapeless-held-key-12"
+    overlapping = SecretBag({"custom": short, "openrouter": long})
+    line = f"a {long} b {short} c"
+    assert redact(line) == f"a {REDACTED} b {REDACTED} c"
+    assert overlapping.redact(line) == f"a {REDACTED} b {REDACTED} c"
+    overlapping.clear()
 
 
 def test_configure_logging_installs_filter_on_root_handler() -> None:

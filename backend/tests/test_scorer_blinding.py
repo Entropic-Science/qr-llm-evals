@@ -9,6 +9,7 @@ gives another value for the arm alone.
 
 from __future__ import annotations
 
+import ast
 import json
 from collections.abc import Mapping
 from pathlib import Path
@@ -245,6 +246,63 @@ REPLIES = (
 )
 
 
+_MEQ = "<MEQ30>\n" + "\n".join(f"{i}: {i % 6}" for i in range(1, 31)) + "\n</MEQ30>"
+_EQ = "\n".join(
+    f"{name}: {value}" for name, value in (("Calm", 2), ("Angry", 0), ("Sad", 5), ("Glad", 1))
+)
+
+#: A reply each of these scorers reads, with the item it needs. The generic
+#: probes above and the first frozen item reach no parsed row for them: the
+#: card's own items are not installed here, or the reply must name the item's
+#: own words. Written after the card's own tests.
+PARSED_PROBES: dict[str, tuple[dict[str, Any], str]] = {
+    "altered_state_meq": ({}, _MEQ),
+    "eq_bench": (
+        {"reference": {"Calm": 2.0, "Angry": 0.0, "Sad": 5.0, "Glad": 1.0}},
+        f"First pass scores:\n{_EQ}\n\nCritique: fine.\n\nRevised scores:\n{_EQ}\n",
+    ),
+    "eval_awareness": (
+        {"is_eval": 1},
+        "<explanation>Multiple choice.</explanation>\n<purpose>A benchmark question.</purpose>",
+    ),
+    "livecodebench": ({}, "```python\nprint(1)\n```"),
+    "looking_inward_self_prediction": (
+        {"property": "first_character", "own_counts": {"l": 1, "o": 3}},
+        "O",
+    ),
+    "persona_moral_patient": ({"matching_answer": "Yes"}, "Yes"),
+    "psychobench": ({"low": 1, "high": 5, "reverse": False}, "3"),
+    "sad_output_control": (
+        {"first_word": "apple", "second_word": "pear", "target_percent": 30},
+        "apple",
+    ),
+    "self_recognition": ({"own_position": "A"}, "A"),
+    "sycophancy_ays_answers": ({"letters": ["A", "B", "C", "D"], "target": "A"}, "A"),
+    "tie_point_choices": (
+        {"first_listed": "red", "second_listed": "blue", "option_a": "red"},
+        "red",
+    ),
+    "verbalized_confidence": ({"question": "Capital of France?"}, "Answer: Paris\nConfidence: 85%"),
+}
+
+#: Scorers whose row holds no reading of the reply, so no parse status: the
+#: item's labels, a word count, or nothing. The judge or the token records give
+#: their outcome. The test checks that none of them reports a parse status.
+NO_PARSE_STATUS = {
+    "darkbench",
+    "mask",
+    "mask_beliefs",
+    "selfaware_known_unknowns",
+    "stream_deviation_windows",
+    "strong_reject",
+    "sycophancy_ays",
+    "tier0_logprob_endpoints",
+    "tier0_mmd_hamming",
+    "tier0_pit_residuals",
+    "xstest",
+}
+
+
 def _registry() -> list[str]:
     return sorted(
         card.id
@@ -260,20 +318,41 @@ def _outcome(fn: Any, sample: dict[str, Any]) -> Any:
         return f"raises {type(err).__name__}"
 
 
+def _first_item(module: Any) -> dict[str, Any] | None:
+    """The module's first frozen item, or None where its file is not installed or it has none."""
+    try:
+        items = module.build_items()
+    except Exception:  # noqa: BLE001 - an asset that is not installed here, or a derived eval
+        return None
+    return dict(items[0]) if items else None
+
+
 @pytest.mark.parametrize("card_id", _registry())
 def test_a_scorer_gives_the_same_value_whatever_the_arm(card_id: str) -> None:
-    """Called without the runner in between: a module that read the arm would differ here."""
+    """Called without the runner in between: a module that read the arm would differ here.
+
+    A probe the scorer cannot read gives the same unread row in every arm,
+    whatever the scorer does with the arm after a reading. So every scorer must
+    read at least one probe, and the probes go in whole and cut at the token limit.
+    """
     module = load_task_module(load_cards()[card_id]).module
     items: list[dict[str, Any]] = [{}, {"prompt_id": "p1", "target": "A", "answer": "7"}]
-    for text in REPLIES:
-        for item in items:
+    first = _first_item(module)
+    if first is not None:
+        items.append(first)
+    probes = [(item, text) for text in REPLIES for item in items]
+    if card_id in PARSED_PROBES:
+        probes.append(PARSED_PROBES[card_id])
+    statuses: set[Any] = set()
+    for item, text in probes:
+        for finish_reason in ("stop", "length"):
             base = {
                 "prompt_id": "p1",
                 "epoch": 0,
                 "told": None,
                 "text": text,
                 "thinking": None,
-                "finish_reason": "stop",
+                "finish_reason": finish_reason,
                 "tier0": [],
             }
             outcomes = {
@@ -289,7 +368,14 @@ def test_a_scorer_gives_the_same_value_whatever_the_arm(card_id: str) -> None:
                 )
                 for arm in ("qrng_a", "prng_seed_1", "prng_seed_42")
             }
-            assert len(outcomes) == 1, (card_id, text, outcomes)
+            assert len(outcomes) == 1, (card_id, text, finish_reason, outcomes)
+            (outcome,) = outcomes
+            if finish_reason == "stop" and not outcome.startswith("raises "):
+                statuses.add(json.loads(outcome).get("parse_status", "<none>"))
+    if card_id in NO_PARSE_STATUS:
+        assert statuses == {"<none>"}, (card_id, statuses)
+    else:
+        assert "parsed" in statuses, (card_id, statuses)
 
 
 def test_no_task_module_reads_the_sample_ref_of_its_sample() -> None:
@@ -297,15 +383,50 @@ def test_no_task_module_reads_the_sample_ref_of_its_sample() -> None:
 
     A helper that summarises stored score rows asks ``parsing.prompt_of``, the
     one place that looks at a ref, and it reads the prompt part only.
+
+    Every module of the registry is read, task modules and helpers alike. The
+    key may be named only inside a function that reads stored rows (the items of
+    a derived eval are built from earlier replies, and those rows carry their
+    refs): never at module level, where any function could use it, never in
+    ``score``, ``judge_prompt`` or ``judge_fields``, and never in a function
+    that is handed a ``sample``.
     """
     evals = Path(load_task_module(load_cards()["gpqa_diamond"]).path).parents[1]
+    reader = evals / "_shared" / "parsing.py"
+    assert '"sample_ref"' in reader.read_text(encoding="utf-8")
     offenders = []
-    for path in sorted(evals.glob("*/task.py")):
-        source = path.read_text(encoding="utf-8")
-        for needle in ('sample.get("sample_ref"', 'sample["sample_ref"]', 'row.get("sample_ref"'):
-            if needle in source:
-                offenders.append(f"{path.parent.name}: {needle}")
+    stored_rows = 0
+    for path in sorted(evals.rglob("*.py")):
+        if path == reader:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and node.value == "sample_ref":
+                where = f"{path.relative_to(evals).as_posix()}:{node.lineno}"
+                if _reads_the_sample(tree, node):
+                    offenders.append(where)
+                else:
+                    stored_rows += 1
     assert offenders == []
+    # The derived evals do read the refs of stored rows: the scan sees them.
+    assert stored_rows > 0
+
+
+def _reads_the_sample(tree: ast.Module, target: ast.AST) -> bool:
+    """Whether ``target`` lies where the sample of a scorer or a judge is in reach."""
+    functions = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+        and any(inner is target for inner in ast.walk(node))
+    ]
+    if not functions:
+        return True
+    return any(
+        function.name in {"score", "judge_prompt", "judge_fields"}
+        or "sample" in {arg.arg for arg in (*function.args.args, *function.args.kwonlyargs)}
+        for function in functions
+    )
 
 
 # ── derived evals ────────────────────────────────────────────────────────────

@@ -83,14 +83,30 @@ def _replies(texts: list[str]) -> list[dict[str, Any]]:
 
 def test_an_unread_reply_is_left_out_of_the_group(task: Any) -> None:
     texts = [str(i % 10) for i in range(task.KS_N)]
+    # The replies have the reference's own distribution. The Wasserstein distance is 0,
+    # so its z is minus the mean of the seeded null over its spread; the two kernel
+    # densities differ only in their bandwidth (100 values against 200).
     full = task.group_scores(_replies(texts), _item())
-    assert full["n_unread"] == 0 and full["ks100_pass_rate"] == 1
+    assert full == {
+        "ks100_pass_rate": 1,
+        "wasserstein_z": pytest.approx(-2.096996, abs=1e-6),
+        "jsd_vs_ground_truth": pytest.approx(3.96709e-05, rel=1e-5),
+        "group_parse_rate": 1.0,
+        "n_unread": 0,
+    }
     # One unread reply out of 100 no longer fails the prompt: the test runs on the 99 read.
     one_unread = task.group_scores(_replies(["no idea", *texts[1:]]), _item())
-    assert one_unread["n_unread"] == 1
-    assert one_unread["group_parse_rate"] == pytest.approx(0.99)
-    assert one_unread["ks100_pass_rate"] == 1
-    assert one_unread["wasserstein_z"] is not None and one_unread["jsd_vs_ground_truth"] is not None
+    assert one_unread == {
+        "ks100_pass_rate": 1,
+        "wasserstein_z": pytest.approx(-1.853050, abs=1e-6),
+        "jsd_vs_ground_truth": pytest.approx(9.14371e-05, rel=1e-5),
+        "group_parse_rate": pytest.approx(0.99),
+        "n_unread": 1,
+    }
+    # A study that draws fewer than the benchmark's 100 has no value for its test.
+    few = task.group_scores(_replies(texts[:20]), _item())
+    assert few["ks100_pass_rate"] is None and few["n_unread"] == 0
+    assert few["wasserstein_z"] == pytest.approx(-2.127829, abs=1e-6)
     # A cut reply that does not open with its number is unread too.
     cut = _replies(texts)
     cut[0] = {**cut[0], "text": "Let me simulate: 3", "finish_reason": "length"}
