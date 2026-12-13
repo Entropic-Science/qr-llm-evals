@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **Three large modules are cut by job** (moves of whole definitions; nothing
+  a run stores or an analysis prints changes). `runner/orchestrator.py` keeps
+  the `Orchestrator` class and gives its types to `runner/sample.py`,
+  `runner/entropy_probe.py` and `runner/config.py`; the loader of an analysis
+  is `analysis/data.py`; the paragraphs of a pre-registration about the draw,
+  the cards, the schedule and the seeds are `prereg/entropy_text.py`. An import
+  from the earlier module still works. `AGENTS.md` has the layering table of
+  the test, the shared helpers and the cuts.
 - The setup names the plan a study without a `design` block is analysed on.
   A study with a `conditioning` block and no `design` block (the thesis
   template is one) was said to be on "the fixed Study 1 plan" in about forty

@@ -1,6 +1,6 @@
 """The exclusion rule: which samples the clean analysis leaves out.
 
-One rule, read by the analysis (``analysis.endpoints.load_data`` and
+One rule, read by the analysis (``analysis.data.load_data`` and
 ``exclude_tainted``) and by the group phase of a run
 (``runner.group_phase``), so that a value computed over the replies of a
 prompt is computed over the replies the analysis keeps.

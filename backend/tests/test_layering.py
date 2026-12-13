@@ -10,6 +10,8 @@ Rule (imports point down only)::
     analysis                              layer 2: store/cards/tier0/assets only; analysis.stats is a leaf
     api                                   top: nothing imports api
     entrypoint.py, preflight.py           process entry points: may import anything
+    hashing.py, sample_refs.py,           root modules: import nothing of the harness, so
+    records.py, logging_utils.py          every layer may import them
 
 Plus the forbidden-dependency rule: no ``openai``/``vllm``/``modal`` anywhere;
 ``torch``/``transformers``/``sentence_transformers`` only under
