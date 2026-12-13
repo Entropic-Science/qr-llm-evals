@@ -10,9 +10,11 @@ first-word token ids; ``studies/thesis_prompt_or_physics/settings.json``).
     python studies/thesis_prompt_or_physics/thesis_report.py pilot-check --run-dir <study>/runs/<pilot_run_id> \
         --settings studies/thesis_prompt_or_physics/settings.json
 
-    # after the full run: execute the frozen plan, run the checks and decide
+    # after the full run: execute the frozen plan, run the checks and decide. The
+    # constants are those the study registered in its ``decision`` block; a study
+    # without the block needs --settings and --settings-sha256
     python studies/thesis_prompt_or_physics/thesis_report.py decide --run-dir <study>/runs/<full_run_id> --plan plan.json \
-        --settings studies/thesis_prompt_or_physics/settings.json --out <study>/runs/<full_run_id>/thesis
+        --out <study>/runs/<full_run_id>/thesis
 
     # figures for the decision table, drawn from decisions.json (needs matplotlib)
     python studies/thesis_prompt_or_physics/thesis_report.py figures --decisions <run>/thesis/decisions.json
@@ -26,7 +28,9 @@ first-word token ids; ``studies/thesis_prompt_or_physics/settings.json``).
         --settings studies/thesis_prompt_or_physics/settings.json [--unseal]
 
     # the text to file on the public registry, from the folder thesis_launch.py lock wrote
+    # or from a frozen study folder (an unpacked bundle)
     python studies/thesis_prompt_or_physics/thesis_report.py register --lock registration/
+    python studies/thesis_prompt_or_physics/thesis_report.py register --study-dir <study>
 
 ``decide`` writes ``tables/*.json``, ``decisions.json``, ``decisions.md`` and
 ``contrasts.json`` under ``--out`` (the decision is computed on the clean data and
@@ -38,7 +42,14 @@ choices per arm, from the platform's ``tier0_choice_entropy`` table, as a
 description of the arms and not as a test. ``pilot-check`` writes ``pilot_check.{json,md}`` next to the pilot run. Neither
 changes anything in the run directory itself. ``figures`` writes ``effects``,
 ``sampler`` and ``first_word`` as SVG and PNG next to the decisions file.
-``register`` writes ``REGISTRATION.md`` into the lock folder.
+``register`` writes ``REGISTRATION.md`` into the lock folder, or prints the text
+of a frozen study.
+
+The server runs the same code for a study that names this folder in its
+``decision`` block (``study_module.py`` beside this file): ``write_decision``
+and the figures after the analysis of a run, ``registration_text`` when the
+study is frozen. What it stores is, byte for byte, what ``decide`` and
+``figures`` write from the downloaded study.
 
 None of this needs the server: ``unpack`` turns the downloaded bundle into the
 same ``<study>/runs/<run_id>`` tree the harness wrote, and ``pilot-check`` and
@@ -56,21 +67,26 @@ from typing import Any
 
 import yaml
 from thesis import (
+    ThesisSettings,
     _sampler_line,
     contrasts_file,
     decide,
     load_settings,
     pilot_check,
+    registered_settings,
     render_markdown,
     render_pilot_markdown,
 )
 
+from qr_llm_evals.analysis import partial
+from qr_llm_evals.analysis.decisions import unfinished_state
 from qr_llm_evals.analysis.endpoints import exclude_tainted, execute, load_data
 from qr_llm_evals.analysis.tables import write_tables
 from qr_llm_evals.cards import load_cards
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.models.schema import StudyConfig
 from qr_llm_evals.store import extract_bundle
+from qr_llm_evals.store.artifacts import read_json
 
 
 def _plan(path: Path) -> StatisticalPlan:
@@ -129,38 +145,130 @@ def cmd_pilot_check(args: argparse.Namespace) -> int:
     return 0
 
 
+def _study_file(path: Path) -> dict[str, Any]:
+    """A study file (YAML or JSON) or a frozen ``study.json``, as the study configuration."""
+    text = path.read_text(encoding="utf-8")
+    loaded = yaml.safe_load(text) if path.suffix in {".yaml", ".yml"} else json.loads(text)
+    if isinstance(loaded, dict) and isinstance(loaded.get("config"), dict):
+        loaded = loaded["config"]
+    if not isinstance(loaded, dict):
+        raise SystemExit(f"{path} is not a study file")
+    return loaded
+
+
+def _registered(study: dict[str, Any], where: Path) -> ThesisSettings | None:
+    try:
+        return registered_settings(study)
+    except ValueError as err:
+        raise SystemExit(f"{where}: the decision block cannot be read: {err}") from err
+
+
 def cmd_hash(args: argparse.Namespace) -> int:
+    if args.study is not None:
+        settings = _registered(_study_file(args.study), args.study)
+        if settings is None:
+            raise SystemExit(f"{args.study} has no decision block of this study")
+        print(settings.sha256)
+        return 0
+    if args.settings is None:
+        raise SystemExit("pass --study (a study with a decision block) or --settings")
     print(load_settings(args.settings).sha256)
     return 0
 
 
-def cmd_decide(args: argparse.Namespace) -> int:
-    settings = load_settings(args.settings)
-    if settings.sha256 != args.settings_sha256.strip().lower():
+def decision_settings(
+    run_dir: Path, settings_path: Path | None, stated_sha256: str | None
+) -> ThesisSettings:
+    """The constants a run is decided with: those its frozen study registered.
+
+    A study with a ``decision`` block registered them in the block, and no
+    file can replace them: a settings file or a hash given beside it must
+    agree. A study without the block registered a hash in its text, so the
+    file and that hash must both be given and must agree.
+    """
+    stated = None if stated_sha256 is None else stated_sha256.strip().lower()
+    given = None if settings_path is None else load_settings(settings_path)
+    if given is not None and stated is not None and given.sha256 != stated:
         raise SystemExit(
-            f"settings hash {settings.sha256} differs from the registered "
-            f"{args.settings_sha256}: the decision constants changed after registration"
+            f"settings hash {given.sha256} differs from the registered "
+            f"{stated}: the decision constants changed after registration"
         )
-    run_dir = _run_dir(args.run_dir.resolve())
-    plan = _plan(args.plan)
-    out = (args.out or run_dir / "thesis").resolve()
+    run_dir = _run_dir(run_dir)
+    frozen = run_dir.parent.parent / "study.json"
+    registered = _registered(_study_file(frozen), frozen) if frozen.is_file() else None
+    if registered is None:
+        if given is None or stated is None:
+            raise SystemExit(
+                "the study of this run has no decision block: pass --settings and "
+                "--settings-sha256 (the hash written in its pre-registration)"
+            )
+        return given
+    for what, digest in (("--settings", given and given.sha256), ("--settings-sha256", stated)):
+        if digest is not None and digest != registered.sha256:
+            raise SystemExit(
+                f"{what} gives settings hash {digest}, but the study registered "
+                f"{registered.sha256} in its decision block: the decision constants "
+                "are those of the frozen study"
+            )
+    return registered
+
+
+def _write_json(path: Path, value: Any) -> None:
+    path.write_text(
+        json.dumps(value, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8"
+    )
+
+
+def write_decision(
+    run_dir: Path,
+    plan: StatisticalPlan,
+    settings: ThesisSettings,
+    out: Path,
+    *,
+    tables: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Write ``decisions.json``, ``decisions.md`` and ``contrasts.json`` under ``out``.
+
+    ``tables`` are the tables of an analysis of this run under ``plan`` that
+    has been made already (the server's); without them the plan is executed
+    here and its tables are written to ``out/tables``. The command and the
+    server both end here, so they write the same bytes.
+
+    For a run that did not complete, every file says that it is not a result:
+    the report and the contrasts carry the ``partial`` block of the harness's
+    own tables, the reading begins with it and the summary opens with it.
+    Returns the report.
+    """
     out.mkdir(parents=True, exist_ok=True)
+    unfinished = unfinished_state(run_dir)
     # One load of the token records serves both versions of the analysis.
     data_all = load_data(run_dir, include_tainted=True)
     data = exclude_tainted(data_all)
-    tables = execute(data, plan)
-    write_tables(out / "tables", tables)
+    if tables is None:
+        tables = execute(data, plan)
+        if unfinished is not None:
+            partial.stamp_tables(tables, unfinished)
+        write_tables(out / "tables", tables)
     report = decide(data, plan, tables, settings=settings, data_all=data_all)
-    (out / "decisions.json").write_text(
-        json.dumps(report, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8"
-    )
-    summary = render_markdown(report)
-    (out / "decisions.md").write_text(summary, encoding="utf-8", newline="\n")
     contrasts = contrasts_file(data, plan, settings)
-    (out / "contrasts.json").write_text(
-        json.dumps(contrasts, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8"
-    )
-    print(summary)
+    summary = render_markdown(report)
+    if unfinished is not None:
+        label = partial.label(unfinished, read_json(run_dir / "run.json"))
+        report[partial.PARTIAL_KEY] = contrasts[partial.PARTIAL_KEY] = label
+        report["reading"] = f"Not a result ({label['note']}) {report['reading']}"
+        summary = f"> **{label['note']}**\n\n{summary}"
+    _write_json(out / "decisions.json", report)
+    (out / "decisions.md").write_text(summary, encoding="utf-8", newline="\n")
+    _write_json(out / "contrasts.json", contrasts)
+    return report
+
+
+def cmd_decide(args: argparse.Namespace) -> int:
+    settings = decision_settings(args.run_dir.resolve(), args.settings, args.settings_sha256)
+    run_dir = args.run_dir.resolve()
+    out = (args.out or run_dir / "thesis").resolve()
+    write_decision(run_dir, _plan(args.plan), settings, out)
+    print((out / "decisions.md").read_text(encoding="utf-8"))
     return 0
 
 
@@ -327,16 +435,18 @@ REGISTRATION_MEANING = {
 }
 
 
-def render_registration(lock: Path, commit: str | None) -> str:
-    """The text that is filed on the public registry, from a lock folder."""
-    try:
-        hashes = json.loads((lock / "hashes.json").read_text(encoding="utf-8"))
-        config = json.loads((lock / "config.json").read_text(encoding="utf-8"))
-    except FileNotFoundError as err:
-        raise SystemExit(f"{lock} is not a lock folder ({err.filename} is missing)") from err
+def registration_text(config: dict[str, Any], hashes: dict[str, str], commit: str | None) -> str:
+    """The text that is filed on the public registry: the four hashes of a study.
+
+    ``config`` is the study and ``hashes`` holds :data:`REGISTRATION_KEYS`. A
+    study with a ``decision`` block holds its decision constants itself, so
+    the text says where they are and how their hash is recomputed from the
+    study file; for a study without the block they are the settings file.
+    """
     missing = [key for key in REGISTRATION_KEYS if len(str(hashes.get(key, ""))) != 64]
     if missing:
-        raise SystemExit(f"{lock / 'hashes.json'} has no valid {', '.join(missing)}")
+        raise ValueError(f"no valid {', '.join(missing)}")
+    in_study = config.get("decision") is not None
     lines = [
         f"# Registration: {config.get('title', 'study')}",
         "",
@@ -358,26 +468,94 @@ def render_registration(lock: Path, commit: str | None) -> str:
         "## How to check a hash",
         "",
         "- `prereg_hash`: SHA-256 of `prereg.md` with line endings as LF.",
-        "- `settings_sha256`: `python studies/thesis_prompt_or_physics/thesis_report.py hash "
-        "--settings settings.json`.",
-        "- `config_hash` and `plan_hash`: `POST /api/prereg/render` with `config.json` and",
-        "  `readiness.json` returns both, next to the document itself.",
-        "",
-        "## What is filed",
-        "",
-        "This file and `prereg.md`, on a public registry that records the date. The",
-        "configuration, the plan and the settings file are published with the results.",
-        "",
     ]
+    if in_study:
+        lines += [
+            "- `settings_sha256`: the decision constants are the block `decision.settings` of",
+            "  the study (`config` in `study.json`), so the configuration hash fixes them too.",
+            "  `python studies/thesis_prompt_or_physics/thesis_report.py hash --study study.json`",
+            "  prints their hash.",
+            "- `config_hash` and `plan_hash`: `POST /api/prereg/render` with the `config` of",
+            "  `study.json` returns both, next to the document itself.",
+            "",
+            "## What is filed",
+            "",
+            "This file and `prereg.md`, on a public registry that records the date. The",
+            "configuration, which holds the decision constants, and the plan are published",
+            "with the results.",
+            "",
+        ]
+    else:
+        lines += [
+            "- `settings_sha256`: `python studies/thesis_prompt_or_physics/thesis_report.py hash "
+            "--settings settings.json`.",
+            "- `config_hash` and `plan_hash`: `POST /api/prereg/render` with `config.json` and",
+            "  `readiness.json` returns both, next to the document itself.",
+            "",
+            "## What is filed",
+            "",
+            "This file and `prereg.md`, on a public registry that records the date. The",
+            "configuration, the plan and the settings file are published with the results.",
+            "",
+        ]
     return "\n".join(lines)
 
 
+def render_registration(lock: Path, commit: str | None) -> str:
+    """The registration text of a lock folder (``thesis_launch.py lock``)."""
+    try:
+        hashes = json.loads((lock / "hashes.json").read_text(encoding="utf-8"))
+        config = json.loads((lock / "config.json").read_text(encoding="utf-8"))
+    except FileNotFoundError as err:
+        raise SystemExit(f"{lock} is not a lock folder ({err.filename} is missing)") from err
+    try:
+        return registration_text(config, hashes, commit)
+    except ValueError as err:
+        raise SystemExit(f"{lock / 'hashes.json'} has {err}") from err
+
+
+def frozen_registration(study_dir: Path, commit: str | None) -> str:
+    """The registration text of a frozen study folder (the server's, or an unpacked bundle).
+
+    The folder holds ``study.json`` (the configuration with its hash and the
+    hash of ``prereg.md``) and ``prereg-plan.json`` (the plan). The study must
+    have registered its decision constants in a ``decision`` block.
+    """
+    try:
+        frozen = json.loads((study_dir / "study.json").read_text(encoding="utf-8"))
+        plan = _plan(study_dir / "prereg-plan.json")
+    except FileNotFoundError as err:
+        raise SystemExit(
+            f"{study_dir} is not a frozen study folder ({err.filename} is missing)"
+        ) from err
+    settings = _registered(frozen["config"], study_dir / "study.json")
+    if settings is None:
+        raise SystemExit(
+            f"the study in {study_dir} has no decision block of this study; "
+            "use --lock with the folder thesis_launch.py lock wrote"
+        )
+    hashes = {
+        "config_hash": str(frozen["config_hash"]),
+        "plan_hash": plan.plan_hash,
+        "prereg_hash": str(frozen["prereg_hash"]),
+        "settings_sha256": settings.sha256,
+    }
+    return registration_text(frozen["config"], hashes, commit)
+
+
 def cmd_register(args: argparse.Namespace) -> int:
-    text = render_registration(args.lock, args.commit)
-    out = args.out or args.lock / "REGISTRATION.md"
-    out.write_text(text, encoding="utf-8", newline="\n")
+    if (args.lock is None) == (args.study_dir is None):
+        raise SystemExit("pass one of --lock and --study-dir")
+    if args.study_dir is not None:
+        text = frozen_registration(args.study_dir, args.commit)
+        out = args.out
+    else:
+        text = render_registration(args.lock, args.commit)
+        out = args.out or args.lock / "REGISTRATION.md"
     print(text)
-    print(f"written to {out}", file=sys.stderr)
+    if out is not None:
+        out.write_text(text, encoding="utf-8", newline="\n")
+        print(f"written to {out}", file=sys.stderr)
     return 0
 
 
@@ -397,11 +575,13 @@ def main(argv: list[str] | None = None) -> int:
     decide_cmd = sub.add_parser("decide", help="checks, H1-H4 and the decision for a full run")
     decide_cmd.add_argument("--run-dir", type=Path, required=True)
     decide_cmd.add_argument("--plan", type=Path, required=True)
-    decide_cmd.add_argument("--settings", type=Path, required=True)
+    decide_cmd.add_argument(
+        "--settings", type=Path, help="only for a study without a decision block"
+    )
     decide_cmd.add_argument(
         "--settings-sha256",
-        required=True,
-        help="hash of the settings as written in the preregistration (see the hash command)",
+        help="hash of the settings as written in the preregistration (see the hash command); "
+        "only for a study without a decision block",
     )
     decide_cmd.add_argument("--out", type=Path)
     decide_cmd.set_defaults(func=cmd_decide)
@@ -414,7 +594,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     smoke.set_defaults(func=cmd_smoke)
     hash_cmd = sub.add_parser("hash", help="print the settings hash to write into the prereg")
-    hash_cmd.add_argument("--settings", type=Path, required=True)
+    hash_cmd.add_argument("--settings", type=Path, help="a settings file")
+    hash_cmd.add_argument(
+        "--study", type=Path, help="a study file or study.json with a decision block"
+    )
     hash_cmd.set_defaults(func=cmd_hash)
     figures = sub.add_parser("figures", help="draw the decision figures from decisions.json")
     figures.add_argument("--decisions", type=Path, required=True)
@@ -427,7 +610,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     figures.set_defaults(func=cmd_figures)
     register = sub.add_parser("register", help="write the text to file on the public registry")
-    register.add_argument("--lock", type=Path, required=True, help="folder written by the lock")
+    register.add_argument("--lock", type=Path, help="folder written by the lock")
+    register.add_argument(
+        "--study-dir", type=Path, help="a frozen study folder (study.json, prereg-plan.json)"
+    )
     register.add_argument("--commit", help="harness commit the study runs on")
     register.add_argument("--out", type=Path)
     register.set_defaults(func=cmd_register)

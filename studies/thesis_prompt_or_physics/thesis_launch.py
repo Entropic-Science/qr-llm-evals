@@ -120,11 +120,18 @@ def placeholders_in(config: dict[str, Any]) -> list[str]:
     return left
 
 
-def settings_sha256(path: Path) -> str:
+def settings_sha256(path: Path, config: dict[str, Any] | None = None) -> str:
+    """The hash of the decision constants: those of the study's ``decision`` block when
+    ``config`` has one (they are frozen with the study), else those of the settings file."""
     sys.path.insert(0, str(HERE))
-    from thesis import load_settings  # the study's own module; not part of the package
+    # the study's own module; not part of the package
+    from thesis import load_settings, registered_settings
 
-    return str(load_settings(path).sha256)
+    try:
+        registered = None if config is None else registered_settings(config)
+    except ValueError as err:
+        raise LaunchError(f"the study's decision block cannot be registered: {err}") from err
+    return str((registered or load_settings(path)).sha256)
 
 
 def quantum_arms(config: dict[str, Any]) -> list[str]:
@@ -346,8 +353,10 @@ def cmd_lock(api: Api, args: argparse.Namespace) -> int:
             "author, the contact, the settings hash and the raw reference, and confirm what is "
             "marked as to be confirmed, first (runbook)"
         )
-    settings_hash = settings_sha256(args.settings)
-    if settings_hash not in json.dumps(config) and not args.allow_placeholders:
+    settings_hash = settings_sha256(args.settings, config)
+    # A study with a decision block holds its constants; one without names their hash.
+    in_study = config.get("decision") is not None
+    if not in_study and settings_hash not in json.dumps(config) and not args.allow_placeholders:
         raise LaunchError(
             f"the settings hash {settings_hash} is not written into the study's expectations; "
             "the decision constants would not be part of the registration (runbook, step 3)"
@@ -442,7 +451,10 @@ def cmd_launch(api: Api, args: argparse.Namespace) -> int:
             "after it was locked. Lock (and register) again, or restore the study file."
         )
     # The locked document was rendered without a readiness report, so this one is too.
-    now = {**api.prereg(config, None), "settings_sha256": settings_sha256(args.settings)}
+    now = {
+        **api.prereg(config, None),
+        "settings_sha256": settings_sha256(args.settings, config),
+    }
     changed = [key for key in HASH_KEYS if now[key] != locked.get(key)]
     if changed:
         detail = "; ".join(f"{key} is {now[key]}, locked {locked.get(key)}" for key in changed)

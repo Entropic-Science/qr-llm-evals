@@ -16,6 +16,14 @@ memory: the summary is the last thing that can need one. They are kept when
 the model call failed, so that the host can start the analysis again. A later
 analysis whose summary model needs a key gets it through
 ``POST /runs/{id}/keys``.
+
+A study with a decision module (``decision`` in its study file) gets the
+module's own report after the statistics, for a complete run and for a partial
+analysis alike (:mod:`qr_llm_evals.analysis.study_module`). It is computed in
+a process of its own while this one holds the analysis slot, so one report
+runs at a time, and it is stored beside the tables under ``study_report/``. A
+report that fails is recorded as failed; the tables stand without it. The
+summary is written from the harness's tables only and does not read it.
 A partial analysis asks the same of the account, but not the quota: it writes no
 summary, so nothing of it is charged, and it drops no key.
 """
@@ -30,7 +38,7 @@ from typing import Any, Literal, get_args
 
 from fastapi import APIRouter
 
-from qr_llm_evals.analysis import partial
+from qr_llm_evals.analysis import partial, study_module
 from qr_llm_evals.analysis.narrative import (
     build_prompt,
     load_tables,
@@ -204,6 +212,44 @@ def _record_narrative_manifest(
     write_json(path, manifest)
 
 
+def _study_report(state: AppState, live: HostRun, analysis_id: str, **extra: Any) -> None:
+    """Compute the report of the study's decision module for this analysis, if it has one.
+
+    Called with the analysis slot held, after the tables are written. Never
+    raises: the report is an addition to the analysis, and how it went is in
+    its own record (``study_report/report.json``) and in the event.
+    """
+    run_record = live.read()
+    decision = state.store.load_study(run_record.study_id).decision
+    if decision is None:
+        return
+    _emit(live, analysis_id, "study_report", status="running", **extra)
+    try:
+        status = study_module.run_report(
+            decision.module,
+            live.run_store.run_dir.path,
+            live.run_store.run_dir.analysis_dir(analysis_id),
+            repo_root=state.repo_root,
+            redact=live.secrets.redact,
+        )
+        outcome = str(status["status"])
+        if outcome != "complete":
+            log.error(
+                "study report failed for %s: %s",
+                run_record.run_id,
+                status.get("reason"),
+                extra={"run_id": run_record.run_id, "analysis_id": analysis_id},
+            )
+    except Exception:  # noqa: BLE001 - the tables are worth having without the report
+        log.exception(
+            "study report failed for %s",
+            run_record.run_id,
+            extra={"run_id": run_record.run_id, "analysis_id": analysis_id},
+        )
+        outcome = "failed"
+    _emit(live, analysis_id, "study_report", status=outcome, **extra)
+
+
 def _worker(state: AppState, live: HostRun, plan: StatisticalPlan) -> None:
     with _ANALYSIS_SLOT:
         _analyse(state, live, plan)
@@ -222,6 +268,7 @@ def _analyse(state: AppState, live: HostRun, plan: StatisticalPlan) -> None:
         )
         output = live.run_store.run_dir.analysis_dir(actual_id)
         _emit(live, actual_id, "statistics", status="complete")
+        _study_report(state, live, actual_id)
 
         tables = load_tables(output / "tables")
         prereg_md = live.run_store.study_dir.prereg_md.read_text(encoding="utf-8")
@@ -325,6 +372,7 @@ def _partial_worker(state: AppState, live: HostRun, plan: StatisticalPlan) -> No
                 extra={"run_id": run_record.run_id},
             )
         actual_id = run_analysis(live.run_store.study_dir.path, plan, run_id=run_record.run_id)
+        _study_report(state, live, actual_id, partial=True)
         _emit(live, actual_id, "complete", status="complete", partial=True)
     except Exception as err:  # noqa: BLE001 - background boundary; the run itself is untouched
         log.exception(

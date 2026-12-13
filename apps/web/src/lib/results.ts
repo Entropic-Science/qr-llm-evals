@@ -104,12 +104,33 @@ export interface PublicStudy extends Omit<StudyView, "study" | "runs"> {
   };
   runs: PublicRun[];
 }
+/**
+ * The record of the report a study's decision module wrote for one analysis (`study_report/report.json`,
+ * `analysis/study_module.py`). `files` and `figures` are what a completed report holds; a report that failed
+ * or is being computed lists none.
+ */
+export interface StudyReportStatus {
+  module: string;
+  status: string;
+  /** The heading the module gives its report. */
+  title: string | null;
+  /** The Markdown file among `files` that is shown on the page. */
+  summary: string | null;
+  files: string[];
+  figures: string[];
+  /** Present when the analysed run did not complete: the run's state and the sentence every table carries. */
+  partial: { run_state?: string; note?: string } | null;
+  /** Why a failed report failed. */
+  reason?: string;
+}
 export interface AnalysisIndex {
   plan: FrozenPlan;
   manifest: Manifest;
   tables: string[];
   figures: string[];
   provenance: ProvenanceArm[];
+  /** The report of the study's decision module; `null` for a study without one. An older server sends none. */
+  study_report?: StudyReportStatus | null;
 }
 /** A table the index lists and that could not be loaded, with what the server or the network said. */
 export interface FailedTable {
@@ -121,6 +142,8 @@ export interface AnalysisResults extends AnalysisIndex {
   /** The tables that are missing from `loadedTables`. Every view that reads a table must say so when this is not empty. */
   failedTables: FailedTable[];
   narrative: string | null;
+  /** The summary of the study's own decision report, when it has one and it could be loaded. */
+  studyReportSummary: string | null;
 }
 /** Table requests under way at once. An analysis has about a hundred tables, some of them large. */
 export const TABLE_REQUESTS_AT_ONCE = 6;
@@ -188,6 +211,16 @@ export async function loadAnalysis(
         throw error; /* Optional narrative must not hide numerical results. */
     }
   }
+  let studyReportSummary: string | null = null;
+  const report = index.study_report;
+  if (report?.status === "complete" && report.summary) {
+    try {
+      studyReportSummary = await loadText(path(`study-report/${encodeURIComponent(report.summary)}`), signal);
+    } catch (error) {
+      if (signal.aborted)
+        throw error; /* The report's files are still listed without its summary. */
+    }
+  }
   // Both in the order of the index, whatever order the answers came in.
   return {
     ...index,
@@ -196,6 +229,7 @@ export async function loadAnalysis(
     ),
     failedTables: index.tables.filter((name) => failed.has(name)).map((name) => ({ name, message: failed.get(name)! })),
     narrative,
+    studyReportSummary,
   };
 }
 /**

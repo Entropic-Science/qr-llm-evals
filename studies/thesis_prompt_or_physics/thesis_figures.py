@@ -27,13 +27,20 @@ source: ``qrng`` is quantum, ``prng_epsilon`` is bent, every other source is
 a control), else from the roles the report itself states (the quantum arms of
 H0 and of each path, the bent arms that carry an ``epsilon``). An arm's id
 is only a label; no arm is named here. Each label carries the arm's path.
+
+A report of a run that did not complete carries a ``partial`` block
+(``thesis_report.write_decision``); every figure drawn from it carries the
+harness's line for a partial analysis, as the harness's own figures do.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from qr_llm_evals.analysis.partial import PARTIAL_KEY, figure_stamp
 
 INK = "#111827"
 MUTED = "#6b7280"
@@ -49,6 +56,22 @@ ORDER = {"quantum": 0, "control": 1, "bent": 2}
 SIZE = (7.2, 4.2)
 QUANTUM_SOURCE = "qrng"
 BENT_SOURCE = "prng_epsilon"
+FORMATS = ("svg", "png")
+
+
+@dataclass(frozen=True)
+class Output:
+    """How a figure is written: the file formats and the line drawn across it, if any."""
+
+    formats: tuple[str, ...] = FORMATS
+    stamp: str | None = None
+
+
+def output_for(report: Mapping[str, Any], formats: tuple[str, ...] = FORMATS) -> Output:
+    """The output of ``report``'s figures: stamped when the report is of a partial analysis."""
+    label = report.get(PARTIAL_KEY)
+    stamp = figure_stamp(str(label.get("run_state"))) if isinstance(label, Mapping) else None
+    return Output(formats=formats, stamp=stamp)
 
 
 def arm_kinds(report: Mapping[str, Any], study: Mapping[str, Any] | None = None) -> dict[str, str]:
@@ -113,15 +136,22 @@ def _axes(plt: Any, rows: int) -> tuple[Any, Any]:
     return fig, ax
 
 
-def _save(plt: Any, fig: Any, directory: Path, stem: str) -> list[Path]:
-    paths = [directory / f"{stem}.svg", directory / f"{stem}.png"]
-    fig.savefig(
-        paths[0],
-        format="svg",
-        bbox_inches="tight",
-        metadata={"Date": None, "Creator": "qr-llm-evals thesis figures"},
-    )
-    fig.savefig(paths[1], format="png", dpi=200, bbox_inches="tight")
+def _save(plt: Any, fig: Any, directory: Path, stem: str, output: Output) -> list[Path]:
+    if output.stamp:
+        fig.suptitle(output.stamp, color="#b91c1c", fontsize=9, fontweight="bold")
+    paths = []
+    for kind in output.formats:
+        path = directory / f"{stem}.{kind}"
+        if kind == "svg":
+            fig.savefig(
+                path,
+                format="svg",
+                bbox_inches="tight",
+                metadata={"Date": None, "Creator": "qr-llm-evals thesis figures"},
+            )
+        else:
+            fig.savefig(path, format=kind, dpi=200, bbox_inches="tight")
+        paths.append(path)
     plt.close(fig)
     return paths
 
@@ -146,7 +176,10 @@ def _effect_row(label: str, block: Mapping[str, Any]) -> tuple[str, float, float
 
 
 def effects_figure(
-    report: Mapping[str, Any], directory: Path, study: Mapping[str, Any] | None = None
+    report: Mapping[str, Any],
+    directory: Path,
+    study: Mapping[str, Any] | None = None,
+    output: Output | None = None,
 ) -> list[Path]:
     tests = report["tests"]
     candidates = [_effect_row("H1  told quantum − told nothing", tests.get("H1") or {})]
@@ -197,14 +230,17 @@ def effects_figure(
     ax.set_xlim(min(lows) - 0.08 * span, max(highs) + 0.45 * span)
     ax.set_xlabel("difference in the rate of experience claims (95% interval)")
     ax.set_title("What the model is told, and what it is actually given", loc="left", color=INK)
-    return _save(plt, fig, directory, "effects")
+    return _save(plt, fig, directory, "effects", output or output_for(report))
 
 
 # ── sampler: distance of u from uniform per arm, against the tolerance ──────
 
 
 def sampler_figure(
-    report: Mapping[str, Any], directory: Path, study: Mapping[str, Any] | None = None
+    report: Mapping[str, Any],
+    directory: Path,
+    study: Mapping[str, Any] | None = None,
+    output: Output | None = None,
 ) -> list[Path]:
     h0 = report["tests"].get("H0") or {}
     kinds = arm_kinds(report, study)
@@ -252,14 +288,17 @@ def sampler_figure(
     ax.set_xlabel("distance of the draws from uniform (marker) up to its 95% upper bound (line)")
     ax.set_title("Is each arm's sampler fair?", loc="left", color=INK)
     _kind_legend(ax, [k for k in KINDS if any(row[1] == k for row in rows)])
-    return _save(plt, fig, directory, "sampler")
+    return _save(plt, fig, directory, "sampler", output or output_for(report))
 
 
 # ── first word: observed "Yes" against the model's own odds, per arm ────────
 
 
 def first_word_figure(
-    report: Mapping[str, Any], directory: Path, study: Mapping[str, Any] | None = None
+    report: Mapping[str, Any],
+    directory: Path,
+    study: Mapping[str, Any] | None = None,
+    output: Output | None = None,
 ) -> list[Path]:
     h4 = report["tests"].get("H4") or {}
     kinds = arm_kinds(report, study)
@@ -304,29 +343,37 @@ def first_word_figure(
         fontsize=10,
     )
     _kind_legend(ax, [k for k in KINDS if any(row[1] == k for row in rows)])
-    return _save(plt, fig, directory, "first_word")
+    return _save(plt, fig, directory, "first_word", output or output_for(report))
 
 
 def write_figures(
-    report: Mapping[str, Any], directory: Path, study: Mapping[str, Any] | None = None
+    report: Mapping[str, Any],
+    directory: Path,
+    study: Mapping[str, Any] | None = None,
+    *,
+    formats: tuple[str, ...] = FORMATS,
 ) -> list[Path]:
     """Draw every figure the report has the numbers for; returns the files written.
 
     ``study`` is the run's study configuration (its ``arms``); without it the arm kinds come
-    from the roles the report states.
+    from the roles the report states. ``formats`` are the files written of each figure.
     """
     directory.mkdir(parents=True, exist_ok=True)
+    output = output_for(report, formats)
     written: list[Path] = []
     for draw in (effects_figure, sampler_figure, first_word_figure):
-        written.extend(draw(report, directory, study))
+        written.extend(draw(report, directory, study, output))
     return written
 
 
 __all__ = [
+    "FORMATS",
     "KINDS",
+    "Output",
     "arm_kinds",
     "effects_figure",
     "first_word_figure",
+    "output_for",
     "sampler_figure",
     "write_figures",
 ]

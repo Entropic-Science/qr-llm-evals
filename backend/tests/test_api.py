@@ -419,6 +419,75 @@ async def test_launch_refuses_unknown_cards(client: httpx.AsyncClient) -> None:
 
 
 @pytest.mark.parametrize(
+    ("decision", "param", "message"),
+    [
+        (
+            {"module": "ghost", "settings": {}},
+            "config.decision.module",
+            "no decision module 'ghost' is deployed",
+        ),
+        (
+            {"module": "fake_decision", "settings": {"refuse": ["threshold is missing"]}},
+            "config.decision.settings",
+            "does not accept this study: threshold is missing",
+        ),
+    ],
+)
+async def test_launch_refuses_a_decision_module_that_is_absent_or_refuses_the_study(
+    client: httpx.AsyncClient, harness: Harness, decision: dict[str, Any], param: str, message: str
+) -> None:
+    """The module's report is computed after the run, so the module is asked before the freeze:
+    nothing is frozen, created or charged for a study it cannot report on."""
+    body = {
+        "config": _study_dict(decision=decision),
+        "kind": "full",
+        "provider_keys": {"anthropic": ANTHROPIC_SECRET},
+    }
+    resp = await client.post(f"{API}/runs", json=body, headers=_auth())
+    err = _assert_envelope(resp, 400, "invalid_request_error")
+    assert err["param"] == param and message in err["message"]
+    assert harness.store.list_runs() == []
+    assert harness.store.study_ids() == []
+
+
+async def test_launch_with_a_decision_module_writes_the_registration_text(
+    client: httpx.AsyncClient, harness: Harness
+) -> None:
+    """A web launch makes no lock folder: the frozen study carries its registration text."""
+    decision = {"module": "fake_decision", "settings": {"threshold": 0.05}}
+    launched = await _launch(client, config=_study_dict(decision=decision))
+    study_dir = harness.store.study(launched["study_id"])
+    frozen = json.loads(study_dir.study_json.read_text(encoding="utf-8"))
+    assert frozen["config"]["decision"] == decision
+    # The plan is archived at the freeze, so the hash the text states is the plan's for good.
+    plan = StatisticalPlan.model_validate_json(
+        (study_dir.path / "prereg-plan.json").read_text(encoding="utf-8")
+    )
+
+    view = (await client.get(f"{API}/studies/{launched['study_id']}")).json()
+    assert view["registration"] is True
+    text = await client.get(f"{API}/studies/{launched['study_id']}/registration.md")
+    assert text.status_code == 200 and text.headers["content-type"].startswith("text/markdown")
+    assert "REGISTRATION.md" in text.headers["content-disposition"]
+    for key, value in (
+        ("config_hash", frozen["config_hash"]),
+        ("plan_hash", plan.plan_hash),
+        ("prereg_hash", frozen["prereg_hash"]),
+    ):
+        assert f"- {key}: {value}" in text.text, key
+
+    # A second launch of the frozen study keeps the text it has.
+    await client.post(
+        f"{API}/runs/{launched['run_id']}/control",
+        json={"action": "abort"},
+        headers={"X-Host-Token": launched["host_token"]},
+    )
+    study_dir.registration_md.write_text("kept\n", encoding="utf-8")
+    await _launch(client, config=_study_dict(decision=decision))
+    assert study_dir.registration_md.read_text(encoding="utf-8") == "kept\n"
+
+
+@pytest.mark.parametrize(
     ("field", "value"),
     [
         ("expectations", "TO_BE_CONFIRMED: the evals and their sizes are a proposal."),

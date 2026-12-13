@@ -184,11 +184,9 @@ class ThesisSettings:
         return hashlib.sha256(self.canonical_json().encode("utf-8")).hexdigest()
 
 
-def load_settings(path: Path | None) -> ThesisSettings:
-    """Read a settings JSON file (missing keys take the defaults above)."""
-    if path is None:
-        return ThesisSettings()
-    raw = json.loads(path.read_text(encoding="utf-8"))
+def parse_settings(raw: Mapping[str, Any]) -> ThesisSettings:
+    """The settings a JSON object holds (missing keys take the defaults above)."""
+    raw = dict(raw)
     first = raw.pop("first_word", {}) or {}
     for key in ("schema_version", "comment"):
         raw.pop(key, None)
@@ -206,6 +204,84 @@ def load_settings(path: Path | None) -> ThesisSettings:
             tokenizer=first.get("tokenizer"),
         ),
     )
+
+
+def load_settings(path: Path | None) -> ThesisSettings:
+    """Read a settings JSON file (missing keys take the defaults above)."""
+    if path is None:
+        return ThesisSettings()
+    return parse_settings(json.loads(path.read_text(encoding="utf-8")))
+
+
+#: The name a study file gives this module in its ``decision`` block: the folder's name.
+MODULE = Path(__file__).resolve().parent.name
+
+
+def registered_block(study: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The ``decision.settings`` of ``study`` when it names this module, else ``None``."""
+    block = study.get("decision")
+    if not isinstance(block, Mapping) or block.get("module") != MODULE:
+        return None
+    settings = block.get("settings")
+    return settings if isinstance(settings, Mapping) else {}
+
+
+def _stated(expected: Mapping[str, Any], given: Mapping[str, Any], where: str) -> list[str]:
+    """The keys of ``given`` against the constants ``expected``: what is missing, what is unknown.
+
+    A constant whose value is null may be left out: a study file saved by the web
+    app does not write a null, and leaving it out says the same.
+    """
+    missing = [f"{where}.{key} is missing" for key, value in expected.items() if key not in given and value is not None]  # fmt: skip
+    unknown = [f"{where}.{key} is not a constant of the study" for key in given if key not in expected]  # fmt: skip
+    return missing + unknown
+
+
+def settings_problems(block: Mapping[str, Any]) -> list[str]:
+    """What is wrong with a study's ``decision.settings``; empty when it can be registered.
+
+    A registered block states every constant: a key that is missing would take
+    a default nobody froze, and a key this module does not know would be
+    frozen and never read. So the block must hold exactly the constants of
+    :class:`ThesisSettings`, with values it accepts.
+    """
+    expected = json.loads(ThesisSettings().canonical_json())
+    problems = _stated(expected, block, "decision.settings")
+    first = block.get("first_word")
+    if isinstance(first, Mapping):
+        problems += _stated(expected["first_word"], first, "decision.settings.first_word")
+    elif "first_word" in block:
+        problems.append("decision.settings.first_word must be an object")
+    if problems:
+        return problems
+    try:
+        settings = parse_settings(block)
+    except (TypeError, ValueError) as err:
+        return [f"decision.settings: {err}"]
+    stated = json.loads(json.dumps(dict(block)))
+    stated["first_word"] = {"tokenizer": None, **stated["first_word"]}
+    if json.loads(settings.canonical_json()) != stated:
+        return [
+            "decision.settings holds a value of the wrong kind: read back, the constants are "
+            f"{settings.canonical_json()}"
+        ]
+    return []
+
+
+def registered_settings(study: Mapping[str, Any]) -> ThesisSettings | None:
+    """The settings ``study`` registered in its ``decision`` block; ``None`` without one.
+
+    Raises ``ValueError`` when the block cannot be registered
+    (:func:`settings_problems`): a frozen study never holds such a block,
+    because a launch asks first.
+    """
+    block = registered_block(study)
+    if block is None:
+        return None
+    problems = settings_problems(block)
+    if problems:
+        raise ValueError("; ".join(problems))
+    return parse_settings(block)
 
 
 def base_prompt(prompt_id: str) -> str:

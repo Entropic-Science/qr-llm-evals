@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Header, Request
 from fastapi.responses import FileResponse
 
+from qr_llm_evals.analysis import study_module
 from qr_llm_evals.analysis.endpoints import excluded_refs
 from qr_llm_evals.analysis.partial import is_partial_id
 from qr_llm_evals.api.deps import HOST_TOKEN_HEADER, State, host_token_matches
@@ -223,6 +224,9 @@ def get_analysis_index(
         "tables": sorted(path.stem for path in (output / "tables").glob("*.json")),
         "figures": sorted(path.stem for path in (output / "figures").glob("*.svg")),
         "provenance": _provenance(run_dir),
+        # The report of the study's decision module for this analysis: how it
+        # went, its files and its figures. ``None`` for a study without one.
+        "study_report": study_module.read_status(output),
         # The analysed run's sample counts, from its health summary.
         "health": None if counts is None else counts.model_dump(mode="json"),
     }
@@ -286,6 +290,7 @@ def get_study(study_id: str, state: State) -> StudyView:
         analyses=analyses,
         withdrawn=bool(runs) and all(run.withdrawn for run in runs),
         unreadable=state.store.study_note(study_id),
+        registration=study_dir.registration_md.is_file(),
     )
 
 
@@ -314,6 +319,60 @@ def get_narrative(
     output = _analysis(_study(state, study_id), analysis_id, run_id)
     return _file(
         output / "narrative.md", "text/markdown; charset=utf-8", immutable=_keeps(analysis_id)
+    )
+
+
+def _report_file(output: Path, listed: str, name: str) -> Path:
+    """The file ``name`` of a finished study report, if its record lists it under ``listed``.
+
+    Only what the record of a completed report names is served: a report that
+    failed, or one that is being computed, may lie beside files of an earlier one.
+    """
+    status = study_module.read_status(output)
+    if status is None or status.get("status") != "complete" or name not in status.get(listed, ()):
+        raise ApiError(404, f"study report artifact {name!r} not found")
+    return study_module.report_dir(output)
+
+
+#: The media type of a study report's file, by its suffix.
+_REPORT_MEDIA = {".json": "application/json", ".md": "text/markdown; charset=utf-8"}
+
+
+@router.get("/studies/{study_id}/analysis/{analysis_id}/study-report/figures/{name}.svg")
+def get_study_report_figure(
+    study_id: str, analysis_id: str, name: str, state: State, run_id: str | None = None
+) -> FileResponse:
+    """A figure of the study's own decision report, drawn by the study's script."""
+    output = _analysis(_study(state, study_id), analysis_id, run_id)
+    figure = _safe(name, "figure name")
+    folder = _report_file(output, "figures", figure) / study_module.FIGURES_DIR
+    return _file(folder / f"{figure}.svg", "image/svg+xml", immutable=_keeps(analysis_id))
+
+
+@router.get("/studies/{study_id}/analysis/{analysis_id}/study-report/{name}")
+def get_study_report_file(
+    study_id: str, analysis_id: str, name: str, state: State, run_id: str | None = None
+) -> FileResponse:
+    """A file of the study's own decision report (JSON or Markdown), as the script wrote it."""
+    output = _analysis(_study(state, study_id), analysis_id, run_id)
+    suffix = Path(name).suffix
+    if suffix not in _REPORT_MEDIA:
+        raise ApiError(404, f"study report artifact {name!r} not found")
+    wanted = _safe(name.removesuffix(suffix), "study report file") + suffix
+    folder = _report_file(output, "files", wanted)
+    return _file(
+        folder / wanted, _REPORT_MEDIA[suffix], immutable=_keeps(analysis_id), filename=wanted
+    )
+
+
+@router.get("/studies/{study_id}/registration.md")
+def get_registration(study_id: str, state: State) -> FileResponse:
+    """The registration text of a study with a decision module: the hashes of the frozen
+    study, what each one fixes and how anyone recomputes it. Written when the study was frozen."""
+    return _file(
+        _study(state, study_id).registration_md,
+        "text/markdown; charset=utf-8",
+        filename="REGISTRATION.md",
     )
 
 

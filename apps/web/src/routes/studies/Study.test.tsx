@@ -30,6 +30,7 @@ import {
   type FrozenPlan,
   type ResultsTableData,
 } from "../../lib/results";
+import { API_BASE } from "../../lib/api";
 import { StudyPage } from "./Study";
 
 const fixtureRoot = resolve(
@@ -957,5 +958,53 @@ describe("tables that fail to load", () => {
     details.open = true;
     fireEvent(details, new Event("toggle"));
     expect(details.querySelector("pre")).toHaveTextContent('"rows"');
+  });
+});
+
+describe("the study's own decision report", () => {
+  const report = {
+    module: "thesis_prompt_or_physics",
+    status: "complete",
+    title: "Prompt or Physics? The study's own decision",
+    summary: "decisions.md",
+    files: ["contrasts.json", "decisions.json", "decisions.md"],
+    figures: ["effects"],
+    partial: null,
+  };
+  function serve(studyReport: unknown, registration: boolean) {
+    const mock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (/\/api\/runs\/[^/]+\/health$/.test(url)) return new Response(JSON.stringify(SUMMARIES.complete));
+      if (url.includes("/index?")) return new Response(JSON.stringify({ ...index, study_report: studyReport }));
+      if (url.includes("/study-report/decisions.md")) return new Response("# Decision\n\n**Verdict: no_effect**\n");
+      if (url.includes("/tables/")) return new Response(JSON.stringify(primary));
+      return new Response(JSON.stringify({ ...study, registration }));
+    });
+    vi.stubGlobal("fetch", mock);
+    return mock;
+  }
+
+  it("is shown under its own heading, after the harness's own outcomes, with its files addressed to the analysed run", async () => {
+    const mock = serve(report, true);
+    renderPage();
+    const section = await screen.findByRole("region", { name: "Prompt or Physics? The study's own decision" });
+    expect(await within(section).findByText("Verdict: no_effect")).toBeInTheDocument();
+    const base = `${API_BASE}/api/studies/demo/analysis/same-id/study-report`;
+    expect(within(section).getByRole("link", { name: "decisions.json" })).toHaveAttribute("href", `${base}/decisions.json?run_id=pilot-run`);
+    expect(within(section).getByRole("img")).toHaveAttribute("src", `${base}/figures/effects.svg?run_id=pilot-run`);
+    expect(mock.mock.calls.map(([input]) => String(input))).toContain(`${base}/decisions.md?run_id=pilot-run`);
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
+    expect(headings.indexOf("Primary endpoints")).toBeLessThan(headings.indexOf("Prompt or Physics? The study's own decision"));
+    expect(headings.indexOf("Prompt or Physics? The study's own decision")).toBeLessThan(headings.indexOf("Script-generated figures"));
+    // A study with a registration text offers it with the other downloads.
+    expect(screen.getByRole("link", { name: /^Registration text: the hashes of the frozen study/ })).toHaveAttribute("href", `${API_BASE}/api/studies/demo/registration.md`);
+  });
+
+  it("is absent for a study without a decision module, and so is the registration text", async () => {
+    serve(null, false);
+    renderPage();
+    await screen.findByRole("heading", { name: "Primary endpoints" });
+    expect(screen.queryByText(/The study's own decision/)).toBeNull();
+    expect(screen.queryByRole("link", { name: /^Registration text/ })).toBeNull();
   });
 });

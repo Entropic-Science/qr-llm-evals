@@ -1,5 +1,9 @@
 import { downloadUrl } from "../../lib/results";
-export function Downloads({ studyId }: { studyId: string }) {
+/**
+ * `registration` is true for a study that has a registration text: a study with a decision module, whose text
+ * was written when it was frozen.
+ */
+export function Downloads({ studyId, registration = false }: { studyId: string; registration?: boolean }) {
   return (
     <section className="results-downloads">
       <h2>Data & licence</h2>
@@ -16,6 +20,9 @@ export function Downloads({ studyId }: { studyId: string }) {
           ["bundle.tar.zst", "Complete reproducibility bundle"],
           ["bundle.tar.zst?parts=slim", "Bundle without token records (smaller)"],
           ["prereg.md", "Published preregistration (Markdown)"],
+          ...(registration
+            ? [["registration.md", "Registration text: the hashes of the frozen study, what each one fixes and how to recompute it (Markdown)"]]
+            : []),
           ["LICENSE-data", "Data licence (LICENSE-data)"],
         ].map(([file, label]) => (
           <li key={file}>

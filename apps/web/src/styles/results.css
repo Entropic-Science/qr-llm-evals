@@ -193,9 +193,15 @@
   line-height: 1.6;
 }
 .results-narrative,
+.results-study-report,
 .results-downloads {
   border-top: 1px solid var(--color-border-strong);
   padding-top: 2rem;
+}
+/* The module's summary is Markdown with wide tables: they scroll inside the section. */
+.results-study-report .prose {
+  max-width: 100%;
+  overflow-x: auto;
 }
 .results-downloads li {
   padding: 0.6rem 0;

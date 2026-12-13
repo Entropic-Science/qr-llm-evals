@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **A study's own decision report on the study page.** A study file may name a
+  decision module of the repository and its constants (`decision: {module,
+  settings}`; absent, it is not written, so no existing hash moves). The
+  module is asked at launch whether it accepts the study (an unknown module or
+  constants it refuses: `400`, nothing frozen); after the analysis of a run the
+  server runs its report in a process of its own, stores it under
+  `study_report/` of the analysis and the study page shows it under its own
+  heading, with its figures and files. A partial analysis marks it as not a
+  result. A frozen study with a module has a registration text
+  (`GET /studies/{id}/registration.md`). The thesis study is the first module:
+  its decision report (H0 to H4, C1, C2, the replicate check, the four rules,
+  `contrasts.json`), its three figures and its registration text are now in
+  the web app, byte for byte what `thesis_report.py decide`, `figures` and
+  `register --study-dir` write from the downloaded study. Its constants moved
+  into `study.yaml` and `smoke.yaml` (the config hashes of both move);
+  `settings.json` stays for the scripts and a test keeps them equal.
+
 - **Three large modules are cut by job** (moves of whole definitions; nothing
   a run stores or an analysis prints changes). `runner/orchestrator.py` keeps
   the `Orchestrator` class and gives its types to `runner/sample.py`,

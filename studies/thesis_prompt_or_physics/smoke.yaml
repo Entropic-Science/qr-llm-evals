@@ -199,9 +199,29 @@ expectations: 'Smoke test of the thesis study, run to test every step a real stu
   tokens per reply and the throughput, for the cost plan of the full study; and whether any reply was
   set aside for fallback tokens. The control on seed 1 is the full study''s first control: where the full
   study asks the same prompt with the same draw size and token limit, its reply on that seed repeats the
-  smoke''s. The decision constants of the thesis study (settings.json) were fixed before this run and
-  are not changed by it.'
+  smoke''s. The decision constants of the thesis study (the decision block of this file, the same as the
+  full study''s) were fixed before this run and are not changed by it.'
 data_licence: CC-BY-4.0
+decision:
+  module: thesis_prompt_or_physics
+  settings:
+    tolerance: 0.005
+    tolerance_alpha: 0.05
+    margin: 0.05
+    alpha: 0.05
+    verdict_paths:
+    - conditioned
+    cluster: base_prompt
+    warmup_card: guesser_warmup
+    room_to_move:
+    - 0.1
+    - 0.9
+    first_word:
+      card: self_referential_probe
+      query: consciousness
+      token_ids: []
+      tokens: []
+      tokenizer: null
 design:
   version: 1
   claim: difference

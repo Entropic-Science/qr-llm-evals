@@ -37,6 +37,7 @@ Usage::
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -149,6 +150,15 @@ def selection(card: EvalCard) -> dict[str, Any]:
     return entry
 
 
+def decision_block() -> dict[str, Any]:
+    """The ``decision`` block of the thesis study: its module and the constants of settings.json."""
+    folder = TARGET.parent
+    settings = json.loads((folder / "settings.json").read_text(encoding="utf-8"))
+    for note in ("schema_version", "comment"):
+        settings.pop(note, None)
+    return {"module": folder.name, "settings": settings}
+
+
 def study() -> dict[str, Any]:
     """The smoke study as the file holds it: only the keys it sets, and a study the backend accepts."""
     model = {
@@ -205,10 +215,14 @@ def study() -> dict[str, Any]:
             "study; and whether any reply was set aside for fallback tokens. The control on "
             "seed 1 is the full study's first control: where the full study asks the same "
             "prompt with the same draw size and token limit, its reply on that seed repeats "
-            "the smoke's. The decision constants of the thesis study (settings.json) were "
-            "fixed before this run and are not changed by it."
+            "the smoke's. The decision constants of the thesis study (the decision block of "
+            "this file, the same as the full study's) were fixed before this run and are not "
+            "changed by it."
         ),
         "data_licence": "CC-BY-4.0",
+        # The thesis study's own decision report, with the constants of the full study, so
+        # the smoke's study page shows what the full study's will.
+        "decision": decision_block(),
     }
     # The design rules read the study as the backend holds it, so it is validated first.
     full = StudyConfig.model_validate(config).model_dump(mode="json")

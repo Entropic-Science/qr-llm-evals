@@ -28,9 +28,9 @@ with intent").
 Everything a researcher does is done in the web app: loading the study file,
 the readiness check, the pre-registration and its freeze, the judge key, the
 launch, pause and resume, the results and the download. The scripts in this
-folder are tools for the operator, and for the thesis's own decision report,
-which is made on the researcher's machine from the downloaded data (below,
-"What the web app does not show").
+folder are tools for the operator, and reproduce from the downloaded data what
+the study page shows of the thesis's own decision (below, "The thesis's own
+decision in the web app, and the same from the download").
 
 The `qr_llm_evals` package imports nothing from this folder; the study uses
 the package like any other client. No script here names an arm: the arms, and
@@ -318,30 +318,37 @@ A registration cannot be changed. If the study has to change after this
 point, freeze it again as a new study and file a new registration that names
 the old one.
 
-## What the web app does not show
+## The thesis's own decision in the web app, and the same from the download
 
-The web app shows the analysis every study gets: for each registered
-hypothesis the difference test, the equivalence test and the check of
-replicate arms, the verdicts, the tables of every other outcome, the figures,
-the schedule's times and the output health.
+`study.yaml` and `smoke.yaml` name this folder in their `decision` block and
+hold the decision constants there (the values of `settings.json`; a test keeps
+them equal). `study_module.py` is what the server runs. So the study page shows,
+beside the analysis every study gets, the thesis's own decision under its own
+heading: H0 as a tolerance check, H1 as the manipulation check, H2, H3, H4,
+C1, C2, the replicate check, the four decision rules and their verdict
+(`decisions.md`, `decisions.json`, `contrasts.json`) and the figures `effects`,
+`sampler` and `first_word` (SVG). A partial analysis of a paused run marks all
+of it as not a result. The page of a frozen study offers the registration text
+(the four hashes, what each fixes and how to recompute them) with the other
+downloads; a web launch makes no lock folder and needs none.
 
-The thesis's own decision is not in it. H0 as a tolerance check, H1 as the
-manipulation check, H3, H4, the four decision rules and the verdict they give
-are computed by `thesis.py` with the constants of `settings.json`, by a script
-on the researcher's own machine, from the downloaded study:
+The server's files are byte for byte what these commands write from the
+downloaded study (`backend/tests/test_thesis_study.py` holds that). For a study
+with the block, `decide` takes the constants from the frozen study and refuses
+a settings file or hash that differs; `--settings` and `--settings-sha256` are
+needed only for a study without the block:
 
 ```bash
 python studies/thesis_prompt_or_physics/thesis_report.py unpack --bundle <study_id>.tar.zst --out thesis-data/
 python studies/thesis_prompt_or_physics/thesis_report.py decide \
-    --run-dir thesis-data/<study_id>/runs/<run_id> --plan thesis-data/<study_id>/prereg-plan.json \
-    --settings studies/thesis_prompt_or_physics/settings.json --settings-sha256 <the registered settings hash>
+    --run-dir thesis-data/<study_id>/runs/<run_id> --plan thesis-data/<study_id>/prereg-plan.json
 python studies/thesis_prompt_or_physics/thesis_report.py figures \
     --decisions thesis-data/<study_id>/runs/<run_id>/thesis/decisions.json
+python studies/thesis_prompt_or_physics/thesis_report.py register --study-dir thesis-data/<study_id>
 ```
 
 `unpack` accepts only ordinary files inside the target folder and never writes
-over an existing file. `decide` refuses settings whose hash differs from the
-registered one, and writes `thesis/tables/`, `thesis/decisions.json`,
+over an existing file. `decide` writes `thesis/tables/`, `thesis/decisions.json`,
 `thesis/decisions.md` and `thesis/contrasts.json`; it gives the same output on
 the unpacked download as on the server's run folder
 (`backend/tests/test_thesis_study.py` holds that). `figures` writes `effects`,

@@ -1302,3 +1302,216 @@ def test_the_template_is_three_quantum_arms_and_three_controls_without_the_raw_p
         for s in template.cards
     )
     assert total == 1_706_000
+
+
+# ── the study as a decision module of the server ─────────────────────────────
+
+MODULE_NAME = "thesis_prompt_or_physics"
+
+
+def _decision_block() -> dict[str, Any]:
+    return {"module": MODULE_NAME, "settings": json.loads(load_settings(SETTINGS).canonical_json())}
+
+
+def _registered_study() -> StudyConfig:
+    """The two-path study with its decision constants registered in the study file."""
+    return _study({**_raw_config(), "decision": _decision_block()})
+
+
+def _analysed_run(tmp_path: Path, *, state: str = "complete") -> tuple[Store, Any, Path, Path]:
+    """A synthetic run of the registered study, analysed by the harness as the server does."""
+    from qr_llm_evals.analysis.run import run as run_analysis
+
+    study = _registered_study()
+    store = Store(tmp_path / "data")
+    study_dir = store.freeze_study(study, render(study))
+    run_dir = _synthetic_run(study_dir.path, told_effect=0.3, with_tier0=True, choice_entropy=True)
+    run_json = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    (run_dir / "run.json").write_text(json.dumps({**run_json, "state": state}), encoding="utf-8")
+    plan = _plan(study)
+    (study_dir.path / "prereg-plan.json").write_text(
+        plan.canonical_json() + "\n", encoding="utf-8", newline="\n"
+    )
+    analysis_id = run_analysis(study_dir.path, plan, run_id=run_dir.name)
+    return store, study_dir, run_dir, run_dir / "analysis" / analysis_id
+
+
+def test_the_servers_report_is_what_the_script_writes_from_the_download(tmp_path: Path) -> None:
+    """The study page shows what anyone gets from the bundle with ``decide`` and ``figures``."""
+    import thesis_report
+
+    from qr_llm_evals.analysis import study_module
+
+    store, study_dir, run_dir, analysis_dir = _analysed_run(tmp_path)
+    try:
+        status = study_module.run_report(MODULE_NAME, run_dir, analysis_dir)
+        assert status["status"] == "complete", status
+        assert status["partial"] is None and status["summary"] == "decisions.md"
+        assert status["files"] == ["contrasts.json", "decisions.json", "decisions.md"]
+        assert status["figures"] == ["effects", "sampler"]  # no first-word tokens are listed
+        assert study_module.read_status(analysis_dir) == status
+        archive = store.write_bundle(study_dir.study_id, tmp_path / "download.tar.zst")
+    finally:
+        store.close()
+
+    assert (
+        thesis_report.main(["unpack", "--bundle", str(archive), "--out", str(tmp_path / "u")]) == 0
+    )
+    unpacked = tmp_path / "u" / study_dir.study_id
+    laptop = tmp_path / "laptop"
+    # The constants come from the frozen study: no settings file and no hash are passed.
+    decide_args = [
+        "decide",
+        "--run-dir", str(unpacked / "runs" / run_dir.name),
+        "--plan", str(unpacked / "prereg-plan.json"),
+        "--out", str(laptop),
+    ]  # fmt: skip
+    assert thesis_report.main(decide_args) == 0
+    assert thesis_report.main(["figures", "--decisions", str(laptop / "decisions.json")]) == 0
+
+    server = analysis_dir / "study_report"
+    for name in status["files"]:
+        assert (server / name).read_bytes() == (laptop / name).read_bytes(), name
+    for name in status["figures"]:
+        assert (server / "figures" / f"{name}.svg").read_bytes() == (
+            laptop / "figures" / f"{name}.svg"
+        ).read_bytes(), name
+    report = json.loads((server / "decisions.json").read_text(encoding="utf-8"))
+    assert report["settings_sha256"] == load_settings(SETTINGS).sha256
+    assert report["choice_entropy"]["available"] is True and "partial" not in report
+    # The server's report used the analysis's tables and wrote none of its own.
+    assert not (server / "tables").exists() and (laptop / "tables").is_dir()
+    # A settings file with other constants cannot replace the registered ones.
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps({"tolerance": 0.02}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="the decision constants are those of the frozen study"):
+        thesis_report.main([*decide_args, "--settings", str(other)])
+
+
+def test_the_report_of_a_paused_run_says_it_is_not_a_result(tmp_path: Path) -> None:
+    """A partial analysis marks the thesis report as it marks every table and figure."""
+    from qr_llm_evals.analysis import study_module
+
+    store, _, run_dir, analysis_dir = _analysed_run(tmp_path, state="paused")
+    store.close()
+    assert analysis_dir.name.startswith("p_")
+    status = study_module.run_report(MODULE_NAME, run_dir, analysis_dir)
+    assert status["status"] == "complete", status
+    assert status["partial"]["run_state"] == "paused"
+    out = analysis_dir / "study_report"
+    report = json.loads((out / "decisions.json").read_text(encoding="utf-8"))
+    note = report["partial"]["note"]
+    assert "the run is paused" in note and "Not a result of the study" in note
+    assert report["reading"].startswith(f"Not a result ({note})")
+    assert (out / "decisions.md").read_text(encoding="utf-8").startswith(f"> **{note}**\n\n# ")
+    contrasts = json.loads((out / "contrasts.json").read_text(encoding="utf-8"))
+    assert contrasts["partial"]["run_state"] == "paused"
+    for name in status["figures"]:
+        svg = (out / "figures" / f"{name}.svg").read_text(encoding="utf-8")
+        assert "PARTIAL ANALYSIS (run paused)" in svg, name
+
+
+def test_the_module_accepts_only_a_block_that_states_every_constant() -> None:
+    import study_module as thesis_module
+
+    study = _registered_study().model_dump(mode="json")
+    assert thesis_module.check(study) == []
+    assert thesis.registered_settings(study) == load_settings(SETTINGS)
+
+    def problems(change: Any) -> list[str]:
+        edited = copy.deepcopy(study)
+        change(edited["decision"]["settings"])
+        return thesis_module.check(edited)
+
+    assert problems(lambda s: s.pop("margin")) == ["decision.settings.margin is missing"]
+    assert problems(lambda s: s.update(margins=0.1)) == [
+        "decision.settings.margins is not a constant of the study"
+    ]
+    assert problems(lambda s: s["first_word"].pop("token_ids")) == [
+        "decision.settings.first_word.token_ids is missing"
+    ]
+    assert problems(lambda s: s["first_word"].update(prompt="x")) == [
+        "decision.settings.first_word.prompt is not a constant of the study"
+    ]
+    assert problems(lambda s: s.update(first_word=[])) == [
+        "decision.settings.first_word must be an object"
+    ]
+    assert (
+        "verdict_paths must be distinct paths"
+        in problems(lambda s: s.update(verdict_paths=["sideways"]))[0]
+    )
+    assert "cluster must be one of" in problems(lambda s: s.update(cluster="arm"))[0]
+    # A value the module would read as another one is refused, not converted.
+    assert "of the wrong kind" in problems(lambda s: s["first_word"].update(token_ids=["9"]))[0]
+    # A study file saved by the web app writes no null: the tokenizer that is not named yet
+    # may be left out, and the constants and their hash are the same.
+    assert study["decision"]["settings"]["first_word"]["tokenizer"] is None
+    assert problems(lambda s: s["first_word"].pop("tokenizer")) == []
+    saved = copy.deepcopy(study)
+    del saved["decision"]["settings"]["first_word"]["tokenizer"]
+    assert thesis.registered_settings(saved) == load_settings(SETTINGS)
+    # A study that names another module is not this module's.
+    other = {**study, "decision": {"module": "another_study", "settings": {}}}
+    assert thesis_module.check(other) == ["decision.module is not 'thesis_prompt_or_physics'"]
+    assert thesis.registered_settings(other) is None
+    assert thesis.registered_settings({k: v for k, v in study.items() if k != "decision"}) is None
+
+
+def test_the_registration_text_of_a_frozen_study_needs_no_lock_folder(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A web launch makes no lock folder. The server's text and the command's are the same."""
+    import thesis_report
+
+    from qr_llm_evals.analysis import study_module
+    from qr_llm_evals.models.schema import config_hash
+
+    study = _registered_study()
+    plan = _plan(study)
+    store = Store(tmp_path / "data")
+    try:
+        study_dir = store.freeze_study(study, render(study))
+    finally:
+        store.close()
+    (study_dir.path / "prereg-plan.json").write_text(
+        plan.canonical_json() + "\n", encoding="utf-8", newline="\n"
+    )
+    frozen = json.loads(study_dir.study_json.read_text(encoding="utf-8"))
+    hashes = {
+        "config_hash": config_hash(study),
+        "plan_hash": plan.plan_hash,
+        "prereg_hash": frozen["prereg_hash"],
+    }
+    served = study_module.registration(
+        study_module.find(MODULE_NAME), study.model_dump(mode="json"), hashes, "abc1234"
+    )
+    settings_hash = load_settings(SETTINGS).sha256
+    for value in (*hashes.values(), settings_hash):
+        assert f"`{value}`" in served
+    assert "Harness: qr-llm-evals at commit abc1234" in served
+    assert "the block `decision.settings`" in served and "settings.json`." not in served
+
+    capsys.readouterr()
+    assert thesis_report.main(["register", "--study-dir", str(study_dir.path), "--commit", "abc1234"]) == 0  # fmt: skip
+    assert capsys.readouterr().out == served + "\n"
+    # The hash the text states is the one the command prints from the study file.
+    assert thesis_report.main(["hash", "--study", str(study_dir.study_json)]) == 0
+    assert capsys.readouterr().out.strip() == settings_hash
+    with pytest.raises(SystemExit, match="pass one of --lock and --study-dir"):
+        thesis_report.main(["register"])
+
+
+@pytest.mark.parametrize("name", ["study.yaml", "smoke.yaml"])
+def test_the_study_files_register_the_constants_of_the_settings_file(name: str) -> None:
+    """The study and its smoke hold the decision constants themselves; ``settings.json`` is what
+    the scripts without a study read. The two must not drift apart."""
+    import study_module as thesis_module
+
+    config = yaml.safe_load((STUDY_DIR / name).read_text(encoding="utf-8"))
+    assert config["decision"]["module"] == MODULE_NAME == thesis.MODULE
+    assert thesis_module.check(config) == []
+    registered = thesis.registered_settings(config)
+    assert registered == load_settings(SETTINGS)
+    assert registered is not None and registered.sha256 == load_settings(SETTINGS).sha256
+    # Nothing in the text points at a hash to fill in by hand any more.
+    assert "FILL-IN-BEFORE-REGISTRATION" not in json.dumps(config)

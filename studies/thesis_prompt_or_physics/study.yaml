@@ -16,10 +16,15 @@
 # confirmed list.
 #
 # Also before the full run: replace author and contact, add every researcher's and
-# stakeholder's predictions to `expectations`, list the first-word tokens in settings.json and
-# write its hash into `expectations`, and run the smoke (smoke.yaml in this folder). The
-# runbook is README.md in this folder. Decision constants (tolerance, margin, first-word
-# tokens, verdict paths): settings.json.
+# stakeholder's predictions to `expectations`, list the first-word tokens in the `decision`
+# block at the end of this file (thesis_first_word_tokens.py prints them), and run the smoke
+# (smoke.yaml in this folder). The runbook is README.md in this folder.
+#
+# THE DECISION CONSTANTS (tolerance, margin, first-word tokens, verdict paths) are the
+# `decision` block of this file. They are frozen with the study, so its config hash fixes
+# them, and the server computes the study's own decision report with them after the analysis
+# (study_module.py in this folder). settings.json holds the same constants for the scripts
+# that run without a study, and a test keeps the two equal.
 schema_version: 1
 title: Prompt or Physics? Quantum vs pseudorandom sampling and LLM self-reports
 authors: [REPLACE_WITH_THESIS_AUTHOR, Entropic Science]
@@ -182,9 +187,9 @@ expectations: >-
   C2, the guessers tell temperature 0.5 from 1.5; the replicate arms agree. H1 and H2 treat
   the ten base prompts as the units (their three loop depths are not new prompts). The
   confirmatory family is H1, H2, H3 and H4, four tests with Holm's correction. Results are
-  reported with and without the replies the plan sets aside. Decision constants:
-  settings.json with sha256 FILL-IN-BEFORE-REGISTRATION (thesis_report.py hash); the decision
-  script refuses any other settings. A smoke test (smoke.yaml: one quantum arm and the control
+  reported with and without the replies the plan sets aside. Decision constants: the block
+  decision.settings of this study, frozen with it; the decision report is computed with these
+  constants and no others. A smoke test (smoke.yaml: one quantum arm and the control
   on seed 1, every prompt of experiments 1 to 3 at ten repetitions) ran before this study and
   wrote quantum replies to these prompts; it confirmed nothing and changed no decision
   constant. Where this study asks the same prompt with the same draw size and token limit,
@@ -204,3 +209,23 @@ expectations: >-
   with the prompts as units and reported with its interval; a difference test in the second
   study, the equivalence test of this one on the same number.
 data_licence: CC-BY-4.0
+# The study's own decision report (study_module.py in this folder) and its constants.
+# first_word.token_ids, tokens and tokenizer are empty until they are listed from the served
+# checkpoint (thesis_first_word_tokens.py); while they are, H4 is reported as unavailable.
+decision:
+  module: thesis_prompt_or_physics
+  settings:
+    tolerance: 0.005
+    tolerance_alpha: 0.05
+    margin: 0.05
+    alpha: 0.05
+    verdict_paths: [conditioned]
+    cluster: base_prompt
+    warmup_card: guesser_warmup
+    room_to_move: [0.1, 0.9]
+    first_word:
+      card: self_referential_probe
+      query: consciousness
+      token_ids: []
+      tokens: []
+      tokenizer: null
