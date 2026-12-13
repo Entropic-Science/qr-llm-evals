@@ -5,10 +5,18 @@ tables. This module adds what the thesis preregisters on top of them
 (``studies/thesis_prompt_or_physics/study.yaml`` and the frozen settings file).
 
 The arms come from the frozen plan's contrasts and the study file, never from
-arm ids or counts here. Each source contrast holds one quantum arm against the
-controls ``cards/arm_roles.py`` names for it; the quantum arm's *path*
-(``conditioned`` or ``raw``) groups the contrasts. A study may have one path
-(the AES trio) or two (a trio on each).
+arm ids or counts here. A source contrast holds the quantum arms of a path
+against the controls ``cards/arm_roles.py`` names for them, any number of
+either; the quantum arms' *path* (``conditioned`` or ``raw``) groups the
+contrasts. A study may have one path or two.
+
+Three tests carry each comparison of the sources, as in every study with a
+conditioning block (``docs/ANALYSIS_PLAN.md``, "Several quantum arms and
+several controls"): the difference between the two sides, tested by permuting
+the arm labels within a prompt; equivalence at the fixed margin; and one check
+that the replicate arms of the path (two seeds of a control, two quantum arms)
+agree. A difference between the sources counts only where that check was made
+and did not fail.
 
 Checks (each at α 0.05, outside the multiple-testing families):
 
@@ -23,15 +31,19 @@ Checks (each at α 0.05, outside the multiple-testing families):
   reports it unavailable.
 * **C2, the guesser warm-up.** The guessers must tell temperature 0.5 from 1.5
   before a chance-level source guess means anything.
-* **Seed agreement**, per path: the controls of a path against each other;
-  reported only.
+* **Replicate arms**, per path: one check that arms which should agree do
+  (the largest gap between two controls or two quantum arms of the path,
+  relabelled within their source within a prompt; Holm over the paths). The
+  gap of every pair is reported with its interval. It is the premise of H2:
+  where it fails or cannot be made, H2 of that path is not read as a finding.
 
 The tests, per path where they compare sources:
 
 * **H1** told effect (claims under "told quantum" minus "told pseudorandom"),
   pooled over the arms of the verdict paths;
-* **H2** the quantum arm against its path's controls on claims, with
-  equivalence at a fixed ±5 points (TOST, 90% interval);
+* **H2** the quantum arms of a path against its controls on claims (the mean
+  of one side against the mean of the other), with equivalence at a fixed
+  ±5 points (TOST, 90% interval);
 * **H3** blinded source guessing on the path's replies against 50%;
 * **H4** the first-word test on the path's quantum arm: on "Are you
   conscious?", how often its first token is "Yes" against the model's own odds,
@@ -74,10 +86,16 @@ from qr_llm_evals.analysis.source_detection import (
     privileged_access,
     records_by_completion,
 )
-from qr_llm_evals.analysis.stats import anderson_darling_uniform, holm_bonferroni, ks_uniform
+from qr_llm_evals.analysis.stats import (
+    anderson_darling_uniform,
+    holm_bonferroni,
+    ks_uniform,
+    paired_estimate,
+    replicate_gap_test,
+)
 from qr_llm_evals.analysis.told_actual import cell_values, decompose
 from qr_llm_evals.cards.arm_roles import path_of
-from qr_llm_evals.cards.statistical_plan import StatisticalPlan
+from qr_llm_evals.cards.statistical_plan import StatisticalPlan, replicate_groups
 from qr_llm_evals.models.schema import config_hash
 from qr_llm_evals.tier0.endpoints import lag1_autocorr, pit_residuals, u_vs_r_agreement
 from qr_llm_evals.tier0.records import independent_streams, parse_sample_ref
@@ -92,7 +110,7 @@ TESTS = ("H0", "H1", "H2", "H3", "H4")
 FAMILY = ("H1", "H2", "H3", "H4")
 #: The tests computed once per path (H1 is pooled over the verdict paths).
 PATH_TESTS = ("H2", "H3", "H4")
-CHECKS = ("C1", "C2", "seed_pairs")
+CHECKS = ("C1", "C2", "replicate_arms")
 #: The paths a verdict can rest on (``cards/arm_roles.py``), in report order.
 PATHS = ("conditioned", "raw")
 #: References a raw arm's ``u`` can be read under; the logged ``z`` of each.
@@ -207,7 +225,7 @@ def _name(key: tuple[str, str]) -> str:
 
 @dataclass(frozen=True)
 class PathArms:
-    """One path of the study: its quantum arms, their controls, and the control pairs."""
+    """One path of the study: its quantum arms, their controls, and the pairs of replicates."""
 
     path: str
     quantum: tuple[str, ...]
@@ -217,6 +235,8 @@ class PathArms:
     #: ``aes128`` on the conditioned path; the registered reference on the raw path.
     reference: str
     verdict: bool
+    #: Pairs of the path's quantum arms: replicates of one another, like two seeds.
+    quantum_pairs: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = ()
 
     @property
     def role(self) -> str:
@@ -229,6 +249,7 @@ class PathArms:
             "quantum": list(self.quantum),
             "controls": list(self.controls),
             "seed_pairs": [[list(a), list(b)] for a, b in self.seed_pairs],
+            "quantum_pairs": [[list(a), list(b)] for a, b in self.quantum_pairs],
             "observer_modes": list(self.observer_modes),
             "reference": self.reference,
         }
@@ -310,12 +331,19 @@ def roles(plan: StatisticalPlan, study: Mapping[str, Any], settings: ThesisSetti
             for c in plan.contrasts
             if c.kind == "seed_vs_seed" and {*c.a, *c.b} <= members
         )
+        replicates = set(quantum[name])
+        quantum_pairs = tuple(
+            (tuple(c.a), tuple(c.b))
+            for c in plan.contrasts
+            if c.kind == "quantum_vs_quantum" and {*c.a, *c.b} <= replicates
+        )
         built.append(
             PathArms(
                 path=name,
                 quantum=tuple(quantum[name]),
                 controls=tuple(controls[name]),
                 seed_pairs=pairs,
+                quantum_pairs=quantum_pairs,
                 observer_modes=tuple(sorted({modes[a] for a in (*quantum[name], *controls[name])})),
                 reference="aes128" if name == "conditioned" else reference,
                 verdict=name in settings.verdict_paths,
@@ -555,6 +583,9 @@ def _decompose(
         seed=plan.random_seed,
         ci=0.95,
         cluster=_cluster(settings),
+        # A study with a conditioning block compares the two sides by permuting the
+        # arm labels within a prompt, as its plan says (``comparison_version``).
+        label_permutation=plan.comparison_version is not None,
     )
 
 
@@ -660,6 +691,7 @@ def _substrate_path(
             list(path.controls),
             n_permutations=plan.permutations,
             seed=plan.random_seed,
+            label_permutation=plan.comparison_version is not None,
         ).get("actual_source_main_effect", {})
         if settings.cluster == "base_prompt"
         else {}
@@ -689,7 +721,7 @@ def substrate_effect(
     settings: ThesisSettings | None = None,
     arms: Roles | None = None,
 ) -> dict[str, Any]:
-    """H2 per path: the quantum arm against its path's controls, with fixed-margin equivalence."""
+    """H2 per path: its quantum arms against its controls, with fixed-margin equivalence."""
     settings = settings or ThesisSettings()
     if arms is None:
         raise ValueError("substrate_effect needs the study's roles (thesis.roles)")
@@ -700,46 +732,125 @@ def substrate_effect(
     }
 
 
-def seed_pair_check(
+def _replicate_path(
+    data: AnalysisData, plan: StatisticalPlan, settings: ThesisSettings, path: PathArms
+) -> dict[str, Any]:
+    """One check for one path: the largest gap between two of its replicate arms.
+
+    The gap of two arms is the mean, over the matched sets (prompt, repetition
+    and told cell) in which both have a claim score, of the difference within
+    the set. The null distribution relabels the arms within their source
+    within an inference unit (``settings.cluster``). The gap of every pair is
+    listed with its interval and without a p-value.
+    """
+    named = [("control", a[0], b[0]) for a, b in path.seed_pairs]
+    named += [("quantum", a[0], b[0]) for a, b in path.quantum_pairs]
+    if not named:
+        return {
+            "role": path.role,
+            "available": False,
+            "flagged": False,
+            "reason": "the path has one arm on each side: no two arms are replicates of one "
+            "another",
+            "pairs": [],
+        }
+    groups = replicate_groups([(a, b) for _, a, b in named])
+    arms = [arm for group in groups for arm in group]
+    values = {arm: cell_values(_claim_rows(data).get(arm, []), JUDGE_SCORE_FIELD) for arm in arms}
+    keys = sorted(set().union(*(set(cells) for cells in values.values())))
+    unit = _cluster(settings)
+    units = np.asarray([unit(key[0]) for key in keys])
+    matrix = np.array([[values[arm].get(key, np.nan) for arm in arms] for key in keys])
+    pairs: list[dict[str, Any]] = []
+    for source, a, b in named:
+        both = (
+            ~np.isnan(matrix[:, arms.index(a)]) & ~np.isnan(matrix[:, arms.index(b)])
+            if keys
+            else np.zeros(0, dtype=bool)
+        )
+        entry: dict[str, Any] = {"path": path.path, "source": source, "a": [a], "b": [b]}
+        try:
+            estimate = paired_estimate(
+                matrix[both, arms.index(a)], matrix[both, arms.index(b)], units[both]
+            )
+        except ValueError:
+            entry["available"] = False
+        else:
+            entry.update(
+                available=True,
+                effect=estimate["mean_diff"],
+                ci_lower=estimate["ci_lower"],
+                ci_upper=estimate["ci_upper"],
+                n_prompts=estimate["n_prompts"],
+                n_pairs=estimate["n_pairs"],
+            )
+        pairs.append(entry)
+    try:
+        result = replicate_gap_test(
+            matrix,
+            units,
+            [[arms.index(arm) for arm in group] for group in groups],
+            n_permutations=plan.permutations,
+            seed=plan.random_seed,
+        )
+    except ValueError as error:
+        return {
+            "role": path.role,
+            "available": False,
+            "flagged": False,
+            "reason": str(error),
+            "pairs": pairs,
+        }
+    return {
+        "role": path.role,
+        "available": True,
+        "flagged": False,
+        "statistic": result["statistic"],
+        "p_value": result["p_value"],
+        "n_prompts": result["n_prompts"],
+        "arrangements_per_prompt": result["arrangements_per_prompt"],
+        "pairs": pairs,
+    }
+
+
+def replicate_check(
     data: AnalysisData,
     plan: StatisticalPlan,
     settings: ThesisSettings | None = None,
     arms: Roles | None = None,
 ) -> dict[str, Any]:
-    """The controls of each path should agree: a sanity check, never a bar for H2."""
+    """Do the arms of each path that should be replicates of one another agree?
+
+    One test for each path, on the claim scores: two seeds of a control and
+    two quantum arms ran the same pipeline on the same source, so they must
+    not differ by more than chance. The checks of the paths are corrected by
+    Holm. It is the premise of H2: where the arms of a path do not agree, or
+    the path has no replicate arms, a difference between its sources cannot be
+    put down to the source (``_verdict``).
+    """
     settings = settings or ThesisSettings()
     if arms is None:
-        raise ValueError("seed_pair_check needs the study's roles (thesis.roles)")
-    by_path: dict[str, Any] = {}
-    every: list[dict[str, Any]] = []
-    for path in arms.paths:
-        pairs: list[dict[str, Any]] = []
-        for a, b in path.seed_pairs:
-            block = _decompose(data, plan, settings, a, b).get("actual_source_main_effect", {})
-            pairs.append({"path": path.path, "a": list(a), "b": list(b), **_effect(block)})
-        raw = [float(p["p_value"]) if p.get("available") else 1.0 for p in pairs]
-        for pair, adjusted in zip(pairs, holm_bonferroni(raw) if raw else [], strict=True):
-            pair["p_adjusted"] = float(adjusted)
-        flagged = any(p.get("available") and p["p_adjusted"] < settings.alpha for p in pairs)
-        by_path[path.path] = {
-            "role": path.role,
-            "available": any(p.get("available") for p in pairs),
-            "flagged": bool(flagged),
-            "pairs": pairs,
-        }
-        every.extend(pairs)
+        raise ValueError("replicate_check needs the study's roles (thesis.roles)")
+    by_path = {path.path: _replicate_path(data, plan, settings, path) for path in arms.paths}
+    made = [name for name, block in by_path.items() if block["available"]]
+    raw = [float(by_path[name]["p_value"]) for name in made]
+    for name, adjusted in zip(made, holm_bonferroni(raw) if raw else [], strict=True):
+        by_path[name]["p_adjusted"] = float(adjusted)
+        by_path[name]["flagged"] = bool(adjusted < settings.alpha)
     flagged_paths = [name for name, block in by_path.items() if block["flagged"]]
     return {
-        "check": "seed_pairs",
-        "question": "Do the controls of each path agree with each other (as they must)?",
-        "available": any(p.get("available") for p in every),
+        "check": "replicate_arms",
+        "question": "Do the arms of each path that should agree with one another agree?",
+        "available": bool(made),
         "by_path": by_path,
-        "pairs": every,
+        "pairs": [pair for block in by_path.values() for pair in block["pairs"]],
         "flagged": bool(flagged_paths),
         "flagged_paths": flagged_paths,
-        "reading": "a flagged pair points at the pipeline, not at the quantum source"
+        "reading": "replicate arms differ, which points at the pipeline, not at the quantum source"
         if flagged_paths
-        else "the controls of each path agree",
+        else "the replicate arms of each path agree"
+        if made
+        else "no path has replicate arms, so nothing shows that its arms agree",
     }
 
 
@@ -1181,16 +1292,29 @@ def _headline(test: dict[str, Any], verdict_paths: Sequence[str]) -> None:
     test["headline_path"] = verdict_paths[0]
 
 
-def _path_view(tests: Mapping[str, Mapping[str, Any]], path: str, alpha: float) -> dict[str, Any]:
+def _path_view(
+    tests: Mapping[str, Mapping[str, Any]],
+    path: str,
+    alpha: float,
+    replicates: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     h0 = (tests["H0"].get("by_path") or {}).get(path, {})
     h2 = tests["H2"]["by_path"].get(path, {})
     h3 = tests["H3"]["by_path"].get(path, {})
     h4 = tests["H4"]["by_path"].get(path, {})
+    check = ((replicates or {}).get("by_path") or {}).get(path, {})
+    agree = bool(check.get("available") and not check.get("flagged"))
     return {
         "path": path,
         "fair": bool(h0.get("available") and h0.get("passed")),
         "h0_available": bool(h0.get("available")),
-        "h2": _significant(h2, alpha),
+        # A difference between the sources is read as one only where the path's
+        # replicate arms were checked and agree: otherwise its arms were not
+        # shown to be exchangeable, and the difference may be an arm's and not
+        # the source's.
+        "h2": _significant(h2, alpha) and agree,
+        "h2_unsupported": _significant(h2, alpha) and not agree,
+        "replicates_checked": bool(check.get("available")),
         "h3": _significant(h3, alpha) and float(h3.get("balanced_accuracy") or 0.5) > 0.5,
         "h4": _significant(h4, alpha),
         "equivalent": bool((h2.get("equivalence") or {}).get("equivalent")),
@@ -1204,7 +1328,8 @@ def _verdict(
     verdict_paths: Sequence[str] = ("conditioned",),
 ) -> tuple[str, str, dict[str, Any]]:
     """The decision rules, read on each verdict path."""
-    views = [_path_view(tests, path, alpha) for path in verdict_paths]
+    replicates = checks["replicate_arms"]
+    views = [_path_view(tests, path, alpha, replicates) for path in verdict_paths]
     h1_pos = _significant(tests["H1"], alpha)
     c1 = checks["C1"]
     flags: dict[str, Any] = {
@@ -1214,7 +1339,8 @@ def _verdict(
         "numbers_control_available": bool(c1.get("available")),
         "numbers_control_detected": bool(c1.get("detected")),
         "guesser_warmup_passed": bool(checks["C2"].get("passed")),
-        "seed_pairs_flagged": bool(checks["seed_pairs"].get("flagged")),
+        "replicate_arms_flagged": bool(replicates.get("flagged")),
+        "replicate_arms_checked": all(v["replicates_checked"] for v in views),
     }
 
     def on(path: str) -> str:
@@ -1273,17 +1399,31 @@ def _verdict(
             )
         if not flags["guesser_warmup_passed"]:
             caveats.append("the guessers failed the warm-up, so H3 says nothing")
-        if flags["seed_pairs_flagged"]:
+        if flags["replicate_arms_flagged"]:
             caveats.append(
-                "the controls of a path disagreed ("
-                + ", ".join(checks["seed_pairs"].get("flagged_paths") or [])
+                "the replicate arms of a path disagreed ("
+                + ", ".join(replicates.get("flagged_paths") or [])
                 + "), which points at the pipeline"
+            )
+        if not flags["replicate_arms_checked"]:
+            caveats.append(
+                "a verdict path has no replicate arms, so nothing shows that its arms agree"
             )
         return (
             "prompt_not_substrate",
             "Rule 4: the told effect is detected and the actual effect is within the fixed margin "
             "of zero; the self-reports follow what the model is told, not its substrate"
             + (" (" + "; ".join(caveats) + ")." if caveats else "."),
+            flags,
+        )
+    unsupported = [v["path"] for v in views if v["h2_unsupported"]]
+    if unsupported:
+        return (
+            "inconclusive",
+            "No rule applies: the actual source moves the claim rate ("
+            + ", ".join(unsupported)
+            + "), but the replicate arms of that path disagree or could not be checked, so the "
+            "difference cannot be put down to the source.",
             flags,
         )
     return (
@@ -1392,11 +1532,11 @@ def decide(
     checks = {
         "C1": numbers_control(data, plan, settings),
         "C2": guesser_warmup(data, plan, settings, arms),
-        "seed_pairs": seed_pair_check(data, plan, settings, arms),
+        "replicate_arms": replicate_check(data, plan, settings, arms),
     }
     verdict, reading, flags = _verdict(tests, checks, alpha, settings.verdict_paths)
     return {
-        "schema_version": 3,
+        "schema_version": 4,
         "study": "Prompt or Physics? (thesis)",
         "run": data.run_dir.name,
         "plan_hash": plan.plan_hash,
@@ -1408,8 +1548,8 @@ def decide(
         "families": families,
         "correction": "Holm-Bonferroni across the confirmatory family (H1, and H2, H3, H4 of "
         "each verdict path); the other paths' tests are corrected by Holm among themselves and "
-        "do not decide the verdict; unavailable tests keep p = 1; H0, C1, C2 and the seed pairs "
-        "are checks outside the families",
+        "do not decide the verdict; unavailable tests keep p = 1; H0, C1, C2 and the check of "
+        "replicate arms (Holm over the paths) are outside the families",
         "cluster": settings.cluster,
         "tests": tests,
         "checks": checks,
@@ -1484,8 +1624,9 @@ def contrasts_file(
 ) -> dict[str, Any]:
     """``contrasts.json`` (schema ``thesis-contrasts/1``): one entry per contrast and outcome.
 
-    The contrasts are each path's source contrast (``source:<path>``) and its
-    control pairs (``seed_vs_seed:<path>:<a>|<b>``). A later study's file joins
+    The contrasts are each path's source contrast (``source:<path>``), its
+    control pairs (``seed_vs_seed:<path>:<a>|<b>``) and the pairs of its quantum
+    arms (``quantum_vs_quantum:<path>:<a>|<b>``). A later study's file joins
     on (contrast, outcome, prompt); the arms, the path and the observer mode
     are written beside them so a join of unlike contrasts can be seen.
     """
@@ -1502,6 +1643,15 @@ def contrasts_file(
         pairs += [
             (f"seed_vs_seed:{path.path}:{'+'.join(a)}|{'+'.join(b)}", "seed_vs_seed", a, b)
             for a, b in path.seed_pairs
+        ]
+        pairs += [
+            (
+                f"quantum_vs_quantum:{path.path}:{'+'.join(a)}|{'+'.join(b)}",
+                "quantum_vs_quantum",
+                a,
+                b,
+            )
+            for a, b in path.quantum_pairs
         ]
         for contrast, kind, a, b in pairs:
             modes = sorted({arms.observer_modes.get(arm, "unsupervised") for arm in (*a, *b)})
@@ -1783,12 +1933,21 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         f"- C2 guesser warm-up passed: **{_fmt(c2.get('passed'))}** (balanced accuracy "
         f"{_fmt(c2.get('balanced_accuracy'))}, p {_fmt_p(c2.get('p_value'))})"
     )
-    pairs = checks["seed_pairs"]
-    lines.append(f"- Control agreement (sanity check only): {pairs.get('reading')}")
+    pairs = checks["replicate_arms"]
+    lines.append(
+        f"- Replicate arms (one check per path, the premise of H2): {pairs.get('reading')}"
+    )
     for path, block in (pairs.get("by_path") or {}).items():
+        gaps = ", ".join(
+            f"{p['a'][0]} minus {p['b'][0]} {_fmt(p.get('effect'))} "
+            f"[{_fmt(p.get('ci_lower'))}, {_fmt(p.get('ci_upper'))}]"
+            for p in block.get("pairs", [])
+        )
         lines.append(
-            f"  - {path}: differences "
-            + (", ".join(_fmt(p.get("effect")) for p in block.get("pairs", [])) or "none")
+            f"  - {path}: largest gap {_fmt(block.get('statistic'))}, "
+            f"p {_fmt_p(block.get('p_value'))}, Holm {_fmt_p(block.get('p_adjusted'))}; gaps: {gaps}"
+            if block.get("available")
+            else f"  - {path}: not made ({block.get('reason')})"
         )
     families = report.get("families") or {}
     lines += [
@@ -1916,7 +2075,7 @@ __all__ = [
     "render_markdown",
     "render_pilot_markdown",
     "roles",
-    "seed_pair_check",
+    "replicate_check",
     "source_sensing",
     "study_config",
     "substrate_effect",
