@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import functools
 import re
 import subprocess
 from pathlib import Path, PurePosixPath
@@ -29,7 +30,8 @@ SECRET_PATTERNS = (
 TEXT_SUFFIXES = {".py", ".ts", ".tsx", ".md", ".yml", ".yaml", ".json", ".toml", ".txt", ".j2"}
 
 
-def _tracked() -> list[PurePosixPath]:
+@functools.cache
+def _tracked() -> tuple[PurePosixPath, ...]:
     out = subprocess.run(  # noqa: S603 - fixed argv, no shell
         ["git", "ls-files", "-z"],
         cwd=REPO_ROOT,
@@ -38,7 +40,7 @@ def _tracked() -> list[PurePosixPath]:
         text=True,
         encoding="utf-8",
     ).stdout
-    return [PurePosixPath(p) for p in out.split("\0") if p]
+    return tuple(PurePosixPath(p) for p in out.split("\0") if p)
 
 
 def _under_fixtures(rel: PurePosixPath) -> bool:
@@ -60,13 +62,23 @@ def test_no_inspect_eval_logs() -> None:
     assert not bad, f"Inspect *.eval logs must never be committed: {bad}"
 
 
+def _is_key_file(name: str) -> bool:
+    """A file that holds keys, or settings with secrets: never tracked. A template is."""
+    if name.endswith(".example"):
+        return False
+    return name == "api-keys.json" or name.endswith(".env") or ".env." in name
+
+
+def test_the_rule_for_key_files_knows_every_usual_name() -> None:
+    held = ["api-keys.json", ".env", "qr-llm-evals.env", ".env.local", ".env.production"]
+    held += ["secrets.env.bak", "box.env.old"]
+    free = ["qr-llm-evals.env.example", ".env.example", "environment.py", "ENV_REFERENCE.md"]
+    assert [name for name in held if not _is_key_file(name)] == []
+    assert [name for name in free if _is_key_file(name)] == []
+
+
 def test_no_key_files() -> None:
-    bad = [
-        str(r)
-        for r in _tracked()
-        if r.name == "api-keys.json"
-        or (r.name.endswith(".env") and not r.name.endswith(".env.example"))
-    ]
+    bad = [str(r) for r in _tracked() if _is_key_file(r.name)]
     assert not bad, f"key/env files must never be committed: {bad}"
 
 

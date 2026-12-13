@@ -434,21 +434,14 @@ async def test_a_run_is_metered_to_its_owner(site: Site) -> None:
     }
     assert (await site.c.get(f"{API}/me/storage")).status_code == 401
 
+    # the judge's tokens are recorded and not charged: the judge runs on the owner's own key
+    judge = _kinds(usage)["judge"]
+    assert judge["calls"] > 0 and judge["cost_microusd"] == 0
+    assert judge["own_key_tokens"] == 15 * judge["calls"]
+
     # nobody else is charged for it
     assert (await site.usage(bob))["totals"]["calls"] == 0
     assert site.h.state.usage.owner_of(launched["run_id"]) == alice_id
-
-
-async def test_judge_tokens_are_recorded_but_not_charged(site: Site) -> None:
-    alice, _ = await site.signup()
-    launched = (await site.launch(alice)).json()
-    await site.run_to(launched, {"complete"})
-    kinds = _kinds(await site.usage(alice))
-    if "judge" not in kinds:
-        pytest.skip("the stub_free pilot has no LLM-judged card")
-    judge = kinds["judge"]
-    assert judge["calls"] > 0 and judge["cost_microusd"] == 0
-    assert judge["own_key_tokens"] == 15 * judge["calls"]
 
 
 async def test_operator_key_runs_are_not_metered(tmp_path: Path) -> None:
@@ -608,26 +601,39 @@ def _external_study(model: dict[str, str], **over: Any) -> dict[str, Any]:
     )
 
 
-@pytest.mark.parametrize(
-    "base_url",
-    [
-        "http://stub",  # the engine origin in these tests
-        "http://127.0.0.1:8000/v1",
-        "https://127.0.0.1:8000/v1",
-        "https://localhost/v1",
-        "https://engine.internal/v1",
-        "https://10.0.0.5/v1",
-        "https://[::1]/v1",
-        "http://llm.example.org/v1",  # public, but not https
-    ],
-)
-async def test_custom_models_cannot_point_at_the_engine(site: Site, base_url: str) -> None:
+_NOT_HTTPS = "a custom base URL must start with https://"
+_PRIVATE = "a custom base URL cannot point at this machine or a private network"
+_OWN_ENGINE = "a custom base URL cannot be this service's own engine"
+
+#: One address for each way a custom model could reach the shared engine unmetered, with the
+#: sentence of the rule that refuses it (``api/gates.py``).
+CUSTOM_URLS_REFUSED = [
+    ("http://stub", _NOT_HTTPS),  # the engine origin in these tests, over http
+    ("http://127.0.0.1:8000/v1", _NOT_HTTPS),
+    ("http://llm.example.org/v1", _NOT_HTTPS),  # public, but not https
+    ("https://stub/v1", _OWN_ENGINE),  # the engine's own host, over https
+    ("https://localhost/v1", _PRIVATE),
+    ("https://engine.internal/v1", _PRIVATE),
+    ("https://127.0.0.1:8000/v1", _OWN_ENGINE),  # the host of the service's edge origin
+    ("https://10.0.0.5/v1", _PRIVATE),
+    ("https://[::1]/v1", _PRIVATE),
+]
+
+
+async def test_custom_models_cannot_point_at_the_engine(site: Site) -> None:
     alice, _ = await site.signup()
-    refused = await site.launch(alice, config=_external_study(_custom(base_url)))
-    assert refused.status_code == 400, refused.text
-    assert refused.json()["error"]["param"] == "config.models"
-    as_narrative = await site.launch(alice, config=_study_dict(narrative_model=_custom(base_url)))
-    assert as_narrative.status_code == 400, as_narrative.text
+    assert site.h.state.settings.vllm_origin == "http://stub"
+    for base_url, sentence in CUSTOM_URLS_REFUSED:
+        model = _custom(base_url)
+        refused = await site.launch(alice, config=_external_study(model))
+        assert refused.status_code == 400, (base_url, refused.text)
+        error = refused.json()["error"]
+        assert error["param"] == "config.models", base_url
+        assert error["message"] == f"model {model['id']!r}: {sentence}", base_url
+        as_narrative = await site.launch(alice, config=_study_dict(narrative_model=model))
+        assert as_narrative.status_code == 400, (base_url, as_narrative.text)
+        assert as_narrative.json()["error"]["message"].endswith(sentence), base_url
+    assert site.h.engine.requests == []
 
 
 async def test_spent_quota_does_not_block_a_study_that_costs_nothing(tmp_path: Path) -> None:

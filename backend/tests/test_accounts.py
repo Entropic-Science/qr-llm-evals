@@ -339,6 +339,11 @@ async def test_signup_can_be_closed(tmp_path: Path) -> None:
     ):
         body = {"username": "alice", "password": PASSWORD, "api_key": KEY_A}
         _error(await c.post(f"{API}/auth/signup", json=body), 403)
+        # Refused means no account was made, not an account and then a 403.
+        accounts = app.state.qr.accounts
+        assert accounts.find_user("alice") is None
+        login = {"username": "alice", "password": PASSWORD}
+        _error(await c.post(f"{API}/auth/login", json=login), 401)
 
 
 async def test_login_logout_cycle(client: httpx.AsyncClient) -> None:
@@ -442,10 +447,20 @@ async def test_launch_is_refused_once_the_linked_key_stops_working(
     assert (await client.post(f"{API}/runs", json=body, headers=_bearer(token))).status_code == 201
 
 
-async def test_expired_session_cannot_launch(client: httpx.AsyncClient) -> None:
+async def test_an_unknown_or_expired_session_cannot_launch(client: httpx.AsyncClient) -> None:
     body = {"config": _study_dict(), "kind": "pilot", "provider_keys": JUDGE_KEY}
-    resp = await client.post(f"{API}/runs", json=body, headers=_bearer("qrs_" + "y" * 43))
-    _error(resp, 401)
+    unknown = await client.post(f"{API}/runs", json=body, headers=_bearer("qrs_" + "y" * 43))
+    _error(unknown, 401)
+
+    token = (await _signup(client))["session_token"]
+    assert (await client.get(f"{API}/me", headers=_bearer(token))).status_code == 200
+    # The same token, a day after the session ended: the route asks the store, which asks its clock.
+    accounts = _state(client).accounts
+    issued = accounts._clock()
+    accounts._clock = lambda: issued + accounts.session_ttl + timedelta(days=1)
+    _error(await client.post(f"{API}/runs", json=body, headers=_bearer(token)), 401)
+    accounts._clock = lambda: issued
+    assert (await client.post(f"{API}/runs", json=body, headers=_bearer(token))).status_code == 201
 
 
 def test_probe_mode_trusts_the_key_verified_at_link_time(
@@ -455,20 +470,6 @@ def test_probe_mode_trusts_the_key_verified_at_link_time(
     state = AppState.__new__(AppState)
     state.verifier = ProbeKeyVerifier("http://127.0.0.1:1")
     assert recheck_linked_key(state, user) == user.quota_id
-
-
-async def test_login_is_rate_limited_per_address(tmp_path: Path) -> None:
-    app = _app(_settings(tmp_path), limiter=TokenBucketLimiter(rate_per_s=0.001, burst=2))
-    async with (
-        app.router.lifespan_context(app),
-        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c,
-    ):
-        body = {"username": "ghost", "password": "whatever"}
-        for _ in range(2):
-            _error(await c.post(f"{API}/auth/login", json=body), 401)
-        limited = await c.post(f"{API}/auth/login", json=body)
-        _error(limited, 429)
-        assert "Retry-After" in limited.headers
 
 
 async def test_auth_logs_carry_no_secret(
@@ -545,6 +546,7 @@ async def test_rate_limit_ignores_a_spoofed_forwarded_for(tmp_path: Path) -> Non
             )
             statuses.append(resp.status_code)
         assert statuses == [401, 401, 401, 429, 429, 429]
+        assert "Retry-After" in resp.headers
 
         # without Cloudflare's header, the last forwarded hop is the one that counts
         statuses = []
