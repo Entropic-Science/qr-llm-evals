@@ -921,7 +921,7 @@ describe("saving the study file", () => {
     expect(fileState()?.textContent).toMatch(/^Downloaded as .+\.study\.yaml$/);
 
     // The server reads the very text that was written, through the route a load uses.
-    const parse = vi.spyOn(api, "parseConfig").mockResolvedValue(answer(study));
+    const parse = vi.spyOn(api, "parseConfig").mockClear().mockResolvedValue(answer(study));
     fireEvent.click(bar().getByRole("button", { name: "Save study file" }));
     await waitFor(() => expect(document.querySelector(".setup-shell > .load-report")).toHaveTextContent("The server read the same text back and accepts it, so the file will load."), SLOW);
     expect(parse).toHaveBeenCalledExactlyOnceWith({ text: toStudyYaml(study) }, expect.any(AbortSignal));
@@ -996,7 +996,7 @@ describe("saving the study file", () => {
     await waitFor(() => expect(saved().contact).toBe("changed.since@example.org"));
 
     // The server's side is pinned in the backend's round-trip test; here it answers with the study the text holds.
-    const parseConfig = vi.spyOn(api, "parseConfig").mockResolvedValue(answer(edited));
+    const parseConfig = vi.spyOn(api, "parseConfig").mockClear().mockResolvedValue(answer(edited));
     pick(new File([downloads.blobs[0]!], name));
     // The study has changed since its file, so the page asks first.
     const ask = within(await screen.findByRole("dialog", { name: "Replace the study you are editing?" }, { timeout: 10_000 }));
