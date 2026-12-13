@@ -1244,7 +1244,7 @@ def test_the_servers_report_is_what_the_script_writes_from_the_download(tmp_path
         assert status["status"] == "complete", status
         assert status["partial"] is None and status["summary"] == "decisions.md"
         assert status["files"] == ["contrasts.json", "decisions.json", "decisions.md"]
-        assert status["figures"] == ["effects", "sampler"]  # no first-word tokens are listed
+        assert status["figures"] == ["effects", "sampler"]
         assert study_module.read_status(analysis_dir) == status
         archive = store.write_bundle(study_dir.study_id, tmp_path / "download.tar.zst")
     finally:

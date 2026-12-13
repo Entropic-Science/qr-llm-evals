@@ -31,7 +31,7 @@ The 2 GB dump below therefore happens per card and on AES bytes, and two new ste
 1. The engine now writes the token log, which means qr-sampler records, for every generated token, the draw `u`, the low and high edge of the chosen token's bracket, the token id, rank, probability, temperature and min-p – and for the *first* token of a reply also the full candidate list. The file is named after the request id, so the harness matches a log to a reply by name.
 2. The study can be launched, which sounds like a low bar until you learn that neither the thesis nor Study 1 could be launched at all – the server refused any study that lists a Tier 0 card, and nobody had ever tried (classic). That is fixed, and there is a launch script on top.
 3. There is a raw-byte dump tool for the device check.
-4. matplotlib is on the box, and the decision table now comes with three figures.
+4. matplotlib is on the box, and the decision table now comes with two figures.
 5. Run artifacts are in the nightly backup, and there is a script to pull them off the box.
 6. The analysis fits in memory, although your "tens of GB" estimate was right for the old code – I measured 2.9 KB per token record, so about 26 GB for the full run. It is now about 0.55 KB per record and roughly 5 GB in total, which a laptop has.
 7. The analysis no longer needs the box at all. You download the study from your account page, unpack it and run `decide` on your own machine. I ran `decide` on the dry run's folder and on the downloaded copy of the same run, and the decision file and every table came out byte for byte the same (the pilot check too).
