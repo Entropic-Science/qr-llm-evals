@@ -2,7 +2,8 @@ import { cards, tokenLimits, type Arm, type StudyDesign } from "@qr-evals/contra
 import fixture from "../../../../packages/contracts/fixtures/design.json";
 import studyOneJson from "../../../../packages/contracts/fixtures/study1.json";
 import { parseStudyConfig, studyTemplate, type WizardStudyConfig } from "./config-store";
-import { REGISTRY_CODES, armContradictions, hasErrors, loadRefusals, problems, problemsFor, type Problem, type StepId } from "./problems";
+import { shelvedReason, shelvedText } from "./shelved";
+import { REGISTRY_CODES, UNCONFIRMED_MARK, armContradictions, hasErrors, loadRefusals, problems, problemsFor, unconfirmedFields, type Problem, type StepId } from "./problems";
 import { applyRoster, rosterFromArms, withEpsilon, withQuantumCount, type Roster } from "./roster";
 
 interface Case { name: string; config: WizardStudyConfig; problems: { code: string; severity: string; message: string; step_id: string; node_id: string }[] }
@@ -408,6 +409,23 @@ describe("problems, one case per code", () => {
     }
   });
 
+  it("review.unconfirmed, for a study that still says part of it is to be confirmed", () => {
+    // The thesis study's template names its evals and sizes this way until the owner has confirmed them.
+    const open = study((config) => ({ ...config, expectations: `${UNCONFIRMED_MARK}: the evals and their sizes are a proposal.` }));
+    expect(unconfirmedFields(open)).toEqual(["expectations"]);
+    expect(find(open, "review.unconfirmed")).toMatchObject({
+      severity: "error", stepId: "design", nodeId: "study", path: "expectations",
+      message: "This study is not confirmed yet: expectations still holds the mark TO_BE_CONFIRMED. Replace the marked text with what was decided. A launch freezes the study and its pre-registration, so the server refuses one while the mark is there.",
+    });
+    expect(hasErrors(problems(open, cards))).toBe(true);
+    // Anywhere in the study, and named once however many parts hold it.
+    const two = study((config) => ({ ...config, title: `A study ${UNCONFIRMED_MARK}`, authors: ["A", `B ${UNCONFIRMED_MARK}`] }));
+    expect(unconfirmedFields(two)).toEqual(["title", "authors"]);
+    expect(find(two, "review.unconfirmed")).toMatchObject({ stepId: "review", path: "title" });
+    expect(find(two, "review.unconfirmed").message).toContain("title and authors still hold the mark");
+    expect(codes(study())).not.toContain("review.unconfirmed");
+  });
+
   it("review.server_rejected carries the server's own words", () => {
     const message = "30 confirmatory tests at alpha 0.005 need 120000 permutations each; the analysis runs at most 100000";
     expect(only(problems(study(), cards, { serverError: message }), "review.server_rejected")).toMatchObject({ severity: "error", message, stepId: "review" });
@@ -675,11 +693,27 @@ describe("evals the study cannot be planned with", () => {
     expect(codes(problem.fix!.apply(config, cards))).toEqual([]);
   });
 
+  it("measure.shelved_eval: warns of an eval no run can make, and removes it on request", () => {
+    // The archived Study 1 names one; the template does not.
+    expect(codes(study())).not.toContain("measure.shelved_eval");
+    const config = study((base) => ({ ...base, cards: [...base.cards, { card_id: "target_hit_ranking" }] }));
+    const problem = find(config, "measure.shelved_eval");
+    expect(problem).toMatchObject({ severity: "warning", stepId: "measure", nodeId: "card:target_hit_ranking", path: "cards[].card_id" });
+    const name = (cards.find((card) => card.id === "target_hit_ranking") as { title?: string }).title;
+    expect(problem.message).toBe(`${name} is shelved: no run can produce its outcomes, because ${shelvedReason("target_hit_ranking")}. The study runs without it.`);
+    // A warning: such a study still launches.
+    expect(hasErrors(problems(config, cards))).toBe(false);
+    expect(problem.fix?.label).toBe("Remove this eval");
+    expect(codes(problem.fix!.apply(config, cards))).not.toContain("measure.shelved_eval");
+    expect(shelvedReason("novelty_bench")).toBeUndefined();
+    expect(shelvedText("target_hit_ranking")).toMatch(/^Shelved: no run can produce its outcomes, because .+\.$/);
+  });
+
   it("names a k on an eval that takes no repetitions and a prompt count on an eval that reads every token, each with the way back", () => {
     const override = (cardId: string, overrides: { k?: number; items?: number }) => (config: WizardStudyConfig): WizardStudyConfig => ({
       ...config, cards: config.cards.map((selection) => (selection.card_id === cardId ? { ...selection, overrides } : selection)),
     });
-    const noK = study(override("target_hit_ranking", { k: 5 }));
+    const noK = study(override("stream_deviation_windows", { k: 5 }));
     const strayK = find(noK, "measure.k_not_taken");
     expect(strayK.message).toMatch(/: this eval takes no repetitions, so it cannot be given a k\.$/);
     expect(strayK.fix?.label).toBe("Use the card's value");
@@ -749,21 +783,21 @@ describe("problems with a token limit", () => {
   });
 
   it("measure.limit_not_taken for a limit on an eval that generates nothing, which only the page says", () => {
-    expect(tokenLimits.target_hit_ranking).toBeUndefined();
-    const config = study(limited("target_hit_ranking", { max_tokens: 500 }));
+    expect(tokenLimits.stream_deviation_windows).toBeUndefined();
+    const config = study(limited("stream_deviation_windows", { max_tokens: 500 }));
     const problem = find(config, "measure.limit_not_taken");
     expect(problem).toMatchObject({
-      severity: "error", stepId: "measure", nodeId: "card:target_hit_ranking", path: "cards[].overrides.max_tokens",
-      message: `${title("target_hit_ranking")}: this eval generates nothing, so it cannot be given a token limit.`,
+      severity: "error", stepId: "measure", nodeId: "card:stream_deviation_windows", path: "cards[].overrides.max_tokens",
+      message: `${title("stream_deviation_windows")}: this eval generates nothing, so it cannot be given a token limit.`,
     });
     expect(codes(config)).toEqual(["measure.limit_not_taken"]);
     expect(REGISTRY_CODES).not.toContain("measure.limit_not_taken");
     expect(problem.fix?.label).toBe("Use the card's value");
     const fixed = problem.fix!.apply(config, cards);
     expect(codes(fixed)).toEqual([]);
-    expect(selection(fixed, "target_hit_ranking")).toEqual({ card_id: "target_hit_ranking" });
+    expect(selection(fixed, "stream_deviation_windows")).toEqual({ card_id: "stream_deviation_windows" });
     // Together with a k the eval does not take: one press for both.
-    const both = study(limited("target_hit_ranking", { k: 5, max_tokens: 500 }));
+    const both = study(limited("stream_deviation_windows", { k: 5, max_tokens: 500 }));
     expect(codes(both)).toEqual(["measure.k_not_taken", "measure.limit_not_taken"]);
     expect(find(both, "measure.limit_not_taken").fix?.label).toBe("Use the card's values");
     expect(codes(find(both, "measure.k_not_taken").fix!.apply(both, cards))).toEqual([]);

@@ -28,6 +28,7 @@ from qr_llm_evals.cards.endpoint_meta import (
     in_range,
     meta_for,
 )
+from qr_llm_evals.cards.shelved import SHELVED
 from qr_llm_evals.cards.statistical_plan import PRIMARY_TESTS, StatisticalPlan
 from qr_llm_evals.models.schema import StudyConfig
 from qr_llm_evals.runner.tasks import load_task_module
@@ -221,7 +222,11 @@ def test_meta_does_not_move_cards_hash(
     )
     legacy_plan = StatisticalPlan.from_config(legacy, cards)
     designed_plan = StatisticalPlan.from_config(designed, cards)
-    assert legacy_plan.cards_hash == designed_plan.cards_hash == STUDY1_CARDS_HASH
+    assert legacy_plan.cards_hash == STUDY1_CARDS_HASH
+    # The designed template leaves out the eval that is shelved, so its snapshot is one
+    # card shorter and has a hash of its own.
+    left_out = {c.card_id for c in legacy.cards} - {c.card_id for c in designed.cards}
+    assert left_out == set(SHELVED) and designed_plan.cards_hash != legacy_plan.cards_hash
     # The snapshot is the card and nothing else.
     for snapshot in json.loads(legacy_plan.cards_json):
         assert snapshot == cards[snapshot["id"]].model_dump(mode="json")
@@ -237,7 +242,7 @@ def test_meta_does_not_move_cards_hash(
     # into its hypotheses, never into the card snapshot.
     assert relabelled_legacy == legacy_plan
     assert relabelled_legacy.plan_hash == legacy_plan.plan_hash
-    assert relabelled_designed.cards_hash == STUDY1_CARDS_HASH
+    assert relabelled_designed.cards_hash == designed_plan.cards_hash
     assert relabelled_designed.cards_json == designed_plan.cards_json
     assert relabelled_designed.design is not None and designed_plan.design is not None
     assert relabelled_designed.design.hypotheses[2].label == "Renamed"

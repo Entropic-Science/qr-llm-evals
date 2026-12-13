@@ -27,7 +27,8 @@ packages/contracts/         @qr-evals/contracts — src/generated is written by 
                             are both checked against (see invariant 7)
 evals/                      the eval registry: <id>.yaml cards + <id>/ task modules
 studies/                    study templates (study1.yaml), the generated registry_canary.yaml and registry_canary_long.yaml; a study's own decision code, scripts
-                            and runbook live in its folder (studies/thesis_prompt_or_physics/)
+                            and runbook live in its folder (studies/thesis_prompt_or_physics/: study.yaml, the full study's template, and the
+                            generated smoke.yaml)
 config/                     providers.yaml, models.yaml, questionnaires.yaml
 docs/                       DESIGN, SETUP_GUIDE, API, ANALYSIS_PLAN, ACCEPTANCE, determinism, add-an-eval,
                             evals (generated), and the two pre-registration templates:
@@ -36,7 +37,7 @@ docs/                       DESIGN, SETUP_GUIDE, API, ANALYSIS_PLAN, ACCEPTANCE,
 infra/                      systemd units, env templates, ENV_REFERENCE.md, the nightly backup
                             (qr-llm-evals-backup.py: one file, standard library only, no import of the harness)
 scripts/                    check.py (the gate), export_schemas.py, gen_design_fixtures.py, gen_checks_fixture.py,
-                            gen_evals_doc.py, gen_registry_canary.py, audit_endpoints.py, smoke.py, deploy.sh and
+                            gen_evals_doc.py, gen_registry_canary.py, gen_smoke_study.py, audit_endpoints.py, smoke.py, deploy.sh and
                             rollback.sh (on the box), release.sh (on the operator's machine: the box, then the web app)
 ```
 
@@ -336,6 +337,21 @@ with `design.json`: `REGISTRY_CODES` in `apps/web/src/lib/problems.ts` equals
 `measure.*` and `design.*` codes); those are not in `PROBLEM_CODES` and have
 no backend counterpart.
 
+A study whose text holds the mark `TO_BE_CONFIRMED` (`UNCONFIRMED_MARK` in
+`models/schema.py`) says that part of it is still a proposal. `POST /runs`
+refuses it before anything else is asked, because a launch freezes the study
+and its pre-registration; parsing, rendering and estimating stay possible.
+The web app shows the same as a problem that blocks a launch
+(`review.unconfirmed` in `apps/web/src/lib/problems.ts`, which repeats the
+word; a test reads it from the Python file). The thesis study's template
+carries the mark until the owner has confirmed its evals and sizes.
+
+A new study discards 88 bits of every AES block (`DEFAULT_DISCARD_BITS`, 40
+of 128 bits served), and every study file of the repository with a
+conditioning block names 88 (`backend/tests/test_study_files.py`). The
+process defaults of qr-sampler, Qbert0G, the API and the chat stay 80: a
+study sends its discard with every request, so they never reach one.
+
 A study that breaks rules spanning several fields is a draft. Only
 `POST /config/parse` reads one (`models.schema.read_draft`), so that a file
 the setup saved with problems loads again; every other caller validates with
@@ -438,10 +454,11 @@ package must be side-effect free (no network, no writes, no downloads).
    | Generated | Source | Regenerate with |
    |---|---|---|
    | `docs/evals.md` | `evals/*.yaml` | `python scripts/gen_evals_doc.py` |
-   | `packages/contracts/src/generated/` (types, zod, `endpoint-meta.json`, `token-limits.json`) and `packages/contracts/schema/` | pydantic schemas, `cards/endpoint_meta.py`, `cards/token_limits.py`, the registry | `python scripts/export_schemas.py` |
+   | `packages/contracts/src/generated/` (types, zod, `endpoint-meta.json`, `token-limits.json`, `shelved.json`) and `packages/contracts/schema/` | pydantic schemas, `cards/endpoint_meta.py`, `cards/token_limits.py`, `cards/shelved.py`, the registry | `python scripts/export_schemas.py` |
    | `packages/contracts/fixtures/study1.designed.json`, `power.json`, `design.json` and `backend/tests/fixtures/prereg/golden_designed.md` | `cards/power.py`, `cards/design.py`, `cards/endpoint_meta.py`, `cards/result_checks.py` (the "Result checks" section of the designed pre-registration is printed from it), `prereg/render.py`, `docs/prereg-design-template.md.j2`, the registry | `python scripts/gen_design_fixtures.py` |
    | `apps/web/src/components/run/checks-fixture.json` (the stops and health summaries the web tests read) | `cards/result_checks.py`, `store/health.py`, `store/schema.py` | `python scripts/gen_checks_fixture.py` |
    | `studies/registry_canary.yaml` and `studies/registry_canary_long.yaml` (the acceptance run in two studies: every eval at its smallest size, the three with long reasoning in the second) | `evals/*.yaml`, `cards/token_limits.py` (the measured limits), `scripts/gen_registry_canary.py` | `python scripts/gen_registry_canary.py` |
+   | `studies/thesis_prompt_or_physics/smoke.yaml` (the smoke test of the thesis study: one quantum arm and the control on seed 1, every functional eval, the recommended design) | `evals/*.yaml`, `cards/token_limits.py`, `cards/shelved.py`, `cards/design.py` (the recommended design), `models/schema.py` (the default conditioning), `scripts/gen_smoke_study.py` | `python scripts/gen_smoke_study.py` |
    | `packages/contracts/fixtures/study1.study.yaml`, `study1.designed.study.yaml` | `apps/web/src/lib/study-file.ts` and the two JSON fixtures | `cd apps/web && UPDATE_STUDY_FIXTURES=1 pnpm exec vitest run src/lib/study-file.test.ts` |
 
    A regenerated designed fixture moves the pins `STUDY1_DESIGNED_PLAN_HASH`

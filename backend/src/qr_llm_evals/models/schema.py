@@ -108,6 +108,8 @@ SOURCE_LABELS: dict[str, str] = {
 #: serving them). SOURCE: qr-sampler ``src/qr_sampler/config/conditioning.py``
 #: ``CONDITIONING_MODES``, ``DISCARD_BITS_ALLOWED``, ``DEFAULT_KEY``,
 #: ``DEFAULT_DISCARD_BITS`` and Qbert0G ``qbert0g.config`` (the same names).
+#: The allowed values and the key are the stack's; the default discard is this
+#: repo's own (below).
 #: ``aes128``: every 16-byte raw block is encrypted on its own with AES-128
 #: under a public key and the first ``(128 - discard_bits) / 8`` bytes of the
 #: result are served. ``raw``: the measured bytes, untouched.
@@ -123,9 +125,14 @@ AES_BLOCK_BYTES = 16
 #: Bits of each block that may be thrown away: whole bytes, at least half.
 DISCARD_BITS_ALLOWED: tuple[int, ...] = (64, 72, 80, 88, 96, 104, 112, 120)
 DEFAULT_CONDITIONING_KEY = "0" * 32
-DEFAULT_DISCARD_BITS = 80
+#: What a new study discards: 88 bits, so 40 of every 128 are served (5 bytes
+#: of each block). The measured min-entropy of a 16-byte raw block is about 89
+#: bits on both cards, and half of it must cover the bits served. qr-sampler,
+#: Qbert0G, the API and the chat keep 80 as their process default; a study
+#: sends its own discard with every request, so their default never reaches one.
+DEFAULT_DISCARD_BITS = 88
 #: Bytes the amplifier draws per token in a study with a conditioning block
-#: (800 blocks at the default discard). A study without the block draws
+#: (960 blocks at the default discard). A study without the block draws
 #: ``models/envelope.LEGACY_SAMPLE_COUNT``.
 STANDARD_DRAW_BYTES = 4800
 #: The refusal texts every repo of the stack shares (spec 2.1).
@@ -390,7 +397,7 @@ class Conditioning(_Strict):
 
     @property
     def kept_bytes(self) -> int:
-        """Bytes served of each 16-byte block (6 at the default)."""
+        """Bytes served of each 16-byte block (5 at the default)."""
         return AES_BLOCK_BYTES - self.discard_bits // 8
 
     @property
@@ -400,7 +407,7 @@ class Conditioning(_Strict):
     def raw_bytes_read(self, served: int | None = None) -> int:
         """Raw device bytes read to serve ``served`` bytes (default: one token's draw).
 
-        12,800 for the standard 4,800-byte draw at the default discard; the
+        15,360 for the standard 4,800-byte draw at the default discard; the
         draw itself on the raw path.
         """
         n = self.draw_bytes if served is None else served
@@ -940,6 +947,25 @@ def config_hash(obj: BaseModel | Mapping[str, Any]) -> str:
     return hashlib.sha256(canonical_json(obj).encode("utf-8")).hexdigest()
 
 
+#: The mark of a study whose content somebody still has to confirm. A template
+#: writes it into the text of the part that is open (the thesis study names its
+#: evals and sizes this way). A study is frozen at its first launch, so a launch
+#: is refused while the mark is anywhere in the study; reading, rendering and
+#: estimating such a study stay possible. ``apps/web/src/lib/problems.ts``
+#: repeats the word and a test there reads it from this file.
+UNCONFIRMED_MARK = "TO_BE_CONFIRMED"
+
+
+def unconfirmed_fields(config: StudyConfig) -> list[str]:
+    """The top-level keys of ``config`` whose value holds :data:`UNCONFIRMED_MARK`, in file order."""
+    dumped = config.model_dump(mode="json")
+    return [
+        key
+        for key, value in dumped.items()
+        if UNCONFIRMED_MARK in json.dumps(value, ensure_ascii=False)
+    ]
+
+
 def read_draft(raw: Any) -> tuple[StudyConfig, list[str]]:
     """``raw`` as a study that may still break the rules that span several fields.
 
@@ -991,6 +1017,7 @@ __all__ = [
     "SEEDED_SOURCES",
     "OPTIONALLY_SEEDED_SOURCES",
     "SOURCE_LABELS",
+    "UNCONFIRMED_MARK",
     "Arm",
     "ArmId",
     "Availability",
@@ -1028,4 +1055,5 @@ __all__ = [
     "Tier0Source",
     "canonical_json",
     "config_hash",
+    "unconfirmed_fields",
 ]

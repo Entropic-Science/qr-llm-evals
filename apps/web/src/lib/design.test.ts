@@ -255,9 +255,9 @@ describe("design: what the mirror must hold to", () => {
     expect(draftHypotheses(limit(limits.min - 1), cards)).toEqual([]);
     expect(draftHypotheses(limit(limits.max + 1), cards)).toEqual([]);
     expect(draftHypotheses(limit(limits.min + 0.5), cards)).toEqual([]);
-    expect(tokenLimits.target_hit_ranking).toBeUndefined();
-    expect(designed.cards.some((selection) => selection.card_id === "target_hit_ranking")).toBe(true);
-    expect(draftHypotheses(withCards((selections) => selections.map((selection) => (selection.card_id === "target_hit_ranking" ? { ...selection, overrides: { max_tokens: 500 } } : selection))), cards)).toEqual([]);
+    expect(tokenLimits.stream_deviation_windows).toBeUndefined();
+    expect(designed.cards.some((selection) => selection.card_id === "stream_deviation_windows")).toBe(true);
+    expect(draftHypotheses(withCards((selections) => selections.map((selection) => (selection.card_id === "stream_deviation_windows" ? { ...selection, overrides: { max_tokens: 500 } } : selection))), cards)).toEqual([]);
     // Within the bounds it changes nothing about what is planned.
     for (const value of [limits.min, limits.safe, limits.max]) expect(draftHypotheses(limit(value), cards)).toEqual(draftHypotheses(designed, cards));
     // In bounds, the override is what the hypothesis plans.

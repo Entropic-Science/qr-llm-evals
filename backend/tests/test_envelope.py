@@ -292,7 +292,7 @@ AES = Conditioning()
 _AES_KEYS = {
     "qr_conditioning_mode": "aes128",
     "qr_conditioning_key": "00000000000000000000000000000000",
-    "qr_conditioning_discard_bits": 80,
+    "qr_conditioning_discard_bits": 88,
 }
 _RAW_KEY = {"qr_conditioning_mode": "raw"}
 #: A raw study with a sliding reference, a registered window, a fingerprint and a pinned card.
@@ -313,22 +313,24 @@ def test_a_new_conditioning_is_aes128_with_the_zero_key_and_a_4800_byte_draw() -
     assert AES.model_dump() == {
         "mode": "aes128",
         "key": "00000000000000000000000000000000",
-        "discard_bits": 80,
+        "discard_bits": 88,
         "draw_bytes": 4800,
     }
-    assert AES.kept_bytes == 6
-    assert AES.kept_bits == 48
-    # 800 blocks: 12,800 raw bytes for the 4,800 a token draws.
-    assert AES.raw_bytes_read() == 12_800
+    assert AES.kept_bytes == 5
+    assert AES.kept_bits == 40
+    # 960 blocks: 15,360 raw bytes for the 4,800 a token draws.
+    assert AES.raw_bytes_read() == 15_360
+    # The stack's process default, which a study file may still name.
+    assert Conditioning(discard_bits=80).raw_bytes_read() == 12_800
     assert Conditioning(mode="raw").raw_bytes_read() == 4800
-    assert AES.canonical() == "aes128;00000000000000000000000000000000;80"
+    assert AES.canonical() == "aes128;00000000000000000000000000000000;88"
     assert Conditioning(mode="raw").canonical() == "raw"
 
 
 def test_the_key_is_stored_lower_case() -> None:
     upper = Conditioning(key="000102030405060708090A0B0C0D0E0F")
     assert upper.key == "000102030405060708090a0b0c0d0e0f"
-    assert upper.canonical() == "aes128;000102030405060708090a0b0c0d0e0f;80"
+    assert upper.canonical() == "aes128;000102030405060708090a0b0c0d0e0f;88"
 
 
 @pytest.mark.parametrize("bits", [64, 72, 80, 88, 96, 104, 112, 120])
@@ -351,9 +353,13 @@ def test_a_key_that_is_not_128_bits_is_refused(key: Any) -> None:
 
 
 def test_the_draw_is_a_whole_number_of_blocks() -> None:
+    # 5 bytes are kept of a block at the default discard, 6 at a discard of 80.
     with pytest.raises(ValidationError, match="whole number of blocks"):
-        Conditioning(draw_bytes=10_000)
-    assert Conditioning(mode="raw", draw_bytes=10_000).draw_bytes == 10_000
+        Conditioning(draw_bytes=4_801)
+    with pytest.raises(ValidationError, match="multiple of the 6 bytes kept"):
+        Conditioning(discard_bits=80, draw_bytes=10_000)
+    assert Conditioning(draw_bytes=10_000).raw_bytes_read() == 32_000
+    assert Conditioning(mode="raw", draw_bytes=4_801).draw_bytes == 4_801
 
 
 @pytest.mark.parametrize(
@@ -479,13 +485,13 @@ PINNED_BLOCK: dict[tuple[str, str], str] = {
     + ","
     + _AES_PINS
     + ',"qr_conditioning_mode":"aes128","qr_conditioning_key":"00000000000000000000000000000000",'
-    '"qr_conditioning_discard_bits":80}',
+    '"qr_conditioning_discard_bits":88}',
     ("aes", "pool"): '{"qr_entropy_source_type":"qbert_prng_resample",'
     + _CREATIVE_BLOCK
     + ","
     + _AES_PINS
     + ',"qr_conditioning_mode":"aes128","qr_conditioning_key":"00000000000000000000000000000000",'
-    '"qr_conditioning_discard_bits":80}',
+    '"qr_conditioning_discard_bits":88}',
     ("aes", "raw_qrng"): '{"qr_entropy_source_type":"quantum_grpc",'
     + _CREATIVE_BLOCK
     + ","
@@ -910,12 +916,12 @@ _CREATIVE_PINNED: dict[tuple[str, str], str] = {
     '"qr_preset":"creative_sampling",'
     + _AES_PINS
     + ',"qr_conditioning_mode":"aes128","qr_conditioning_key":"00000000000000000000000000000000",'
-    '"qr_conditioning_discard_bits":80}',
+    '"qr_conditioning_discard_bits":88}',
     ("aes", "uniform"): '{"qr_entropy_source_type":"qbert_prng_uniform",'
     '"qr_preset":"creative_sampling","qr_seed":2558847153261501190,'
     + _AES_PINS
     + ',"qr_conditioning_mode":"aes128","qr_conditioning_key":"00000000000000000000000000000000",'
-    '"qr_conditioning_discard_bits":80}',
+    '"qr_conditioning_discard_bits":88}',
 }
 
 

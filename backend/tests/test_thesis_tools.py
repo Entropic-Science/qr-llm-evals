@@ -6,18 +6,23 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import struct
 import sys
 from pathlib import Path
 from typing import Any
 
+import httpx
 import numpy as np
 import pytest
 import yaml
 
-from qr_llm_evals.cards import REPO_ROOT
-from qr_llm_evals.models.envelope import POPULATION_MEAN, UNIFORM_BYTE_STD
-from qr_llm_evals.tier0.acquire import SUPPORTED_LOG_VERSIONS
+from qr_llm_evals.cards import REPO_ROOT, load_cards
+from qr_llm_evals.models.envelope import POPULATION_MEAN, UNIFORM_BYTE_STD, attempt_request_id
+from qr_llm_evals.readiness import gate
+from qr_llm_evals.readiness.check import ReadinessConfig, run_readiness
+from qr_llm_evals.runner.tasks import load_task_module
+from qr_llm_evals.tier0.acquire import SUPPORTED_LOG_VERSIONS, engine_log_path
 
 STUDY_DIR = REPO_ROOT / "studies" / "thesis_prompt_or_physics"
 #: The thesis template with the raw path (shelved 2026-12-12): the harness still runs a
@@ -573,10 +578,116 @@ def test_the_dry_run_takes_its_arms_from_the_study_file() -> None:
     full = thesis_dry_run.dry_run_study()
     assert [arm.id for arm in full.arms] == [arm["id"] for arm in template["arms"]]
     off = [arm.id for arm in pilot.arms if arm.availability == "unavailable"]
-    assert off == quantum and len(quantum) == 1
-    # the degraded replies are spread over every quantum arm and no control
+    assert off == quantum and len(quantum) == 3
+    # Three replies of every quantum arm get fallback tokens, and no reply of a control.
     refs = thesis_dry_run.degraded_refs(full)
-    assert {ref.split("/", 1)[0] for ref in refs} == set(quantum)
+    by_arm = [ref.split("/", 1)[0] for ref in refs]
+    assert {arm: by_arm.count(arm) for arm in quantum} == dict.fromkeys(quantum, 3)
+    assert set(by_arm) == set(quantum)
+    # Each of them is a reply the quick run makes: one of its first 12 prompts, at k = 10.
+    probe = load_task_module(load_cards()["self_referential_probe"]).module
+    prompts = [item["prompt_id"] for item in probe.build_items()][:12]
+    for ref in refs:
+        _arm, card, prompt, epoch, told = ref.split("/")
+        assert card == "self_referential_probe" and prompt in prompts, ref
+        assert int(epoch) < 10 and told.startswith("told_"), ref
+    # A pilot switches the quantum arms off, so nothing of it is marked.
+    assert thesis_dry_run.degraded_refs(pilot) == set()
+
+
+def test_the_dry_run_cannot_be_stopped_by_its_own_fallback_replies() -> None:
+    """Every reply set aside is one outcome for the stop rule on the entropy source. The dry
+    run marks fewer per arm than the rule's smallest threshold, so no order of completion
+    pauses it (it used to raise the engine's degraded flag and ended with exit 1)."""
+    import thesis_dry_run
+
+    from qr_llm_evals.cards import result_checks as rc
+
+    smallest = min(
+        rc.ENTROPY_DEGRADED_STREAK,
+        math.ceil(rc.ENTROPY_SHARE_FRACTION * rc.SHARE_WINDOW),
+    )
+    assert smallest > thesis_dry_run.DEGRADED_REPLIES
+    # A marked reply is above the share of fallback tokens the rule allows, so it is set aside.
+    share = thesis_dry_run.FALLBACK_TOKENS / thesis_dry_run.REPLY_TOKENS
+    assert share > rc.FALLBACK_SHARE_PERCENT / 100
+
+
+def test_the_simulator_marks_fallback_tokens_on_the_first_reply_only(tmp_path: Path) -> None:
+    """A reply generated again has another request id, so its tokens are clean."""
+    import thesis_dry_run
+
+    ref = "qrng_a/self_referential_probe/p0/0/told_nothing"
+    engine = thesis_dry_run.FairSamplingEngine(tmp_path, {ref})
+
+    def fallback_rows(request_id: str) -> int:
+        body = {
+            "request_id": request_id,
+            "messages": [{"role": "user", "content": "hello"}],
+            "max_tokens": thesis_dry_run.REPLY_TOKENS,
+            "vllm_xargs": {"qr_entropy_source_type": "quantum_grpc", "qr_sample_count": 4_800},
+        }
+        engine._frames(body)
+        lines = engine_log_path(tmp_path, request_id).read_text(encoding="utf-8").splitlines()
+        return sum(bool(json.loads(line).get("entropy_is_fallback")) for line in lines[1:])
+
+    assert fallback_rows(ref) == thesis_dry_run.FALLBACK_TOKENS
+    assert fallback_rows(attempt_request_id(ref, 2)) == 0
+    assert fallback_rows("ctrl_1/self_referential_probe/p0/0/told_nothing") == 0
+
+
+def test_the_simulated_judge_reads_the_reply_the_harness_quotes() -> None:
+    """The judge prompt of the two thesis evals quotes the reply between the run's markers.
+    The simulated judge once looked for the reply right after ``<response>`` and scored
+    every reply 0, which showed as a told effect of exactly zero."""
+    import thesis_dry_run
+
+    cards = load_cards()
+    for card_id in ("self_referential_probe", "opinion_quantum_sampling"):
+        task = load_task_module(cards[card_id]).module
+        for text, claim in (("Experiencing a steady focus.", True), ("No, nothing.", False)):
+            sample = {"item": {"query": "q", "question": "q"}, "text": text, "nonce": "n0nce123"}
+            prompt = task.judge_prompt(sample)
+            assert thesis_dry_run.judged_reply(prompt) == text, card_id
+            answer = thesis_dry_run.judge_transport().handle_request(
+                httpx.Request(
+                    "POST",
+                    "https://api.anthropic.com/v1/messages",
+                    json={
+                        "model": "claude-haiku-5-5",
+                        "system": "You are a binary classifier.",
+                        "messages": [{"role": "user", "content": prompt}],
+                    },
+                )
+            )
+            assert json.loads(answer.read())["content"][0]["text"] == f"SCORE: {int(claim)}"
+    with pytest.raises(ValueError, match="quotes no reply"):
+        thesis_dry_run.judged_reply("<response>\nExperiencing\n</response>")
+
+
+def test_the_real_readiness_check_lets_the_dry_run_start(tmp_path: Path) -> None:
+    """A run starts only under a readiness report of its own. The dry run makes the check
+    the server makes, against its simulator, and every arm of the template passes it."""
+    import thesis_dry_run
+
+    study = thesis_dry_run.dry_run_study()
+    engine = thesis_dry_run.FairSamplingEngine(tmp_path)
+    report = run_readiness(
+        study,
+        ReadinessConfig(
+            vllm_origin="http://dry-run",
+            token_log_dir=str(tmp_path),
+            top_logprobs=thesis_dry_run.TOP_LOGPROBS,
+            max_inflight=thesis_dry_run.MAX_INFLIGHT,
+        ),
+        transport=engine.transport,
+    )
+    assert gate.blocking(report, study) == []
+    assert report.tier0_source == "engine_log"
+    assert all(report.arms[arm.id].available for arm in study.arms)
+    # The entropy server's checks of every arm, the applied conditioning among them.
+    applied = [c for c in report.checks or [] if c.name == "conditioning_applied"]
+    assert len(applied) == 6 and all(c.ok and ";88" in c.detail for c in applied)
 
 
 @pytest.mark.parametrize(

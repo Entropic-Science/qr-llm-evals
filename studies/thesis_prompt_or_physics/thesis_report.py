@@ -20,8 +20,8 @@ first-word token ids; ``studies/thesis_prompt_or_physics/settings.json``).
     # a study bundle downloaded from the account page, unpacked for the commands above
     python studies/thesis_prompt_or_physics/thesis_report.py unpack --bundle <study_id>.tar.zst --out <folder>
 
-    # a smoke test (battery/smoke_core.yaml): the checks and the told effect, with the
-    # quantum comparisons (H2, H3, H4) and the verdict sealed until the predictions are recorded
+    # the smoke test (smoke.yaml): the checks and the told effect, with the quantum
+    # comparisons (H2, H3, H4) and the verdict sealed until the predictions are recorded
     python studies/thesis_prompt_or_physics/thesis_report.py smoke --run-dir <study>/runs/<run_id> \
         --settings studies/thesis_prompt_or_physics/settings.json [--unseal]
 

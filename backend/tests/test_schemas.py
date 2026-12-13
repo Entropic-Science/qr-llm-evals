@@ -33,6 +33,7 @@ from qr_llm_evals.api.schema import PreregRenderRequest
 from qr_llm_evals.cards import EstimateAssumptions as CardsEstimateAssumptions
 from qr_llm_evals.cards import load_cards
 from qr_llm_evals.cards.design import recommend, recommend_k
+from qr_llm_evals.cards.shelved import SHELVED
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.models.schema import (
     ALPHA_LEVELS,
@@ -81,8 +82,17 @@ STUDY1_CONFIG_HASH = "2d17abd8a998e06ffa95c3bba98d248a8b49f2cd886e03a270cdb55ee5
 #: The config: the arms. The plan: its contrasts name the new arm ids, and it
 #: names the config hash. With the seeded arms back (the ``in_engine_controls``
 #: case of ``design.json``), the plan hash is the previous one.
-STUDY1_DESIGNED_CONFIG_HASH = "3a1a2417059975c916cab8e977fc8a0db00a2900a7443fecc6d34ad371409bf7"
-STUDY1_DESIGNED_PLAN_HASH = "995b665cd4917e02a172f02fb4733a4baa8041a0f3468c67fd8584a05cadf421"
+#:
+#: Both moved again on 13 December 2026, for two reasons made in one change.
+#: The discard of a new study became 88 bits (40 of every 128 served; the
+#: owner's decision after the cards' min-entropy was measured at about 89 bits
+#: a block), so the template's conditioning block says 88. And the template no
+#: longer names ``target_hit_ranking``, which is shelved (``cards/shelved.py``):
+#: no run can produce its outcomes. The config: the block and the eval list.
+#: The plan: it names the config hash and the card snapshot, which is one card
+#: shorter.
+STUDY1_DESIGNED_CONFIG_HASH = "2a06231651dec6aa053a65474bc1bf239f22c72d620f586dc5971a256f98e88d"
+STUDY1_DESIGNED_PLAN_HASH = "ee7695509699a1b5b7647c54c32e598e29dfabbf25f4826767d14b470fe5fa10"
 VECTOR_IN: dict[str, Any] = {"b": 1, "a": [1.5, "é", None, True], "c": {"z": 0, "y": "x"}}
 VECTOR_CANONICAL = '{"a":[1.5,"é",null,true],"b":1,"c":{"y":"x","z":0}}'
 VECTOR_HASH = "4f803db5b8386ed36f104e25faf1c1573685235b2ebc255251526df9ded94836"
@@ -620,8 +630,9 @@ def test_study1_designed_hash_pinned(study1: StudyConfig, study1_raw: dict[str, 
     assert StudyConfig.model_validate(json.loads(canonical_json(designed))) == designed
 
     # It is Study 1 with a design block, the biased arm on a seed of its own, the
-    # AES-128 conditioning block of a new study, and same-route controls on
-    # Study 1's three seeds in place of its seeded arms. Nothing else differs,
+    # AES-128 conditioning block of a new study, same-route controls on Study 1's
+    # three seeds in place of its seeded arms, and without the eval that is
+    # shelved. Nothing else differs,
     # and the legacy fixture is the file it always was. No repetitions are
     # changed: with the conditioning block the told cell is part of a control's
     # seed, so the probe's own k = 20 carries its 30 prompts (without the block
@@ -633,9 +644,13 @@ def test_study1_designed_hash_pinned(study1: StudyConfig, study1_raw: dict[str, 
     expected["conditioning"] = {
         "mode": "aes128",
         "key": "00000000000000000000000000000000",
-        "discard_bits": 80,
+        "discard_bits": 88,
         "draw_bytes": 4800,
     }
+    assert [c["card_id"] for c in expected["cards"] if c["card_id"] in SHELVED] == [
+        "target_hit_ranking"
+    ]
+    expected["cards"] = [c for c in expected["cards"] if c["card_id"] not in SHELVED]
     probe = next(c for c in expected["cards"] if c["card_id"] == PROBE["card_id"])
     assert probe["overrides"] == {"k": None, "items": None}
     assert raw == expected
@@ -648,8 +663,10 @@ def test_study1_designed_hash_pinned(study1: StudyConfig, study1_raw: dict[str, 
     plan = StatisticalPlan.from_config(designed, load_cards())
     assert plan.config_hash == STUDY1_DESIGNED_CONFIG_HASH
     assert plan.plan_hash == STUDY1_DESIGNED_PLAN_HASH
-    # The same cards as the legacy study, so the same card snapshot.
-    assert plan.cards_hash == StatisticalPlan.from_config(study1, load_cards()).cards_hash
+    # The legacy study's cards without the shelved one, so another card snapshot.
+    legacy_plan = StatisticalPlan.from_config(study1, load_cards())
+    assert plan.cards_hash != legacy_plan.cards_hash
+    assert {c.card_id for c in study1.cards} - {c.card_id for c in designed.cards} == set(SHELVED)
     assert plan.design is not None
     assert [(h.card_id, h.endpoint) for h in plan.design.hypotheses] == [
         (ref["card_id"], ref["endpoint"]) for ref in (PIT, MMD, PROBE)
@@ -848,7 +865,7 @@ def test_a_study_without_conditioning_keeps_its_bytes_and_hash(study1_raw: dict[
     assert aes.model_dump(mode="json")["conditioning"] == {
         "mode": "aes128",
         "key": "00000000000000000000000000000000",
-        "discard_bits": 80,
+        "discard_bits": 88,
         "draw_bytes": 4800,
     }
     assert config_hash(aes) != config_hash(study)

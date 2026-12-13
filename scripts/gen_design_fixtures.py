@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from qr_llm_evals.cards import design, load_cards, power
+from qr_llm_evals.cards.shelved import SHELVED
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan, registers_comparison
 from qr_llm_evals.models.schema import Conditioning, StudyConfig
 from qr_llm_evals.prereg.render import load_renderer
@@ -141,10 +142,13 @@ def designed_study() -> Config:
     at its own k = 20. Its conditioning block is the AES default, and its
     three control arms are same-route ones (``prng_uniform``) on Study 1's
     seeds: the quantum arm and its controls draw by one call and differ in the
-    source and the seed alone.
+    source and the seed alone. An eval that is shelved (``cards/shelved.py``)
+    is left out: no run can produce its outcomes, and the archived Study 1
+    names one.
     """
     cards = load_cards()
     config = _study1()
+    config["cards"] = [c for c in config["cards"] if c["card_id"] not in SHELVED]
     config["seeds"] = [*config["seeds"], EPSILON_SEED]
     _arm(config, "prng_epsilon_003")["study_seed"] = EPSILON_SEED
     for arm in config["arms"]:

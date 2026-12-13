@@ -1,6 +1,7 @@
 import type { CardSelection, EvalCard } from "@qr-evals/contracts";
 import { Badge } from "../../../components/Badge";
 import { setCardItems, setCardK, toggleCard } from "../../../lib/config-edits";
+import { shelvedText } from "../../../lib/shelved";
 import type { WizardStudyConfig } from "../../../lib/config-store";
 import { eligible, metaFor } from "../../../lib/design";
 import { itemsCeiling, tokensPerArm } from "../../../lib/estimates";
@@ -93,13 +94,18 @@ export function EvalChecklistField(props: FieldProps) {
           const selection = selectionOf(props, card.id);
           const on = selection !== undefined;
           const status = standing(card);
+          // An eval no run can make is not offered. One a study file names can still be taken out.
+          const shelved = shelvedText(card.id);
           return <label className={`eval-check${on ? " is-selected" : ""}`} key={card.id}>
-            <input type="checkbox" checked={on} disabled={!card.selectable && !on} onChange={() => updateConfig(toggleCard(config, card.id))} />
+            <input type="checkbox" checked={on} disabled={(!card.selectable || shelved !== undefined) && !on} onChange={() => updateConfig(toggleCard(config, card.id))} />
             <span className="eval-check__body">
               <span><strong>{card.id}</strong><em>{cardTitle(card)}</em></span>
               <small>{outcomeLabel(card)} · {sizeText(card, selection)} · {perArmText(card, selection)}</small>
+              {shelved !== undefined ? <small role="note">{shelved}</small> : null}
               <span className="eval-check__meta">
-                {card.status === "implemented" ? <Badge tone={status.decides ? "positive" : "muted"}>{status.text}</Badge> : <Badge tone="muted">{card.status}</Badge>}
+                {shelved !== undefined
+                  ? <Badge tone="muted">shelved</Badge>
+                  : card.status === "implemented" ? <Badge tone={status.decides ? "positive" : "muted"}>{status.text}</Badge> : <Badge tone="muted">{card.status}</Badge>}
               </span>
             </span>
           </label>;

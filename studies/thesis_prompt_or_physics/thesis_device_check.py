@@ -32,7 +32,7 @@ per card:
 1. On AES-conditioned bytes the thesis check H0 passes: the KS distance of ``u`` from
    uniform plus its DKW margin is below the tolerance (0.005).
 2. Half the card's measured min-entropy of a 16-byte block is at least the bits the
-   conditioning serves of each block (48 at the default 80 discarded). The min-entropy is
+   conditioning serves of each block (40 at the study's 88 discarded). The min-entropy is
    ``block_min_entropy_bits`` of the card's version 2 fingerprint (``--fingerprint``,
    written by Qbert0G's ``characterise.py``). If half of it is below, the report names the
    smallest allowed discard that would satisfy it, and the registered discard is raised to

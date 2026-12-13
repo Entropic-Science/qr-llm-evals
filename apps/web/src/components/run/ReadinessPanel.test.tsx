@@ -1,6 +1,6 @@
 import type { ReadinessReport } from "@qr-evals/contracts";
 import { render, screen, within } from "@testing-library/react";
-import { CHECK_LABELS, ReadinessPanel } from "./ReadinessPanel";
+import { CHECK_LABELS, ReadinessPanel, componentLines } from "./ReadinessPanel";
 
 const BASE: ReadinessReport = {
   at: "2026-12-12T12:00:00Z",
@@ -36,6 +36,21 @@ describe("ReadinessPanel", () => {
     expect(within(checks).getByText(`${CHECK_LABELS.route_test}: failed — sample_mean differs at token 0`)).toBeInTheDocument();
     expect(screen.getByRole("note")).toHaveTextContent("max_inflight is 2");
     expect(screen.getByText(/unavailable — route_test: sample_mean differs/)).toBeInTheDocument();
+  });
+
+  it("names the qr-sampler and the entropy server that answered the check", () => {
+    const components = { sampler_version: "0.9.2", token_log_version: 2, entropy_server_version: "1.1.0", entropy_api_level: 2 };
+    const { unmount } = render(<ReadinessPanel readiness={{ ...BASE, components }} tier0Source={null} determinismTier={null} />);
+    expect(screen.getByText("Sampler (qr-sampler)").nextElementSibling).toHaveTextContent("0.9.2 · token log layout 2");
+    expect(screen.getByText("Entropy server (Qbert0G)").nextElementSibling).toHaveTextContent("1.1.0 · contract level 2");
+    unmount();
+    // A part that named no version says so; a report from before the handshake has no such lines.
+    expect(componentLines({ sampler_version: "0.9.2", token_log_version: null, entropy_server_version: null, entropy_api_level: null }))
+      .toEqual({ sampler: "0.9.2", server: "not reported" });
+    expect(componentLines(null)).toBeNull();
+    render(<ReadinessPanel readiness={BASE} tier0Source={null} determinismTier={null} />);
+    expect(screen.queryByText("Sampler (qr-sampler)")).not.toBeInTheDocument();
+    expect(screen.queryByText("Entropy server (Qbert0G)")).not.toBeInTheDocument();
   });
 
   it("shows no route checks for a report that has none", () => {

@@ -11,8 +11,9 @@ under ordinary chance at this sample size), and a bent arm against its controls 
 study file has one. They may guide which evals the final run keeps. The arms come from the
 run's own study; nothing here names an arm. The quantum comparisons (the quantum arm against
 its controls) go to ``sealed/`` with their SHA-256 and are shown only with --unseal, once the
-predictions of every researcher and stakeholder are on record. A smoke run launched on the
-controls alone has no quantum comparison to seal.
+predictions of every researcher and stakeholder are on record. A run with one control
+(the smoke test, ``../smoke.yaml``) has no second seed to compare the first with: its
+report holds the tokens per reply, and the quantum comparisons under seal.
 
 Writes ``battery.md`` and ``battery.json`` (and ``sealed/``) under --out (default: next to
 the run, ``<run>_battery``). Needs the repository's environment, like thesis_report.py.

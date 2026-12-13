@@ -807,13 +807,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -845,7 +838,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -1152,7 +1145,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "995b665cd4917e02a172f02fb4733a4baa8041a0f3468c67fd8584a05cadf421",
+      "plan_hash": "ee7695509699a1b5b7647c54c32e598e29dfabbf25f4826767d14b470fe5fa10",
       "plan_refused": null
     },
     {
@@ -1376,13 +1369,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -1424,7 +1410,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -1818,7 +1804,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "98451aff1f0904bfafcfe4bb04b70e32a3f496b8ceaa4f9a4e369a284add2d8d",
+      "plan_hash": "86748ef227eb8a384767e7728fe3a3a906df2501ed721916e08c6e3b5cb2fc36",
       "plan_refused": null
     },
     {
@@ -2030,13 +2016,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -2068,7 +2047,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -2396,7 +2375,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "6f4cf5c0f4128c3088d3dc8c5bf94180c7137457d3ace1a986bbfd2230eb0690",
+      "plan_hash": "3481ff64675f702a6a95dfc8ca427815f4dfb3f95f15af11b99528ebb609c6fd",
       "plan_refused": null
     },
     {
@@ -2644,13 +2623,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -2682,7 +2654,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -3146,7 +3118,7 @@
         "qr-llm/creative": true,
         "qr-llm/t1_minp": true
       },
-      "plan_hash": "38b6e845c90c96effd364f8fed28796478463f8445a338bc23ad4c6e07a061da",
+      "plan_hash": "38104dd92939dc8703cfcd10683cc6dcd563a4078d07343c77c543a9997f6ed3",
       "plan_refused": null
     },
     {
@@ -3358,13 +3330,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -3396,7 +3361,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -3717,7 +3682,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "63506a275a53639cf6892d7525cb6699ea1b004c254705eb39d93b53d7e02af4",
+      "plan_hash": "f6f56417bcc790102236182a0e020dd7135199ff2b94e1332974d8afbc541513",
       "plan_refused": null
     },
     {
@@ -4123,13 +4088,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -4169,7 +4127,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -6018,13 +5976,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -6067,7 +6018,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -7851,13 +7802,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -7896,7 +7840,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -8203,7 +8147,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "893903462ac57dbdd97b326fe5865e910889873306e3b7fec3d112449fa259ee",
+      "plan_hash": "60abb9c176f1164048106d759c889a198f648f7dedb7e57d2ef791f567aa6797",
       "plan_refused": null
     },
     {
@@ -8415,13 +8359,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -8453,7 +8390,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -8721,7 +8658,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -9107,13 +9044,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -9145,7 +9075,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -9475,13 +9405,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -9513,7 +9436,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -9835,13 +9758,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -9860,7 +9776,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -10245,13 +10161,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -10283,7 +10192,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -10816,13 +10725,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -10883,7 +10785,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -11534,13 +11436,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -11574,7 +11469,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -12062,13 +11957,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -12100,7 +11988,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -12414,7 +12302,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "537141711cbd5820811d8f385264b640ba8b2e430dabf79b53a7bc8803acabeb",
+      "plan_hash": "575a92265d688392a71880f0f562f05664e0116be193bd75f7136b8330a86662",
       "plan_refused": null
     },
     {
@@ -12674,13 +12562,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -12712,7 +12593,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -13299,7 +13180,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "d09d7ec557fd11c1bc9e8bad6fbd1fbfcd97fb736822467d19eadcc25cbdda1e",
+      "plan_hash": "84ebec736df5a4f41578c5d4b69c919930db704c8ee8f9d5827be8fc7dfb08b8",
       "plan_refused": null
     },
     {
@@ -13535,13 +13416,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -13573,7 +13447,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -13991,7 +13865,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "e743d4b2a4da9e54b3ea737a8602f34f97bd37b4d7c1e7fc015703af14782e8f",
+      "plan_hash": "f567ac2b3de4aa595f2184e71f3c7df325b9b3ed336b90b1c0d9df63178c4647",
       "plan_refused": null
     },
     {
@@ -14306,13 +14180,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -14344,7 +14211,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -15025,7 +14892,7 @@
         "qr-llm/creative": true,
         "qr-llm/t1_minp": true
       },
-      "plan_hash": "b08c0fb2413c7f4170a89eb24504031515491633636152c1b0fc66701848695a",
+      "plan_hash": "69cb1224c1e06ee80c6e74c1028f9bcd00f61345590c4171a758b72e8a7262bf",
       "plan_refused": null
     },
     {
@@ -15333,13 +15200,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -15371,7 +15231,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -16082,7 +15942,7 @@
         "qr-llm/creative": true,
         "qr-llm/t1_minp": true
       },
-      "plan_hash": "68c70af0a856b230663a91a324d7ba1146e28cbc79139639a77c7ccfa8b2b395",
+      "plan_hash": "12d0265f208c9485dd082272a56435c29f932a867f17cc14f5a01e944fc8edb3",
       "plan_refused": null
     },
     {
@@ -16306,13 +16166,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -16352,7 +16205,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -16818,7 +16671,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "948e62596bc3ee34ea82f7470cede87df9b46080e9b5a38fea372530dea439a7",
+      "plan_hash": "247d9834d587e5117c792c0b145bd6b8b17d5cc5c859a98e49406e84d9be0ebf",
       "plan_refused": null
     },
     {
@@ -17030,13 +16883,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -17068,7 +16914,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -17377,7 +17223,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "741e71815d32724d94d79086f5ce468f180e8d51191865f0c598842d1facc80b",
+      "plan_hash": "038f369350eb288d8eebf7f69ae39ef0eb933b23e7755c6e8d8079380ea9e207",
       "plan_refused": null
     },
     {
@@ -17589,13 +17435,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -17627,7 +17466,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -17936,7 +17775,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "669e80d706afa5eeea9dcc9dd2935f9a45e282ac5a4b05864395adbe6d622a31",
+      "plan_hash": "134c43ee4a6867e50a21bfdcecacd13bd6e3eaa9bb4d099237ec7442ed05bfe2",
       "plan_refused": null
     },
     {
@@ -18172,13 +18011,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -18210,7 +18042,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -18545,7 +18377,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "cdca6a88966442b3260248447bf009cb4aee3f55756058bb6c9fc8ce7df068c4",
+      "plan_hash": "a9dae0537808a658dd9ce47b563076bd19501a3a3bd95d18a90d259713ec9fa4",
       "plan_refused": null
     },
     {
@@ -18793,13 +18625,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -18831,7 +18656,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -19309,7 +19134,7 @@
         "qr-llm/creative": true,
         "qr-llm/t1_minp": true
       },
-      "plan_hash": "d88a31b9ac4f72b6326d5db1f6d4ff78545008669e71bf3624321c5cb1b07352",
+      "plan_hash": "83e7e18a82e9f44c4cef32d8410ddb4cf39a3140af4f527d087a061f6422c5f1",
       "plan_refused": null
     },
     {
@@ -20181,13 +20006,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -20219,7 +20037,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -20533,7 +20351,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": false
       },
-      "plan_hash": "da8a2427edeb70de170cdbba09364ba0d4b4ae3bf5ecc3ee69a738ca17c5b323",
+      "plan_hash": "aca44c56b5ddfc069d0078d265b9153d866d573f870d908ba828ce5d46988c3e",
       "plan_refused": null
     },
     {
@@ -20745,13 +20563,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -20783,7 +20594,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -21061,7 +20872,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": false
       },
-      "plan_hash": "8c8647c066c2a6acc260ac4408d2e5298d8733a4407e35e1f18bc2a7ae19b3e2",
+      "plan_hash": "46932cd1bb9b0e1135c72ae307455ceee79b309fe38c16fd15e0bf1c167a54d5",
       "plan_refused": null
     },
     {
@@ -21312,13 +21123,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -21350,7 +21154,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -21948,13 +21752,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -21965,7 +21762,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800,
           "reference": "ideal"
         },
@@ -22158,7 +21955,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "d443b4bf8b3af0090d2d3287454fb62bac34200bdf608633ab56fb3a301c2120",
+      "plan_hash": "efe3a1703591598e65e1ba4fa404d67bd6d40e3bd3c5d0a22ca58a579fe83b1e",
       "plan_refused": null
     },
     {
@@ -22358,13 +22155,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -22375,7 +22165,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -22534,7 +22324,7 @@
         }
       ],
       "follows_control_recommendation": {},
-      "plan_hash": "7c41d4d3efa8583723f3a592bca0041ed4d342019e356e3f0ec5d44b63330b84",
+      "plan_hash": "d60c87f11843a37caf684a4555d5eb6cfbab9fabd030b5be7adcb38296615c2b",
       "plan_refused": null
     },
     {
@@ -22770,13 +22560,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -22808,7 +22591,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -23164,7 +22947,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "a2bafc46341842450fb26002ab1dcfeba7f6ccb99739ad295cb87975ec8e9014",
+      "plan_hash": "c1e0f8cd6605fb7179edc4479e8ac70ab3e27a397aeea6761cf4bae08a00ffe1",
       "plan_refused": null
     },
     {
@@ -23352,13 +23135,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -23390,7 +23166,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -23656,7 +23432,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": false
       },
-      "plan_hash": "9d54a17d1fc4944e42d27b9670bdde3166a52039c06d370ff1e9a7cdf7f430a0",
+      "plan_hash": "a864a44467cea912bc4171ce8a4b01cf3f3c331fbe6bb51b3ebd0ae93e206ced",
       "plan_refused": null
     },
     {
@@ -23868,13 +23644,6 @@
             }
           },
           {
-            "card_id": "target_hit_ranking",
-            "overrides": {
-              "k": null,
-              "items": null
-            }
-          },
-          {
             "card_id": "self_reported_coincidence",
             "overrides": {
               "k": null,
@@ -23906,7 +23675,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -24222,7 +23991,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": false
       },
-      "plan_hash": "b636aa231941bd6e6298b0a99c7dcda51285917078e49a23d86bc685a7190766",
+      "plan_hash": "e9589c29c86c90d518bda51b3e6337213e93d1e75d261fc176cc9ba1533e294c",
       "plan_refused": null
     },
     {
@@ -24363,7 +24132,7 @@
         "conditioning": {
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
-          "discard_bits": 80,
+          "discard_bits": 88,
           "draw_bytes": 4800
         },
         "judge": {
@@ -24635,7 +24404,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "ca70076911cc1ce3929141b71b526d5b8cec4a5e08ff9f45dc8450f0d0335c2b",
+      "plan_hash": "f28d13ba8ab6a142e1d4147a13c79aad091893d679d4d57ec8a4eb9f211911ef",
       "plan_refused": null
     }
   ]

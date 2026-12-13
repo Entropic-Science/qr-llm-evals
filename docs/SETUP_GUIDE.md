@@ -521,9 +521,12 @@ file names them with the reason.
 
 Run both as pilots after a deploy that changed an eval, a scorer, the asset
 store or an optional package. The planner puts each part at about half a
-million generated tokens over the three arms and a little under four hours of
-GPU time, at the 13.4 tokens a second per arm measured with three arms side by
-side. Size them first:
+million generated tokens over the three arms. That is a little under four
+hours of GPU time for each part when one matched set runs at a time (three
+streams, as measured: 13.4 tokens a second per stream), and about half of it
+when the limit on requests in flight lets two sets run side by side, each on
+its own card (`QR_EVALS_MAX_INFLIGHT` of 6 or more; the speed of a stream
+at six streams is not measured yet). Size them first:
 
 ```bash
 python studies/thesis_prompt_or_physics/battery/plan_costs.py estimate     studies/registry_canary.yaml studies/registry_canary_long.yaml
@@ -942,13 +945,14 @@ and "Done".
 **Options of the study file that the app does not offer.** A study made in
 the app runs on AES-conditioned entropy: the entropy server encrypts every
 16-byte raw block on its own with AES-128 under a public key and serves the
-first 48 of its 128 bits. The "Entropy conditioning" panel shows the mode as
-a statement, edits the key (32 hexadecimal characters, zeros by default) and
-the bits discarded (64 to 120 in whole bytes, 80 by default; less is
+first 40 of its 128 bits (at the default discard). The "Entropy
+conditioning" panel shows the mode as a statement, edits the key (32
+hexadecimal characters, zeros by default) and
+the bits discarded (64 to 120 in whole bytes, 88 by default; less is
 refused: "Bits discarded must be a whole number of bytes between 64 and 120.
 Serving more than half of each block may compromise the integrity of the
 signal."), and states the draw size (`draw_bytes`, 4,800 bytes a token) and
-the raw bytes it reads (12,800 a token at the defaults). Two options are
+the raw bytes it reads (15,360 a token at the defaults). Two options are
 kept for future experiments and exist in the study file only.
 
 - *Raw conditioning.* The arms that draw from the entropy server sample from
@@ -1588,6 +1592,27 @@ eval, and the analysis has the table `fallback_replies`. Many of them on one
 arm stop the run by the entropy rule above; then look at the entropy server
 before you resume.
 
+**The entropy server's provenance log must hold the whole study.** Qbert0G
+writes one provenance line for every draw it serves, and that line is what
+lets a draw be replayed and audited afterwards. It keeps a fixed number of
+files (`provenance.keep_files` in `/etc/qbert0g/qbert0g.config.yaml`, 256 MiB
+each; the default of four holds about 1.3 million draws) and rotates older
+lines away. A study makes one draw for every generated token of an arm that
+draws from the entropy server, the quantum arms and the same-route controls
+alike, and a few more for the tokens the engine samples past the end of a
+reply. The cost planner prints the number for a study file ("draws at the
+entropy server"):
+
+```bash
+python studies/thesis_prompt_or_physics/battery/plan_costs.py estimate <study file>
+```
+
+Before a study is started, compare that number with what the log holds, and
+raise `keep_files` first if the study would outrun it (back the config up,
+restart the daemon while nothing generates, and check it afterwards). When a
+study has finished, copy its provenance files with the run's backup. No
+check of the harness compares the two yet: this is the operator's step.
+
 ### People first: frozen research replies
 
 Every request the harness sends to the engine names its class
@@ -1670,8 +1695,8 @@ scheduled run adds `freezes_by_arm` and the sensitivity table
   mode decides nothing, and every study, raw ones included, needs a
   qr-sampler that knows the key. Readiness sends every arm's real envelope,
   so an engine that lacks any of this refuses the arm there and not in the
-  run. An AES-conditioned token reads 16 raw bytes for every 6 it serves at
-  the default discard: 12,800 raw bytes for a 4,800-byte draw. The request
+  run. An AES-conditioned token reads 16 raw bytes for every 5 it serves at
+  the default discard of 88 bits: 15,360 raw bytes for a 4,800-byte draw. The request
   must stay within the entropy key's `max_bytes_per_request` (16,384 by
   default). The harness sends the draw size itself: every envelope carries
   `qr_sample_count` (the study's `draw_bytes`, 4,800 by default, and 10,000

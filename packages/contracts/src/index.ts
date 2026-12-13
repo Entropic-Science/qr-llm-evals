@@ -10,12 +10,14 @@
  * - `cards.json` — the eval registry (`evals/*.yaml`) as the SPA consumes it.
  * - `endpoint-meta.json` — what each headline endpoint is (`cards/endpoint_meta.py`).
  * - `token-limits.json` — the token limits a study may set per eval (`cards/token_limits.py`).
+ * - `shelved.json` — the evals no run can make, with the reason (`cards/shelved.py`).
  */
 
 import { z } from "zod";
 
 import cardsJson from "./generated/cards.json";
 import endpointMetaJson from "./generated/endpoint-meta.json";
+import shelvedJson from "./generated/shelved.json";
 import tokenLimitsJson from "./generated/token-limits.json";
 import type { EndpointMeta, EvalCard, TokenLimit } from "./generated/types";
 import { EndpointMetaSchema, EvalCardSchema, TokenLimitSchema } from "./generated/zod";
@@ -54,3 +56,10 @@ export const endpointMeta: Readonly<Record<string, EndpointMeta>> = z
 export const tokenLimits: Readonly<Record<string, TokenLimit>> = z
   .record(z.string(), TokenLimitSchema)
   .parse(tokenLimitsJson);
+
+/**
+ * The evals whose card says implemented and which no run can make, keyed by card
+ * id, with the reason as the end of a sentence (`cards/shelved.py`). A study that
+ * names one still loads and runs; the eval produces nothing.
+ */
+export const shelved: Readonly<Record<string, string>> = z.record(z.string(), z.string()).parse(shelvedJson);

@@ -79,7 +79,7 @@ HEADER = """\
 """
 
 
-def _order(cards: dict[str, EvalCard]) -> list[EvalCard]:
+def ordered(cards: dict[str, EvalCard]) -> list[EvalCard]:
     """Registry order, with an eval that reads another's replies after that eval."""
     placed: list[EvalCard] = []
     seen: set[str] = set()
@@ -133,7 +133,7 @@ def study(long: bool = False) -> dict[str, Any]:
         for card in load_cards().values()
         if card.status == "implemented" and card.id not in LEFT_OUT and card.id not in SHELVED
     }
-    chosen = [card for card in _order(cards) if _long(card, cards) == long]
+    chosen = [card for card in ordered(cards) if _long(card, cards) == long]
     model = {
         "id": "qr-llm",
         "family": "qr_llm",

@@ -6,6 +6,73 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **Breaking for a study file that names no discard.** A new study discards 88
+  bits of every AES block, so 40 of every 128 bits are served (5 bytes of a
+  block; 15,360 raw bytes for the 4,800 a token draws). It was 80. The
+  measured min-entropy of a 16-byte raw block is about 89 bits on both cards,
+  and half of it has to cover the bits served. A conditioning block that names
+  its `discard_bits` keeps them; one that names none now means 88. Every study
+  file of the repository with the block names 88 (`studies/study2.yaml`, the
+  canaries, the thesis study and its smoke), and a test builds the envelope of
+  every arm that draws from the entropy server from each of them. The process
+  defaults of qr-sampler, Qbert0G, the API and the chat stay 80. Pins that
+  moved: `STUDY1_DESIGNED_CONFIG_HASH`, `STUDY1_DESIGNED_PLAN_HASH` and
+  `golden_designed.md`. No legacy pin moved.
+- The thesis study's template has the arms the owner decided: three quantum
+  arms and three same-route controls on seeds 1, 7 and 42, AES-conditioned and
+  without observers (`studies/thesis_prompt_or_physics/study.yaml`). Its evals
+  and their sizes are not decided, so its text holds the mark
+  `TO_BE_CONFIRMED`.
+- A study whose text holds `TO_BE_CONFIRMED` cannot be launched. `POST /runs`
+  answers `400 param=config` and names the parts that hold the mark, before
+  anything is checked or frozen; the setup page shows the same as a problem
+  that blocks a launch, and `thesis_launch.py lock` refuses the file. Loading,
+  rendering and estimating such a study still work.
+- The smoke test of the thesis study is one file,
+  `studies/thesis_prompt_or_physics/smoke.yaml`: one quantum arm, the control
+  on seed 1, the 42 evals that run (experiments 1 to 3 at k = 10, every other
+  eval at 10 prompts, the evals with long reasoning last) and the recommended
+  design, under which every hypothesis resolves to `invalid` because one arm
+  on each side has no replicate arms. It is generated
+  (`python scripts/gen_smoke_study.py`). The four smoke files and the two
+  battery options of `battery/` are removed.
+- `source_guessing` built every guess item from a quantum reply in a study
+  with same-route controls: it knew four older labels of a pseudo-random
+  source and dropped the replies of every other. A guesser that always said
+  QRNG scored 1.0. The labels are read from the schema's own table now.
+- The first-word test of the thesis study (H4) is corrected for the number of
+  quantum arms: the p-value of a path is the smallest of its arms' times the
+  number of arms tested. It was the smallest alone, which is right for one
+  quantum arm and gives three arms three chances. The decision report says
+  which arm the p-value belongs to (report `schema_version` 5).
+- The thesis dry run works again and shows the fallback rule. It makes the
+  readiness check the server makes, against its simulator; three replies of
+  each quantum arm have fallback tokens in their own token log, are set aside
+  and generated again; and its simulated judge reads the reply the harness
+  quotes. Before, it ended with exit 1, and with the judge prompts of the
+  scorers step it would have scored every reply 0.
+- The cost planner (`battery/plan_costs.py`) computes the running time from
+  the runner's schedule rules: at most two quantum replies in flight, one on
+  each card; two matched sets side by side for one quantum arm; one set in two
+  waves for three. It prices the battery on the study's own arms, prints the
+  draws a study makes at the entropy server, and takes the speed of one stream
+  from a calibration run. The ten cards of the benchmarks added for the thesis
+  are listed with the registry's evals in `priorities.yaml`.
+- The setup page names a shelved eval: it is not offered in the list of evals,
+  the reason is shown, and a study file that names one gets a warning with a
+  button that removes it. The list reaches the web app as `shelved.json` of
+  the contracts package. The template no longer names `target_hit_ranking`.
+- A run launched from the web app is no longer marked "Pre-registration is
+  stale". The launch dialog rendered the pre-registration from the readiness
+  report it had read back, and that report holds each control arm's derived
+  seed, a 63-bit number a browser cannot hold exactly. The document it hashed
+  therefore differed from the one the server froze, for every study with a
+  seeded control. The dialog now sends the hash of the study rendered without
+  a report, which is the document the pre-registration page shows and which
+  the server takes as the study's own.
+- The readiness panel of a run names the qr-sampler and the entropy server
+  that answered the check, with the layout of the token log and the contract
+  level.
 - The token records of a run are stored compressed, and an analysis holds
   them as columns. A run writes `tier0.jsonl.zst` in place of `tier0.jsonl`:
   the same JSON lines in zstd frames, one frame for each reply, so

@@ -81,7 +81,12 @@ describe("configuration persistence", () => {
     expect(window.localStorage.getItem(CONFIG_STORAGE_KEY)).toBeNull();
     expect(encodeShareConfig(withKey)).toBeNull();
   });
-  it("contains the exact Study 1 eighteen-card set", () => { expect(studyTemplate().cards.map(({ card_id }) => card_id)).toHaveLength(18); });
+  it("holds seventeen evals, none of them shelved", () => {
+    const ids = studyTemplate().cards.map(({ card_id }) => card_id);
+    expect(ids).toHaveLength(17);
+    // `target_hit_ranking` is shelved (`cards/shelved.py`): no run can produce its outcomes.
+    expect(ids).not.toContain("target_hit_ranking");
+  });
 });
 
 describe("the template", () => {
