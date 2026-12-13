@@ -613,6 +613,32 @@ degradation, or no verified quantum flag is `unverified`. The UI must not infer
 verified quantum provenance from the configured source. Narrative prose is
 shown only when `manifest.narrative.published` is exactly `true`.
 
+### A study's own decision report
+
+A study whose file has a `decision` block names a decision module of the
+deployed repository (`studies/<module>/study_module.py`;
+`backend/src/qr_llm_evals/analysis/study_module.py` is the contract). The
+server never imports it; it runs it as `python -m
+qr_llm_evals.analysis.study_module` in a process of its own.
+
+- `POST /runs` asks the module whether it accepts the study before anything is
+  frozen: `400 param=config.decision.module` when no such module is deployed,
+  `400 param=config.decision.settings` with the module's problems.
+- After the statistics of an analysis (complete or partial) the report is
+  computed while the analysis slot is held; `analysis.progress` events with
+  `stage: "study_report"` say `running`, then `complete` or `failed`. A failed
+  report leaves the analysis standing.
+- `GET /studies/{id}/analysis/{aid}/index` has `study_report`: `null` for a
+  study without a module, else the record (`module`, `status`, `title`,
+  `summary`, `files`, `figures`, `partial`, and `reason` when it failed).
+- `GET /studies/{id}/analysis/{aid}/study-report/{name}` serves a `.json` or
+  `.md` file the record lists, and
+  `.../study-report/figures/{name}.svg` a figure it lists; anything else is
+  `404`. Files of a partial analysis are not cached for good.
+- `GET /studies/{id}/registration.md`: the registration text written when the
+  study was frozen (the hashes of the frozen study, what each fixes, how to
+  recompute it); `StudyView.registration` says whether there is one.
+
 ## Process entry points
 
 - `python -m qr_llm_evals.entrypoint` (or `uvicorn qr_llm_evals.entrypoint:build_asgi_app --factory`) binds `QR_EVALS_BIND_HOST:QR_EVALS_BIND_PORT` (default `127.0.0.1:8830`). Boot refuses (exit 2, one JSON line + one plain line) on a malformed environment, an unreadable keys file or an unwritable data dir.

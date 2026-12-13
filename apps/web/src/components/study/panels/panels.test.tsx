@@ -120,6 +120,8 @@ describe("every key a panel claims", () => {
     "judge.rubric_hash": "each eval's rubric has its own hash, recorded with every judgement",
     "supervised.target_pool_hash": "the server's asset hashes are not offered to the page",
     "supervised.questionnaires_hash": "the server's asset hashes are not offered to the page",
+    "decision.module": "the study's own decision module is named in a study file; the page shows it and never sets it",
+    "decision.settings": "the decision constants are written in a study file and frozen with it; the page shows them and never edits them",
   };
   // Keys that one control sets together with another, by the key whose control it is.
   const SET_BY: Readonly<Record<string, string>> = {
@@ -135,10 +137,11 @@ describe("every key a panel claims", () => {
   /** The study key a `data-path` stands for: a margin's field, a roster field, the keys of an open map. */
   const keyOf = (dataPath: string) => (dataPath.startsWith("design.margins.") ? "design.margins[].margin" : dataPath.startsWith("roster.") ? "arms" : dataPath);
 
-  /** A study with every block, and a margin declared on an outcome that takes one. */
+  /** A study with every block (the decision block of a study file among them), and a margin declared on an outcome that takes one. */
   function full(): WizardStudyConfig {
     const meq = { card_id: "altered_state_meq", endpoint: "meq30_total" };
-    return setMargin(toggleConfirmatory(studyTemplate(), meq), meq, 0.05);
+    const study = setMargin(toggleConfirmatory(studyTemplate(), meq), meq, 0.05);
+    return { ...study, decision: { module: "thesis_prompt_or_physics", settings: { margin: 0.05 } } };
   }
 
   it("has a control that works, or is listed as recorded and not set", () => {

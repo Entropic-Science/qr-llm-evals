@@ -99,6 +99,12 @@
       "default": null,
       "description": "Set when the frozen study cannot be read any more, with the reason (a study made with the retired hash conditioning). Its files and runs are listed as they are.",
       "title": "Unreadable"
+    },
+    "registration": {
+      "default": false,
+      "description": "True when the study has a registration text (GET /studies/{id}/registration.md): a study with a decision module, written when it was frozen.",
+      "title": "Registration",
+      "type": "boolean"
     }
   },
   "required": [

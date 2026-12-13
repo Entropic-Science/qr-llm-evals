@@ -36,8 +36,7 @@ on the box.
 
 So the dry run should show: H0 holds, a large told effect (H1), no actual effect
 (H2, equivalent at ±5 points), chance-level guessing (H3) after a passed warm-up
-(C2), a first-word rate that matches the model's odds (H4), and replicate arms
-that agree. C1 is reported only when the study file has a bent arm
+(C2), and replicate arms that agree. C1 is reported only when the study file has a bent arm
 (``prng_epsilon``); the template has none. Nothing here is evidence about the
 real model.
 
@@ -117,7 +116,7 @@ DEGRADED_REPLIES = 3
 FALLBACK_TOKENS = 4
 #: Requests in flight. A matched set of three quantum arms and three controls needs five.
 MAX_INFLIGHT = 8
-#: Candidates logged per token: every one the simulator has, so H4 sees whole distributions.
+#: Candidates logged per token: every one the simulator has.
 TOP_LOGPROBS = 50
 #: Sizes of the dry run. The default is a few minutes of plumbing check; ``--full`` is
 #: close to the real study (k 30 and every self-report prompt) and takes hours.
@@ -533,11 +532,8 @@ def _fast_appends() -> None:
 
 
 def dry_run_settings(out: Path) -> Path:
-    """The study's settings with the simulator's "Yes" token as the first-word list."""
+    """The study's settings, written beside the dry run's other files."""
     settings = json.loads(SETTINGS.read_text(encoding="utf-8"))
-    settings["first_word"].update(
-        {"token_ids": [_token_id(YES_WORD)], "tokens": [YES_WORD], "tokenizer": "dry-run simulator"}
-    )
     path = out / "settings.json"
     path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
     return path

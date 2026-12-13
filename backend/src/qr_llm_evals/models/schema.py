@@ -658,6 +658,46 @@ class StudyDesign(_Strict):
         return value
 
 
+# ── a study's own decision report ────────────────────────────────────────────
+
+#: A decision module is a folder of ``studies/`` in the deployed repository; a
+#: study names it by the folder's name and nothing else, so no path can be given.
+DecisionModuleId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
+#: The constants of a decision block, as canonical JSON, may take this many bytes.
+DECISION_SETTINGS_MAX_BYTES = 16_384
+
+
+class StudyDecision(_Strict):
+    """The decision report a study computes beside the harness's own analysis.
+
+    ``module`` names a folder of ``studies/`` that holds a ``study_module.py``
+    (:mod:`qr_llm_evals.analysis.study_module` says what that file offers).
+    ``settings`` are the module's constants: the thresholds its decision rules
+    use. They are frozen with the study, so the config hash fixes them, and
+    the module reads them from the frozen study and from nowhere else. The
+    harness does not know what they mean; the module checks them when the
+    study is launched, and a study whose module refuses them is not frozen.
+    """
+
+    module: DecisionModuleId
+    settings: dict[str, Any] = Field(
+        description="The module's constants, as plain JSON. Checked by the module at launch."
+    )
+
+    @field_validator("settings")
+    @classmethod
+    def _plain_json(cls, value: dict[str, Any]) -> dict[str, Any]:
+        try:
+            text = hashing.canonical_json(value)
+        except (TypeError, ValueError) as err:
+            raise ValueError(f"decision.settings must be plain JSON: {err}") from err
+        if len(text.encode("utf-8")) > DECISION_SETTINGS_MAX_BYTES:
+            raise ValueError(
+                f"decision.settings is larger than {DECISION_SETTINGS_MAX_BYTES} bytes"
+            )
+        return value
+
+
 # ── §4.1 StudyConfig ─────────────────────────────────────────────────────────
 
 
@@ -682,6 +722,13 @@ class StudyConfig(_Strict):
         description=(
             "Entropy conditioning of the arms that draw from the entropy server. Absent "
             "on studies from before the field (they ran on raw bytes); never serialized as null."
+        ),
+    )
+    decision: StudyDecision | None = Field(
+        default=None,
+        description=(
+            "The study's own decision report: a module of studies/ and its constants. "
+            "Absent on a study that has none; never serialized as null."
         ),
     )
     judge: JudgeSpec
@@ -927,6 +974,8 @@ class StudyConfig(_Strict):
             data.pop("design", None)
         if data.get("conditioning") is None:
             data.pop("conditioning", None)
+        if data.get("decision") is None:
+            data.pop("decision", None)
         return data
 
 
@@ -1049,6 +1098,7 @@ __all__ = [
     "Source",
     "SourceLabel",
     "StudyConfig",
+    "StudyDecision",
     "StudyDesign",
     "StudyTemplate",
     "SupervisedConfig",

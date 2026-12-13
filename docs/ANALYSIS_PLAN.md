@@ -1142,6 +1142,19 @@ cannot be computed without the frozen replies among them. Nothing is
 excluded from the main analysis because of a freeze, and a run without a
 `schedule_version` has neither table.
 
+### A study's own decision report
+
+A study may register a decision report of its own beside this plan: a module
+of `studies/` named in its `decision` block, with the constants of its rules in
+`decision.settings`. The constants are frozen with the study, so the config
+hash fixes them, and the module checks them at launch. The report is computed
+after the analysis from the stored replies of the run and the tables of this
+plan, and it is not part of this plan: no verdict, roll-up, table or summary of
+the harness reads it, and it reads no flag, caution or stop. For a run that did
+not complete it is computed with the partial analysis and every file of it
+carries the partial label. The thesis study (`studies/thesis_prompt_or_physics/`)
+is such a module.
+
 ### Limits of designed studies
 
 These are things the harness does not do. No document or page may promise

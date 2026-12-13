@@ -248,6 +248,14 @@ A stop is a pause, not an abort. No new sample or judgement is started, those un
 ## Researcher expectations
 
 {{ expectations | md }}
+{%- if config.decision %}
+
+## The study's own decision report
+
+Beside the analysis registered above, this study computes a decision report of its own. Its code is the module `{{ config.decision.module }}` of the harness's repository (`studies/{{ config.decision.module }}/`). The server runs it after the analysis of a run, on the replies stored for that run and on the tables of the statistical plan above, and the results page shows it under a heading of its own. It is the study's own reading: it changes none of the verdicts above, and the verdicts above do not read it. The summary a model writes is made from the tables of the statistical plan and does not read it either.
+
+The constants of its decision rules are the block `decision.settings` of the frozen study config printed below. They are frozen with this study, so `config_hash` fixes them, and the module reads no others: it was asked whether it accepts them before this study was frozen. For a run that did not complete, the report is computed with the partial analysis and every file of it says that it is not a result.
+{%- endif %}
 
 ## Observer belief item
 

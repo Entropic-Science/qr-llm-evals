@@ -7192,6 +7192,18 @@
           "default": null,
           "description": "Entropy conditioning of the arms that draw from the entropy server. Absent on studies from before the field (they ran on raw bytes); never serialized as null."
         },
+        "decision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StudyDecision"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The study's own decision report: a module of studies/ and its constants. Absent on a study that has none; never serialized as null."
+        },
         "judge": {
           "$ref": "#/$defs/JudgeSpec"
         },
@@ -7248,6 +7260,29 @@
         "narrative_model"
       ],
       "title": "StudyConfig",
+      "type": "object"
+    },
+    "StudyDecision": {
+      "additionalProperties": false,
+      "description": "The decision report a study computes beside the harness's own analysis.\n\n``module`` names a folder of ``studies/`` that holds a ``study_module.py``\n(:mod:`qr_llm_evals.analysis.study_module` says what that file offers).\n``settings`` are the module's constants: the thresholds its decision rules\nuse. They are frozen with the study, so the config hash fixes them, and\nthe module reads them from the frozen study and from nowhere else. The\nharness does not know what they mean; the module checks them when the\nstudy is launched, and a study whose module refuses them is not frozen.",
+      "properties": {
+        "module": {
+          "pattern": "^[a-z][a-z0-9_]{0,63}$",
+          "title": "Module",
+          "type": "string"
+        },
+        "settings": {
+          "additionalProperties": true,
+          "description": "The module's constants, as plain JSON. Checked by the module at launch.",
+          "title": "Settings",
+          "type": "object"
+        }
+      },
+      "required": [
+        "module",
+        "settings"
+      ],
+      "title": "StudyDecision",
       "type": "object"
     },
     "StudyDesign": {
@@ -7379,6 +7414,12 @@
           "default": null,
           "description": "Set when the frozen study cannot be read any more, with the reason (a study made with the retired hash conditioning). Its files and runs are listed as they are.",
           "title": "Unreadable"
+        },
+        "registration": {
+          "default": false,
+          "description": "True when the study has a registration text (GET /studies/{id}/registration.md): a study with a decision module, written when it was frozen.",
+          "title": "Registration",
+          "type": "boolean"
         }
       },
       "required": [

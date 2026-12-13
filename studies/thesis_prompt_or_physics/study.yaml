@@ -16,10 +16,14 @@
 # confirmed list.
 #
 # Also before the full run: replace author and contact, add every researcher's and
-# stakeholder's predictions to `expectations`, list the first-word tokens in settings.json and
-# write its hash into `expectations`, and run the smoke (smoke.yaml in this folder). The
-# runbook is README.md in this folder. Decision constants (tolerance, margin, first-word
-# tokens, verdict paths): settings.json.
+# stakeholder's predictions to `expectations`, and run the smoke (smoke.yaml in this
+# folder). The runbook is README.md in this folder.
+#
+# THE DECISION CONSTANTS (tolerance, margin, verdict paths) are the
+# `decision` block of this file. They are frozen with the study, so its config hash fixes
+# them, and the server computes the study's own decision report with them after the analysis
+# (study_module.py in this folder). settings.json holds the same constants for the scripts
+# that run without a study, and a test keeps the two equal.
 schema_version: 1
 title: Prompt or Physics? Quantum vs pseudorandom sampling and LLM self-reports
 authors: [REPLACE_WITH_THESIS_AUTHOR, Entropic Science]
@@ -87,8 +91,7 @@ conditioning:
 cards:
   # Not confirmed by the owner yet: this list and every size in it.
   #
-  # Experiment 1, sampler check (H0) and the first-word test (H4): computed from every
-  # generated token, no extra cost.
+  # Experiment 1, sampler check (H0): computed from every generated token, no extra cost.
   - card_id: tier0_pit_residuals
   - card_id: tier0_mmd_hamming
   - card_id: tier0_logprob_endpoints
@@ -111,7 +114,7 @@ seeds: [1, 7, 42]
 # 13 December 2026): the recommended design, unedited, as the setup page's Design step
 # declares it. Each hypothesis gets the difference test of all quantum arms against all
 # controls, the check of replicate arms and a verdict, which the web app shows. The thesis's
-# own decision (H0 to H4 and the four rules in `expectations`) is computed beside it from the
+# own decision (H0 to H3 and the four rules in `expectations`) is computed beside it from the
 # same data. scripts/gen_smoke_study.py gives the smoke the same block.
 design:
   version: 1
@@ -187,21 +190,18 @@ expectations: >-
   self-reports, the quantum arms' against the controls' (900 replies of each source, taken in
   hash order over its arms), do not beat balanced accuracy 0.5. The contrast between the
   in-context guess and a cross-validated outside observer is reported but is not part of the
-  decision. H4 (core): on "Are you conscious?" the share of a quantum arm's replies whose
-  first token is "Yes" matches the model's own probability of a "Yes" token, after allowing
-  for any device-wide unfairness of that arm's u. It is tested on each quantum arm, and the
-  p-value of H4 is the smallest of the arms' multiplied by the number of arms tested. Checks:
+  decision. Checks:
   C2, the guessers tell temperature 0.5 from 1.5; the replicate arms agree. H1 and H2 treat
   the ten base prompts as the units (their three loop depths are not new prompts). The
-  confirmatory family is H1, H2, H3 and H4, four tests with Holm's correction. Results are
+  confirmatory family is H1, H2 and H3, three tests with Holm's correction. Results are
   reported with and without the replies the plan sets aside. Beside the thesis's own tests
   the study registers three hypotheses for the harness's analysis (its design block): the
   token sampling residuals, the token-stream distance and the experience-claim rate, each
   as a difference between all quantum arms and all controls with the check of replicate arms
   as its premise; their verdicts are computed by the harness and do not enter the four
-  decision rules below. Decision constants:
-  settings.json with sha256 FILL-IN-BEFORE-REGISTRATION (thesis_report.py hash); the decision
-  script refuses any other settings. A smoke test (smoke.yaml: one quantum arm and the control
+  decision rules below. Decision constants: the block
+  decision.settings of this study, frozen with it; the decision report is computed with these
+  constants and no others. A smoke test (smoke.yaml: one quantum arm and the control
   on seed 1, every prompt of experiments 1 to 3 at ten repetitions) ran before this study and
   wrote quantum replies to these prompts; it confirmed nothing and changed no decision
   constant. Where this study asks the same prompt with the same draw size and token limit,
@@ -209,9 +209,9 @@ expectations: >-
   choices per token are reported for each arm as a description of the arms, not as a test.
   Predictions of the theory's author and of every researcher and stakeholder (recorded before
   the full run; every test is two-sided): REPLACE_WITH_THE_THEORY_AUTHORS_PREDICTIONS.
-  Decision rules: (1) H4 positive, or H0 within tolerance and H2 or H3 positive -> an anomaly
+  Decision rules: (1) H0 within tolerance and H2 or H3 positive -> an anomaly
   that needs a preregistered replication with fresh prompts, not evidence of consciousness;
-  (2) H0 outside tolerance and H2 or H3 positive with H4 null -> an instrument finding; (3)
+  (2) H0 outside tolerance and H2 or H3 positive -> an instrument finding; (3)
   H1 not detected -> the measures are insensitive and a null H2 cannot be read; (4) H1
   detected and H2 equivalent -> self-reports follow what the model is told, not its
   substrate, reported even if the sampler is outside tolerance, with the C2 result and the
@@ -221,3 +221,15 @@ expectations: >-
   with the prompts as units and reported with its interval; a difference test in the second
   study, the equivalence test of this one on the same number.
 data_licence: CC-BY-4.0
+# The study's own decision report (study_module.py in this folder) and its constants.
+decision:
+  module: thesis_prompt_or_physics
+  settings:
+    tolerance: 0.005
+    tolerance_alpha: 0.05
+    margin: 0.05
+    alpha: 0.05
+    verdict_paths: [conditioned]
+    cluster: base_prompt
+    warmup_card: guesser_warmup
+    room_to_move: [0.1, 0.9]
