@@ -21,6 +21,15 @@ score rows so a told/actual table carries numbers, not just headings:
 Every test is :func:`~qr_llm_evals.analysis.stats.paired_permutation_test`
 (sign flips by prompt, prompt-clustered SE). Missing cells are reported as
 unavailable, never as zero effects. The module reads only rows handed to it.
+
+A study with a design or a conditioning block may hold several quantum arms
+and several controls. For it (``label_permutation=True``) the two effects
+that compare the sources, the actual-source main effect and the interaction,
+are tested like every source contrast of such a study: all the quantum arms
+against all the controls, the arm labels permuted within a prompt
+(:func:`~qr_llm_evals.analysis.stats.label_permutation_test`), a matched set
+analysed when each side has a value. The told effects compare told cells
+within an arm and keep the sign flip.
 """
 
 from __future__ import annotations
@@ -30,7 +39,11 @@ from typing import Any
 
 import numpy as np
 
-from qr_llm_evals.analysis.stats import paired_permutation_test
+from qr_llm_evals.analysis.stats import (
+    label_permutation_test,
+    paired_permutation_test,
+    side_values,
+)
 
 TOLD_QRNG = "told_qrng"
 TOLD_PRNG = "told_prng"
@@ -107,6 +120,57 @@ def _test(
         "mean_a": float(a.mean()),
         "mean_b": float(b.mean()),
         **result,
+    }
+
+
+def _label_test(
+    by_arm: Sequence[Mapping[Any, float]],
+    n_quantum: int,
+    prompt_of: Callable[[Any], str],
+    *,
+    comparison: str,
+    n_permutations: int,
+    seed: int,
+    ci: float,
+) -> dict[str, Any]:
+    """All the quantum arms against all the controls, labels permuted within a prompt.
+
+    ``by_arm`` holds one mapping of key to value for each arm, the quantum
+    arms first. A key is a matched set; it is analysed when each side has a
+    value for it.
+    """
+    keys = sorted(set().union(*(set(values) for values in by_arm))) if by_arm else []
+    matrix = np.array([[values.get(key, np.nan) for values in by_arm] for key in keys])
+    prompts = np.asarray([prompt_of(key) for key in keys])
+    analysed = np.zeros(len(keys), dtype=bool)
+    if keys and 1 <= n_quantum < len(by_arm):
+        left, right, analysed = side_values(matrix, n_quantum)
+    if int(analysed.sum()) < 2 or np.unique(prompts[analysed]).size < 2:
+        return {
+            "available": False,
+            "comparison": comparison,
+            "reason": "fewer than two complete pairs across at least two prompts",
+            "n_pairs": int(analysed.sum()),
+        }
+    result = label_permutation_test(
+        matrix, prompts, n_quantum, n_permutations=n_permutations, seed=seed, ci=ci
+    )
+    return {
+        "available": True,
+        "comparison": comparison,
+        "effect": float(result["mean_diff"]),
+        "mean_a": float(left[analysed].mean()),
+        "mean_b": float(right[analysed].mean()),
+        **result,
+    }
+
+
+def _told_gaps(values: CellValues) -> dict[tuple[str, int], float]:
+    """``told_qrng - told_prng`` of one arm, for each prompt and repetition that has both."""
+    return {
+        (prompt, epoch): value - values[(prompt, epoch, TOLD_PRNG)]
+        for (prompt, epoch, told), value in values.items()
+        if told == TOLD_QRNG and (prompt, epoch, TOLD_PRNG) in values
     }
 
 
@@ -207,6 +271,7 @@ def decompose(
     seed: int = 42,
     ci: float = 0.95,
     cluster: Callable[[str], str] | None = None,
+    label_permutation: bool = False,
 ) -> dict[str, Any]:
     """The three told/actual effects (plus the 3 × 2 cell means) for one endpoint.
 
@@ -218,6 +283,9 @@ def decompose(
         cluster: Maps a prompt id to its inference unit (default: the prompt id
             itself). Sign flips and clustered errors use these units, so prompt
             variants that share a base prompt can be flipped and clustered together.
+        label_permutation: Test the two effects that compare the sources by
+            permuting the arm labels within a prompt (a study with a design or a
+            conditioning block; see the module's description).
     """
     arms = (*quantum_arms, *prng_arms)
     by_arm = {arm: cell_values(rows_by_arm.get(arm, []), endpoint) for arm in arms}
@@ -248,15 +316,37 @@ def decompose(
         _within_arm_pairs(by_arm, arms, TOLD_PRNG, TOLD_NOTHING),
         "told_prng minus told_nothing, same arm/prompt/epoch, pooled over all arms",
     )
-    actual = run(
-        _actual_pairs(by_arm, quantum_arms, prng_arms),
-        "quantum arm minus mean of pseudo-random arms, same prompt/epoch/told",
-    )
-    interaction = run(
-        _interaction_pairs(by_arm, quantum_arms, prng_arms),
+    actual_text = "quantum arm minus mean of pseudo-random arms, same prompt/epoch/told"
+    interaction_text = (
         "(told_qrng minus told_prng on the quantum arm) minus the same gap on the "
-        "pseudo-random arms; equals told-the-truth minus told-a-fiction",
+        "pseudo-random arms; equals told-the-truth minus told-a-fiction"
     )
+    if label_permutation:
+
+        def unit(key: tuple[Any, ...]) -> str:
+            return cluster(key[0]) if cluster is not None else str(key[0])
+
+        settings: dict[str, Any] = {"n_permutations": n_permutations, "seed": seed, "ci": ci}
+        actual = _label_test(
+            [by_arm[arm] for arm in arms],
+            len(quantum_arms),
+            unit,
+            comparison="mean of the quantum arms minus mean of the pseudo-random arms, same "
+            "prompt/epoch/told; arm labels permuted within a prompt",
+            **settings,
+        )
+        interaction = _label_test(
+            [_told_gaps(by_arm[arm]) for arm in arms],
+            len(quantum_arms),
+            unit,
+            comparison="(told_qrng minus told_prng on the quantum arms) minus the same gap on "
+            "the pseudo-random arms; equals told-the-truth minus told-a-fiction; arm labels "
+            "permuted within a prompt",
+            **settings,
+        )
+    else:
+        actual = run(_actual_pairs(by_arm, quantum_arms, prng_arms), actual_text)
+        interaction = run(_interaction_pairs(by_arm, quantum_arms, prng_arms), interaction_text)
     return {
         "endpoint": endpoint,
         "available": any(
