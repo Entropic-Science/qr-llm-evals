@@ -23,14 +23,16 @@ with intent").
 | Conditioning | **Decided.** AES-128 under the public zero key, 88 bits of every block discarded: 40 of 128 bits (5 bytes) are served, so the 4,800 bytes a token draws cost 15,360 raw bytes. |
 | Draw size | 4,800 bytes a token until the throughput measurement on the box proposes another and the owner confirms it. |
 | Evals and sizes | **Not decided.** `study.yaml` holds the earlier list (experiments 1 to 3) and the mark `TO_BE_CONFIRMED`. The server refuses to launch a study with the mark, so no pre-registration of the template can be frozen. |
-| Smoke test | `smoke.yaml`: one quantum arm, the control on seed 1, every eval that runs. Run it first, from the web app. |
+| Registered hypotheses | **Decided** (13 December 2026). The study has a design block, the recommended one: the token sampling residuals, the token-stream distance and the experience-claim rate, each as a difference between all quantum arms and all controls. The web app shows their verdicts. The thesis's own tests and rules (below) are computed beside them. |
+| Smoke test | `smoke.yaml`: one quantum arm, the control on seed 1, the 41 evals that run. Run it first, from the web app. |
 
 Everything a researcher does is done in the web app: loading the study file,
 the readiness check, the pre-registration and its freeze, the judge key, the
 launch, pause and resume, the results and the download. The scripts in this
-folder are tools for the operator, and for the thesis's own decision report,
-which is made on the researcher's machine from the downloaded data (below,
-"What the web app does not show").
+folder are tools for the operator. One thing is still a script today: the
+thesis's own decision report, which is made from the downloaded data. The
+owner decided on 13 December 2026 that it goes into the web app; until that
+is built, "What the web app does not show" below says how it is made.
 
 The `qr_llm_evals` package imports nothing from this folder; the study uses
 the package like any other client. No script here names an arm: the arms, and
@@ -68,16 +70,20 @@ min-p, without the top-p cut of Study 1. The cut was added to the chat because
 raw quantum draws were skewed; with uniform numbers it only removed real
 choices.
 
-**The two cards.** The entropy server has two cards, and a reply that draws
-from a card has one to itself. The arms are interleaved: one prompt runs on
-every arm as a matched set, in an order fixed by the registered hashes. A set
-of this study is sent in two waves: two quantum arms and two controls, then
-one of each when a card is free. Which arms are in the late wave follows the
-registered order and differs from set to set, so a late start is as frequent
-on one side as on the other (`docs/ANALYSIS_PLAN.md`, "The interleaved
-schedule"). The backend must allow five requests in flight for it
-(`QR_EVALS_MAX_INFLIGHT`); the runner refuses the study below that, and
-readiness says so.
+**How the arms are sent.** Every arm takes the prompts of an eval in the same
+order, fixed by the registered hashes, and all arms run side by side. The same
+prompt, repetition and told condition on every arm is the matched set the
+tests compare.
+
+The owner decided on 13 December 2026 that the replies of a set are no longer
+generated together: the quantum arms share one line and the controls another,
+each line has half of the requests in flight, and several quantum replies
+share a card. That replaces the rule of two card-drawing replies and the two
+waves of a matched set. The runner is changed in a step of its own; until it
+has landed, the runner still sends matched sets. Whatever the runner does when
+a study is frozen is stated in the schedule section of that study's
+pre-registration, with what it leaves open (a slow change of the engine or of
+a card during a run is not cancelled inside a set).
 
 ## Sizes of the template
 
@@ -112,9 +118,9 @@ python studies/thesis_prompt_or_physics/battery/plan_costs.py estimate \
     studies/thesis_prompt_or_physics/smoke.yaml studies/thesis_prompt_or_physics/study.yaml
 ```
 
-Today it gives about 22 hours for the smoke and about 71 hours for the
-template's own evals on six arms, both at 13.4 generated tokens a second per
-stream.
+Today it gives about 9 hours for the smoke and about 26 hours for the
+template's own evals on six arms, at eight requests in flight and the 13.9
+generated tokens a second per stream the box measured for eight streams.
 
 ## Checks, tests and decision rules (frozen in `expectations` and the settings file)
 
@@ -169,10 +175,13 @@ by hand). It is the full study made small, plus every other eval that runs:
 - **Arms:** `qrng_a` and `ctrl_1`, the full study's first quantum arm and its
   control on seed 1.
 - **Experiments 1 to 3** on all their prompts at k = 10.
-- **Every other eval that runs** (34 of them) at 10 prompts and its lowest k,
-  with the measured token limit where the eval's own proved too low. The three
-  with long reasoning (`aime2026`, `gpqa_diamond`, `livecodebench`) run last.
-- **A design block**, the recommended one: three registered hypotheses.
+- **Every other eval that runs** (33 of them) at 10 prompts and its lowest k,
+  with the measured token limit where the eval's own proved too low. The two
+  with long reasoning (`aime2026`, `gpqa_diamond`) run last.
+- **Not `livecodebench`.** Its replies are scored in the sandbox service of the
+  server, and no reply of it has been scored on the real engine. The owner left
+  it out of the smoke; `studies/registry_canary_long.yaml` still runs it.
+- **A design block**, the same three registered hypotheses as the full study.
 
 **It confirms nothing, by design.** One arm on each side has no replicate
 arms, so the check of replicate arms cannot be made and every registered
@@ -198,7 +207,7 @@ What the smoke is for:
 2. **Load the file.** On the setup page press "Load study file" and choose
    `smoke.yaml`. The page shows the study on its five steps (Compare, Measure,
    Design, Instruments, Review & launch) and says "Loaded smoke.yaml: 2 arms,
-   42 evals, 3 hypotheses". Expect three warnings and nothing that blocks:
+   41 evals, 3 hypotheses". Expect three warnings and nothing that blocks:
    no two arms are replicates (Compare), the model has no checkpoint pinned
    (Compare; "Pin the server's checkpoint" on the Review step freezes the
    revision, which the full study should do), and the probe's prompts are too
@@ -225,7 +234,8 @@ What the smoke is for:
 8. **Pause and resume once**, on purpose: press "Pause", wait until the state
    is "paused" (requests under way finish first), press "Resume". A resume
    makes a new readiness check. Completed replies are not generated again.
-9. **Let it run.** About a day (`battery/README.md`). The page can be closed;
+9. **Let it run.** About 9 hours of generation at eight requests in flight
+   (`battery/README.md`), and the judge phase after it. The page can be closed;
    the run is the server's. If a result check stops the run, the page shows
    "Stopped by a check" with the reason and what to do; a stop is a pause and
    never ends by itself.
@@ -261,8 +271,9 @@ that seed repeats the smoke's.
 
 The smoke puts quantum replies on the study's own prompts before the full
 study is registered, and the web app shows every table of a run to its host.
-`battery/README.md` ("Why the quantum comparisons were sealed, and what the
-smoke changes") says what follows for the predictions.
+The owner decided on 13 December 2026 that this is accepted and nothing is
+hidden: the smoke confirms nothing, and the decision constants were fixed
+before it (`battery/README.md`, "The smoke's numbers are not sealed").
 
 ## The full study
 
@@ -325,10 +336,13 @@ hypothesis the difference test, the equivalence test and the check of
 replicate arms, the verdicts, the tables of every other outcome, the figures,
 the schedule's times and the output health.
 
-The thesis's own decision is not in it. H0 as a tolerance check, H1 as the
+The thesis's own decision is not in it yet. H0 as a tolerance check, H1 as the
 manipulation check, H3, H4, the four decision rules and the verdict they give
-are computed by `thesis.py` with the constants of `settings.json`, by a script
-on the researcher's own machine, from the downloaded study:
+are computed by `thesis.py` with the constants of `settings.json`. The owner
+decided on 13 December 2026 that this report, its figures and the registration
+text are built into the web app; that is a step of its own and is not done.
+Until then they are made by a script, from the downloaded study, on any
+machine with the repository's environment:
 
 ```bash
 python studies/thesis_prompt_or_physics/thesis_report.py unpack --bundle <study_id>.tar.zst --out thesis-data/
@@ -378,15 +392,16 @@ These steps need the box. A researcher does not do them.
    min-entropy of a block against the 40 bits served of each block. The
    measured min-entropy is about 89 bits on both cards, which is why the
    discard is 88.
-3. **The throughput measurement.** It measures whether the cards slow the
-   engine at the registered conditioning and draw size, with two replies
-   drawing at once, each from its own card, and names the largest draw size
-   that passes. The draw size registered in `conditioning.draw_bytes` must be
-   one that passed.
+3. **The throughput measurement.** It measures how fast the engine generates
+   with the study's number of streams, half of them quantum, at the registered
+   conditioning, and which draw sizes the cards serve without slowing it or
+   falling back. The draw size registered in `conditioning.draw_bytes` and the
+   limit on requests in flight are the owner's choice from its results.
 4. **The box's settings.** qr-sampler's `QR_TOKEN_LOG_DIR` and the harness's
    `QR_EVALS_TOKEN_LOG_DIR` are the same directory (without the token log H0
    and H4 are unavailable, and the server refuses a study with a quantum arm);
-   `QR_EVALS_MAX_INFLIGHT` is 5 or more; the entropy server's provenance log
+   `QR_EVALS_MAX_INFLIGHT` and the engine's own limit are what the owner
+   chose after the throughput measurement; the entropy server's provenance log
    holds more draws than the study makes (`docs/SETUP_GUIDE.md`, "One
    generating run at a time, and the two cards").
 5. **No second backend generates beside a study**, and the chat is quiet if

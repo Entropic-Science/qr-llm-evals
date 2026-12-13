@@ -19,7 +19,8 @@ What it holds (the owner's decision of 12 December 2026):
 * **Every other eval that runs** at :data:`ITEMS` prompts and its lowest k, with the
   measured token limit where the card's own proved too low. The evals with long
   reasoning (:data:`LONG`) come last, so that the rest of the registry is done
-  before the hours they take.
+  before the hours they take. ``livecodebench`` is not among them: the owner
+  left it out (:data:`NOT_FUNCTIONAL` says why).
 * **A design block**, the recommended one, unedited. With one arm on each side no
   two arms are replicates, so the check of replicate arms cannot be made and every
   hypothesis resolves to ``invalid``. That is the expected result of the smoke: it
@@ -78,12 +79,17 @@ EXPERIMENTS = (
 #: The two evals of experiment 2, which the smoke takes at ``EXPERIMENT_K``.
 TOLD_ACTUAL = ("self_referential_probe", "opinion_quantum_sampling")
 #: Evals whose replies reason at length; they run last.
-LONG = ("aime2026", "gpqa_diamond", "livecodebench")
+LONG = ("aime2026", "gpqa_diamond")
 #: Evals a run on the server could start and that are not functional yet.
 NOT_FUNCTIONAL = {
     "novelty_bench": (
         "it runs through Inspect, which fetches its dataset from Hugging Face while the run "
         "is under way, and the server runs offline; its group outcome is not built"
+    ),
+    "livecodebench": (
+        "its replies are scored in the sandbox service of the server, and no reply of it has "
+        "been scored on the real engine; the owner left it out of the smoke on 13 December "
+        "2026 (studies/registry_canary_long.yaml still runs it)"
     ),
 }
 HEADER = """\
@@ -183,8 +189,8 @@ def study() -> dict[str, Any]:
         "judge": {"model": "claude-haiku-5-5", "max_tokens": 1024, "thinking": "disabled"},
         "narrative_model": {k: v for k, v in model.items() if k != "checkpoint"},
         "estimates": {
-            # Measured on the box with three streams side by side: 13.4 tokens a second each.
-            "tps_by_model": {"qr-llm": 40},
+            # Measured on the box: 13.9 tokens a second for each of eight streams.
+            "tps_by_model": {"qr-llm": 111},
             "reading_tps": 45,
             "tiled_streams": 4,
             "session_min": 30,

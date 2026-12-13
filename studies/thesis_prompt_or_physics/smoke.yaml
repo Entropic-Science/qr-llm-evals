@@ -7,11 +7,12 @@
 # studies/thesis_prompt_or_physics/README.md.
 #
 # Experiments 1 to 3 run on all their prompts at k = 10; every other eval at 10 prompts and
-# its lowest k. The evals with long reasoning (aime2026, gpqa_diamond, livecodebench) run last.
+# its lowest k. The evals with long reasoning (aime2026, gpqa_diamond) run last.
 # One arm on each side has no replicate arms, so every registered hypothesis resolves to
 # `invalid`. That is the expected result: the smoke tests the pipeline and confirms nothing.
 # Left out:
 #   eval_awareness: its dataset is gated and encrypted, and the file the operator would place is not on the server.
+#   livecodebench: its replies are scored in the sandbox service of the server, and no reply of it has been scored on the real engine; the owner left it out of the smoke on 13 December 2026 (studies/registry_canary_long.yaml still runs it).
 #   novelty_bench: it runs through Inspect, which fetches its dataset from Hugging Face while the run is under way, and the server runs offline; its group outcome is not built.
 #   self_reported_coincidence: its items are the questionnaires of a supervised session.
 #   stream_deviation_windows: it compares the seconds of a supervised session with the others, and a headless run has no session.
@@ -166,9 +167,6 @@ cards:
 - card_id: gpqa_diamond
   overrides:
     items: 10
-- card_id: livecodebench
-  overrides:
-    items: 10
 seeds:
 - 1
 judge:
@@ -182,7 +180,7 @@ narrative_model:
   served_name: qr-llm
 estimates:
   tps_by_model:
-    qr-llm: 40
+    qr-llm: 111
   reading_tps: 45
   tiled_streams: 4
   session_min: 30
