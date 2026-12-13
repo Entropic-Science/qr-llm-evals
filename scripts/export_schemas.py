@@ -38,6 +38,7 @@ from typing import Any, get_args
 from pydantic import BaseModel
 from pydantic.json_schema import GenerateJsonSchema, models_json_schema
 
+from qr_llm_evals.api.registry import TERMINAL_STATES
 from qr_llm_evals.api.schema import (
     AdminUsersResponse,
     AdminUserUpdate,
@@ -85,8 +86,14 @@ from qr_llm_evals.api.schema import (
     WithdrawRequest,
     WithdrawResponse,
 )
-from qr_llm_evals.api.registry import TERMINAL_STATES
-from qr_llm_evals.cards import EvalCard, SelectionEstimate, arm_roles, design, load_cards, statistical_plan
+from qr_llm_evals.cards import (
+    EvalCard,
+    SelectionEstimate,
+    arm_roles,
+    design,
+    load_cards,
+    statistical_plan,
+)
 from qr_llm_evals.cards.design_schema import DecisionsTable, HypothesisTest
 from qr_llm_evals.cards.endpoint_meta import EndpointMeta, endpoint_meta_export
 from qr_llm_evals.cards.shelved import SHELVED
@@ -274,7 +281,9 @@ def constants_export() -> dict[str, Any]:
             "preferred_epsilon": design.PREFERRED_EPSILON,
         },
         "plan": {
-            "confirmatory_secondaries": sorted(map(list, statistical_plan.CONFIRMATORY_SECONDARIES)),
+            "confirmatory_secondaries": sorted(
+                map(list, statistical_plan.CONFIRMATORY_SECONDARIES)
+            ),
             "primary_tests": rows(statistical_plan.PRIMARY_TESTS),
             "special_tests": rows(statistical_plan.SPECIAL_TESTS),
         },
