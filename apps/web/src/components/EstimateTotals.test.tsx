@@ -74,6 +74,14 @@ describe("EstimateTotals", () => {
     expect(preview.queryByRole("button")).not.toBeInTheDocument();
   });
 
+  it("gives the reason its plan states, where the study names one", () => {
+    const notRated = "This draft uses the built-in plan, which resolves no hypothesis to a verdict, so no sample size is rated here.";
+    render(<EstimateTotals estimate={estimate()} modelId="qr-llm" armCount={6} evidence={evidence({ designed: false, notRated, hypotheses: 0, outcomes: [] })} />);
+    const preview = within(screen.getByLabelText("Evidence preview"));
+    expect(preview.getByText(notRated)).toBeInTheDocument();
+    expect(preview.queryByText(/Study 1 plan/)).not.toBeInTheDocument();
+  });
+
   it("says when a designed study has no deciding outcome yet", () => {
     render(<EstimateTotals estimate={estimate()} modelId="qr-llm" armCount={5} evidence={evidence({ hypotheses: 0, outcomes: [], families: { difference: 0, equivalence: 0, negative_control: 0 } })} />);
     expect(within(screen.getByLabelText("Evidence preview")).getByText("No outcome decides this study yet.")).toBeInTheDocument();

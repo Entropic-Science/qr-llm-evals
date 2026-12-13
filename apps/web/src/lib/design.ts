@@ -239,7 +239,7 @@ export function cellControls(config: StudyConfig, cell: Cell): Arm[] {
 }
 
 /** Whether a study is planned under the symmetric comparison rule: it has a design or a conditioning block. */
-export function registersComparison(config: StudyConfig): boolean {
+export function registersComparison(config: Pick<StudyConfig, "design" | "conditioning">): boolean {
   return (config.design ?? null) !== null || (config.conditioning ?? null) !== null;
 }
 

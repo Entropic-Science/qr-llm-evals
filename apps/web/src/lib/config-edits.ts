@@ -141,7 +141,7 @@ export function setMargin(config: WizardStudyConfig, ref: EndpointRef, margin: n
  * outcome can decide a study.
  *
  * The design block is all that is added. Prompts and repetitions stay as they are, so that `removeDesign`
- * gives back the study that was there before, byte for byte: a study on the built-in plan is pinned by its
+ * gives back the study that was there before, byte for byte: a study without a design block is pinned by its
  * hash, and declaring a design to look at it must not cost that. Where an eval's repetitions leave its
  * prompts too few for an outcome that now decides the study, the sample-size chips say so and "Use
  * recommended" on the repetitions sets the number that is enough (`recommendedRepetitions`).
@@ -153,7 +153,8 @@ export function declareDesign(config: WizardStudyConfig, cards: readonly EvalCar
 }
 
 /**
- * Takes the design block out of a study, which returns it to the built-in Study 1 plan. The claim, the
+ * Takes the design block out of a study, which returns it to the plan it has without one (`lib/study-plan`:
+ * the fixed Study 1 plan, or the built-in plan of a study with a conditioning block). The claim, the
  * outcomes, the false-finding rate, the positive control and the margins go with it; nothing else changes.
  */
 export function removeDesign(config: WizardStudyConfig): WizardStudyConfig {
@@ -174,7 +175,7 @@ export function recommendedRepetitions(config: WizardStudyConfig, cards: readonl
   if (card === undefined || card.k === null || card.k === undefined) return null;
   const [lo, hi] = card.k_bounds ?? [card.k, card.k];
   const locked = lo === hi || card.endpoints.primary.some((endpoint) => metaFor(card.id, endpoint).k_locked === true);
-  // A study on the built-in plan has no outcome that decides it, so nothing asks for more than the eval's own k.
+  // A study without a design block has no outcome that decides it, so nothing asks for more than the eval's own k.
   if (locked || config.design === null || config.design === undefined) return card.k;
   return Math.max(card.k, recommendK(config, cards)[cardId] ?? 0);
 }
