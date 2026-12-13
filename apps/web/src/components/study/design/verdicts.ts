@@ -30,7 +30,8 @@ export const UNREACHABLE_TEXT: Readonly<Partial<Record<Unreachable, string>>> = 
   no_margin: "no margin is registered for this outcome",
   positive_control_absent: "no positive control is available",
   below_n_floor: "too few prompts to reach significance at any effect size",
-  control_cannot_fail: "fewer prompts than the seed-against-seed control is asked for, so the hypothesis is invalid",
+  control_cannot_fail: "fewer prompts than the check of replicate arms is asked for, so the hypothesis is invalid",
+  no_replicates: "the comparison has one arm on each side, so the check of replicate arms cannot be made and the hypothesis is invalid",
 };
 
 export function verdictLabel(verdict: Verdict): string {

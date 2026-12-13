@@ -201,11 +201,12 @@ export const UNREACHABLE_TEXT: Readonly<Record<string, string>> = {
   no_margin: "no margin was registered for this outcome",
   positive_control_absent: "the positive control was not run",
   below_n_floor: "too few prompts to reach significance at any effect size",
-  control_cannot_fail: "fewer prompts than the seed-against-seed control is asked for, so the hypothesis is invalid",
+  control_cannot_fail: "fewer prompts than the check of replicate arms is asked for, so the hypothesis is invalid",
+  no_replicates: "the comparison has one arm on each side, so the check of replicate arms cannot be made and the hypothesis is invalid",
 };
 
 const TEST_LABELS: Readonly<Record<string, string>> = {
-  paired_permutation: "Paired sign-flip test",
+  paired_permutation: "Permutation of the arm labels",
   ks_two_sample: "Two-sample KS test",
   mmd_hamming_permutation: "MMD permutation test",
 };
@@ -253,11 +254,11 @@ function envelopeFact(arm: Arm, draw: number): string {
 }
 const PREVIEW = "These numbers are a preview; the registered ones are the server's.";
 
-/** What the seed-against-seed control needs of one hypothesis, and whether the study gives it. */
+/** What the check of replicate arms needs of one hypothesis, and whether the study gives it. */
 function controlFloorFact(id: string, n: number, floor: number): string {
   return n < floor
-    ? `With ${plural(n, "prompt")} it is not certain that the seed-against-seed control can fail, so the analysis does not count it as passed: it is asked for at least ${floor}. ${id} could only come out invalid.`
-    : `The seed-against-seed control can fail from ${floor} prompts on; the study plans ${n}.`;
+    ? `With ${plural(n, "prompt")} it is not certain that the check of replicate arms can fail, so the analysis does not count it as passed: it is asked for at least ${floor}. ${id} could only come out invalid.`
+    : `The check of replicate arms can fail from ${floor} prompts on; the study plans ${n}.`;
 }
 
 /** Worst first. `locked` is not a rating and never colours a node. */
@@ -443,8 +444,8 @@ export function buildStudyGraph(
         sub: seeds.length === 0 ? "no seeded run" : `${plural(seeds.length, "seed")}: ${seeds.map((seed) => seed ?? "none").join(", ")}`,
         ghost: seeded.length === 0 ? "This comparison has no seeded control run." : null,
         facts: {
-          story: `${plural(seeds.length, kindText)}. Their mean is the comparison side; pairs of them are the negative control.${sameRoute ? " Their bytes come from the entropy server by the quantum arm's own call, so the two sides differ in the source and the seed alone." : ""}`,
-          design: [`In ${lane.label}.`, `${plural(pairs, "seed pair")} for the negative control.`],
+          story: `${plural(seeds.length, kindText)}. Their mean is the control side; pairs of them are replicate arms, which the negative control checks.${sameRoute ? " Their bytes come from the entropy server by a quantum arm's own call, so the two sides differ in the source and the seed alone." : ""}`,
+          design: [`In ${lane.label}.`, `${plural(pairs, "seed pair")} in the check of replicate arms.`],
           detail: seeded.length > running.length ? [`${plural(seeded.length - running.length, "seeded arm")} of this comparison ${seeded.length - running.length === 1 ? "is" : "are"} switched off.`] : [],
         },
         ref: { type: "deck", armIds: seeded.map((arm) => arm.id), seeds: seeded.map((arm) => arm.study_seed ?? null) },
@@ -790,9 +791,9 @@ export function buildStudyGraph(
         });
       }
 
-      const seeds = unique(cellControls(config, [lane.model, lane.sampling]).map((arm) => arm.study_seed ?? null)).length;
-      const pairs = (seeds * (seeds - 1)) / 2;
-      // With too few prompts it is not certain that a seed pair could fail, so the analysis does not count the
+      // The pairs of replicate arms the one check of a hypothesis covers: two control seeds, or two quantum arms.
+      const pairs = Math.max(0, ...own.map((hypothesis) => hypothesis.negative_controls.length));
+      // With too few prompts it is not certain that the check could fail, so the analysis does not count the
       // control as passed whatever the data: the control gate then makes the
       // hypothesis invalid (`sample_size.control_floor`, the reason `control_cannot_fail` of the verdicts).
       const floors = own.flatMap((hypothesis) => {
@@ -803,15 +804,19 @@ export function buildStudyGraph(
       add({
         id: `gate:neg:${lane.key}`, kind: "gate", station: "gates", lane: lane.key, stepId: "design", tone: "control", hypotheses: hids,
         label: "Negative control",
-        sub: cannotFail.length > 0 ? `not counted as passed for ${listed(cannotFail.map((item) => item.id))}` : `${plural(pairs, "seed pair")} must not differ`,
+        sub: pairs === 0 ? "no replicate arms: nothing to check"
+          : cannotFail.length > 0 ? `not counted as passed for ${listed(cannotFail.map((item) => item.id))}`
+            : `${plural(pairs, "pair")} of replicate arms must not differ`,
         facts: {
-          story: "Two seeds of the same pseudo-random generator must not differ.",
+          story: "Arms that should be replicates of one another must not differ: two seeds of the pseudo-random generator, and two quantum arms.",
           design: [
-            "If a pair differs, one is missing, or the control could not have failed, no conclusion is drawn in this comparison.",
+            pairs === 0
+              ? "This comparison has one arm on each side, so there is nothing to check and no conclusion is drawn in it: every outcome resolves to invalid."
+              : "One check for each hypothesis: the largest gap between two arms of one source. If it finds a difference, is missing, or could not have failed, no conclusion is drawn in this comparison.",
             ...cannotFail.map((item) => controlFloorFact(item.id, item.n, item.floor)),
           ],
           detail: [
-            "The seed pairs are corrected with Holm, in a family of their own.",
+            "The checks are corrected with Holm, in a family of their own: one check for each hypothesis. The gap of every pair is reported with its interval and without a p-value.",
             ...floors.filter((item) => item.n >= item.floor).map((item) => `${item.id}: the control can fail from ${item.floor} prompts on; the study plans ${item.n}.`),
           ],
         },

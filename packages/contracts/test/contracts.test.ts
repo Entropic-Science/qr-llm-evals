@@ -159,9 +159,9 @@ describe("decisions table", () => {
     p_equivalence: 0.01,
     p_equivalence_adjusted: 0.01,
     completeness: 1,
-    negative_control: { passed: true, n_pairs: 3, min_p_adjusted: 0.6 },
+    negative_control: { passed: true, n_pairs: 3, statistic: 0.01, p_value: 0.6, p_adjusted: 0.6, can_fail: true, gaps: [] },
     positive_control: { epsilon: null, status: "absent", p_value: null },
-    above_seed_noise: false,
+    above_replicate_gaps: false,
     planned_mde_raw: 0.044,
     planned_mde_standardized: 0.59,
     verdict: "inconclusive",
@@ -169,9 +169,9 @@ describe("decisions table", () => {
     wording: "Neither a difference nor its absence is established.",
   };
   const table = {
-    schema_version: 1,
+    schema_version: 2,
     precision: 6,
-    matrix_version: 1,
+    matrix_version: 2,
     confirmatory: true,
     non_confirmatory_reason: null,
     claim: "difference",

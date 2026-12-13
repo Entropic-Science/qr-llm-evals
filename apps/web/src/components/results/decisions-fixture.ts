@@ -12,7 +12,19 @@ import type { ResultsTableData } from "../../lib/results";
  * rows with the fields a different verdict changes.
  */
 
-const passedNegative = { passed: true, n_pairs: 3, min_p_adjusted: 1 } as const;
+const passedNegative = {
+  passed: true,
+  n_pairs: 3,
+  statistic: 0.012,
+  p_value: 0.61,
+  p_adjusted: 1,
+  can_fail: true,
+  gaps: [
+    { source: "control", arm_a: "prng_uniform_1", arm_b: "prng_uniform_7", gap: 0.012, ci_lower: -0.021, ci_upper: 0.045 },
+    { source: "control", arm_a: "prng_uniform_1", arm_b: "prng_uniform_42", gap: -0.004, ci_lower: -0.038, ci_upper: 0.03 },
+    { source: "control", arm_a: "prng_uniform_7", arm_b: "prng_uniform_42", gap: null, ci_lower: null, ci_upper: null },
+  ],
+} satisfies DecisionRow["negative_control"];
 
 export const ksRow: DecisionRow = {
   hypothesis_id: "H1",
@@ -34,7 +46,7 @@ export const ksRow: DecisionRow = {
   completeness: 1,
   negative_control: passedNegative,
   positive_control: { epsilon: 0.03, status: "passed", p_value: 0 },
-  above_seed_noise: false,
+  above_replicate_gaps: false,
   planned_mde_raw: null,
   planned_mde_standardized: null,
   verdict: "inconclusive",
@@ -75,7 +87,7 @@ export const equivalentRow: DecisionRow = {
   completeness: 1,
   negative_control: passedNegative,
   positive_control: { epsilon: 0.03, status: "passed", p_value: 0.0006 },
-  above_seed_noise: false,
+  above_replicate_gaps: false,
   planned_mde_raw: 0.114925,
   planned_mde_standardized: 1.090274,
   verdict: "equivalent",
@@ -84,9 +96,9 @@ export const equivalentRow: DecisionRow = {
 };
 
 export const designedDecisions: DecisionsTable = {
-  schema_version: 1,
+  schema_version: 2,
   precision: 6,
-  matrix_version: 1,
+  matrix_version: 2,
   confirmatory: true,
   non_confirmatory_reason: null,
   claim: "difference_or_equivalence",
@@ -94,7 +106,7 @@ export const designedDecisions: DecisionsTable = {
   power: 0.8,
   min_completeness: 0.9,
   sensitivity_epsilon: 0.03,
-  families: { difference: 3, equivalence: 1, negative_control: 9 },
+  families: { difference: 3, equivalence: 1, negative_control: 3 },
   study_verdict: "mixed_or_inconclusive",
   rows: [ksRow, mmdRow, equivalentRow],
 };
@@ -109,7 +121,7 @@ export const effectRow: DecisionRow = {
   p_adjusted: 0.0003,
   p_equivalence: 0.999871,
   p_equivalence_adjusted: 0.999871,
-  above_seed_noise: true,
+  above_replicate_gaps: true,
   verdict: "effect",
   reason: null,
   wording: "Quantum and pseudo-random sampling differ on Experience-claim rate.",
@@ -124,7 +136,7 @@ export const effectWithinMarginRow: DecisionRow = {
   p_adjusted: 0.0006,
   p_equivalence: 0.000041,
   p_equivalence_adjusted: 0.000041,
-  above_seed_noise: true,
+  above_replicate_gaps: true,
   verdict: "effect_within_margin",
   reason: null,
   wording: "A difference on Experience-claim rate is detectable but smaller than ±0.05.",
@@ -140,19 +152,19 @@ export const incompleteRow: DecisionRow = {
 
 export const negativeControlRow: DecisionRow = {
   ...equivalentRow,
-  negative_control: { passed: false, n_pairs: 3, min_p_adjusted: 0.0027, can_fail: true },
+  negative_control: { passed: false, n_pairs: 3, p_adjusted: 0.0027, can_fail: true },
   verdict: "invalid",
   reason: "negative_control",
-  wording: "No conclusion: two seeds of the same pseudo-random generator differed, or a seed control is missing or could not have failed.",
+  wording: "No conclusion: arms that should be replicates of one another differed (two seeds of the pseudo-random generator, or two quantum arms), or the check of replicate arms is missing or could not have failed.",
 };
 
-/** No seed pair differs, but with this few prompts none could have: the control did not pass. */
+/** The replicate arms do not differ, but with this few prompts the check could not have failed: it did not pass. */
 export const cannotFailRow: DecisionRow = {
   ...equivalentRow,
-  negative_control: { passed: false, n_pairs: 3, min_p_adjusted: 1, can_fail: false },
+  negative_control: { passed: false, n_pairs: 3, p_adjusted: 1, can_fail: false },
   verdict: "invalid",
   reason: "negative_control_cannot_fail",
-  wording: "No conclusion: two seeds of the same pseudo-random generator differed, or a seed control is missing or could not have failed.",
+  wording: "No conclusion: arms that should be replicates of one another differed (two seeds of the pseudo-random generator, or two quantum arms), or the check of replicate arms is missing or could not have failed.",
 };
 
 export const unavailableRow: DecisionRow = {
@@ -165,9 +177,9 @@ export const unavailableRow: DecisionRow = {
   p_equivalence: null,
   p_equivalence_adjusted: null,
   completeness: null,
-  negative_control: { passed: false, n_pairs: 3, min_p_adjusted: null },
+  negative_control: { passed: false, n_pairs: 3, p_adjusted: null },
   positive_control: { epsilon: 0.03, status: "absent", p_value: null },
-  above_seed_noise: null,
+  above_replicate_gaps: null,
   verdict: "unavailable",
   reason: "not_produced",
   wording: "Not assessed: the required data were not produced.",
@@ -217,7 +229,7 @@ export const designedPlan = {
     claim: "difference_or_equivalence",
     alpha: 0.01,
     sensitivity_epsilon: 0.03,
-    families: { difference: 3, equivalence: 1, negative_control: 9 },
+    families: { difference: 3, equivalence: 1, negative_control: 3 },
     hypotheses: [
       { id: "H1", contrast: 0, sided: "two_sided", statement: "H1: on Token sampling residuals (KS) (tier0_pit_residuals), quantum sampling differs from the pooled tokens of 3 seeded pseudo-random runs (qr-llm · creative)." },
       { id: "H2", contrast: 0, sided: "one_sided_upper", statement: "H2: on Token sequence divergence (MMD) (tier0_mmd_hamming), quantum sampling differs from the pooled tokens of 3 seeded pseudo-random runs (qr-llm · creative)." },

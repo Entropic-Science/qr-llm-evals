@@ -50,7 +50,7 @@ export const STEPS: readonly StepDef[] = [
     id: "compare",
     label: "Compare",
     heading: "What is compared",
-    intro: "Choose the models and sampling presets to compare. In each comparison one quantum arm is set against the mean of several seeded pseudo-random control runs.",
+    intro: "Choose the models and sampling presets to compare. In each comparison the quantum arms are set against the seeded pseudo-random control runs: the mean of one side against the mean of the other.",
     panels: () => [comparisonPanel, conditioningPanel],
     shown: always,
     problems: (all) => problemsFor("compare", all),

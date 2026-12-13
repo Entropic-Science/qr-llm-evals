@@ -30,8 +30,8 @@ export const VERDICT_STAMP: Readonly<Record<Verdict, { label: string; glyph: str
 export const REASON_TEXT: Readonly<Record<Reason, string>> = {
   not_produced: "the required data were not produced",
   incomplete: "too little of the planned data was analysed",
-  negative_control: "two seeds of the same pseudo-random generator differed, or a seed control is missing",
-  negative_control_cannot_fail: "the seed-against-seed control had too few prompts or permutations to be able to fail, so it shows nothing",
+  negative_control: "arms that should be replicates of one another differed (two seeds of the pseudo-random generator, or two quantum arms), or the check of replicate arms is missing",
+  negative_control_cannot_fail: "the check of replicate arms had too few prompts or permutations to be able to fail, so it shows nothing",
   equivalence_not_claimed: "the study registered no equivalence claim",
   equivalence_not_testable: "this test has no equivalence margin",
   no_margin: "no margin was registered for this outcome",
@@ -99,78 +99,67 @@ export const TEST_TEXT: Readonly<Record<DecisionRow["test"], { name: string; est
   },
 };
 
-/** What "could not have failed" means for a seed pair, as `control_can_fail` of `cards/design.py` decides it. */
-const CANNOT_FAIL_TEXT = "At least one seed-pair test had too few prompts or permutations to be able to return a difference at the corrected level.";
+/** What "could not have failed" means for the check, as `control_can_fail` of `cards/design.py` decides it. */
+const CANNOT_FAIL_TEXT = "The check had too few prompts or permutations to be able to return a difference at the corrected level.";
 
-function seedPairs(count: number): string {
-  return count === 1 ? "1 seed pair" : `${count} seed pairs`;
+function replicatePairs(count: number): string {
+  return count === 1 ? "1 pair of replicate arms" : `${count} pairs of replicate arms`;
 }
 
 /**
  * The negative-control gate of one hypothesis, in words.
  *
- * The table holds four things about the seed pairs of a hypothesis: whether
- * the control passed, how many pairs were planned, the smallest adjusted p
- * among the pairs that were computed, and whether every computed pair could
- * have failed. It does not hold how many pairs were computed. A control that
- * did not pass therefore says why only in part, and the recorded reason
- * settles the rest only when the seed control is what the script stopped at
- * (`_MATCHES` in `analysis/decisions.py` tries "not produced" and
- * "incomplete" first). Each sentence here states what the row settles, and
- * says so where the row leaves something open.
+ * The control is one check for each hypothesis: arms that ran the same pipeline on the same source (two seeds
+ * of a control, two quantum arms) must not differ by more than chance. The table holds whether it passed, how
+ * many pairs of replicate arms it covers, its Holm-adjusted p and whether it could have failed. It passes when
+ * it was computed, finds no difference after correction and could have failed, so a check that could have
+ * failed and did not pass found a difference, also where the table rounded its p up to the level. Each
+ * sentence here states what the row settles, and says so where rounding leaves it open.
  */
 export function negativeControlText(
   row: Pick<DecisionRow, "negative_control" | "reason">,
   table: Pick<DecisionsTable, "alpha" | "precision">,
 ): { passed: boolean; text: string } {
-  const { passed, n_pairs: pairs, min_p_adjusted: smallest } = row.negative_control;
+  const control = row.negative_control;
+  const { passed, n_pairs: pairs } = control;
+  const adjusted = control.p_adjusted ?? null;
+  if (pairs === 0) {
+    return { passed, text: "This comparison has one arm on each side, so no two arms are replicates of one another and no check could be made. The control is missing." };
+  }
+  if (adjusted === null) {
+    return { passed, text: `The check of replicate arms (${replicatePairs(pairs)}) was not computed, so the control is missing.` };
+  }
+  const p = pRelation(adjusted, table.precision);
+  const covered = `${replicatePairs(pairs)}; Holm-adjusted ${p}`;
   if (passed) {
-    return { passed, text: `No seed pair differs after Holm correction (${seedPairs(pairs)} tested)${smallest === null ? "." : `; smallest adjusted ${pRelation(smallest, table.precision)}.`}` };
+    return { passed, text: `Replicate arms agree: the largest gap between two arms of one source is within chance (${covered}).` };
   }
-  if (smallest === null) {
-    return {
-      passed,
-      text: pairs === 0
-        ? "No seed pair was planned for this comparison, so the control is missing."
-        : `None of the ${seedPairs(pairs)} planned was computed, so the control is missing.`,
-    };
-  }
-  const p = pRelation(smallest, table.precision);
-  // A table written before the control was asked whether it could fail has no `can_fail`.
-  const cannotFail = row.negative_control.can_fail === false;
-  // "Clean": every planned pair was computed and none differs. The control
-  // passes when it is clean and could have failed, so one that could have
-  // failed and did not pass is not clean. Otherwise only the reason tells.
-  const clean = row.reason === "negative_control_cannot_fail" ? true : row.reason === "negative_control" || !cannotFail ? false : null;
-  // The table rounds, so a smallest p shown as equal to the level may have been just below it.
-  let differs = smallest < table.alpha ? true : smallest > table.alpha || clean === true ? false : null;
-  // A smallest p exists, so a single planned pair was computed.
-  const missing = clean === true || pairs === 1 ? false : clean === false && differs === false ? true : null;
-  if (differs === null && clean === false && missing === false) differs = true;
-
+  // A table written before the check was asked whether it could fail has no `can_fail`.
+  const cannotFail = control.can_fail === false;
+  // The table rounds, so an adjusted p shown at the level may have been just below it. The recorded reason
+  // settles that when the control is what the script stopped at; an earlier row of the matrix leaves it open.
+  const differs = adjusted < table.alpha || !cannotFail || row.reason === "negative_control" ? true
+    : adjusted > table.alpha || row.reason === "negative_control_cannot_fail" ? false
+      : null;
   const sentences: string[] = [];
   if (differs === true) {
-    // Only a single planned pair that is known to differ gets here with a p shown at the level.
-    const rounded = smallest < table.alpha ? "" : `, which was below the level α = ${tableNumber(table.alpha)} before the table rounded it`;
-    sentences.push(`${pairs === 1 ? "The seed pair" : `At least one of the ${pairs} seed pairs`} differs after Holm correction; smallest adjusted ${p}${rounded}.`);
+    const rounded = adjusted < table.alpha ? "" : `, which was below the level α = ${tableNumber(table.alpha)} before the table rounded it`;
+    sentences.push(`Replicate arms differ: the largest gap between two arms of one source is larger than chance allows (${covered}${rounded}).`);
+    if (cannotFail) sentences.push(`In addition, the check could not have failed. ${CANNOT_FAIL_TEXT}`);
   } else if (differs === false) {
-    sentences.push(missing === false
-      ? `No seed pair differs after Holm correction (${seedPairs(pairs)} tested); smallest adjusted ${p}.`
-      : `No seed pair that was computed differs after Holm correction; smallest adjusted ${p}.`);
-  } else if (clean === false) {
-    sentences.push(`Either a seed pair differs after Holm correction or at least one of the ${pairs} seed pairs planned was not computed. The table does not show which: the smallest adjusted ${p} is at the level α = ${tableNumber(table.alpha)} after rounding.`);
+    sentences.push(`The check found no difference between replicate arms (${covered}). But it could not have failed. ${CANNOT_FAIL_TEXT} A check that could not have failed shows nothing.`);
   } else {
-    sentences.push(`The smallest adjusted ${p} is at the level α = ${tableNumber(table.alpha)} after rounding, so the table does not show whether a seed pair differs after Holm correction.`);
+    sentences.push(`The Holm-adjusted ${p} is at the level α = ${tableNumber(table.alpha)} after rounding, so the table does not show whether the replicate arms differ. The check could not have failed. ${CANNOT_FAIL_TEXT}`);
   }
-  if (missing === true) sentences.push(`At least one of the ${pairs} seed pairs planned was not computed, so the control is incomplete.`);
-  if (cannotFail) {
-    // Whether something above already says why the control did not pass.
-    const failedAbove = differs === true || missing === true || (differs === null && clean === false);
-    const opening = failedAbove ? "In addition, the" : differs === false ? "But the" : "The";
-    sentences.push(`${opening} control could not have failed. ${CANNOT_FAIL_TEXT}${failedAbove ? "" : " A control that could not have failed shows nothing."}`);
-  }
-  if (missing === null && clean === null && differs !== true) sentences.push(`The table does not record whether all ${pairs} seed pairs planned were computed.`);
   return { passed, text: sentences.join(" ") };
+}
+
+/** One gap between two replicate arms, as the page lists it: an estimate with its interval and no p-value. */
+export function gapText(gap: NonNullable<DecisionRow["negative_control"]["gaps"]>[number], level: number): string {
+  const arms = `${gap.arm_a} minus ${gap.arm_b} (${gap.source === "quantum" ? "quantum arms" : "control seeds"})`;
+  if (gap.gap === null) return `${arms}: not computed.`;
+  const interval = gap.ci_lower === null || gap.ci_upper === null ? "" : `, ${percentText(level)} interval ${tableNumber(gap.ci_lower)} to ${tableNumber(gap.ci_upper)}`;
+  return `${arms}: ${tableNumber(gap.gap)}${interval}.`;
 }
 
 /** A number exactly as the table holds it. */

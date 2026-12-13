@@ -17,7 +17,9 @@ import { DEFAULT_DISPLAY_SETTINGS } from "./supervised-settings";
 // engine (`engine`), or a provider's own (`null`). A same-route control is a pseudo-random arm whose bytes the
 // entropy server serves by the quantum arm's own call; it is a control only on a seed of its own. A quantum arm's
 // controls are the available same-route controls of its comparison, path and observer mode, and where there are
-// none, the available unobserved seeded arms of its comparison. `design.json` checks both sides.
+// none, the available unobserved seeded arms of its comparison. A comparison may hold several quantum arms: those
+// that share their controls are replicates of one another and form one side (`comparisons`). `design.json` checks
+// both sides.
 
 export type ArmPath = "conditioned" | "raw" | "engine";
 type Conditioning = StudyConfig["conditioning"];
@@ -59,6 +61,25 @@ export function controlsOf(quantum: Arm, arms: readonly Arm[], conditioning: Con
   return sameRoute.length > 0 ? sameRoute : inEngineControls(quantum.model, quantum.sampling, arms);
 }
 
+/**
+ * The source comparisons of one (model, sampling) pair: `[quantum arms, their controls]`, in arm order
+ * (`comparisons` of `cards/arm_roles.py`). The quantum arms are the available unobserved ones; a pair whose
+ * quantum arms are all observed compares those. Quantum arms with the same controls form one comparison.
+ */
+export function comparisons(cellArms: readonly Arm[], conditioning: Conditioning): [Arm[], Arm[]][] {
+  const quantum = cellArms.filter((arm) => arm.source === "qrng" && roleAvailable(arm));
+  const baseline = quantum.filter((arm) => roleMode(arm) === "unsupervised");
+  const grouped = new Map<string, [Arm[], Arm[]]>();
+  for (const arm of baseline.length > 0 ? baseline : quantum) {
+    const controls = controlsOf(arm, cellArms, conditioning);
+    const key = JSON.stringify(controls.map((control) => control.id));
+    const entry = grouped.get(key) ?? [[], controls];
+    entry[0].push(arm);
+    grouped.set(key, entry);
+  }
+  return [...grouped.values()];
+}
+
 export function hasSameRouteControls(quantum: Arm, arms: readonly Arm[], conditioning: Conditioning): boolean {
   return keyedControls(quantum, arms, conditioning).length > 0;
 }
@@ -85,6 +106,8 @@ export interface RosterEpsilon { level: number; available: boolean }
 export interface Roster {
   /** The comparisons. Each is its own; pairs are never pooled. */
   cells: RosterCell[];
+  /** Unobserved quantum arms in every comparison: replicates of one another. 1 when left out. */
+  quantum?: number;
   /** Seeds of the pseudo-random control runs, the same in every comparison. */
   seeds: number[];
   /** Which control runs those are: same-route (`prng_uniform`, recommended) or in-engine seeded. */
@@ -105,8 +128,15 @@ export const RECOMMENDED_CONTROL: RosterControl = "prng_uniform";
 /** How many such controls, on distinct seeds (`RECOMMENDED_CONTROL_SEEDS`). */
 export const RECOMMENDED_CONTROL_SEEDS = 2;
 export const ROSTER_CONTROLS: readonly RosterControl[] = ["prng_uniform", "prng_seeded"];
-export const MIN_CONTROL_SEEDS = 2;
+/** One control seed is allowed: with one quantum arm it makes a study that can confirm nothing, and says so. */
+export const MIN_CONTROL_SEEDS = 1;
 export const MAX_CONTROL_SEEDS = 5;
+/** The cards of the entropy server: at most this many quantum replies are in flight at once (`CARD_STREAMS` of `cards/schedule.py`). */
+export const CARD_STREAMS = 2;
+export const MIN_QUANTUM_ARMS = 1;
+export const MAX_QUANTUM_ARMS = 5;
+/** The quantum arms of a roster that names no number. */
+export const quantumArmsOf = (roster: Pick<Roster, "quantum">) => roster.quantum ?? MIN_QUANTUM_ARMS;
 /** Biased arms run on the smallest seed from here up that no control run uses. */
 export const EPSILON_SEED_FLOOR = 1001;
 /** An arm id is at most this long (`ArmId` in `models/schema.py`). */
@@ -134,12 +164,11 @@ export function epsilonSeedFor(controlSeeds: readonly number[]): number {
   return seed;
 }
 
-interface CellRoles { seeds: number[]; control: RosterControl | null; epsilons: RosterEpsilon[]; epsilonSeed: number | null; supervised: boolean }
+interface CellRoles { quantum: number; seeds: number[]; control: RosterControl | null; epsilons: RosterEpsilon[]; epsilonSeed: number | null; supervised: boolean }
 
 /** One comparison's arms as roles, or `null` if they are not the roles of a roster. */
 function rolesOf(arms: readonly Arm[]): CellRoles | null {
-  const roles: CellRoles = { seeds: [], control: null, epsilons: [], epsilonSeed: null, supervised: false };
-  let quantum = 0;
+  const roles: CellRoles = { quantum: 0, seeds: [], control: null, epsilons: [], epsilonSeed: null, supervised: false };
   for (const arm of arms) {
     const seed = seedOf(arm);
     // Raw entropy is made by a study file only; a roster writes AES-conditioned arms.
@@ -151,7 +180,7 @@ function rolesOf(arms: readonly Arm[]): CellRoles | null {
         if (roles.supervised) return null;
         roles.supervised = true;
       } else {
-        quantum += 1;
+        roles.quantum += 1;
       }
     } else if (arm.source === "prng_seeded" || arm.source === "prng_uniform") {
       if (!isAvailable(arm) || observerMode(arm) !== "unsupervised" || seed === null || roles.seeds.includes(seed)) return null;
@@ -171,7 +200,7 @@ function rolesOf(arms: readonly Arm[]): CellRoles | null {
       return null;
     }
   }
-  return quantum === 1 ? roles : null;
+  return roles.quantum >= MIN_QUANTUM_ARMS && roles.quantum <= MAX_QUANTUM_ARMS ? roles : null;
 }
 
 function cellsOf(arms: readonly Arm[]): Map<string, { cell: RosterCell; arms: Arm[] }> | null {
@@ -187,12 +216,13 @@ function cellsOf(arms: readonly Arm[]): Map<string, { cell: RosterCell; arms: Ar
 }
 
 /** The roles a study without arms falls back to: its seed list, and what the page remembers of its last comparisons. */
-export type RosterMemory = Pick<Roster, "seeds"> & Partial<Pick<Roster, "control" | "epsilons" | "supervised" | "deterministic">>;
+export type RosterMemory = Pick<Roster, "seeds"> & Partial<Pick<Roster, "quantum" | "control" | "epsilons" | "supervised" | "deterministic">>;
 
 /**
  * The roster these arms are, or `null` if they are not one.
  *
- * Arms are a roster when every comparison has the same roles: one quantum arm, the same control seeds, the
+ * Arms are a roster when every comparison has the same roles: the same number of quantum arms (one to five),
+ * the same control seeds, the
  * same positive controls on one seed of their own, an observed quantum arm in all comparisons or in none, and
  * one determinism setting throughout. Arm ids and the reasons of switched-off arms are free. `memory` is what a
  * study without arms falls back to, so that unticking the last comparison forgets neither its control seeds nor,
@@ -204,6 +234,7 @@ export function rosterFromArms(arms: readonly Arm[], memory: readonly number[] |
     const kept: RosterMemory = Array.isArray(memory) ? { seeds: [...(memory as readonly number[])] } : memory as RosterMemory;
     return {
       cells: [],
+      ...(kept.quantum !== undefined && kept.quantum !== MIN_QUANTUM_ARMS ? { quantum: kept.quantum } : {}),
       seeds: [...kept.seeds],
       control: kept.control ?? RECOMMENDED_CONTROL,
       epsilons: (kept.epsilons ?? []).map((epsilon) => ({ ...epsilon })),
@@ -226,6 +257,8 @@ export function rosterFromArms(arms: readonly Arm[], memory: readonly number[] |
   if (shared === null) return null;
   return {
     cells: [...cells.values()].map((entry) => entry.cell),
+    // One quantum arm is the roster every study had before the number could be set: it stays unnamed.
+    ...(shared.quantum !== MIN_QUANTUM_ARMS ? { quantum: shared.quantum } : {}),
     seeds: shared.seeds,
     // A comparison without control runs keeps the recommended kind for the ones it gets.
     control: shared.control ?? RECOMMENDED_CONTROL,
@@ -253,8 +286,15 @@ export function nearestRoster(arms: readonly Arm[], seeds: readonly number[] | R
   // Same-route controls where the arms have any, else seeded ones where they have only those.
   const control: RosterControl = controls.length > 0 && controls.every((arm) => arm.source === "prng_seeded") ? "prng_seeded" : RECOMMENDED_CONTROL;
   const levels = EPSILON_LEVELS.filter((level) => arms.some((arm) => arm.source === "prng_epsilon" && sameLevel(arm.epsilon, level)));
+  // The most unobserved quantum arms any comparison has, within what a roster holds.
+  const perCell = new Map<string, number>();
+  for (const arm of arms) {
+    if (arm.source === "qrng" && observerMode(arm) === "unsupervised") perCell.set(JSON.stringify([arm.model, arm.sampling]), (perCell.get(JSON.stringify([arm.model, arm.sampling])) ?? 0) + 1);
+  }
+  const most = Math.min(MAX_QUANTUM_ARMS, Math.max(MIN_QUANTUM_ARMS, ...perCell.values()));
   return withSeedCount({
     cells: quantum.length > 0 ? quantum : distinct(arms.flatMap(cellOf)),
+    ...(most !== MIN_QUANTUM_ARMS ? { quantum: most } : {}),
     seeds: found,
     control,
     epsilons: levels.map((level) => ({
@@ -263,7 +303,8 @@ export function nearestRoster(arms: readonly Arm[], seeds: readonly number[] | R
     })),
     supervised: arms.some((arm) => observerMode(arm) === "supervised"),
     deterministic: arms.every(deterministic),
-  }, Math.max(MIN_CONTROL_SEEDS, found.length));
+  // A roster that is rebuilt gets the two control seeds a comparison is recommended to have.
+  }, Math.max(RECOMMENDED_CONTROL_SEEDS, found.length));
 }
 
 // ── roster edits ─────────────────────────────────────────────────────────────
@@ -275,6 +316,13 @@ export function withSeedCount(roster: Roster, count: number): Roster {
   DEFAULT_SEEDS.forEach(add);
   for (let next = 2; seeds.length < count; next += 1) add(next);
   return { ...roster, seeds };
+}
+
+/** The roster with `count` unobserved quantum arms in every comparison. */
+export function withQuantumCount(roster: Roster, count: number): Roster {
+  const quantum = Math.min(MAX_QUANTUM_ARMS, Math.max(MIN_QUANTUM_ARMS, Math.round(count)));
+  const { quantum: _dropped, ...rest } = roster;
+  return quantum === MIN_QUANTUM_ARMS ? rest : { ...rest, quantum };
 }
 
 /** The roster with one comparison ticked or unticked. */
@@ -317,7 +365,8 @@ function wantedArms(roster: Roster, epsilonSeed: number): Wanted[] {
   const base = { seed: null, epsilon: null, observer: "unsupervised", available: true } as const;
   return [
     ...(roster.supervised ? [{ ...base, source: "qrng", observer: "supervised", id: "qrng_supervised" } as const] : []),
-    { ...base, source: "qrng", id: "qrng_unsupervised" },
+    // The first quantum arm keeps the plain id; its replicates are numbered from 2.
+    ...Array.from({ length: quantumArmsOf(roster) }, (_, index): Wanted => ({ ...base, source: "qrng", id: index === 0 ? "qrng_unsupervised" : `qrng_unsupervised_${index + 1}` })),
     ...roster.seeds.map((seed): Wanted => ({ ...base, source: roster.control, seed, id: `${CONTROL_ID[roster.control]}_${seed}` })),
     ...roster.epsilons.map(({ level, available }): Wanted => ({ ...base, source: "prng_epsilon", seed: epsilonSeed, epsilon: level, available, id: epsilonId(level) })),
   ];
@@ -328,7 +377,15 @@ function normalised(roster: Roster): Roster {
     .map((text) => JSON.parse(text) as [string, RosterSampling])
     .map(([model, sampling]) => ({ model, sampling }));
   const epsilons = roster.epsilons.filter((epsilon, index) => onGrid(epsilon.level) && roster.epsilons.findIndex((other) => sameLevel(other.level, epsilon.level)) === index);
-  return { ...roster, cells, seeds: unique(roster.seeds), epsilons: epsilons.map(({ level, available }) => ({ level, available })) };
+  const { quantum: _named, ...rest } = roster;
+  const quantum = quantumArmsOf(roster);
+  return {
+    ...rest,
+    ...(quantum !== MIN_QUANTUM_ARMS ? { quantum } : {}),
+    cells,
+    seeds: unique(roster.seeds),
+    epsilons: epsilons.map(({ level, available }) => ({ level, available })),
+  };
 }
 
 const sameRoster = (a: Roster, b: Roster) => JSON.stringify(normalised(a)) === JSON.stringify(normalised(b));
