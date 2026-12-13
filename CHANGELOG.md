@@ -92,11 +92,12 @@ All notable changes to this project are documented here. The format follows
   quotes. Before, it ended with exit 1, and with the judge prompts of the
   scorers step it would have scored every reply 0.
 - The cost planner (`battery/plan_costs.py`) computes the running time from
-  the runner's schedule rules: at most two quantum replies in flight, one on
-  each card; two matched sets side by side for one quantum arm; one set in two
-  waves for three. It prices the battery on the study's own arms, prints the
-  draws a study makes at the entropy server, and takes the speed of one stream
-  from a calibration run. The ten cards of the benchmarks added for the thesis
+  the owner's rule of 13 December 2026: the quantum arms share one line and
+  the other arms another, each with half of the requests in flight, and a
+  study is done when its longer line is. The speed of a stream comes from the
+  curve the box measured (17.5 tokens a second for one stream, 13.9 for each
+  of eight) or from a calibration run. It prices the battery on the study's
+  own arms and prints the draws a study makes at the entropy server. The ten cards of the benchmarks added for the thesis
   are listed with the registry's evals in `priorities.yaml`.
 - The setup page names a shelved eval: it is not offered in the list of evals,
   the reason is shown, and a study file that names one gets a warning with a

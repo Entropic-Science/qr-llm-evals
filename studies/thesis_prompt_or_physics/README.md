@@ -70,16 +70,20 @@ min-p, without the top-p cut of Study 1. The cut was added to the chat because
 raw quantum draws were skewed; with uniform numbers it only removed real
 choices.
 
-**The two cards.** The entropy server has two cards, and a reply that draws
-from a card has one to itself. The arms are interleaved: one prompt runs on
-every arm as a matched set, in an order fixed by the registered hashes. A set
-of this study is sent in two waves: two quantum arms and two controls, then
-one of each when a card is free. Which arms are in the late wave follows the
-registered order and differs from set to set, so a late start is as frequent
-on one side as on the other (`docs/ANALYSIS_PLAN.md`, "The interleaved
-schedule"). The backend must allow five requests in flight for it
-(`QR_EVALS_MAX_INFLIGHT`); the runner refuses the study below that, and
-readiness says so.
+**How the arms are sent.** Every arm takes the prompts of an eval in the same
+order, fixed by the registered hashes, and all arms run side by side. The same
+prompt, repetition and told condition on every arm is the matched set the
+tests compare.
+
+The owner decided on 13 December 2026 that the replies of a set are no longer
+generated together: the quantum arms share one line and the controls another,
+each line has half of the requests in flight, and several quantum replies
+share a card. That replaces the rule of two card-drawing replies and the two
+waves of a matched set. The runner is changed in a step of its own; until it
+has landed, the runner still sends matched sets. Whatever the runner does when
+a study is frozen is stated in the schedule section of that study's
+pre-registration, with what it leaves open (a slow change of the engine or of
+a card during a run is not cancelled inside a set).
 
 ## Sizes of the template
 
@@ -114,9 +118,9 @@ python studies/thesis_prompt_or_physics/battery/plan_costs.py estimate \
     studies/thesis_prompt_or_physics/smoke.yaml studies/thesis_prompt_or_physics/study.yaml
 ```
 
-Today it gives about 18 hours for the smoke and about 71 hours for the
-template's own evals on six arms, both at 13.4 generated tokens a second per
-stream.
+Today it gives about 9 hours for the smoke and about 26 hours for the
+template's own evals on six arms, at eight requests in flight and the 13.9
+generated tokens a second per stream the box measured for eight streams.
 
 ## Checks, tests and decision rules (frozen in `expectations` and the settings file)
 
@@ -230,7 +234,8 @@ What the smoke is for:
 8. **Pause and resume once**, on purpose: press "Pause", wait until the state
    is "paused" (requests under way finish first), press "Resume". A resume
    makes a new readiness check. Completed replies are not generated again.
-9. **Let it run.** About 18 hours (`battery/README.md`). The page can be closed;
+9. **Let it run.** About 9 hours of generation at eight requests in flight
+   (`battery/README.md`), and the judge phase after it. The page can be closed;
    the run is the server's. If a result check stops the run, the page shows
    "Stopped by a check" with the reason and what to do; a stop is a pause and
    never ends by itself.
@@ -387,15 +392,16 @@ These steps need the box. A researcher does not do them.
    min-entropy of a block against the 40 bits served of each block. The
    measured min-entropy is about 89 bits on both cards, which is why the
    discard is 88.
-3. **The throughput measurement.** It measures whether the cards slow the
-   engine at the registered conditioning and draw size, with two replies
-   drawing at once, each from its own card, and names the largest draw size
-   that passes. The draw size registered in `conditioning.draw_bytes` must be
-   one that passed.
+3. **The throughput measurement.** It measures how fast the engine generates
+   with the study's number of streams, half of them quantum, at the registered
+   conditioning, and which draw sizes the cards serve without slowing it or
+   falling back. The draw size registered in `conditioning.draw_bytes` and the
+   limit on requests in flight are the owner's choice from its results.
 4. **The box's settings.** qr-sampler's `QR_TOKEN_LOG_DIR` and the harness's
    `QR_EVALS_TOKEN_LOG_DIR` are the same directory (without the token log H0
    and H4 are unavailable, and the server refuses a study with a quantum arm);
-   `QR_EVALS_MAX_INFLIGHT` is 5 or more; the entropy server's provenance log
+   `QR_EVALS_MAX_INFLIGHT` and the engine's own limit are what the owner
+   chose after the throughput measurement; the entropy server's provenance log
    holds more draws than the study makes (`docs/SETUP_GUIDE.md`, "One
    generating run at a time, and the two cards").
 5. **No second backend generates beside a study**, and the chat is quiet if

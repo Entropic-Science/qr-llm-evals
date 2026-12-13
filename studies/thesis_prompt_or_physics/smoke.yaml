@@ -180,7 +180,7 @@ narrative_model:
   served_name: qr-llm
 estimates:
   tps_by_model:
-    qr-llm: 40
+    qr-llm: 111
   reading_tps: 45
   tiled_streams: 4
   session_min: 30

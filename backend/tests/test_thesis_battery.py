@@ -99,7 +99,11 @@ def test_the_planner_sizes_with_what_the_box_measured(priorities: dict[str, obje
     """Speed and reply lengths of the canary run of 12 December 2026: three arms side by
     side at 13.4 tokens a second each, where readiness measures 15.6 for one stream."""
     planning = priorities["planning"]  # type: ignore[index]
-    assert planning["tokens_per_second_per_stream"] == 13.4
+    curve = planning["tokens_per_second_by_streams"]
+    # The engine's curve of 13 December 2026: a stream slows as more generate, the total grows.
+    assert curve[1] == 17.47 and curve[8] == 13.89
+    assert [curve[n] for n in sorted(curve)] == sorted(curve.values(), reverse=True)
+    assert [n * curve[n] for n in sorted(curve)] == sorted(n * curve[n] for n in curve)
     measured = planning["measured_output_tokens"]
     # The mean reply as a share of the limit it ran under, as the run's report gave it.
     limits = {
@@ -133,48 +137,59 @@ def _arms(quantum: int, controls: int) -> list[dict[str, object]]:
     ]
 
 
-def test_the_running_time_follows_the_cards_and_the_waves(priorities: dict[str, object]) -> None:
-    """At most two quantum replies are in flight, one on each card. One quantum arm runs two
-    matched sets at a time; three run one set in two waves, three streams on average."""
-    streams = plan_costs.streams_in_flight
-    # The smoke: one quantum arm and one control, two sets side by side when the limit allows.
-    assert streams(_arms(1, 1), 6) == 4 and streams(_arms(1, 1), 4) == 4
-    assert streams(_arms(1, 1), 3) == 2
-    # The full study: one set at a time, [q, q, c, c] then [q, c].
-    assert streams(_arms(3, 3), 6) == streams(_arms(3, 3), 5) == 3
-    # The canary: one quantum arm and two controls.
-    assert streams(_arms(1, 2), 6) == 6 and streams(_arms(1, 2), 3) == 3
-    assert streams(_arms(2, 2), 6) == 4
-    assert streams([], 6) == 0
-    # The runner refuses a set that cannot start together, and so does the planner.
-    with pytest.raises(SystemExit, match="QR_EVALS_MAX_INFLIGHT.*needs 5 in flight"):
-        streams(_arms(3, 3), 4)
+def test_the_running_time_follows_the_two_lines(priorities: dict[str, object]) -> None:
+    """The owner's rule of 13 December 2026: no matched sets in time. The quantum arms share
+    one line and the other arms another, and each line has half the requests in flight."""
+    lines = plan_costs.line_streams
+    assert lines(_arms(1, 1), 8) == (4, 4) and lines(_arms(3, 3), 8) == (4, 4)
+    assert lines(_arms(3, 3), 12) == (6, 6) and lines(_arms(1, 2), 7) == (3, 4)
+    # Control arms alone (a pilot) have every stream; quantum arms alone still at most half.
+    assert lines(_arms(0, 2), 8) == (0, 8) and lines(_arms(2, 0), 8) == (4, 0)
+    with pytest.raises(SystemExit, match="without a stream"):
+        lines(_arms(1, 1), 1)
 
     planning = dict(priorities["planning"])  # type: ignore[call-overload]
-    assert planning["max_inflight"] >= 5  # what the six-arm study needs
+    rate = plan_costs.stream_rate
+    # The measured count at or below the streams in flight; beyond the last one it stands in.
+    assert rate(planning, None, 8) == 13.89 and rate(planning, None, 7) == 14.61
+    assert rate(planning, None, 16) == 13.89 and rate(planning, None, 1) == 17.47
+    assert rate(planning, {"tokens_per_second_per_stream": 6.7}, 8) == 6.7
+
     cards = plan_costs.load_cards(REPO_ROOT)
+    assert planning["max_inflight"] == 8
     hours = {}
     for path in (SMOKE, STUDY):
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
         plan = plan_costs.size_study(raw, cards, priorities, None, path.name)
         total = plan_costs.totals([plan], planning)
-        in_flight = streams(plan.arms, planning["max_inflight"])
-        assert total.run_hours == pytest.approx(total.output / (13.4 * in_flight * 3600))
+        # As many controls as quantum arms and the same evals: both lines carry the same.
+        assert total.out_q == pytest.approx(total.out_p)
+        assert total.run_hours == pytest.approx(total.output / (8 * 13.89 * 3600))
         assert plan_costs.hours(total) == f"{total.run_hours:.1f} h"
         # One draw at the entropy server for every generated token: every arm draws there.
         assert total.server_draws == pytest.approx(total.output)
         hours[path.name] = total.run_hours
-    assert plan_costs.tokens_per_hour(_arms(3, 3), planning) == pytest.approx(144_720)
-    assert plan_costs.tokens_per_hour(_arms(1, 1), planning) == pytest.approx(192_960)
-    # A run's own stream speed replaces the box's, and two files add their own hours.
+    assert plan_costs.tokens_per_hour(_arms(3, 3), planning) == pytest.approx(8 * 13.89 * 3600)
+    assert plan_costs.tokens_per_hour(_arms(1, 1), planning) == pytest.approx(8 * 13.89 * 3600)
+    # A study is done when its longer line is: one quantum arm beside three controls has
+    # its controls on four streams, so its six million control tokens set the time.
+    assert plan_costs.run_hours(_arms(1, 3), 2e6, 6e6, planning) == pytest.approx(
+        6e6 / (4 * 13.89 * 3600)
+    )
+    assert plan_costs.run_hours(_arms(1, 3), 0, 0, planning) == 0
+    # A run's own stream speed replaces the curve, and more streams shorten the run.
     smoke = plan_costs.size_study(
         yaml.safe_load(SMOKE.read_text(encoding="utf-8")), cards, priorities, None, "smoke"
     )
-    slow = plan_costs.totals([smoke], planning, {"tokens_per_second_per_stream": 6.7})
+    slow = plan_costs.totals([smoke], planning, {"tokens_per_second_per_stream": 13.89 / 2})
     assert slow.run_hours == pytest.approx(2 * hours[SMOKE.name])
-    basis = plan_costs.hours_basis(planning, {"tokens_per_second_per_stream": 6.7})
-    assert basis.startswith("6.7 generated tokens a second per stream (measured in the calibration")
-    assert "at most 2 quantum replies in flight" in plan_costs.hours_basis(planning, None)
+    wider = plan_costs.totals([smoke], {**planning, "max_inflight": 16})
+    assert wider.run_hours == pytest.approx(hours[SMOKE.name] / 2)
+    basis = plan_costs.hours_basis(planning, None)
+    assert basis.startswith("8 requests in flight, half of them for the quantum arms")
+    assert "measured in the calibration run" in plan_costs.hours_basis(
+        planning, {"tokens_per_second_per_stream": 6.7}
+    )
 
 
 def test_guessers_guess_on_the_quantum_arms_and_their_controls_only(
@@ -324,7 +339,7 @@ def test_the_battery_is_priced_on_the_arms_of_the_study(
     assert "6 arms)" in narrow[0]["title"]  # the core is study.yaml, whatever the battery
     assert six[1]["output_tokens"] > narrow[1]["output_tokens"]
     assert six[0]["server_bytes"] == narrow[0]["server_bytes"]
-    assert "13.4 generated tokens a second per stream" in six[0]["hours_basis"]
+    assert "13.9 generated tokens a second per stream" in six[0]["hours_basis"]
 
 
 def test_a_card_whose_endpoint_is_defined_at_its_k_runs_at_that_k(

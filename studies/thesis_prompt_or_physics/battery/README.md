@@ -80,34 +80,38 @@ a choice costs, not a list anybody registered.
 
 ### How the running time is computed
 
-A reply is a stream. The box measured 13.4 generated tokens a second for each of three
-streams side by side (the canary run of 12 December 2026; readiness measures 15.6 for one
-stream alone). How many streams a study keeps in flight follows from the runner's own
-rules, which the planner reads from `cards/schedule.py`:
+A reply is a stream. The owner decided on 13 December 2026 how a study's replies are sent:
 
-- The entropy server has two cards, and a reply that draws from a card has one to itself.
-  At most two quantum replies are in flight, whatever else is allowed.
-- **One quantum arm and one control (the smoke):** two matched sets run side by side, each
-  on its own card, so four streams, when the limit on requests in flight is 4 or more.
-- **Three quantum arms and three controls (the full study):** one matched set at a time, in
-  two waves: two quantum arms and two controls, then one of each when a card is free. That
-  is three streams on average, and the set needs a limit of 5 or more.
+- The arms are not sent as matched sets. The quantum arms share one line and every other
+  arm another, and each line takes its arms' samples in the registered order.
+- Of the limit on requests in flight, half the streams run quantum replies and half the
+  others. Several quantum replies share a card; the rule of two card-drawing replies and
+  the waves of a matched set are withdrawn.
+- A study is done when the longer of its two lines is. With as many controls as quantum
+  arms both lines carry the same tokens.
 
 The limit is `max_inflight` in `priorities.yaml` (`QR_EVALS_MAX_INFLIGHT` on the box;
-`--max-inflight` on the command line). A study whose matched set does not fit under it is
-refused by the planner with the sentence the runner uses. The speed of a stream at four
-and at six streams is not measured yet; the throughput measurement on the box gives it.
+`--max-inflight` on the command line). The speed of one stream depends on how many generate
+at once, and `priorities.yaml` holds the curve the box measured on 13 December at a draw of
+4,800 bytes: 17.5 tokens a second for one stream, 15.5 for each of four, 13.9 for each of
+eight. Eight is the engine's limit today. More streams and larger draws are being measured;
+until then the value at eight stands in for more, and a draw of 76,800 bytes is 3 to 5%
+slower. The owner chooses the limit and the draw size from that measurement.
+
+The runner that sends the two lines is built in a step of its own. Until it has landed the
+runner still sends matched sets, one at a time for a study with three quantum arms, and such
+a run takes longer than the planner says.
 
 ### The numbers today
 
-With the planning numbers of `priorities.yaml` (13.4 tokens a second per stream, a limit of
-6 requests in flight, a draw of 4,800 bytes at a discard of 88 bits, the registry's
-estimate of a reply's length except for the five evals the canary measured):
+With the planning numbers of `priorities.yaml` (a limit of 8 requests in flight, 13.9 tokens
+a second per stream at eight streams, a draw of 4,800 bytes at a discard of 88 bits, the
+registry's estimate of a reply's length except for the five evals the canary measured):
 
 | File | Arms | Generated | Read | GPU time | Judge calls | Raw bytes read | Draws |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `../smoke.yaml` | 1 + 1 | 3.43 M | 3.42 M | 17.8 h | 4,620 | 53 GB | 3.43 M |
-| `../study.yaml` as the template stands (experiments 1 to 3) | 3 + 3 | 10.24 M | 16.13 M | 70.7 h | 27,000 | 157 GB | 10.24 M |
+| `../smoke.yaml` | 1 + 1 | 3.43 M | 3.42 M | 8.6 h | 4,620 | 53 GB | 3.43 M |
+| `../study.yaml` as the template stands (experiments 1 to 3) | 3 + 3 | 10.24 M | 16.13 M | 25.6 h | 27,000 | 157 GB | 10.24 M |
 
 Every number is an estimate. The two evals with long reasoning (`aime2026`, `gpqa_diamond`)
 are 0.5 M of the smoke's 1.7 M generated tokens per arm; they run last.
@@ -143,9 +147,9 @@ python studies/thesis_prompt_or_physics/battery/plan_costs.py --calibration "$T/
 ```
 
 The measured tokens per reply replace the planning numbers eval by eval (for an eval with
-at least five replies), and the measured speed of one stream replaces the box's 13.4. The
-speed is taken from the replies themselves (their tokens over their own durations), so a
-smoke that ran four streams prices a study that runs three without a correction.
+at least five replies), and the measured speed of one stream replaces the box's curve. The
+speed is taken from the replies themselves (their tokens over their own durations), at the
+number of streams the smoke ran.
 
 ## What the smoke leaves out
 

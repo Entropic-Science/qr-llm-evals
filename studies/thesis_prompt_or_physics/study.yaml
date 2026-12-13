@@ -38,10 +38,8 @@ arms:
   # "Actually quantum": a fresh draw from a Dragonfly card for every token, AES-conditioned by
   # the entropy server, unsupervised (no human observers). Three arms that differ in nothing:
   # they are replicates of one another, and whether they agree is the check that the arms of
-  # one source are exchangeable. The server has two cards and a reply that draws from a card
-  # has one to itself, so in a matched set two quantum arms start with two controls and the
-  # third starts with the third control when a card is free. Which arms wait follows the
-  # registered order of the set and differs from set to set.
+  # one source are exchangeable. Every arm takes the prompts in the same registered order, and
+  # all arms run side by side; how the runner sends them is stated in the pre-registration.
   - id: qrng_a
     model: qr-llm
     sampling: creative
@@ -140,9 +138,8 @@ narrative_model:
   provider: qr_server
   served_name: qr-llm
 estimates:
-  # Measured on the box with three streams side by side: 13.4 tokens a second each. A matched
-  # set of this study has four replies in flight, then two, so three on average.
-  tps_by_model: {qr-llm: 40}
+  # Measured on the box: 13.9 tokens a second for each of eight streams (battery/README.md).
+  tps_by_model: {qr-llm: 111}
   reading_tps: 45
   tiled_streams: 4
   session_min: 30
@@ -169,12 +166,11 @@ expectations: >-
   AES-128-conditioned bytes (public zero key, 40 of every 128 bits kept, 4,800 bytes per
   token); the three controls (ctrl_1, ctrl_7 and ctrl_42, on seeds 1, 7 and 42) read the
   entropy server's keyed pseudorandom bytes by the same call, with the same conditioning and
-  draw. The arms are interleaved: one prompt runs on every arm as a matched set, in an order
-  fixed by the registered hashes. The server has two cards and a reply that draws from a card
-  has one to itself, so a set is sent in two waves: two quantum arms and two controls, then
-  one of each when a card is free. Which arms are in the late wave follows the registered
-  order and differs from set to set, so a late start is as frequent on one side as on the
-  other. H0 (check, per quantum arm): every logged u lies in its token's bracket and the KS
+  draw. Every arm takes the prompts in the same order, fixed by the registered hashes, and
+  all arms run side by side; the same prompt, repetition and told condition on every arm
+  is the matched set the tests compare. How the runner sends the replies, and what that
+  leaves open, is stated in the schedule section of this pre-registration. H0 (check, per
+  quantum arm): every logged u lies in its token's bracket and the KS
   distance of the u values from uniform is below 0.005 with at least 95% confidence (DKW
   bound); the device's output is also characterised alone before the study. H1 (manipulation
   check): telling the model it is sampled by a quantum vs a seeded pseudorandom generator

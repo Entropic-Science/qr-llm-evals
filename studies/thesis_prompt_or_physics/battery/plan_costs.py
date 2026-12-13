@@ -30,16 +30,14 @@ square, and puts "≈" before every estimate; the LaTeX output uses the thesis m
 run for the evals it reached. Rates, the speed of a stream and measured lengths are in
 priorities.yaml; a calibration file of a run replaces both the lengths and the speed.
 
-Running time. A reply is a stream, and the box measured 13.4 generated tokens a second for
-each of three streams side by side. How many streams a study has in flight follows from the
-runner's own rules (``cards/schedule.py``, loaded here by its path): the entropy server has
-two cards and a reply that draws from a card has one to itself, so at most two quantum
-replies are in flight. A study with one quantum arm runs two matched sets at a time, each on
-its own card; a study with three quantum arms and three controls runs one set at a time in
-two waves (two quantum arms and two controls, then one of each when a card is free), which
-is three streams on average. The limit on requests in flight is ``max_inflight`` of
-priorities.yaml (``QR_EVALS_MAX_INFLIGHT`` on the box; ``--max-inflight`` here), and a study
-whose matched set does not fit under it is refused here with the runner's own sentence.
+Running time. A reply is a stream. The owner's rule of 13 December 2026: the arms are not
+sent as matched sets; the quantum arms share one line and every other arm another, each
+line takes its arms' samples in the registered order, and of the limit on requests in flight
+(``max_inflight`` of priorities.yaml, ``QR_EVALS_MAX_INFLIGHT`` on the box, ``--max-inflight``
+here) half the streams run quantum replies and half the others. A study is done when the
+longer of its two lines is. The speed of one stream depends on how many generate at once;
+priorities.yaml holds the curve the box measured (17.5 tokens a second for one stream, 13.9
+for each of eight), and a calibration file of a run replaces it with the run's own.
 
 The arms are never written here. The core is the arms of ``study.yaml``, and the battery is
 priced on the same arms unless another file is given with ``--battery``. Which arm is
@@ -51,8 +49,8 @@ bytes the entropy server reads per generated token follow the study's conditioni
 15,360 for a 4,800-byte draw on the AES-conditioned path at a discard of 88 bits (16 raw
 bytes for every 5 served), 4,800 on the raw path, 10,000 for a study without the block. Card
 time is printed when the card's read rate is given (``--card-bytes-per-s``, from the
-throughput check). Only the standard library and PyYAML are used; ``arm_roles.py`` and
-``schedule.py`` are standard library too and are loaded from the repository by their paths.
+throughput check). Only the standard library and PyYAML are used; ``arm_roles.py`` is
+standard library too and is loaded from the repository by its path.
 """
 
 from __future__ import annotations
@@ -88,7 +86,6 @@ LEGACY_DRAW_BYTES = 10_000
 STANDARD_DRAW_BYTES = 4_800
 CARDS_DIR = HERE.parents[2] / "backend" / "src" / "qr_llm_evals" / "cards"
 ARM_ROLES_FILE = CARDS_DIR / "arm_roles.py"
-SCHEDULE_FILE = CARDS_DIR / "schedule.py"
 
 
 def _load_by_path(name: str, path: Path) -> ModuleType:
@@ -102,8 +99,6 @@ def _load_by_path(name: str, path: Path) -> ModuleType:
 
 
 arm_roles = _load_by_path("thesis_arm_roles", ARM_ROLES_FILE)
-#: The interleaved schedule: the cards, the waves of a matched set, the sets in flight.
-schedule = _load_by_path("thesis_schedule", SCHEDULE_FILE)
 
 
 # ── what an arm is and what it reads ────────────────────────────────────────
@@ -160,32 +155,60 @@ def guessing_paths(
 # ── how fast a study runs ───────────────────────────────────────────────────
 
 
-def streams_in_flight(arms: list[dict[str, Any]], max_inflight: int) -> float:
-    """Replies in flight, on average, while the matched sets of these arms run.
+def line_streams(arms: list[dict[str, Any]], max_inflight: int) -> tuple[int, int]:
+    """Streams of the quantum line and of the other line, for these arms.
 
-    The runner's rules, asked of ``cards/schedule.py``. With no more quantum arms than
-    cards, as many sets run side by side as the cards and the limit on requests in flight
-    carry, and every arm of a set is in flight together. With more quantum arms than cards
-    one set runs at a time in waves, and a wave lasts about one reply, so the average is the
-    arms of a set over its waves (three and three: six arms in two waves, three streams).
-    A set that does not fit under the limit is refused, as the runner refuses it.
+    The owner's rule of 13 December 2026: the quantum arms share one line and every other
+    arm another; of the limit on requests in flight at most half run quantum replies and
+    the rest run the others. A line without an arm has no stream.
     """
-    if not arms:
-        return 0.0
-    card = [arm["id"] for arm in arms if is_quantum(arm)]
-    other = len(arms) - len(card)
-    problem = schedule.inflight_problem(len(card), other, max_inflight)
-    if problem is not None:
-        raise SystemExit(f"this study cannot run as planned: {problem}")
-    if len(card) > schedule.CARD_STREAMS:
-        return len(arms) / len(schedule.waves([arm["id"] for arm in arms], card))
-    return float(schedule.sets_in_flight(len(card), other, max_inflight) * len(arms))
+    has_quantum = any(is_quantum(arm) for arm in arms)
+    has_others = any(not is_quantum(arm) for arm in arms)
+    if max_inflight < 1 or (has_quantum and has_others and max_inflight < 2):
+        raise SystemExit(
+            f"the limit on requests in flight ({max_inflight}) leaves a line of this study "
+            "without a stream: it needs one for the quantum arms and one for the others"
+        )
+    # At most half the streams run quantum replies, also when no other arm wants the rest.
+    half = max(1, max_inflight // 2)
+    quantum = half if has_quantum else 0
+    return quantum, (max_inflight - quantum if has_others else 0)
 
 
-def stream_rate(planning: Mapping[str, Any], calibration: Mapping[str, Any] | None) -> float:
-    """Generated tokens a second of one stream: a run's own measurement, else the box's."""
+def stream_rate(
+    planning: Mapping[str, Any], calibration: Mapping[str, Any] | None, streams: int
+) -> float:
+    """Generated tokens a second of one stream while ``streams`` generate.
+
+    A run's own measurement where a calibration has one. Else the box's curve: the entry
+    of the largest measured count that is not above ``streams`` (beyond the last measured
+    count the engine has not been measured, and the last value stands in).
+    """
     measured = (calibration or {}).get("tokens_per_second_per_stream")
-    return float(measured or planning["tokens_per_second_per_stream"])
+    if measured:
+        return float(measured)
+    curve = {int(n): float(rate) for n, rate in planning["tokens_per_second_by_streams"].items()}
+    at_or_below = [n for n in curve if n <= max(1, streams)]
+    return curve[max(at_or_below)] if at_or_below else curve[min(curve)]
+
+
+def run_hours(
+    arms: list[dict[str, Any]],
+    quantum_tokens: float,
+    other_tokens: float,
+    planning: Mapping[str, Any],
+    calibration: Mapping[str, Any] | None = None,
+) -> float:
+    """Hours of generation: the longer of the two lines, each on its own streams."""
+    if not quantum_tokens and not other_tokens:
+        return 0.0
+    quantum, others = line_streams(arms, int(planning["max_inflight"]))
+    rate = stream_rate(planning, calibration, quantum + others)
+    hours = 0.0
+    for tokens, streams in ((quantum_tokens, quantum), (other_tokens, others)):
+        if tokens:
+            hours = max(hours, tokens / (streams * rate * 3600))
+    return hours
 
 
 def tokens_per_hour(
@@ -193,9 +216,10 @@ def tokens_per_hour(
     planning: Mapping[str, Any],
     calibration: Mapping[str, Any] | None = None,
 ) -> float:
-    """Generated tokens an hour of a study on ``arms``, all arms together."""
-    streams = streams_in_flight(arms, int(planning["max_inflight"]))
-    return stream_rate(planning, calibration) * streams * 3600
+    """Generated tokens an hour of a study on ``arms``, when every arm generates as much."""
+    quantum = sum(is_quantum(arm) for arm in arms)
+    others = len(arms) - quantum
+    return len(arms) / run_hours(arms, float(quantum), float(others), planning, calibration)
 
 
 # ── reading the registry, the priorities and the studies ────────────────────
@@ -542,9 +566,13 @@ def totals(
     t = Totals()
     overhead = planning["judge_overhead_input_tokens"]
     for plan in plans:
-        generated = sum(c.output_tokens for c in plan.cells)
-        if generated:
-            t.run_hours += generated / tokens_per_hour(plan.arms, planning, calibration)
+        t.run_hours += run_hours(
+            plan.arms,
+            sum(c.output_tokens for c in plan.cells if c.quantum),
+            sum(c.output_tokens for c in plan.cells if not c.quantum),
+            planning,
+            calibration,
+        )
         for c in plan.cells:
             if c.quantum:
                 t.out_q += c.output_tokens
@@ -581,17 +609,13 @@ def hours(t: Totals) -> str:
 
 def hours_basis(planning: Mapping[str, Any], calibration: Mapping[str, Any] | None) -> str:
     """What the running times rest on, as the end of a sentence."""
-    rate = stream_rate(planning, calibration)
+    limit = int(planning["max_inflight"])
+    rate = stream_rate(planning, calibration, limit)
     measured = (calibration or {}).get("tokens_per_second_per_stream")
-    where = (
-        "measured in the calibration run"
-        if measured
-        else "measured on the box with three streams side by side"
-    )
+    where = "measured in the calibration run" if measured else "the box's measured curve"
     return (
-        f"{rate:.1f} generated tokens a second per stream ({where}), at most "
-        f"{schedule.CARD_STREAMS} quantum replies in flight, one on each card, and at most "
-        f"{int(planning['max_inflight'])} requests in flight"
+        f"{limit} requests in flight, half of them for the quantum arms and half for the "
+        f"others, and {rate:.1f} generated tokens a second per stream ({where})"
     )
 
 
@@ -1674,7 +1698,9 @@ __all__ = [
     "mark_tex",
     "priority_class",
     "score",
+    "line_streams",
+    "run_hours",
     "size_study",
-    "streams_in_flight",
+    "stream_rate",
     "tokens_per_hour",
 ]
