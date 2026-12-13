@@ -12,7 +12,8 @@
 #   bash pull-backup.sh --runs --slim               # without token records and Inspect logs
 #   bash pull-backup.sh --pilot                     # the runs of the pilot instance instead
 #
-# --slim leaves out every tier0.jsonl and *.eval, which are most of the bytes. The
+# --slim leaves out the token records (tier0.jsonl.zst, and tier0.jsonl of a run made
+# before December 2026) and every *.eval, which are most of the bytes. The
 # archive is then named runs-slim-…, and it is not a full backup: the outcomes computed
 # from the token records cannot be reproduced from it. Options combine. Set QR_BOX to use another ssh host name than "qr".
 #
@@ -80,8 +81,8 @@ if (( runs )); then
   skip_tar=
   if (( slim )); then
     name=$folder-slim
-    skip_find='! -name tier0.jsonl ! -name \*.eval'
-    skip_tar='--exclude=tier0.jsonl --exclude=\*.eval'
+    skip_find='! -name tier0.jsonl ! -name tier0.jsonl.zst ! -name \*.eval'
+    skip_tar='--exclude=tier0.jsonl --exclude=tier0.jsonl.zst --exclude=\*.eval'
   fi
   out="$name${study:+-$study}-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
   # Count first: a run that is generating may add files while the archive is

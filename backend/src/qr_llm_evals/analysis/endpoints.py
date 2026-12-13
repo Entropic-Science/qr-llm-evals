@@ -50,9 +50,11 @@ from qr_llm_evals.cards.statistical_plan import (
 )
 from qr_llm_evals.store.artifacts import iter_jsonl
 from qr_llm_evals.store.exclusion import COMPLETED_FINISH_REASONS, excluded_refs
+from qr_llm_evals.store.frames import iter_token_rows
 from qr_llm_evals.tier0.endpoints import (
     CHOICE_ENTROPY_TABLE,
     RAW_REFERENCE_TABLE,
+    SECOND_BIN_COLUMNS,
     choice_entropy_table,
     mmd_inputs,
     pit_residuals,
@@ -62,8 +64,9 @@ from qr_llm_evals.tier0.endpoints import (
     t0a_table,
     topk_coverage,
 )
-from qr_llm_evals.tier0.records import FieldsSetPool, independent_streams, share_fields_set
+from qr_llm_evals.tier0.records import independent_streams
 from qr_llm_evals.tier0.schema import Tier0Record
+from qr_llm_evals.tier0.table import TokenTable, TokenTableBuilder, as_table
 
 Table = dict[str, Any]
 
@@ -163,7 +166,9 @@ class AnalysisData:
     run_dir: Path
     tier0_source: str | None
     scores: dict[str, dict[str, list[dict[str, Any]]]]
-    tier0: dict[str, dict[str, list[Tier0Record]]]
+    #: The token records by eval and arm, as columns (``tier0.table``). A data set
+    #: built by hand may give lists of records; they are turned into tables here.
+    tier0: Mapping[str, Mapping[str, TokenTable]]
     questionnaires: list[dict[str, Any]]
     #: The run's recorded per-token ``top_logprobs`` depth (``request_settings.json``).
     top_logprobs: int | None = None
@@ -180,6 +185,18 @@ class AnalysisData:
     #: Per card, the names of the values the group phase stored (``scores/group.jsonl``).
     #: Such a value is computed over several replies and sits on the row of the first.
     group_fields: dict[str, frozenset[str]] = field(default_factory=dict)
+    #: The pooled token records of each arm, built when first asked for and kept:
+    #: several outcomes read the whole stream of a run (``_pooled``).
+    _pools: dict[bool, dict[str, TokenTable]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+
+    def __post_init__(self) -> None:
+        tables = {
+            card: {arm: as_table(records) for arm, records in arms.items()}
+            for card, arms in self.tier0.items()
+        }
+        object.__setattr__(self, "tier0", tables)
 
 
 def _read_object(path: Path) -> dict[str, Any]:
@@ -202,11 +219,9 @@ def load_data(run_dir: Path, *, include_tainted: bool = False) -> AnalysisData:
     """
     run = _read_object(run_dir / "run.json")
     scores: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
-    tier0: dict[str, dict[str, list[Tier0Record]]] = defaultdict(lambda: defaultdict(list))
+    tier0: dict[str, dict[str, TokenTable]] = defaultdict(dict)
     arm_values: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
     group_fields: dict[str, set[str]] = defaultdict(set)
-    # One shared fields-set per record shape: see share_fields_set (memory).
-    shapes: FieldsSetPool = {}
     # The exclusion rule needs to know which samples completed, so the generation
     # rows of every card are read before the taints are applied.
     completed_in: dict[Path, set[str]] = {}
@@ -222,6 +237,11 @@ def load_data(run_dir: Path, *, include_tainted: bool = False) -> AnalysisData:
     tainted = set() if include_tainted else excluded_refs(run_dir, completed)
     for arm_dir in sorted((run_dir / "arms").glob("*")):
         cards_dir = arm_dir / "cards"
+        # One table for the arm's token records, and where each eval's rows lie in it.
+        # An eval's table is then a slice of the arm's: the whole stream of an arm, which
+        # several outcomes read, is that table again and no second copy (``_pooled``).
+        tokens = TokenTableBuilder()
+        spans: list[tuple[str, int, int]] = []
         for card_dir in sorted(cards_dir.glob("*")) if cards_dir.is_dir() else []:
             clean_refs = completed_in[card_dir] - tainted
             merged: dict[str, dict[str, Any]] = {}
@@ -259,19 +279,19 @@ def load_data(run_dir: Path, *, include_tainted: bool = False) -> AnalysisData:
             summary = _read_object(card_dir / GROUP_SUMMARY_FILE)
             if isinstance(summary.get("values"), dict):
                 arm_values[card_dir.name][arm_dir.name] = summary
-            refs: dict[str, str] = {}
-            for row in iter_jsonl(card_dir / "tier0.jsonl"):
-                tier0_ref = row.get("sample_ref")
-                if tier0_ref in tainted:
+            start = len(tokens)
+            for row in iter_token_rows(card_dir):
+                if row.get("sample_ref") in tainted:
                     continue
-                if isinstance(tier0_ref, str):
-                    # One string per sample, shared by its tokens (millions of records).
-                    row["sample_ref"] = refs.setdefault(tier0_ref, tier0_ref)
                 try:
-                    record = Tier0Record.model_validate(row)
+                    tokens.add(Tier0Record.model_validate(row))
                 except ValueError:
                     continue
-                tier0[card_dir.name][arm_dir.name].append(share_fields_set(record, shapes))
+            if len(tokens) > start:
+                spans.append((card_dir.name, start, len(tokens)))
+        arm_tokens = tokens.build()
+        for card_id, start, stop in spans:
+            tier0[card_id][arm_dir.name] = arm_tokens[start:stop]
     readiness = _read_object(run_dir / "readiness.json")
     source = run.get("tier0_source") or readiness.get("tier0_source")
     depth = _read_object(run_dir / "request_settings.json").get("top_logprobs")
@@ -311,10 +331,11 @@ def tainted_refs(run_dir: Path) -> set[str]:
 def exclude_tainted(data: AnalysisData) -> AnalysisData:
     """The clean view of a ``load_data(..., include_tainted=True)`` load.
 
-    Same result as ``load_data(run_dir)`` without a second pass over the files: the
-    records are shared, only the lists are filtered, so the two versions of an
-    analysis (clean and nothing-left-out) cost one load of the token records.
-    The rule is ``excluded_refs``, applied to the completed samples the load carries.
+    Same result as ``load_data(run_dir)`` without a second pass over the files, so
+    the two versions of an analysis (clean and nothing-left-out) cost one load of
+    the token records. A table that holds none of the excluded samples is shared
+    by both; the others are copied without them. The rule is ``excluded_refs``,
+    applied to the completed samples the load carries.
     """
     tainted = excluded_refs(data.run_dir, data.completed)
     if not tainted:
@@ -329,10 +350,7 @@ def exclude_tainted(data: AnalysisData) -> AnalysisData:
             for card, arms in data.scores.items()
         },
         tier0={
-            card: {
-                arm: [rec for rec in records if rec.sample_ref not in tainted]
-                for arm, records in arms.items()
-            }
+            card: {arm: table.without(tainted) for arm, table in arms.items()}
             for card, arms in data.tier0.items()
         },
     )
@@ -505,18 +523,35 @@ INDEPENDENT_STREAM_CARDS = frozenset(
 )
 
 
-def _tier0_for(data: AnalysisData, card_id: str) -> dict[str, list[Tier0Record]]:
+def _pooled(data: AnalysisData, *, independent: bool = False) -> dict[str, TokenTable]:
+    """Per arm, the token records of every eval of the run, one eval after the other.
+
+    ``independent`` keeps one told cell (``tier0.records.independent_streams``).
+    Built once for each of the two and kept with ``data``. The evals of an arm
+    lie side by side in the table they were loaded into, so the pooled table
+    of a loaded run is a view of that table and takes no memory of its own.
+    """
+    found = data._pools.get(independent)
+    if found is None:
+        parts: dict[str, list[TokenTable]] = defaultdict(list)
+        for by_arm in data.tier0.values():
+            for arm, table in by_arm.items():
+                parts[arm].append(table)
+        found = data._pools[independent] = {
+            arm: independent_streams(TokenTable.concat(tables))
+            if independent
+            else TokenTable.concat(tables)
+            for arm, tables in parts.items()
+        }
+    return found
+
+
+def _tier0_for(data: AnalysisData, card_id: str) -> Mapping[str, TokenTable]:
     direct = data.tier0.get(card_id)
     if direct:
         return direct
     # Zero-generation Tier-0 cards consume the complete run stream.
-    pooled: dict[str, list[Tier0Record]] = defaultdict(list)
-    for by_arm in data.tier0.values():
-        for arm, records in by_arm.items():
-            pooled[arm].extend(
-                independent_streams(records) if card_id in INDEPENDENT_STREAM_CARDS else records
-            )
-    return dict(pooled)
+    return _pooled(data, independent=card_id in INDEPENDENT_STREAM_CARDS)
 
 
 def _logprob_contrast(
@@ -565,6 +600,16 @@ def _logprob_contrast(
     }
 
 
+def _residuals(records: Mapping[str, TokenTable], arms: Sequence[str], seed: int) -> np.ndarray:
+    """The PIT residuals of the named arms that have records, one arm after the other.
+
+    A token's residual depends on its own record only, so these are the
+    residuals of the arms' pooled records, and no pooled table is built.
+    """
+    parts = [pit_residuals(records[arm], seed) for arm in arms if arm in records]
+    return np.concatenate(parts) if parts else np.empty(0, dtype=np.float64)
+
+
 def _tier0_contrast(
     data: AnalysisData,
     endpoint: EndpointPlan,
@@ -576,12 +621,8 @@ def _tier0_contrast(
         return _logprob_contrast(features, endpoint, contrast, plan)
     records = _tier0_for(data, endpoint.card_id)
     if endpoint.endpoint == "pit_ks_two_sample":
-        left = pit_residuals(
-            [record for arm in contrast.a for record in records.get(arm, [])], plan.random_seed
-        )
-        right = pit_residuals(
-            [record for arm in contrast.b for record in records.get(arm, [])], plan.random_seed
-        )
+        left = _residuals(records, contrast.a, plan.random_seed)
+        right = _residuals(records, contrast.b, plan.random_seed)
         if left.size == 0 or right.size == 0:
             return {"available": False, "reason": "no engine-log PIT residuals for both sides"}
         result = ks_two_sample(left, right)
@@ -1062,10 +1103,7 @@ def _raw_reference_table(data: AnalysisData) -> Table | None:
     Present only for a run with tokens under the frozen or sliding reference.
     It reports; nothing is left out because of it.
     """
-    pooled: dict[str, list[Tier0Record]] = defaultdict(list)
-    for by_arm in data.tier0.values():
-        for arm, records in by_arm.items():
-            pooled[arm].extend(records)
+    pooled = _pooled(data)
     block = data.conditioning or {}
     fingerprints = block.get("fingerprints")
     window = block.get("window_draws")
@@ -1080,16 +1118,13 @@ def _topk_coverage_table(data: AnalysisData) -> Table | None:
     """Per-arm share of sampled tokens inside the run's returned top-k (no fixed 20)."""
     if data.top_logprobs is None or not data.tier0:
         return None
-    pooled: dict[str, list[Tier0Record]] = defaultdict(list)
-    for by_arm in data.tier0.values():
-        for arm, records in by_arm.items():
-            pooled[arm].extend(records)
+    pooled = _pooled(data)
     depth = data.top_logprobs
     return {
         "schema_version": 1,
         "endpoint": "tier0_topk_coverage",
         "precision": 6,
-        "available": any(pooled.values()),
+        "available": any(len(records) for records in pooled.values()),
         "top_logprobs": depth,
         "tier0_source": data.tier0_source,
         "label": (
@@ -1130,7 +1165,7 @@ def _generations_present(data: AnalysisData) -> dict[str, dict[str, int]]:
     (``INDEPENDENT_STREAM_CARDS``): thinning is part of the test, not missing data.
     """
     return {
-        card: {arm: len({record.sample_ref for record in records}) for arm, records in arms.items()}
+        card: {arm: table.sample_count() for arm, table in arms.items()}
         for card, arms in data.tier0.items()
     }
 
@@ -1147,14 +1182,8 @@ def _generations_bracketed(data: AnalysisData) -> dict[str, dict[str, int]]:
     """
     return {
         card: {
-            arm: len(
-                {
-                    record.sample_ref
-                    for record in records
-                    if record.cdf_lo is not None and record.cdf_hi is not None
-                }
-            )
-            for arm, records in arms.items()
+            arm: table.sample_count(table.present("cdf_lo") & table.present("cdf_hi"))
+            for arm, table in arms.items()
         }
         for card, arms in data.tier0.items()
     }
@@ -1207,13 +1236,11 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
         )
         special: dict[str, Any] | None
         if endpoint.card_id == "stream_deviation_windows":
-            records = [
-                record
-                for values in _tier0_for(data, endpoint.card_id).values()
-                for record in values
-            ]
             special = stream_deviation_table(
-                records,
+                # Every arm's tokens in one table, with the four fields the bins read.
+                TokenTable.concat(
+                    list(_tier0_for(data, endpoint.card_id).values()), SECOND_BIN_COLUMNS
+                ),
                 n_permutations=plan.permutations,
                 seed=plan.random_seed,
                 tier0_source=data.tier0_source,  # type: ignore[arg-type]
@@ -1242,12 +1269,9 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
                 else {"available": False, "reason": "no engine-log PIT residuals"}
             )
         elif endpoint.test in {"ks_uniform", "anderson_darling_uniform"}:
-            residuals = [
-                value
-                for records in _tier0_for(data, endpoint.card_id).values()
-                for value in pit_residuals(records, plan.random_seed)
-            ]
-            if residuals:
+            streams = _tier0_for(data, endpoint.card_id)
+            residuals = _residuals(streams, list(streams), plan.random_seed)
+            if residuals.size:
                 special = {
                     "available": True,
                     **(
@@ -1387,7 +1411,7 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
 
 
 def _set_aside(data: AnalysisData, refs: AbstractSet[str]) -> AnalysisData:
-    """``data`` without the samples in ``refs`` (the records are shared, the lists are new)."""
+    """``data`` without the samples in ``refs``; a table that holds none of them is shared."""
     return replace(
         data,
         scores={
@@ -1398,10 +1422,7 @@ def _set_aside(data: AnalysisData, refs: AbstractSet[str]) -> AnalysisData:
             for card, arms in data.scores.items()
         },
         tier0={
-            card: {
-                arm: [rec for rec in records if rec.sample_ref not in refs]
-                for arm, records in arms.items()
-            }
+            card: {arm: table.without(refs) for arm, table in arms.items()}
             for card, arms in data.tier0.items()
         },
     )

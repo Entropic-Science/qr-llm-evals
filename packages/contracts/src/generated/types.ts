@@ -1081,7 +1081,7 @@ export interface JudgeRow {
   reader_version?: number | null;
 }
 /**
- * One line of ``tier0.jsonl``.
+ * One token record: a line of ``tier0.jsonl.zst`` (``tier0.jsonl`` in an older run).
  *
  * This interface was referenced by `Contracts`'s JSON-Schema
  * via the `definition` "Tier0Record".

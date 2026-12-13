@@ -456,7 +456,7 @@ key.
   sample's join key (spec 6.1): the entropy server keeps a reply on one card
   by it. Like `qr_token_log` it is outside the envelope, so it moves no
   envelope, config or plan hash.
-- A line of `tier0.jsonl` may carry what the entropy server reported for the
+- A token record (a line of `tier0.jsonl.zst`) may carry what the entropy server reported for the
   token's draw: `entropy_device` (the card or control that served it),
   `conditioning` (the canonical string applied, conditioned draws only),
   `keying` (`seed`, `reply` or `nonce`, controls only), `sample_mean` (the
@@ -520,6 +520,18 @@ key.
 
 ### Records in the run folder and the bundle
 
+- `arms/<arm_id>/cards/<card_id>/tier0.jsonl.zst` holds the token records of
+  an arm's eval: one `Tier0Record` on a line for each token of each reply.
+  The lines are in zstd frames, one frame for each reply, and the frames
+  follow each other in the file, so any zstd tool prints the lines
+  (`zstd -dc tier0.jsonl.zst`). A reply's records are read whole or not at
+  all: every frame carries a checksum, and a frame that cannot be read is
+  skipped and named in the log. A reply without a readable frame has no
+  token records and is flagged `tier0_missing`. A run made before December
+  2026 has its token records in a plain `tier0.jsonl`, and a run that was
+  begun before and resumed after has both files; every reader takes the
+  plain file first and then the frames. A token record has no key that the
+  bundle strips, so the file is in a complete bundle byte for byte.
 - `runs/<run_id>/flags.jsonl` holds one `ResultFlag` per line: `{sample_ref,
   kind, phase, card_id, arm_id, detail, count?, at}`. `phase` is the step at
   which the flag was raised: `generation`, `tier0`, `score` or `judge`.
@@ -533,7 +545,7 @@ key.
   fallback tokens") is a `GenerationRow` in
   `arms/<arm_id>/cards/<card_id>/set_aside/generations.jsonl`, with
   `set_aside: true`, `attempt` (1 or 2) and `provenance.fallback_share`; its
-  token records are in `set_aside/tier0.jsonl` beside it. Neither file is
+  token records are in `set_aside/tier0.jsonl.zst` beside it. Neither file is
   read by the judge, the group phase or an analysis, except the table that
   counts them. In `generations.jsonl` a row has `attempt` (2 or 3) when it
   was generated in place of one that was set aside, and
@@ -564,7 +576,7 @@ All of these GET routes are unauthenticated under `/api/studies/{study_id}`.
 | (none) | Frozen study configuration, public run summaries (each with its `halts` and `checks_version`), the sample counts of each run under `health`, analysis IDs keyed by run, withdrawal status. |
 | `/prereg.md` | Exact archived preregistration Markdown download. |
 | `/LICENSE-data` | Archived data licence download (CC BY 4.0; prose is CC BY-SA 4.0). |
-| `/bundle.tar.zst` | Complete retained bundle, including withdrawn runs. The archive is built once for each state of the study and kept under `<QR_EVALS_DATA_DIR>/_cache/bundles/`; a download is that file, served with `Content-Length` and byte ranges. The first download after the study changed waits for the build (minutes for a large study), downloads that arrive meanwhile share it, and the server builds one bundle at a time. Limited per address (see "Quotas and rate limits"). With `?parts=slim`, the same without the token records (`tier0.jsonl`) and the Inspect logs (`*.eval`), and with a `SLIM.md` at its root that says so; the file is named `<study_id>-slim.tar.zst`. Any other value of `parts` but `all` answers `400`. |
+| `/bundle.tar.zst` | Complete retained bundle, including withdrawn runs. The archive is built once for each state of the study and kept under `<QR_EVALS_DATA_DIR>/_cache/bundles/`; a download is that file, served with `Content-Length` and byte ranges. The first download after the study changed waits for the build (minutes for a large study), downloads that arrive meanwhile share it, and the server builds one bundle at a time. Limited per address (see "Quotas and rate limits"). With `?parts=slim`, the same without the token records (`tier0.jsonl.zst`, and `tier0.jsonl` of a run made before December 2026) and the Inspect logs (`*.eval`), and with a `SLIM.md` at its root that says so; the file is named `<study_id>-slim.tar.zst`. Any other value of `parts` but `all` answers `400`. |
 | `/analysis/{analysis_id}/index` | Archived `plan`, `manifest`, table and figure stems, actual sample provenance counts by arm and source label, and the analysed run's sample counts under `health`. See "Counts on the study routes" above. |
 | `/analysis/{analysis_id}/plan.json` | Frozen statistical plan, including the claim rule. |
 | `/analysis/{analysis_id}/manifest.json` | Reproducibility manifest and narrative publication gate. |

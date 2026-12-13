@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "Tier0Record.json",
   "additionalProperties": false,
-  "description": "One line of ``tier0.jsonl``.",
+  "description": "One token record: a line of ``tier0.jsonl.zst`` (``tier0.jsonl`` in an older run).",
   "properties": {
     "sample_ref": {
       "maxLength": 512,

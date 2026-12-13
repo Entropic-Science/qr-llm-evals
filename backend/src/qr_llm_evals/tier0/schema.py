@@ -27,7 +27,7 @@ TopEntry = tuple[int, float]
 
 
 class Tier0Record(BaseModel):
-    """One line of ``tier0.jsonl``."""
+    """One token record: a line of ``tier0.jsonl.zst`` (``tier0.jsonl`` in an older run)."""
 
     model_config = ConfigDict(extra="forbid")
 

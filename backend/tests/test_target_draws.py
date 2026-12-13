@@ -18,6 +18,7 @@ import pytest
 from qr_llm_evals.models.envelope import SOURCE_TYPES
 from qr_llm_evals.models.schema import StudyConfig, SupervisedConfig
 from qr_llm_evals.store import RunStore
+from qr_llm_evals.store.frames import has_token_rows
 from qr_llm_evals.supervised.targets import EngineTier0UniformDrawer, TargetDrawUnavailable
 from run_check_helpers import run_store, study
 from stub_engine import StubEngine
@@ -68,7 +69,7 @@ def test_a_draw_the_engine_routed_to_another_lane_is_refused(
     engine = StubEngine(n_tokens=1, token_log_dir=tmp_path / "logs", routed_source="system")
     with pytest.raises(TargetDrawUnavailable, match="routed the request to 'system'"):
         _drawer(run, engine, monkeypatch)(run.run_id, "session-1")
-    assert not run.arm_card("qrng", "target_draws").tier0_jsonl.exists()
+    assert not has_token_rows(run.arm_card("qrng", "target_draws").path)
 
 
 def test_a_fallback_token_is_no_target_draw(
@@ -83,7 +84,7 @@ def test_a_fallback_token_is_no_target_draw(
     monkeypatch.setattr(engine, "token_row", fell_back)
     with pytest.raises(TargetDrawUnavailable, match="not a non-fallback QRNG sample"):
         _drawer(run, engine, monkeypatch)(run.run_id, "session-1")
-    assert not run.arm_card("qrng", "target_draws").tier0_jsonl.exists()
+    assert not has_token_rows(run.arm_card("qrng", "target_draws").path)
 
 
 def test_a_log_from_a_sampler_older_than_the_header_is_refused(

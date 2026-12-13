@@ -45,7 +45,7 @@ from qr_llm_evals.models.schema import (
     config_hash,
 )
 from qr_llm_evals.store.artifacts import read_json, write_json, write_text
-from qr_llm_evals.store.paths import DataRoot, StudyDir
+from qr_llm_evals.store.paths import TOKEN_FILE_NAMES, TOKEN_FRAMES_NAME, DataRoot, StudyDir
 
 BUNDLE_SCHEMA_VERSION = 1
 ZSTD_LEVEL = 10
@@ -88,13 +88,14 @@ _SKIP_SUFFIXES = {".tmp", ".sqlite", ".sqlite-wal", ".sqlite-shm"}
 #: What a slim bundle leaves out: the token records of every reply and the logs Inspect
 #: writes. They are most of a study's bytes. The analysis needs the token records for the
 #: Tier 0 outcomes and for the evals that read them, and for nothing else.
-SLIM_SKIPPED_NAMES = frozenset({"tier0.jsonl"})
+SLIM_SKIPPED_NAMES = frozenset(TOKEN_FILE_NAMES)
 SLIM_SKIPPED_SUFFIXES = frozenset({".eval"})
 #: The note a slim bundle carries at its root, so that it is not taken for a complete one.
 SLIM_NOTE_NAME = "SLIM.md"
 SLIM_NOTE = (
     "# Slim bundle\n\n"
-    "This archive is a study without its token records (`tier0.jsonl`) and without the\n"
+    "This archive is a study without its token records (`tier0.jsonl.zst`, and the\n"
+    "`tier0.jsonl` of a run made before December 2026) and without the\n"
     "logs of Inspect (`*.eval`). Everything else is here: the frozen study, the\n"
     "pre-registration, every reply, score, judgement, flag and taint, and the analyses.\n\n"
     "An analysis run on this archive has no value for the outcomes computed from the\n"
@@ -179,14 +180,26 @@ source was set aside and the sample was generated again on that arm. Such a
 reply is not in `generations.jsonl`: it is a line of
 `set_aside/generations.jsonl` beside it (with `set_aside: true`, its `attempt`
 and `provenance.fallback_share`), and its token records are in
-`set_aside/tier0.jsonl`. No analysis reads these two files except the table
+`set_aside/tier0.jsonl.zst`. No analysis reads these two files except the table
 that counts them. A reply in `generations.jsonl` with an `attempt` above 1 was
 generated in place of one that was set aside.
 """
 
+#: README paragraph on the file of token records. Written for a study with a
+#: design block only, for the reason given above; the layout of such a study
+#: names the file as it is written now.
+_TOKEN_RECORDS_NOTE = f"""
+The token records of an eval are in `{TOKEN_FRAMES_NAME}` beside its
+`generations.jsonl`: JSON lines, one for each token of each reply, in zstd
+frames, one frame for each reply. `zstd -dc {TOKEN_FRAMES_NAME}` prints the
+lines. A run made before December 2026 has them in a plain `tier0.jsonl`, and
+a run that was begun before and resumed after has both files.
+"""
+
 
 def _readme(study_id: str, cfg_hash: str, prereg_hash: str, *, designed: bool) -> str:
-    run_order_note = _RUN_ORDER_NOTE + _RESULT_CHECKS_NOTE if designed else ""
+    run_order_note = _RUN_ORDER_NOTE + _RESULT_CHECKS_NOTE + _TOKEN_RECORDS_NOTE if designed else ""
+    token_file = TOKEN_FRAMES_NAME if designed else "tier0.jsonl"
     return f"""# Study bundle `{study_id}`
 
 This directory is the complete, self-describing record of one pre-registered
@@ -209,7 +222,7 @@ study run by the qr-llm-evals harness (https://evals.entropic.science).
 ```
 study.json · prereg.md · prereg.sha256 · expectations.md · LICENSE-data · README.md
 runs/<run_id>/run.json · readiness.json · taints.jsonl
-runs/<run_id>/arms/<arm_id>/cards/<card_id>/{{generations.jsonl, tier0.jsonl, judge/, scores/, inspect/}}
+runs/<run_id>/arms/<arm_id>/cards/<card_id>/{{generations.jsonl, {token_file}, judge/, scores/, inspect/}}
 runs/<run_id>/sessions/<session_id>.json · questionnaires.jsonl · observers.jsonl
 runs/<run_id>/analysis/<analysis_id>/{{plan.json, tables/, figures/, narrative.md, manifest.json}}
 ```

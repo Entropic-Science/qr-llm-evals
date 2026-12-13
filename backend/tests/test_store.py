@@ -41,7 +41,9 @@ from qr_llm_evals.store import (
     write_frozen_study,
 )
 from qr_llm_evals.store import bundle as bundle_module
+from qr_llm_evals.store.artifacts import append_jsonl
 from qr_llm_evals.store.bundle import derive_study_id, load_frozen_study
+from qr_llm_evals.store.frames import append_frame, iter_framed_rows
 from qr_llm_evals.store.paths import STUDIES_DIR
 from qr_llm_evals.store.schema import Halt, Provenance, ResultFlag, Timing
 
@@ -150,7 +152,9 @@ def test_layout_matches_spec(tmp_path: Path) -> None:
     ac = root.study("s1").run("r1").arm_card("qrng", "creative_diversity")
     base = tmp_path / STUDIES_DIR / "s1" / "runs" / "r1"
     assert ac.generations_jsonl == base / "arms/qrng/cards/creative_diversity/generations.jsonl"
-    assert ac.tier0_jsonl.name == "tier0.jsonl"
+    assert ac.tier0_frames == ac.path / "tier0.jsonl.zst"
+    assert ac.tier0_jsonl == ac.path / "tier0.jsonl"  # a run made before the frames
+    assert ac.set_aside_tier0_frames == ac.path / "set_aside" / "tier0.jsonl.zst"
     assert ac.judge_jsonl("j1") == ac.path / "judge" / "j1.jsonl"
     assert ac.scores_jsonl("rouge") == ac.path / "scores" / "rouge.jsonl"
     assert ac.inspect_log("novelty") == ac.path / "inspect" / "novelty.eval"
@@ -360,16 +364,22 @@ def test_readme_names_the_run_order_file_for_a_designed_study_only(
     readme = store.freeze_study(designed, "# Prereg\n").readme_md.read_text(encoding="utf-8")
     assert "`runs/<run_id>/run-order.json`" in readme
     assert "Only a study's first\nfull run is confirmatory" in readme
-    # The two paragraphs for designed studies are the only difference between the two.
+    # The three paragraphs for designed studies, and the name of the token file in the
+    # layout, are the only difference between the two.
     paragraph = bundle_module._RUN_ORDER_NOTE
     assert paragraph in readme
     checks = bundle_module._RESULT_CHECKS_NOTE
     assert checks in readme
+    tokens = bundle_module._TOKEN_RECORDS_NOTE
+    assert tokens in readme and "zstd -dc tier0.jsonl.zst" in tokens
+    assert "{generations.jsonl, tier0.jsonl.zst, judge/" in readme
+    assert "{generations.jsonl, tier0.jsonl, judge/" in legacy  # pinned text
 
     def without_ids(text: str) -> list[str]:
         return [line for line in text.splitlines() if "`s_" not in line and "(`" not in line]
 
-    assert without_ids(readme.replace(paragraph, "").replace(checks, "")) == without_ids(legacy)
+    same = readme.replace(paragraph, "").replace(checks, "").replace(tokens, "")
+    assert without_ids(same.replace("tier0.jsonl.zst", "tier0.jsonl")) == without_ids(legacy)
 
 
 def test_readme_names_the_result_check_records_where_its_text_is_not_pinned(
@@ -961,7 +971,14 @@ def test_slim_bundle_leaves_out_token_records_and_inspect_logs(store: Store, fro
 
     rs = store.create_run(_run(frozen))
     run_dir = rs.run_dir.path
+    # The token records of a run made before the frames, and those written now.
     (run_dir / "tier0.jsonl").write_text('{"sample_ref":"a/b/c/0"}\n', encoding="utf-8")
+    token = {"sample_ref": "qrng/creative_diversity/p0/0", "token_index": 0}
+    rs.append_tier0("qrng", "creative_diversity", [token])
+    # A reply the fallback rule set aside: its row stays in a slim bundle, its tokens do not.
+    aside = rs.arm_card("qrng", "creative_diversity")
+    append_jsonl(aside.set_aside_generations_jsonl, {"sample_ref": "qrng/x/p1/0"})
+    append_frame(aside.set_aside_tier0_frames, [{"sample_ref": "qrng/x/p1/0", "token_index": 0}])
     (run_dir / "inspect").mkdir()
     (run_dir / "inspect" / "log.eval").write_bytes(b"zip bytes")
     (run_dir / "inspect" / "notes.json").write_text("{}", encoding="utf-8")
@@ -970,10 +987,31 @@ def test_slim_bundle_leaves_out_token_records_and_inspect_logs(store: Store, fro
 
     full = read_bundle(store.export_bundle(frozen))
     slim = read_bundle(store.export_bundle(frozen, slim=True))
-    left_out = {f"{frozen}/runs/run1/tier0.jsonl", f"{frozen}/runs/run1/inspect/log.eval"}
+    card = f"{frozen}/runs/run1/arms/qrng/cards/creative_diversity"
+    left_out = {
+        f"{frozen}/runs/run1/tier0.jsonl",
+        f"{card}/tier0.jsonl.zst",
+        f"{card}/set_aside/tier0.jsonl.zst",
+        f"{frozen}/runs/run1/inspect/log.eval",
+    }
     assert left_out <= set(full) and f"{frozen}/{SLIM_NOTE_NAME}" not in full
+    # The frames are in the complete bundle as they are on disk: no key of a token row
+    # is one the export strips, so the file is not opened to look.
+    files = rs.arm_card("qrng", "creative_diversity")
+    assert full[f"{card}/tier0.jsonl.zst"] == files.tier0_frames.read_bytes()
+    assert list(iter_framed_rows(files.tier0_frames)) == [token]
     # Everything else is there byte for byte, plus the note that says what is missing.
     assert set(slim) == (set(full) - left_out) | {f"{frozen}/{SLIM_NOTE_NAME}"}
+    assert f"{card}/set_aside/generations.jsonl" in slim
     assert all(slim[name] == full[name] for name in set(full) - left_out)
     assert slim[f"{frozen}/{SLIM_NOTE_NAME}"].decode("utf-8") == SLIM_NOTE
-    assert "tier0.jsonl" in SLIM_NOTE and "*.eval" in SLIM_NOTE
+    assert "tier0.jsonl.zst" in SLIM_NOTE and "*.eval" in SLIM_NOTE
+
+
+def test_no_key_of_a_token_record_is_one_the_bundle_strips() -> None:
+    """The frames are exported as they are, so a token record must hold nothing to strip."""
+    from qr_llm_evals.store.bundle import _is_stripped
+    from qr_llm_evals.tier0.schema import Tier0Record
+
+    assert not [name for name in Tier0Record.model_fields if _is_stripped(name)]
+    assert Tier0Record.model_config.get("extra") == "forbid"
