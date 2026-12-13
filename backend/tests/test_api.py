@@ -14,7 +14,7 @@ import json
 import logging
 import time
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -22,12 +22,12 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from qr_llm_evals import preflight
+from qr_llm_evals import logging_utils, preflight
 from qr_llm_evals.analysis.decisions import non_confirmatory_reason
 from qr_llm_evals.api import create_app
 from qr_llm_evals.api.deps import AppState, host_token_matches, new_host_token
 from qr_llm_evals.api.ratelimit import RateLimited, TokenBucketLimiter
-from qr_llm_evals.api.registry import mark_orphans
+from qr_llm_evals.api.registry import mark_orphans, orphaned
 from qr_llm_evals.api.routes.analysis import (
     PLAN_FILE,
     archive_plan,
@@ -38,14 +38,22 @@ from qr_llm_evals.api.sse import merge_deltas
 from qr_llm_evals.cards import load_cards
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.config import Settings, load_settings
-from qr_llm_evals.keys.secrets import SecretBag
+from qr_llm_evals.keys.secrets import MAX_SECRET_LENGTH, SecretBag
 from qr_llm_evals.keys.verify import FileKeyVerifier, sha256_hex
 from qr_llm_evals.logging_utils import REDACTED, SecretFilter, _clear_registry_for_tests
 from qr_llm_evals.models.schema import StudyConfig
+from qr_llm_evals.readiness.gate import READINESS_MAX_AGE
 from qr_llm_evals.runner import NullEventSink, Orchestrator, RunControl, RunnerConfig
 from qr_llm_evals.runner.events import EventSink, RunEvent
 from qr_llm_evals.store import Run, Store
+from qr_llm_evals.store.schema import (
+    SERVER_ONLY_RUN_FIELDS,
+    ArmReadiness,
+    EntropyHealth,
+    GenerationRow,
+)
 from qr_llm_evals.store.store import RunStore
+from readiness_helpers import StubReadiness, passing_report
 from stub_engine import StubEngine, StubJudge
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
@@ -106,6 +114,10 @@ def settings(tmp_path: Path, keys_file: Path) -> Settings:
             "QR_EVALS_MAX_INFLIGHT": "2",
             "QR_EVALS_VLLM_ORIGIN": "http://stub",
             "QR_EVALS_COMMIT": "deadbeef",
+            # The stub engine writes the token log of every request here: a study with
+            # a quantum arm starts only when the engine's token log is there.
+            "QR_EVALS_TOKEN_LOG_DIR": str(tmp_path / "token-log"),
+            "QR_EVALS_SHUTDOWN_DRAIN_S": "0",
         }
     )
 
@@ -113,9 +125,15 @@ def settings(tmp_path: Path, keys_file: Path) -> Settings:
 class Harness:
     """One app + the stub services behind it."""
 
-    def __init__(self, settings: Settings, *, engine: StubEngine | None = None) -> None:
+    def __init__(self, settings: Settings, *, engine: StubEngine | None = None, **app: Any) -> None:
+        """``app`` goes to ``create_app`` (a ``readiness_checker``, for one)."""
         self.settings = settings
         self.engine = engine or StubEngine()
+        assert settings.token_log_dir is not None
+        self.engine.token_log_dir = Path(settings.token_log_dir)
+        # The readiness check has an engine of its own, so that ``engine.requests``
+        # holds what the run generated and nothing else.
+        self.readiness_engine = StubEngine(token_log_dir=Path(settings.token_log_dir))
         self.judge = StubJudge()
         self.store = Store(settings.data_dir)
         self.app: FastAPI = create_app(
@@ -126,9 +144,10 @@ class Harness:
             orchestrator_factory=self.factory,
             limiter=TokenBucketLimiter(rate_per_s=1000.0, burst=1000),
             engine_transport=httpx.MockTransport(self._engine_health),
-            readiness_transport=self.engine.transport,
+            readiness_transport=self.readiness_engine.transport,
             judge_transport=self.judge.transport,
             repo_root=FIXTURES,
+            **app,
         )
 
     @property
@@ -148,7 +167,12 @@ class Harness:
             study,
             load_cards(FIXTURES / "evals"),
             run_store,
-            RunnerConfig(vllm_origin="http://stub", max_inflight=2, repo_root=FIXTURES),
+            RunnerConfig(
+                vllm_origin="http://stub",
+                max_inflight=2,
+                repo_root=FIXTURES,
+                token_log_dir=self.settings.token_log_dir,
+            ),
             secrets=secrets,
             sink=sink,
             control=control,
@@ -356,8 +380,12 @@ async def test_launch_returns_host_token_once_and_hashes_it(
     assert launched["prereg_stale"] is True  # no prereg hash was presented
     view = (await client.get(f"{API}/runs/{launched['run_id']}")).json()
     run = view["run"]
-    assert run["state"] == "created" and run["key_name"] == "alice"
-    assert host_token_matches(launched["host_token"], run["host_token_hash"])
+    assert run["state"] == "created"
+    stored = harness.store.find_run(launched["run_id"])
+    assert stored is not None
+    record = stored.read_run()
+    assert record.key_name == "alice"
+    assert host_token_matches(launched["host_token"], record.host_token_hash)
     assert launched["host_token"] not in json.dumps(view)
     assert run["prereg_hash"] is not None and run["prereg_stale"] is True
     # A matching prereg hash clears the flag (same config ⇒ same frozen study).
@@ -401,7 +429,11 @@ def _designed_study() -> dict[str, Any]:
 
 
 def _real_registry_app(settings: Settings, store: Store, **overrides: Any) -> FastAPI:
-    """The app over the real eval registry: a design names real cards and endpoints."""
+    """The app over the real eval registry: a design names real cards and endpoints.
+
+    It has no engine, so the readiness check is a stand-in that passes.
+    """
+    overrides.setdefault("readiness_checker", StubReadiness())
     return create_app(
         settings,
         store=store,
@@ -526,16 +558,19 @@ def _legacy_study() -> dict[str, Any]:
     return config
 
 
-def _readiness(at: str) -> dict[str, Any]:
-    """A readiness report as the launch dialog sends it; ``at`` is the time of the check."""
-    return {
-        "at": at,
-        "entropy": {"rpc_ok": True, "currently_degraded": False, "fallback_count": 0},
-        "equivalence_ok": True,
-        "determinism_tier": "sampling_deterministic",
-        "tier0_source": "engine_log",
-        "epsilon_supported": True,
-    }
+#: The arms of ``_study_dict`` and the samples of one run of it on the stub card:
+#: 2 arms x 2 prompts x 2 repetitions x 3 told cells.
+ARMS = ("qrng", "prng_seed_7")
+TOTAL_SAMPLES = 24
+
+
+def registered_secrets() -> tuple[str, ...]:
+    """What the process-wide redaction list holds now."""
+    return logging_utils._REGISTRY.snapshot()
+
+
+def _lines(path: Path) -> list[str]:
+    return [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 def _two_launchers(settings: Settings, **overrides: str) -> Settings:
@@ -558,23 +593,50 @@ def _two_launchers(settings: Settings, **overrides: str) -> Settings:
             "QR_EVALS_MAX_INFLIGHT": "2",
             "QR_EVALS_VLLM_ORIGIN": "http://stub",
             "QR_EVALS_COMMIT": "deadbeef",
+            "QR_EVALS_TOKEN_LOG_DIR": settings.token_log_dir or "",
+            "QR_EVALS_SHUTDOWN_DRAIN_S": "0",
             **overrides,
         }
     )
 
 
+def _state_of(c: httpx.AsyncClient) -> AppState:
+    transport = c._transport
+    assert isinstance(transport, httpx.ASGITransport)
+    state: AppState = transport.app.state.qr  # type: ignore[union-attr]
+    return state
+
+
 async def _dialog_launch(
     c: httpx.AsyncClient, config: dict[str, Any], kind: str, at: str | None, key: str = GOOD_KEY
 ) -> httpx.Response:
-    """What the launch dialog does: render with a fresh readiness report, then launch with it."""
-    report = None if at is None else _readiness(at)
-    rendered = await c.post(f"{API}/prereg/render", json={"config": config, "readiness": report})
-    assert rendered.status_code == 200, rendered.text
+    """What the launch dialog does: a readiness check, the document rendered with its report,
+    then the launch that names the report. ``at`` is the time of the check; without one the
+    launch names no report, as a script may, and the server makes the check itself."""
+    if at is None:
+        rendered = await c.post(f"{API}/prereg/render", json={"config": config})
+        assert rendered.status_code == 200, rendered.text
+        named: dict[str, Any] = {}
+    else:
+        state = _state_of(c)
+        when = datetime.fromisoformat(at.replace("Z", "+00:00"))
+        checker = state.readiness_checker
+        assert isinstance(checker, StubReadiness)
+        checker.clock = state.clock = lambda: when
+        checked = await c.post(f"{API}/readiness", json={"config": config}, headers=_auth(key))
+        assert checked.status_code == 200, checked.text
+        issued = checked.json()
+        assert issued["blocking"] == []
+        rendered = await c.post(
+            f"{API}/prereg/render", json={"config": config, "readiness": issued["report"]}
+        )
+        assert rendered.status_code == 200, rendered.text
+        named = {"readiness_id": issued["report_id"]}
     return await c.post(
         f"{API}/runs",
         json={
             "config": config,
-            "readiness": report,
+            **named,
             "kind": kind,
             "prereg_hash": rendered.json()["prereg_hash"],
             "provider_keys": {"anthropic": ANTHROPIC_SECRET},
@@ -706,7 +768,7 @@ async def test_designed_study_takes_runs_only_from_its_launcher(settings: Settin
         assert own.status_code == 201, own.text
         assert own.json()["study_id"] != study_id
 
-    # A study without a design block has no first-full-run rule and keeps taking runs.
+    # A study without a design block has no first-full-run rule.
     legacy_settings = _two_launchers(
         settings, QR_EVALS_DATA_DIR=str(Path(settings.data_dir).parent / "legacy-data")
     )
@@ -718,11 +780,18 @@ async def test_designed_study_takes_runs_only_from_its_launcher(settings: Settin
             transport=httpx.ASGITransport(app=legacy_app), base_url="http://test"
         ) as c,
     ):
+        # A study without a design block is its launcher's as well: a stranger's run
+        # would be filed under it and appear in its bundle (audit S-02).
         legacy = _legacy_study()
         first = await _dialog_launch(c, legacy, "pilot", "2026-11-22T10:00:00Z")
+        assert first.status_code == 201, first.text
         second = await _dialog_launch(c, legacy, "full", "2026-11-22T11:00:00Z", SECOND_KEY)
-        assert (first.status_code, second.status_code) == (201, 201), second.text
-        assert first.json()["study_id"] == second.json()["study_id"]
+        err = _assert_envelope(second, 409, "conflict_error")
+        assert err["param"] == "config" and "registered by another account" in err["message"]
+        legacy_id = first.json()["study_id"]
+        assert legacy_store.study(legacy_id).run_ids() == [first.json()["run_id"]]
+        again = await _dialog_launch(c, legacy, "full", "2026-11-22T11:00:00Z")
+        assert again.status_code == 201 and again.json()["study_id"] == legacy_id
 
 
 async def test_designed_plan_is_the_registered_one_or_none(settings: Settings) -> None:
@@ -859,12 +928,15 @@ async def test_provider_keys_never_leave_the_process(
         launched = await _launch(client, keys={"anthropic": ANTHROPIC_SECRET})
         run_id = launched["run_id"]
         view = (await client.get(f"{API}/runs/{run_id}")).json()
-        assert view["run"]["keys_present"]["anthropic"] is True
-        assert view["run"]["keys_present"]["openai"] is False
         text = json.dumps(view)
         assert ANTHROPIC_SECRET not in text
         run_json = harness.store.find_run(run_id)
         assert run_json is not None
+        assert run_json.read_run().keys_present == {
+            "openai": False,
+            "anthropic": True,
+            "custom": False,
+        }
         on_disk = run_json.run_dir.run_json.read_text(encoding="utf-8")
         assert ANTHROPIC_SECRET not in on_disk
         assert "keys_present" in on_disk
@@ -1037,27 +1109,36 @@ async def test_restart_orphans_runs_into_needs_keys(settings: Settings) -> None:
     async with second.app.router.lifespan_context(second.app):
         transport = httpx.ASGITransport(app=second.app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+            # The run was never started, so it is still to be started (audit D-07): the
+            # restart took its key and nothing else.
             view = (await c.get(f"{API}/runs/{run_id}")).json()
-            assert view["run"]["state"] == "needs_keys" and view["run"]["needs_keys"] is True
+            assert view["run"]["state"] == "created" and view["run"]["needs_keys"] is True
             assert view["live"] is False
-            _assert_envelope(
-                await c.post(
-                    f"{API}/runs/{run_id}/control", json={"action": "resume"}, headers=host
-                ),
-                409,
-            )
+            for action in ("start", "resume"):
+                _assert_envelope(
+                    await c.post(
+                        f"{API}/runs/{run_id}/control", json={"action": action}, headers=host
+                    ),
+                    409,
+                )
             # The host token from the first process still works (it is on disk as a hash).
             ok = await c.post(
                 f"{API}/runs/{run_id}/keys",
                 json={"provider_keys": {"anthropic": ANTHROPIC_SECRET}},
                 headers=host,
             )
-            assert ok.status_code == 200 and ok.json()["state"] == "paused"
-            resumed = await c.post(
-                f"{API}/runs/{run_id}/control", json={"action": "resume"}, headers=host
+            assert ok.status_code == 200
+            assert (ok.json()["state"], ok.json()["needs_keys"]) == ("created", False)
+            started = await c.post(
+                f"{API}/runs/{run_id}/control", json={"action": "start"}, headers=host
             )
-            assert resumed.status_code == 200, resumed.text
+            assert started.status_code == 200, started.text
             await _wait_state(c, run_id, {"complete"})
+            # Its first start recorded what a first start records.
+            stored = second.store.find_run(run_id)
+            assert stored is not None
+            record = stored.read_run()
+            assert record.schedule_version is not None and record.checks_version is not None
 
 
 def test_mark_orphans_only_touches_unfinished_runs() -> None:
@@ -1076,11 +1157,33 @@ def test_mark_orphans_only_touches_unfinished_runs() -> None:
 
     written: list[Run] = []
     flipped = mark_orphans(
-        [run("a", "created"), run("b", "complete"), run("c", "running"), run("d", "aborted")],
+        [
+            run("a", "created"),
+            run("b", "complete"),
+            run("c", "running"),
+            run("d", "aborted"),
+            run("e", "paused"),
+            run("f", "created", key=False),
+        ],
         written.append,
     )
-    assert flipped == ["a", "c"]
-    assert all(r.state == "needs_keys" and r.needs_keys for r in written)
+    assert flipped == ["a", "c", "e"]
+    # A run that was never started keeps its state and only asks for its key again
+    # (audit D-07); a run that was interrupted is flipped.
+    assert [(r.run_id, r.state, r.needs_keys) for r in written] == [
+        ("a", "created", True),
+        ("c", "needs_keys", True),
+        ("e", "needs_keys", True),
+    ]
+    # Nothing changes the second time.
+    assert mark_orphans(written, written.append) == []
+    # Only a run found running is marked as interrupted by the boot: nothing stopped it
+    # in order. A paused or a never-started run was not executing.
+    marked = [
+        orphaned(run(name, state), NOW)
+        for name, state in (("c", "running"), ("e", "paused"), ("a", "created"))
+    ]
+    assert [r.interrupted_at for r in marked] == [NOW, None, None]
 
 
 def test_mark_orphans_pauses_a_run_that_held_no_key() -> None:
@@ -1102,6 +1205,7 @@ def test_mark_orphans_pauses_a_run_that_held_no_key() -> None:
         "a",
     ]
     assert [(r.state, r.needs_keys) for r in written] == [("paused", False), ("paused", False)]
+    assert orphaned(written[0]) == written[0]
 
 
 async def test_the_run_view_shows_the_live_counters_before_the_file_has_them(
@@ -1125,48 +1229,546 @@ async def test_the_run_view_shows_the_live_counters_before_the_file_has_them(
 # ── readiness route ───────────────────────────────────────────────────────────
 
 
-async def test_readiness_route_runs_the_check_and_persists_on_a_run(
+async def test_readiness_route_issues_a_report_and_writes_on_no_run(
     client: httpx.AsyncClient, harness: Harness
 ) -> None:
+    """The route answers with the report and its id. It has no way to name a run: anybody
+    with an account could otherwise replace the readiness record of any run (audit S-01)."""
     launched = await _launch(client)
-    resp = await client.post(
+    stored = harness.store.find_run(launched["run_id"])
+    assert stored is not None
+    before = stored.read_run(), stored.run_dir.readiness_json.read_bytes()
+
+    resp = await client.post(f"{API}/readiness", json={"config": _study_dict()}, headers=_auth())
+    assert resp.status_code == 200, resp.text
+    issued = resp.json()
+    assert issued["report_id"].startswith("rdy_") and issued["blocking"] == []
+    report = issued["report"]
+    assert set(report["arms"]) == {"qrng", "prng_seed_7"}
+    assert report["equivalence_ok"] is True and report["tier0_source"] == "engine_log"
+
+    named = await client.post(
         f"{API}/readiness",
         json={"config": _study_dict(), "run_id": launched["run_id"]},
         headers=_auth(),
     )
-    assert resp.status_code == 200, resp.text
-    report = resp.json()
-    assert set(report["arms"]) == {"qrng", "prng_seed_7"}
-    assert report["equivalence_ok"] is True
-    view = (await client.get(f"{API}/runs/{launched['run_id']}")).json()
-    assert view["readiness"]["at"] == report["at"]
-    assert view["run"]["determinism_tier"] == report["determinism_tier"]
+    err = _assert_envelope(named, 400, "invalid_request_error")
+    assert err["param"] == "run_id"
+    assert (stored.read_run(), stored.run_dir.readiness_json.read_bytes()) == before
 
 
-async def test_a_launch_stores_the_readiness_report_it_was_given(
+async def test_a_launch_goes_by_the_report_it_names(
     client: httpx.AsyncClient, harness: Harness
 ) -> None:
-    """The setup checks readiness and then launches with the report. The run must keep it:
-    the canary's ``run.json`` had no ``tier0_source``, so the runner did not know that its
-    token records come from the engine log and would not have missed one."""
+    """The setup checks readiness and then launches with the report's id. The run keeps the
+    server's copy: the canary's ``run.json`` had no ``tier0_source``, so the runner did not
+    know that its token records come from the engine log and would not have missed one."""
     resp = await client.post(f"{API}/readiness", json={"config": _study_dict()}, headers=_auth())
     assert resp.status_code == 200, resp.text
-    report = resp.json()
-    launched = await _launch(client, readiness=report)
+    issued = resp.json()
+    report = issued["report"]
+    rendered = await client.post(
+        f"{API}/prereg/render", json={"config": _study_dict(), "readiness": report}
+    )
+    launched = await _launch(
+        client, readiness_id=issued["report_id"], prereg_hash=rendered.json()["prereg_hash"]
+    )
+    # The document the host read is the one that was frozen.
+    assert launched["prereg_stale"] is False
     view = (await client.get(f"{API}/runs/{launched['run_id']}")).json()
-    assert view["run"]["tier0_source"] == report["tier0_source"]
+    assert view["run"]["tier0_source"] == "engine_log"
     assert view["run"]["determinism_tier"] == report["determinism_tier"]
     assert view["readiness"]["at"] == report["at"]
     stored = harness.store.find_run(launched["run_id"])
     assert stored is not None
     on_disk = stored.read_readiness()
-    assert on_disk is not None and on_disk.tier0_source == report["tier0_source"]
+    assert on_disk is not None and on_disk.tier0_source == "engine_log"
+    log = [json.loads(line) for line in _lines(stored.run_dir.readiness_log_jsonl)]
+    assert [(entry["purpose"], entry["passed"], entry["blocking"]) for entry in log] == [
+        ("launch", True, [])
+    ]
+    assert log[0]["report"]["at"] == report["at"]
 
 
-async def test_a_launch_without_a_readiness_report_records_none(client: httpx.AsyncClient) -> None:
+async def test_a_launch_that_names_no_report_makes_the_check_itself(
+    client: httpx.AsyncClient, harness: Harness
+) -> None:
     launched = await _launch(client)
     view = (await client.get(f"{API}/runs/{launched['run_id']}")).json()
-    assert view["run"]["tier0_source"] is None and view["readiness"] is None
+    assert view["run"]["tier0_source"] == "engine_log"
+    assert view["readiness"]["equivalence_ok"] is True
+    # The check ran on the engine, and the run generated nothing.
+    assert harness.readiness_engine.requests and harness.engine.requests == []
+
+
+async def test_a_launch_takes_no_report_from_the_request(
+    client: httpx.AsyncClient, harness: Harness
+) -> None:
+    """A report in the request could say anything, so the field is gone (audit D-01)."""
+    report = passing_report(StudyConfig.model_validate(_study_dict()), at=NOW)
+    body = {
+        "config": _study_dict(),
+        "kind": "pilot",
+        "provider_keys": {"anthropic": ANTHROPIC_SECRET},
+        "readiness": report.model_dump(mode="json"),
+    }
+    err = _assert_envelope(await client.post(f"{API}/runs", json=body, headers=_auth()), 400)
+    assert err["param"] == "readiness"
+    assert harness.store.study_ids() == []
+
+
+async def test_a_report_opens_only_for_its_study_its_launcher_and_its_time(
+    settings: Settings,
+) -> None:
+    settings = _two_launchers(settings)
+    harness = Harness(settings)
+    config = _study_dict()
+    async with (
+        harness.app.router.lifespan_context(harness.app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=harness.app), base_url="http://test"
+        ) as c,
+    ):
+        harness.state.clock = lambda: NOW
+        issued = (await c.post(f"{API}/readiness", json={"config": config}, headers=_auth())).json()
+
+        async def launch(study: dict[str, Any], key: str, report_id: str) -> httpx.Response:
+            body = {
+                "config": study,
+                "kind": "pilot",
+                "readiness_id": report_id,
+                "provider_keys": {"anthropic": ANTHROPIC_SECRET},
+            }
+            return await c.post(f"{API}/runs", json=body, headers=_auth(key))
+
+        refusals = [
+            await launch({**config, "title": "Another study"}, GOOD_KEY, issued["report_id"]),
+            await launch(config, SECOND_KEY, issued["report_id"]),
+            await launch(config, GOOD_KEY, "rdy_" + "0" * 32),
+        ]
+        assert harness.store.study_ids() == []
+        # It opens for the study and the launcher it was made for, and more than once
+        # (a pilot and then the full run) while it is young enough.
+        harness.state.clock = lambda: NOW + READINESS_MAX_AGE
+        assert (await launch(config, GOOD_KEY, issued["report_id"])).status_code == 201
+        # A report older than the limit is gone, for a launch as for a start.
+        harness.state.clock = lambda: NOW + READINESS_MAX_AGE + timedelta(seconds=1)
+        refusals.append(await launch(config, GOOD_KEY, issued["report_id"]))
+        messages = set()
+        for refused in refusals:
+            err = _assert_envelope(refused, 409, "readiness_error")
+            assert err["param"] == "readiness_id"
+            messages.add(err["message"])
+        # One message for every cause: an id says nothing about a report it does not open.
+        assert len(messages) == 1 and "make the readiness check again" in messages.pop()
+
+
+# ── the readiness gate on launch, start and resume (audit D-01) ────────────────
+
+
+def _gated(settings: Settings, **fields: Any) -> tuple[Harness, StubReadiness]:
+    """A harness whose readiness check is a stand-in the test steers, on the clock ``NOW``."""
+    checker = StubReadiness(lambda: NOW, **fields)
+    harness = Harness(settings, readiness_checker=checker)
+    harness.state.clock = lambda: NOW
+    return harness, checker
+
+
+def _readiness_log(harness: Harness, run_id: str) -> list[tuple[str, bool]]:
+    stored = harness.store.find_run(run_id)
+    assert stored is not None
+    return [
+        (entry["purpose"], entry["passed"])
+        for entry in map(json.loads, _lines(stored.run_dir.readiness_log_jsonl))
+    ]
+
+
+@pytest.mark.parametrize(
+    ("fields", "says"),
+    [
+        ({"tier0_source": "api_logprobs"}, "token log is not available"),
+        ({"equivalence_ok": False}, "do not share one sampling pipeline"),
+        (
+            {
+                "arms": {
+                    "qrng": ArmReadiness(available=False, reason="entropy server unreachable"),
+                    "prng_seed_7": ArmReadiness(available=True),
+                }
+            },
+            "arm 'qrng' is not available: entropy server unreachable",
+        ),
+        (
+            {"entropy": EntropyHealth(rpc_ok=True, currently_degraded=True, fallback_count=3)},
+            "entropy source is not healthy",
+        ),
+    ],
+    ids=["no-token-log", "not-equivalent", "arm-unavailable", "entropy-degraded"],
+)
+async def test_a_study_its_readiness_report_refuses_is_not_launched(
+    settings: Settings, fields: dict[str, Any], says: str
+) -> None:
+    """An arm the check found unavailable is not left out of a run: the run is refused, and
+    a study with a quantum arm starts only with the engine's token log (audit D-01)."""
+    harness, _ = _gated(settings, **fields)
+    _clear_registry_for_tests()
+    async with (
+        harness.app.router.lifespan_context(harness.app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=harness.app), base_url="http://test"
+        ) as c,
+    ):
+        body = {
+            "config": _study_dict(),
+            "kind": "pilot",
+            "provider_keys": {"anthropic": ANTHROPIC_SECRET},
+        }
+        for named in (False, True):
+            if named:
+                issued = (
+                    await c.post(
+                        f"{API}/readiness", json={"config": _study_dict()}, headers=_auth()
+                    )
+                ).json()
+                assert any(says in reason for reason in issued["blocking"])
+                body["readiness_id"] = issued["report_id"]
+            err = _assert_envelope(
+                await c.post(f"{API}/runs", json=body, headers=_auth()), 409, "readiness_error"
+            )
+            assert err["param"] == "readiness" and says in err["message"]
+        # Nothing was frozen, no run exists, and the key of the refused launch is held nowhere.
+        assert harness.store.study_ids() == [] and len(harness.state.registry) == 0
+        assert registered_secrets() == ()
+
+
+async def test_a_start_goes_by_the_launch_report_for_thirty_minutes_then_checks_again(
+    settings: Settings,
+) -> None:
+    harness, checker = _gated(settings)
+    async with (
+        harness.app.router.lifespan_context(harness.app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=harness.app), base_url="http://test"
+        ) as c,
+    ):
+        first = await _launch(c)
+        host = {"X-Host-Token": first["host_token"]}
+        assert checker.calls == 1
+        # At the limit the launch's report still stands: no second check.
+        harness.state.clock = checker.clock = lambda: NOW + READINESS_MAX_AGE
+        started = await c.post(
+            f"{API}/runs/{first['run_id']}/control", json={"action": "start"}, headers=host
+        )
+        assert started.status_code == 200, started.text
+        assert checker.calls == 1
+        await _wait_state(c, first["run_id"], {"complete"})
+        assert _readiness_log(harness, first["run_id"]) == [("launch", True)]
+
+        harness.state.clock = checker.clock = lambda: NOW
+        second = await _launch(c)
+        host = {"X-Host-Token": second["host_token"]}
+        assert checker.calls == 2
+        # A second later than the limit the report is too old, and the start makes its own.
+        late = NOW + READINESS_MAX_AGE + timedelta(seconds=1)
+        harness.state.clock = checker.clock = lambda: late
+        started = await c.post(
+            f"{API}/runs/{second['run_id']}/control", json={"action": "start"}, headers=host
+        )
+        assert started.status_code == 200, started.text
+        assert checker.calls == 3
+        view = await _wait_state(c, second["run_id"], {"complete"})
+        assert datetime.fromisoformat(view["readiness"]["at"]) == late
+        assert _readiness_log(harness, second["run_id"]) == [("launch", True), ("start", True)]
+
+
+async def test_a_start_whose_new_check_refuses_leaves_the_run_as_it_was(
+    settings: Settings,
+) -> None:
+    harness, checker = _gated(settings)
+    async with (
+        harness.app.router.lifespan_context(harness.app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=harness.app), base_url="http://test"
+        ) as c,
+    ):
+        launched = await _launch(c)
+        run_id, host = launched["run_id"], {"X-Host-Token": launched["host_token"]}
+        stored = harness.store.find_run(run_id)
+        assert stored is not None
+        before = stored.read_run()
+        late = NOW + READINESS_MAX_AGE + timedelta(minutes=5)
+        harness.state.clock = checker.clock = lambda: late
+        checker.fields["tier0_source"] = "api_logprobs"
+        refused = await c.post(
+            f"{API}/runs/{run_id}/control", json={"action": "start"}, headers=host
+        )
+        err = _assert_envelope(refused, 409, "readiness_error")
+        assert "does not let this study start" in err["message"]
+        assert "token log is not available" in err["message"]
+        # The run is still to be started, under the report it had; the refusal is on file.
+        assert stored.read_run() == before and harness.engine.requests == []
+        assert _readiness_log(harness, run_id) == [("launch", True), ("start", False)]
+        # Once the engine is in order again the same start goes through.
+        del checker.fields["tier0_source"]
+        started = await c.post(
+            f"{API}/runs/{run_id}/control", json={"action": "start"}, headers=host
+        )
+        assert started.status_code == 200, started.text
+        await _wait_state(c, run_id, {"complete"})
+
+
+async def test_every_resume_makes_a_new_check_and_a_refusal_leaves_the_run_paused(
+    settings: Settings,
+) -> None:
+    """A resume after a pause never goes by an older report (decision of checkpoint 2)."""
+    harness, checker = _gated(settings)
+    async with (
+        harness.app.router.lifespan_context(harness.app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=harness.app), base_url="http://test"
+        ) as c,
+    ):
+        launched = await _launch(c)
+        run_id, host = launched["run_id"], {"X-Host-Token": launched["host_token"]}
+        live = harness.state.registry.get(run_id)
+        assert live is not None
+        # A run that waits for its judge key: generation is done, the thread has ended.
+        live.secrets = SecretBag({})
+        await c.post(f"{API}/runs/{run_id}/control", json={"action": "start"}, headers=host)
+        await _wait_state(c, run_id, {"needs_keys"})
+        supplied = await c.post(
+            f"{API}/runs/{run_id}/keys",
+            json={"provider_keys": {"anthropic": ANTHROPIC_SECRET}},
+            headers=host,
+        )
+        assert supplied.json()["state"] == "paused"
+        stored = harness.store.find_run(run_id)
+        assert stored is not None
+        before = stored.read_run()
+        assert checker.calls == 1
+
+        # The clock has not moved: the launch's report is seconds old, and the resume
+        # checks again all the same. This check refuses.
+        checker.fields["entropy"] = EntropyHealth(
+            rpc_ok=False, currently_degraded=True, fallback_count=0
+        )
+        refused = await c.post(
+            f"{API}/runs/{run_id}/control", json={"action": "resume"}, headers=host
+        )
+        err = _assert_envelope(refused, 409, "readiness_error")
+        assert "does not let this study resume" in err["message"]
+        assert checker.calls == 2
+        assert stored.read_run() == before
+        assert _readiness_log(harness, run_id) == [("launch", True), ("resume", False)]
+
+        del checker.fields["entropy"]
+        resumed = await c.post(
+            f"{API}/runs/{run_id}/control", json={"action": "resume"}, headers=host
+        )
+        assert resumed.status_code == 200, resumed.text
+        assert checker.calls == 3
+        await _wait_state(c, run_id, {"complete"})
+        assert _readiness_log(harness, run_id) == [
+            ("launch", True),
+            ("resume", False),
+            ("resume", True),
+        ]
+
+
+# ── run.json has one way in (audit R-02) ──────────────────────────────────────
+
+
+async def test_what_a_host_does_during_a_run_is_still_in_its_record_afterwards(
+    settings: Settings,
+) -> None:
+    """The orchestrator used to write the record it read at its start, so a withdrawal or
+    a key supplied while it ran was undone at its next state change."""
+    harness = Harness(settings, engine=StubEngine(chunk_delay_s=0.01))
+    async with (
+        harness.app.router.lifespan_context(harness.app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=harness.app), base_url="http://test"
+        ) as c,
+    ):
+        launched = await _launch(c)
+        run_id, host = launched["run_id"], {"X-Host-Token": launched["host_token"]}
+        await c.post(f"{API}/runs/{run_id}/control", json={"action": "start"}, headers=host)
+        await _wait_state(c, run_id, {"running"})
+        live = harness.state.registry.get(run_id)
+        assert live is not None and live.thread_alive
+        withdrawn = await c.post(
+            f"{API}/studies/{launched['study_id']}/withdraw",
+            json={"reason": "the wrong prompt file was mounted"},
+            headers=host,
+        )
+        assert withdrawn.status_code == 200, withdrawn.text
+        supplied = await c.post(
+            f"{API}/runs/{run_id}/keys",
+            json={"provider_keys": {"openai": "sk-" + "o" * 40}},
+            headers=host,
+        )
+        assert supplied.status_code == 200, supplied.text
+        assert live.thread_alive  # both happened while the run was executing
+        await _wait_state(c, run_id, {"complete"})
+        stored = harness.store.find_run(run_id)
+        assert stored is not None
+        record = stored.read_run()
+        assert record.state == "complete" and record.withdrawn is True
+        assert record.keys_present == {"openai": True, "anthropic": True, "custom": False}
+        assert stored.run_dir.withdrawn_md.is_file()
+
+
+# ── keys: only what a launch needs, and no longer than it needs them (S-04) ───
+
+
+async def test_a_refused_launch_leaves_no_string_in_the_redaction_list(
+    client: httpx.AsyncClient, harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_registry_for_tests()
+    body = {"config": _study_dict(), "kind": "pilot"}
+    made_up = "not-a-key-but-a-word-of-somebody-elses-record"
+    refusals = [
+        # refused by a check before the keys are needed
+        ({**body, "config": _study_dict(cards=[{"card_id": "nope"}])}, {"anthropic": made_up}),
+        # a slot that is not one of the three
+        (body, {"anthropic": ANTHROPIC_SECRET, "qrng": made_up}),
+        # a key too long, and one too short to be scrubbed from a log
+        (body, {"anthropic": "k" * (MAX_SECRET_LENGTH + 1)}),
+        (body, {"anthropic": "short"}),
+    ]
+    for payload, keys in refusals:
+        resp = await client.post(
+            f"{API}/runs", json={**payload, "provider_keys": keys}, headers=_auth()
+        )
+        err = _assert_envelope(resp, 400, "invalid_request_error")
+        assert made_up not in err["message"] and "short" not in err["message"].split()
+        assert registered_secrets() == ()
+
+    # A launch that fails after its keys were registered lets go of them again.
+    def broken(run: Run) -> RunStore:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(harness.store, "create_run", broken)
+    with pytest.raises(OSError, match="disk full"):
+        await client.post(
+            f"{API}/runs",
+            json={**body, "provider_keys": {"anthropic": ANTHROPIC_SECRET}},
+            headers=_auth(),
+        )
+    assert registered_secrets() == () and len(harness.state.registry) == 0
+
+
+async def test_an_aborted_run_holds_no_key(client: httpx.AsyncClient, harness: Harness) -> None:
+    _clear_registry_for_tests()
+    launched = await _launch(client)
+    run_id, host = launched["run_id"], {"X-Host-Token": launched["host_token"]}
+    assert registered_secrets() == (ANTHROPIC_SECRET,)
+    aborted = await client.post(
+        f"{API}/runs/{run_id}/control", json={"action": "abort"}, headers=host
+    )
+    assert aborted.status_code == 200 and aborted.json()["state"] == "aborted"
+    live = harness.state.registry.get(run_id)
+    stored = harness.store.find_run(run_id)
+    assert live is not None and stored is not None
+    assert len(live.secrets) == 0 and registered_secrets() == ()
+    assert not any(stored.read_run().keys_present.values())
+    # And it takes none any more.
+    late = await client.post(
+        f"{API}/runs/{run_id}/keys",
+        json={"provider_keys": {"anthropic": ANTHROPIC_SECRET}},
+        headers=host,
+    )
+    _assert_envelope(late, 409, "conflict_error")
+    assert registered_secrets() == ()
+
+
+# ── what the open routes say about a run (audit S-06) ─────────────────────────
+
+
+async def test_the_open_run_view_leaves_out_the_server_only_fields(
+    client: httpx.AsyncClient, harness: Harness
+) -> None:
+    launched = await _launch(client)
+    stored = harness.store.find_run(launched["run_id"])
+    assert stored is not None
+    record = stored.read_run()
+    assert record.key_name == "alice" and record.host_token_hash and record.keys_present
+    view = (await client.get(f"{API}/runs/{launched['run_id']}")).json()
+    assert not SERVER_ONLY_RUN_FIELDS & set(view["run"])
+    assert record.host_token_hash not in json.dumps(view)
+    study = (await client.get(f"{API}/studies/{launched['study_id']}")).json()
+    assert all(not SERVER_ONLY_RUN_FIELDS & set(run) for run in study["runs"])
+    # Everything else of the record is there.
+    assert set(view["run"]) | SERVER_ONLY_RUN_FIELDS >= set(record.model_dump(mode="json"))
+
+
+# ── a backend that stops (audit R-01) ─────────────────────────────────────────
+
+
+async def test_a_shutdown_mid_run_leaves_the_run_resumable_and_nothing_is_lost(
+    settings: Settings,
+) -> None:
+    """A deploy or a reboot during generation: the run is paused, never aborted, and the
+    next backend finishes it with every sample generated exactly once."""
+    first = Harness(settings, engine=StubEngine(chunk_delay_s=0.02))
+    async with first.app.router.lifespan_context(first.app):
+        transport = httpx.ASGITransport(app=first.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+            launched = await _launch(c)
+            run_id, host = launched["run_id"], {"X-Host-Token": launched["host_token"]}
+            await c.post(f"{API}/runs/{run_id}/control", json={"action": "start"}, headers=host)
+            await _wait_state(c, run_id, {"running"})
+            while not first.engine.requests:
+                await asyncio.sleep(0.005)
+    # The lifespan has ended: that was the shutdown, in the middle of generation.
+    stored = first.store.find_run(run_id)
+    assert stored is not None
+    record = stored.read_run()
+    assert record.state == "needs_keys" and record.needs_keys is True  # it held the judge key
+    assert record.interrupted_at is not None, "the next boot tells the host by this"
+    done_before = sum(len(stored.completed_refs(arm, "stub_free")) for arm in ARMS)
+    assert done_before < TOTAL_SAMPLES
+    first.store.close()
+
+    second = Harness(settings)
+    async with second.app.router.lifespan_context(second.app):
+        transport = httpx.ASGITransport(app=second.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+            assert (await c.get(f"{API}/runs/{run_id}")).json()["run"]["state"] == "needs_keys"
+            await c.post(
+                f"{API}/runs/{run_id}/keys",
+                json={"provider_keys": {"anthropic": ANTHROPIC_SECRET}},
+                headers=host,
+            )
+            resumed = await c.post(
+                f"{API}/runs/{run_id}/control", json={"action": "resume"}, headers=host
+            )
+            assert resumed.status_code == 200, resumed.text
+            await _wait_state(c, run_id, {"complete"})
+    again = second.store.find_run(run_id)
+    assert again is not None
+    assert again.read_run().interrupted_at is None, "it went on: the interruption is over"
+    for arm in ARMS:
+        rows = [
+            GenerationRow.model_validate(r) for r in again.iter_generation_rows(arm, "stub_free")
+        ]
+        completed = [row.sample_ref for row in rows if row.finish_reason in ("stop", "length")]
+        assert len(completed) == len(set(completed)) == TOTAL_SAMPLES // len(ARMS)
+    # It resumed where it stopped: what was complete before the shutdown was not sent again.
+    assert len(second.engine.requests) == TOTAL_SAMPLES - done_before
+
+
+async def test_a_host_abort_stays_an_abort_through_a_shutdown(settings: Settings) -> None:
+    harness = Harness(settings, engine=StubEngine(chunk_delay_s=0.02))
+    async with harness.app.router.lifespan_context(harness.app):
+        transport = httpx.ASGITransport(app=harness.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+            launched = await _launch(c)
+            run_id, host = launched["run_id"], {"X-Host-Token": launched["host_token"]}
+            await c.post(f"{API}/runs/{run_id}/control", json={"action": "start"}, headers=host)
+            await _wait_state(c, run_id, {"running"})
+            await c.post(f"{API}/runs/{run_id}/control", json={"action": "abort"}, headers=host)
+    stored = harness.store.find_run(run_id)
+    assert stored is not None and stored.read_run().state == "aborted"
 
 
 async def test_readiness_equivalence_refusal_is_409(client: httpx.AsyncClient) -> None:
@@ -1278,11 +1880,16 @@ async def test_viewed_run_matches_headless_artifacts(
         study,
         load_cards(FIXTURES / "evals"),
         rs,
-        RunnerConfig(vllm_origin="http://stub", max_inflight=2, repo_root=FIXTURES),
+        RunnerConfig(
+            vllm_origin="http://stub",
+            max_inflight=2,
+            repo_root=FIXTURES,
+            token_log_dir=str(tmp_path / "headless-log"),
+        ),
         secrets=SecretBag({"anthropic": ANTHROPIC_SECRET}),
         sink=NullEventSink(),
         control=ctl,
-        transport=StubEngine().transport,
+        transport=StubEngine(token_log_dir=tmp_path / "headless-log").transport,
         judge_transport=StubJudge().transport,
         clock=lambda: NOW,
         perf=lambda: 0.0,

@@ -11,12 +11,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import httpx
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from qr_llm_evals.client.openai_client import OpenAIClient
 from qr_llm_evals.client.profiles import target_for
-from qr_llm_evals.models.envelope import SampleContext, build_request_body
+from qr_llm_evals.models.envelope import SOURCE_TYPES, SampleContext, build_request_body
 from qr_llm_evals.store.store import Store
 from qr_llm_evals.supervised.schema import TargetDraw
 from qr_llm_evals.tier0.acquire import build_records, engine_log_path
@@ -39,16 +40,28 @@ class TargetDrawUnavailable(RuntimeError):
     pass
 
 
+#: What the engine calls the quantum source in a token row (``entropy_source_used``).
+QUANTUM_SOURCE_TYPE = SOURCE_TYPES["qrng"]
+
+
 class EngineTier0UniformDrawer:
     """Perform a dedicated one-token QRNG request and return its logged ``u``."""
 
     def __init__(
-        self, store: Store, origin: str, token_log_dir: Path, *, priority: int = 0
+        self,
+        store: Store,
+        origin: str,
+        token_log_dir: Path,
+        *,
+        priority: int = 0,
+        transport: httpx.BaseTransport | None = None,
     ) -> None:
         self.store = store
         self.origin = origin
         self.token_log_dir = token_log_dir
         self.priority = priority
+        #: How the engine is reached; a test or the offline smoke gives the stub engine's.
+        self.transport = transport
 
     def __call__(self, run_id: str, session_id: str) -> float:
         run_store = self.store.find_run(run_id)
@@ -84,12 +97,14 @@ class EngineTier0UniformDrawer:
             ctx,
             [{"role": "user", "content": "Return one token."}],
             priority=self.priority,
+            # The uniform is read from the engine's token log, so the request asks for one.
+            token_log=True,
             conditioning=study.conditioning,
             # Drawn for an observer's sitting, which a person is watching.
             request_class="interactive",
         )
         target = target_for("qr_server", None, vllm_origin=self.origin)
-        completion = OpenAIClient(target.base_url).generate(body)
+        completion = OpenAIClient(target.base_url, transport=self.transport).generate(body)
         path = engine_log_path(self.token_log_dir, request_id)
         # The stream may close a few milliseconds before the engine-log flush.
         for _ in range(50):
@@ -110,7 +125,9 @@ class EngineTier0UniformDrawer:
                 "dedicated QRNG generation did not yield exactly one uniform"
             )
         record = records[0]
-        if record.is_fallback or record.entropy_source_used not in {None, "qrng"}:
+        # The engine names the source it used by the name the envelope sent it
+        # (``quantum_grpc`` for a quantum arm), or names none.
+        if record.is_fallback or record.entropy_source_used not in {None, QUANTUM_SOURCE_TYPE}:
             raise TargetDrawUnavailable("target draw entropy was not a non-fallback QRNG sample")
         run_store.append_tier0(arm.id, "target_draws", records_to_rows(records))
         uniform = record.u
