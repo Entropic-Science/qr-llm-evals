@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **The test battery is revised** (tests only; no behaviour of the harness
+  changes). Tests that repeated another test's assertion are removed, each
+  with the test that stays named in the pull request: in the backend seven
+  functions and one whole-run case, in the web app nine tests and 28 rows of
+  two tables that rendered a whole page per row. About forty tests that
+  passed on broken code now fail on it, and each was seen to fail. New
+  `backend/tests/test_invariants.py` holds one failing test for each invariant
+  of `AGENTS.md` that had none: a sampling key in a launch, the keys of a
+  whole run in every file, the index, the events and the bundle, a module that
+  deletes, a narrative with a number of its own, who may start or resume a
+  run, a reader of the environment, a fifth taint kind, an argument of the
+  fallback rule. No web test reads a Python file for a value any more:
+  `scripts/export_schemas.py` writes `constants.json` into
+  `packages/contracts/src/generated/`, and the `schemas` row of the gate holds
+  it current. `AGENTS.md` has a section "Tests": what a new test must prove,
+  what not to write, and which test fails when an invariant is broken.
 - **Three large modules are cut by job** (moves of whole definitions; nothing
   a run stores or an analysis prints changes). `runner/orchestrator.py` keeps
   the `Orchestrator` class and gives its types to `runner/sample.py`,
