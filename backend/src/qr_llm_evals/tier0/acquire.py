@@ -2,23 +2,36 @@
 
 Two acquisition paths, one builder:
 
-* ``engine_log`` — DEP-1 (qr-sampler per-request export): one JSONL line per
-  token at ``QR_TOKEN_LOG_DIR/<request_id>.jsonl`` where ``request_id`` is the
-  ``sample_ref`` the harness set on the request. Each line is the row
-  qr-sampler's ``logging/token_log.py`` writes (``token_index, token_id,
-  timestamp_ns, u_value, cdf_lo, cdf_hi, token_rank, token_prob,
-  temperature_used, min_p_used, num_candidates, choice_entropy,
-  entropy_is_fallback, …``). The exact ``u`` and CDF bracket of every token
-  are there whatever its rank, so no top-k depth limits the engine path. Two
-  things the log does not carry on every row:
+* ``engine_log`` — DEP-1 (qr-sampler per-request export): the file
+  ``QR_TOKEN_LOG_DIR/<request_id>.jsonl`` where ``request_id`` is the
+  ``sample_ref`` the harness set on the request, as qr-sampler's
+  ``logging/token_log.py`` writes it. Its first line is the header (the
+  layout's version, the sampler's version, the source the request was routed
+  to); then one line per token (``token_index, token_id, timestamp_ns,
+  u_value, cdf_lo, cdf_hi, token_rank, token_prob, temperature_used,
+  min_p_used, num_candidates, choice_entropy, entropy_is_fallback,
+  sample_count, …``). The exact ``u`` and CDF bracket of every token are there
+  whatever its rank, so no top-k depth limits the engine path. What a reader
+  has to know:
 
-  * ``entropy_source_used`` and ``top_entries`` are on the first token's row
-    only, so only the first record of a sample has them. ``is_fallback`` is on
-    every record and is what the harness tests.
+  * **The layout has a version and the reader requires one it knows**
+    (:data:`SUPPORTED_LOG_VERSIONS`). A log without a header is layout 1: its
+    ``timestamp_ns`` is a counter of the engine's machine, not a time of day,
+    and it lacks keys this reader would store as empty. Such a log is refused,
+    which taints the one sample; readiness refuses the engine before that.
+  * **The source is a fact of the request**, in the header, not of a token.
+    ``is_fallback`` is on every record and says whether that token got it. A
+    record has no field for the source; the reader compares the header with
+    what the request asked for (:class:`LogExpectation`).
+  * ``top_entries`` is on the first token's row only.
   * ``shannon_entropy``, the entropy of the model's distribution before the
     sampler acts, is not in the log at all. The entropy the log has is
     ``choice_entropy``, of the distribution the draw selected from, and
     ``mean_entropy`` is computed from that (``records.selection_entropy``).
+  * The engine samples a step or two past the token that ends a reply, so a
+    log can hold more token rows than the reply has tokens (26 rows for a
+    reply of 24 on the box). The first rows, up to the reply's length, are
+    the reply's.
 * ``api_logprobs`` — degraded: only vLLM ``logprobs`` / ``top_logprobs`` from
   the chat-completions stream (:class:`~qr_llm_evals.client.sse.TokenLogprob`
   or its ``as_record()`` dict). Gives ``token_id`` (real only under
@@ -44,7 +57,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -64,6 +77,12 @@ ENGINE_LOG_REQUIRED: tuple[str, ...] = ("token_index", "token_id", "timestamp_ns
 #: The key of an event row of a token log, and the event of a freeze (spec 7.5).
 FREEZE_EVENT_KEY = "event"
 FREEZE_EVENT = "freeze"
+#: The event of the header row, the first line of a log.
+HEADER_EVENT = "header"
+#: SOURCE: qr-sampler ``logging/token_log.py`` ``TOKEN_LOG_VERSION``: the
+#: layouts of a token log this reader reads. Version 1 (no header, a monotonic
+#: ``timestamp_ns``, the source on the first token's row) is not among them.
+SUPPORTED_LOG_VERSIONS: frozenset[int] = frozenset({2})
 #: Sanity cap for one request's token log (a Study 1 sample is ≤ 4k tokens).
 MAX_ENGINE_LOG_TOKENS = 1_000_000
 
@@ -125,8 +144,83 @@ def normalise_api_tokens(chunks: Iterable[Any]) -> list[ApiToken]:
     return out
 
 
+@dataclass(frozen=True, slots=True)
+class LogHeader:
+    """The header row of a token log.
+
+    Attributes:
+        log_version: The layout of the file, or ``None`` when the row names none.
+        sampler_version: The qr-sampler that wrote it.
+        entropy_source: The source the engine routed the request to (its
+            resolved ``qr_entropy_source_type``), e.g. ``quantum_grpc``.
+    """
+
+    log_version: int | None = None
+    sampler_version: str | None = None
+    entropy_source: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class EngineLog:
+    """One token log: its header, when it has one, and its token rows by position."""
+
+    header: LogHeader | None = None
+    rows: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class LogExpectation:
+    """What a request asked of the engine, as far as its token log can confirm it.
+
+    A field left ``None`` is not checked. A log that says otherwise is an
+    :class:`AcquisitionError`, so the sample is tainted and not analysed.
+
+    Attributes:
+        entropy_source: The ``qr_entropy_source_type`` the request sent. The
+            header names where the engine routed the request.
+        sample_count: The ``qr_sample_count`` the request sent: the bytes
+            behind every token. A row names how many the amplifier read.
+    """
+
+    entropy_source: str | None = None
+    sample_count: int | None = None
+
+    @classmethod
+    def of_request(cls, xargs: Mapping[str, Any] | None) -> LogExpectation:
+        """The expectation of a request with these ``vllm_xargs``."""
+        xargs = xargs or {}
+        source = xargs.get("qr_entropy_source_type")
+        count = xargs.get("qr_sample_count")
+        return cls(
+            entropy_source=None if source is None else str(source),
+            sample_count=count if isinstance(count, int) and not isinstance(count, bool) else None,
+        )
+
+
+def _header(obj: Mapping[str, Any]) -> LogHeader:
+    version = obj.get("log_version")
+    sampler = obj.get("sampler_version")
+    source = obj.get("entropy_source")
+    return LogHeader(
+        log_version=version if isinstance(version, int) and not isinstance(version, bool) else None,
+        sampler_version=sampler if isinstance(sampler, str) else None,
+        entropy_source=source if isinstance(source, str) else None,
+    )
+
+
 def parse_engine_log(path: Path) -> list[dict[str, Any]]:
-    """Read one DEP-1 token log, sorted by ``token_index`` and checked for gaps/duplicates."""
+    """The token rows of one DEP-1 log (:func:`read_engine_log` without the header)."""
+    return read_engine_log(path).rows
+
+
+def read_engine_log(path: Path) -> EngineLog:
+    """Read one DEP-1 token log: its header and its token rows.
+
+    The rows are sorted by ``token_index`` and checked for gaps and duplicates.
+    The layout's version is not judged here (:func:`check_log_version`), so a
+    caller can still say what an unreadable log is.
+    """
+    header: LogHeader | None = None
     rows: list[dict[str, Any]] = []
     with path.open(encoding="utf-8") as fh:
         for lineno, line in enumerate(fh, start=1):
@@ -145,7 +239,10 @@ def parse_engine_log(path: Path) -> list[dict[str, Any]]:
             if not isinstance(obj, dict):
                 raise AcquisitionError(f"{path}:{lineno}: each line must be an object")
             if FREEZE_EVENT_KEY in obj:
-                # An event row (a freeze) is not a token: it holds no position.
+                # An event row (the header, a freeze) is not a token: it holds
+                # no position. An event this reader does not know is skipped.
+                if obj[FREEZE_EVENT_KEY] == HEADER_EVENT and header is None:
+                    header = _header(obj)
                 continue
             missing = [k for k in ENGINE_LOG_REQUIRED if k not in obj]
             if missing:
@@ -159,7 +256,43 @@ def parse_engine_log(path: Path) -> list[dict[str, Any]]:
             raise AcquisitionError(
                 f"{path}: token_index gap or duplicate at {row['token_index']} (expected {expected})"
             )
-    return rows
+    return EngineLog(header=header, rows=rows)
+
+
+def log_version_problem(header: LogHeader | None) -> str | None:
+    """Why a log with this header cannot be read, or ``None`` when it can."""
+    supported = ", ".join(str(v) for v in sorted(SUPPORTED_LOG_VERSIONS))
+    if header is None:
+        return (
+            "the token log has no header row: it was written by a qr-sampler older than "
+            f"the layout this harness reads ({supported})"
+        )
+    if header.log_version not in SUPPORTED_LOG_VERSIONS:
+        return (
+            f"the token log has layout version {header.log_version}; this harness reads {supported}"
+        )
+    return None
+
+
+def _check_expectation(
+    sample_ref: str, log: EngineLog, rows: Sequence[Mapping[str, Any]], expect: LogExpectation
+) -> None:
+    """Raise when the log contradicts what the request asked for."""
+    routed = log.header.entropy_source if log.header is not None else None
+    if expect.entropy_source is not None and routed != expect.entropy_source:
+        raise AcquisitionError(
+            f"{sample_ref}: the engine routed the request to {routed!r} where it asked for "
+            f"{expect.entropy_source!r}"
+        )
+    if expect.sample_count is None:
+        return
+    for index, row in enumerate(rows):
+        drawn = row.get("sample_count")
+        if drawn is not None and drawn != expect.sample_count:
+            raise AcquisitionError(
+                f"{sample_ref}[{index}]: the token was drawn from {drawn} bytes where the "
+                f"request asked for {expect.sample_count}"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -313,9 +446,6 @@ def _engine_record(
         timestamp_ns=int(row["timestamp_ns"]),
         session_id=session_id,
         window=window,
-        entropy_source_used=(
-            None if row.get("entropy_source_used") is None else str(row["entropy_source_used"])
-        ),
         is_fallback=(
             None if row.get("entropy_is_fallback") is None else bool(row["entropy_is_fallback"])
         ),
@@ -388,6 +518,7 @@ def build_records(
     timestamp_ns: int = 0,
     session_id: str | None = None,
     window: Window = "unsupervised",
+    expect: LogExpectation | None = None,
 ) -> list[Tier0Record]:
     """Records for one generation; every failure is an :class:`AcquisitionError`.
 
@@ -404,6 +535,7 @@ def build_records(
             timestamp_ns=timestamp_ns,
             session_id=session_id,
             window=window,
+            expect=expect,
         )
     except AcquisitionError:
         raise
@@ -434,6 +566,7 @@ def _build_records(
     timestamp_ns: int = 0,
     session_id: str | None = None,
     window: Window = "unsupervised",
+    expect: LogExpectation | None = None,
 ) -> list[Tier0Record]:
     """Records for one generation from the API logprobs and, when given, the engine log.
 
@@ -446,12 +579,16 @@ def _build_records(
         timestamp_ns: Timestamp stamped on every record on the degraded path
             (the API carries none per token); ignored when the engine log is used.
         session_id, window: Supervised-mode tags inherited by every record.
+        expect: What the request asked of the engine; the log is compared with
+            it (the engine path only). ``None`` checks nothing but the layout.
 
     Raises:
-        AcquisitionError: Malformed source, or the engine log has fewer tokens
-            than the API returned (the harness taints the sample rather than
-            guessing an alignment). A log with more rows than the reply is
-            normal and is cut to the reply's length.
+        AcquisitionError: Malformed source; a layout this reader does not read
+            (:func:`log_version_problem`); a log that contradicts ``expect``;
+            or an engine log with fewer tokens than the API returned (the
+            harness taints the sample rather than guessing an alignment). A
+            log with more rows than the reply is normal and is cut to the
+            reply's length.
     """
     api = normalise_api_tokens(api_logprobs_chunks)
     if engine_log_path is None:
@@ -461,7 +598,11 @@ def _build_records(
             )
             for i, tok in enumerate(api)
         ]
-    rows = parse_engine_log(engine_log_path)
+    log = read_engine_log(engine_log_path)
+    problem = log_version_problem(log.header)
+    if problem is not None:
+        raise AcquisitionError(f"{sample_ref}: {problem}")
+    rows = log.rows
     if api and len(rows) < len(api):
         raise AcquisitionError(
             f"{sample_ref}: engine log has {len(rows)} tokens but the API returned {len(api)}"
@@ -472,6 +613,8 @@ def _build_records(
         # log records every sampled position, so it runs past the reply. Rows
         # are indexed by position: the first len(api) are the reply's tokens.
         rows = rows[: len(api)]
+    if expect is not None:
+        _check_expectation(sample_ref, log, rows, expect)
     return [
         _engine_record(
             sample_ref, i, row, api[i] if api else None, session_id=session_id, window=window
@@ -485,13 +628,20 @@ __all__ = [
     "ENTROPY_RAW_TOP20_LABEL",
     "FREEZE_EVENT",
     "FREEZE_EVENT_KEY",
+    "HEADER_EVENT",
+    "SUPPORTED_LOG_VERSIONS",
     "AcquisitionError",
     "ApiToken",
+    "EngineLog",
     "FreezeSummary",
+    "LogExpectation",
+    "LogHeader",
     "MissingLogprobError",
     "build_records",
     "engine_log_path",
+    "log_version_problem",
     "normalise_api_tokens",
     "parse_engine_log",
+    "read_engine_log",
     "read_freezes",
 ]

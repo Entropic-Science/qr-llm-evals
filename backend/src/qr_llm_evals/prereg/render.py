@@ -44,7 +44,12 @@ from qr_llm_evals.cards.loader import REPO_ROOT, load_cards
 from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.cards.statistical_plan import Contrast, StatisticalPlan
 from qr_llm_evals.cards.token_limits import effective_max_tokens
-from qr_llm_evals.models.envelope import SampleContext, build_envelope, sample_count
+from qr_llm_evals.models.envelope import (
+    SampleContext,
+    amplifier_pins,
+    build_envelope,
+    sample_count,
+)
 from qr_llm_evals.models.schema import (
     CONDITIONED_SOURCES,
     StudyConfig,
@@ -995,6 +1000,8 @@ class Renderer:
         markdown = environment.from_string(template).render(
             config=config,
             draw_bytes=sample_count(config.conditioning),
+            # The pinned standard deviation of a byte; None for a study that pins none.
+            byte_std_pin=amplifier_pins(config.conditioning).get("qr_population_std"),
             entropy=[Markup(p) for p in entropy_paragraphs(config)],  # nosec B704 - harness text
             creative=creative_sentence(config),
             schedule=(

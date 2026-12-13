@@ -99,10 +99,30 @@ def log_row(index: int, **over: Any) -> dict[str, Any]:
         "entropy_device": "dragonfly-0",
     }
     if index == 0:
-        row["entropy_source_used"] = "quantum_grpc"
         row["top_entries"] = [[100, 0.5], [7, 0.5]]
     row.update(over)
     return row
+
+
+#: The first line of a token log of the quantum lane, as qr-sampler writes it.
+LOG_HEADER: dict[str, Any] = {
+    "event": "header",
+    "log_version": 2,
+    "sampler_version": "0.9.0+stub",
+    "entropy_source": "quantum_grpc",
+}
+
+
+def log_header(body: dict[str, Any]) -> dict[str, Any]:
+    """The first line of a token log, as qr-sampler writes it for this request."""
+    return {**LOG_HEADER, "entropy_source": body["vllm_xargs"].get("qr_entropy_source_type")}
+
+
+def write_log(path: Path, rows: list[dict[str, Any]]) -> Path:
+    """A token log file: the header line, then ``rows``."""
+    lines = "".join(json.dumps(row) + "\n" for row in (LOG_HEADER, *rows))
+    path.write_text(lines, encoding="utf-8", newline="\n")
+    return path
 
 
 def engine_writes_logs(
@@ -112,8 +132,9 @@ def engine_writes_logs(
 ) -> None:
     """Make the stub engine write a token log for each request, like the real sampler.
 
-    ``rows_for(sample_ref)`` gives the lines of one request's log, or ``None``
-    for no file at all. Without it every request gets a healthy log.
+    ``rows_for(sample_ref)`` gives the token lines of one request's log, or
+    ``None`` for no file at all. Without it every request gets a healthy log.
+    The header line is written first, unless the lines given start with one.
     """
     log_dir.mkdir(parents=True, exist_ok=True)
 
@@ -122,6 +143,8 @@ def engine_writes_logs(
         rows = [log_row(i) for i in range(engine.n_tokens)] if rows_for is None else rows_for(ref)
         if rows is None:
             return
+        if not (rows and rows[0].get("event") == "header"):
+            rows = [log_header(body), *rows]
         lines = "".join(json.dumps(row) + "\n" for row in rows)
         path = log_dir / (ref.replace("/", "__") + ".jsonl")
         path.write_text(lines, encoding="utf-8", newline="\n")

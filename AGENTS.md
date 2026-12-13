@@ -96,6 +96,14 @@ cards/prerequisites.py      layer 0, pydantic only: the optional packages and th
                             readiness/prerequisites.py (layer 2) looks at the machine; it backs
                             `prerequisites` of POST /readiness, `runnable` and `missing` of GET /cards
                             and `preflight --cards`. It reports and never refuses
+readiness/components.py     layer 2: which qr-sampler and which entropy server (Qbert0G) the engine
+                            runs, read from GET /health/entropy after the probes have drawn and
+                            stored as ReadinessReport.components (so in run.json). It makes an arm
+                            unavailable when the engine writes a token-log layout this harness does
+                            not read (tier0.acquire.SUPPORTED_LOG_VERSIONS) or, for an arm that
+                            draws from the entropy server, when the server is below api_level 2;
+                            versions are recorded, levels are required. A change of components
+                            between two checks of one run is a warning of the report
 cards/token_limits.py       layer 0, card schema only: the standard and safe token limit of an eval and
                             the bounds of a study's own (cards[].overrides.max_tokens); outside the
                             card snapshot like endpoint_meta.py. TOKEN_LIMIT_MAX is repeated as
@@ -243,6 +251,13 @@ package must be side-effect free (no network, no writes, no downloads).
    prefetch off) and the same draw size (`qr_sample_count`: the study's
    `conditioning.draw_bytes`, 4,800 by default, and 10,000 for a study
    without the block), so no process default of the engine decides either.
+   A study with a conditioning block also pins the standard deviation of a
+   byte that the amplifier compares with (`qr_population_std`,
+   `UNIFORM_BYTE_STD` = sqrt((256^2 - 1)/12) = 73.900, the value for one
+   uniform byte) on every arm; the ε arm is bent with the same value. A
+   study without the block sends no such key (invariant 9) and its ε arm is
+   bent with the engine's former default, 255/sqrt(12) = 73.612
+   (`LEGACY_BYTE_STD`), as it always was.
    Arms differ only in `qr_entropy_source_type`, `qr_seed`,
    `qr_population_mean`, the conditioning keys (`qr_conditioning_mode`,
    `qr_conditioning_key`, `qr_conditioning_discard_bits`) and, on a raw arm

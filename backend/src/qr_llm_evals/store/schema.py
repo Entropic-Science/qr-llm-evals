@@ -299,10 +299,36 @@ class ReadinessCheck(_Record):
     detail: str = Field(max_length=4000)
 
 
+class Components(_Record):
+    """What the harness ran against: the sampler in the engine and its entropy server.
+
+    Read from the engine's ``GET /health/entropy`` at readiness, after the
+    probes have drawn. A value the engine did not report is ``None``; an older
+    qr-sampler reports none of them.
+    """
+
+    sampler_version: str | None = Field(
+        default=None, max_length=128, description="The qr-sampler installed in the engine."
+    )
+    token_log_version: int | None = Field(
+        default=None, ge=1, description="Layout version of the token logs that sampler writes."
+    )
+    entropy_server_version: str | None = Field(
+        default=None,
+        max_length=128,
+        description="The entropy server (Qbert0G) as it named itself in its latest answer.",
+    )
+    entropy_api_level: int | None = Field(
+        default=None,
+        ge=0,
+        description="The entropy server's contract level; 2 is the draw context of a reply.",
+    )
+
+
 class ReadinessReport(_Record):
     """Result of ``POST /api/readiness`` (spec §2.7)."""
 
-    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset({"checks", "warnings"})
+    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset({"checks", "warnings", "components"})
 
     at: AwareDatetime
     entropy: EntropyHealth
@@ -328,6 +354,13 @@ class ReadinessReport(_Record):
             "optional package, the sandbox service. Empty when nothing is missing."
         ),
     )
+    components: Components | None = Field(
+        default=None,
+        description=(
+            "The versions of the sampler and of the entropy server the check ran against. "
+            "Absent on a report made before the harness read them."
+        ),
+    )
 
     # A report with nothing missing is written as it was before the check existed, so the
     # readiness snapshot of a pre-registration, and with it every pinned document, keeps
@@ -337,6 +370,9 @@ class ReadinessReport(_Record):
         data = handler(self)
         if not data.get("prerequisites"):
             data.pop("prerequisites", None)
+        # The same for a report made before the harness read the components.
+        if data.get("components") is None:
+            data.pop("components", None)
         return data
 
 
@@ -648,6 +684,7 @@ __all__ = [
     "ArmProgress",
     "ArmReadiness",
     "CardProgress",
+    "Components",
     "EntropyHealth",
     "FinishReason",
     "Freezes",

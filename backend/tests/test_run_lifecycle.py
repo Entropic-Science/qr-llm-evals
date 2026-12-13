@@ -525,7 +525,9 @@ def test_no_readiness_check_while_a_reply_of_the_run_is_in_flight(tmp_path: Path
         # Running and not paused: there is nothing to resume.
         with pytest.raises(RunControlError, match="nothing to resume"):
             live.check("resume")
-        with pytest.raises(RunControlError, match=r"1 reply\(ies\) of this run are still"):
+        with pytest.raises(
+            RunControlError, match=r"replies of this run are still being generated.*\(1 in flight\)"
+        ):
             live.check_at_rest()
         live.control.pause()
         _wait(lambda: live.at_rest)

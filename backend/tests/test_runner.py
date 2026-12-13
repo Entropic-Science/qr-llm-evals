@@ -585,9 +585,18 @@ def _log_row(index: int, *, first: bool) -> dict[str, object]:
         "entropy_device": "dragonfly-0",
     }
     if first:
-        row["entropy_source_used"] = "quantum_grpc"
         row["top_entries"] = [[100, 0.5], [7, 0.5]]
     return row
+
+
+def _log_header(xargs: dict[str, object]) -> dict[str, object]:
+    """The first line of a token log, as qr-sampler writes it for this request."""
+    return {
+        "event": "header",
+        "log_version": 2,
+        "sampler_version": "0.9.0+stub",
+        "entropy_source": xargs["qr_entropy_source_type"],
+    }
 
 
 def test_generations_ask_for_the_token_log_and_read_it_back(tmp_path: Path) -> None:
@@ -605,7 +614,8 @@ def test_generations_ask_for_the_token_log_and_read_it_back(tmp_path: Path) -> N
         ref = str(xargs["qr_request_id"])
         assert ref == body["request_id"] and xargs["qr_token_log"] is True
         if ref.startswith("qrng/"):  # the engine logs one arm only in this test
-            lines = [json.dumps(_log_row(i, first=i == 0)) for i in range(engine.n_tokens)]
+            rows = [_log_row(i, first=i == 0) for i in range(engine.n_tokens)]
+            lines = [json.dumps(row) for row in (_log_header(xargs), *rows)]
             (log_dir / (ref.replace("/", "__") + ".jsonl")).write_text(
                 "\n".join(lines) + "\n", encoding="utf-8"
             )

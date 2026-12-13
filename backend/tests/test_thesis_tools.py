@@ -16,6 +16,8 @@ import pytest
 import yaml
 
 from qr_llm_evals.cards import REPO_ROOT
+from qr_llm_evals.models.envelope import POPULATION_MEAN, UNIFORM_BYTE_STD
+from qr_llm_evals.tier0.acquire import SUPPORTED_LOG_VERSIONS
 
 STUDY_DIR = REPO_ROOT / "studies" / "thesis_prompt_or_physics"
 #: The thesis template with the raw path (shelved 2026-12-12): the harness still runs a
@@ -29,6 +31,13 @@ import thesis_figures  # noqa: E402
 import thesis_report  # noqa: E402
 
 BLOCK = dump.REQUEST_BYTES
+
+
+def test_the_device_check_compares_with_the_byte_the_harness_pins() -> None:
+    """The script stands alone (it runs on the box without the package), so it
+    repeats the amplifier's reference: the same digits as the pin every arm sends."""
+    assert thesis_device_check.POPULATION_STD == UNIFORM_BYTE_STD
+    assert thesis_device_check.POPULATION_MEAN == POPULATION_MEAN
 
 
 def _philox_fetch(seed: int = 42) -> tuple[dump.Fetch, list[int]]:
@@ -598,7 +607,11 @@ def test_the_simulator_writes_the_rows_the_sampler_would(
     engine._frames(body)
     engine._write_token_log(body, None)  # the stub's own rows never replace the simulator's
     lines = (tmp_path / "arm__card__p0__0.jsonl").read_text(encoding="utf-8").splitlines()
-    rows = [json.loads(line) for line in lines]
+    header, *rows = [json.loads(line) for line in lines]
+    # The log starts with the header the harness requires: a layout it reads,
+    # and the source the request asked for.
+    assert header["event"] == "header" and header["log_version"] in SUPPORTED_LOG_VERSIONS
+    assert header["entropy_source"] == xargs["qr_entropy_source_type"]
     assert len(rows) == 5
     for row in rows:
         assert row["sample_count"] == 4_800 and row["entropy_device"] == device

@@ -223,7 +223,7 @@
         }
       ],
       "default": null,
-      "description": "The engine's name of the entropy source; on the first token only.",
+      "description": "On records written before December 2026 only, and there on a sample's first token only: the engine's name of the entropy source.",
       "title": "Entropy Source Used"
     },
     "is_fallback": {

@@ -7,9 +7,11 @@ against ``GET /v1/models`` (``--run-live``).
 from __future__ import annotations
 
 import json
+import math
 import os
 from typing import Any
 
+import numpy as np
 import pytest
 from pydantic import ValidationError
 
@@ -18,27 +20,31 @@ from qr_llm_evals.models.envelope import (
     DETERMINISTIC_ENVELOPE,
     EQUIVALENCE_KEYS,
     GREEDY_QRNG_REASON,
+    LEGACY_BYTE_STD,
     LEGACY_SAMPLE_COUNT,
-    POPULATION_STD,
     PROVIDER_SAMPLING,
     REFUSED_QR_KEYS,
     RETIRED_QR_KEYS,
     SAMPLING_TABLE,
     SOURCE_TYPES,
     TOP_LOGPROBS,
+    UNIFORM_BYTE_STD,
     EnvelopeError,
     SampleContext,
     amplifier_pins,
     bent_population_mean,
     build_envelope,
     build_request_body,
+    byte_std,
     conditioning_xargs,
     envelope_hash,
     envelope_json,
+    envelope_se,
     equivalence_violations,
     provider_sampling,
     reply_id_xargs,
     sample_count,
+    sample_mean_se,
     sampling_pins,
     token_log_xargs,
     validate_overrides,
@@ -388,20 +394,71 @@ def test_sample_count_follows_the_study() -> None:
     assert sample_count(None) == 10_000
     assert sample_count(AES) == 4800
     assert sample_count(Conditioning(mode="raw", draw_bytes=10_000)) == 10_000
-    assert amplifier_pins(AES) == {**DETERMINISTIC_ENVELOPE, "qr_sample_count": 4800}
+    assert amplifier_pins(AES) == {
+        **DETERMINISTIC_ENVELOPE,
+        "qr_sample_count": 4800,
+        "qr_population_std": UNIFORM_BYTE_STD,
+    }
     assert amplifier_pins(None) == {**DETERMINISTIC_ENVELOPE, "qr_sample_count": 10_000}
 
 
-def test_the_bent_mean_bends_by_the_standard_error_of_the_draw() -> None:
-    # ε standard errors of the byte mean at the study's draw size.
-    assert bent_population_mean(0.5, 10_000) == pytest.approx(127.5 - 0.5 * POPULATION_STD / 100)
-    assert bent_population_mean(0.5, 4800) == pytest.approx(
-        127.5 - 0.5 * POPULATION_STD / 4800**0.5
+def test_the_pinned_deviation_is_that_of_one_uniform_byte() -> None:
+    """Audit D-08. 255 / sqrt(12) is the deviation of a continuous uniform on
+    [0, 255]; a byte takes 256 values and has sqrt((256^2 - 1) / 12). With the
+    smaller value every z is 0.39% too large and u is not uniform under
+    uniform bytes, in every arm alike."""
+    values = np.arange(256, dtype=np.float64)
+    assert float(values.std()) == pytest.approx(UNIFORM_BYTE_STD, rel=1e-15)
+    assert math.sqrt((256**2 - 1) / 12) == UNIFORM_BYTE_STD
+    assert 255 / math.sqrt(12) == LEGACY_BYTE_STD
+    assert pytest.approx(1.0039, abs=1e-4) == UNIFORM_BYTE_STD / LEGACY_BYTE_STD
+    # The digits sent are the constant's own: JSON carries them unchanged.
+    assert json.loads(envelope_json({"qr_population_std": UNIFORM_BYTE_STD})) == {
+        "qr_population_std": 73.90027063549903
+    }
+
+
+def test_every_arm_of_a_study_with_the_block_pins_the_deviation() -> None:
+    """The conditioned arms, the raw arms and the in-engine arms alike, so the
+    engine's default decides it for none of them and the arms stay one pipeline."""
+    for conditioning in (AES, Conditioning(mode="raw", reference="ideal"), _AES_WITH_RAW):
+        for arm in (
+            *_KIND_ARMS.values(),
+            _arm("eps", source="prng_epsilon", study_seed=1, epsilon=0.1),
+        ):
+            env = build_envelope(arm, CTX, conditioning=conditioning)
+            assert env["qr_population_std"] == UNIFORM_BYTE_STD, arm.id
+    greedy = _arm("g", sampling="greedy", source="prng_system")
+    assert "qr_population_std" not in build_envelope(greedy, CTX, conditioning=AES)
+    assert "qr_population_std" not in EQUIVALENCE_KEYS  # the arms may not differ on it
+    assert "qr_population_std" in REFUSED_QR_KEYS  # and no card may set it
+
+
+def test_a_study_without_the_block_sends_no_deviation() -> None:
+    """Invariant 9: its envelope, and so every hash made of it, keeps its bytes."""
+    for arm in STUDY1_ARMS.values():
+        assert "qr_population_std" not in build_envelope(arm, CTX)
+    assert byte_std(None) == LEGACY_BYTE_STD and byte_std(AES) == UNIFORM_BYTE_STD
+
+
+def test_the_bent_mean_bends_by_the_standard_error_of_the_studys_own_amplifier() -> None:
+    # ε standard errors of the byte mean: the study's draw size, and the
+    # deviation of a byte its amplifier compares with.
+    assert sample_mean_se(None) == LEGACY_BYTE_STD / 100
+    assert sample_mean_se(AES) == UNIFORM_BYTE_STD / 4800**0.5
+    assert bent_population_mean(0.5, None) == pytest.approx(127.5 - 0.5 * LEGACY_BYTE_STD / 100)
+    assert bent_population_mean(0.5, AES) == pytest.approx(
+        127.5 - 0.5 * UNIFORM_BYTE_STD / 4800**0.5
     )
     eps = _arm("eps", source="prng_epsilon", study_seed=1, epsilon=0.03)
-    assert build_envelope(eps, CTX, conditioning=AES)["qr_population_mean"] == pytest.approx(
-        127.5 - 0.03 * 73.61215932167728 / 4800**0.5
-    )
+    env = build_envelope(eps, CTX, conditioning=AES)
+    # The bend is exactly ε of the standard error the engine computes from the
+    # pins of the same envelope: u' = Φ(z + ε), not Φ(z + 0.996 ε).
+    assert (127.5 - env["qr_population_mean"]) / envelope_se(env) == pytest.approx(0.03, rel=1e-12)
+    assert envelope_se(env) == env["qr_population_std"] / env["qr_sample_count"] ** 0.5
+    legacy = build_envelope(eps, CTX)
+    assert envelope_se(legacy) == LEGACY_BYTE_STD / 100
+    assert (127.5 - legacy["qr_population_mean"]) / envelope_se(legacy) == pytest.approx(0.03)
 
 
 #: ``creative`` in a study with the block: no top-p cut (contract-notes decision 1).
@@ -410,7 +467,8 @@ _CREATIVE_BLOCK = '"qr_preset":"creative_sampling"'
 #: Envelopes per arm kind under an AES study and a raw study, pinned as JSON bytes.
 _AES_PINS = (
     '"qr_signal_amplifier_type":"zscore_mean","qr_entropy_prefetch":false,'
-    '"qr_zscore_calibration_samples":0,"qr_sample_count":4800'
+    '"qr_zscore_calibration_samples":0,"qr_sample_count":4800,'
+    '"qr_population_std":73.90027063549903'
 )
 PINNED_BLOCK: dict[tuple[str, str], str] = {
     ("aes", "qrng"): '{"qr_entropy_source_type":"quantum_grpc",'

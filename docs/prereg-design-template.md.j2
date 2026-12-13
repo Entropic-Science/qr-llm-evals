@@ -113,7 +113,7 @@ The following {{ 'is a test' if pooled_count == 1 else 'are tests' }} on pooled 
 {% endif %}
 ## Arms and equivalence
 
-The harness pins the same amplifier (`zscore_mean`), calibration (`0`), prefetch (`false`) and draw size (`{{ draw_bytes }}` entropy bytes per token) across non-greedy qr-llm arms. Source, per-request seed and epsilon are the only intended differences in the sampling envelope.{% if creative %} {{ creative }}{% endif %} Prompts, per-card overrides and generations per prompt are matched. External provider pipelines and greedy controls cannot establish this equivalence. In this section "equivalence" means that the arms run the same sampling pipeline; it is not the verdict equivalent of the decision rules.{% for paragraph in entropy %}{{ "
+The harness pins the same amplifier (`zscore_mean`), calibration (`0`), prefetch (`false`){% if byte_std_pin %}, standard deviation of a byte that the amplifier compares with (`{{ byte_std_pin }}`, the value for one uniform byte){% endif %} and draw size (`{{ draw_bytes }}` entropy bytes per token) across non-greedy qr-llm arms. Source, per-request seed and epsilon are the only intended differences in the sampling envelope.{% if creative %} {{ creative }}{% endif %} Prompts, per-card overrides and generations per prompt are matched. External provider pipelines and greedy controls cannot establish this equivalence. In this section "equivalence" means that the arms run the same sampling pipeline; it is not the verdict equivalent of the decision rules.{% for paragraph in entropy %}{{ "
 
 " }}{{ paragraph }}{% endfor %}
 
