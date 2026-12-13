@@ -790,8 +790,11 @@ time. Only a problem marked "Blocks launch" stops the pre-registration and
 the launch; a warning does not.
 
 1. **Compare.** The models and sampling presets to compare. Each ticked pair
-   is its own comparison: one quantum arm against the mean of several seeded
-   pseudo-random control runs. Pairs are never pooled. The control runs are
+   is its own comparison: its quantum arms against its seeded pseudo-random
+   control runs, each side taken as the mean of its arms. Pairs are never
+   pooled. The step sets the number of quantum arms of a comparison (1 to 5;
+   every quantum arm draws fresh entropy, so further arms are further runs of
+   the same pipeline). The control runs are
    same-route by default and recommended so (`prng_uniform`: pseudo-random
    bytes the entropy server serves by the quantum arm's own call, with the
    same conditioning, draw size and amplifier, so the two arms differ in the

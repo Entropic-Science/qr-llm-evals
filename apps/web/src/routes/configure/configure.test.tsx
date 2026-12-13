@@ -1135,9 +1135,11 @@ describe("loading a study file", () => {
     expect(saved().title).toBe("My unsaved work");
     expect(document.querySelector(".load-report")).toBeNull();
 
-    // Escape is Cancel.
+    // Escape is Cancel. The dialog listens for the key from the effect that also moves the focus into it,
+    // and that effect can run after the dialog is in the page: the key is pressed once the focus is there.
     pick(new File(["x"], "incoming.yaml"));
-    await question();
+    ask = await question();
+    await waitFor(() => expect(ask.getByRole("button", { name: "Close dialog" })).toHaveFocus());
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(saved().title).toBe("My unsaved work");
