@@ -482,9 +482,13 @@ For an outcome to be offered as one that decides a designed study
 
 - the card is `implemented`;
 - the endpoint is a headline endpoint of the card;
-- its test resolves to a verdict: the paired within-prompt permutation
-  test, which an endpoint gets unless its card declares
-  `paired_stat: paired_binomial`;
+- its test resolves to a verdict: the permutation of the arm labels within
+  a prompt, which every paired endpoint gets;
+- its card does not declare `paired_stat: paired_binomial`. That marks an
+  eval whose reply is a guess: its own question is whether the guesses beat
+  chance, which a comparison of the sources does not decide. Its arms are
+  still compared, with the same permutation test, as an exploratory outcome
+  (a study without a design or a conditioning block keeps the McNemar test);
 - its row is `executable`.
 
 Two optional things make it more useful. A `sesoi` for the endpoint on the
@@ -506,11 +510,12 @@ their limits"):
   judge scores outside it is left out in the same way.
 - **The number of prompts has two floors.** A paired test needs enough
   prompts to reach significance at all, and as many as the analysis asks of
-  the seed-against-seed control before it counts that control as passed: at
-  α 0.05, 8 prompts for a study with one outcome, one comparison and three
-  control seeds, and 10 for the designed Study 1 with its three outcomes.
-  More outcomes, comparisons or seeds raise it. With fewer prompts it is not
-  certain that two seeds that differ would fail the control, so an eval
+  the check of replicate arms before it counts that check as passed: at
+  α 0.05, with one quantum arm and three control seeds, 4 prompts for a
+  study with one outcome and one comparison, and 5 for the designed Study 1
+  with its three outcomes. More outcomes or comparisons raise it; more arms
+  lower it. With fewer prompts it is not
+  certain that arms that differ would fail the check, so an eval
   below the second floor can only resolve to `invalid`, and the setup blocks
   it.
 - **`k` and `k_bounds` set what repetitions can do.** Where an eval's prompts

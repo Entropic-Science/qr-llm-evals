@@ -34,6 +34,8 @@ FUNCTIONS = (
     "z",
     "n_floor",
     "control_floor",
+    "labellings",
+    "arrangements",
     "mde_standardized",
     "sd_bound",
     "k_needed",

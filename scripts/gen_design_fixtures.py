@@ -478,6 +478,9 @@ HAND_DERIVED: list[Config] = [
 ]
 
 
+HAND_DERIVED += SYMMETRIC_HAND_DERIVED
+
+
 def power_fixture() -> Config:
     return {
         "note": (
@@ -498,7 +501,7 @@ def power_fixture() -> Config:
             "MARGINAL_POWER": power.MARGINAL_POWER,
             "EQUIVALENCE_SIDE_POWER": power.EQUIVALENCE_SIDE_POWER,
         },
-        "hand_derived": [*HAND_DERIVED, *SYMMETRIC_HAND_DERIVED],
+        "hand_derived": HAND_DERIVED,
         "z": _vectors(
             power.z,
             {
@@ -1251,7 +1254,11 @@ def render() -> dict[Path, str]:
 
 
 def _name(path: Path) -> str:
-    return path.relative_to(REPO_ROOT).as_posix()
+    """The path as the message prints it: relative to the repository where it lies in it."""
+    try:
+        return path.relative_to(REPO_ROOT).as_posix()
+    except ValueError:
+        return path.as_posix()
 
 
 def write_all() -> int:

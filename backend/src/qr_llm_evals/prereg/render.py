@@ -225,8 +225,10 @@ def card_paragraph(config: StudyConfig) -> str:
             f"more than there are cards, so it is sent in waves. A wave holds {cards} quantum "
             "arms and the same share of the set's other arms, both taken in the set's arm "
             f"order (next paragraph): {waves_text}. The arms of a wave are started together, "
-            "and the next wave is started together when the replies of the wave before it "
-            "have freed the cards. A reply of a later wave starts later than the first replies "
+            "at the moment each of its quantum arms has a card, so a later wave starts when "
+            "replies of the wave before it have freed the cards it needs, and a control arm "
+            "of a later wave starts with the quantum arm of its wave. A reply of a later wave "
+            "starts later than the first replies "
             f"of its set, by about the time one reply takes. {balance} One set of such arms "
             "runs at a time."
         )

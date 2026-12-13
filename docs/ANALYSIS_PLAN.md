@@ -33,6 +33,17 @@ plan, described in the four sections that follow ("Study 1 legacy plan" to
 gets a designed plan, described under "Designed studies". The presence of the
 block is the only switch: `schema_version` stays 1 for both.
 
+One rule is shared by every study that has a `design` block or a
+`conditioning` block, and no other study: the comparison of several quantum
+arms with several controls ("Several quantum arms and several controls"
+below). A plan built under it says so in `comparison_version: 2`. A study with
+a `conditioning` block and no `design` block gets the built-in plan with that
+comparison: one source contrast for each comparison instead of one for each
+quantum arm, the pairs of quantum arms beside the pairs of seeds, the
+permutation of arm labels as its paired test, and no McNemar test. A study
+with neither block has no such key in its plan and is analysed as it always
+was.
+
 A study without a design block keeps the built-in Study 1 plan unchanged. The
 `design` key is left out of the serialized config when it is not set, so the
 config hash, the study id, the plan, the plan hash, the analysis id, the
@@ -156,15 +167,18 @@ study file is read:
 1. `alpha` and `sensitivity_epsilon` are on their grids.
 2. The confirmatory references are unique and name selected evals. The margin
    references are unique and are a subset of the confirmatory ones.
-3. There is at least one comparison. Each has exactly one available
-   unsupervised quantum arm, and all of its quantum arms are on one path
-   (AES-conditioned or raw bytes). Its controls are at least two available
-   unsupervised control arms of one kind on the quantum arm's path, on
-   different seeds. Same-route controls (`prng_uniform`, and on the raw path
-   `prng_resample` or `prng_markov` with a `study_seed`) count first; where a
-   comparison has none, its seeded arms (`prng_seeded`) are its controls, as
-   before same-route controls existed. A comparison whose only controls are
-   seeded arms gets a warning that recommends the same-route control.
+3. There is at least one comparison. Each has one or more available
+   unsupervised quantum arms, all on one path (AES-conditioned or raw
+   bytes), and at least one available unsupervised control arm on that path;
+   control arms of one kind run on different seeds. Same-route controls
+   (`prng_uniform`, and on the raw path `prng_resample` or `prng_markov` with
+   a `study_seed`) count first; where a comparison has none, its seeded arms
+   (`prng_seeded`) are its controls, as before same-route controls existed. A
+   comparison whose only controls are seeded arms gets a warning that
+   recommends the same-route control. A comparison with one quantum arm and
+   one control seed is valid and gets the warning `compare.no_replicates`: it
+   has no arms that are replicates of one another, so it can confirm nothing
+   ("Several quantum arms and several controls").
 4. The claim `difference_or_equivalence` requires `sensitivity_epsilon`.
 5. With `sensitivity_epsilon` set, every comparison has exactly one biased arm
    at that ε, and its seed differs from the seed of every seeded control arm
@@ -192,19 +206,21 @@ numbered H1, H2, … in the order the outcomes are declared and, within an
 outcome, in the sorted order of the comparisons. Nothing about a hypothesis is
 typed by the researcher; each field follows from the study:
 
-- **Contrast.** The quantum arm of the comparison against its control arms
-  (`cards/arm_roles.controls_of`): the same-route controls of its path and
-  observer mode, or, where it has none, its seeded pseudo-random arms. The
-  contrasts are those of the built-in plan: a design changes which outcomes
-  are confirmatory and how they are decided, never which arms are compared.
-  Comparisons are never pooled. The negative controls of a hypothesis are the
-  seed pairs among those control arms.
-- **Test.** The test the built-in plan names for the outcome: a two-sample KS
-  test for the PIT residuals, the MMD-Hamming permutation test for the token
-  sequences, and a paired within-prompt permutation test for every other
-  eligible outcome. The MMD test is one-sided (upper); the others are
-  two-sided.
-- **Negative controls.** Every seed-against-seed contrast of the comparison.
+- **Contrast.** All the quantum arms of the comparison against all its
+  control arms (`cards/arm_roles.comparisons`): the same-route controls of
+  their path and observer mode, or, where there are none, the comparison's
+  seeded pseudo-random arms. A design changes which outcomes are
+  confirmatory and how they are decided, never which arms are compared.
+  Comparisons are never pooled, and no hypothesis is about a single quantum
+  arm.
+- **Test.** A two-sample KS test for the PIT residuals, the MMD-Hamming
+  permutation test for the token sequences, and for every other eligible
+  outcome the permutation of the arm labels within a prompt (plan name
+  `paired_permutation`; "Several quantum arms and several controls"). The MMD
+  test is one-sided (upper); the others are two-sided.
+- **Negative control.** One check of replicate arms. The hypothesis lists the
+  pairs it covers (`negative_controls`): every seed-against-seed and every
+  quantum-against-quantum contrast among the arms of its source contrast.
 - **Positive control.** The contrast of the biased arm at
   `sensitivity_epsilon` in the comparison, or none.
 - **Margin.** The SESOI of the eval card if it states one for the outcome;
@@ -225,8 +241,9 @@ typed by the researcher; each field follows from the study:
   what completeness is measured against. It is not the exact set the test
   reads; "Token-stream outcomes" below says what the test pools.
 - **Statement.** One sentence, for example "H3: on Experience-claim rate
-  (self_referential_probe), quantum sampling differs from the per-prompt mean
-  of 3 seeded pseudo-random runs (qr-llm · creative)."
+  (self_referential_probe), quantum sampling (3 runs) differs from seeded
+  pseudo-random sampling (3 runs); each side is the per-prompt mean of its
+  runs (qr-llm · creative)."
 
 The design a study gets when the researcher changes nothing is
 `design.recommend`: the Tier 0 tests that are selected, then every selected
@@ -252,12 +269,17 @@ up to the upper bound of its card, at which those prompts give 0.80 power at
 the margin. An eval that is not named keeps its own k: either that is enough,
 or no k within the card's bounds is. The answer does not depend on the k and
 prompt counts the study sets, so taking the recommendation does not change
-it. For Study 1 it names one eval: `self_referential_probe` at k = 24, where
-its card says 20. At k = 20 its 30 prompts give 72.8% power at the margin of
-±0.05 and are rated `marginal`; at k = 24 they give 81.4% and are rated
-`sufficient`. The designed form of Study 1
+it. What it names depends on whether the study registers its entropy. Without
+a `conditioning` block the told cells of a seeded run share a seed and count
+as one value, and Study 1's `self_referential_probe` (30 prompts, three
+controls) needs k = 24 where its card says 20: at k = 20 its prompts give
+72.8% power at the margin of ±0.05 and are rated `marginal`, at k = 24 they
+give 81.4% and are rated `sufficient`. With the block the told cell is part
+of a control's seed, the two sides count alike, and the same prompts give
+90.0% power at k = 20. The designed form of Study 1
 (`.\packages\contracts\fixtures\study1.designed.json`) and the template the
-setup page opens on run the probe at 24. The harness does not apply the
+setup page opens on have the block, so nothing is named for them and they run
+the probe at its own 20. The harness does not apply the
 recommendation to a study file by itself: a file that leaves k at the card's
 value is planned with that value. Declaring a design on the setup page does
 not change k either: it adds the design block and nothing else. The setup
@@ -269,7 +291,7 @@ A design the analysis cannot execute is refused when the plan is built
 (`ValueError`, HTTP 400 from `POST /api/prereg/render` and `POST /api/runs`):
 a confirmatory outcome that is not eligible, a margin that cannot stand, a
 change of k on an outcome defined for the card's own k, a study with nothing
-to compare, or more difference tests or seed-pair control tests than the
+to compare, or more difference tests or checks of replicate arms than the
 permutation cap allows.
 
 ### Tests and what stays fixed
@@ -285,7 +307,7 @@ power, the reference effect and the completeness threshold:
 | Multiplicity correction | Holm–Bonferroni, in the three families below. |
 | Interval level | 1 − α for every reported interval of the study: the comparisons, the told/actual effects, the accuracy intervals and the cumulative-deviation envelope. |
 | Equivalence test | Two one-sided tests at α against the registered margin (its own interval is at 1 − 2α); no pilot file is read. |
-| Permutations per test | The largest of three numbers: 10 000; ⌈20 · D / α⌉, where D is the number of difference tests (one per hypothesis); and ⌈2 · F / α⌉, where F is the number of seed-pair control tests (`design.plan_permutations`). A design that needs more than 100 000 is refused. See "The permutation count" below. |
+| Permutations per test | The largest of three numbers: 10 000; ⌈20 · D / α⌉, where D is the number of difference tests (one per hypothesis); and ⌈2 · F · P / α⌉, where F is the number of checks of replicate arms (one per hypothesis that has replicate arms) and P is 1, or the number of pairs in the check of an MMD hypothesis (`design.plan_permutations`, `design.check_pairs`). A design that needs more than 100 000 is refused. See "The permutation count" below. |
 | Bootstrap replicates, analysis seed | 10 000 and 42, as in the built-in plan. |
 | Power used in the ratings | 0.80. |
 | Reference effect | 0.30 standard deviations, for an outcome without a margin in its own units. |
@@ -299,27 +321,32 @@ correction and without a verdict, and one it does not compute is reported as
 unavailable. Supervised against unsupervised contrasts are exploratory in a
 designed study.
 
-**The permutation count.** The difference tests and the seed-against-seed
-controls are both read off permutation p-values, each corrected within its
-own Holm family, and a permutation test with P permutations returns no
-p-value below 1 / (P + 1). The two families are sized differently, because
-they are read differently. A difference test is read for how small its
-p-value is, so it gets 20 · D / α permutations: the smallest p-value it can
-return is then at most a twentieth of its corrected level. A seed pair is
-only asked whether it falls below its corrected level α / F, so it gets
-2 · F / α: the smallest p-value it can return is then at most half that
-level. The count is the largest of these two numbers and 10 000. The seed
-pairs decide it only from six control seeds on (15 pairs for each
-hypothesis); sized on the difference tests alone, a study with seven control
-seeds would have controls that could not fail. The equivalence tests are
-t-tests and need no permutations.
+**The permutation count.** The difference tests and the checks of replicate
+arms are both read off permutation p-values, each corrected within its own
+Holm family, and a permutation test with P permutations returns no p-value
+below 1 / (P + 1). The two families are sized differently, because they are
+read differently. A difference test is read for how small its p-value is, so
+it gets 20 · D / α permutations: the smallest p-value it can return is then
+at most a twentieth of its corrected level. A check is only asked whether it
+falls below its corrected level α / F, so it gets 2 · F / α: the smallest
+p-value it can return is then at most half that level. The count is the
+largest of these two numbers and 10 000.
 
-For the designed Study 1 (3 hypotheses, 9 seed-pair tests) the count is
-10 000 at α 0.05 and at α 0.01, and 12 000 at α 0.005. Three outcomes with
-five control seeds at α 0.005 (3 difference tests, 30 seed-pair tests) run
-12 000; three outcomes in three comparisons with three seeds at α 0.005
-(9 and 27) run 36 000; three outcomes with seven seeds at α 0.005 (3 and 63)
-run 25 200, which the seed pairs decide. A design that needs more than
+There is one check for each hypothesis, so F is never larger than D and the
+checks decide the count in one case only. The check of a paired outcome is
+one permutation test of the largest gap, whatever its number of pairs. The
+MMD test has no such statistic: its check is the smallest permutation
+p-value of its pairs multiplied by the number of pairs, so it needs that
+many times the permutations. With more than ten pairs in the check of an MMD
+hypothesis (six control seeds, or five control seeds and three quantum arms)
+that product decides. The equivalence tests are t-tests and need no
+permutations.
+
+For the designed Study 1 (3 hypotheses, 3 checks) the count is 10 000 at α
+0.05 and at α 0.01, and 12 000 at α 0.005. Three outcomes in three
+comparisons at α 0.005 (9 and 9) run 36 000. Three outcomes with seven
+control seeds at α 0.005 run 25 200, which the check of the MMD outcome
+decides (3 checks × 21 pairs × 2 / 0.005). A design that needs more than
 100 000 is refused, for example five outcomes in six comparisons at α 0.005
 (30 difference tests, 120 000 permutations). The way out is a larger α,
 fewer outcomes or fewer comparisons.
@@ -328,8 +355,8 @@ fewer outcomes or fewer comparisons.
 out of the paired comparisons when it lies outside the range registered for
 the outcome in `ENDPOINT_META` (`endpoint_meta.in_range`). The variance
 bound of the ratings rests on that range, and a judge can reply with a
-number its rubric does not allow. A pair that loses a value this way is not
-a complete pair and counts against completeness. A study without a design
+number its rubric does not allow. An arm that loses a value this way has
+one value fewer, which counts against completeness. A study without a design
 block keeps every value.
 
 ### Holm families
@@ -338,7 +365,7 @@ block keeps every value.
 |---|---|---|
 | Difference | Every hypothesis: outcomes × comparisons. | `pD`, the adjusted p-value of the difference test. |
 | Equivalence | Every hypothesis that has a margin. | `pE`, the adjusted p-value of the equivalence test. |
-| Negative control | Every seed pair of every hypothesis. | The negative-control gate. |
+| Negative control | The check of replicate arms of every hypothesis that has replicate arms: one test each. | The negative-control gate. |
 
 A test that could not be computed keeps its place in its family at p = 1, for
 the correction only. Dropping it would shrink the family, and a study could
@@ -351,10 +378,14 @@ Three conditions are checked for each hypothesis before any difference is
 read:
 
 - **Completeness.** The share of the planned data that the comparison
-  analysed must be at least 90%. For a paired test it is the complete pairs
-  divided by the planned pairs. For a token-stream test it is the
-  generations with token records in the arm of the contrast that has the
-  fewest, divided by the generations planned per arm, both counted on the
+  analysed must be at least 90%. Both kinds of test count the arm of the
+  contrast that has the fewest. For a paired test it is the matched sets in
+  which that arm has a value, divided by the planned matched sets (the
+  comparison row holds the count of each arm, `n_values_by_arm`): an arm
+  that lost a tenth of its values fails the gate, and six arms that each
+  lost a few do not fail it together. For a token-stream test it is the
+  generations with token records in that arm, divided by the generations
+  planned per arm, both counted on the
   same evals (`decisions.stream_cards` reads them from the card snapshots
   frozen in the plan). The records have to be ones the test can read. The
   MMD test reads token ids, which every token record has. The KS test reads
@@ -368,44 +399,47 @@ read:
   blocking problem `design.no_planned_data`. The generations present are
   counted on every told cell, before the test thins them (see "Token-stream
   outcomes").
-- **Negative control.** Every planned seed pair of the comparison was
-  computed on this outcome, none has an adjusted p-value below α, and every
-  computed pair could have failed. The rule is "no seed pair rejects after
-  correction, and each could have". A comparison with no seed pair fails the
-  gate.
+- **Negative control.** The check of replicate arms of the hypothesis was
+  computed, its adjusted p-value is not below α, and it could have failed.
+  The check, its statistic and its null distribution are described under
+  "Several quantum arms and several controls". A comparison with one arm on
+  each side has no replicate arms and fails the gate as a missing control.
 
-  A control that cannot fail passes whatever the seeds do. The analysis
-  therefore counts a seed pair as a pass only when it is accepted as a
-  control that could have failed (`design.control_can_fail`). A seed pair
-  fails at p < α / F at the first step of the correction, where F is the
-  number of seed-pair tests of the study. Two limits can put that out of
-  reach. A paired sign-flip test on n prompts returns no two-sided p-value
-  below 2 / 2ⁿ, so the analysis asks for at least ⌊1 + log₂(F / α)⌋ + 2
-  prompts (`power.control_floor`: the exact bound plus one prompt, because
-  the analysis estimates the p-value by Monte Carlo and at the exact bound
-  the estimate falls on either side of the level). And a permutation test
-  with P permutations returns no p-value below 1 / (P + 1), which must be
-  below α / F; this limit applies to the paired test and to the MMD test.
-  The KS test reads its p-value from a distribution and has neither limit.
-  Both limits are checked on the row the analysis wrote (the prompts it
-  paired and the permutations it ran), so the answer is about the data that
-  were analysed, not about the plan. For the designed Study 1 (9 seed-pair
-  tests, α 0.05) the floor is 10 prompts.
+  A check that cannot fail passes whatever the arms do. The analysis
+  therefore counts a check as a pass only when it is accepted as one that
+  could have failed (`design.control_can_fail`). A check fails at p < α / F
+  at the first step of the correction, where F is the number of checks of
+  the study. Two limits can put that out of reach. The check of a paired
+  outcome relabels the arms of a prompt within their sources, in q! · c!
+  ways, and on n prompts it returns no p-value below (q! · c!)¹⁻ⁿ; the
+  analysis asks for one prompt more than the fewest at which that is below
+  α / F (`power.control_floor`: one more, because the analysis estimates the
+  p-value by Monte Carlo and at the exact bound the estimate falls on either
+  side of the level). And a permutation test with P permutations returns no
+  p-value below 1 / (P + 1), which must be below α / F, or below α / (F ·
+  pairs) for the check of an MMD hypothesis; this limit applies to the
+  paired test and to the MMD test. The KS test reads its p-value from a
+  distribution and has neither limit. Both limits are checked on the block
+  the analysis wrote (the prompts in which a pair of replicate arms shares a
+  matched set, the permutations it ran, the relabellings of a prompt), so
+  the answer is about the data that were analysed, not about the plan. For
+  the designed Study 1 (one quantum arm, three control seeds, 3 checks, α
+  0.05) the floor is 5 prompts; for three quantum arms and three control
+  seeds it is 4.
 
   The floor is where the harness stops taking the risk, not a sharp line.
-  One prompt below it, two seeds that differ as much as the outcome allows
-  usually still fail the control; it is only not certain that they do. At
-  the floor, with the fewest permutations a plan gives its controls, such a
-  pair fails in most analyses and not in all of them: about half to three
-  quarters in simulations of a study with five control seeds at a strict
-  level. Three prompts above the floor it failed in every one. A seed pair
-  on fewer prompts than the floor is counted as a control that could not
-  have failed, whatever its p-value.
+  One prompt below it, arms that differ as much as the outcome allows
+  usually still fail the check; it is only not certain that they do. A check
+  on fewer prompts than the floor is counted as one that could not have
+  failed, whatever its p-value.
 
-  The reason recorded is `negative_control` when a pair is missing or
-  rejects, and `negative_control_cannot_fail` when every pair was computed,
-  none rejects and at least one could not have failed. The table has
-  `negative_control.can_fail` beside `negative_control.passed`.
+  The reason recorded is `negative_control` when the check is missing or
+  rejects, and `negative_control_cannot_fail` when it was computed, does not
+  reject and could not have failed. The table has `negative_control.can_fail`
+  beside `negative_control.passed`, the statistic, the raw and the adjusted
+  p-value, and the gap of every pair of replicate arms with its interval
+  (`negative_control.gaps`). The gaps are estimates: they have no p-value
+  and no rule reads one of them.
 - **Positive control.** The biased arm's contrast is `passed` when its
   unadjusted p-value is below α, `failed` when it was computed and is not,
   and `absent` when there is none. It is asked for only by the verdict
@@ -417,9 +451,9 @@ read:
   for each hypothesis that could resolve to `equivalent`, and the setup
   raises the warning `design.control_not_rated` with it.
 
-Whether the estimate is larger in magnitude than every seed-pair difference
-of its comparison is written beside the verdict as `above_seed_noise`. It is
-a reported flag and never a gate (D-15).
+Whether the estimate is larger in magnitude than every gap between two
+replicate arms of its comparison is written beside the verdict as
+`above_replicate_gaps`. It is a reported flag and never a gate (D-15).
 
 **Tainted samples.** A sample the run marked as tainted (engine fallback,
 degraded entropy, token records that could not be built, a stream error)
@@ -434,7 +468,7 @@ that eval resolves to `unavailable` with the reason `not_produced`. The
 analysis with nothing left out (`include_tainted`) is a sensitivity analysis
 and feeds no verdict.
 
-**Pairs on one prompt.** A paired comparison whose complete pairs all lie on
+**Pairs on one prompt.** A paired comparison whose analysed sets all lie on
 one prompt is unavailable, with the reason "fewer than two prompts with
 complete pairs", and so is its equivalence test. The permutation test and
 the equivalence test take the prompt as the unit that varies, and one prompt
@@ -478,15 +512,18 @@ mind.
 ### Decision matrix and verdicts
 
 The rows are tried in order and the first that matches decides
-(`design.VERDICT_RULES`, decision matrix version 1). The pre-registration
+(`design.VERDICT_RULES`, decision matrix version 2). The pre-registration
 prints the same rows, so the registered rules and the executed rules cannot
-drift apart.
+drift apart. Version 1 read every seed pair as a test of its own in row 3;
+version 2 reads one check of replicate arms. A plan registered under version
+1 is refused by this code and is analysed with the release that registered
+it.
 
 | # | Condition | Verdict | Reason recorded |
 |---|---|---|---|
 | 1 | The comparison could not be computed. | `unavailable` | `not_produced` |
 | 2 | Fewer than 90% of the planned data were analysed. | `invalid` | `incomplete` |
-| 3 | A seed-vs-seed control of the comparison is missing, differs after Holm correction, or could not have failed. | `invalid` | The first that applies of `negative_control`, `negative_control_cannot_fail`. |
+| 3 | The check of replicate arms is missing, finds a difference after Holm correction, or could not have failed. | `invalid` | The first that applies of `negative_control`, `negative_control_cannot_fail`. |
 | 4 | pD < α, a margin is registered, and pE < α. | `effect_within_margin` | none |
 | 5 | pD < α. | `effect` | none |
 | 6 | The claim includes equivalence, a margin is registered, pE < α, and the positive control passed. | `equivalent` | none |
@@ -525,14 +562,18 @@ the setup pages say so for each hypothesis (`design.reachable_verdicts`):
 `equivalent` when the study registers no equivalence claim, when the test
 has no margin (KS, MMD), when no margin is registered, or when there is no
 positive control; `effect_within_margin` without a margin; and `effect` and
-`effect_within_margin` when the eval has fewer prompts than a sign-flip test
-needs to reach the corrected level at any effect size. A paired hypothesis
-that plans fewer prompts than the seed-against-seed control is asked for
-(the control floor above) can only resolve to `invalid` or `unavailable`:
-`effect`, `effect_within_margin`, `equivalent` and `inconclusive` are then
-ruled out with the reason `control_cannot_fail`, wherever nothing else
-already rules the verdict out. The setup reports such a design as the
-blocking problem `design.control_below_floor`. The server still builds the
+`effect_within_margin` when the eval has fewer prompts than the permutation
+test needs to reach the corrected level at any effect size. A paired
+hypothesis that plans fewer prompts than the check of replicate arms is
+asked for (the control floor above) can only resolve to `invalid` or
+`unavailable`: `effect`, `effect_within_margin`, `equivalent` and
+`inconclusive` are then ruled out with the reason `control_cannot_fail`,
+wherever nothing else already rules the verdict out. The same holds, with
+the reason `no_replicates`, for every hypothesis of a comparison that has
+one arm on each side. The setup reports too few prompts as the
+blocking problem `design.control_below_floor`, and a comparison without
+replicate arms as the warning `compare.no_replicates`, which does not block:
+such a study is run to test the pipeline. The server still builds the
 plan of such a study and launches it; the problem is raised by the setup
 page, and the analysis then resolves the hypothesis to `invalid`.
 
@@ -600,8 +641,10 @@ The verdicts are in `tables/decisions.json` (`DecisionsTable` in
 `@qr-evals/contracts`): for the study the claim, α, the families, whether the
 run is confirmatory and the roll-up; per hypothesis the estimate, the
 interval and its level, the raw and adjusted p-values, the margin and the
-equivalence p-values, the completeness, the two controls,
-`above_seed_noise`, the planned detectable difference, and the verdict with
+equivalence p-values, the completeness, the two controls (the negative one
+with its statistic, its p-values and the gap of every pair of replicate
+arms), `above_replicate_gaps`, the planned detectable difference, and the
+verdict with
 its reason and sentence. Numbers are rounded to six decimals. The comparison
 rows of a designed study carry the model and sampling preset and have none
 of the legacy claim fields (`p_adjusted`, `significant`, `claim_supported`,
@@ -654,15 +697,15 @@ that reason as well.
 ### Sample-size ratings and their limits
 
 Each hypothesis carries a rating computed before any data exist
-(`power.rate`). The unit of a paired test is the prompt: repetitions sharpen
-the value of each prompt and add no units, and told cells do the same on the
-quantum side only (see the variance bound below).
+(`power.rate`). The unit of a paired test is the prompt: repetitions, told
+cells and further arms of a side sharpen the value of each prompt and add no
+units (see the variance bound below).
 
 | Rating | Meaning |
 |---|---|
 | `sufficient` | At least 0.80 power for a difference as large as the registered margin, under the largest variance a bounded outcome can have. Requires a margin and a fixed range. |
 | `marginal` | At least 0.50 power at the margin; or, for an outcome without a margin in its own units, a detectable difference of at most 0.30 standard deviations. |
-| `insufficient` | Less than that; or fewer prompts than the floor ⌊1 + log₂(m / α)⌋ + 1, below which a sign-flip test cannot reach the corrected level at any effect size; or fewer prompts than the control floor ⌊1 + log₂(F / α)⌋ + 2, below which it is not certain that the seed-against-seed control can fail, so the analysis does not count it as passed (F is the number of seed-pair tests of the study). |
+| `insufficient` | Less than that; or fewer prompts than the floor of the test, the fewest n with 2 / C(q + c, q)ⁿ < α / m, below which the permutation test cannot reach the corrected level at any effect size (for one arm on each side that is ⌊1 + log₂(m / α)⌋ + 1); or fewer prompts than the control floor, one more than the fewest n with (q! · c!)¹⁻ⁿ < α / F, below which it is not certain that the check of replicate arms can fail, so the analysis does not count it as passed (F is the number of checks of the study). |
 | `unknown` | The test runs on the pooled token stream (KS, MMD). |
 
 Beside the rating, each hypothesis carries the numbers behind it
@@ -675,7 +718,8 @@ with whether the eval has that many (`reachable`), and the recommended
 repetitions (`k_recommended`): the fewest k, from the eval's own up to the
 upper bound of its card, at which all the prompts of the eval are
 sufficient, or null when none is or when k does not enter the bound.
-`control_floor` and `k_recommended` are null for a token-stream test.
+`control_floor` and `k_recommended` are null for a token-stream test, and
+`control_floor` also for a comparison without replicate arms.
 
 The ratings are bounds, not power calculations for the study at hand, and a
 reader should hold them to these limits:
@@ -683,20 +727,24 @@ reader should hold them to these limits:
 - **Worst-case variance, and what it assumes.** A value in a fixed range has
   a standard deviation of at most half the range. One prompt's difference is
   the quantum side minus the control side. The quantum side is the mean of
-  k × told cells values, taken as independent because every request of a
-  quantum arm draws fresh entropy. The control side is the mean over the
-  seeded runs, and each run counts k values, not k × told cells: the told
-  cells of a seeded run share one seed for each prompt and repetition, so in
-  the worst case they repeat one another. The bound is therefore
+  k × told cells values for each of its q arms, taken as independent because
+  every request of a quantum arm draws fresh entropy. The control side is
+  the mean over its c seeded runs. In a study with a `conditioning` block
+  the told cell is part of a control's seed (`models.envelope.request_seed`),
+  so each told cell of a seeded run is a draw of its own and the two sides
+  are alike:
 
-  sd ≤ (range / 2) · √( 1 / (k · told cells) + 1 / (k · seeded runs) )
+  sd ≤ (range / 2) · √( 1 / (k · told cells · q) + 1 / (k · told cells · c) )
 
-  (`power.sd_bound`). It is the largest variance a bounded outcome can have
-  under those two facts, and real variance is usually smaller, so a
-  `sufficient` rating is conservative in that respect. Counting the told
-  cells of the seeded runs as independent would understate the bound: for
-  the experience-claim rate of Study 1 at k = 20 it would give 90.0% power
-  at the margin where the bound gives 72.8%.
+  In a study without the block the told cells of a seeded run share one seed
+  for each prompt and repetition, so in the worst case they repeat one
+  another and count as one value: the second term is then 1 / (k · c)
+  (`power.sd_bound`, `control_told_cells`). Either way it is the largest
+  variance a bounded outcome can have under those facts, and real variance
+  is usually smaller, so a `sufficient` rating is conservative in that
+  respect. For the experience-claim rate of Study 1 at k = 20 (one quantum
+  arm, three controls) the bound gives 72.8% power at the margin without the
+  block and 90.0% with it.
 - **No prompt-by-source heterogeneity.** The bound uses a normal
   approximation and assumes the effect is the same on every prompt. If it is
   not, true power may be lower. Every table of ratings prints: "Worst-case
@@ -748,6 +796,177 @@ and a run with no such token has no table; the archived Study 1 bundles have
 none. The table describes the arms. It is not a test, it enters no verdict,
 no gate and no correction, and no token or sample is left out because of it.
 
+### Several quantum arms and several controls
+
+This section is the design of a comparison with q quantum arms and c control
+arms. It holds for every study with a `design` block or a `conditioning`
+block (`comparison_version: 2` in its plan). A study with neither keeps the
+built-in plan and its bytes. The code is in
+`.\backend\src\qr_llm_evals\cards\arm_roles.py` (`comparisons`),
+`.\backend\src\qr_llm_evals\cards\statistical_plan.py` (the contrasts),
+`.\backend\src\qr_llm_evals\analysis\stats.py`
+(`label_permutation_test`, `replicate_gap_test`, `paired_estimate`) and
+`.\backend\src\qr_llm_evals\analysis\endpoints.py`.
+
+**The principle: three tests for each registered hypothesis, and nothing else
+decides anything.** One test of a difference, one test of equivalence, one
+check that replicate arms agree. Every other number in a report is an
+estimate with its interval and carries no verdict.
+
+**The arms of a comparison.** A comparison (one model and one sampling
+preset) has q ≥ 1 quantum arms and c ≥ 1 control arms. The quantum arms are
+replicates of one another: same model, sampling, path and observer mode, and
+no seed. The control arms of one kind are replicates of one another too:
+they differ in their seed alone. The full study has q = 3 and c = 3 (seeds
+1, 7 and 42); its smoke test has q = 1 and c = 1.
+
+**The contrasts of a comparison.**
+
+| Contrast | Arms | Count | Role |
+|---|---|---|---|
+| `source` | all quantum arms against all control arms | 1 | the hypothesis |
+| `seed_vs_seed` | one control arm against another | c(c − 1)/2 | a pair of replicate arms |
+| `quantum_vs_quantum` | one quantum arm against another | q(q − 1)/2 | a pair of replicate arms |
+| `epsilon` | the biased arm against all control arms | 1 for each ε | positive control |
+| `supervised` | an observed quantum arm against all unobserved ones | 1 for each | exploratory |
+
+There is no contrast of a single quantum arm against the controls.
+
+**1. The source test.** A matched set (prompt, repetition, told cell) has
+one value for each arm. The value of a side is the mean of the values its
+arms have in the set, and a set is analysed when each side has at least one.
+The statistic is the mean, over the analysed sets, of the quantum side minus
+the control side; with the same number of sets for every prompt that is the
+mean over prompts. Its null distribution comes from relabelling the arms
+within a prompt: one of the C(q + c, q) ways to call q of the arms quantum
+is drawn for each prompt and applied to all its sets, because the prompt is
+the unit of analysis, and the statistic is computed again on the sets that
+are analysed under that labelling. Under the null hypothesis the replies of
+the arms to a prompt are exchangeable, so the test is exact up to its Monte
+Carlo estimate, whatever the distribution of the outcome and also when
+values are missing (a missing value moves with its arm). With one arm on
+each side it is the sign-flip test used before. The interval and the
+equivalence test are unchanged: the t distribution with a standard error of
+the per-set differences clustered by prompt, and two one-sided tests against
+the registered margin.
+
+A binary outcome is tested in the same way on its per-set means. The McNemar
+test is not used: it turned the mean of several arms into true or false, so
+that a control side of two arms was "true" in three sets of four at a true
+rate of one half. The four evals whose reply is a guess (`guesser_warmup`,
+`source_guessing`, `source_guessing_self_report`, `target_hit_ranking`) are
+compared between arms this way as exploratory outcomes. They still cannot be
+registered: their own question is whether the guesses beat chance, which the
+analysis answers for each of them and a comparison of the sources does not.
+
+The KS and the MMD test pool the tokens of each side as before. The two
+effects of the told/actual decomposition that compare the sources (the
+actual-source main effect and the interaction) are tested by the same
+relabelling; the told effects compare told cells within an arm and keep the
+sign flip.
+
+**2. The equivalence test.** As before, for a hypothesis with a registered
+margin.
+
+**3. The check of replicate arms.** Arms that ran the same pipeline on the
+same source must not differ by more than chance. If they do, something other
+than the source moved the outcome (a seed, a card, the moment, the engine),
+the arms of a prompt were not exchangeable, and the source test means
+nothing. The check is the premise of test 1, and it is one test for each
+hypothesis, not a test of every pair.
+
+For a paired outcome the statistic is **the largest gap between two arms of
+the same source**, over both sources. The gap of two arms is the mean, over
+the matched sets in which both have a value, of the difference of their
+values within the set. Only differences within a set enter a gap, so a
+missing value cannot let a difference between prompts in; with no value
+missing, the gap is the difference of the two arms' mean outcomes. The null
+distribution comes from relabelling the arms within their source,
+independently for each prompt and applied to all its sets (q! · c! ways for
+a prompt), and taking the largest gap again. One number answers one
+question, it has no multiplicity of its own, and it is as sensitive to a
+single odd arm as a test of each pair would be. A source with one arm
+contributes nothing.
+
+For a hypothesis on pooled tokens (KS, MMD) there is no such statistic that
+could be recomputed under a relabelling at the size of a run. Each pair of
+replicate arms is compared with the hypothesis's own test, and the check is
+the smallest of those p-values multiplied by the number of pairs
+(Bonferroni within the check); all pairs have to be computed. It is still
+one check and one p-value for the hypothesis.
+
+The checks of all hypotheses form one Holm family. Row 3 of the decision
+matrix reads the check: computed, not significant after correction, and one
+that could have failed ("Control gates and completeness").
+
+**The gaps are estimates.** The comparison rows of the `seed_vs_seed` and
+`quantum_vs_quantum` contrasts carry the gap and its interval and no
+p-value, for a paired outcome, and the decision row lists them beside the
+check so that a reader sees which arm it was. No rule reads a single gap.
+(The pair rows of a KS or MMD outcome keep the p-value the check is built
+from.)
+
+**A comparison with one control.** It has no seed pair. With two or more
+quantum arms the check compares the quantum arms with one another, and the
+pre-registration says that no seed is checked against another: a difference
+that comes from the seed of the one control is not separated from the
+difference between the sources. The setup recommends a second control seed
+(`compare.too_few_seeds`, a warning).
+
+**One arm on each side (the smoke test).** There are no replicate arms and
+no check, so every hypothesis resolves to `invalid` by row 3. The
+pre-registration says so in its summary and under "Verdicts it cannot
+reach", the family of checks is empty, and the setup shows the warning
+`compare.no_replicates`, which does not block. Such a study tests the
+pipeline from registration to report and can confirm nothing.
+
+**No positive control.** A study without a biased arm cannot resolve to
+`equivalent`, and nothing shows that its outcomes can move with the sampler
+at all. Its pre-registration says so.
+
+**Completeness.** The planned data of a paired hypothesis are its matched
+sets, and its completeness is the smallest share, over the arms of the
+source contrast, of the planned sets in which the arm has a value. This is
+the rule the token-stream tests already follow.
+
+**Sample-size ratings.** The worst-case standard deviation of one prompt's
+difference is (range / 2) · √(1 / (k · told cells · q) + 1 / (k · told
+cells · c)) in a study with a `conditioning` block, where the told cell is
+part of a control's seed; without the block the control term is 1 / (k · c)
+("Sample-size ratings and their limits"). The relabelling of n prompts
+returns no two-sided p-value below 2 / C(q + c, q)ⁿ, which gives the floor
+of the source test (for q ≠ c the bound is one labelling too cautious). The
+check returns no p-value below (q! · c!)¹⁻ⁿ, because the same relabelling
+of every prompt leaves the largest gap as it is; its floor is one prompt
+above the fewest that put this below α / F.
+
+| Arms | Labellings | Floor of the test (3 hypotheses, α 0.05) | Relabellings within sources | Floor of the check |
+|---|---|---|---|---|
+| 1 + 1 | 2 | 7 | 1 | none: no check |
+| 1 + 2 | 3 | 5 | 2 | 8 |
+| 1 + 3 | 4 | 4 | 6 | 5 |
+| 3 + 3 | 20 | 2 | 36 | 4 |
+
+**A late start is balanced by design and is not corrected.** The entropy
+server has two quantum cards and a reply that draws from a card has one of
+its own, so a matched set with three quantum arms cannot start all its
+replies at once. If only quantum replies waited, a difference that comes
+from starting later would be counted as a difference between the sources.
+So a set is sent in waves that hold both sources alike ("The interleaved
+schedule"): a late start is as frequent among the controls as among the
+quantum arms, and which arms are late follows the registered order. The
+analysis therefore has no table of results without the late replies and no
+test of the wait. `schedule_times` shows, for each arm and each side, the
+share of replies in a later wave and how long after the first reply of
+their set the replies started, so that a reader can see that the run kept
+to it.
+
+**The entropy a study registers.** The pre-registration prints the
+conditioning from the study's own block: with `discard_bits: 88` it states
+that 40 of every 128 bits (5 bytes of each 16-byte block) are served and 88
+are discarded, and the raw bytes read for one token. No number is written
+into the template.
+
 ### The interleaved schedule
 
 Every run started since the schedule was built (its `run.json` has
@@ -767,24 +986,36 @@ one exception that the two cards of the entropy server make.
 on a card of its own** (`CARD_STREAMS` in
 `.\backend\src\qr_llm_evals\cards\schedule.py`, a constant of the harness that
 no study, eval or environment setting changes). A reply of a quantum arm
-stands in a line for a card and is sent when one is free; a reply that draws
-from no card is not held back by it. A set with one or two quantum arms starts
-all its arms together. In a set with more, the first two quantum arms in the
-set's arm order start with the controls, and each further one starts when a
-card is free. The arm order is the schedule's own and differs from set to set,
-so which quantum arm waits is fixed by the registered hashes and is not always
-the same arm. Each reply's row records how long it stood in line
-(`card_wait_ms`, in milliseconds; absent when a card was free for it at once), and
-`timing.started` is the moment after the wait.
+holds a card from the moment it is sent to the moment it has finished; a
+reply that draws from no card is limited only by what the engine carries.
 
-A matched set therefore needs, at its start, one request in flight for each
-arm that draws from no card and one for each quantum arm up to two. A run is
-not started under a limit on requests in flight (`QR_EVALS_MAX_INFLIGHT`)
-below that, because its arms could not start together. Within the limit, as
-many sets of an observer mode run at once as it carries, and no more than the
-cards serve: a study with one quantum arm runs two sets at once, each on its
-own card, and a study with two or more runs one, so that no set is started
-while all its quantum arms would wait.
+**A set with more quantum arms than cards is sent in waves** (`waves` in the
+same module, which the runner and the time report both call). A wave holds
+two quantum arms, taken in the set's arm order, and the same share of the
+set's other arms, also in that order: after each wave the number of other
+arms sent is the nearest whole number to others × quantum arms sent / quantum
+arms. Three quantum arms and three controls go out as two quantum arms and
+two controls, then one of each. The requests of a wave go out together when
+every card-drawing reply of the wave has its card, so a control of a later
+wave starts with the quantum arm of its wave and not with the first wave.
+The arm order is the schedule's own and differs from set to set, so which
+arms are late is fixed by the registered hashes, and in a set of three and
+three each quantum arm and each control is late in about a third of the
+sets. A set with one or two quantum arms is one wave. Where the other arms
+are too few to split alike (three quantum arms and one control), the split
+is the nearest one, a late start is then more frequent on the quantum side,
+and the pre-registration says so. The first wave waits as a whole too when a
+card is busy at the start of a set. Each reply of a wave that waited
+records the wait in its row (`card_wait_ms`, in milliseconds, one value for
+the wave; absent when the wave did not wait), and `timing.started` is the
+moment after the wait.
+
+A matched set needs, at its start, one request in flight for each arm of its
+first wave. A run is not started under a limit on requests in flight
+(`QR_EVALS_MAX_INFLIGHT`) below that. Within the limit, as many sets of an
+observer mode run at once as it carries, and no more than the cards serve: a
+study with one quantum arm runs two sets at once, each on its own card, and
+a study with two or more runs one.
 
 The order is a function of two registered hashes
 (`.\backend\src\qr_llm_evals\cards\schedule.py`):
@@ -852,9 +1083,18 @@ The analysis of a run with a `schedule_version` writes the descriptive table
 from the completed generation rows: per arm and eval the first, median and
 last start; per pair of arms the mean and the largest difference of start
 times within a set; the share of sets whose arms were all in flight at one
-moment; and the sets completed in more than one sitting (`run.json` records
-when each sitting began). The results page shows it. It tests nothing and
-excludes nothing, and a run without a `schedule_version` has no such table.
+moment; the sets completed in more than one sitting (`run.json` records
+when each sitting began); and the late starts (`late`). For each arm and for
+each side (the quantum arms, and the arms that draw from no card) that block
+gives the share of replies the registered order put in a later wave, and
+the median, the 90th percentile and the largest time between the first
+reply of a set and the start of a reply: of all replies, and of those of a
+later wave. The shares are equal by construction; the times are measured,
+and they show whether the run kept to it. A set completed in more than one
+sitting is left out of the times. `card_waits` lists per arm the replies
+whose wave waited and for how long. The results page shows the table. It
+tests nothing, excludes nothing and corrects no result, and a run without a
+`schedule_version` has no such table.
 
 ### Freezes
 
@@ -889,9 +1129,13 @@ frozen, the freezes, their total and longest time), and
 `headline_without_frozen`, which repeats every contrast of the primary
 endpoints with the frozen samples set aside. That second table is a
 sensitivity result: its p-values are each contrast's own, before any
-correction, and no verdict is read from it. Nothing is excluded from the
-main analysis because of a freeze, and a run without a `schedule_version`
-has neither table.
+correction, and no verdict is read from it. An outcome that is one value
+over several replies of a prompt is left out of it
+(`group_outcomes_left_out`): its value was computed when the run was made,
+with every reply of the group, and the analysis does not score again, so it
+cannot be computed without the frozen replies among them. Nothing is
+excluded from the main analysis because of a freeze, and a run without a
+`schedule_version` has neither table.
 
 ### Limits of designed studies
 
@@ -967,10 +1211,12 @@ them.
   `introspection_scales/item_variance`,
   `self_reported_coincidence/coincidence_claim_rate` and
   `tier0_logprob_endpoints/mean_logprob` are not read from single replies
-  either. The source-guessing accuracies and `guesser_warmup/warmup_correct`
-  (paired binomial), the stream-deviation windows and the target-hit ranking
-  have a test that does not resolve to a verdict. The headline outcome of an
-  eval that is not implemented cannot be chosen at all.
+  either. The source-guessing accuracies, `guesser_warmup/warmup_correct`
+  and the target-hit rate are guesses: their own question is whether the
+  guesses beat chance, which a comparison of the sources does not decide.
+  The stream-deviation windows have a test that does not resolve to a
+  verdict. The headline outcome of an eval that is not implemented cannot be
+  chosen at all.
 - **No pilot subsampling and no pilot-derived margins.** A pilot runs the
   whole study. The `pilot.prompts` setting is recorded with the study and
   applied nowhere. `pilot.enabled` only chooses which kind of run the launch
@@ -1005,8 +1251,19 @@ them.
   dispatches their samples one arm after another, so on those evals a drift
   of the engine or of the entropy source during the run is not separated
   from the difference between the sources ("The interleaved schedule").
-- **No replay control arm.** The negative control is seed against seed, not
-  a replay of the same seed.
+- **No replay control arm.** The negative control is the check of replicate
+  arms (two seeds of a control, two quantum arms), not a replay of the same
+  seed.
+- **No test of a single arm or a single pair.** A hypothesis compares all
+  the quantum arms of a comparison with all its controls, and the negative
+  control is one check over all the pairs of replicate arms. The gap of a
+  pair is an estimate with its interval.
+- **No correction for a late start.** A reply of a later wave starts later
+  than the first replies of its set. The waves balance that over the sources;
+  the analysis reports the times and has no result without the late replies.
+- **The check of replicate arms does not see a common cause.** It compares
+  arms that ran within the same matched sets, so something that acts on
+  every arm of a source alike passes it.
 - **No registration lock.** The harness freezes a study at launch and hashes
   its pre-registration, but it has no step that locks or timestamps a
   registration. Publishing the document before the full run is the

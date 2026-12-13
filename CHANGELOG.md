@@ -6,6 +6,43 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- A comparison may hold any number of quantum arms and of control seeds, and
+  three tests decide a hypothesis of a study with a `design` or a
+  `conditioning` block (decision matrix version 2, `comparison_version: 2`
+  in the plan). The source test holds all the quantum arms against all the
+  controls and permutes the arm labels within a prompt, which is exact under
+  the null hypothesis; a binary outcome is tested the same way and the
+  McNemar test is gone from such a study. The negative control is one check
+  of replicate arms for each hypothesis: the largest gap between two arms of
+  one source (two seeds of a control, two quantum arms), with one Holm
+  family over the checks. The gap of every pair is reported with its
+  interval and without a p-value. Completeness counts the arm with the
+  fewest values. A plan registered under matrix version 1 is refused; a
+  study with neither block keeps its plan and its bytes.
+- A designed study is no longer refused for having more than one quantum arm
+  or fewer than two control seeds. One quantum arm and one control seed (a
+  smoke test) is a valid study that can confirm nothing: every hypothesis
+  resolves to invalid, its pre-registration says so, and the setup warns
+  (`compare.no_replicates`) without blocking. The setup's comparison panel
+  sets the number of quantum arms (1 to 5) and takes one control seed.
+- A matched set with more quantum arms than the entropy server has cards is
+  sent in waves that hold both sources alike (`cards/schedule.waves`): three
+  quantum arms and three controls go out as two and two, then one and one,
+  in the set's registered arm order. A late start is then as frequent among
+  the controls as among the quantum arms. `schedule_times` reports for each
+  arm and side the share of replies in a later wave and how long after the
+  first reply of their set the replies started.
+- Sample-size ratings follow the number of arms: the variance bound is
+  (range / 2) · √(1 / (k · told cells · q) + 1 / (k · told cells · c)) in a
+  study with a `conditioning` block, where the told cell is part of a
+  control's seed, and the two floors of prompts follow the labellings and
+  the relabellings of a prompt. The designed template now runs the
+  self-referential probe at its own k = 20.
+- The table without frozen replies (`headline_without_frozen`) leaves out an
+  outcome that is one value over several replies of a prompt: its value was
+  computed with the frozen replies and cannot be computed again without
+  them. The table names the outcomes it left out.
+
 - At most two card-drawing replies are in flight at any moment of a run, each
   on a card of its own: the entropy server has two cards. A reply of a
   quantum arm stands in line for a card and is sent when one is free; a reply
