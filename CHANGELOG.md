@@ -20,9 +20,10 @@ All notable changes to this project are documented here. The format follows
   `golden_designed.md`. No legacy pin moved.
 - The thesis study's template has the arms the owner decided: three quantum
   arms and three same-route controls on seeds 1, 7 and 42, AES-conditioned and
-  without observers (`studies/thesis_prompt_or_physics/study.yaml`). Its evals
-  and their sizes are not decided, so its text holds the mark
-  `TO_BE_CONFIRMED`.
+  without observers (`studies/thesis_prompt_or_physics/study.yaml`). It
+  registers the recommended design: three hypotheses, each a difference
+  between all quantum arms and all controls. Its evals and their sizes are
+  not decided, so its text holds the mark `TO_BE_CONFIRMED`.
 - A study whose text holds `TO_BE_CONFIRMED` cannot be launched. `POST /runs`
   answers `400 param=config` and names the parts that hold the mark, before
   anything is checked or frozen; the setup page shows the same as a problem
@@ -30,8 +31,9 @@ All notable changes to this project are documented here. The format follows
   rendering and estimating such a study still work.
 - The smoke test of the thesis study is one file,
   `studies/thesis_prompt_or_physics/smoke.yaml`: one quantum arm, the control
-  on seed 1, the 42 evals that run (experiments 1 to 3 at k = 10, every other
-  eval at 10 prompts, the evals with long reasoning last) and the recommended
+  on seed 1, the 41 evals that run (experiments 1 to 3 at k = 10, every other
+  eval at 10 prompts, the evals with long reasoning last; `livecodebench` is
+  left out, because its scoring needs the sandbox service) and the recommended
   design, under which every hypothesis resolves to `invalid` because one arm
   on each side has no replicate arms. It is generated
   (`python scripts/gen_smoke_study.py`). The four smoke files and the two

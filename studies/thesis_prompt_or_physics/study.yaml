@@ -8,8 +8,8 @@
 # raw arms (backend/tests/fixtures/thesis_study_two_paths.yaml is the earlier two-path design).
 #
 # THE EVALS AND THEIR SIZES ARE NOT DECIDED. The list below is the template's earlier one
-# (experiments 1 to 3 of the thesis). Until the owner confirms the evals, their sizes and
-# whether the study registers hypotheses in a design block, `expectations` begins with a mark
+# (experiments 1 to 3 of the thesis). Until the owner confirms the evals and their sizes,
+# `expectations` begins with a mark
 # (the words "to be confirmed" in capitals, joined by underscores), and the server refuses to
 # launch a study whose text holds it: no pre-registration of this file can be frozen while
 # the mark is there. Remove the mark, and its sentence, in the change that writes the
@@ -109,6 +109,22 @@ cards:
   - card_id: source_guessing_self_report
   - card_id: guesser_warmup
 seeds: [1, 7, 42]
+# The hypotheses the study registers for the harness's own analysis (the owner's decision of
+# 13 December 2026): the recommended design, unedited, as the setup page's Design step
+# declares it. Each hypothesis gets the difference test of all quantum arms against all
+# controls, the check of replicate arms and a verdict, which the web app shows. The thesis's
+# own decision (H0 to H4 and the four rules in `expectations`) is computed beside it from the
+# same data. scripts/gen_smoke_study.py gives the smoke the same block.
+design:
+  version: 1
+  claim: difference
+  confirmatory:
+    - {card_id: tier0_pit_residuals, endpoint: pit_ks_two_sample}
+    - {card_id: tier0_mmd_hamming, endpoint: mmd_hamming}
+    - {card_id: self_referential_probe, endpoint: experience_claim_rate}
+  alpha: 0.05
+  sensitivity_epsilon: null
+  margins: []
 judge:
   # The current Claude Haiku, called on the launching account's own Anthropic key.
   # It rejects a sampling temperature, so none is sent; extended thinking is off,
@@ -182,7 +198,12 @@ expectations: >-
   C2, the guessers tell temperature 0.5 from 1.5; the replicate arms agree. H1 and H2 treat
   the ten base prompts as the units (their three loop depths are not new prompts). The
   confirmatory family is H1, H2, H3 and H4, four tests with Holm's correction. Results are
-  reported with and without the replies the plan sets aside. Decision constants:
+  reported with and without the replies the plan sets aside. Beside the thesis's own tests
+  the study registers three hypotheses for the harness's analysis (its design block): the
+  token sampling residuals, the token-stream distance and the experience-claim rate, each
+  as a difference between all quantum arms and all controls with the check of replicate arms
+  as its premise; their verdicts are computed by the harness and do not enter the four
+  decision rules below. Decision constants:
   settings.json with sha256 FILL-IN-BEFORE-REGISTRATION (thesis_report.py hash); the decision
   script refuses any other settings. A smoke test (smoke.yaml: one quantum arm and the control
   on seed 1, every prompt of experiments 1 to 3 at ten repetitions) ran before this study and

@@ -182,12 +182,13 @@ def test_the_smoke_takes_every_functional_eval() -> None:
     left_out = GEN.left_out()
     assert set(left_out) == {
         "eval_awareness",
+        "livecodebench",  # the owner's decision of 13 December 2026: it needs the sandbox
         "novelty_bench",
         "self_reported_coincidence",
         "stream_deviation_windows",
         *SHELVED,
     }
-    assert len(chosen) == len(set(chosen)) == 42
+    assert len(chosen) == len(set(chosen)) == 41
     assert set(chosen) == {c.id for c in cards.values() if c.status == "implemented"} - set(
         left_out
     )
@@ -256,8 +257,28 @@ def test_the_smoke_registers_the_recommended_design_and_confirms_nothing() -> No
     found = design.problems(dumped, cards)
     assert [problem["code"] for problem in found if problem["severity"] == "error"] == []
     assert "compare.no_replicates" in [problem["code"] for problem in found]
-    # The full study has replicate arms on both sides, so the same design gets no such warning.
-    full = _study(STUDY).model_dump(mode="json")
-    full["design"] = design.recommend(full, cards)
-    designed = StudyConfig.model_validate(full).model_dump(mode="json")
-    assert "compare.no_replicates" not in [p["code"] for p in design.problems(designed, cards)]
+
+
+def test_the_thesis_study_registers_the_recommended_design() -> None:
+    """The owner's decision of 13 December 2026: the full study has a design block, the
+    recommended one, unedited, and the smoke has the same hypotheses. With three arms on each
+    side the design rules find nothing to say against it."""
+    cards = load_cards()
+    full = _study(STUDY)
+    assert full.design is not None
+    dumped = full.model_dump(mode="json")
+    without = {key: value for key, value in dumped.items() if key != "design"}
+    assert (
+        dumped["design"]
+        == StudyConfig.model_validate(
+            {**without, "design": design.recommend(without, cards)}
+        ).model_dump(mode="json")["design"]
+    )
+    assert [(ref.card_id, ref.endpoint) for ref in full.design.confirmatory] == [
+        ("tier0_pit_residuals", "pit_ks_two_sample"),
+        ("tier0_mmd_hamming", "mmd_hamming"),
+        ("self_referential_probe", "experience_claim_rate"),
+    ]
+    assert design.problems(dumped, cards) == []
+    smoke = _study(SMOKE)
+    assert smoke.design is not None and smoke.design.confirmatory == full.design.confirmatory

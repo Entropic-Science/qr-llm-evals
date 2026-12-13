@@ -8,8 +8,9 @@ alone. This folder ranks every eval (`priorities.yaml`) and prices study files a
 **What changed on 13 December 2026.** The owner decided the arms of the full study: three
 quantum arms and three same-route controls on seeds 1, 7 and 42, AES-conditioned at a
 discard of 88 bits. The battery runs on those same six arms, in the same study file
-(`../study.yaml`). Which evals it holds, and at what sizes, is not decided: the template
-carries a mark for that, and the server refuses to launch it while the mark is there. The
+(`../study.yaml`), which registers three hypotheses in a design block. Which evals it
+holds, and at what sizes, is not decided: the template carries a mark for that, and the
+server refuses to launch it while the mark is there. The
 smoke test is one file, `../smoke.yaml`. The four smoke files and the two battery options
 that used to be here are removed: nobody runs them, and their arms (one quantum arm and
 two controls on seeds 7 and 42) are not the study's.
@@ -105,11 +106,11 @@ estimate of a reply's length except for the five evals the canary measured):
 
 | File | Arms | Generated | Read | GPU time | Judge calls | Raw bytes read | Draws |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `../smoke.yaml` | 1 + 1 | 4.23 M | 3.56 M | 21.9 h | 4,620 | 65 GB | 4.23 M |
+| `../smoke.yaml` | 1 + 1 | 3.43 M | 3.42 M | 17.8 h | 4,620 | 53 GB | 3.43 M |
 | `../study.yaml` as the template stands (experiments 1 to 3) | 3 + 3 | 10.24 M | 16.13 M | 70.7 h | 27,000 | 157 GB | 10.24 M |
 
-Every number is an estimate. Three evals with long reasoning (`aime2026`, `gpqa_diamond`,
-`livecodebench`) are 0.9 M of the smoke's 2.1 M generated tokens per arm; they run last.
+Every number is an estimate. The two evals with long reasoning (`aime2026`, `gpqa_diamond`)
+are 0.5 M of the smoke's 1.7 M generated tokens per arm; they run last.
 A draw is one request to the entropy server, one for every generated token of an arm that
 draws there. The entropy server writes a provenance line for every draw and keeps a fixed
 number of lines, so a study must make fewer draws than its log holds
@@ -156,31 +157,28 @@ smoke that ran four streams prices a study that runs three without a correction.
 | `novelty_bench` | It runs through Inspect, which fetches its dataset while the run is under way, and the server runs offline; its group outcome is not built. |
 | `self_reported_coincidence`, `stream_deviation_windows` | They need a supervised session, and the smoke and the study run without observers. |
 | `target_hit_ranking` | Shelved: no run can produce its outcomes (`cards/shelved.py`). |
-
-`livecodebench` is in the smoke with a condition: its replies are scored in the sandbox
-service of the server, which must be running with the current worker. If it is not, the
-replies are stored without a score, the run pauses after enough of them, and a resume
-scores them. It is the last eval of the file, so nothing waits behind it.
+| `livecodebench` | Its replies are scored in the sandbox service of the server, and no reply of it has been scored on the real engine. The owner left it out of the smoke on 13 December 2026. `studies/registry_canary_long.yaml` still runs it, at two prompts. |
 
 What every eval needs on the server (its dataset, packages, checkpoints, services) and what
 a run produces for each of its outcomes is in `docs/EVAL_REQUIREMENTS.md`.
 
-## Why the quantum comparisons were sealed, and what the smoke changes
+## The smoke's numbers are not sealed
 
 The earlier plan ran every smoke on the control arms only, so that no quantum data on the
 thesis prompts existed before the registration, and the two report scripts
 (`thesis_report.py smoke`, `battery_report.py`) keep the quantum comparisons in `sealed/`
 until the predictions of every researcher and stakeholder are on record.
 
-The smoke now has a quantum arm, by the owner's decision, because it has to test the path a
-real study takes. Two things follow, and both are written into the study's expectations:
+The smoke now has a quantum arm, because it has to test the path a real study takes, and
+the web app shows every table of a run to its host, the quantum comparisons included. The
+owner decided on 13 December 2026 that this is accepted and that nothing is hidden. What
+keeps the full study clean is written into its expectations:
 
 - The smoke confirms nothing. One arm on each side has no replicate arms, so every
   registered hypothesis resolves to `invalid`, whatever the numbers are.
-- The web app shows every table of a run to its host, the quantum comparisons included.
-  Nothing there is sealed. Whoever wants the predictions to be independent of the smoke's
-  numbers records them before the smoke's results are opened, or reads the smoke through
-  the two report scripts, which seal.
+- The decision constants (`../settings.json`) were fixed before the smoke and are not changed
+  by it.
+- The full study draws fresh quantum numbers. Only its control on seed 1 repeats the
+  smoke's replies, where it asks the same prompt with the same draw size and token limit.
 
-The decision constants (`../settings.json`) were fixed before the smoke and are not changed
-by it.
+The two report scripts still seal, for whoever wants to read a smoke that way.
