@@ -1,9 +1,17 @@
 """Append-only JSONL artifacts and the resume set (spec §2.5, D-4).
 
-Writers only ever *append*; a file is flushed after every line and
-``fsync``-ed on close (and on :meth:`JsonlWriter.sync`), so a killed process
-loses at most the line it was writing. Readers are tolerant of exactly that:
-a truncated final line is skipped, never fatal, so a crashed run can resume.
+Writers only ever *append*. The rows of one call are written in one write,
+flushed, and ``fsync``-ed on close (and on :meth:`JsonlWriter.sync`), so a
+killed process loses at most the rows it was writing. A file whose last line
+was cut that way gets a line break before the next row, so the row that
+follows is not joined to the fragment and lost with it.
+
+Readers are tolerant of exactly that: a last line that cannot be read is being
+written or was cut by a crash, and is skipped. A line that cannot be read
+anywhere else is a damaged row. It is skipped too, because nothing can be
+read from it, but never silently: the reader logs it once and hands its line
+number to a caller that asks (:func:`iter_jsonl`), and the health summary of a
+run counts such lines (``store/health.py``).
 
 Resume follows the ``item_key`` pattern of qr-llm-research: the runner reads
 ``generations.jsonl`` back and skips every ``sample_ref`` that is already
@@ -18,7 +26,9 @@ they were.
 from __future__ import annotations
 
 import json
+import logging
 import os
+import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
@@ -27,6 +37,8 @@ from typing import IO, Any, TypeVar
 from pydantic import BaseModel
 
 from qr_llm_evals.cards.result_checks import FINAL_JUDGE_STATUSES
+
+logger = logging.getLogger("qr_llm_evals.store")
 
 T = TypeVar("T")
 
@@ -94,22 +106,31 @@ class JsonlWriter:
     def _handle(self) -> IO[str]:
         if self._fh is None:
             self.path.parent.mkdir(parents=True, exist_ok=True)
+            cut = ends_mid_line(self.path)
             self._fh = open(self.path, "a", encoding="utf-8", newline="\n")  # noqa: SIM115
+            if cut:
+                # A crash cut the last line. End it, so the next row starts a line
+                # of its own; the fragment stays in the file and is reported.
+                self._fh.write("\n")
         return self._fh
 
     def append(self, row: RowLike) -> None:
-        line = encode_line(row)  # encode first: a bad row must not leave a partial line
-        fh = self._handle()
-        fh.write(line)
-        fh.flush()
-        self.lines_written += 1
+        self.extend((row,))
 
     def extend(self, rows: Iterable[RowLike]) -> int:
-        n = 0
-        for row in rows:
-            self.append(row)
-            n += 1
-        return n
+        """Append ``rows`` in one write; returns how many were written.
+
+        Every row is encoded before anything is written, so a row that cannot
+        be written leaves none of them in the file.
+        """
+        lines = [encode_line(row) for row in rows]
+        if not lines:
+            return 0
+        fh = self._handle()
+        fh.write("".join(lines))
+        fh.flush()
+        self.lines_written += len(lines)
+        return len(lines)
 
     def sync(self) -> None:
         if self._fh is not None:
@@ -136,23 +157,75 @@ def append_jsonl(path: Path, rows: RowLike | Iterable[RowLike]) -> int:
         return writer.extend(items)
 
 
-def iter_jsonl(path: Path, *, strict: bool = False) -> Iterator[Row]:
-    """Yield decoded rows; skip blank and truncated lines unless ``strict``."""
+def ends_mid_line(path: Path) -> bool:
+    """True when the file has content and its last byte is not a line break."""
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            if fh.tell() == 0:
+                return False
+            fh.seek(-1, os.SEEK_END)
+            return fh.read(1) != b"\n"
+    except OSError:
+        return False
+
+
+#: Damaged lines this process has logged, so a file that is read many times is named once.
+_LOGGED_DAMAGE: set[tuple[str, int]] = set()
+_LOGGED_DAMAGE_LOCK = threading.Lock()
+
+
+def _note_damage(path: Path, lineno: int, unreadable: list[int] | None) -> None:
+    if unreadable is not None:
+        unreadable.append(lineno)
+    key = (str(path), lineno)
+    with _LOGGED_DAMAGE_LOCK:
+        if key in _LOGGED_DAMAGE:
+            return
+        _LOGGED_DAMAGE.add(key)
+    logger.warning(
+        "%s:%d: a line that cannot be read was skipped; the row it held is missing",
+        path,
+        lineno,
+        extra={"event": "store.damaged_line", "path": str(path), "line": lineno},
+    )
+
+
+def iter_jsonl(
+    path: Path, *, strict: bool = False, unreadable: list[int] | None = None
+) -> Iterator[Row]:
+    """Yield the rows of a file; a line that cannot be read is skipped, and said so.
+
+    A line holds a row when it is a JSON object. The last line of the file is
+    forgiven when it is not: it is being written, or a crash cut it. Any other
+    such line is a damaged row. It is logged once, and its line number is
+    appended to ``unreadable`` when the caller gives a list (the list is
+    complete once the file was read to its end). ``strict`` raises instead, on
+    the first line that is not valid JSON, wherever it is.
+    """
     if not path.is_file():
         return
+    pending: int | None = None
     with open(path, encoding="utf-8") as fh:
         for lineno, raw in enumerate(fh, start=1):
             line = raw.strip()
             if not line:
                 continue
+            if pending is not None:
+                # Another line follows: the one before was not the last.
+                _note_damage(path, pending, unreadable)
+                pending = None
             try:
                 row = json.loads(line)
             except json.JSONDecodeError as err:
                 if strict:
                     raise ValueError(f"{path}:{lineno}: malformed JSONL line") from err
+                pending = lineno
                 continue
             if isinstance(row, dict):
                 yield row
+            else:
+                pending = lineno
 
 
 def read_jsonl(path: Path, *, strict: bool = False) -> list[Row]:
@@ -250,6 +323,7 @@ __all__ = [
     "completed_refs",
     "dump_row",
     "encode_line",
+    "ends_mid_line",
     "iter_jsonl",
     "read_json",
     "read_jsonl",

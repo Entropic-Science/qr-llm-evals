@@ -160,15 +160,9 @@ def test_a_resampled_control_arm_is_probed_and_accepted() -> None:
 
 
 def test_study1_report_all_green(tmp_path: Path) -> None:
-    engine = StubEngine(n_tokens=8)
     log_dir = tmp_path / "token-log"
-    log_dir.mkdir()
-
-    def write_log(body: dict[str, Any]) -> None:
-        if body["vllm_xargs"].get("qr_token_log"):
-            engine_log_path(log_dir, body["request_id"]).write_text(LOG, encoding="utf-8")
-
-    engine.on_request = write_log
+    # The engine writes its token log, as qr-sampler does when a request asks for it.
+    engine = StubEngine(n_tokens=8, token_log_dir=log_dir)
 
     report = _run(_study1(), engine, _config(token_log_dir=str(log_dir)))
 
@@ -185,6 +179,8 @@ def test_study1_report_all_green(tmp_path: Path) -> None:
     assert report.tier0_source == "engine_log"
     assert report.epsilon_supported  # stub allowlists the per-request qr_population_mean
     assert report.measured_tps is None  # throughput probe is opt-in
+    # With the token log there, the quantum arm's rows are read: a card served them.
+    assert [(c.name, c.arm_id, c.ok) for c in report.checks] == [("quantum_card", "qrng", True)]
 
     refs = _refs(engine)
     assert all(r.startswith(REQUEST_ID_PREFIX + "/") for r in refs)
@@ -559,8 +555,9 @@ def test_throughput_probe_opt_in() -> None:
     )
     assert report.measured_tps is not None
     tp = [r for r in _refs(engine) if r.startswith(request_id("qrng", "throughput"))]
-    assert len(tp) == 4
-    assert report.measured_tps == pytest.approx(4 * 64 / 2.0)
+    # Four streams were asked for; on the quantum arm the check opens one for each card.
+    assert len(tp) == 2
+    assert report.measured_tps == pytest.approx(2 * 64 / 2.0)
     assert all(b["max_tokens"] == 64 for b in engine.requests if "/throughput/" in b["request_id"])
 
 

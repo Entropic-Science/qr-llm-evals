@@ -260,6 +260,10 @@ class Watched:
         self._on_error = on_error
         watchdog.attach(orchestrator.stop_for, lambda: orchestrator.stopped)
 
+    def start_refusals(self) -> list[str]:
+        """Why the run must not be started now (``Orchestrator.start_refusals``)."""
+        return self.orchestrator.start_refusals()
+
     def run(self) -> Run:
         self.watchdog.start()
         try:

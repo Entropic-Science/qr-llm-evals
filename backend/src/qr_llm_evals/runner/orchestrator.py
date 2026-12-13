@@ -3,17 +3,19 @@
 Per sample: the card's task module builds the messages, ``models.envelope``
 builds the request body (the harness owns every ``qr_*`` key), the client
 streams it, and the worker appends the sample's taints, **one**
-``GenerationRow``, its Tier 0 records, a score row and its result-check flags
-— under one lock so the artifact files of an ``(arm, card)`` are consistent
-even when several workers finish at once. Events go to the injected
-:class:`~qr_llm_evals.runner.events.EventSink`; the sink is the *only*
-difference between a viewed and a headless run.
+``GenerationRow``, its Tier 0 records, its result-check flags and, last, a
+score row — under one lock so the artifact files of an ``(arm, card)`` are
+consistent even when several workers finish at once. The score row says that
+the sample was stored whole: a completed row without one was cut by a crash
+and is finished when the run is resumed (``runner/repair.py``). Events go to
+the injected :class:`~qr_llm_evals.runner.events.EventSink`; the sink is the
+*only* difference between a viewed and a headless run.
 
 Concurrency: a run started under the interleaved schedule
 (``Run.schedule_version``, ``cards/schedule.py``) generates each eval in
 matched sets: one prompt, one repetition and one told condition on every arm
 that has it. The sets run in the order the config and plan hashes fix;
-``max(1, max_inflight // n_arms)`` set workers each take the next set, start
+``cards/schedule.sets_in_flight`` set workers each take the next set, start
 its jobs in the schedule's arm order without waiting between them, and wait
 for all of them, so the arms of a set share the engine's batch, the entropy
 server's load and the moment. A run started before the schedule keeps the old
@@ -24,6 +26,24 @@ in-flight requests across arms (``QR_EVALS_MAX_INFLIGHT`` ≤ engine
 own files, the order never changes what a row holds; readers join on
 ``sample_ref``, never row order. Evals that run through Inspect are dispatched
 by Inspect, arm by arm, and are not interleaved.
+
+The cards: the entropy server has ``cards/schedule.CARD_STREAMS`` of them, and
+a reply of a quantum arm is sent only while it holds one
+(:class:`~qr_llm_evals.runner.control.CardGate`, taken in :meth:`Orchestrator.dispatch`,
+which every loop and the Inspect bridge pass through). So at most that many
+card-drawing replies are in flight at any moment of a run, each on a card of
+its own. A matched set takes its quantum arms' places in the line in the
+set's arm order before it starts its requests, so where a set has more quantum
+arms than cards, the registered hashes decide which of them wait.
+``card_wait_ms`` of the reply's row records the wait.
+
+Starting: :meth:`Orchestrator.start_refusals` lists what would make the run
+other than its pre-registration says (an arm the stored readiness report found
+unavailable; a study that registers its entropy without the engine's token
+log; a limit on requests in flight below what a matched set needs).
+``run_generation`` raises :class:`StartRefused` for them before it writes
+anything. Whether a run was started before is read from what it holds, never
+from its state word (``_never_started``).
 
 Control (:class:`~qr_llm_evals.runner.control.RunControl`): dispatch needs an
 explicit ``start``; pause gates new dispatch at the item boundary; abort trips
@@ -36,9 +56,11 @@ Taints (AGENTS.md invariant 2) exclude a sample from the clean analysis:
   JSON, or a stream that ended without a finish reason. The row's finish
   reason is ``error``; it has no score and is tried again on resume. An
   attempt that did not complete writes this taint and no other.
-* ``engine_fallback``: the engine's ``fallback_count`` rose during the sample,
-  or one of the sample's token records says the engine drew from its fallback
-  source.
+* ``engine_fallback``: one of the sample's own token records says the token
+  was not drawn from the arm's source: the engine marked it as a fallback, or,
+  on a quantum arm, the record names no card of the entropy server. Only a
+  sample without the engine's token records is judged by the engine's
+  ``fallback_count``, which is one number for the whole engine.
 * ``qrng_degraded``: on an arm that draws from the entropy server (a quantum
   arm or a same-route control, ``cards/arm_roles.server_drawn``), the entropy
   health endpoint reported the source degraded around the sample, or could
@@ -77,7 +99,7 @@ import httpx
 
 from qr_llm_evals.cards import result_checks as rc
 from qr_llm_evals.cards import schedule
-from qr_llm_evals.cards.arm_roles import SERVER_DRAWN
+from qr_llm_evals.cards.arm_roles import QUANTUM_SOURCE, SERVER_DRAWN
 from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.client.cancel import CancelToken
@@ -103,7 +125,7 @@ from qr_llm_evals.models.envelope import (
 from qr_llm_evals.models.provenance import provenance_fields
 from qr_llm_evals.models.providers import profile_for
 from qr_llm_evals.models.schema import Arm, CardOverrides, ModelRef, StudyConfig
-from qr_llm_evals.runner.control import RunControl, RunControlError
+from qr_llm_evals.runner.control import CardGate, CardPlace, RunControl, RunControlError
 from qr_llm_evals.runner.events import EventSink, NullEventSink, RunEvent
 from qr_llm_evals.runner.group_phase import GroupPhase, card_plans
 from qr_llm_evals.runner.judge_phase import (
@@ -114,6 +136,8 @@ from qr_llm_evals.runner.judge_phase import (
     needs_study_judge,
 )
 from qr_llm_evals.runner.progress import ProgressTracker
+from qr_llm_evals.runner.repair import RepairContext, repair_torn, scored_refs
+from qr_llm_evals.runner.scoring import TASK_SCORER, score_reply
 from qr_llm_evals.runner.tasks import (
     LoadedTask,
     effective_k,
@@ -159,10 +183,11 @@ ENTROPY_HEALTH_PATH = "/health/entropy"
 DELTA_MIN_INTERVAL_S = 0.05
 #: Seconds between two writes of the counters to ``run.json`` while generating.
 PROGRESS_SAVE_INTERVAL_S = 30.0
-#: Scorer id under ``scores/`` for the task module's own ``score()``.
-TASK_SCORER = "task"
 #: A flag's detail is harness-written and short; the record refuses more.
 FLAG_DETAIL_MAX = 300
+#: Seconds a job waits for a card or a free request before it looks again at
+#: whether the run was paused, stopped or aborted.
+DISPATCH_POLL_S = 0.05
 
 Clock = Callable[[], datetime]
 Perf = Callable[[], float]
@@ -189,6 +214,19 @@ def sample_tps(tokens: int | None, elapsed_s: float, frozen_s: float = 0.0) -> f
     if active <= 0 or not tokens:
         return None
     return tokens / active
+
+
+class StartRefused(RunControlError):
+    """The run cannot be generated as its pre-registration says, so it is not started.
+
+    Raised before anything is written: the run keeps its state and can be
+    started again once the reasons are gone. ``reasons`` are complete
+    sentences in the harness's own words.
+    """
+
+    def __init__(self, reasons: Sequence[str]) -> None:
+        self.reasons = list(reasons)
+        super().__init__("the run was not started: " + " ".join(self.reasons))
 
 
 class CheckStopped(RunControlError):
@@ -224,6 +262,12 @@ class RunnerConfig:
     stream_idle_s: float = DEFAULT_TIMEOUT_S
     #: The longest freeze waited out (``QR_EVALS_FREEZE_MAX_S``); 0 = no limit.
     freeze_max_s: float = 0.0
+    #: Start a run that is generated in matched sets although ``max_inflight`` is
+    #: below what one set needs, so that its arms go out one after another. For a
+    #: test that wants one request at a time, and for nothing else: the arms of
+    #: such a run do not start together, which is what a pre-registration says
+    #: they do. The service never sets it and no environment variable reaches it.
+    allow_split_sets: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -453,6 +497,9 @@ class Orchestrator:
         self._store_lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._inflight = threading.BoundedSemaphore(max(1, config.max_inflight))
+        # The entropy server's cards: a reply of a quantum arm holds one while it
+        # is in flight, whichever loop dispatched it.
+        self._card_gate = CardGate(schedule.CARD_STREAMS)
         self._clients: dict[str, OpenAIClient] = {}
         self._tasks: dict[str, LoadedTask] = {}
         self._inspect_rows: dict[tuple[str, str], dict[str, GenerationRow]] = {}
@@ -463,10 +510,11 @@ class Orchestrator:
         )
         self._progress_saved: float | None = None
         self.run_record: Run = run_store.read_run()
-        # A run that was never started gets the version of the checks it starts
-        # under. A run made before result checks keeps none, so its summary can
-        # say that its earlier samples were never looked at.
-        self._first_start = self.run_record.state in ("created", "ready")
+        # A run that was never started gets the version of the checks and of the
+        # schedule it starts under. A run made before them keeps none, so its
+        # summary can say that its earlier samples were never looked at, and it
+        # keeps the per-arm loops.
+        self._first_start = self._never_started()
         # One Breaker per orchestrator, built from the stored halts: which
         # one-shot rules are spent survives a resume and a restart, every
         # count starts again.
@@ -492,6 +540,35 @@ class Orchestrator:
         self._arms_left: dict[str, int] = {}
         #: The run's schedule key, worked out when a scheduled phase first needs it.
         self._schedule_key: str | None = None
+
+    def _never_started(self) -> bool:
+        """Whether this is the run's first start, read from what the run holds.
+
+        The state word cannot say it: a backend that restarts between launch
+        and start turns ``created`` into ``paused`` or ``needs_keys``, and a
+        run that is then resumed would be taken for one made before the
+        schedule and the checks. A run was started when it records a version
+        of the checks or of the schedule, a sitting or a halt, or holds a
+        generation row.
+        """
+        run = self.run_record
+        if (
+            run.checks_version is not None
+            or run.schedule_version is not None
+            or run.sittings
+            or run.halts
+        ):
+            return False
+        arms_dir = self.store.run_dir.arms_dir
+        if not arms_dir.is_dir():
+            return True
+        for path in arms_dir.glob("*/cards/*/generations.jsonl"):
+            try:
+                if path.stat().st_size > 0:
+                    return False
+            except OSError:
+                continue
+        return True
 
     # ── events / state ────────────────────────────────────────────────────
 
@@ -667,6 +744,53 @@ class Orchestrator:
     def runnable_arms(self) -> list[Arm]:
         return [a for a in self.study.arms if a.availability == "available"]
 
+    def start_refusals(self) -> list[str]:
+        """Why this run must not be started now, as complete sentences; empty when it may.
+
+        Each of these would make the run something other than its
+        pre-registration says, and none of them shows in the results later:
+
+        * The readiness report stored on the run (``Run.readiness``) found an
+          arm unavailable that the study runs.
+        * The study registers its entropy (a ``conditioning`` block) and has
+          arms that draw from the entropy server, and the run's record does
+          not say that its token records come from the engine's log. Without
+          the log a reply cannot be checked for fallback tokens or for the
+          card that served it, and it would be labelled on trust.
+        * The run is generated in matched sets and the limit on requests in
+          flight is below what one set needs at its start, so the arms of a
+          set could not start together.
+
+        Whether there is a report, and how old it may be, is the API's rule.
+        The API asks here before it starts the run's thread, and
+        :meth:`run_generation` refuses for the same reasons whoever calls it.
+        """
+        arms = self.runnable_arms()
+        reasons: list[str] = []
+        report = self.run_record.readiness
+        if report is not None:
+            for arm in arms:
+                found = report.arms.get(arm.id)
+                if found is not None and not found.available:
+                    why = f": {found.reason}" if found.reason else ""
+                    reasons.append(
+                        f"The readiness check of this run found arm {arm.id} unavailable{why}."
+                    )
+        server_arms = [arm.id for arm in arms if arm.source in SERVER_DRAWN]
+        if self.study.conditioning is not None and server_arms and not self._expects_engine_log():
+            reasons.append(
+                "The study's arms "
+                + ", ".join(server_arms)
+                + " draw from the entropy server, and no readiness check of this run found the "
+                "engine's token log (tier0_source is not engine_log): without the log, a reply "
+                "cannot be checked for fallback tokens or for the card that served it."
+            )
+        if (self._first_start or self.scheduled) and not self.config.allow_split_sets:
+            problem = schedule.inflight_problem(*self._arm_counts(arms), self.config.max_inflight)
+            if problem is not None:
+                reasons.append(problem[0].upper() + problem[1:] + ".")
+        return reasons
+
     def thin_cards(self) -> list[EvalCard]:
         """Study cards in study order that the thin runner generates for."""
         out: list[EvalCard] = []
@@ -678,8 +802,14 @@ class Orchestrator:
                 out.append(card)
         return out
 
-    def plan_arm(self, arm: Arm, cards: Sequence[EvalCard] | None = None) -> list[SampleJob]:
-        """Every job of one arm in dispatch order, minus the already completed refs."""
+    def plan_arm(
+        self, arm: Arm, cards: Sequence[EvalCard] | None = None, *, repair: bool = False
+    ) -> list[SampleJob]:
+        """Every job of one arm in dispatch order, minus the already completed refs.
+
+        ``repair`` is set where a phase is about to run: a completed reply that
+        a crash left without its score is finished first (``runner/repair.py``).
+        """
         model = self._model_for(arm)
         jobs: list[SampleJob] = []
         for card in cards if cards is not None else self.thin_cards():
@@ -699,6 +829,10 @@ class Orchestrator:
             tolds = told_conditions(card)
             total = len(items) * k * len(tolds)
             done = self.store.completed_refs(arm.id, card.id)
+            if repair and done:
+                torn = done - scored_refs(self.store, arm.id, card.id)
+                if torn:
+                    repair_torn(self._repair_context(arm, model), arm.id, card, task, items, torn)
             self.progress.set_total(arm.id, card.id, total, done=0)
             n_done = 0
             for item in items:
@@ -720,6 +854,20 @@ class Orchestrator:
                 self.progress.set_total(arm.id, card.id, total, done=n_done)
         return jobs
 
+    def _repair_context(self, arm: Arm, model: ModelRef) -> RepairContext:
+        return RepairContext(
+            store=self.store,
+            clock=self.clock,
+            redact=self.secrets.redact,
+            expects_engine_log=self._expects_engine_log(),
+            asked_for_token_log=(
+                model.provider == "qr_server"
+                and arm.sampling != "greedy"
+                and bool(self.config.token_log_dir)
+            ),
+            write_lock=self._store_lock,
+        )
+
     @property
     def scheduled(self) -> bool:
         """True when this run generates in matched sets (``Run.schedule_version``)."""
@@ -727,14 +875,14 @@ class Orchestrator:
 
     def _run_phase(self, arms: Sequence[Arm], cards: Sequence[EvalCard]) -> None:
         """Plan at phase start, then run it; derived phases therefore see stored prerequisites."""
-        plans = {arm.id: self.plan_arm(arm, cards) for arm in arms}
+        plans = {arm.id: self.plan_arm(arm, cards, repair=True) for arm in arms}
         # What the phase will run is known now: the file says so before the first reply.
         self._save_progress(force=True)
         if not self._begin_phase(arms, cards, plans):
             return
         if self.scheduled:
             lanes = [self.matched_sets(lane, cards, plans) for lane in self.lanes(arms)]
-            self._run_set_phase(lanes, len(arms))
+            self._run_set_phase(lanes, arms)
         else:
             self._run_thin_phase(arms, plans)
 
@@ -858,12 +1006,30 @@ class Orchestrator:
             for job in jobs
         ]
 
-    def set_workers(self, n_arms: int) -> int:
-        """How many matched sets are in flight at once: the global budget over the arms."""
-        return self.arm_window(n_arms)
+    def _draws_from_card(self, arm: Arm) -> bool:
+        """Whether a reply of ``arm`` draws its entropy from a card of the entropy server."""
+        return arm.source == QUANTUM_SOURCE and self._model_for(arm).provider == "qr_server"
 
-    def _run_set_phase(self, lanes: Sequence[Sequence[Sequence[SampleJob]]], n_arms: int) -> None:
+    def _arm_counts(self, arms: Sequence[Arm]) -> tuple[int, int]:
+        """``(card-drawing arms, the other arms)`` of ``arms``."""
+        card_arms = sum(1 for arm in arms if self._draws_from_card(arm))
+        return card_arms, len(arms) - card_arms
+
+    def set_workers(self, arms: Sequence[Arm]) -> int:
+        """How many matched sets of an observer mode are in flight at once.
+
+        ``cards/schedule.sets_in_flight``: what the limit on requests in flight
+        carries, and no more than the cards serve, so that a set is not started
+        while every quantum arm of it would wait for a card.
+        """
+        card_arms, other_arms = self._arm_counts(arms)
+        return schedule.sets_in_flight(card_arms, other_arms, self.config.max_inflight)
+
+    def _run_set_phase(
+        self, lanes: Sequence[Sequence[Sequence[SampleJob]]], arms: Sequence[Arm]
+    ) -> None:
         """Each lane's sets by ``set_workers`` workers; the lanes run side by side."""
+        workers = self.set_workers(arms)
         threads: list[threading.Thread] = []
         for index, sets in enumerate(lanes):
             queue: deque[Sequence[SampleJob]] = deque(sets)
@@ -875,7 +1041,7 @@ class Orchestrator:
                     name=f"sets-{index}-{i}",
                     daemon=True,
                 )
-                for i in range(self.set_workers(n_arms))
+                for i in range(workers)
             )
         for thread in threads:
             thread.start()
@@ -897,21 +1063,37 @@ class Orchestrator:
                 paused_announced = False
                 self._announce_resumed()
                 continue
-            with lock:
-                if self.control.aborted or self.control.paused or self.stopped:
-                    continue
-                if not queue:
-                    return
-                jobs = queue.popleft()
-            self._run_set(jobs)
+            # From the last look at the pause to the end of the set, its replies are
+            # on their way (RunControl.quiet), also the one that waits for a card.
+            with self.control.starting():
+                with lock:
+                    if self.control.aborted or self.control.paused or self.stopped:
+                        continue
+                    if not queue:
+                        return
+                    jobs = queue.popleft()
+                self._run_set(jobs)
 
     def _run_set(self, jobs: Sequence[SampleJob]) -> None:
-        """Start every job of a set in order, without waiting between them; wait for all."""
+        """Start every job of a set in order, without waiting between them; wait for all.
+
+        The quantum arms take their places in the line for a card here, in the
+        set's arm order and before any request goes out. Where the set has
+        more of them than cards are free, the last in that order wait, and the
+        set is complete when they too have ended.
+        """
+        now = self.perf()
+        places = [
+            self._card_gate.queue(now) if self._draws_from_card(job.arm) else None for job in jobs
+        ]
         workers = [
             threading.Thread(
-                target=self._worker, args=(job, None), name=f"sample-{job.sample_ref}", daemon=True
+                target=self._worker,
+                args=(job, None, place),
+                name=f"sample-{job.sample_ref}",
+                daemon=True,
             )
-            for job in jobs
+            for job, place in zip(jobs, places, strict=True)
         ]
         for worker in workers:
             worker.start()
@@ -1130,6 +1312,13 @@ class Orchestrator:
         """Generate every pending sample of every available arm; returns the updated run."""
         if not self.control.started:
             raise RunControlError("run_generation() needs an explicit RunControl.start()")
+        refusals = self.start_refusals()
+        if refusals:
+            # Nothing was written: the run keeps its state and can be started again.
+            refused = StartRefused(refusals)
+            logger.error("run %s: %s", self.store.run_id, refused)
+            self._emit("error", message=str(refused), code="start_refused")
+            raise refused
         arms = self.runnable_arms()
         cards = self.thin_cards()
         base_cards = [card for card in cards if card.dataset.scheme != "derived"]
@@ -1457,11 +1646,20 @@ class Orchestrator:
             )
             self._set_state("running", **extra)
 
-    def _worker(self, job: SampleJob, arm_slots: threading.BoundedSemaphore | None) -> None:
-        """Dispatch one job; ``arm_slots`` is the per-arm window, ``None`` in a matched set."""
+    def _worker(
+        self,
+        job: SampleJob,
+        arm_slots: threading.BoundedSemaphore | None,
+        place: CardPlace | None = None,
+    ) -> None:
+        """Dispatch one job; ``arm_slots`` is the per-arm window, ``None`` in a matched set.
+
+        ``place`` is the job's place in the line for a card, taken by the set
+        that started it.
+        """
         outcome: SampleOutcome | None = None
         try:
-            outcome = self.dispatch(job, in_started_set=arm_slots is None)
+            outcome = self.dispatch(job, in_started_set=arm_slots is None, place=place)
             # A job a check stop kept from being sent was not aborted: it is
             # still to do, and the next plan picks it up.
             if outcome.generation is not None or self.control.aborted:
@@ -1492,48 +1690,103 @@ class Orchestrator:
 
     # ── one sample ────────────────────────────────────────────────────────
 
-    def dispatch(self, job: SampleJob, *, in_started_set: bool = False) -> SampleOutcome:
-        """Generate one sample and persist its taints, row, Tier 0 records, score and flags.
+    def dispatch(
+        self, job: SampleJob, *, in_started_set: bool = False, place: CardPlace | None = None
+    ) -> SampleOutcome:
+        """Generate one sample and persist its taints, row, Tier 0 records, flags and score.
 
         Thin and Inspect samples both pass through here, so the result checks
         and the Breaker see every sample. A host pause holds a job back unless
         it belongs to a matched set already started (``in_started_set``): the
         pause is tested before a set starts, and a set in flight finishes. An
         abort and a check stop hold every job back.
+
+        A reply of a quantum arm is sent only while it holds a card
+        (``cards/schedule.CARD_STREAMS``): it stands in the line of
+        :class:`~qr_llm_evals.runner.control.CardGate` until one is free, and
+        keeps it until the reply has ended and is stored. ``place`` is its
+        place when the caller took one for it (a matched set, in arm order);
+        otherwise it takes the last place now. Whatever is generated for the
+        sample under this call is generated under that one card. A reply that
+        draws from no card is held back by the limit on requests in flight
+        alone.
         """
-        while self._may_go_on():
-            if self.control.paused and not in_started_set:
-                self._announce_paused()
-                if not self._wait_while_paused():
-                    break
-                self._announce_resumed()
-            if not self._inflight.acquire(timeout=0.05):
-                continue
-            admitted = False
-            outcome = None
-            try:
-                held = self.control.paused and not in_started_set
-                if self.control.aborted or held or self.stopped:
+        needs_card = place is not None or self._draws_from_card(job.arm)
+        holds_card = False
+        waited: tuple[bool, float] = (False, 0.0)
+        try:
+            while self._may_go_on():
+                if self.control.paused and not in_started_set:
+                    # A job that is not asking must not keep a card or a place.
+                    if holds_card:
+                        self._card_gate.release()
+                        holds_card = False
+                    if place is not None:
+                        self._card_gate.leave(place)
+                        place = None
+                    self._announce_paused()
+                    if not self._wait_while_paused():
+                        break
+                    self._announce_resumed()
+                if needs_card and not holds_card:
+                    if place is None:
+                        place = self._card_gate.queue(self.perf())
+                    if not self._card_gate.acquire(place, DISPATCH_POLL_S):
+                        continue
+                    holds_card = True
+                    waited = (place.waited, max(0.0, self.perf() - place.queued_at))
+                    place = None
+                if not self._inflight.acquire(timeout=DISPATCH_POLL_S):
                     continue
-                tags = (
-                    self.dispatch_hooks.admit(job)
-                    if self.dispatch_hooks is not None
-                    else self.tagger(job)
-                )
-                if tags is not None:
-                    admitted = True
-                    outcome = self._dispatch(job, tags)
-                    return outcome
-            finally:
+                admitted = False
+                outcome = None
                 try:
-                    if admitted and self.dispatch_hooks is not None:
-                        self.dispatch_hooks.finished(job, outcome)
+                    # On its way from the last look at the pause (RunControl.quiet).
+                    with self.control.starting():
+                        held = self.control.paused and not in_started_set
+                        if self.control.aborted or held or self.stopped:
+                            continue
+                        tags = (
+                            self.dispatch_hooks.admit(job)
+                            if self.dispatch_hooks is not None
+                            else self.tagger(job)
+                        )
+                        if tags is not None:
+                            admitted = True
+                            # A reply that stood in line records at least a millisecond.
+                            card_wait_ms = (
+                                max(1, round(waited[1] * 1000))
+                                if holds_card and waited[0]
+                                else None
+                            )
+                            outcome = self._dispatch(job, tags, card_wait_ms=card_wait_ms)
+                            return outcome
                 finally:
-                    self._inflight.release()
-            time.sleep(0.05)
+                    try:
+                        if admitted and self.dispatch_hooks is not None:
+                            self.dispatch_hooks.finished(job, outcome)
+                    finally:
+                        self._inflight.release()
+                # Not admitted: a supervised sample waits for its session. The
+                # card goes to the next reply in line meanwhile.
+                if holds_card:
+                    self._card_gate.release()
+                    holds_card = False
+                time.sleep(DISPATCH_POLL_S)
+        finally:
+            if holds_card:
+                self._card_gate.release()
+            if place is not None:
+                self._card_gate.leave(place)
         return SampleOutcome(finish_reason="abort", completed=False, aborted=True)
 
-    def _dispatch(self, job: SampleJob, tags: tuple[GenerationWindow, str | None]) -> SampleOutcome:
+    def _dispatch(
+        self,
+        job: SampleJob,
+        tags: tuple[GenerationWindow, str | None],
+        *,
+        card_wait_ms: int | None = None,
+    ) -> SampleOutcome:
         arm, model, card, ctx = job.arm, job.model, job.card, job.ctx
         sample_ref = job.sample_ref
         window, session_id = tags
@@ -1630,11 +1883,11 @@ class Orchestrator:
             tier0_records = self._tier0(
                 job, completion, body, finished, session_id, window, taints, findings
             )
-        fallback_delta, degraded, last_source = self._entropy_verdict(
+        counter_delta, degraded, last_source = self._entropy_verdict(
             arm, before, after, sample_ref, finished, taints, completed=completed
         )
         fallback_delta = self._token_fallback(
-            tier0_records, fallback_delta, sample_ref, finished, taints
+            arm, tier0_records, counter_delta, sample_ref, finished, taints, completed=completed
         )
         provenance = Provenance.model_validate(
             provenance_fields(
@@ -1680,6 +1933,7 @@ class Orchestrator:
             qr_seed=qr_seed,
             request_id=str(body.get("request_id") or sample_ref),
             freezes=freezes,
+            card_wait_ms=card_wait_ms,
         )
         score_row: dict[str, Any] | None = None
         if completed:
@@ -1712,9 +1966,12 @@ class Orchestrator:
             self.store.append_generation(row)
             if tier0_records:
                 self.store.append_tier0(arm.id, card.id, records_to_rows(tier0_records))
+            self.store.append_flags(flags)
+            # The score row last: it says the sample was stored whole. A
+            # completed row without one is finished when the run is resumed
+            # (runner/repair.py).
             if score_row is not None:
                 self.store.append_score(arm.id, card.id, TASK_SCORER, score_row)
-            self.store.append_flags(flags)
             # Fed under the same lock, so the Breaker sees samples in stored order.
             trip = self._breaker.feed_generation(
                 rc.GenerationOutcome(
@@ -1807,7 +2064,12 @@ class Orchestrator:
         *,
         completed: bool = True,
     ) -> tuple[int, bool, str | None]:
-        """``(fallback_delta, degraded, last_source)`` plus the taints they imply.
+        """``(counter_delta, degraded, last_source)`` of the engine's entropy check around the sample.
+
+        ``counter_delta`` is the rise of the engine's count of fallbacks. It is
+        one number for the whole engine, so it says nothing about which reply
+        fell back: :meth:`_token_fallback` decides whether it taints this one.
+        The ``qrng_degraded`` taint is written here.
 
         An attempt that did not complete gets the numbers for its row and no
         entropy taint. The row is out of the analysis for having no completed
@@ -1833,15 +2095,6 @@ class Orchestrator:
         degraded = any(s.currently_degraded or not s.rpc_ok for s in (before, after) if s)
         latest = after if after is not None else before
         last_source = latest.source_type if latest is not None else None
-        if delta > 0 and completed:
-            taints.append(
-                Taint(
-                    sample_ref=sample_ref,
-                    kind="engine_fallback",
-                    detail=f"engine fallback_count rose by {delta} during the sample",
-                    at=at,
-                )
-            )
         if degraded and arm.source in SERVER_DRAWN and completed:
             taints.append(
                 Taint(
@@ -1855,34 +2108,48 @@ class Orchestrator:
 
     @staticmethod
     def _token_fallback(
+        arm: Arm,
         records: Sequence[Tier0Record],
-        fallback_delta: int,
+        counter_delta: int,
         sample_ref: str,
         at: datetime,
         taints: list[Taint],
+        *,
+        completed: bool = True,
     ) -> int:
-        """Taint a sample whose own token records say the engine fell back (invariant 2).
+        """How many of the sample's tokens were not drawn from the arm's source (invariant 2).
 
-        The health counter is one number for the whole engine and can miss a
-        fallback (a restart between the two probes, one probe that failed).
-        The token log is per request. Returns the fallback count the
-        provenance records, which is what withholds the quantum label.
+        Writes the ``engine_fallback`` taint of a completed sample and returns
+        the count its provenance records, which is what withholds the quantum
+        label.
+
+        A sample that has the engine's token records is judged by them alone
+        (``cards/result_checks.entropy_tally``): the tokens the engine marked
+        as drawn from its fallback source and, on a quantum arm, the tokens
+        whose record names no card of the entropy server. The engine's count
+        of fallbacks is not read for it. That count is one number for the
+        whole engine: it rises for a fallback of another arm's reply or of a
+        person who chats, and tainted samples that had none.
+
+        A sample without such records (the API's log-probabilities, which say
+        nothing about the source) keeps the count's verdict: any rise while it
+        was generated taints it.
         """
-        fallen = sum(1 for record in records if record.is_fallback)
-        if fallen == 0:
-            return fallback_delta
-        detail = (
-            f"{fallen} of {len(records)} token records say the engine drew from its fallback source"
+        tally = rc.entropy_tally(
+            ((r.is_fallback, r.entropy_device, r.keying) for r in records),
+            quantum=arm.source == QUANTUM_SOURCE,
         )
-        for index, taint in enumerate(taints):
-            if taint.kind == "engine_fallback":  # one taint of a kind per sample
-                taints[index] = taint.model_copy(update={"detail": f"{taint.detail}; {detail}"})
-                break
+        if tally is None:
+            off_source = counter_delta
+            detail = f"engine fallback_count rose by {counter_delta} during the sample"
         else:
+            off_source = tally.off_source
+            detail = tally.detail
+        if off_source > 0 and completed:
             taints.append(
                 Taint(sample_ref=sample_ref, kind="engine_fallback", detail=detail, at=at)
             )
-        return max(fallback_delta, fallen)
+        return off_source
 
     def _expects_engine_log(self) -> bool:
         """True when the run's record says its token records come from the engine log."""
@@ -1977,52 +2244,18 @@ class Orchestrator:
         tier0_records: Sequence[Tier0Record],
         findings: list[rc.Finding],
     ) -> tuple[dict[str, Any], str | None]:
-        """The sample's score row, and the scorer's failure by name when it failed.
-
-        A scorer that raises, and a score that cannot be written (NaN, an
-        infinity, a value JSON has no form for), leave an ``error`` row and a
-        ``score_error`` flag. The generation is kept either way.
-        """
-        ref = job.sample_ref
-        sample = {
-            "sample_ref": ref,
-            "item": job.item,
-            "told": job.told,
-            "text": completion.text,
-            "thinking": completion.thinking or None,
-            "tier0": [r.model_dump(mode="json") for r in tier0_records],
-        }
-        try:
-            scores = job.task.score(sample)
-        except Exception as err:  # noqa: BLE001 - a scorer bug must not lose the generation
-            logger.warning("score() failed for %s: %s", ref, err)
-            name = type(err).__name__
-            findings.append(rc.Finding("score_error", name))
-            return {"sample_ref": ref, "error": self.secrets.redact(f"{name}: {err}")}, name
-        row: dict[str, Any] = {"sample_ref": ref, **scores}
-        bad = rc.non_finite_fields(row)
-        if bad:
-            names = ", ".join(bad)
-            logger.warning("score() gave a value that is not finite for %s: %s", ref, names)
-            findings.append(rc.Finding("score_error", f"a value that is not finite in {names}"))
-            return {
-                "sample_ref": ref,
-                "error": f"NonFiniteScore: {names}",
-            }, rc.CAUSE_NON_FINITE_SCORE
-        try:
-            encode_line(row)
-        except (TypeError, ValueError) as err:
-            name = type(err).__name__
-            logger.warning("score() gave a row that cannot be written for %s: %s", ref, name)
-            findings.append(rc.Finding("score_error", "a value that cannot be written as JSON"))
-            return {
-                "sample_ref": ref,
-                "error": f"UnwritableScore: {name}",
-            }, rc.CAUSE_UNWRITABLE_SCORE
-        unparsed = rc.unparsed(job.card.id, row)
-        if unparsed is not None:
-            findings.append(unparsed)
-        return row, None
+        """The sample's score row, and the scorer's failure by name when it failed."""
+        return score_reply(
+            job.task,
+            sample_ref=job.sample_ref,
+            item=job.item,
+            told=job.told,
+            text=completion.text,
+            thinking=completion.thinking or None,
+            tier0_records=tier0_records,
+            findings=findings,
+            redact=self.secrets.redact,
+        )
 
 
 def run_headless(
@@ -2060,6 +2293,7 @@ def iter_sample_refs(jobs: Iterable[SampleJob]) -> list[str]:
 
 __all__ = [
     "DELTA_MIN_INTERVAL_S",
+    "DISPATCH_POLL_S",
     "ENTROPY_HEALTH_PATH",
     "PROGRESS_SAVE_INTERVAL_S",
     "TASK_SCORER",
@@ -2071,6 +2305,7 @@ __all__ = [
     "RunnerConfig",
     "SampleJob",
     "SampleOutcome",
+    "StartRefused",
     "WindowTagger",
     "iter_sample_refs",
     "run_headless",

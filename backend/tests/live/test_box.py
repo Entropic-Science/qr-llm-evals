@@ -142,7 +142,12 @@ def test_real_64_token_generation_per_arm(
             probe_study,
             {card.id: card},
             run_store,
-            RunnerConfig(vllm_origin=box_settings.vllm_origin, max_inflight=1, repo_root=ROOT),
+            RunnerConfig(
+                vllm_origin=box_settings.vllm_origin,
+                max_inflight=1,
+                repo_root=ROOT,
+                allow_split_sets=True,
+            ),
             control=control,
             tier0_source="api_logprobs",
         ).run()

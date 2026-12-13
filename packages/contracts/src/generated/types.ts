@@ -738,7 +738,8 @@ export interface ReadinessCheck {
     | "same_route_equivalence"
     | "route_test"
     | "raw_reference"
-    | "conditioning_applied";
+    | "conditioning_applied"
+    | "quantum_card";
   arm_id: string;
   ok: boolean;
   detail: string;
@@ -942,6 +943,10 @@ export interface GenerationRow {
    * The freezes of the reply, from the freeze rows of its token log. Absent when there was none.
    */
   freezes?: Freezes | null;
+  /**
+   * Milliseconds a card-drawing reply stood in line for a free card of the entropy server (cards/schedule.CARD_STREAMS), from the moment it asked for one (its matched set was started) to the moment it had one; at least 1. `timing.started` is the moment after the wait. Absent when a card was free for the reply at once, and on every reply that draws from no card.
+   */
+  card_wait_ms?: number | null;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -2654,7 +2659,7 @@ export interface CellHealth {
  * via the `definition` "Caution".
  */
 export interface Caution {
-  kind: "flag_share" | "run_not_complete" | "open_halt" | "reader_versions";
+  kind: "flag_share" | "run_not_complete" | "open_halt" | "reader_versions" | "unreadable_lines";
   /**
    * The caution as one complete sentence.
    */

@@ -447,6 +447,20 @@
       ],
       "default": null,
       "description": "The freezes of the reply, from the freeze rows of its token log. Absent when there was none."
+    },
+    "card_wait_ms": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Milliseconds a card-drawing reply stood in line for a free card of the entropy server (cards/schedule.CARD_STREAMS), from the moment it asked for one (its matched set was started) to the moment it had one; at least 1. `timing.started` is the moment after the wait. Absent when a card was free for the reply at once, and on every reply that draws from no card.",
+      "title": "Card Wait Ms"
     }
   },
   "required": [

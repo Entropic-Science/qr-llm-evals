@@ -106,7 +106,7 @@ def test_a_token_log_without_the_server_fields_gives_the_records_it_always_gave(
     tmp_path: Path,
 ) -> None:
     """Rows of an in-engine source carry none of the entropy server's fields."""
-    rows = [log_row(i) for i in range(3)]
+    rows = [{k: v for k, v in log_row(i).items() if k != "entropy_device"} for i in range(3)]
     records = build_records(REF, API, _write_log(tmp_path / "old.jsonl", rows))
     for record in records:
         assert not NEW_FIELDS & record.model_fields_set

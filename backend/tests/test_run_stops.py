@@ -1117,17 +1117,47 @@ def test_checks_version_is_set_at_the_first_start_only(tmp_path: Path) -> None:
     assert fresh.read_run().checks_version is None
     first = h.orchestrator(fresh, config, cards, StubEngine()).run()
     assert first.checks_version == rc.CHECKS_VERSION
-    assert rc.CHECKS_VERSION == 3
+    assert rc.CHECKS_VERSION == 4
     again = h.orchestrator(h.reopen(fresh), config, cards, StubEngine()).run()
     assert again.checks_version == rc.CHECKS_VERSION
 
     # A run that was started before result checks existed keeps none when it is resumed,
-    # so its summary can say that its earlier samples were never looked at.
+    # so its summary can say that its earlier samples were never looked at. Such a run
+    # holds replies and records no version.
     old = h.run_store(tmp_path / "old", config)
-    old.write_run(old.read_run().model_copy(update={"state": "paused"}))
+    h.orchestrator(old, config, cards, StubEngine()).run()
+    old.write_run(
+        old.read_run().model_copy(
+            update={
+                "state": "paused",
+                "checks_version": None,
+                "schedule_version": None,
+                "sittings": [],
+            }
+        )
+    )
     resumed = h.orchestrator(h.reopen(old), config, cards, StubEngine()).run()
     assert resumed.state == "complete" and resumed.checks_version is None
+    assert resumed.schedule_version is None
     assert "checks_version" not in old.run_dir.run_json.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("state", ["paused", "needs_keys", "running"])
+def test_a_run_that_never_started_is_a_first_start_whatever_its_state_says(
+    tmp_path: Path, state: str
+) -> None:
+    """A backend that restarts between launch and start renames the state (audit D-07).
+
+    The run holds no reply and records no version, so its first start is still
+    to come: it gets the schedule and the checks, not the loops of an old run.
+    """
+    config, cards = h.study(seeded=1), {h.CARD: h.card(judged=False)}
+    rs = h.run_store(tmp_path, config)
+    rs.write_run(rs.read_run().model_copy(update={"state": state}))
+    run = h.orchestrator(h.reopen(rs), config, cards, StubEngine()).run()
+    assert run.state == "complete"
+    assert run.checks_version == rc.CHECKS_VERSION
+    assert run.schedule_version == 1 and len(run.sittings) == 1
 
 
 # ── the registry: what the host's Resume does ────────────────────────────────

@@ -203,7 +203,8 @@
             "same_route_equivalence",
             "route_test",
             "raw_reference",
-            "conditioning_applied"
+            "conditioning_applied",
+            "quantum_card"
           ],
           "title": "Name",
           "type": "string"

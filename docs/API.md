@@ -307,7 +307,7 @@ limited (see "Quotas and rate limits"); a stream over a limit is refused with
 | `check.stopped` | `{run_id, rule, scope, scope_id, phase, at, sentence, recovery, counts, causes, sample_refs, resumed_at}`: a result check stopped the run. The data are the stored stop (a `Halt`, see "Result checks" below) plus `run_id`; `resumed_at` is `null`. Sent once per stop, at the moment the rule fires. The `run.state` event with `paused` follows when the requests under way have finished |
 | `quota.exhausted` | `{run_id, limit, used}` — the owner's token quota ran out and the run was paused; resuming needs a higher quota |
 | `analysis.progress` | analysis phase; also the judge phase and the group phase of a run (`phase` is `judge` or `group`, with the eval and the counts; the group phase also names the arm) |
-| `error` | `{sample_ref?, message, code?}` |
+| `error` | `{sample_ref?, message, code?}`. `code` is `needs_keys` when a provider key is missing, and `start_refused` when the runner did not start the run: its stored readiness report found an arm of the study unavailable, the study has a `conditioning` block and arms that draw from the entropy server but the run's `tier0_source` is not `engine_log`, or the limit on requests in flight is below what one matched set needs. `message` gives every reason. Nothing was written and the run keeps its state, so it can be started again once the reasons are gone. Through `POST /runs/{id}/control` the event is not needed: a `start` or a `resume` that the runner refuses answers `409` with the same reasons and starts nothing |
 | `resync` | `{dropped}` — the stream's backlog (2 000 events, drop-oldest) overflowed; refetch `GET /runs/{id}` |
 
 A `: keep-alive` comment is written after 10 s of silence. The stream ends
@@ -405,8 +405,9 @@ complete sentence and is all a page needs to print. The kinds:
 | `run_not_complete` | The run's state is not `complete`. |
 | `open_halt` | A stop of the run has not been resumed; one caution for each. |
 | `reader_versions` | The judge replies of the run were read by more than one version of the judge reader. |
+| `unreadable_lines` | A file of the run holds a line that cannot be read and is not its last. The sentence gives the number of such lines for each file the summary reads (replies, scores, judgements, taints, flags). The rows those lines held are missing from the counts and from every analysis. A last line that is still being written is not counted. |
 
-For the other three kinds `card_id` and `flag` are `null` and `arms` is
+For the other four kinds `card_id` and `flag` are `null` and `arms` is
 empty. No analysis reads the summary, and no verdict depends on it.
 
 ### Counts on the study routes
@@ -482,12 +483,24 @@ key.
   server's `qbert_prng_uniform` give equal `sample_mean` and `u_value` at
   every shared token position for one seed, raw, ideal reference),
   `raw_reference` (a raw arm's tokens carry the registered fingerprint and
-  window, a probe per registered card) and `conditioning_applied` (a
-  conditioned arm's tokens carry the registered canonical string). A failed
+  window, a probe per registered card), `conditioning_applied` (a
+  conditioned arm's tokens carry the registered canonical string) and
+  `quantum_card` (every token row of a quantum arm names a card of the
+  entropy server as the source that served its draw and carries no keying;
+  asked of every quantum arm of a study with a `conditioning` block, and of
+  any quantum arm where the server reads the engine's token log). A failed
   check makes its arm unavailable with the same text as reason.
   `ReadinessReport.warnings` holds findings that leave the arms available,
-  for now a `max_inflight` below the number of arms. Both keys are left out
-  when empty.
+  for now a limit on requests in flight (`QR_EVALS_MAX_INFLIGHT`) below what
+  one matched set of the study needs. Such a run is not started (see `error`
+  with `code: start_refused` under the events). Both keys are left out when
+  empty.
+- `card_wait_ms` of a generation row is the time in milliseconds (at least
+  1) that a reply of a quantum arm stood in line for a free card of the
+  entropy server before its request was sent; `timing.started` is the moment
+  after the wait. At most two card-drawing replies are in flight at any
+  moment of a run. The key is left out when a card was free for the reply at
+  once, and on every reply that draws from no card.
 - An analysis of a run whose tokens asked for the `frozen` or `sliding`
   reference writes the descriptive table `tier0_raw_reference`: per arm the
   referenced tokens, those served another reference than they asked (the

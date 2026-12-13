@@ -11,7 +11,8 @@
             "flag_share",
             "run_not_complete",
             "open_halt",
-            "reader_versions"
+            "reader_versions",
+            "unreadable_lines"
           ],
           "title": "Kind",
           "type": "string"

@@ -6,7 +6,7 @@ layer 1 (``store``, ``tier0``); never ``api`` or ``analysis``.
 
 from __future__ import annotations
 
-from qr_llm_evals.runner.control import RunControl, RunControlError
+from qr_llm_evals.runner.control import CardGate, RunControl, RunControlError
 from qr_llm_evals.runner.events import (
     DEFAULT_QUEUE_SIZE,
     EVENT_TYPES,
@@ -26,6 +26,7 @@ from qr_llm_evals.runner.orchestrator import (
     RunnerConfig,
     SampleJob,
     SampleOutcome,
+    StartRefused,
     WindowTagger,
     run_headless,
 )
@@ -41,6 +42,7 @@ from qr_llm_evals.runner.tasks import (
 __all__ = [
     "DEFAULT_QUEUE_SIZE",
     "EVENT_TYPES",
+    "CardGate",
     "CheckStopped",
     "EntropyProbe",
     "EntropyStatus",
@@ -59,6 +61,7 @@ __all__ = [
     "RunnerConfig",
     "SampleJob",
     "SampleOutcome",
+    "StartRefused",
     "Subscription",
     "TaskModule",
     "TaskModuleError",

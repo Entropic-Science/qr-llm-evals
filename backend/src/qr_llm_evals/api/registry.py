@@ -68,7 +68,12 @@ NEEDS_KEYS_FIRST = "run needs its provider keys first (POST /runs/{id}/keys)"
 
 
 class Runnable(Protocol):
-    """The slice of ``Orchestrator`` the registry drives."""
+    """The slice of ``Orchestrator`` the registry drives.
+
+    An orchestrator may also have ``start_refusals() -> list[str]``: why the
+    run must not be started now (``Orchestrator.start_refusals``). The
+    registry asks it before it starts the run's thread.
+    """
 
     def run(self) -> Run: ...
 
@@ -106,8 +111,13 @@ class LiveRun:
 
     @property
     def at_rest(self) -> bool:
-        """True when no reply of the run is being generated."""
-        return not self.thread_alive or self.control.in_flight_count == 0
+        """True when no reply of the run is being generated and none is about to be.
+
+        ``RunControl.quiet``, not the number of streams: a reply of a matched
+        set that waits for a card of the entropy server has no stream yet and
+        is sent a moment later, also while the run is paused.
+        """
+        return not self.thread_alive or self.control.quiet
 
     def read(self) -> Run:
         return self.run_store.read_run()
@@ -208,9 +218,9 @@ class LiveRun:
         """
         if not self.at_rest:
             raise RunControlError(
-                f"{self.control.in_flight_count} reply(ies) of this run are still being "
-                "generated; the readiness check that a resume makes waits for them, so "
-                "resume when they have finished"
+                "replies of this run are still being generated, or wait for a card of the "
+                f"entropy server ({self.control.in_flight_count} in flight); the readiness "
+                "check that a resume makes waits for them, so resume when they have finished"
             )
 
     def note_readiness(
@@ -314,10 +324,16 @@ class LiveRun:
         with self._lock:
             if self.thread_alive:
                 raise RunControlError("run is already executing")
+            orchestrator = factory(self.run_store, self.secrets, self.control, self.bus)
+            # What the runner itself would refuse (a limit on requests in flight
+            # below a matched set, for one) is answered here, to the host, and
+            # not found by a thread that nobody waits for.
+            refusals: list[str] = getattr(orchestrator, "start_refusals", list)()
+            if refusals:
+                raise RunControlError("the run was not started: " + " ".join(refusals))
             if self.read().interrupted_at is not None:
                 # It goes on now: what interrupted it is over.
                 self.update(interrupted_at=None)
-            orchestrator = factory(self.run_store, self.secrets, self.control, self.bus)
             self.control.start()
             thread = threading.Thread(
                 target=self._body, args=(orchestrator,), name=f"run-{self.run_id}", daemon=True

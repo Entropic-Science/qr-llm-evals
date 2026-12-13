@@ -11,6 +11,7 @@ export const CHECK_LABELS: Record<ReadinessCheck["name"], string> = {
   route_test: "Route test: engine and server draw the same bytes",
   raw_reference: "Registered fingerprint and window",
   conditioning_applied: "Registered conditioning applied",
+  quantum_card: "A card of the entropy server serves the quantum arm",
 };
 
 export function ReadinessPanel({ readiness, tier0Source, determinismTier }: { readiness: ReadinessReport | null | undefined; tier0Source: string | null | undefined; determinismTier: string | null | undefined }) {

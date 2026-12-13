@@ -760,9 +760,31 @@ because a supervised sample waits for an observer's session and an
 unsupervised arm in its set would wait with it; every contrast is formed
 within one observer mode, so each mode is interleaved on its own, in the same
 order. The arms of a set are started together, without waiting between them,
-and share the engine's batch, the entropy server's load and the moment.
-`max(1, max_inflight // n_arms)` sets run at once per observer mode; the
-limit on requests in flight stays the hard cap.
+and share the engine's batch, the entropy server's load and the moment, with
+one exception that the two cards of the entropy server make.
+
+**At most two card-drawing replies are in flight at any moment of a run, each
+on a card of its own** (`CARD_STREAMS` in
+`.\backend\src\qr_llm_evals\cards\schedule.py`, a constant of the harness that
+no study, eval or environment setting changes). A reply of a quantum arm
+stands in a line for a card and is sent when one is free; a reply that draws
+from no card is not held back by it. A set with one or two quantum arms starts
+all its arms together. In a set with more, the first two quantum arms in the
+set's arm order start with the controls, and each further one starts when a
+card is free. The arm order is the schedule's own and differs from set to set,
+so which quantum arm waits is fixed by the registered hashes and is not always
+the same arm. Each reply's row records how long it stood in line
+(`card_wait_ms`, in milliseconds; absent when a card was free for it at once), and
+`timing.started` is the moment after the wait.
+
+A matched set therefore needs, at its start, one request in flight for each
+arm that draws from no card and one for each quantum arm up to two. A run is
+not started under a limit on requests in flight (`QR_EVALS_MAX_INFLIGHT`)
+below that, because its arms could not start together. Within the limit, as
+many sets of an observer mode run at once as it carries, and no more than the
+cards serve: a study with one quantum arm runs two sets at once, each on its
+own card, and a study with two or more runs one, so that no set is started
+while all its quantum arms would wait.
 
 The order is a function of two registered hashes
 (`.\backend\src\qr_llm_evals\cards\schedule.py`):
@@ -999,7 +1021,7 @@ token records; see "Which evals the checks cover"). What it finds has one of
 three consequences. A **flag** marks a
 sample and changes nothing else. A **taint** leaves the sample out of the
 clean analysis. A **stop** pauses the run until the host, the holder of the
-run's host token, resumes it. This section describes version 3 of the checks
+run's host token, resumes it. This section describes version 4 of the checks
 (`CHECKS_VERSION`). Version 2 differs from version 1 in one rule: the entropy
 rule and the `qrng_degraded` taint watch every arm that draws from the entropy
 server, the quantum arm and its same-route controls alike, so an outage of the
@@ -1007,7 +1029,12 @@ server excludes samples of both sides of a comparison. Version 3 adds the
 watchdog: three rules that read a clock, the engine's health route or the
 data disk instead of a stored sample (`engine_unreachable`, `no_progress`,
 `disk_low`), and two more clauses of the entropy rule. No flag kind, no taint
-and no exclusion changed with it.
+and no exclusion changed with it. Version 4 changes when the `engine_fallback`
+taint is written (see "Taints: what is excluded"): a sample that has the
+engine's token records is judged by those records alone and no longer by the
+engine's count of fallbacks, and a sample of a quantum arm is tainted when one
+of its token records names no card of the entropy server. No kind of taint
+was added.
 
 The checks are fixed by the harness and are the same for every arm and every
 study, with or without a design block. No setting of a study, no eval card and
@@ -1157,13 +1184,26 @@ samples itself, so no `score_error`, `unparsed` or judge flag is raised there.
 
 **Cautions.** The health summary of a run (`GET /api/runs/{run_id}/health`,
 shown as "Output health" on the run page and on the results page) counts the
-flags for each arm and eval. It writes a caution, a plain sentence, in four
+flags for each arm and eval. It writes a caution, a plain sentence, in five
 cases: a flag kind other than `truncated` is on at least 5% of an arm's
 completed samples on an eval (the sentence then gives the count of every arm
 of that eval side by side, each arm named with its role); the run is not
-complete; a stop of the run has not been resumed; or the judge replies of the
-run were read by more than one version of the judge reader. A caution is a
+complete; a stop of the run has not been resumed; the judge replies of the
+run were read by more than one version of the judge reader; or a file of the
+run holds a line that cannot be read. A caution is a
 reading aid. No analysis reads it and no verdict depends on it.
+
+**A line that cannot be read.** The run's files are lines of JSON, one row
+each. A last line that cannot be read is being written, or was cut when the
+harness was killed, and every reader passes it over. A line that cannot be
+read anywhere else is a damaged row. Nothing can be read from it, so every
+reader skips it too, and the row it held is missing from the counts and from
+every analysis. It is not skipped silently: the reader writes it to the log
+once, and the caution gives the number of such lines for each file the summary
+reads (the replies, the scores, the judgements, the taints and the flags; the
+token records are not read for the summary). A row that is appended after a
+cut line starts a line of its own, so a cut line costs one row and not also
+the row that follows it.
 
 A run made before result checks has no `checks_version`. Its summary says
 "This run was made before result checks, so no flags were recorded for it."
@@ -1189,9 +1229,19 @@ covers:
   attempt that did not complete writes this taint and no other: an entropy
   taint left behind by a failed attempt would go on excluding the sample after
   it was generated again.
-- `engine_fallback`: the engine's count of fallbacks rose while the sample was
-  generated, or one of the sample's own token records says that the engine
-  drew from its fallback source. Either one withholds the quantum label.
+- `engine_fallback`: one of the sample's own token records says that the token
+  was not drawn from the arm's entropy source. Either the engine marked the
+  token as drawn from its fallback source, or, on a quantum arm, the record
+  does not name a card of the entropy server as the source that served the
+  draw (it names one of the server's pseudo-random controls, names nothing, or
+  says that the bytes were keyed, which only a control's are). The taint
+  withholds the quantum label, and the reply's provenance records how many
+  tokens it was. The engine's own count of fallbacks is not read for such a
+  sample: it is one number for the whole engine, so it also rises for a
+  fallback of another arm's reply or of a person who chats with the engine,
+  and it tainted replies that had none. Only a sample without token records
+  of the engine (records built from the API's log-probabilities say nothing
+  about the source) is tainted when that count rose while it was generated.
 - `qrng_degraded`: on an arm that draws from the entropy server (a quantum arm
   or a same-route control), the engine's entropy check reported the entropy
   server as degraded before or after the sample, or the check could be reached
@@ -1214,6 +1264,22 @@ A sample's taints are written before its reply, so a crash between the two
 cannot leave a completed reply whose taint is missing. A token that comes back
 without a log-probability is not a taint: nothing is wrong with the sample's
 randomness, so it is the flag `tier0_missing`.
+
+**A reply that a crash left half stored.** A completed sample is stored in
+this order: its taints, its reply, its token records, its flags, its score.
+The score is written last and every completed sample gets one, so a completed
+reply without a score is one that the harness was killed while storing. A
+resume does not generate it again, because it has its reply. When the run is
+resumed the sample is finished instead
+(`.\backend\src\qr_llm_evals\runner\repair.py`): it is scored, which is not
+scoring a stored reply again because the score never existed, and the checks
+look at it as they look at every completed sample once. Its token records
+cannot be made again, because the engine's log holds no raw log-probability
+and the API's were lost with the process. So a sample that should have token
+records and has none gets the flag `tier0_missing`, and a sample whose stored
+records may be only a part of the reply's gets the taint `stateless_row` and
+is left out of the clean analysis. Nothing is generated again and nothing is
+removed.
 
 One case is stored as it always was. A generation that ends on a finish reason
 of the provider that the harness does not map (a content filter, a tool call)
@@ -1491,7 +1557,7 @@ A run can be stopped more than once, and `halts` keeps every stop in order.
 ### The judge reader
 
 The judge's score is read from its reply by one reader (`parse_score`, reader
-version 3; versions 1 and 2 read replies the same way), for every eval that
+version 4; versions 1 to 3 read replies the same way), for every eval that
 does not read its own judge replies:
 
 1. The last line of the reply that is `SCORE: n` or `SCORE = n`, in any letter

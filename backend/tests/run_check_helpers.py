@@ -95,6 +95,8 @@ def log_row(index: int, **over: Any) -> dict[str, Any]:
         "min_p_used": 0.0,
         "num_candidates": 2,
         "entropy_is_fallback": False,
+        # The card that served the draw: a row of a quantum arm names one.
+        "entropy_device": "dragonfly-0",
     }
     if index == 0:
         row["top_entries"] = [[100, 0.5], [7, 0.5]]
@@ -157,6 +159,7 @@ def log_config(log_dir: Path, max_inflight: int = 1) -> RunnerConfig:
         repo_root=FIXTURES,
         token_log_dir=str(log_dir),
         token_log_wait_s=0.0,
+        allow_split_sets=True,
     )
 
 
@@ -212,8 +215,13 @@ def orchestrator(
     ctl = control or RunControl()
     if started:
         ctl.start()
+    # One request at a time is these tests' default, so that requests, stored rows
+    # and what the Breaker sees have one order. A real run is refused that limit.
     runner_config = kwargs.pop("runner_config", None) or RunnerConfig(
-        vllm_origin="http://stub", max_inflight=max_inflight, repo_root=FIXTURES
+        vllm_origin="http://stub",
+        max_inflight=max_inflight,
+        repo_root=FIXTURES,
+        allow_split_sets=True,
     )
     return Orchestrator(
         config,
@@ -226,7 +234,7 @@ def orchestrator(
         transport=engine.transport,
         judge_transport=(judge or StubJudge()).transport,
         clock=kwargs.pop("clock", lambda: NOW),
-        perf=lambda: 0.0,
+        perf=kwargs.pop("perf", lambda: 0.0),
         **kwargs,
     )
 

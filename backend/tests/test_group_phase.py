@@ -22,7 +22,7 @@ from qr_llm_evals.analysis.endpoints import AnalysisData, _per_arm_block, load_d
 from qr_llm_evals.cards import load_cards
 from qr_llm_evals.cards.loader import REPO_ROOT
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
-from qr_llm_evals.models.schema import StudyConfig
+from qr_llm_evals.models.schema import CardSelection, StudyConfig
 from qr_llm_evals.runner import group_phase
 from qr_llm_evals.runner.group_phase import (
     BOOTSTRAP_RESAMPLES,
@@ -354,3 +354,64 @@ def test_the_operator_command_computes_the_open_groups_of_a_complete_run(tmp_pat
         (arm, EPOCHS, PROMPTS, TOLDS) for arm in ARMS
     ]
     assert GroupPhase(orch.store).run(plans)["computed"] == len(ARMS) * PROMPTS * TOLDS
+
+
+def test_an_eval_whose_items_cannot_be_built_does_not_cost_the_others_their_groups(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """One eval's dataset file is missing on this machine: the other evals are still planned."""
+    orch = _orchestrator(_run_store(tmp_path), StubEngine())
+    assert orch.run().state == "complete"
+    base = orch.cards[CARD]
+    broken = base.model_copy(update={"id": "stub_broken"})
+    cards = {CARD: base, broken.id: broken}
+    study = orch.study.model_copy(
+        update={"cards": [CardSelection(card_id=broken.id), CardSelection(card_id=CARD)]}
+    )
+    task = orch._task_for(base)
+    task.module.group_scores = _words
+
+    def task_for(card: Any) -> Any:
+        if card.id == broken.id:
+            raise FileNotFoundError("/srv/assets/stub_broken/prompts.jsonl")
+        return task
+
+    with caplog.at_level("WARNING", logger=group_phase.__name__):
+        plans = group_phase.card_plans(orch.store, study, cards, task_for=task_for)
+    assert {plan.card.id for plan in plans} == {CARD} and len(plans) == len(ARMS)
+    (record,) = [r for r in caplog.records if getattr(r, "event", "") == "group.plan_failed"]
+    assert record.card_id == broken.id
+    # The log names the class of the fault and never a path of the machine.
+    assert "FileNotFoundError" in record.getMessage() and "/srv/" not in record.getMessage()
+
+
+def test_the_groups_that_miss_a_reply_are_noted_in_one_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A partial analysis of a large study finds thousands of open groups: a file sync for
+    each of them took minutes, and nothing was computed in that time."""
+    orch = _orchestrator(_run_store(tmp_path), StubEngine())
+    cards = orch.cards
+    task = orch._task_for(cards[CARD])
+    task.module.group_scores = _words
+    # Nothing was generated: every group of every arm misses all its replies.
+    plans = group_phase.card_plans(orch.store, orch.study, cards, task_for=lambda card: task)
+    writes: list[int] = []
+    real = group_phase.append_jsonl
+
+    def counting(path: Path, rows: Any) -> int:
+        writes.append(len(rows) if isinstance(rows, list) else 1)
+        return real(path, rows)
+
+    monkeypatch.setattr(group_phase, "append_jsonl", counting)
+    counts = GroupPhase(orch.store).run(plans)
+    per_arm = PROMPTS * TOLDS
+    assert counts["incomplete"] == len(ARMS) * per_arm and counts["computed"] == 0
+    assert writes == [per_arm] * len(ARMS), "one write for each arm's eval"
+    rows = [row for arm in ARMS for row in _group_rows(orch, arm)]
+    assert len(rows) == len(ARMS) * per_arm
+    assert {row[group_phase.INCOMPLETE_FIELD] for row in rows} == {f"0 of {EPOCHS} replies"}
+    # A second pass finds the same reasons stored and writes nothing.
+    writes.clear()
+    assert GroupPhase(orch.store).run(plans)["incomplete"] == len(ARMS) * per_arm
+    assert writes == []

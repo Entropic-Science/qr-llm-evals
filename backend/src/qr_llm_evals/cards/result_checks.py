@@ -40,7 +40,10 @@ from typing import Any, Literal, get_args
 #: route or the data disk (``engine_unreachable``, ``no_progress``, ``disk_low``),
 #: and two more clauses of ``entropy_degraded`` (a share of an arm's last
 #: samples, and the engine's entropy check failing for a time).
-CHECKS_VERSION = 3
+#: Version 4: a sample that has the engine's token records is tainted for a
+#: fallback by those records alone, not by the engine-wide count; a sample of a
+#: quantum arm is tainted when one of its token records names no card.
+CHECKS_VERSION = 4
 #: Stored on every judge row. The reader is part of the checks, so one number covers both.
 JUDGE_READER_VERSION = CHECKS_VERSION
 
@@ -884,6 +887,80 @@ def u_outside_bracket(
     return Finding(
         "u_outside_bracket", f"{outside} tokens have a draw outside their bracket", outside
     )
+
+
+# ── where a sample's tokens were drawn from ───────────────────────────────────
+
+#: What the entropy server names a draw that no card served: its pseudo-random
+#: controls (``cards/arm_roles.SAME_ROUTE_CONTROLS``; a test holds the two equal).
+NOT_A_CARD: frozenset[str] = frozenset({"prng_uniform", "prng_resample", "prng_markov"})
+
+
+@dataclass(frozen=True, slots=True)
+class EntropyTally:
+    """Where the tokens of one sample were drawn from, as the engine's own token rows say."""
+
+    #: Token rows that carry the engine's fallback mark.
+    tokens: int
+    #: Of them, rows the engine drew from its fallback source.
+    fallback: int
+    #: Of the others, on a quantum arm: rows that name no card, or carry a keying.
+    off_card: int
+
+    @property
+    def off_source(self) -> int:
+        """Tokens that were not drawn from the arm's entropy source."""
+        return self.fallback + self.off_card
+
+    @property
+    def detail(self) -> str:
+        """The taint's detail: counts only, in the harness's own words."""
+        parts: list[str] = []
+        if self.fallback:
+            parts.append(
+                f"{self.fallback} of {self.tokens} token records say the engine drew from "
+                "its fallback source"
+            )
+        if self.off_card:
+            parts.append(
+                f"{self.off_card} of {self.tokens} token records of this quantum arm name no "
+                "card of the entropy server, or a keyed draw"
+            )
+        return "; ".join(parts)
+
+
+def served_by_card(device: str | None, keying: str | None) -> bool:
+    """Whether a token row says that a card of the entropy server served the draw.
+
+    It names a serving source that is none of the server's pseudo-random
+    controls, and it carries no keying: only a control keys its bytes.
+    """
+    return device is not None and device not in NOT_A_CARD and keying is None
+
+
+def entropy_tally(
+    tokens: Iterable[tuple[bool | None, str | None, str | None]], *, quantum: bool
+) -> EntropyTally | None:
+    """Count a sample's tokens by where they were drawn from.
+
+    ``tokens`` gives ``(is_fallback, entropy_device, keying)`` of each token
+    row. ``quantum`` says that the arm draws from a card, so every token that
+    is not a fallback must name one. ``None`` when no row carries the fallback
+    mark: such records were built from the API's log-probabilities and say
+    nothing about the source.
+    """
+    marked = fallback = off_card = 0
+    for is_fallback, device, keying in tokens:
+        if is_fallback is None:
+            continue
+        marked += 1
+        if is_fallback:
+            fallback += 1
+        elif quantum and not served_by_card(device, keying):
+            off_card += 1
+    if marked == 0:
+        return None
+    return EntropyTally(tokens=marked, fallback=fallback, off_card=off_card)
 
 
 # ── score ─────────────────────────────────────────────────────────────────────
@@ -1921,6 +1998,7 @@ __all__ = [
     "NOTHING_PARSED_FIRST",
     "NOTHING_PARSED_MIN_PROMPTS",
     "NOTHING_PARSED_QUEUE_END_MIN",
+    "NOT_A_CARD",
     "NOT_DETECTED",
     "NO_CAUTION_KINDS",
     "NO_PROGRESS_S",
@@ -1941,6 +2019,7 @@ __all__ = [
     "WATCH_INTERVAL_S",
     "AfterResume",
     "Breaker",
+    "EntropyTally",
     "Finding",
     "FlagKind",
     "FlagPhase",
@@ -1959,6 +2038,7 @@ __all__ = [
     "cell_unfinished",
     "count_u_outside",
     "empty_output",
+    "entropy_tally",
     "garbled",
     "generation_findings",
     "judge_cut",
@@ -1968,6 +2048,7 @@ __all__ = [
     "read_judge_score",
     "reasoning_in_output",
     "repetition",
+    "served_by_card",
     "stored_judge_status",
     "truncated",
     "u_in_bracket",

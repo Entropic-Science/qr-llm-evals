@@ -12,7 +12,8 @@ Eight steps, in order, against the shared vLLM + qr-sampler on loopback:
    ``qr_bias_epsilon`` / ``qr_population_mean`` (the bend of an ε arm);
    otherwise the study would compare pipelines, not entropy, and the check
    **refuses** (:class:`EquivalenceError`).
-4. Determinism tier — :mod:`~qr_llm_evals.readiness.determinism`.
+4. Determinism tier — :mod:`~qr_llm_evals.readiness.determinism`. The load is
+   QRNG streams, never more of them at once than the entropy server has cards.
 5. ``qr_token_log`` accepted **and** the log file appears under
    ``QR_EVALS_TOKEN_LOG_DIR`` ⇒ ``tier0_source=engine_log`` (DEP-1), else the
    degraded ``api_logprobs``; a bent ``qr_population_mean`` accepted on the seeded
@@ -20,11 +21,13 @@ Eight steps, in order, against the shared vLLM + qr-sampler on loopback:
 6. Throughput probe (opt-in) — :mod:`~qr_llm_evals.readiness.throughput`.
 7. The entropy server's route (spec 8.5, 9.3) —
    :mod:`~qr_llm_evals.readiness.server_route`: what the token rows of the
-   server-drawn arms say (the serving control and its keying, the applied
-   conditioning, a raw arm's reference), the stricter equivalence of a quantum
-   arm and its same-route controls, and the route test. A failure makes the
-   arm unavailable; every result is in ``ReadinessReport.checks``. The report
-   also warns when ``max_inflight`` is below the number of arms.
+   server-drawn arms say (the card that served a quantum arm, the serving
+   control and its keying, the applied conditioning, a raw arm's reference),
+   the stricter equivalence of a quantum arm and its same-route controls, and
+   the route test. A failure makes the arm unavailable; every result is in
+   ``ReadinessReport.checks``. The report also says when ``max_inflight`` does
+   not carry one matched set of the study: the runner refuses to start such a
+   run (``cards/schedule.inflight_problem``).
 8. Prerequisites — what the selected evals need on this machine and it does not
    have (:mod:`~qr_llm_evals.readiness.prerequisites`). The report lists them;
    the check refuses nothing because of them.
@@ -51,7 +54,9 @@ from typing import Any, Final
 
 import httpx
 
+from qr_llm_evals.cards.arm_roles import QUANTUM_SOURCE
 from qr_llm_evals.cards.prerequisites import MissingPrerequisite
+from qr_llm_evals.cards.schedule import CARD_STREAMS
 from qr_llm_evals.client.openai_client import OpenAIClient
 from qr_llm_evals.config import Settings
 from qr_llm_evals.models.envelope import (
@@ -159,7 +164,7 @@ class ReadinessConfig:
     request_timeout_s: float = 120.0
     health_timeout_s: float = 5.0
     token_log_wait_s: float = 2.0
-    #: The run's in-flight cap; below the number of arms the report warns (spec 9.3).
+    #: The run's in-flight cap; below what a matched set needs the report says so (spec 9.3).
     max_inflight: int | None = None
 
     @classmethod
@@ -259,6 +264,18 @@ def _pick(arms: list[Arm], accepted: dict[str, bool], source: str) -> Arm | None
         if arm.source == source and accepted.get(arm.id):
             return arm
     return None
+
+
+def _streams_on(arm: Arm | None, wanted: int) -> int:
+    """How many probe streams the check opens on ``arm`` at once.
+
+    A quantum arm gets no more than the entropy server has cards
+    (``cards/schedule.CARD_STREAMS``), as in a run: more would share a card,
+    and a probe that falls back says nothing about the arm.
+    """
+    if arm is not None and arm.source == QUANTUM_SOURCE:
+        return min(wanted, CARD_STREAMS)
+    return wanted
 
 
 def _wait_for(path: Path, *, timeout_s: float, sleep: Sleep, perf: Callable[[], float]) -> bool:
@@ -374,7 +391,7 @@ def run_readiness(
             load,
             replays=config.replays,
             replay_tokens=config.replay_tokens,
-            load_streams=config.load_streams,
+            load_streams=_streams_on(load, config.load_streams),
             load_tokens=config.load_tokens,
             tier2_replay_active=config.tier2_replay_active,
         )
@@ -396,7 +413,7 @@ def run_readiness(
             tp = measure_throughput(
                 probe,
                 load or template,
-                streams=config.throughput_streams,
+                streams=_streams_on(load or template, config.throughput_streams),
                 max_tokens=config.throughput_tokens,
                 perf=perf,
             )
@@ -414,7 +431,15 @@ def run_readiness(
     route = RouteFindings()
     if equivalence_ok:
         route = check_server_route(
-            probe, study, config, envelopes, accepted, outcome.tier, sleep=sleep, perf=perf
+            probe,
+            study,
+            config,
+            envelopes,
+            accepted,
+            outcome.tier,
+            engine_log=tier0_source == "engine_log",
+            sleep=sleep,
+            perf=perf,
         )
     warning = inflight_warning(study, config.max_inflight)
     if warning is not None:
@@ -476,10 +501,15 @@ def check_server_route(
     accepted: dict[str, bool],
     tier: str,
     *,
+    engine_log: bool = True,
     sleep: Sleep = time.sleep,
     perf: Callable[[], float] = time.perf_counter,
 ) -> RouteFindings:
-    """The checks of :mod:`~qr_llm_evals.readiness.server_route`, on the accepted arms."""
+    """The checks of :mod:`~qr_llm_evals.readiness.server_route`, on the accepted arms.
+
+    ``engine_log`` says that step 5 found the engine's token log: a quantum arm
+    of a study without a conditioning block is asked for its card only then.
+    """
 
     def read_rows(result: ProbeResult) -> tuple[list[dict[str, Any]], str | None]:
         if config.token_log_dir is None:
@@ -494,7 +524,7 @@ def check_server_route(
 
     findings = RouteFindings()
     check_equivalence(study, envelopes, findings)
-    check_server_arms(probe, study, accepted, read_rows, findings)
+    check_server_arms(probe, study, accepted, read_rows, findings, token_log=engine_log)
     check_raw_references(probe, study, accepted, read_rows, findings)
     check_route(probe, study, accepted, read_rows, findings, tier=tier)
     for check in findings.checks:

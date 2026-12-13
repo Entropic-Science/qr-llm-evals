@@ -345,8 +345,11 @@ _TOKENS_UNVERIFIED = (
 _TAINT_TEXT: Mapping[str, str] = {
     "stream_error": "its generation ended in an error before the reply was complete",
     "engine_fallback": (
-        "the engine reported that it fell back from the arm's entropy source while the "
-        "sample was generated"
+        "one of its own token records says that the token was not drawn from the arm's "
+        "entropy source: the engine marked it as drawn from its fallback source, or, on a "
+        "quantum arm, the record names no card of the entropy server. A sample that has no "
+        "token records of the engine is tainted when the engine's count of fallbacks rose "
+        "while it was generated"
     ),
     "qrng_degraded": (
         "it is a sample of an arm that draws from the entropy server (a quantum arm or a "
