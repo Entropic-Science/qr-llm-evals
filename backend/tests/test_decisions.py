@@ -30,6 +30,7 @@ import dataclasses
 import json
 import math
 import shutil
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -1255,7 +1256,7 @@ def test_seeds_that_differ_maximally_on_too_few_prompts_do_not_pass_the_control(
     p < 0.05/3. Read without that limit the check would pass beside seeds that
     differ by the whole range of the outcome.
     """
-    module = __import__(__name__)
+    module = sys.modules[__name__]
     monkeypatch.setattr(module, "PROMPTS", 3)
     monkeypatch.setattr(module, "ALPHA", 0.05)
     plan = _plan(_small_config(), cards)
@@ -1312,11 +1313,23 @@ def _arm_refs(run_dir: Path, arm: str) -> list[str]:
     return [json.loads(line)["sample_ref"] for line in path.read_text("utf-8").splitlines()]
 
 
+def _fresh_run(designed_run: tuple[Path, StatisticalPlan, dict[str, Table]], to: Path) -> Path:
+    """A copy of the module's generated run without its analysis, for a test to change."""
+    root, _plan_, _tables = designed_run
+    run_dir = to / "runs" / RUN_ID
+    shutil.copytree(root / "runs" / RUN_ID, run_dir, ignore=shutil.ignore_patterns("analysis"))
+    return run_dir
+
+
 def _taint(run_dir: Path, refs: list[str]) -> None:
     _jsonl(run_dir / "taints.jsonl", [{"sample_ref": ref, "kind": "qrng_degraded"} for ref in refs])
 
 
-def test_a_fully_tainted_arm_decides_nothing(cards: dict[str, EvalCard], tmp_path: Path) -> None:
+def test_a_fully_tainted_arm_decides_nothing(
+    cards: dict[str, EvalCard],
+    tmp_path: Path,
+    designed_run: tuple[Path, StatisticalPlan, dict[str, Table]],
+) -> None:
     """Every quantum sample of the eval is tainted: no hypothesis is decided on them.
 
     The loader dropped a tainted score only while the arm had a clean sample
@@ -1326,7 +1339,7 @@ def test_a_fully_tainted_arm_decides_nothing(cards: dict[str, EvalCard], tmp_pat
     """
     plan = _plan(_small_config(), cards)
     assert plan.design is not None
-    run_dir = _write_bundle(tmp_path, plan)
+    run_dir = _fresh_run(designed_run, tmp_path)
     quantum = plan.contrasts[plan.design.hypotheses[2].contrast].a[0]
     refs = _arm_refs(run_dir, quantum)
     assert len(refs) == PROMPTS * EPOCHS * len(TOLD)
@@ -1354,12 +1367,14 @@ def test_a_fully_tainted_arm_decides_nothing(cards: dict[str, EvalCard], tmp_pat
 
 
 def test_pairs_left_on_one_prompt_are_unavailable_not_a_crash(
-    cards: dict[str, EvalCard], tmp_path: Path
+    cards: dict[str, EvalCard],
+    tmp_path: Path,
+    designed_run: tuple[Path, StatisticalPlan, dict[str, Table]],
 ) -> None:
     """Taints leave the quantum arm clean replies on a single prompt."""
     plan = _plan(_small_config(), cards)
     assert plan.design is not None
-    run_dir = _write_bundle(tmp_path, plan)
+    run_dir = _fresh_run(designed_run, tmp_path)
     probe = plan.design.hypotheses[2]
     quantum = plan.contrasts[probe.contrast].a[0]
     refs = _arm_refs(run_dir, quantum)
@@ -1411,12 +1426,14 @@ def test_ks_completeness_counts_the_generations_the_test_can_read(
 
 
 def test_generations_without_brackets_are_missing_data_for_the_ks_test(
-    cards: dict[str, EvalCard], tmp_path: Path
+    cards: dict[str, EvalCard],
+    tmp_path: Path,
+    designed_run: tuple[Path, StatisticalPlan, dict[str, Table]],
 ) -> None:
     """Four fifths of the quantum arm's replies kept token records without CDF brackets."""
     plan = _plan(_small_config(), cards)
     assert plan.design is not None
-    run_dir = _write_bundle(tmp_path, plan)
+    run_dir = _fresh_run(designed_run, tmp_path)
     quantum = plan.contrasts[plan.design.hypotheses[0].contrast].a[0]
     path = run_dir / "arms" / quantum / "cards" / CARD / "tier0.jsonl"
     rows = [json.loads(line) for line in path.read_text("utf-8").splitlines()]
