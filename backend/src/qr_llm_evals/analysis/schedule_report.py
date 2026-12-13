@@ -47,10 +47,8 @@ from qr_llm_evals.cards.schedule import (
     schedule_key,
     set_id,
 )
-from qr_llm_evals.store.artifacts import iter_jsonl, read_json
+from qr_llm_evals.store.artifacts import iter_completed_generations, read_json
 
-#: A completed sample's finish reasons, as everywhere in the analysis.
-COMPLETED_FINISH_REASONS = frozenset({"stop", "length"})
 #: The table's name in an analysis.
 SCHEDULE_TABLE = "schedule_times"
 PRECISION = 3
@@ -79,26 +77,19 @@ def _samples(run_dir: Path) -> dict[str, dict[str, dict[str, tuple[float, float 
     out: dict[str, dict[str, dict[str, tuple[float, float | None]]]] = defaultdict(
         lambda: defaultdict(dict)
     )
-    for arm_dir in sorted((run_dir / "arms").glob("*")):
-        cards_dir = arm_dir / "cards"
-        for card_dir in sorted(cards_dir.glob("*")) if cards_dir.is_dir() else []:
-            for row in iter_jsonl(card_dir / "generations.jsonl"):
-                if row.get("finish_reason") not in COMPLETED_FINISH_REASONS:
-                    continue
-                timing = row.get("timing") or {}
-                started = _when(timing.get("started"))
-                if started is None:
-                    continue
-                finished = _when(timing.get("finished"))
-                sid = set_id(
-                    str(row.get("prompt_id")), int(row.get("epoch") or 0), row.get("told_condition")
-                )
-                out[str(row.get("card_id") or card_dir.name)][sid][
-                    str(row.get("arm_id") or arm_dir.name)
-                ] = (
-                    started.timestamp(),
-                    finished.timestamp() if finished is not None else None,
-                )
+    for arm_id, card_id, row in iter_completed_generations(run_dir):
+        timing = row.get("timing") or {}
+        started = _when(timing.get("started"))
+        if started is None:
+            continue
+        finished = _when(timing.get("finished"))
+        sid = set_id(
+            str(row.get("prompt_id")), int(row.get("epoch") or 0), row.get("told_condition")
+        )
+        out[card_id][sid][arm_id] = (
+            started.timestamp(),
+            finished.timestamp() if finished is not None else None,
+        )
     return out
 
 
@@ -229,17 +220,11 @@ def _card_waits(run_dir: Path) -> list[dict[str, Any]]:
     """Per arm, the replies that stood in line for a card and for how long (``card_wait_ms``)."""
     waits: dict[str, list[float]] = defaultdict(list)
     totals: dict[str, int] = defaultdict(int)
-    for arm_dir in sorted((run_dir / "arms").glob("*")):
-        cards_dir = arm_dir / "cards"
-        for card_dir in sorted(cards_dir.glob("*")) if cards_dir.is_dir() else []:
-            for row in iter_jsonl(card_dir / "generations.jsonl"):
-                if row.get("finish_reason") not in COMPLETED_FINISH_REASONS:
-                    continue
-                arm_id = str(row.get("arm_id") or arm_dir.name)
-                totals[arm_id] += 1
-                waited = row.get("card_wait_ms")
-                if isinstance(waited, int) and not isinstance(waited, bool) and waited > 0:
-                    waits[arm_id].append(waited / 1000)
+    for arm_id, _, row in iter_completed_generations(run_dir):
+        totals[arm_id] += 1
+        waited = row.get("card_wait_ms")
+        if isinstance(waited, int) and not isinstance(waited, bool) and waited > 0:
+            waits[arm_id].append(waited / 1000)
     return [
         {
             "arm_id": arm_id,

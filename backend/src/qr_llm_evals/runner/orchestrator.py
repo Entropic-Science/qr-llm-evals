@@ -113,7 +113,7 @@ import logging
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1498,7 +1498,7 @@ class Orchestrator:
             self._inspect_rows[key] = {
                 row.sample_ref: row
                 for row in self.store.generations(*key)
-                if row.finish_reason in ("stop", "length")
+                if row.finish_reason in rc.COMPLETED_FINISH_REASONS
             }
         row = self._inspect_rows[key].get(ref)
         if row is not None:
@@ -2039,7 +2039,7 @@ class Orchestrator:
             error_text = "the stream ended without a finish reason"
             cause = rc.CAUSE_NO_FINISH_REASON
         finish_reason = self._finish_reason(completion, cancel, error_text)
-        completed = finish_reason in ("stop", "length")
+        completed = finish_reason in rc.COMPLETED_FINISH_REASONS
         if finish_reason == "error" and cause is None:
             cause = rc.CAUSE_UNMAPPED_FINISH
         if error_text is not None:
@@ -2582,10 +2582,6 @@ def run_headless(
     return orch.run()
 
 
-def iter_sample_refs(jobs: Iterable[SampleJob]) -> list[str]:
-    return [j.sample_ref for j in jobs]
-
-
 __all__ = [
     "DELTA_MIN_INTERVAL_S",
     "DISPATCH_POLL_S",
@@ -2603,6 +2599,5 @@ __all__ = [
     "StartRefused",
     "TokenFallback",
     "WindowTagger",
-    "iter_sample_refs",
     "run_headless",
 ]

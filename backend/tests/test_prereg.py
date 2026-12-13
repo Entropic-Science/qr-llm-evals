@@ -14,7 +14,6 @@ import yaml
 from pydantic import ValidationError
 
 from qr_llm_evals.analysis.decisions import NOT_CONFIRMATORY_PREFIX
-from qr_llm_evals.analysis.plan import StatisticalPlan, plan_hash
 from qr_llm_evals.api import create_app
 from qr_llm_evals.api.ratelimit import TokenBucketLimiter
 from qr_llm_evals.cards import load_cards
@@ -22,6 +21,7 @@ from qr_llm_evals.cards.design import INCONCLUSIVE_REASON_TEXT, VERDICT_RULES
 from qr_llm_evals.cards.design_schema import StudyVerdict
 from qr_llm_evals.cards.endpoint_meta import ENDPOINT_META
 from qr_llm_evals.cards.loader import REPO_ROOT
+from qr_llm_evals.cards.statistical_plan import StatisticalPlan, plan_hash
 from qr_llm_evals.config import load_settings
 from qr_llm_evals.models.envelope import sample_count
 from qr_llm_evals.models.schema import StudyConfig, config_hash

@@ -9,6 +9,7 @@ sentences and counts the harness really produces.
 Run from the repo root with the venv python:
 
     python scripts/gen_checks_fixture.py [out.json]
+    python scripts/gen_checks_fixture.py --check   # fail when the file is out of date
 """
 
 from __future__ import annotations
@@ -505,10 +506,11 @@ def summaries(all_trips: dict[str, rc.Trip]) -> dict[str, Any]:
     return out
 
 
-def main() -> None:
-    target = Path(
-        sys.argv[1] if len(sys.argv) > 1 else "apps/web/src/components/run/checks-fixture.json"
-    )
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    check = "--check" in args
+    paths = [a for a in args if a != "--check"]
+    target = Path(paths[0] if paths else "apps/web/src/components/run/checks-fixture.json")
     all_trips = trips()
     fixture = {
         "_written_by": "scripts/gen_checks_fixture.py; do not edit by hand",
@@ -520,9 +522,19 @@ def main() -> None:
         },
         "summaries": summaries(all_trips),
     }
-    target.write_text(json.dumps(fixture, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    text = json.dumps(fixture, indent=2, ensure_ascii=False) + "\n"
+    if check:
+        # Read with universal newlines: a checkout may hold the file with CRLF.
+        current = target.read_text(encoding="utf-8") if target.is_file() else ""
+        if current != text:
+            print(f"{target.as_posix()} is out of date: run {Path(__file__).name}")
+            return 1
+        print(f"{target.as_posix()} is up to date")
+        return 0
+    target.write_text(text, encoding="utf-8", newline="\n")
     print(f"wrote {target} ({len(fixture['halts'])} halts, {len(fixture['summaries'])} summaries)")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

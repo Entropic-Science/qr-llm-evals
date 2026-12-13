@@ -24,6 +24,7 @@ from typing import Any, Final
 import httpx
 
 from qr_llm_evals.cards.arm_roles import QUANTUM_SOURCE
+from qr_llm_evals.cards.result_checks import COMPLETED_FINISH_REASONS
 from qr_llm_evals.client.card_gate import CardGate
 from qr_llm_evals.client.openai_client import Completion, OpenAIClient, UpstreamError
 from qr_llm_evals.models.envelope import TOP_LOGPROBS, SampleContext, build_request_body
@@ -218,7 +219,7 @@ class EngineProbe:
                 accepted=False,
                 reason=f"engine unreachable: {type(err).__name__}: {err}",
             )
-        if completion.cancelled or completion.finish_reason not in {"stop", "length"}:
+        if completion.cancelled or completion.finish_reason not in COMPLETED_FINISH_REASONS:
             return ProbeResult(
                 request_id=request_id,
                 accepted=False,

@@ -35,6 +35,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from qr_llm_evals.analysis.stats import binomial_ci, bootstrap_ci
+from qr_llm_evals.sample_refs import arm_of
 from qr_llm_evals.tier0.endpoints import Records, sample_features
 from qr_llm_evals.tier0.table import TokenTable, as_table
 
@@ -68,8 +69,7 @@ def _mc_pvalue(count_extreme: int, n_resamples: int) -> float:
 
 
 def _guesser_source(sample_ref: str, quantum_arms: Iterable[str]) -> str:
-    arm = sample_ref.split("/", 1)[0]
-    return "qrng" if arm in set(quantum_arms) else "prng"
+    return "qrng" if arm_of(sample_ref) in set(quantum_arms) else "prng"
 
 
 def guess_rows(
