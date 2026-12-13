@@ -1376,6 +1376,10 @@ export interface StatisticalPlan {
    * Set for a study with a design block; absent on a legacy plan.
    */
   design?: PlanDesign | null;
+  /**
+   * Set for a study with a design or a conditioning block: every source contrast holds all the quantum arms of a comparison against all its controls and is tested by permuting the arm labels within a prompt. Absent on a plan of the built-in rule (one contrast for each quantum arm, sign flips by prompt).
+   */
+  comparison_version?: 2 | null;
   alpha?: number;
   permutations?: number;
   bootstrap_replicates?: 10000;
@@ -1425,7 +1429,7 @@ export interface EndpointPlan {
  * via the `definition` "Contrast".
  */
 export interface Contrast {
-  kind: "source" | "seed_vs_seed" | "epsilon" | "supervised";
+  kind: "source" | "seed_vs_seed" | "quantum_vs_quantum" | "epsilon" | "supervised";
   model: string;
   sampling: string;
   a: string[];
@@ -1440,7 +1444,7 @@ export interface Contrast {
  */
 export interface PlanDesign {
   version?: 1;
-  matrix_version?: 1;
+  matrix_version?: 2;
   claim: string;
   alpha: number;
   power?: number;
@@ -2424,9 +2428,9 @@ export interface CardItem {
  * via the `definition` "DecisionsTable".
  */
 export interface DecisionsTable {
-  schema_version?: 1;
+  schema_version?: 2;
   precision: number;
-  matrix_version?: 1;
+  matrix_version?: 2;
   confirmatory: boolean;
   non_confirmatory_reason: ("pilot_run" | "not_first_full_run" | "partial_run") | null;
   claim: string;
@@ -2469,7 +2473,7 @@ export interface DecisionRow {
   completeness: number | null;
   negative_control: NegativeControl;
   positive_control: PositiveControl;
-  above_seed_noise: boolean | null;
+  above_replicate_gaps: boolean | null;
   planned_mde_raw: number | null;
   planned_mde_standardized: number | null;
   verdict:
@@ -2491,7 +2495,10 @@ export interface DecisionRow {
   wording: string;
 }
 /**
- * Seed against seed: two runs of the same generator must not differ.
+ * The check of replicate arms: arms of one source must not differ by more than chance.
+ *
+ * One test for each hypothesis, over every pair of arms of the same source
+ * (two seeds of a control, two quantum arms).
  *
  * This interface was referenced by `Contracts`'s JSON-Schema
  * via the `definition` "NegativeControl".
@@ -2499,8 +2506,28 @@ export interface DecisionRow {
 export interface NegativeControl {
   passed: boolean;
   n_pairs: number;
-  min_p_adjusted: number | null;
+  statistic?: number | null;
+  p_value?: number | null;
+  p_adjusted?: number | null;
   can_fail?: boolean;
+  gaps?: ReplicateGap[];
+}
+/**
+ * Two arms that should be replicates of one another, and how far apart they came out.
+ *
+ * An estimate with its interval. It carries no p-value and decides nothing:
+ * it shows a reader which arm it was when the check of replicate arms fails.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "ReplicateGap".
+ */
+export interface ReplicateGap {
+  source: "quantum" | "control";
+  arm_a: string;
+  arm_b: string;
+  gap: number | null;
+  ci_lower: number | null;
+  ci_upper: number | null;
 }
 /**
  * The biased arm: a known sampler bias the assay has to detect.

@@ -79,6 +79,12 @@ from qr_llm_evals.cards.token_limits import token_limit
 HYPOTHESIS_TESTS: tuple[str, ...] = get_args(HypothesisTest)
 #: The only test with a paired difference, and so the only one a margin applies to.
 PAIRED_TEST = "paired_permutation"
+#: The ``paired_stat`` of the evals whose reply is a guess (which source, which
+#: temperature, which target). Their own question is whether the guesses beat
+#: chance, and the analysis answers it for each of them. The difference between
+#: the arms' accuracies is reported like any exploratory outcome, with the
+#: permutation test, and cannot be registered as a hypothesis.
+GUESS_STAT = "paired_binomial"
 #: A study registers at most this many confirmatory endpoints (``StudyDesign.confirmatory``).
 MAX_CONFIRMATORY = 8
 MIN_PERMUTATIONS = 10_000
@@ -264,6 +270,10 @@ def ineligible_reason(card: EvalCard | None, endpoint: str) -> str | None:
     test = planned_test(card, endpoint)
     if test not in HYPOTHESIS_TESTS:
         return f"its test ({test}) does not resolve to a verdict"
+    if card.paired_stat == GUESS_STAT:
+        return (
+            "it asks whether guesses beat chance, which a comparison of the sources does not decide"
+        )
     meta = meta_for(card.id, endpoint)
     if meta.descriptive:
         return "it is computed for description only, which a designed study cannot register"

@@ -1549,6 +1549,7 @@
           "enum": [
             "source",
             "seed_vs_seed",
+            "quantum_vs_quantum",
             "epsilon",
             "supervised"
           ],
@@ -1825,7 +1826,7 @@
         "positive_control": {
           "$ref": "#/$defs/PositiveControl"
         },
-        "above_seed_noise": {
+        "above_replicate_gaps": {
           "anyOf": [
             {
               "type": "boolean"
@@ -1834,7 +1835,7 @@
               "type": "null"
             }
           ],
-          "title": "Above Seed Noise"
+          "title": "Above Replicate Gaps"
         },
         "planned_mde_raw": {
           "anyOf": [
@@ -1918,7 +1919,7 @@
         "completeness",
         "negative_control",
         "positive_control",
-        "above_seed_noise",
+        "above_replicate_gaps",
         "planned_mde_raw",
         "planned_mde_standardized",
         "verdict",
@@ -1933,8 +1934,8 @@
       "description": "``tables/decisions.json``: every hypothesis resolved, and the study rolled up.",
       "properties": {
         "schema_version": {
-          "const": 1,
-          "default": 1,
+          "const": 2,
+          "default": 2,
           "title": "Schema Version",
           "type": "integer"
         },
@@ -1943,8 +1944,8 @@
           "type": "integer"
         },
         "matrix_version": {
-          "const": 1,
-          "default": 1,
+          "const": 2,
+          "default": 2,
           "title": "Matrix Version",
           "type": "integer"
         },
@@ -4228,7 +4229,7 @@
     },
     "NegativeControl": {
       "additionalProperties": false,
-      "description": "Seed against seed: two runs of the same generator must not differ.",
+      "description": "The check of replicate arms: arms of one source must not differ by more than chance.\n\nOne test for each hypothesis, over every pair of arms of the same source\n(two seeds of a control, two quantum arms).",
       "properties": {
         "passed": {
           "title": "Passed",
@@ -4238,7 +4239,7 @@
           "title": "N Pairs",
           "type": "integer"
         },
-        "min_p_adjusted": {
+        "statistic": {
           "anyOf": [
             {
               "type": "number"
@@ -4247,18 +4248,50 @@
               "type": "null"
             }
           ],
-          "title": "Min P Adjusted"
+          "default": null,
+          "title": "Statistic"
+        },
+        "p_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "P Value"
+        },
+        "p_adjusted": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "P Adjusted"
         },
         "can_fail": {
           "default": true,
           "title": "Can Fail",
           "type": "boolean"
+        },
+        "gaps": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ReplicateGap"
+          },
+          "title": "Gaps",
+          "type": "array"
         }
       },
       "required": [
         "passed",
-        "n_pairs",
-        "min_p_adjusted"
+        "n_pairs"
       ],
       "title": "NegativeControl",
       "type": "object"
@@ -4444,8 +4477,8 @@
           "type": "integer"
         },
         "matrix_version": {
-          "const": 1,
-          "default": 1,
+          "const": 2,
+          "default": 2,
           "title": "Matrix Version",
           "type": "integer"
         },
@@ -5446,6 +5479,71 @@
         "blocking"
       ],
       "title": "ReadinessResponse",
+      "type": "object"
+    },
+    "ReplicateGap": {
+      "additionalProperties": false,
+      "description": "Two arms that should be replicates of one another, and how far apart they came out.\n\nAn estimate with its interval. It carries no p-value and decides nothing:\nit shows a reader which arm it was when the check of replicate arms fails.",
+      "properties": {
+        "source": {
+          "enum": [
+            "quantum",
+            "control"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "arm_a": {
+          "title": "Arm A",
+          "type": "string"
+        },
+        "arm_b": {
+          "title": "Arm B",
+          "type": "string"
+        },
+        "gap": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Gap"
+        },
+        "ci_lower": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ci Lower"
+        },
+        "ci_upper": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ci Upper"
+        }
+      },
+      "required": [
+        "source",
+        "arm_a",
+        "arm_b",
+        "gap",
+        "ci_lower",
+        "ci_upper"
+      ],
+      "title": "ReplicateGap",
       "type": "object"
     },
     "ResultFlag": {
@@ -6690,6 +6788,20 @@
           ],
           "default": null,
           "description": "Set for a study with a design block; absent on a legacy plan."
+        },
+        "comparison_version": {
+          "anyOf": [
+            {
+              "const": 2,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Set for a study with a design or a conditioning block: every source contrast holds all the quantum arms of a comparison against all its controls and is tested by permuting the arm labels within a prompt. Absent on a plan of the built-in rule (one contrast for each quantum arm, sign flips by prompt).",
+          "title": "Comparison Version"
         },
         "alpha": {
           "default": 0.05,
