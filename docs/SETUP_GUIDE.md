@@ -521,9 +521,12 @@ file names them with the reason.
 
 Run both as pilots after a deploy that changed an eval, a scorer, the asset
 store or an optional package. The planner puts each part at about half a
-million generated tokens over the three arms and a little under four hours of
-GPU time, at the 13.4 tokens a second per arm measured with three arms side by
-side. Size them first:
+million generated tokens over the three arms. That is a little under four
+hours of GPU time for each part when one matched set runs at a time (three
+streams, as measured: 13.4 tokens a second per stream), and about half of it
+when the limit on requests in flight lets two sets run side by side, each on
+its own card (`QR_EVALS_MAX_INFLIGHT` of 6 or more; the speed of a stream
+at six streams is not measured yet). Size them first:
 
 ```bash
 python studies/thesis_prompt_or_physics/battery/plan_costs.py estimate     studies/registry_canary.yaml studies/registry_canary_long.yaml
@@ -1588,6 +1591,27 @@ nothing for it. The run page counts the replies set aside for each arm and
 eval, and the analysis has the table `fallback_replies`. Many of them on one
 arm stop the run by the entropy rule above; then look at the entropy server
 before you resume.
+
+**The entropy server's provenance log must hold the whole study.** Qbert0G
+writes one provenance line for every draw it serves, and that line is what
+lets a draw be replayed and audited afterwards. It keeps a fixed number of
+files (`provenance.keep_files` in `/etc/qbert0g/qbert0g.config.yaml`, 256 MiB
+each; the default of four holds about 1.3 million draws) and rotates older
+lines away. A study makes one draw for every generated token of an arm that
+draws from the entropy server, the quantum arms and the same-route controls
+alike, and a few more for the tokens the engine samples past the end of a
+reply. The cost planner prints the number for a study file ("draws at the
+entropy server"):
+
+```bash
+python studies/thesis_prompt_or_physics/battery/plan_costs.py estimate <study file>
+```
+
+Before a study is started, compare that number with what the log holds, and
+raise `keep_files` first if the study would outrun it (back the config up,
+restart the daemon while nothing generates, and check it afterwards). When a
+study has finished, copy its provenance files with the run's backup. No
+check of the harness compares the two yet: this is the operator's step.
 
 ### People first: frozen research replies
 

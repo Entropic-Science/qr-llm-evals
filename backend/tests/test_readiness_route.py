@@ -123,7 +123,7 @@ def test_an_aes_study_on_a_healthy_server_passes_every_route_check(tmp_path: Pat
     assert "keying 'seed'" in control["prng_uniform_1"].detail
     applied = _checks(report, "conditioning_applied")
     assert set(applied) == {"qrng", "prng_uniform_1", "prng_uniform_7"}
-    assert all(c.ok and "aes128;" + "0" * 32 + ";80" in c.detail for c in applied.values())
+    assert all(c.ok and "aes128;" + "0" * 32 + ";88" in c.detail for c in applied.values())
     equivalence = _checks(report, "same_route_equivalence")
     assert set(equivalence) == {"prng_uniform_1", "prng_uniform_7"}
     assert all(c.ok for c in equivalence.values())

@@ -2,6 +2,14 @@
 
 *For hdolivaw, from Alchy. State as of 23 November 2026. The step-by-step reference is still `README.md` in this folder; this is the map that tells you which parts of it now run themselves.*
 
+> **Note of 13 December 2026 (added with the six-arm design; the letter below is kept as it was written).**
+> Four things in this letter no longer hold, and `README.md` has the current runbook:
+>
+> - **The arms.** The study has three quantum arms and three same-route controls on seeds 1, 7 and 42, all AES-conditioned. The raw path and its three arms are shelved.
+> - **The conditioning.** 88 bits of every block are discarded, so 40 bits (5 bytes) are served and 4,800 bytes per token cost 15,360 raw ones. The numbers 48 and 12,800 below are those of the earlier discard of 80.
+> - **The smoke test.** It is one file, `smoke.yaml`, with one quantum arm and the control on seed 1, and it is run from the web app as a full run. The `battery/smoke_*.yaml` files and the control-arms-only smoke run are gone.
+> - **Where the work is done.** Everything from loading the study file to the download is done in the web app. `thesis_launch.py` is the operator's tool; `thesis_report.py` is run on your own machine, on the downloaded data, for the thesis's decision report.
+
 Every blocker from your notes is gone, and the study can now be run end to end by one person with a terminal, an account and an Anthropic key. Below is what changed, what the box looks like right now, the exact sequence I would follow, and the three or four places where it can still bite you.
 
 One thing before all of that, because it changes what the study is about: the first pilot on the live engine showed that the quantum device's bytes are not fair, and by a lot. The details are under "What the first live pilot showed" – read that section before you lock anything.

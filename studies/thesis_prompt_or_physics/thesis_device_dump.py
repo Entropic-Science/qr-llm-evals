@@ -12,8 +12,8 @@ By default the bytes are AES-conditioned the way the study file asks for them: t
 request carries ``qr-conditioning: aes128`` with the key and the bits discarded
 (``qr-conditioning-key``, ``qr-conditioning-discard-bits``); the server cuts its raw read
 into 16-byte blocks, encrypts each on its own with AES-128 under that key and serves the
-bytes it keeps of each result (the first 48 bits at the default 80 discarded), so every
-4,800 bytes served cost 12,800 raw ones. The server names what it applied in the reply's
+bytes it keeps of each result (the first 40 bits at the study's 88 discarded), so every
+4,800 bytes served cost 15,360 raw ones. The server names what it applied in the reply's
 initial metadata (``qr-conditioning-applied``, the canonical string
 ``aes128;<key>;<discard_bits>``), and the dump stops at once if that is not the string
 asked for.
