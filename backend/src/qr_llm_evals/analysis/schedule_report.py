@@ -10,20 +10,30 @@ arms in time instead of trusting it:
   within a set;
 * the share of sets whose arms were all in flight at one moment;
 * the sets completed in more than one sitting (``Run.sittings``);
-* the late starts (``late``): a set with more quantum arms than the entropy
-  server has cards is sent in waves that hold both sources alike
-  (``cards.schedule.waves``), so that a late start is as frequent among the
-  controls as among the quantum arms. For each arm and each side the block
-  gives the share of replies the registered order put in a late wave, and
-  how long after the first reply of their set the replies started: all of
-  them, and those of a late wave. The shares are equal by construction; the
-  times are measured, and they show whether the run kept to it.
+* the late starts (``late``). The arms of a set do not all start with its
+  first reply: under the pair rule (version 2) a set is cut into parts, each
+  one quantum arm and its share of the other arms, and under sets and waves
+  (version 1) a set with more quantum arms than the entropy server has cards
+  is sent in waves (``cards.schedule.split``). Either way the groups hold
+  both sources alike, so that a late start is as frequent among the controls
+  as among the quantum arms. For each arm and each side the block gives the
+  share of replies the registered order put outside the first group of their
+  set, and how long after the first reply of their set the replies started:
+  all of them, and the late ones. The shares follow from the registered
+  hashes; the times are measured, and they show whether the run kept to it;
+* the groups themselves (``parts``): how far apart the replies of one part
+  (or wave) started. Its arms are sent together, so the time between its
+  first and its last start is the evidence that a control started with its
+  quantum arm. A group whose replies are of more than one sitting is counted
+  and left out of the times.
 
-Only completed samples are read (finish ``stop`` or ``length``); of a sample
-tried more than once, the completed attempt. It describes the run and tests
-nothing: no sample is left out and no result is corrected because of a late
-start. A run without a ``schedule_version`` gets no report, so the tables of
-every run made before the schedule are unchanged.
+The report reads the run's ``schedule_version`` and cuts a set as that rule
+does, from the arms that have a completed reply for it. Only completed
+samples are read (finish ``stop`` or ``length``); of a sample tried more than
+once, the completed attempt. It describes the run and tests nothing: no
+sample is left out and no result is corrected because of a late start. A run
+without a ``schedule_version`` gets no report, so the tables of every run
+made before the schedule are unchanged.
 
 Imports ``store`` and ``cards`` only.
 """
@@ -34,6 +44,7 @@ import bisect
 import math
 import statistics
 from collections import defaultdict
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from itertools import combinations
 from pathlib import Path
@@ -41,11 +52,13 @@ from typing import Any
 
 from qr_llm_evals.cards.arm_roles import QUANTUM_SOURCE
 from qr_llm_evals.cards.schedule import (
-    late_arms,
+    PAIR_RULE,
+    SET_RULE,
     order_arms,
     registered_plan_hash,
     schedule_key,
     set_id,
+    split,
 )
 from qr_llm_evals.store.artifacts import iter_completed_generations, read_json
 
@@ -141,44 +154,116 @@ def _key(run_dir: Path, run: dict[str, Any], plan_hash: str | None) -> str | Non
         return None
 
 
-def _late(
-    samples: dict[str, dict[str, dict[str, tuple[float, float | None]]]],
-    arms: dict[str, tuple[bool, str]],
-    key: str | None,
-    split: set[tuple[str, str]],
-) -> dict[str, Any]:
-    """The ``late`` block: who was sent in a late wave, and when the replies started.
+Samples = dict[str, dict[str, dict[str, tuple[float, float | None]]]]
 
-    A set is split as the runner splits it: within one observer mode, in the
-    set's registered arm order (``cards.schedule.waves``). The start of a
-    reply is counted from the earliest start of its set and observer mode. A
-    set that was completed in more than one sitting (``split``) is left out of
-    the times, because its replies are hours apart for another reason.
-    """
+
+def _unread(key: str | None, arms: dict[str, tuple[bool, str]], version: Any) -> str | None:
+    """Why the groups of this run's sets cannot be worked out; ``None`` when they can."""
     if key is None or not arms:
-        return {
-            "available": False,
-            "reason": "the frozen study or its registered hashes could not be read",
-        }
-    cells: dict[str, dict[str, Any]] = defaultdict(
-        lambda: {"n": 0, "late": 0, "after": [], "late_after": []}
-    )
+        return "the frozen study or its registered hashes could not be read"
+    if version not in (SET_RULE, PAIR_RULE):
+        return f"this analysis does not know schedule version {version}"
+    return None
+
+
+def _cuts(
+    samples: Samples, arms: dict[str, tuple[bool, str]], key: str, version: int
+) -> Iterator[tuple[str, str, list[str], list[list[str]]]]:
+    """``(eval, set, arms, groups)`` of every matched set of an observer mode.
+
+    A set is cut as the runner cuts it: within one observer mode, in the
+    set's registered arm order, into the groups whose arms the run's rule
+    sends together (``cards.schedule.split``: waves under version 1, parts
+    under version 2), from the arms that have a completed reply for it.
+    """
     for card_id, sets in samples.items():
         for sid, members in sets.items():
             for mode in sorted({arms[arm][1] for arm in members if arm in arms}):
                 lane = [arm for arm in members if arm in arms and arms[arm][1] == mode]
                 drawing = {arm for arm in lane if arms[arm][0]}
-                behind = late_arms(order_arms(key, card_id, sid, lane), drawing)
-                first = min(members[arm][0] for arm in lane)
-                for arm in lane:
-                    cell = cells[arm]
-                    cell["n"] += 1
-                    cell["late"] += arm in behind
-                    if (card_id, sid) in split:
-                        continue
-                    cell["after"].append(members[arm][0] - first)
-                    if arm in behind:
-                        cell["late_after"].append(members[arm][0] - first)
+                yield (
+                    card_id,
+                    sid,
+                    lane,
+                    split(order_arms(key, card_id, sid, lane), drawing, version),
+                )
+
+
+def _parts(
+    samples: Samples,
+    arms: dict[str, tuple[bool, str]],
+    key: str | None,
+    version: Any,
+    sitting_of: Callable[[float], int],
+) -> dict[str, Any]:
+    """The ``parts`` block: how far apart the replies of one part, or wave, started.
+
+    The arms of a group are sent together, so the spread of their starts is
+    what shows that a control started with its quantum arm. A group with one
+    completed reply has no spread, and a group whose replies are of more than
+    one sitting (a crash or a stop cut it) is counted and left out.
+    """
+    reason = _unread(key, arms, version)
+    if key is None or reason is not None:
+        return {"available": False, "reason": reason}
+    spreads: list[float] = []
+    n_groups = n_single = n_split = 0
+    for card_id, sid, _, groups in _cuts(samples, arms, key, version):
+        members = samples[card_id][sid]
+        for group in groups:
+            starts = [members[arm][0] for arm in group]
+            n_groups += 1
+            if len(starts) < 2:
+                n_single += 1
+            elif len({sitting_of(start) for start in starts}) > 1:
+                n_split += 1
+            else:
+                spreads.append(max(starts) - min(starts))
+    return {
+        "available": True,
+        "kind": "part" if version == PAIR_RULE else "wave",
+        "n_groups": n_groups,
+        "n_single_reply": n_single,
+        "n_split_over_sittings": n_split,
+        "n_measured": len(spreads),
+        "start_spread": _waits(spreads),
+    }
+
+
+def _late(
+    samples: Samples,
+    arms: dict[str, tuple[bool, str]],
+    key: str | None,
+    torn: set[tuple[str, str]],
+    version: Any,
+) -> dict[str, Any]:
+    """The ``late`` block: who did not start with the first reply of a set, and when they did.
+
+    A reply is late when the registered order puts it outside the first
+    group of its set (:func:`_cuts`). The start of a reply is counted from
+    the earliest start of its set and observer mode. A set that was completed
+    in more than one sitting (``torn``) is left out of the times, because its
+    replies are hours apart for another reason.
+    """
+    reason = _unread(key, arms, version)
+    if key is None or reason is not None:
+        return {"available": False, "reason": reason}
+    cells: dict[str, dict[str, Any]] = defaultdict(
+        lambda: {"n": 0, "late": 0, "after": [], "late_after": []}
+    )
+    for card_id, sid, lane, groups in _cuts(samples, arms, key, version):
+        members = samples[card_id][sid]
+        behind = {arm for group in groups[1:] for arm in group}
+        first = min(members[arm][0] for arm in lane)
+        for arm in lane:
+            cell = cells[arm]
+            cell["n"] += 1
+            cell["late"] += arm in behind
+            if (card_id, sid) in torn:
+                continue
+            cell["after"].append(members[arm][0] - first)
+            if arm in behind:
+                cell["late_after"].append(members[arm][0] - first)
 
     def row(n: int, late: int, after: list[float], late_after: list[float]) -> dict[str, Any]:
         return {
@@ -256,7 +341,11 @@ def build(run_dir: Path, plan_hash: str | None = None) -> dict[str, Any] | None:
     starts: dict[tuple[str, str], list[float]] = defaultdict(list)
     differences: dict[tuple[str, str], list[float]] = defaultdict(list)
     n_sets = overlapped = 0
-    split: list[dict[str, Any]] = []
+    split_sets: list[dict[str, Any]] = []
+
+    def sitting_of(start: float) -> int:
+        return max(0, bisect.bisect_right(sittings, start) - 1)
+
     for card_id in sorted(samples):
         for sid in sorted(samples[card_id]):
             members = samples[card_id][sid]
@@ -271,17 +360,13 @@ def build(run_dir: Path, plan_hash: str | None = None) -> dict[str, Any] | None:
                 if latest_start < earliest_end:
                     overlapped += 1
             if sittings:
-                seen = sorted(
-                    {
-                        max(0, bisect.bisect_right(sittings, start) - 1)
-                        for start, _ in members.values()
-                    }
-                )
+                seen = sorted({sitting_of(start) for start, _ in members.values()})
                 if len(seen) > 1:
-                    split.append(
+                    split_sets.append(
                         {"card_id": card_id, "set_id": sid, "sittings": [i + 1 for i in seen]}
                     )
 
+    study_arms, key = _study_arms(run_dir), _key(run_dir, run, plan_hash)
     by_arm = [
         {
             "arm_id": arm_id,
@@ -318,13 +403,15 @@ def build(run_dir: Path, plan_hash: str | None = None) -> dict[str, Any] | None:
             "overlapped": overlapped,
             "share": _round(overlapped / n_sets) if n_sets else None,
         },
-        "split_sets": split,
+        "split_sets": split_sets,
         "late": _late(
             samples,
-            _study_arms(run_dir),
-            _key(run_dir, run, plan_hash),
-            {(item["card_id"], item["set_id"]) for item in split},
+            study_arms,
+            key,
+            {(item["card_id"], item["set_id"]) for item in split_sets},
+            version,
         ),
+        "parts": _parts(samples, study_arms, key, version, sitting_of),
         "card_waits": _card_waits(run_dir),
     }
 

@@ -193,6 +193,25 @@ def per_arm_order(rs: RunStore) -> RunStore:
     return rs
 
 
+def sets_and_waves(rs: RunStore) -> RunStore:
+    """Make the run one that was started under schedule version 1 (sets and waves).
+
+    A run keeps the rule it started under, so this is how a study with a
+    conditioning block, which starts under the pair rule today, is sent set by
+    set: as the resume of a run from before the pair rule.
+    """
+    from qr_llm_evals.cards import schedule
+    from qr_llm_evals.cards.result_checks import CHECKS_VERSION
+
+    run = rs.read_run()
+    rs.write_run(
+        run.model_copy(
+            update={"checks_version": CHECKS_VERSION, "schedule_version": schedule.SET_RULE}
+        )
+    )
+    return rs
+
+
 def reopen(rs: RunStore) -> RunStore:
     """The same run through a new store, as after a backend restart."""
     return Store(rs.store.root.path).run(rs.study_id, rs.run_id)

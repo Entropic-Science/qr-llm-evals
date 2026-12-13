@@ -517,26 +517,48 @@ def check_route(
 
 
 def inflight_warning(study: StudyConfig, max_inflight: int | None) -> str | None:
-    """Spec 9.3: why the limit on requests in flight does not carry a matched set, if it does not.
+    """Spec 9.3: what the limit on requests in flight does to a run of this study, if anything.
 
-    A matched set needs a request for every arm that draws from no card and
-    for as many quantum arms as there are cards (``cards/schedule.set_demand``).
-    The runner refuses to start a run below that, with the same words, so the
-    report says it before the launch.
+    The rule is the one a run of the study starts under
+    (``cards/schedule.version_for``). Under the pair rule the arms of a part
+    start together, and a part is cut within one observer mode: below the
+    largest part the runner refuses to start, and below a part for each card
+    the run is valid and a card stands idle (``inflight_advice``). Under sets
+    and waves a set needs a request for every arm that draws from no card and
+    for as many quantum arms as there are cards (``set_demand``). The words
+    of a refusal are the runner's, so the report says it before the launch.
+    A run that was started under another rule is judged by the runner alone.
     """
     if max_inflight is None:
         return None
     models = {model.id: model for model in study.models}
     arms = [arm for arm in study.arms if arm.availability == "available"]
-    card_arms = sum(
-        1
-        for arm in arms
-        if arm.source == arm_roles.QUANTUM_SOURCE and models[arm.model].provider == "qr_server"
-    )
-    problem = schedule.inflight_problem(card_arms, len(arms) - card_arms, max_inflight)
-    if problem is None:
-        return None
-    return f"a run of this study will not start: {problem}"
+
+    def counts(lane: list[Arm]) -> tuple[int, int]:
+        card_arms = sum(
+            1
+            for arm in lane
+            if arm.source == arm_roles.QUANTUM_SOURCE and models[arm.model].provider == "qr_server"
+        )
+        return card_arms, len(lane) - card_arms
+
+    rule = schedule.version_for(study.conditioning is not None)
+    if rule != schedule.PAIR_RULE:
+        problem = schedule.inflight_problem(*counts(arms), max_inflight)
+        return None if problem is None else f"a run of this study will not start: {problem}"
+    lanes = [
+        counts([arm for arm in arms if arm.observer_mode == mode])
+        for mode in ("unsupervised", "supervised")
+    ]
+    for lane in lanes:
+        problem = schedule.inflight_problem(*lane, max_inflight, rule)
+        if problem is not None:
+            return f"a run of this study will not start: {problem}"
+    for lane in lanes:
+        advice = schedule.inflight_advice(*lane, max_inflight)
+        if advice is not None:
+            return advice
+    return None
 
 
 __all__ = [

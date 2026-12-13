@@ -5,6 +5,11 @@ constant (``cards/schedule``), and the runner against the stub engine, which
 counts the requests of each entropy source that are open at one moment: one
 matched set of three quantum arms and three controls, several sets in flight,
 the per-arm loops of an old run, a pause, and a resumed run.
+
+The runs here are sent under schedule version 1, sets and waves
+(``h.sets_and_waves``): the rule of a run that started before the pair rule,
+which such a run keeps when it is resumed. ``test_pair_rule.py`` holds the
+same limits against the pair rule.
 """
 
 from __future__ import annotations
@@ -180,8 +185,10 @@ def test_the_gate_never_hands_out_more_cards_than_it_has() -> None:
 
 def test_the_box_has_two_cards() -> None:
     assert schedule.CARD_STREAMS == 2
-    # The order rule did not change with the card rule.
-    assert schedule.SCHEDULE_VERSION == 1
+    # The order rule did not change with the card rule, nor with the pair rule:
+    # the version names how a set is sent, and the key keeps its prefix.
+    assert (schedule.SET_RULE, schedule.PAIR_RULE, schedule.SCHEDULE_VERSION) == (1, 2, 2)
+    assert schedule.SCHEDULE_PREFIX == "qr-evals-schedule/1:"
 
 
 @pytest.mark.parametrize(
@@ -222,7 +229,7 @@ def test_a_set_of_three_and_three_is_sent_in_two_waves_that_hold_both_sources_al
     tmp_path: Path,
 ) -> None:
     config = designed_study()
-    rs = h.run_store(tmp_path / "data", config)
+    rs = h.sets_and_waves(h.run_store(tmp_path / "data", config))
     # Replies long enough that a busy machine cannot make one end before the next starts.
     engine = StubEngine(chunk_delay_s=0.03, token_log_dir=tmp_path / "logs")
     orch = _orchestrator(rs, config, engine, 5)
@@ -334,7 +341,7 @@ def test_the_places_of_a_set_are_taken_in_one_step() -> None:
 
 def test_a_pause_lets_a_started_set_finish_also_the_quantum_arm_that_waits(tmp_path: Path) -> None:
     config = designed_study()
-    rs = h.run_store(tmp_path / "data", config)
+    rs = h.sets_and_waves(h.run_store(tmp_path / "data", config))
     control = RunControl()
     engine = StubEngine(chunk_delay_s=0.03, token_log_dir=tmp_path / "logs")
 
@@ -367,7 +374,7 @@ def test_a_pause_lets_a_started_set_finish_also_the_quantum_arm_that_waits(tmp_p
 
 def test_two_sets_in_flight_each_have_a_card_and_nobody_waits(tmp_path: Path) -> None:
     config = designed_study(quantum=1, seeds=(1,))
-    rs = h.run_store(tmp_path / "data", config)
+    rs = h.sets_and_waves(h.run_store(tmp_path / "data", config))
     engine = StubEngine(chunk_delay_s=0.03, token_log_dir=tmp_path / "logs")
     orch = _orchestrator(rs, config, engine, 4)
     assert orch.set_workers(config.arms) == 2
@@ -380,7 +387,7 @@ def test_more_sets_than_cards_still_never_open_a_third_card_request(tmp_path: Pa
     """The gate holds whatever starts the replies: here three sets at once, which the runner
     does not do by itself."""
     config = designed_study(quantum=1, seeds=(1,))
-    rs = h.run_store(tmp_path / "data", config)
+    rs = h.sets_and_waves(h.run_store(tmp_path / "data", config))
     engine = StubEngine(chunk_delay_s=0.03, token_log_dir=tmp_path / "logs")
     orch = _orchestrator(rs, config, engine, 6)
     orch.set_workers = lambda arms: 3  # type: ignore[method-assign]
@@ -419,7 +426,7 @@ def test_the_per_arm_loops_of_an_old_run_pass_the_same_gate(tmp_path: Path) -> N
 
 def test_a_resumed_run_keeps_the_limit_and_the_waiting_arm_of_each_set(tmp_path: Path) -> None:
     config = designed_study()
-    rs = h.run_store(tmp_path / "data", config)
+    rs = h.sets_and_waves(h.run_store(tmp_path / "data", config))
     control = RunControl()
     first_engine = StubEngine(chunk_delay_s=0.03, token_log_dir=tmp_path / "logs")
 
@@ -452,7 +459,7 @@ def test_a_resumed_run_keeps_the_limit_and_the_waiting_arm_of_each_set(tmp_path:
 
 def test_a_scheduled_run_is_not_started_under_a_limit_below_its_set(tmp_path: Path) -> None:
     config = designed_study()
-    rs = h.run_store(tmp_path / "data", config)
+    rs = h.sets_and_waves(h.run_store(tmp_path / "data", config))
     engine = StubEngine(token_log_dir=tmp_path / "logs")
     sink = h_sink()
     orch = _orchestrator(rs, config, engine, 4, sink=sink)
@@ -462,7 +469,7 @@ def test_a_scheduled_run_is_not_started_under_a_limit_below_its_set(tmp_path: Pa
         orch.run()
     # Nothing was written: the run can be started again once the limit is raised.
     run = rs.read_run()
-    assert run.state == "created" and run.schedule_version is None and run.sittings == []
+    assert run.state == "created" and run.sittings == []
     assert engine.requests == [] and _rows(rs, config) == []
     refused = [event for event in sink.events if event.type == "error"]
     assert len(refused) == 1 and refused[0].data["code"] == "start_refused"
@@ -511,7 +518,7 @@ def test_quiet_also_counts_a_reply_that_is_on_its_way_and_not_yet_in_flight() ->
 def test_a_run_is_never_quiet_between_the_replies_of_a_started_set(tmp_path: Path) -> None:
     """A readiness check before a resume draws from the cards: it waits for ``quiet``."""
     config = designed_study()
-    rs = h.run_store(tmp_path / "data", config)
+    rs = h.sets_and_waves(h.run_store(tmp_path / "data", config))
     control = RunControl()
     engine = StubEngine(chunk_delay_s=0.03, token_log_dir=tmp_path / "logs")
     seen: list[bool] = []

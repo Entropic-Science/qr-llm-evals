@@ -617,7 +617,7 @@
             }
           ],
           "default": null,
-          "description": "Version of the interleaved schedule (cards/schedule.py) the run started under: its samples are generated in matched sets, in the order fixed by the config and plan hashes. Empty for a run started before the schedule; such a run keeps the per-arm loops when resumed.",
+          "description": "The rule of the interleaved schedule (cards/schedule.py) the run started under, which it keeps when it is resumed. Its samples are generated in matched sets, in the order fixed by the config and plan hashes. 2 is the pair rule: a set is cut into parts, each one quantum arm and its share of the other arms, and the next part is sent as soon as a card and the limit on requests in flight allow (a study with a conditioning block). 1 is sets and waves: a set is sent whole and the next one starts when it has ended (a run from before the pair rule, and every study without the block). Empty for a run started before the schedule; such a run keeps the per-arm loops when resumed.",
           "title": "Schedule Version"
         },
         "sittings": {

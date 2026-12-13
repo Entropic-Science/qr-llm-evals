@@ -627,7 +627,7 @@ export interface Run {
    */
   checks_version?: number | null;
   /**
-   * Version of the interleaved schedule (cards/schedule.py) the run started under: its samples are generated in matched sets, in the order fixed by the config and plan hashes. Empty for a run started before the schedule; such a run keeps the per-arm loops when resumed.
+   * The rule of the interleaved schedule (cards/schedule.py) the run started under, which it keeps when it is resumed. Its samples are generated in matched sets, in the order fixed by the config and plan hashes. 2 is the pair rule: a set is cut into parts, each one quantum arm and its share of the other arms, and the next part is sent as soon as a card and the limit on requests in flight allow (a study with a conditioning block). 1 is sets and waves: a set is sent whole and the next one starts when it has ended (a run from before the pair rule, and every study without the block). Empty for a run started before the schedule; such a run keeps the per-arm loops when resumed.
    */
   schedule_version?: number | null;
   /**
@@ -946,7 +946,7 @@ export interface GenerationRow {
    */
   freezes?: Freezes | null;
   /**
-   * Milliseconds the reply stood in line for a free card of the entropy server (cards/schedule.CARD_STREAMS); at least 1. In a matched set it is the wait of the reply's wave (cards/schedule.waves), from the moment the set was started to the moment the wave was sent, and every reply of a wave that waited carries it, also one that draws from no card: a control of a late wave starts with its quantum arm. Outside a matched set it is a card-drawing reply's own wait. `timing.started` is the moment after the wait. Absent when the reply, or its wave, did not wait.
+   * Milliseconds the reply stood in line for a free card of the entropy server (cards/schedule.CARD_STREAMS); at least 1. In a matched set it is the wait of the arms that start together, and every one of them carries it, also one that draws from no card: a control starts with its quantum arm. Under the pair rule (schedule_version 2) that is the reply's part (cards/schedule.parts), from the moment its place in the line was taken to the moment the part was sent, the wait for request slots included; the next part asks as soon as one is sent, so nearly every reply has a wait. Under sets and waves (schedule_version 1) it is the reply's wave (cards/schedule.waves), from the moment the set was started to the moment the wave was sent. Outside a matched set it is a card-drawing reply's own wait. `timing.started` is the moment after the wait. Absent when the reply, or the arms it started with, did not wait.
    */
   card_wait_ms?: number | null;
   /**
@@ -1834,7 +1834,7 @@ export interface PublicRun {
    */
   checks_version?: number | null;
   /**
-   * Version of the interleaved schedule (cards/schedule.py) the run started under: its samples are generated in matched sets, in the order fixed by the config and plan hashes. Empty for a run started before the schedule; such a run keeps the per-arm loops when resumed.
+   * The rule of the interleaved schedule (cards/schedule.py) the run started under, which it keeps when it is resumed. Its samples are generated in matched sets, in the order fixed by the config and plan hashes. 2 is the pair rule: a set is cut into parts, each one quantum arm and its share of the other arms, and the next part is sent as soon as a card and the limit on requests in flight allow (a study with a conditioning block). 1 is sets and waves: a set is sent whole and the next one starts when it has ended (a run from before the pair rule, and every study without the block). Empty for a run started before the schedule; such a run keeps the per-arm loops when resumed.
    */
   schedule_version?: number | null;
   /**
