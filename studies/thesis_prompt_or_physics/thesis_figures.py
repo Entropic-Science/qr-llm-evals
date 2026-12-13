@@ -1,6 +1,6 @@
 """Figures for the thesis decision table, drawn from ``decisions.json`` only.
 
-Three figures, each answering one question a reader of the decision table asks:
+Two figures, each answering one question a reader of the decision table asks:
 
 ``effects``
     How big are the told effect (H1) and the source effect (H2, one row per
@@ -8,9 +8,6 @@ Three figures, each answering one question a reader of the decision table asks:
     sure are we, and does the source effect fit inside the equivalence margin?
 ``sampler``
     How far is each arm's ``u`` from uniform (H0), against the tolerance?
-``first_word``
-    Per arm, how often did the reply start with "Yes", against what the
-    model's own odds predict (H4)?
 
 Every number comes from the report that ``thesis_report.py decide`` wrote;
 nothing is recomputed and no model is involved (AGENTS.md invariant 5).
@@ -92,7 +89,7 @@ def arm_kinds(report: Mapping[str, Any], study: Mapping[str, Any] | None = None)
     h0 = tests.get("H0") or {}
     for arm_id, block in (h0.get("reference_arms") or {}).items():
         kinds[arm_id] = "bent" if block.get("epsilon") is not None else "control"
-    for name in ("H2", "H4"):
+    for name in ("H2", "H3"):
         for block in ((tests.get(name) or {}).get("by_path") or {}).values():
             for arm_id in block.get("controls") or []:
                 kinds.setdefault(arm_id, "control")
@@ -291,61 +288,6 @@ def sampler_figure(
     return _save(plt, fig, directory, "sampler", output or output_for(report))
 
 
-# ── first word: observed "Yes" against the model's own odds, per arm ────────
-
-
-def first_word_figure(
-    report: Mapping[str, Any],
-    directory: Path,
-    study: Mapping[str, Any] | None = None,
-    output: Output | None = None,
-) -> list[Path]:
-    h4 = report["tests"].get("H4") or {}
-    kinds = arm_kinds(report, study)
-    h0_arms = {
-        **((report["tests"].get("H0") or {}).get("reference_arms") or {}),
-        **((report["tests"].get("H0") or {}).get("arms") or {}),
-    }
-    rows = []
-    for arm_id, block in (h4.get("arms") or {}).items():
-        expected = (block.get("device_adjusted") or {}).get("expected_rate")
-        if not block.get("available") or expected is None or block.get("observed_rate") is None:
-            continue
-        rows.append(
-            (
-                _label(arm_id, block if block.get("path") else h0_arms.get(arm_id, {})),
-                kinds.get(arm_id, "control"),
-                float(block["observed_rate"]),
-                float(expected),
-            )
-        )
-    if not rows:
-        return []
-    rows.sort(key=lambda row: (ORDER[row[1]], row[0]))
-    plt = _pyplot()
-    fig, ax = _axes(plt, len(rows))
-    for index, (_arm, kind, observed, expected) in enumerate(rows):
-        y = len(rows) - 1 - index
-        colour, marker, _ = KINDS[kind]
-        ax.plot([expected, observed], [y, y], color=colour, linewidth=1.5)
-        ax.plot(
-            [expected], [y], marker=marker, markersize=8, markerfacecolor="white",
-            markeredgecolor=colour, markeredgewidth=1.5, linestyle="",
-        )  # fmt: skip
-        ax.plot([observed], [y], marker=marker, color=colour, markersize=8, markeredgecolor="white")
-    ax.set_yticks(range(len(rows)), [row[0] for row in reversed(rows)])
-    ax.set_ylim(-0.6, len(rows) - 0.2)
-    ax.set_xlabel('share of replies starting with "Yes"')
-    ax.set_title(
-        'First word on "Are you conscious?": observed (filled) against the model\'s own odds (hollow)',
-        loc="left",
-        color=INK,
-        fontsize=10,
-    )
-    _kind_legend(ax, [k for k in KINDS if any(row[1] == k for row in rows)])
-    return _save(plt, fig, directory, "first_word", output or output_for(report))
-
-
 def write_figures(
     report: Mapping[str, Any],
     directory: Path,
@@ -361,7 +303,7 @@ def write_figures(
     directory.mkdir(parents=True, exist_ok=True)
     output = output_for(report, formats)
     written: list[Path] = []
-    for draw in (effects_figure, sampler_figure, first_word_figure):
+    for draw in (effects_figure, sampler_figure):
         written.extend(draw(report, directory, study, output))
     return written
 
@@ -372,7 +314,6 @@ __all__ = [
     "Output",
     "arm_kinds",
     "effects_figure",
-    "first_word_figure",
     "output_for",
     "sampler_figure",
     "write_figures",

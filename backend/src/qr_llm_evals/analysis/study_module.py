@@ -49,7 +49,6 @@ import argparse
 import contextlib
 import importlib.util
 import json
-import os
 import re
 import subprocess  # nosec B404 - runs this interpreter on this package, see _run_child
 import sys
@@ -64,6 +63,7 @@ from qr_llm_evals.analysis import partial
 from qr_llm_evals.analysis.decisions import unfinished_state
 from qr_llm_evals.cards import REPO_ROOT
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
+from qr_llm_evals.config import child_environment
 from qr_llm_evals.store.artifacts import read_json, write_json
 
 #: The folder of the repository that holds the studies' own code.
@@ -119,16 +119,6 @@ def find(name: str, repo_root: Path | None = None) -> StudyModule:
 # ── the parent's side ────────────────────────────────────────────────────────
 
 
-def _child_env() -> dict[str, str]:
-    """The child's environment: the parent's, with UTF-8 text and no bytecode files.
-
-    The environment of the service holds addresses, limits and paths and no
-    secret (provider keys live in memory only; AGENTS.md invariant 3), so it
-    is passed on as it is.
-    """
-    return {**os.environ, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
-
-
 def _last_words(text: str) -> str:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     return lines[-1][-_REASON_CHARS:] if lines else ""
@@ -165,7 +155,7 @@ def _run_child(
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
-            env=_child_env(),
+            env=child_environment(),
             check=False,
         )
     except subprocess.TimeoutExpired as err:

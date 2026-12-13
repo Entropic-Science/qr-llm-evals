@@ -12,7 +12,7 @@ const COMPLETE: StudyReportStatus = {
   title: "Prompt or Physics? The study's own decision",
   summary: "decisions.md",
   files: ["contrasts.json", "decisions.json", "decisions.md"],
-  figures: ["effects", "sampler", "first_word"],
+  figures: ["effects", "sampler"],
   partial: null,
 };
 const SUMMARY = "# Decision\n\n**Verdict: no_effect**\n\n| Test | p |\n| --- | --- |\n| H1 | 0.012 |\n";
@@ -31,9 +31,9 @@ describe("StudyReport", () => {
     expect(within(section).getByRole("heading", { name: "Decision" })).toBeInTheDocument();
     expect(within(section).getByRole("cell", { name: "0.012" })).toBeInTheDocument();
     expect(within(section).getAllByRole("img").map((image) => image.getAttribute("src"))).toEqual([
-      "/figures/effects.svg", "/figures/sampler.svg", "/figures/first_word.svg",
+      "/figures/effects.svg", "/figures/sampler.svg",
     ]);
-    expect(within(section).getByRole("img", { name: /^first word \| drawn by the study's script/ })).toBeInTheDocument();
+    expect(within(section).getByRole("img", { name: /^sampler \| drawn by the study's script/ })).toBeInTheDocument();
     expect(COMPLETE.files.map((name) => within(section).getByRole("link", { name }).getAttribute("href"))).toEqual([
       "/files/contrasts.json", "/files/decisions.json", "/files/decisions.md",
     ]);

@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from qr_llm_evals.config import Settings, load_settings, normalise_origin
+from qr_llm_evals.config import Settings, child_environment, load_settings, normalise_origin
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC_DIR = REPO_ROOT / "backend" / "src"
@@ -61,6 +61,17 @@ def test_only_config_touches_the_environment() -> None:
         if _ENV_TOUCH_RE.search(path.read_text(encoding="utf-8"))
     }
     assert touchers == {CONFIG_REL}, f"os.environ touched outside config.py: {sorted(touchers)}"
+
+
+def test_a_child_process_gets_the_parents_environment_in_utf8() -> None:
+    """The one place a child's environment is made, so no other module reads the process's."""
+    env = child_environment({"QR_EVALS_DATA_DIR": "/data", "PYTHONUTF8": "0"})
+    assert env == {
+        "QR_EVALS_DATA_DIR": "/data",
+        "PYTHONUTF8": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+    assert child_environment()["PYTHONUTF8"] == "1"
 
 
 def test_scanner_finds_the_known_reads() -> None:

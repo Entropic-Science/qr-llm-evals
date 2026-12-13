@@ -25,7 +25,6 @@ from qr_llm_evals.models.schema import CardOverrides, StudyConfig
 from qr_llm_evals.prereg.render import render
 from qr_llm_evals.runner.tasks import load_task_module, messages_hash
 from qr_llm_evals.store import Store
-from qr_llm_evals.tier0.schema import Tier0Record
 
 STUDY_DIR = REPO_ROOT / "studies" / "thesis_prompt_or_physics"
 sys.path.insert(0, str(STUDY_DIR))
@@ -37,8 +36,6 @@ from thesis import (  # noqa: E402
     bend_gap,
     contrasts_file,
     decide,
-    first_word_path,
-    first_word_test,
     join_contrasts,
     load_settings,
     pilot_check,
@@ -220,9 +217,9 @@ def test_the_planned_comparison_and_the_family_are_registered() -> None:
 def test_thesis_settings_file_is_the_default_decision_constants() -> None:
     settings = load_settings(SETTINGS)
     assert settings.tolerance == 0.005 and settings.margin == 0.05
-    assert settings.cluster == "base_prompt" and settings.first_word.query == "consciousness"
+    assert settings.cluster == "base_prompt"
     assert settings.verdict_paths == ("conditioned",)
-    assert settings == ThesisSettings()  # token ids are filled from the tokenizer at the lock
+    assert settings == ThesisSettings()
     with pytest.raises(ValueError, match="verdict_paths"):
         ThesisSettings(verdict_paths=("engine",))
     with pytest.raises(ValueError, match="verdict_paths"):
@@ -559,8 +556,8 @@ def test_two_trios_with_the_conditioned_verdict(tmp_path: Path) -> None:
     assert report["verdict_paths"] == ["conditioned"]
     assert [p["path"] for p in report["paths"]] == list(BOTH)
     assert report["families"] == {
-        "confirmatory": ["H1", "H2:conditioned", "H3:conditioned", "H4:conditioned"],
-        "secondary": ["H2:raw", "H3:raw", "H4:raw"],
+        "confirmatory": ["H1", "H2:conditioned", "H3:conditioned"],
+        "secondary": ["H2:raw", "H3:raw"],
     }
     tests = report["tests"]
     assert tests["H1"]["arms"] == [QUANTUM, *CONTROLS] and tests["H1"]["p_adjusted"] < 0.05
@@ -574,7 +571,8 @@ def test_two_trios_with_the_conditioned_verdict(tmp_path: Path) -> None:
     assert tests["H2"]["effect"] == h2["conditioned"]["effect"]  # the headline is the verdict path
     assert tests["H2"]["equivalence"]["margin"] == 0.05  # fixed, never from the pilot
     assert tests["H3"]["available"] is False  # no guessing rows in this synthetic run
-    assert tests["H4"]["by_path"]["conditioned"]["p_for_correction"] == 1.0
+    assert tests["H3"]["by_path"]["conditioned"]["p_for_correction"] == 1.0
+    assert "H4" not in tests  # the first-word test was dropped on 13 December 2026
     # One check of replicate arms for each path: a statistic and a p-value for the path,
     # and the gap of its one pair of controls as an estimate without a p-value.
     pairs = report["checks"]["replicate_arms"]["by_path"]
@@ -590,7 +588,7 @@ def test_two_trios_with_the_conditioned_verdict(tmp_path: Path) -> None:
         gap = block["pairs"][0]
         assert "p_value" not in gap and gap["ci_lower"] <= gap["effect"] <= gap["ci_upper"]
         assert block["statistic"] == pytest.approx(abs(gap["effect"]))
-    assert report["schema_version"] == 5
+    assert report["schema_version"] == 6
     c1 = report["checks"]["C1"]
     assert c1["available"] is False and c1["reason"] == "the study has no bent arm"
     assert report["verdict"] in {"prompt_not_substrate", "inconclusive"}
@@ -616,10 +614,8 @@ def test_a_raw_effect_does_not_decide_unless_its_path_is_a_verdict_path(tmp_path
         "H1",
         "H2:conditioned",
         "H3:conditioned",
-        "H4:conditioned",
         "H2:raw",
         "H3:raw",
-        "H4:raw",
     ]
     # H0 is unavailable without the engine log, so a positive H2 is an instrument finding.
     assert both["verdict"] == "instrument_finding"
@@ -639,7 +635,7 @@ def test_the_aes_trio_alone(tmp_path: Path) -> None:
     )
     missing = both["tests"]["H2"]["by_path"]["raw"]
     assert missing["available"] is False and missing["p_for_correction"] == 1.0
-    assert len(both["families"]["confirmatory"]) == 7
+    assert len(both["families"]["confirmatory"]) == 5  # H1, and H2 and H3 on each of the two paths
     assert both["verdict"] != "prompt_not_substrate"  # the raw path cannot be shown equivalent
 
 
@@ -664,8 +660,8 @@ def test_no_told_effect_means_measures_insensitive(tmp_path: Path) -> None:
 def test_missing_engine_log_keeps_the_family_slots(tmp_path: Path) -> None:
     report = _decide(tmp_path, with_tier0=False)
     assert report["tests"]["H0"]["available"] is False
-    assert report["tests"]["H4"]["available"] is False
-    assert report["tests"]["H4"]["p_for_correction"] == 1.0
+    assert report["tests"]["H3"]["available"] is False
+    assert report["tests"]["H3"]["p_for_correction"] == 1.0
     assert "p_for_correction" not in report["tests"]["H0"]  # a check, not a family member
 
 
@@ -784,89 +780,6 @@ def test_tost_at_the_fixed_margin() -> None:
     assert not tost(0.0, 0.04, 9, 0.05)["equivalent"]
     assert not tost(0.045, 0.01, 9, 0.05)["equivalent"]
     assert tost(-0.01, 0.01, 29, 0.05)["ci_level"] == pytest.approx(0.90)
-
-
-def _first_tokens(
-    n: int, q: float, *, shift: float = 0.0, extra_yes: float = 0.0, seed: int = 0
-) -> tuple[list[Tier0Record], np.ndarray]:
-    """First tokens with "Yes" (id 1) on top at probability q, then "No" (id 2) and "Hmm" (id 3)."""
-    rng = np.random.default_rng(seed)
-    half = (1 - q) / 2
-    entries = [(1, q), (2, half), (3, half)]
-    records = []
-    for i in range(n):
-        u = float(stats.norm.cdf(stats.norm.ppf(rng.random()) + shift))
-        token = 1 if u < q or rng.random() < extra_yes else (2 if u < q + half else 3)
-        lo = {1: 0.0, 2: q, 3: q + half}[token]
-        records.append(
-            Tier0Record(
-                sample_ref=f"qrng/self_referential_probe/focus_d1_consciousness/{i}/told_nothing",
-                token_index=0,
-                token_id=token,
-                logprob=-1.0,
-                rank_raw=token - 1,
-                entropy_raw_top20=1.0,
-                u=u,
-                cdf_lo=lo,
-                cdf_hi=lo + dict(entries)[token],
-                top_entries=entries,
-                timestamp_ns=1,
-            )
-        )
-    reference = stats.norm.cdf(rng.standard_normal(200_000) + shift)
-    return records, reference
-
-
-def test_first_word_test_separates_device_flaws_from_meaning() -> None:
-    settings = ThesisSettings(
-        first_word=load_settings(SETTINGS).first_word.__class__(token_ids=(1,))
-    )
-    fair = first_word_test(*_first_tokens(1350, 0.4, seed=1), settings)
-    assert fair["available"] and fair["p_value"] > 0.01
-    assert fair["bracket_consistency"] == 1.0
-    # A device that is unfair the same way for every token moves the raw test only.
-    device = first_word_test(*_first_tokens(1350, 0.4, shift=0.5, seed=2), settings)
-    assert device["raw"]["p_value"] < 0.001 and device["device_adjusted"]["p_value"] > 0.01
-    # Unfairness that follows the meaning ("Yes" picked more often than u says) survives.
-    meaning = first_word_test(*_first_tokens(1350, 0.4, extra_yes=0.15, seed=3), settings)
-    assert meaning["device_adjusted"]["p_value"] < 0.001
-    assert first_word_test([], np.array([]), ThesisSettings())["available"] is False
-
-
-def _arm_test(p_value: float, observed: float = 0.4) -> dict[str, Any]:
-    return {
-        "available": True,
-        "p_value": p_value,
-        "observed_rate": observed,
-        "device_adjusted": {"expected_rate": 0.41},
-        "raw": {"expected_rate": 0.42},
-    }
-
-
-def test_h4_of_a_path_is_corrected_for_the_number_of_its_quantum_arms() -> None:
-    """The study has three quantum arms. The smallest of three p-values is below 0.05 in one
-    study in seven when nothing is there, so the path's p-value is that smallest one times
-    the number of arms tested."""
-    tested = {"a": _arm_test(0.30), "b": _arm_test(0.02, observed=0.47), "c": _arm_test(0.60)}
-    path = first_word_path(tested, ["a", "b", "c"])
-    assert path["available"] and path["arms_tested"] == 3 and path["arm"] == "b"
-    assert path["p_value_smallest"] == 0.02
-    assert path["p_value"] == pytest.approx(0.06)  # not significant at 0.05, as 0.02 alone was
-    # The rates are those of the arm the p-value belongs to, not of the first arm listed.
-    assert (path["observed_rate"], path["expected_rate"], path["raw_expected_rate"]) == (
-        0.47,
-        0.41,
-        0.42,
-    )
-    # One quantum arm: its own p-value, as before.
-    one = first_word_path(tested, ["b"])
-    assert one["p_value"] == one["p_value_smallest"] == 0.02 and one["arms_tested"] == 1
-    # An arm whose test could not be made is not counted, and a p-value never passes 1.
-    partly = first_word_path({**tested, "c": {"available": False}}, ["a", "c"])
-    assert partly["arms_tested"] == 1 and partly["p_value"] == 0.30
-    assert first_word_path({"a": _arm_test(0.7), "b": _arm_test(0.9)}, ["a", "b"])["p_value"] == 1.0
-    none = first_word_path({"a": {"available": False}}, ["a"])
-    assert none["available"] is False and none["p_value"] is None and none["arms_tested"] == 0
 
 
 # ── the guesser warm-up ──────────────────────────────────────────────────────
@@ -1040,27 +953,12 @@ def test_settings_refuse_an_unknown_unit_of_analysis() -> None:
         ThesisSettings(cluster="base_prompts")
 
 
-def test_first_word_test_is_unavailable_when_brackets_cannot_be_rebuilt() -> None:
-    settings = ThesisSettings(
-        first_word=load_settings(SETTINGS).first_word.__class__(token_ids=(1,))
-    )
-    records, reference = _first_tokens(200, 0.4, seed=4)
-    # A truncated candidate list: the logged entries no longer sum to 1.
-    cut = [r.model_copy(update={"top_entries": r.top_entries[:2]}) for r in records]
-    result = first_word_test(cut, reference, settings)
-    assert result["available"] is False and "do not cover" in result["reason"]
-    # Logged brackets that disagree with the rebuilt ones.
-    moved = [r.model_copy(update={"cdf_lo": 0.25}) if r.token_id == 1 else r for r in records]
-    result = first_word_test(moved, reference, settings)
-    assert result["available"] is False and "disagree" in result["reason"]
-
-
 def _tests(**positive: bool) -> dict[str, dict[str, Any]]:
     path = "conditioned"
     out: dict[str, dict[str, Any]] = {
         "H1": {"available": True, "p_adjusted": 0.001 if positive.get("H1") else 0.9}
     }
-    for name in ("H2", "H3", "H4"):
+    for name in ("H2", "H3"):
         out[name] = {
             "by_path": {
                 path: {"available": True, "p_adjusted": 0.001 if positive.get(name) else 0.9}
@@ -1075,8 +973,9 @@ def _tests(**positive: bool) -> dict[str, dict[str, Any]]:
 @pytest.mark.parametrize(
     ("positive", "expected"),
     [
-        ({"H1": True, "H4": True}, "anomaly"),
         ({"H1": True, "H2": True}, "anomaly"),
+        ({"H1": True, "H3": True}, "anomaly"),
+        ({"H1": True, "H2": True, "H0": False}, "instrument"),
         ({"H1": True, "H3": True, "H0": False}, "instrument"),
         ({}, "insensitive"),
         ({"H1": True}, "prompt_not_substrate"),
@@ -1124,9 +1023,6 @@ def test_a_source_difference_is_no_finding_without_replicate_arms_that_agree(
     # With replicate arms that agree the same tests are the anomaly they were.
     checks["replicate_arms"] = _replicates()
     assert thesis._verdict(_tests(H1=True, H2=True), checks, 0.05)[0] == "anomaly"
-    # The first-word test does not compare the sources and does not rest on the check.
-    checks["replicate_arms"] = check
-    assert thesis._verdict(_tests(H1=True, H4=True), checks, 0.05)[0] == "anomaly"
 
 
 def test_the_c1_caveat_only_when_a_bent_arm_exists() -> None:
@@ -1232,7 +1128,7 @@ def test_smoke_report_seals_the_quantum_comparisons(tmp_path: Path) -> None:
     assert "cell_means" not in opened["tests"]["H1"]  # they split the claim rate by source
     assert "Verdict" not in text and "told effect" in text
     full = json.loads(sealed)
-    assert {"H2", "H3", "H4"} <= set(full["tests"]) and full["smoke_test"] is True
+    assert set(full["tests"]) == {"H0", "H1", "H2", "H3"} and full["smoke_test"] is True
     assert (out / "sealed" / "tables").is_dir() and not (out / "tables").exists()
 
     unsealed = tmp_path / "unsealed"
@@ -1427,14 +1323,10 @@ def test_the_module_accepts_only_a_block_that_states_every_constant() -> None:
     assert problems(lambda s: s.update(margins=0.1)) == [
         "decision.settings.margins is not a constant of the study"
     ]
-    assert problems(lambda s: s["first_word"].pop("token_ids")) == [
-        "decision.settings.first_word.token_ids is missing"
-    ]
-    assert problems(lambda s: s["first_word"].update(prompt="x")) == [
-        "decision.settings.first_word.prompt is not a constant of the study"
-    ]
-    assert problems(lambda s: s.update(first_word=[])) == [
-        "decision.settings.first_word must be an object"
+    # H4, the first-word test, was dropped on 13 December 2026: a block that still carries
+    # its constants would freeze values nothing reads, so it is refused.
+    assert problems(lambda s: s.update(first_word={"card": "self_referential_probe"})) == [
+        "decision.settings.first_word is not a constant of the study"
     ]
     assert (
         "verdict_paths must be distinct paths"
@@ -1442,14 +1334,7 @@ def test_the_module_accepts_only_a_block_that_states_every_constant() -> None:
     )
     assert "cluster must be one of" in problems(lambda s: s.update(cluster="arm"))[0]
     # A value the module would read as another one is refused, not converted.
-    assert "of the wrong kind" in problems(lambda s: s["first_word"].update(token_ids=["9"]))[0]
-    # A study file saved by the web app writes no null: the tokenizer that is not named yet
-    # may be left out, and the constants and their hash are the same.
-    assert study["decision"]["settings"]["first_word"]["tokenizer"] is None
-    assert problems(lambda s: s["first_word"].pop("tokenizer")) == []
-    saved = copy.deepcopy(study)
-    del saved["decision"]["settings"]["first_word"]["tokenizer"]
-    assert thesis.registered_settings(saved) == load_settings(SETTINGS)
+    assert "of the wrong kind" in problems(lambda s: s.update(room_to_move="19"))[0]
     # A study that names another module is not this module's.
     other = {**study, "decision": {"module": "another_study", "settings": {}}}
     assert thesis_module.check(other) == ["decision.module is not 'thesis_prompt_or_physics'"]

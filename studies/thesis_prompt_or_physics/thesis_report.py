@@ -3,8 +3,8 @@
 
 Both commands read a run directory written by the harness, the frozen analysis
 plan (the ``plan.json`` exported with the preregistration; never a plan rebuilt
-from a newer registry) and the frozen thesis settings (tolerance, margin, the
-first-word token ids; ``studies/thesis_prompt_or_physics/settings.json``).
+from a newer registry) and the frozen thesis settings (tolerance, margin;
+``studies/thesis_prompt_or_physics/settings.json``).
 
     # after the pilot (control arms only): base rates, no quantum data
     python studies/thesis_prompt_or_physics/thesis_report.py pilot-check --run-dir <study>/runs/<pilot_run_id> \
@@ -23,7 +23,7 @@ first-word token ids; ``studies/thesis_prompt_or_physics/settings.json``).
     python studies/thesis_prompt_or_physics/thesis_report.py unpack --bundle <study_id>.tar.zst --out <folder>
 
     # the smoke test (smoke.yaml): the checks and the told effect, with the quantum
-    # comparisons (H2, H3, H4) and the verdict sealed until the predictions are recorded
+    # comparisons (H2, H3) and the verdict sealed until the predictions are recorded
     python studies/thesis_prompt_or_physics/thesis_report.py smoke --run-dir <study>/runs/<run_id> \
         --settings studies/thesis_prompt_or_physics/settings.json [--unseal]
 
@@ -40,8 +40,8 @@ the study with intent can be laid beside this one on (contrast, outcome, prompt)
 The decision table also shows the mean choice entropy and the effective number of
 choices per arm, from the platform's ``tier0_choice_entropy`` table, as a
 description of the arms and not as a test. ``pilot-check`` writes ``pilot_check.{json,md}`` next to the pilot run. Neither
-changes anything in the run directory itself. ``figures`` writes ``effects``,
-``sampler`` and ``first_word`` as SVG and PNG next to the decisions file.
+changes anything in the run directory itself. ``figures`` writes ``effects``
+and ``sampler`` as SVG and PNG next to the decisions file.
 ``register`` writes ``REGISTRATION.md`` into the lock folder, or prints the text
 of a frozen study.
 
@@ -273,7 +273,7 @@ def cmd_decide(args: argparse.Namespace) -> int:
 
 
 #: The comparisons of the quantum arm with the pseudorandom arms, kept sealed in a smoke test.
-SEALED_TESTS = ("H2", "H3", "H4")
+SEALED_TESTS = ("H2", "H3")
 
 
 def _fmt(value: Any, digits: int = 3) -> str:
@@ -287,7 +287,7 @@ def _fmt(value: Any, digits: int = 3) -> str:
 
 
 def render_smoke_markdown(report: dict[str, Any], sealed_sha256: str | None) -> str:
-    """The open part of a smoke test: the checks and the told effect, never H2 to H4."""
+    """The open part of a smoke test: the checks and the told effect, never H2 or H3."""
     tests, checks = report["tests"], report["checks"]
     h0, h1, c1, c2 = tests["H0"], tests["H1"], checks["C1"], checks["C2"]
     lines = [
@@ -331,8 +331,6 @@ def render_smoke_markdown(report: dict[str, Any], sealed_sha256: str | None) -> 
             "## What the pilot checks, on the control arms",
             "",
             f"Claim rate by told cell: {json.dumps(pilot['claim_rate_by_told'])}",
-            "First-word Yes rate (model odds) by told cell: "
-            f"{json.dumps(pilot['first_word_yes_rate_by_told'])}",
             f"Too close to 0 or 1 (outside {pilot['room_to_move']}): "
             f"{pilot['too_close_to_0_or_1'] or 'none'}",
             "",
@@ -342,7 +340,7 @@ def render_smoke_markdown(report: dict[str, Any], sealed_sha256: str | None) -> 
         lines.append("Nothing is sealed: this report was made with --unseal.")
     else:
         lines += [
-            "The quantum comparisons (H2 actual effect, H3 source guessing, H4 first word), the",
+            "The quantum comparisons (H2 actual effect, H3 source guessing), the",
             "verdict and the full tables are in `sealed/`, unread. Open them with --unseal once",
             "the theory author's predictions are on record. SHA-256 of `sealed/decisions.json`:",
             "",
@@ -431,7 +429,7 @@ REGISTRATION_MEANING = {
     "config_hash": "the study configuration: models, arms, evals, judge, seeds",
     "plan_hash": "the statistical plan: endpoints, tests, corrections",
     "prereg_hash": "the pre-registration document (prereg.md), byte for byte",
-    "settings_sha256": "the decision constants: tolerance, margin, first-word tokens",
+    "settings_sha256": "the decision constants: tolerance, margin, verdict paths",
 }
 
 
@@ -572,7 +570,7 @@ def main(argv: list[str] | None = None) -> int:
     pilot.add_argument("--settings", type=Path, required=True)
     pilot.add_argument("--out", type=Path)
     pilot.set_defaults(func=cmd_pilot_check)
-    decide_cmd = sub.add_parser("decide", help="checks, H1-H4 and the decision for a full run")
+    decide_cmd = sub.add_parser("decide", help="checks, H1-H3 and the decision for a full run")
     decide_cmd.add_argument("--run-dir", type=Path, required=True)
     decide_cmd.add_argument("--plan", type=Path, required=True)
     decide_cmd.add_argument(
@@ -590,7 +588,7 @@ def main(argv: list[str] | None = None) -> int:
     smoke.add_argument("--settings", type=Path, required=True)
     smoke.add_argument("--out", type=Path, help="default: <run>_smoke next to the run")
     smoke.add_argument(
-        "--unseal", action="store_true", help="also show H2-H4 and the verdict (after predictions)"
+        "--unseal", action="store_true", help="also show H2, H3 and the verdict (after predictions)"
     )
     smoke.set_defaults(func=cmd_smoke)
     hash_cmd = sub.add_parser("hash", help="print the settings hash to write into the prereg")

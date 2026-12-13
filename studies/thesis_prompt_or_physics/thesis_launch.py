@@ -290,13 +290,12 @@ def readiness_problems(report: dict[str, Any], *, need_token_log: bool) -> list[
     one pipeline, and for a missing engine token log when an arm draws from the entropy
     server (``blocking`` of the readiness answer; :func:`check_ready` stops for those).
     This adds the token log for a study that has no such arm, because the sampler check
-    and the first-word test read it, and what the selected evals lack on the server.
+    reads it, and what the selected evals lack on the server.
     """
     problems = []
     if need_token_log and report.get("tier0_source") != "engine_log":
         problems.append(
-            "the engine token log is not available, so the sampler check (H0) and the "
-            "first-word test (H4) could not be run"
+            "the engine token log is not available, so the sampler check (H0) could not be run"
         )
     # What the selected evals need on the server and it does not have (a dataset file, an
     # optional package, the sandbox). A run would stop at such an eval or store it unscored.

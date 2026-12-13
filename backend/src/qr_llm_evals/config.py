@@ -236,6 +236,19 @@ class Settings(BaseModel):
     )
 
 
+def child_environment(env: _Env | None = None) -> dict[str, str]:
+    """The environment of a child process of the harness.
+
+    It is the parent's (``env``; the process environment by default), with
+    UTF-8 text and no bytecode files. The environment of the service holds
+    addresses, limits and paths and no secret (provider keys live in memory
+    only; AGENTS.md invariant 3), so it is passed on as it is. No variable is
+    read here, so there is no row for this in ``infra/ENV_REFERENCE.md``.
+    """
+    parent: _Env = os.environ if env is None else env
+    return {**parent, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+
+
 def load_settings(env: _Env | None = None) -> Settings:
     """Build :class:`Settings` from ``env`` (defaults to the process environment).
 

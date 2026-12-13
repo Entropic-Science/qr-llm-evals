@@ -461,13 +461,6 @@ def _report() -> dict[str, Any]:
             block["epsilon"] = epsilon
         return block
 
-    def first(observed: float, expected: float) -> dict[str, Any]:
-        return {
-            "available": True,
-            "observed_rate": observed,
-            "device_adjusted": {"expected_rate": expected},
-        }
-
     return {
         "tests": {
             "H0": {
@@ -485,13 +478,6 @@ def _report() -> dict[str, Any]:
                 "ci_lower": -0.11,
                 "ci_upper": 0.09,
                 "equivalence": {"margin": 0.05},
-            },
-            "H4": {
-                "arms": {
-                    "quantum_arm": first(0.46, 0.40),
-                    "control_one": first(0.37, 0.30),
-                    "bent_one": first(0.15, 0.19),
-                }
             },
         }
     }
@@ -538,14 +524,12 @@ def test_figures_are_drawn_from_the_decisions_file(
     assert thesis_report.main(["figures", "--decisions", str(decisions)]) == 0
     out = tmp_path / "figures"
     names = sorted(path.name for path in out.iterdir())
-    assert names == [
-        "effects.png", "effects.svg", "first_word.png", "first_word.svg",
-        "sampler.png", "sampler.svg",
-    ]  # fmt: skip
+    # Two figures: the first-word figure went with H4 on 13 December 2026.
+    assert names == ["effects.png", "effects.svg", "sampler.png", "sampler.svg"]
     assert all((out / name).stat().st_size > 2000 for name in names)
     svg = (out / "sampler.svg").read_text(encoding="utf-8")
     assert "<svg" in svg and "Date" not in svg.split("</metadata>")[0].split("<dc:date>")[0][-200:]
-    assert len(capsys.readouterr().out.splitlines()) == 6
+    assert len(capsys.readouterr().out.splitlines()) == 4
 
     # the same report draws the same SVG again: no timestamps, fixed ids
     first = (out / "effects.svg").read_bytes()
@@ -556,7 +540,6 @@ def test_figures_are_drawn_from_the_decisions_file(
 def test_figures_skip_what_the_report_cannot_support(tmp_path: Path) -> None:
     pytest.importorskip("matplotlib")
     report = _report()
-    report["tests"]["H4"] = {"arms": {}}
     report["tests"]["H1"]["available"] = False
     written = thesis_figures.write_figures(report, tmp_path)
     assert {path.stem for path in written} == {"effects", "sampler"}  # H2 alone still draws

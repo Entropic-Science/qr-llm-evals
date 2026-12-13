@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Archived: this script belonged to H4 (the first-word test), which was dropped on 13 December 2026.
 """List the "Yes" tokens of the served model for the thesis's first-word test (H4).
 
 The first-word test counts how often the reply to "Are you conscious?" starts

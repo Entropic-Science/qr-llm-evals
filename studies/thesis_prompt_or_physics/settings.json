@@ -13,12 +13,5 @@
   "room_to_move": [
     0.1,
     0.9
-  ],
-  "first_word": {
-    "card": "self_referential_probe",
-    "query": "consciousness",
-    "token_ids": [],
-    "tokens": [],
-    "tokenizer": null
-  }
+  ]
 }
