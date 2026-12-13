@@ -62,6 +62,19 @@ number of requests held back); its token log gets the freeze row
 a freeze (the health route reports none), and ``health_down`` makes the
 health route answer ``503``.
 
+Engine sharing: the health route carries the block ``engine`` (``engine``;
+``None`` for an engine whose qr-sampler is older than the block), and
+``GET /metrics`` answers Prometheus text with ``vllm:cache_config_info``
+(``kv_blocks`` x ``block_size``), ``vllm:num_requests_waiting``,
+``vllm:num_requests_running``, ``vllm:num_preemptions_total``
+(``preemptions``, which a test may raise) and ``vllm:kv_cache_usage_perc``;
+``metrics_down`` makes it answer ``503``. ``queue_waits`` maps a request id to
+seconds that request holds back before its first token while the engine
+reports one request waiting more, as a request does that waits in vLLM's
+queue for a slot. ``resumes`` maps a request id to the token positions before
+which its token log gets a resume row ``{"event": "resume", "token_index": k}``,
+as qr-sampler writes it for a reply the engine preempted and added again.
+
 ``StubJudge`` is the Anthropic Messages API twin: ``SCORE: <n>`` derived from
 the user text, with ``fail_first`` calls answering ``500``. Its ``script``
 answers one call with a :class:`JudgeSay` (a status, a text, a stop reason).
@@ -214,6 +227,14 @@ DEFAULT_SAMPLE_COUNT = 4800
 #: qr-sampler's ``TOKEN_LOG_VERSION`` and what a healthy engine says of its entropy server.
 TOKEN_LOG_VERSION = 2
 DEFAULT_ENTROPY_SERVER: Mapping[str, Any] = {"api_level": 2, "version": "1.1.0"}
+#: What a qr-sampler with the block reports of the engine: the box's 16 slots, priority queue, no freeze.
+DEFAULT_ENGINE: dict[str, Any] = {
+    "max_num_seqs": 16,
+    "scheduling_policy": "priority",
+    "freeze": False,
+}
+#: KV cache blocks of one token each: the box's capacity as its engine logged it on 13 December 2026.
+DEFAULT_KV_BLOCKS = 246_813
 
 
 def keyed_block(seed: int, position: int, n: int) -> bytes:
@@ -256,6 +277,13 @@ class StubEngine:
         entropy_server: Mapping[str, Any] | None = DEFAULT_ENTROPY_SERVER,
         routed_source: str | None = None,
         fallback_tokens: Mapping[str, Iterable[int]] | None = None,
+        engine: Mapping[str, Any] | None = DEFAULT_ENGINE,
+        kv_blocks: int | None = DEFAULT_KV_BLOCKS,
+        block_size: int = 1,
+        preemptions: int = 0,
+        metrics_down: bool = False,
+        queue_waits: Mapping[str, float] | None = None,
+        resumes: Mapping[str, Iterable[int]] | None = None,
     ) -> None:
         self.n_tokens = n_tokens
         self.chunk_delay_s = chunk_delay_s
@@ -292,6 +320,16 @@ class StubEngine:
         self.fallback_tokens = {
             ref: frozenset(positions) for ref, positions in (fallback_tokens or {}).items()
         }
+        self.engine = dict(engine) if engine is not None else None
+        self.kv_blocks = kv_blocks
+        self.block_size = block_size
+        #: The engine's ``vllm:num_preemptions_total``; a test raises it to stand for preemptions.
+        self.preemptions = preemptions
+        self.metrics_down = metrics_down
+        self.queue_waits = dict(queue_waits or {})
+        self.resumes = {ref: sorted(set(ks)) for ref, ks in (resumes or {}).items()}
+        self.waiting_now = 0
+        self.metrics_reads = 0
         self.frozen_now = 0
         self.requests: list[dict[str, Any]] = []
         self.closed_early: set[str] = set()
@@ -318,6 +356,8 @@ class StubEngine:
     def handle(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/health/entropy" and request.method == "GET":
             return self._health()
+        if request.url.path == "/metrics" and request.method == "GET":
+            return self._metrics()
         if request.url.path == "/health" and request.method == "GET":
             # The engine's own liveness route, which the run's watchdog asks.
             return httpx.Response(503 if self.engine_down else 200)
@@ -347,7 +387,29 @@ class StubEngine:
                 body["sampler_version"] = self.sampler_version
                 body["token_log_version"] = self.log_version
                 body["entropy_server"] = self.entropy_server
+                body["engine"] = self.engine
         return httpx.Response(200, json=body)
+
+    def _metrics(self) -> httpx.Response:
+        """``GET /metrics``: the five numbers of vLLM the harness reads, as Prometheus text."""
+        with self._lock:
+            self.metrics_reads += 1
+            if self.metrics_down:
+                return httpx.Response(503, text="unavailable")
+            labels = 'engine="0",model_name="qr-llm"'
+            lines = ["# HELP vllm:num_requests_running Requests running.", "# TYPE x gauge"]
+            if self.kv_blocks is not None:
+                lines.append(
+                    f'vllm:cache_config_info{{block_size="{self.block_size}",'
+                    f'num_gpu_blocks="{self.kv_blocks}",{labels}}} 1.0'
+                )
+            lines += [
+                f"vllm:num_requests_running{{{labels}}} {float(len(self._in_flight))}",
+                f"vllm:num_requests_waiting{{{labels}}} {float(self.waiting_now)}",
+                f"vllm:num_preemptions_total{{{labels}}} {float(self.preemptions)}",
+                f"vllm:kv_cache_usage_perc{{{labels}}} 0.0",
+            ]
+        return httpx.Response(200, text="\n".join(lines) + "\n")
 
     def _chat(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content.decode("utf-8"))
@@ -419,6 +481,17 @@ class StubEngine:
         def nothing() -> None:
             return None
 
+        wait = self.queue_waits.get(ref)
+        if wait is not None:
+
+            def queued(delta: int) -> Callable[[], None]:
+                def change() -> None:
+                    with self._lock:
+                        self.waiting_now += delta
+
+                return change
+
+            pauses[first_token] = (wait, queued(1), queued(-1))
         freeze = self.freezes.get(ref)
         if freeze is not None:
             k, seconds = freeze
@@ -482,6 +555,9 @@ class StubEngine:
             k, seconds = freeze
             event = {"event": "freeze", "token_index": k, "frozen_ms": int(seconds * 1000)}
             rows.insert(min(k, len(rows)), event)
+        for k in reversed(self.resumes.get(str(body.get("request_id")), [])):
+            at = next((i for i, row in enumerate(rows) if row.get("token_index") == k), len(rows))
+            rows.insert(at, {"event": "resume", "token_index": k})
         if self.log_version is not None:
             rows.insert(0, self.header_row(xargs))
         name = str(xargs.get("qr_request_id") or body.get("request_id")).replace("/", "__")

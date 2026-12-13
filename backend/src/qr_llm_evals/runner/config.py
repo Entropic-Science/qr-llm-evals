@@ -16,6 +16,8 @@ class RunnerConfig:
     vllm_origin: str
     max_inflight: int = 3
     priority: int = 0
+    #: The priority of a supervised session's samples (``QR_EVALS_SESSION_PRIORITY``).
+    session_priority: int = 0
     token_log_dir: str | None = None
     #: How long to wait for a sample's engine token log before using API logprobs.
     token_log_wait_s: float = 0.5

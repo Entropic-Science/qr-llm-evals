@@ -1498,7 +1498,7 @@ ones in `run.json` and in the health summary.
 - **No reply is making progress** (`no_progress`). Replies were being
   generated and none of them received a token for 300 seconds while the
   engine was not holding research replies back, or for 1800 seconds while it
-  was ("People first: frozen research replies" below). The engine answers its
+  was (the archived freeze, "People first" below). The engine answers its
   health route and generates nothing: look at its journal, at `nvidia-smi`
   and at whether another client is using the engine. After a stop for a long
   freeze, look at who is chatting and at the scheduler. Resume tries every
@@ -1579,10 +1579,10 @@ cards without the backend knowing:
   replies are not marked for that; treat such a run as a trial and run it
   again.
 - **People who chat on the shared engine.** Their requests are served from the
-  same cards. Every request carries a class, and where the engine's freeze is
-  switched on a research reply is held between two tokens while a person's
-  reply is generated ("People first" below). A study's pre-registration names
-  this as a limit of its validity. Run a study at a time when the chat is
+  same cards, and a person's draw goes first on a card. Up to four of them run
+  beside the study, more wait for a slot and go ahead of research ("People
+  first" below). A study's pre-registration names this as a limit of its
+  validity. Run a study at a time when the chat is
   quiet if you can choose.
 
 **When a reply falls back.** A reply of a study with a design or a
@@ -1616,32 +1616,63 @@ restart the daemon while nothing generates, and check it afterwards). When a
 study has finished, copy its provenance files with the run's backup. No
 check of the harness compares the two yet: this is the operator's step.
 
-### People first: frozen research replies
+### People first: four spare slots, then the queue
 
-Every request the harness sends to the engine names its class
-(`qr_request_class`): `research` for an unsupervised sample, `interactive`
-for a sample of a supervised session window. When the engine runs
-qr-sampler's yielding scheduler (`--scheduler-cls ...YieldingScheduler` in
-`QR_SCHEDULER_ARGS` of `/etc/qr-server/qr-server.env`), every research
-reply is held back between two tokens while someone chats with the engine,
-and goes on afterwards. Without the scheduler nothing is frozen and nothing
-here changes.
+The engine runs the study's streams and four slots more for people:
+`SHARED_MAX_NUM_SEQS=16` in `/etc/qr-server/qr-server.env` against
+`QR_EVALS_MAX_INFLIGHT=12`. Up to four people's requests start at once beside
+the study, and none of the study's replies waits for them. A fifth waits in
+vLLM's priority queue (`--scheduling-policy priority`) and takes the next slot
+that frees, whoever held it, ahead of research: the harness sends research at
+`QR_EVALS_PRIORITY=100`, the chat sends -100 and the API keys -50 to 0, and
+lower is sooner. No running reply is stopped or frozen. While people use the
+engine every reply in flight is slower alike; a stream of the study whose slot
+a person took starts its next reply later.
 
-A frozen reply is waited out. When a stream of the engine has been silent
-for its read timeout, the runner asks `GET /health/entropy`; while
-`research_frozen` is above 0 it keeps waiting. Only when the engine says it
-holds nothing back, or its health route stays unreachable for one more read
-timeout, does the sample end as a `stream_error`. A freeze writes no taint,
-no flag and no stop, and the reply is never sent again. To cap how long a
-reply may stay frozen, set `QR_EVALS_FREEZE_MAX_S` in
-`/etc/qr-llm-evals/qr-llm-evals.env` (seconds; `0`, the default, is no
-limit) and restart `qr-llm-evals`.
+A supervised session's samples, which a person watches, are sent at
+`QR_EVALS_SESSION_PRIORITY` (0 by default), so that person is not behind the
+study in the queue either.
 
-The run page lists a frozen sample's freezes ("1 freeze (3.4 s)") in its
-recent activity, and its generation row keeps `freezes: {count, total_ms}`
-(the engine's freeze rows need the token log, DEP-1). The analysis of a
-scheduled run adds `freezes_by_arm` and the sensitivity table
-`headline_without_frozen` (`.\docs\ANALYSIS_PLAN.md`, "Freezes").
+**What readiness checks.** It reads the block `engine` of
+`GET /health/entropy` (the engine's slots, its queue policy and whether it
+freezes) and the KV cache of `GET /metrics` (`vllm:cache_config_info`), and
+writes one sentence among the report's warnings for each that does not agree:
+a priority of 0 or below, fewer than four slots beyond the study's streams, a
+queue that is not `priority`, a freeze that is on, an engine that does not
+report the block, a worst case of the study (streams × (its largest token
+limit + 500 for a prompt)) above the KV cache, or less than 32,000 tokens left
+for people. These are cautions. One setting refuses a start: a
+`QR_EVALS_MAX_INFLIGHT` above the slots the engine reports, because the
+surplus requests would only wait inside the engine and the two lines would not
+have their halves. With the box's numbers (246,813 tokens of KV cache, 12
+streams, a largest limit of 16,000) the worst case is 198,000 tokens and
+48,813 are left.
+
+**A reply that waits for a slot is not a failed one.** When a stream of the
+engine has been silent for its read timeout, the runner asks the engine: while
+`vllm:num_requests_waiting` on `/metrics` is above 0 it keeps waiting, under
+the limit of `QR_EVALS_FREEZE_MAX_S` (`0`, the default, is no limit). Only
+when nothing waits, or the engine cannot be asked for one more read timeout,
+does the sample end as a `stream_error`.
+
+**A preempted reply is counted.** When the KV cache runs out, vLLM takes the
+reply with the highest priority number (research, never a person's) out of its
+batch and adds it again; qr-sampler writes a `resume` row into its token log.
+The reply keeps its tokens, and its sampler state is rebuilt. The generation
+row counts the rows (`resumes`), the run page counts such samples per arm and
+eval, and the run records how far the engine's
+`vllm:num_preemptions_total` moved while it generated
+(`engine_preemptions`, every reply of the engine, people's too). A health
+caution says so. Nothing is excluded or generated again for it.
+
+**The freeze is archived.** qr-sampler keeps its yielding scheduler, which
+holds every research reply back between two tokens while someone chats, off
+unless the engine is started with `--scheduler-cls ...YieldingScheduler` in
+`QR_SCHEDULER_ARGS`; the box does not freeze. Where it runs, a frozen reply is
+waited out the same way (`research_frozen` above 0 on `GET /health/entropy`),
+its generation row keeps `freezes: {count, total_ms}`, and the analysis adds
+`freezes_by_arm` and `headline_without_frozen` (`.\docs\ANALYSIS_PLAN.md`,
+"Freezes").
 
 ### Cross-repo readiness dependencies
 

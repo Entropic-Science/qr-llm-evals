@@ -12,7 +12,8 @@
             "run_not_complete",
             "open_halt",
             "reader_versions",
-            "unreadable_lines"
+            "unreadable_lines",
+            "engine_preemptions"
           ],
           "title": "Kind",
           "type": "string"
@@ -274,6 +275,13 @@
           "default": null,
           "description": "The largest fallback share among the replies counted in `fallback_kept`; empty when there is none.",
           "title": "Max Fallback Share"
+        },
+        "resumed": {
+          "default": 0,
+          "description": "Completed samples whose reply the engine preempted and added again (a resume row in its token log: the KV cache ran out). Counted, never a rule: they stay in the analysis.",
+          "minimum": 0,
+          "title": "Resumed",
+          "type": "integer"
         }
       },
       "required": [

@@ -163,6 +163,7 @@ def default_orchestrator_factory(
             vllm_origin=settings.vllm_origin,
             max_inflight=settings.max_inflight,
             priority=settings.priority,
+            session_priority=settings.session_priority,
             token_log_dir=settings.token_log_dir,
             determinism_tier=run.determinism_tier,
             repo_root=repo_root,

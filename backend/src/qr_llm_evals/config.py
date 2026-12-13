@@ -148,6 +148,13 @@ class Settings(BaseModel):
 
     # ── generation (spec §2.2 common body) ────────────────────────────────
     priority: int = Field(description="vLLM request priority sent with every generation.")
+    session_priority: int = Field(
+        default=0,
+        description=(
+            "vLLM request priority of the samples of a supervised session, which a person "
+            "watches: lower than research, so the person is not behind the study in the queue."
+        ),
+    )
     top_logprobs: int = Field(
         default=DEFAULT_TOP_LOGPROBS,
         ge=0,
@@ -317,6 +324,7 @@ def load_settings(env: _Env | None = None) -> Settings:
         price_prng_input=_env_float(e, "QR_EVALS_PRICE_PRNG_INPUT", 5.0),
         price_prng_output=_env_float(e, "QR_EVALS_PRICE_PRNG_OUTPUT", 20.0),
         priority=_env_int(e, "QR_EVALS_PRIORITY", 0),
+        session_priority=_env_int(e, "QR_EVALS_SESSION_PRIORITY", 0),
         top_logprobs=top_logprobs,
         freeze_max_s=freeze_max_s,
         shutdown_drain_s=shutdown_drain_s,

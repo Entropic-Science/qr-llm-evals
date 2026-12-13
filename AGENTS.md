@@ -284,6 +284,27 @@ under `runner/` knows that mail exists. The SMTP password is never a
 setting, an attribute, a log line or a field of a record (invariant 3): only
 the path of its file is configuration.
 
+Where engine sharing sits (`docs/SETUP_GUIDE.md`, "People first";
+`docs/ANALYSIS_PLAN.md`, "Sharing the engine with people"):
+
+```
+client/metrics.py           layer 0: GET /metrics of the engine, five names of vLLM
+                            (cache_config_info, num_requests_waiting / running,
+                            num_preemptions_total, kv_cache_usage_perc); EngineQueueProbe
+client/idle.py              the idle rule: a silent stream waits while the engine freezes research
+                            (archived) or keeps requests waiting in its queue
+readiness/engine_sharing.py layer 2: reads the block engine of GET /health/entropy and the KV cache;
+                            one caution sentence each (priority 0 or below, fewer than four spare
+                            slots, a queue that is not priority, a freeze, no block, the KV budget);
+                            inflight_above_slots is the one refusal, asked by readiness/gate.py
+runner/sample.py            priority_of: QR_EVALS_SESSION_PRIORITY for a supervised session's samples
+```
+
+A `resume` row of a token log (`GenerationRow.resumes`) and the engine's
+preemption count over a run's generation (`Run.engine_preemptions`) are
+counted in the health summary and a caution, and nothing else reads them:
+no rule, no exclusion, nothing under `analysis/`.
+
 Where the group phase sits (`docs/ANALYSIS_PLAN.md`, "Limits of designed
 studies"; `docs/add-an-eval.md`, "An outcome over several replies"):
 

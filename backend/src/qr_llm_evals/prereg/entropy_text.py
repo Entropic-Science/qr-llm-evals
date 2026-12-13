@@ -174,14 +174,15 @@ def seed_sentence(config: StudyConfig) -> str:
 
 #: What a pre-registration says about the entropy server's cards being shared.
 SHARED_CARDS_LIMIT = (
-    "The cards of the entropy server are shared. The replies of a study's quantum arms share "
-    "them among themselves, and the harness lets one run generate at a time on its backend. "
-    "It cannot hold back what it does not send: people "
-    "who chat on the shared engine draw from the same cards while a study generates. Every "
-    "request carries a class, research for a study's and interactive for a person's, and "
-    "where the engine is set up to do so it holds a research reply back between two tokens "
-    "while a person's reply is generated. The freezes a reply had are stored with it and "
-    "reported for each arm. A second backend on the same machine is not held back by this "
+    "The engine and the cards of the entropy server are shared. The replies of a study's "
+    "quantum arms share the cards among themselves, and the harness lets one run generate at "
+    "a time on its backend. People share the engine with the study: up to four of their "
+    "requests start at once beside the study's streams; more wait for a slot and may take "
+    "one of the study's when it frees, because research waits behind people in the engine's "
+    "queue. No reply of the study is interrupted for a person's. While people use the engine "
+    "every reply in flight is slower, and on a card a person's draw goes first. A reply the "
+    "engine preempted when its memory ran out is counted and reported, and neither excluded "
+    "nor generated again. A second backend on the same machine is not held back by this "
     "one; the operator's rule is that none generates while a study does."
 )
 

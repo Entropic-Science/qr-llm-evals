@@ -59,6 +59,15 @@ def request_class_of(window: GenerationWindow) -> str:
     return "research" if window == "unsupervised" else "interactive"
 
 
+def priority_of(window: GenerationWindow, research: int, session: int) -> int:
+    """The vLLM ``priority`` of a sample: ``session`` for a supervised session's, else ``research``.
+
+    Lower is sooner. A person who watches a session waits in the engine's queue
+    like a person in the chat, not behind the study (engine sharing, item 6).
+    """
+    return research if window == "unsupervised" else session
+
+
 def sample_tps(tokens: int | None, elapsed_s: float, frozen_s: float = 0.0) -> float | None:
     """Tokens per second of a reply, without the time the engine kept it frozen."""
     active = elapsed_s - max(0.0, frozen_s)
@@ -234,6 +243,7 @@ __all__ = [
     "SampleOutcome",
     "TokenFallback",
     "WindowTagger",
+    "priority_of",
     "request_class_of",
     "sample_tps",
 ]

@@ -463,6 +463,20 @@
       "default": null,
       "description": "The freezes of the reply, from the freeze rows of its token log. Absent when there was none."
     },
+    "resumes": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "How often the engine preempted the reply and added it again (the resume rows of its token log): its KV cache ran out. The tokens are kept and the sampler state was rebuilt. Counted, never a rule. Absent when there was none.",
+      "title": "Resumes"
+    },
     "card_wait_ms": {
       "anyOf": [
         {

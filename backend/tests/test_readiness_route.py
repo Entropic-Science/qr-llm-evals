@@ -88,6 +88,8 @@ def _raw_study() -> StudyConfig:
 def _config(log_dir: Path | None, **overrides: Any) -> ReadinessConfig:
     base: dict[str, Any] = {
         "vllm_origin": "http://stub",
+        # Research after people in the engine's queue, as on the box (no caution).
+        "priority": 100,
         "replays": 2,
         "replay_tokens": 4,
         "load_streams": 2,

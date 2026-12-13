@@ -1,23 +1,34 @@
-"""The idle rule of an engine stream (spec 7.6, R48): a frozen reply is not a failed one.
+"""The idle rule of an engine stream (spec 7.6, R48): a reply the engine holds is not a failed one.
 
-While a person chats with the engine, qr-sampler freezes every research reply
-between two tokens (spec 7.3). A frozen reply sends nothing for as long as the
-freeze lasts, so a plain read timeout would end it as a failed sample. The
-rule instead asks the engine's health route when the stream has been silent
-for the read timeout:
+The engine can keep a research reply silent for two reasons, and a plain read
+timeout would end it as a failed sample in both:
 
-* ``research_frozen > 0``: the engine is holding research replies back. The
-  idle clock starts again and the client keeps waiting, without a limit unless
-  ``QR_EVALS_FREEZE_MAX_S`` sets one.
+* **A freeze.** Where the engine runs qr-sampler's freeze (archived, off on
+  the box), it holds every research reply back between two tokens while a
+  person chats with it (spec 7.3).
+* **The queue.** People's requests go ahead of research in the engine's queue
+  (``QR_EVALS_PRIORITY``). When people hold more slots than the engine has
+  spare, a request of the study waits in the queue without a token until a
+  slot frees.
+
+So when the stream has been silent for the read timeout, the rule asks:
+
+* ``research_frozen > 0`` on the engine's health route: the engine is holding
+  research replies back. The idle clock starts again and the client keeps
+  waiting, without a limit unless ``QR_EVALS_FREEZE_MAX_S`` sets one.
+* ``vllm:num_requests_waiting > 0`` on the engine's ``/metrics`` (when the
+  rule has a queue probe): requests wait for a slot, so this one may be among
+  them. The client keeps waiting under the same limit. Nothing about the
+  wait is stored: it is not a freeze.
 * the engine answers and holds nothing back (``0``, or a route without the
-  field): the stream is idle for another reason, and the sample ends as a
-  ``stream_error`` (:class:`EngineIdle`, a ``ReadTimeout``).
+  field) and nothing waits: the stream is idle for another reason, and the
+  sample ends as a ``stream_error`` (:class:`EngineIdle`, a ``ReadTimeout``).
 * the route cannot be reached: the client waits one more read timeout, and
   ends the sample only when the route stayed unreachable that long.
 
-``research_frozen`` is a count over the whole engine, so any frozen research
-reply keeps every silent research stream waiting. Nothing here retries a
-request: the client only keeps reading the one it has.
+``research_frozen`` and the queue are counts over the whole engine, so any
+frozen reply or waiting request keeps every silent research stream waiting.
+Nothing here retries a request: the client only keeps reading the one it has.
 """
 
 from __future__ import annotations
@@ -35,10 +46,12 @@ POLL_S = 0.25
 
 #: ``research_frozen`` of the engine, or ``None`` when its health route cannot be read.
 FrozenProbe = Callable[[], int | None]
+#: Requests waiting in the engine's queue, or ``None`` when its metrics cannot be read.
+QueueProbe = Callable[[], int | None]
 
 
 class EngineIdle(httpx.ReadTimeout):
-    """The stream was silent past its read timeout and the engine was not freezing it."""
+    """The stream was silent past its read timeout and the engine was not holding it."""
 
 
 def research_frozen_of(data: object) -> int | None:
@@ -82,13 +95,15 @@ class IdleRule:
         probe: Reads the engine's ``research_frozen``.
         idle_s: The read timeout: how long the stream may stay silent before
             the probe is asked.
-        freeze_max_s: The longest freeze waited out; ``0`` is no limit
-            (``QR_EVALS_FREEZE_MAX_S``).
+        freeze_max_s: The longest freeze, or wait in the engine's queue, waited
+            out; ``0`` is no limit (``QR_EVALS_FREEZE_MAX_S``).
+        queue: Reads the engine's waiting requests; ``None`` does not ask.
     """
 
     probe: FrozenProbe
     idle_s: float
     freeze_max_s: float = 0.0
+    queue: QueueProbe | None = None
 
 
 @dataclass(slots=True)
@@ -101,6 +116,7 @@ class IdleWatch:
     frozen_s: float = 0.0
     _last: float = field(default=0.0, init=False)
     _frozen_since: float | None = field(default=None, init=False)
+    _queued_since: float | None = field(default=None, init=False)
     _unreachable_since: float | None = field(default=None, init=False)
 
     def __post_init__(self) -> None:
@@ -116,6 +132,7 @@ class IdleWatch:
         if self._frozen_since is not None:
             self.frozen_s += now - self._frozen_since
             self._frozen_since = None
+        self._queued_since = None
         self._unreachable_since = None
         self._last = now
 
@@ -137,16 +154,32 @@ class IdleWatch:
             return
         self._unreachable_since = None
         if frozen <= 0:
-            raise EngineIdle(
-                f"the stream was silent for {self.rule.idle_s:g} s and the engine "
-                "was not freezing research replies"
-            )
+            self._wait_in_queue(now)
+            return
+        self._queued_since = None
         if self._frozen_since is None:
             self._frozen_since = self._last
         if self.rule.freeze_max_s > 0 and now - self._frozen_since > self.rule.freeze_max_s:
             raise EngineIdle(
                 f"the reply stayed frozen for more than {self.rule.freeze_max_s:g} s "
                 "(QR_EVALS_FREEZE_MAX_S)"
+            )
+        self._last = now
+
+    def _wait_in_queue(self, now: float) -> None:
+        """No freeze: wait on while requests wait in the engine's queue, else give up."""
+        waiting = self.rule.queue() if self.rule.queue is not None else None
+        if not waiting:
+            raise EngineIdle(
+                f"the stream was silent for {self.rule.idle_s:g} s and the engine "
+                "was neither freezing research replies nor keeping requests waiting"
+            )
+        if self._queued_since is None:
+            self._queued_since = self._last
+        if self.rule.freeze_max_s > 0 and now - self._queued_since > self.rule.freeze_max_s:
+            raise EngineIdle(
+                f"the reply waited in the engine's queue for more than "
+                f"{self.rule.freeze_max_s:g} s (QR_EVALS_FREEZE_MAX_S)"
             )
         self._last = now
 
@@ -165,5 +198,6 @@ __all__ = [
     "FrozenProbe",
     "IdleRule",
     "IdleWatch",
+    "QueueProbe",
     "research_frozen_of",
 ]

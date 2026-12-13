@@ -366,11 +366,57 @@ class QuantumLoad(_Record):
     )
 
 
+class EngineSettings(_Record):
+    """How the engine shares itself, as it reported at readiness, beside the harness's own numbers.
+
+    Read from the block ``engine`` of the engine's ``GET /health/entropy``
+    (qr-sampler writes it when the engine is built). A value the engine did not
+    report is ``None``; ``reported`` is false when the block was absent.
+    """
+
+    reported: bool = Field(description="The engine sent the block `engine`.")
+    max_num_seqs: int | None = Field(
+        default=None, ge=1, description="Replies the engine runs at once (its slots)."
+    )
+    scheduling_policy: str | None = Field(
+        default=None, max_length=64, description="How the engine orders the requests that wait."
+    )
+    freeze: bool | None = Field(
+        default=None, description="The engine freezes research replies for people's (archived)."
+    )
+    max_inflight: int | None = Field(
+        default=None,
+        ge=1,
+        description="This backend's limit on requests in flight (QR_EVALS_MAX_INFLIGHT).",
+    )
+    priority: int | None = Field(
+        default=None,
+        description="The priority this backend sends research with (QR_EVALS_PRIORITY).",
+    )
+
+
+class KvBudget(_Record):
+    """The engine's KV cache against a study's worst case (engine sharing, item 3).
+
+    The worst case is every stream of the study at the largest token limit of
+    its evals, with a prompt of ``prompt_allowance`` tokens, at once.
+    """
+
+    capacity_tokens: int = Field(
+        ge=1, description="num_gpu_blocks x block_size of vllm:cache_config_info."
+    )
+    streams: int = Field(ge=1, description="The study's requests in flight.")
+    largest_token_limit: int = Field(ge=1, description="The largest token limit of its evals.")
+    prompt_allowance: int = Field(ge=0, description="Tokens allowed for a prompt (an assumption).")
+    worst_case_tokens: int = Field(ge=0)
+    left_tokens: int = Field(description="Capacity minus the worst case; below 0 it does not fit.")
+
+
 class ReadinessReport(_Record):
     """Result of ``POST /api/readiness`` (spec §2.7)."""
 
     OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset(
-        {"checks", "warnings", "components", "quantum_load"}
+        {"checks", "warnings", "components", "quantum_load", "engine", "kv_budget"}
     )
 
     at: AwareDatetime
@@ -415,6 +461,22 @@ class ReadinessReport(_Record):
         ),
     )
 
+    engine: EngineSettings | None = Field(
+        default=None,
+        description=(
+            "The engine's slots, queue policy and freeze as it reported them, with this "
+            "backend's limit and priority. Absent for a study without an arm on the engine "
+            "and on a report made before the harness read them."
+        ),
+    )
+    kv_budget: KvBudget | None = Field(
+        default=None,
+        description=(
+            "The engine's KV cache against the study's worst case. Absent when the engine's "
+            "metrics did not report the cache, and on a report made before the harness read it."
+        ),
+    )
+
     # The one record whose ``model_dump()`` leaves fields out as well, and only these
     # three: the answer of ``POST /readiness`` never had them when they were empty, and a
     # client renders a pre-registration from the report it was given. Everything else is
@@ -427,7 +489,7 @@ class ReadinessReport(_Record):
             data.pop("prerequisites", None)
         # The same for a report made before the harness read the components
         # or recorded its quantum load.
-        for name in ("components", "quantum_load"):
+        for name in ("components", "quantum_load", "engine", "kv_budget"):
             if data.get(name) is None:
                 data.pop(name, None)
         return data
@@ -526,7 +588,7 @@ class GenerationRow(_Record):
     """One line of ``generations.jsonl``."""
 
     OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset(
-        {"freezes", "card_wait_ms", "attempt", "set_aside"}
+        {"freezes", "resumes", "card_wait_ms", "attempt", "set_aside"}
     )
 
     sample_ref: SampleRef
@@ -551,6 +613,15 @@ class GenerationRow(_Record):
         description=(
             "The freezes of the reply, from the freeze rows of its token log. Absent when "
             "there was none."
+        ),
+    )
+    resumes: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "How often the engine preempted the reply and added it again (the resume rows "
+            "of its token log): its KV cache ran out. The tokens are kept and the sampler "
+            "state was rebuilt. Counted, never a rule. Absent when there was none."
         ),
     )
     card_wait_ms: int | None = Field(
@@ -669,6 +740,7 @@ class PublicRun(_Record):
             "schedule_version",
             "sittings",
             "interrupted_at",
+            "engine_preemptions",
         }
     )
 
@@ -737,6 +809,16 @@ class PublicRun(_Record):
             "interrupted, and again once the run was started or resumed afterwards."
         ),
     )
+    engine_preemptions: int | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "How far the engine's count of preempted replies (vllm:num_preemptions_total) "
+            "moved while this run generated, summed over its sittings. The engine counts "
+            "every reply, people's too. A count, never a rule: nothing is excluded or "
+            "generated again for it. Empty when the engine's metrics could not be read."
+        ),
+    )
 
     def open_halts(self) -> list[Halt]:
         """Halts the host has not resumed past."""
@@ -798,7 +880,9 @@ __all__ = [
     "Components",
     "EntropyHealth",
     "FinishReason",
+    "EngineSettings",
     "Freezes",
+    "KvBudget",
     "GenerationRow",
     "GenerationWindow",
     "Halt",

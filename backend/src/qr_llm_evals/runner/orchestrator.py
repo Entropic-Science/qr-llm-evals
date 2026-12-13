@@ -144,7 +144,8 @@ from qr_llm_evals.cards.arm_roles import QUANTUM_SOURCE, SERVER_DRAWN
 from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.client.cancel import CancelToken
-from qr_llm_evals.client.idle import EngineFreezeProbe, FrozenProbe, IdleRule
+from qr_llm_evals.client.idle import EngineFreezeProbe, FrozenProbe, IdleRule, QueueProbe
+from qr_llm_evals.client.metrics import PREEMPTIONS_TOTAL, EngineQueueProbe, fetch_metrics
 from qr_llm_evals.client.openai_client import (
     Completion,
     OpenAIClient,
@@ -200,6 +201,7 @@ from qr_llm_evals.runner.sample import (
     _log_id,
     _qr_overrides,
     _wait_for_file,
+    priority_of,
     request_class_of,
     sample_tps,
 )
@@ -237,6 +239,7 @@ from qr_llm_evals.tier0.acquire import (
     build_records,
     engine_log_path,
     read_freezes,
+    read_resumes,
 )
 from qr_llm_evals.tier0.records import records_to_rows
 from qr_llm_evals.tier0.schema import Tier0Record
@@ -290,6 +293,7 @@ class Orchestrator:
         judge_transport: httpx.BaseTransport | None = None,
         entropy_probe: EntropyProbe | None = None,
         freeze_probe: FrozenProbe | None = None,
+        queue_probe: QueueProbe | None = None,
         tagger: WindowTagger | None = None,
         dispatch_hooks: DispatchHooks | None = None,
         clock: Clock | None = None,
@@ -311,10 +315,17 @@ class Orchestrator:
             if entropy_probe is not None
             else EntropyProbe(config.vllm_origin, transport=transport)
         )
+        #: The engine's preemption count when this sitting's generation began.
+        self._preemptions_at_start: int | None = None
         self._freeze_probe: FrozenProbe = (
             freeze_probe
             if freeze_probe is not None
             else EngineFreezeProbe(config.vllm_origin, transport=transport)
+        )
+        self._queue_probe: QueueProbe = (
+            queue_probe
+            if queue_probe is not None
+            else EngineQueueProbe(config.vllm_origin, transport=transport)
         )
         self.tagger = tagger or _default_tagger
         # Replaced by the run's recorded depth once generation starts.
@@ -556,13 +567,15 @@ class Orchestrator:
                 api_key = self.secrets.get(target.secret_name or "")
                 if not api_key:
                     raise NeedsKeysError(target.secret_name or model.provider)
-            # A stream of the engine may be frozen while a person chats with it
-            # (spec 7.6); a silent stream asks the engine before it gives up.
+            # A stream of the engine may be frozen, or wait in the engine's queue
+            # behind people's requests (spec 7.6); a silent stream asks the
+            # engine before it gives up.
             idle_rule = (
                 IdleRule(
                     self._freeze_probe,
                     idle_s=self.config.stream_idle_s,
                     freeze_max_s=self.config.freeze_max_s,
+                    queue=self._queue_probe,
                 )
                 if model.provider == "qr_server"
                 else None
@@ -1172,6 +1185,7 @@ class Orchestrator:
         self._record_request_settings()
         self._note_envelope_change(arms)
         self._set_state("running", **self._start_fields())
+        self._preemptions_at_start = self._engine_preemptions()
         if not self._wait_while_paused():
             return self._finish_generation()
         self._judge_preflight()
@@ -1329,6 +1343,7 @@ class Orchestrator:
 
     def _finish_generation(self) -> Run:
         self.progress.flush()
+        self._note_preemptions()
         if self._first_error is not None:
             # An error that came while the work was being ended from outside is that
             # ending's (an Inspect eval answers an abort with an exception): a
@@ -1643,7 +1658,7 @@ class Orchestrator:
             model,
             ctx,
             messages,
-            priority=self.config.priority,
+            priority=priority_of(window, self.config.priority, self.config.session_priority),
             overrides=qr_overrides,
             profile=profile,
             top_logprobs=self._top_logprobs,
@@ -1766,6 +1781,7 @@ class Orchestrator:
         )
         usage = self._usage(completion)
         freezes = self._freezes(job, body)
+        resumes = self._resumes(job, body)
         # A freeze is time the engine held the reply back, not time it took to
         # write it: it is taken out before the rate is computed (spec 7.6).
         frozen_s = max(completion.frozen_s, freezes.total_ms / 1000 if freezes is not None else 0.0)
@@ -1794,6 +1810,7 @@ class Orchestrator:
             qr_seed=qr_seed,
             request_id=str(body.get("request_id") or sample_ref),
             freezes=freezes,
+            resumes=resumes,
             attempt=attempt if set_aside or attempt > 1 else None,
             set_aside=True if set_aside else None,
         )
@@ -2196,6 +2213,44 @@ class Orchestrator:
         if summary is None:
             return None
         return Freezes(count=summary.count, total_ms=summary.total_ms)
+
+    def _resumes(self, job: SampleJob, body: Mapping[str, Any]) -> int | None:
+        """The resume rows of the sample's token log; ``None`` when there are none.
+
+        The engine preempted the reply and added it again. Counted, nothing
+        more: no taint, no flag, nothing generated again (invariant 11).
+        """
+        if not (_asked_for_token_log(body) and self.config.token_log_dir):
+            return None
+        path = engine_log_path(Path(self.config.token_log_dir), _log_id(body, job))
+        if not path.is_file():
+            return None
+        return read_resumes(path) or None
+
+    def _engine_preemptions(self) -> int | None:
+        """The engine's ``vllm:num_preemptions_total`` now; ``None`` when it cannot be read."""
+        found = fetch_metrics(self.config.vllm_origin, transport=self._transport)
+        return None if found is None else found.count(PREEMPTIONS_TOTAL)
+
+    def _note_preemptions(self) -> None:
+        """Add how far the engine's preemption count moved in this sitting to the run.
+
+        A count over the whole engine, people's replies included, and a
+        caution of the health summary: no rule reads it. A counter that went
+        down was restarted with the engine, and its value is what it counted
+        since.
+        """
+        start, self._preemptions_at_start = self._preemptions_at_start, None
+        now = self._engine_preemptions() if start is not None else None
+        if start is None or now is None:
+            return
+        moved = now - start if now >= start else now
+        with self._store_lock:
+            self.run_record = self.store.update_run(
+                lambda stored: stored.model_copy(
+                    update={"engine_preemptions": (stored.engine_preemptions or 0) + moved}
+                )
+            )
 
     def _score(
         self,

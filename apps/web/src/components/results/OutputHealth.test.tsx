@@ -57,6 +57,15 @@ describe("OutputHealth", () => {
     expect(cell(row(section, "bent", "psychobench"), "Judgements")).toHaveTextContent(/^no judge rows$/);
   });
 
+  it("counts the samples the engine preempted and resumed, and says nothing where there were none", () => {
+    const summary = structuredClone(SUMMARIES.complete);
+    const target = summary.cells.find((c) => c.arm_id === "qrng" && c.card_id === "psychobench")!;
+    target.resumed = 2;
+    const section = health(summary);
+    expect(cell(row(section, "qrng", "psychobench"), "Completed")).toHaveTextContent("40 of 40 planned 2 preempted by the engine and resumed (counted, kept)");
+    expect(cell(row(section, "bent", "psychobench"), "Completed")).not.toHaveTextContent("preempted");
+  });
+
   it("shows what the fallback rule did: replies set aside, samples generated again, replies kept", () => {
     const section = health(SUMMARIES.complete);
     const quantum = row(section, "qrng", "psychobench");

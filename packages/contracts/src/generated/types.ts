@@ -666,6 +666,10 @@ export interface Run {
    */
   interrupted_at?: string | null;
   /**
+   * How far the engine's count of preempted replies (vllm:num_preemptions_total) moved while this run generated, summed over its sittings. The engine counts every reply, people's too. A count, never a rule: nothing is excluded or generated again for it. Empty when the engine's metrics could not be read.
+   */
+  engine_preemptions?: number | null;
+  /**
    * Name of the launch key that gated the run (never the key).
    */
   key_name?: string;
@@ -724,6 +728,14 @@ export interface ReadinessReport {
    * The quantum replies the check generated at once, as many as a run of the study has in flight, and the cards that served them. Absent for a study without a quantum arm on the engine, where the load was not measured, and on a report made before the harness recorded it.
    */
   quantum_load?: QuantumLoad | null;
+  /**
+   * The engine's slots, queue policy and freeze as it reported them, with this backend's limit and priority. Absent for a study without an arm on the engine and on a report made before the harness read them.
+   */
+  engine?: EngineSettings | null;
+  /**
+   * The engine's KV cache against the study's worst case. Absent when the engine's metrics did not report the cache, and on a report made before the harness read it.
+   */
+  kv_budget?: KvBudget | null;
 }
 /**
  * Snapshot of ``GET /health/entropy`` (spec §2.7 step 1).
@@ -866,6 +878,74 @@ export interface QuantumLoad {
    * How many of those tokens the engine drew from its fallback source.
    */
   fallback_tokens?: number;
+}
+/**
+ * How the engine shares itself, as it reported at readiness, beside the harness's own numbers.
+ *
+ * Read from the block ``engine`` of the engine's ``GET /health/entropy``
+ * (qr-sampler writes it when the engine is built). A value the engine did not
+ * report is ``None``; ``reported`` is false when the block was absent.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "EngineSettings".
+ */
+export interface EngineSettings {
+  /**
+   * The engine sent the block `engine`.
+   */
+  reported: boolean;
+  /**
+   * Replies the engine runs at once (its slots).
+   */
+  max_num_seqs?: number | null;
+  /**
+   * How the engine orders the requests that wait.
+   */
+  scheduling_policy?: string | null;
+  /**
+   * The engine freezes research replies for people's (archived).
+   */
+  freeze?: boolean | null;
+  /**
+   * This backend's limit on requests in flight (QR_EVALS_MAX_INFLIGHT).
+   */
+  max_inflight?: number | null;
+  /**
+   * The priority this backend sends research with (QR_EVALS_PRIORITY).
+   */
+  priority?: number | null;
+}
+/**
+ * The engine's KV cache against a study's worst case (engine sharing, item 3).
+ *
+ * The worst case is every stream of the study at the largest token limit of
+ * its evals, with a prompt of ``prompt_allowance`` tokens, at once.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "KvBudget".
+ */
+export interface KvBudget {
+  /**
+   * num_gpu_blocks x block_size of vllm:cache_config_info.
+   */
+  capacity_tokens: number;
+  /**
+   * The study's requests in flight.
+   */
+  streams: number;
+  /**
+   * The largest token limit of its evals.
+   */
+  largest_token_limit: number;
+  /**
+   * Tokens allowed for a prompt (an assumption).
+   */
+  prompt_allowance: number;
+  worst_case_tokens: number;
+  /**
+   * Capacity minus the worst case; below 0 it does not fit.
+   */
+  left_tokens: number;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -1013,6 +1093,10 @@ export interface GenerationRow {
    * The freezes of the reply, from the freeze rows of its token log. Absent when there was none.
    */
   freezes?: Freezes | null;
+  /**
+   * How often the engine preempted the reply and added it again (the resume rows of its token log): its KV cache ran out. The tokens are kept and the sampler state was rebuilt. Counted, never a rule. Absent when there was none.
+   */
+  resumes?: number | null;
   /**
    * No longer written. On a row of a run under schedule version 1: milliseconds the reply, or its wave of a matched set, stood in line for a free card of the entropy server, when at most two replies of quantum arms were in flight. Since version 2 no reply waits for a card and no row carries the field.
    */
@@ -1917,6 +2001,10 @@ export interface PublicRun {
    * When a backend that stopped, or was found to have ended without stopping, interrupted this run while it was executing. Empty for a run nothing interrupted, and again once the run was started or resumed afterwards.
    */
   interrupted_at?: string | null;
+  /**
+   * How far the engine's count of preempted replies (vllm:num_preemptions_total) moved while this run generated, summed over its sittings. The engine counts every reply, people's too. A count, never a rule: nothing is excluded or generated again for it. Empty when the engine's metrics could not be read.
+   */
+  engine_preemptions?: number | null;
 }
 /**
  * What became of one notice about a run that the server sent, or tried to send, by mail.
@@ -2788,6 +2876,10 @@ export interface CellHealth {
    * The largest fallback share among the replies counted in `fallback_kept`; empty when there is none.
    */
   max_fallback_share?: number | null;
+  /**
+   * Completed samples whose reply the engine preempted and added again (a resume row in its token log: the KV cache ran out). Counted, never a rule: they stay in the analysis.
+   */
+  resumed?: number;
 }
 /**
  * One thing a reader should know before trusting a comparison. Never a verdict.
@@ -2796,7 +2888,13 @@ export interface CellHealth {
  * via the `definition` "Caution".
  */
 export interface Caution {
-  kind: "flag_share" | "run_not_complete" | "open_halt" | "reader_versions" | "unreadable_lines";
+  kind:
+    | "flag_share"
+    | "run_not_complete"
+    | "open_halt"
+    | "reader_versions"
+    | "unreadable_lines"
+    | "engine_preemptions";
   /**
    * The caution as one complete sentence.
    */

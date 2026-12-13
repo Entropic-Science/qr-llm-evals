@@ -53,7 +53,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -63,7 +63,10 @@ import httpx
 
 from qr_llm_evals.cards import result_checks
 from qr_llm_evals.cards.arm_roles import QUANTUM_SOURCE
+from qr_llm_evals.cards.loader import load_cards
 from qr_llm_evals.cards.prerequisites import MissingPrerequisite
+from qr_llm_evals.cards.schema import EvalCard
+from qr_llm_evals.client.metrics import fetch_metrics
 from qr_llm_evals.client.openai_client import OpenAIClient
 from qr_llm_evals.config import Settings
 from qr_llm_evals.models.envelope import (
@@ -83,6 +86,7 @@ from qr_llm_evals.models.schema import (
     Tier0Source,
 )
 from qr_llm_evals.readiness import components as engine_components
+from qr_llm_evals.readiness import engine_sharing
 from qr_llm_evals.readiness.determinism import (
     DEFAULT_LOAD_STREAMS,
     DEFAULT_LOAD_TOKENS,
@@ -109,7 +113,14 @@ from qr_llm_evals.readiness.server_route import (
     quantum_streams,
 )
 from qr_llm_evals.readiness.throughput import DEFAULT_STREAMS, DEFAULT_TOKENS, measure_throughput
-from qr_llm_evals.store.schema import ArmReadiness, EntropyHealth, QuantumLoad, ReadinessReport
+from qr_llm_evals.store.schema import (
+    ArmReadiness,
+    EngineSettings,
+    EntropyHealth,
+    KvBudget,
+    QuantumLoad,
+    ReadinessReport,
+)
 from qr_llm_evals.store.store import RunStore
 from qr_llm_evals.tier0.acquire import (
     AcquisitionError,
@@ -388,6 +399,7 @@ def run_readiness(
     clock: Clock | None = None,
     sleep: Sleep = time.sleep,
     perf: Callable[[], float] = time.perf_counter,
+    cards: Mapping[str, EvalCard] | None = None,
 ) -> ReadinessReport:
     """Run the steps and return (and persist, when ``run_store`` is given) the report.
 
@@ -399,6 +411,8 @@ def run_readiness(
             default client (tests pass the stub engine's).
         run_store: When given, ``readiness.json`` and ``run.json`` are updated.
         clock / sleep / perf: Injectable time sources.
+        cards: The registry, for the study's largest token limit in the KV budget;
+            loaded when it is not given.
 
     Raises:
         EquivalenceError: step 3 failed; the report (persisted if possible) is attached.
@@ -567,9 +581,10 @@ def run_readiness(
     # 9. which sampler and which entropy server this was (audit R-09). Asked now,
     # after the probes have drawn: the engine knows its entropy server only from
     # the server's answers.
-    found = engine_components.fetch_components(
+    health = engine_components.fetch_health(
         config.vllm_origin, transport=transport, timeout=config.health_timeout_s
     )
+    found = engine_components.read_components(health)
     logger.info(
         "readiness: qr-sampler %s (token log layout %s), entropy server %s (api level %s)",
         found.sampler_version,
@@ -579,6 +594,27 @@ def run_readiness(
     )
     arms = route.apply(_annotate(arms, study, outcome.tier, epsilon_supported))
     arms = engine_components.apply(arms, found, study)
+
+    # 10. how the study shares the engine with people: what the engine reports of its
+    # slots, queue and freeze, and its KV cache against the study's worst case.
+    engine: EngineSettings | None = None
+    budget: KvBudget | None = None
+    if qr_arms:
+        engine = engine_sharing.read_engine(
+            health, max_inflight=config.max_inflight, priority=config.priority
+        )
+        metrics = fetch_metrics(
+            config.vllm_origin, transport=transport, timeout=config.health_timeout_s
+        )
+        if metrics is not None and metrics.kv_capacity_tokens() is not None:
+            limit = engine_sharing.largest_token_limit(
+                study, cards if cards is not None else load_cards()
+            )
+            budget = engine_sharing.kv_budget(metrics, config.max_inflight, limit)
+        sharing = engine_sharing.cautions(engine, budget, metrics_read=metrics is not None)
+        for text in sharing:
+            logger.warning("readiness: %s", text)
+        warnings = [*warnings, *sharing]
     report = ReadinessReport(
         at=now(),
         entropy=entropy,
@@ -593,6 +629,8 @@ def run_readiness(
         prerequisites=prerequisites,
         components=found,
         quantum_load=quantum_load,
+        engine=engine,
+        kv_budget=budget,
     )
     if run_store is not None:
         # A run is sampled by one sampler and one entropy server; when this

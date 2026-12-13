@@ -227,10 +227,15 @@ def test_the_designed_document_no_longer_says_that_any_fallback_taints() -> None
     ) in document
     # The cards are shared with people who chat, and a second backend is not held back.
     limits = document[document.index("\n## Validity limits\n") :]
-    assert "people who chat on the shared engine draw from the same cards" in _plain(limits)
+    assert "People share the engine with the study: up to four of their requests start" in (
+        _plain(limits)
+    )
+    assert "No reply of the study is interrupted for a person's." in _plain(limits)
     assert "A second backend on the same machine is not held back by this one" in _plain(limits)
     assert "lets one run generate at a time" in _plain(limits)
-    assert "The replies of a study's quantum arms share them among themselves" in _plain(limits)
+    assert "The replies of a study's quantum arms share the cards among themselves" in _plain(
+        limits
+    )
     assert "card-drawing replies at a time" not in _plain(limits)
 
 
@@ -286,7 +291,7 @@ def test_a_study_with_a_conditioning_block_and_no_design_block_states_its_rules(
         assert paragraph in added
     assert "`(study_seed, card_id, prompt_id, epoch, told)`" in added
     assert "Entropy conditioning: AES-128." in added
-    assert "people who chat on the shared engine draw from the same cards" in added
+    assert "People share the engine with the study: up to four of their requests start" in added
     # How its arms are sent: the frozen template says nothing of it.
     assert (
         "**The schedule.** The arms of this study are not interleaved in time. A run has two "

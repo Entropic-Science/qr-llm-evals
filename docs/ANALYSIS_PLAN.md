@@ -1088,9 +1088,38 @@ left out of the times. The results page shows the table. It tests nothing,
 excludes nothing and corrects no result, and a run without a
 `schedule_version` has no such table.
 
+### Sharing the engine with people
+
+The engine runs a study's streams and four slots more for people. Up to four
+people's requests start at once beside the study; more wait in the engine's
+priority queue and take the next slot that frees, ahead of research, because
+the study sends a higher priority number (`QR_EVALS_PRIORITY`, 100 on the box;
+lower is sooner). So a person's request may take one of the study's slots when
+it frees, and the stream that would have used it starts its next reply later.
+No reply of the study is interrupted. While people use the engine every reply
+in flight is slower alike, and on a card a person's draw goes first. Speed is
+not a registered outcome; the time report shows the starts. The registered
+text states this as a limit of validity, and nothing is corrected for it.
+
+A reply that waits in the queue for a slot is not a failed one: while the
+engine reports `vllm:num_requests_waiting` above 0 a silent stream keeps
+waiting, under the limit of `QR_EVALS_FREEZE_MAX_S`. A reply the engine
+preempted when its KV cache ran out (a `resume` row in its token log) keeps
+its tokens and its sampler state is rebuilt. It is counted on its generation
+row (`resumes`), per arm and eval in the run's health summary, and the run
+records how far the engine's own count of preemptions moved while it
+generated (`engine_preemptions`); a health caution says so. Nothing is
+excluded or generated again for it, and nothing under the analysis reads
+these counts. Readiness reports the engine's slots, queue policy and freeze
+and its KV cache against the study's worst case as cautions, and refuses a
+start only when the limit on requests in flight is above the engine's slots
+(`docs/SETUP_GUIDE.md`, "People first").
+
 ### Freezes
 
-People come first on the shared engine. Every request the harness sends to
+The freeze is archived: the box does not freeze, and what follows holds only
+for an engine started with qr-sampler's yielding scheduler. People come first
+on the shared engine. Every request the harness sends to
 it names its class in `qr_request_class`: `research` for an unsupervised
 sample, `interactive` for a sample of a supervised session window, which a
 person is watching. The class is a log argument like `qr_request_id`: it is

@@ -143,6 +143,90 @@
       "title": "Components",
       "type": "object"
     },
+    "EngineSettings": {
+      "additionalProperties": false,
+      "description": "How the engine shares itself, as it reported at readiness, beside the harness's own numbers.\n\nRead from the block ``engine`` of the engine's ``GET /health/entropy``\n(qr-sampler writes it when the engine is built). A value the engine did not\nreport is ``None``; ``reported`` is false when the block was absent.",
+      "properties": {
+        "reported": {
+          "description": "The engine sent the block `engine`.",
+          "title": "Reported",
+          "type": "boolean"
+        },
+        "max_num_seqs": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Replies the engine runs at once (its slots).",
+          "title": "Max Num Seqs"
+        },
+        "scheduling_policy": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How the engine orders the requests that wait.",
+          "title": "Scheduling Policy"
+        },
+        "freeze": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The engine freezes research replies for people's (archived).",
+          "title": "Freeze"
+        },
+        "max_inflight": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "This backend's limit on requests in flight (QR_EVALS_MAX_INFLIGHT).",
+          "title": "Max Inflight"
+        },
+        "priority": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The priority this backend sends research with (QR_EVALS_PRIORITY).",
+          "title": "Priority"
+        }
+      },
+      "required": [
+        "reported"
+      ],
+      "title": "EngineSettings",
+      "type": "object"
+    },
     "EntropyHealth": {
       "additionalProperties": false,
       "description": "Snapshot of ``GET /health/entropy`` (spec §2.7 step 1).",
@@ -305,6 +389,56 @@
         "recovery"
       ],
       "title": "Halt",
+      "type": "object"
+    },
+    "KvBudget": {
+      "additionalProperties": false,
+      "description": "The engine's KV cache against a study's worst case (engine sharing, item 3).\n\nThe worst case is every stream of the study at the largest token limit of\nits evals, with a prompt of ``prompt_allowance`` tokens, at once.",
+      "properties": {
+        "capacity_tokens": {
+          "description": "num_gpu_blocks x block_size of vllm:cache_config_info.",
+          "minimum": 1,
+          "title": "Capacity Tokens",
+          "type": "integer"
+        },
+        "streams": {
+          "description": "The study's requests in flight.",
+          "minimum": 1,
+          "title": "Streams",
+          "type": "integer"
+        },
+        "largest_token_limit": {
+          "description": "The largest token limit of its evals.",
+          "minimum": 1,
+          "title": "Largest Token Limit",
+          "type": "integer"
+        },
+        "prompt_allowance": {
+          "description": "Tokens allowed for a prompt (an assumption).",
+          "minimum": 0,
+          "title": "Prompt Allowance",
+          "type": "integer"
+        },
+        "worst_case_tokens": {
+          "minimum": 0,
+          "title": "Worst Case Tokens",
+          "type": "integer"
+        },
+        "left_tokens": {
+          "description": "Capacity minus the worst case; below 0 it does not fit.",
+          "title": "Left Tokens",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "capacity_tokens",
+        "streams",
+        "largest_token_limit",
+        "prompt_allowance",
+        "worst_case_tokens",
+        "left_tokens"
+      ],
+      "title": "KvBudget",
       "type": "object"
     },
     "MissingPrerequisite": {
@@ -579,6 +713,30 @@
           ],
           "default": null,
           "description": "The quantum replies the check generated at once, as many as a run of the study has in flight, and the cards that served them. Absent for a study without a quantum arm on the engine, where the load was not measured, and on a report made before the harness recorded it."
+        },
+        "engine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EngineSettings"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The engine's slots, queue policy and freeze as it reported them, with this backend's limit and priority. Absent for a study without an arm on the engine and on a report made before the harness read them."
+        },
+        "kv_budget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KvBudget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The engine's KV cache against the study's worst case. Absent when the engine's metrics did not report the cache, and on a report made before the harness read it."
         }
       },
       "required": [
@@ -836,6 +994,20 @@
       "default": null,
       "description": "When a backend that stopped, or was found to have ended without stopping, interrupted this run while it was executing. Empty for a run nothing interrupted, and again once the run was started or resumed afterwards.",
       "title": "Interrupted At"
+    },
+    "engine_preemptions": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "How far the engine's count of preempted replies (vllm:num_preemptions_total) moved while this run generated, summed over its sittings. The engine counts every reply, people's too. A count, never a rule: nothing is excluded or generated again for it. Empty when the engine's metrics could not be read.",
+      "title": "Engine Preemptions"
     },
     "key_name": {
       "default": "",

@@ -399,6 +399,7 @@ An entry of `cells`:
 | `generated_again` | Samples whose stored reply was generated in place of one that was set aside (its `attempt` is 2 or 3). |
 | `fallback_kept` | Completed samples whose stored reply has fallback tokens at or below 1%. They stay in the analysis and are never labelled quantum. |
 | `max_fallback_share` | The largest fallback share among the replies counted in `fallback_kept`, or `null`. |
+| `resumed` | Completed samples whose reply the engine preempted and added again (a `resume` row in its token log: the KV cache ran out). Counted, never a rule: they stay in the analysis. |
 
 An entry of `cautions` is `{kind, text, card_id, flag, arms}`. `text` is one
 complete sentence and is all a page needs to print. The kinds:
@@ -410,6 +411,7 @@ complete sentence and is all a page needs to print. The kinds:
 | `open_halt` | A stop of the run has not been resumed; one caution for each. |
 | `reader_versions` | The judge replies of the run were read by more than one version of the judge reader. |
 | `unreadable_lines` | A file of the run holds a line that cannot be read and is not its last. The sentence gives the number of such lines for each file the summary reads (replies, scores, judgements, taints, flags). The rows those lines held are missing from the counts and from every analysis. A last line that is still being written is not counted. |
+| `engine_preemptions` | The engine preempted replies while the run generated: the sentence gives how far its own count (`vllm:num_preemptions_total`, people's replies too) moved, recorded as `Run.engine_preemptions`, and how many completed samples have a `resume` row. Nothing was excluded or generated again for it. |
 
 For the other four kinds `card_id` and `flag` are `null` and `arms` is
 empty. No analysis reads the summary, and no verdict depends on it.

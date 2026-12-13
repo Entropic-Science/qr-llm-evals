@@ -83,7 +83,11 @@ async def make_report(
             if state.readiness_checker is not None:
                 return state.readiness_checker(study, config)
             return run_readiness(
-                study, config, transport=state.readiness_transport, clock=state.clock
+                study,
+                config,
+                transport=state.readiness_transport,
+                clock=state.clock,
+                cards=state.cards,
             )
 
     try:
