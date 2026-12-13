@@ -18,9 +18,10 @@ All notable changes to this project are documented here. The format follows
   follows the registered arm order and differs from set to set. Before, the
   next set started when every reply of the set had ended and a set of three
   and three went out in two waves, which left the two cards idle 25 to 45% of
-  the time on evals with uneven replies. On the stub engine, with the same
-  replies of 1 to 40 tokens, the cards were in use 65% of the time under the
-  earlier rule and 99% under this one. What stays: at most two card-drawing
+  the time on evals with uneven replies. On the stub engine, over 120 matched
+  sets of three and three with the same replies of 1 to 40 tokens, the cards
+  were in use 71% of the time under the earlier rule and 99.8% under this
+  one, and the run took 55 seconds where it took 75. What stays: at most two card-drawing
   replies in flight, each on its own card; one card gate for the backend; at
   most `QR_EVALS_MAX_INFLIGHT` requests in flight; a late start as frequent
   among the controls as among the quantum arms; the order of the sets and of
