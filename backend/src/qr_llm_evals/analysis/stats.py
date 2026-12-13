@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import math
 import warnings
+from itertools import combinations
 from typing import Any
 
 import numpy as np
@@ -44,10 +45,14 @@ __all__ = [
     "holm_bonferroni",
     "ks_two_sample",
     "ks_uniform",
+    "label_permutation_test",
     "mcnemar_test",
     "paired_bootstrap_test",
+    "paired_estimate",
     "paired_permutation_test",
     "prompt_clustered_se",
+    "replicate_gap_test",
+    "side_values",
     "stouffer_z",
     "tost_margin",
     "tost_paired",
@@ -274,6 +279,294 @@ def paired_permutation_test(
         "n_pairs": cl["n_pairs"],
         "n_permutations": int(n_permutations),
         "significant_at_05": p_value < 0.05,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Several arms on each side: label permutation and the check of replicate arms
+# --------------------------------------------------------------------------- #
+
+#: More labellings of one prompt than this are not enumerated (8 + 8 arms have 12 870).
+MAX_LABELLINGS = 20_000
+#: Cells of one block of Monte Carlo draws (draws times prompts); bounds the memory.
+_BLOCK_CELLS = 2_000_000
+
+
+def _set_matrix(values: ArrayLike, prompt_ids: ArrayLike) -> tuple[FloatArray, NDArray[Any], int]:
+    """``values`` as a (sets x arms) matrix, the prompt index of each set, the prompt count."""
+    matrix = np.asarray(values, dtype=np.float64)
+    if matrix.ndim != 2 or matrix.shape[0] == 0:
+        raise ValueError("values must be a non-empty matrix of matched sets by arms")
+    if np.any(np.isinf(matrix)):
+        raise ValueError("values contains infinite values")
+    groups = np.asarray(prompt_ids).ravel()
+    if groups.size != matrix.shape[0]:
+        raise ValueError(f"prompt_ids length {groups.size} != number of sets {matrix.shape[0]}")
+    _, inverse = np.unique(groups, return_inverse=True)
+    return matrix, inverse, int(inverse.max()) + 1
+
+
+def side_values(values: ArrayLike, n_left: int) -> tuple[FloatArray, FloatArray, NDArray[np.bool_]]:
+    """Per matched set, the value of each side and whether the set is analysed.
+
+    ``values`` is a (sets x arms) matrix whose first ``n_left`` columns are side
+    A; ``NaN`` is a missing value. The value of a side is the mean of the values
+    its arms have in the set; a set is analysed when each side has at least one.
+    Returns ``(side A, side B, analysed)`` over all sets; a side without a value
+    is ``NaN``.
+    """
+    matrix = np.asarray(values, dtype=np.float64)
+    if matrix.ndim != 2 or not 1 <= n_left < matrix.shape[1]:
+        raise ValueError("values must be a matrix of sets by arms with an arm on each side")
+    present = ~np.isnan(matrix)
+    filled = np.where(present, matrix, 0.0)
+
+    def side(columns: slice) -> FloatArray:
+        count = present[:, columns].sum(axis=1)
+        total = filled[:, columns].sum(axis=1)
+        mean: FloatArray = np.divide(
+            total, count, out=np.full(matrix.shape[0], np.nan), where=count > 0
+        )
+        return mean
+
+    left, right = side(slice(0, n_left)), side(slice(n_left, None))
+    analysed: NDArray[np.bool_] = ~np.isnan(left) & ~np.isnan(right)
+    return left, right, analysed
+
+
+def _side_differences(
+    matrix: FloatArray, masks: NDArray[np.bool_]
+) -> tuple[FloatArray, NDArray[np.bool_]]:
+    """Per set and labelling: mean of the arms called left minus mean of the others.
+
+    A side's value in a set is the mean of the values its arms have there. The
+    second array says where both sides have one; elsewhere the difference is 0.
+    """
+    present = ~np.isnan(matrix)
+    filled = np.where(present, matrix, 0.0)
+    left = masks.T.astype(np.float64)
+    right = (~masks).T.astype(np.float64)
+    count = present.astype(np.float64)
+    n_left, n_right = count @ left, count @ right
+    valid = (n_left > 0) & (n_right > 0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        diff = (filled @ left) / n_left - (filled @ right) / n_right
+    return np.where(valid, diff, 0.0), valid
+
+
+def label_permutation_test(
+    values: ArrayLike,
+    prompt_ids: ArrayLike,
+    n_left: int,
+    n_permutations: int = 10_000,
+    seed: int = 42,
+    ci: float = 0.95,
+) -> dict[str, Any]:
+    """Several arms against several arms: permutation of the arm labels within a prompt.
+
+    ``values`` has one row for each matched set and one column for each arm;
+    the first ``n_left`` columns are side A (the quantum arms), the others side
+    B (the controls); ``NaN`` is a missing value. In a set the value of a side
+    is the mean of the values its arms have there, and a set is analysed when
+    each side has at least one. The statistic is the mean, over the analysed
+    sets, of side A minus side B.
+
+    Under the null hypothesis the replies of the arms to a prompt are
+    exchangeable, so any of the ``C(arms, n_left)`` ways to call ``n_left`` of a
+    prompt's arms side A is as likely as the one that was run. A draw of the
+    null distribution takes one labelling for each prompt and applies it to all
+    the sets of that prompt (the prompt is the unit of analysis; a missing value
+    moves with its arm), and the statistic is computed again on the sets that
+    are analysed under it. The test is therefore exact up to the Monte Carlo
+    estimate, whatever the distribution of the outcome and also when values are
+    missing. With one arm on each side a labelling either keeps or swaps the two
+    arms of a prompt, which is :func:`paired_permutation_test`.
+
+    The interval is ``mean +- t(df) * SE`` with the standard error of the per-set
+    differences clustered by prompt, as in :func:`paired_permutation_test`.
+    """
+    matrix, inverse, n_prompts = _set_matrix(values, prompt_ids)
+    n_arms = matrix.shape[1]
+    if not 1 <= n_left < n_arms:
+        raise ValueError("each side needs at least one arm")
+    n_labellings = math.comb(n_arms, n_left)
+    if n_labellings > MAX_LABELLINGS:
+        raise ValueError(
+            f"{n_arms} arms with {n_left} on one side have {n_labellings} labellings for "
+            f"each prompt; at most {MAX_LABELLINGS} are enumerated"
+        )
+    # The observed labelling is the first: combinations() starts with (0, ..., n_left - 1).
+    masks = np.zeros((n_labellings, n_arms), dtype=bool)
+    for row, chosen in enumerate(combinations(range(n_arms), n_left)):
+        masks[row, list(chosen)] = True
+
+    diff, valid = _side_differences(matrix, masks)
+    analysed = valid[:, 0]
+    if int(analysed.sum()) < 2:
+        raise ValueError("fewer than two matched sets with a value on both sides")
+    observed_diffs = diff[analysed, 0]
+    cl = prompt_clustered_se(observed_diffs, inverse[analysed])
+    observed, se = float(cl["mean_diff"]), float(cl["se"])
+
+    sums = np.zeros((n_prompts, n_labellings))
+    counts = np.zeros((n_prompts, n_labellings))
+    np.add.at(sums, inverse, diff)
+    np.add.at(counts, inverse, valid.astype(np.float64))
+
+    rng = np.random.default_rng(seed)
+    rows = np.arange(n_prompts)
+    extreme = 0
+    block = max(1, _BLOCK_CELLS // n_prompts)
+    for start in range(0, n_permutations, block):
+        size = min(block, n_permutations - start)
+        picks = rng.integers(0, n_labellings, size=(size, n_prompts))
+        total = sums[rows, picks].sum(axis=1)
+        n_sets = counts[rows, picks].sum(axis=1)
+        null = np.divide(total, n_sets, out=np.zeros(size), where=n_sets > 0)
+        extreme += int(np.sum(np.abs(null) >= abs(observed) - 1e-12))
+    p_value = _mc_pvalue(extreme, n_permutations)
+
+    if se > 0:
+        t_clustered = observed / se
+    else:
+        t_clustered = 0.0 if observed == 0 else math.copysign(math.inf, observed)
+    t_crit = float(stats.t.ppf(1 - (1 - ci) / 2, df=cl["df"]))
+    return {
+        "mean_diff": observed,
+        "se_clustered": se,
+        "t_clustered": t_clustered,
+        "ci_lower": observed - t_crit * se,
+        "ci_upper": observed + t_crit * se,
+        "ci_level": ci,
+        "p_value": p_value,
+        "n_prompts": int(cl["n_prompts"]),
+        "n_pairs": int(cl["n_pairs"]),
+        "n_permutations": int(n_permutations),
+        "labellings_per_prompt": int(n_labellings),
+    }
+
+
+def paired_estimate(
+    scores_a: ArrayLike, scores_b: ArrayLike, prompt_ids: ArrayLike, ci: float = 0.95
+) -> dict[str, Any]:
+    """The mean paired difference ``A - B`` with its prompt-clustered interval; no test.
+
+    For a number that is reported and decides nothing: an estimate and its
+    interval, without a p-value.
+    """
+    a, b = _paired(scores_a, scores_b)
+    cl = prompt_clustered_se(a - b, prompt_ids)
+    mean, se = float(cl["mean_diff"]), float(cl["se"])
+    t_crit = float(stats.t.ppf(1 - (1 - ci) / 2, df=cl["df"]))
+    return {
+        "mean_diff": mean,
+        "se_clustered": se,
+        "ci_lower": mean - t_crit * se,
+        "ci_upper": mean + t_crit * se,
+        "ci_level": ci,
+        "n_prompts": int(cl["n_prompts"]),
+        "n_pairs": int(cl["n_pairs"]),
+    }
+
+
+def replicate_gap_test(
+    values: ArrayLike,
+    prompt_ids: ArrayLike,
+    groups: list[list[int]],
+    n_permutations: int = 10_000,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Do arms that should be replicates of one another differ by more than chance?
+
+    ``values`` is the (sets x arms) matrix of :func:`label_permutation_test`.
+    ``groups`` lists, for each source, the columns of its arms: arms of one
+    group ran the same pipeline on the same source and differ only in what
+    must not matter (the seed of a control, the card and the moment of a
+    quantum arm).
+
+    The *gap* of two arms of a group is the mean, over the matched sets in
+    which both have a value, of the difference of their values within the set.
+    Only differences within a set enter, so a missing value cannot let a
+    difference between prompts into a gap. The statistic is the largest
+    absolute gap over every pair of every group: one number that answers one
+    question, and it is as sensitive to a single odd arm as a test of each
+    pair would be.
+
+    Under the null hypothesis the arms of a group are exchangeable within a
+    prompt. A draw of the null distribution permutes the arm labels within
+    each group, independently for each prompt and applied to all the sets of
+    that prompt, and takes the largest gap again. A group with one arm has
+    nothing to permute and contributes nothing.
+
+    Returns the statistic, its p-value and the signed gap of every pair
+    (``a`` minus ``b``, with the columns as given). ``n_prompts`` counts the
+    prompts in which a pair shares a matched set. ``arrangements_per_prompt``
+    is the product of the factorials of the group sizes: the number of
+    relabellings one prompt has.
+    """
+    matrix, inverse, n_prompts = _set_matrix(values, prompt_ids)
+    used = [list(group) for group in groups if len(group) >= 2]
+    if not used:
+        raise ValueError("no group has two arms: there are no replicates to compare")
+    present = ~np.isnan(matrix)
+    filled = np.where(present, matrix, 0.0)
+    rows = np.arange(n_prompts)
+
+    # Per group: the sum of within-set differences and the number of sets, for each
+    # prompt and ordered pair of the group's arms.
+    tables: list[tuple[list[int], FloatArray, FloatArray]] = []
+    pairs: list[dict[str, Any]] = []
+    observed = 0.0
+    compared = np.zeros(n_prompts, dtype=bool)
+    for index, group in enumerate(used):
+        size = len(group)
+        sums = np.zeros((n_prompts, size, size))
+        counts = np.zeros((n_prompts, size, size))
+        for i, j in combinations(range(size), 2):
+            both = present[:, group[i]] & present[:, group[j]]
+            delta = np.where(both, filled[:, group[i]] - filled[:, group[j]], 0.0)
+            np.add.at(sums[:, i, j], inverse, delta)
+            np.add.at(counts[:, i, j], inverse, both.astype(np.float64))
+            sums[:, j, i] = -sums[:, i, j]
+            counts[:, j, i] = counts[:, i, j]
+            n_sets = float(counts[:, i, j].sum())
+            gap = float(sums[:, i, j].sum() / n_sets) if n_sets > 0 else None
+            pairs.append(
+                {"a": group[i], "b": group[j], "group": index, "gap": gap, "n_sets": int(n_sets)}
+            )
+            if gap is not None:
+                observed = max(observed, abs(gap))
+            compared |= counts[:, i, j] > 0
+        tables.append((group, sums, counts))
+    if all(pair["gap"] is None for pair in pairs):
+        raise ValueError("no pair of replicate arms shares a matched set")
+
+    rng = np.random.default_rng(seed)
+    extreme = 0
+    widest = max(len(group) for group in used)
+    block = max(1, _BLOCK_CELLS // (n_prompts * widest))
+    for start in range(0, n_permutations, block):
+        size = min(block, n_permutations - start)
+        largest = np.zeros(size)
+        for group, sums, counts in tables:
+            arms = len(group)
+            order = rng.permuted(
+                np.broadcast_to(np.arange(arms), (size, n_prompts, arms)).copy(), axis=-1
+            )
+            for i, j in combinations(range(arms), 2):
+                total = sums[rows, order[:, :, i], order[:, :, j]].sum(axis=1)
+                n_sets = counts[rows, order[:, :, i], order[:, :, j]].sum(axis=1)
+                gap = np.divide(total, n_sets, out=np.zeros(size), where=n_sets > 0)
+                np.maximum(largest, np.abs(gap), out=largest)
+        extreme += int(np.sum(largest >= observed - 1e-12))
+    return {
+        "statistic": observed,
+        "p_value": _mc_pvalue(extreme, n_permutations),
+        # The prompts in which at least one pair of replicate arms shares a matched set.
+        "n_prompts": int(compared.sum()),
+        "n_permutations": int(n_permutations),
+        "arrangements_per_prompt": int(math.prod(math.factorial(len(g)) for g in used)),
+        "pairs": pairs,
     }
 
 

@@ -574,13 +574,22 @@ def test_two_trios_with_the_conditioned_verdict(tmp_path: Path) -> None:
     assert tests["H2"]["equivalence"]["margin"] == 0.05  # fixed, never from the pilot
     assert tests["H3"]["available"] is False  # no guessing rows in this synthetic run
     assert tests["H4"]["by_path"]["conditioned"]["p_for_correction"] == 1.0
-    pairs = report["checks"]["seed_pairs"]["by_path"]
-    assert [(p["a"], p["b"]) for p in pairs["conditioned"]["pairs"]] == [
-        ([CONTROLS[0]], [CONTROLS[1]])
+    # One check of replicate arms for each path: a statistic and a p-value for the path,
+    # and the gap of its one pair of controls as an estimate without a p-value.
+    pairs = report["checks"]["replicate_arms"]["by_path"]
+    assert [(p["source"], p["a"], p["b"]) for p in pairs["conditioned"]["pairs"]] == [
+        ("control", [CONTROLS[0]], [CONTROLS[1]])
     ]
-    assert [(p["a"], p["b"]) for p in pairs["raw"]["pairs"]] == [
-        ([RAW_CONTROLS[0]], [RAW_CONTROLS[1]])
+    assert [(p["source"], p["a"], p["b"]) for p in pairs["raw"]["pairs"]] == [
+        ("control", [RAW_CONTROLS[0]], [RAW_CONTROLS[1]])
     ]
+    for block in pairs.values():
+        assert block["available"] and block["arrangements_per_prompt"] == 2
+        assert 0 < block["p_value"] <= block["p_adjusted"] <= 1
+        gap = block["pairs"][0]
+        assert "p_value" not in gap and gap["ci_lower"] <= gap["effect"] <= gap["ci_upper"]
+        assert block["statistic"] == pytest.approx(abs(gap["effect"]))
+    assert report["schema_version"] == 4
     c1 = report["checks"]["C1"]
     assert c1["available"] is False and c1["reason"] == "the study has no bent arm"
     assert report["verdict"] in {"prompt_not_substrate", "inconclusive"}
@@ -620,7 +629,7 @@ def test_the_aes_trio_alone(tmp_path: Path) -> None:
     report = _decide(tmp_path / "b", _option_b(), with_tier0=False)
     assert [p["path"] for p in report["paths"]] == ["conditioned"]
     assert report["families"]["secondary"] == []
-    assert set(report["checks"]["seed_pairs"]["by_path"]) == {"conditioned"}
+    assert set(report["checks"]["replicate_arms"]["by_path"]) == {"conditioned"}
     both = _decide(
         tmp_path / "both",
         _option_b(),
@@ -1035,24 +1044,70 @@ def _tests(**positive: bool) -> dict[str, dict[str, Any]]:
     ],
 )
 def test_decision_rules_in_order(positive: dict[str, bool], expected: str) -> None:
-    checks = {name: {"available": True, "passed": True} for name in ("C1", "C2", "seed_pairs")}
+    checks = {name: {"available": True, "passed": True} for name in ("C1", "C2")}
+    checks["replicate_arms"] = _replicates()
     verdict, _, _ = thesis._verdict(_tests(**positive), checks, 0.05)
     assert expected in verdict
+
+
+def _replicates(*, available: bool = True, flagged: bool = False) -> dict[str, Any]:
+    """The check of replicate arms of the conditioned path, as ``replicate_check`` returns it."""
+    return {
+        "available": available,
+        "flagged": flagged,
+        "flagged_paths": ["conditioned"] if flagged else [],
+        "by_path": {"conditioned": {"available": available, "flagged": flagged}},
+    }
+
+
+@pytest.mark.parametrize(
+    "check", [_replicates(flagged=True), _replicates(available=False)], ids=["differ", "none"]
+)
+def test_a_source_difference_is_no_finding_without_replicate_arms_that_agree(
+    check: dict[str, Any],
+) -> None:
+    """The premise of H2: arms that should agree were checked, and do.
+
+    A significant H2 beside two controls that differ, or on a path with one
+    arm on each side, may be an arm's difference and not the source's. It is
+    not an anomaly, and the reading says why.
+    """
+    checks: dict[str, dict[str, Any]] = {
+        "C1": {"available": True, "passed": True},
+        "C2": {"available": True, "passed": True},
+        "replicate_arms": check,
+    }
+    verdict, reading, flags = thesis._verdict(_tests(H1=True, H2=True), checks, 0.05)
+    assert verdict == "inconclusive"
+    assert "cannot be put down to the source" in reading and "(conditioned)" in reading
+    assert flags["replicate_arms_checked"] is bool(check["available"])
+    assert flags["replicate_arms_flagged"] is bool(check["flagged"])
+    # With replicate arms that agree the same tests are the anomaly they were.
+    checks["replicate_arms"] = _replicates()
+    assert thesis._verdict(_tests(H1=True, H2=True), checks, 0.05)[0] == "anomaly"
+    # The first-word test does not compare the sources and does not rest on the check.
+    checks["replicate_arms"] = check
+    assert thesis._verdict(_tests(H1=True, H4=True), checks, 0.05)[0] == "anomaly"
 
 
 def test_the_c1_caveat_only_when_a_bent_arm_exists() -> None:
     checks: dict[str, dict[str, Any]] = {
         "C1": {"available": False, "detected": False},
         "C2": {"passed": True},
-        "seed_pairs": {"flagged": False},
+        "replicate_arms": _replicates(),
     }
     verdict, reading, flags = thesis._verdict(_tests(H1=True), checks, 0.05)
     assert verdict == "prompt_not_substrate" and "bent" not in reading
     assert flags["numbers_control_available"] is False
     checks["C1"] = {"available": True, "detected": False}
-    checks["seed_pairs"] = {"flagged": True, "flagged_paths": ["conditioned"]}
+    checks["replicate_arms"] = _replicates(flagged=True)
     _, reading, _ = thesis._verdict(_tests(H1=True), checks, 0.05)
-    assert "bent numbers" in reading and "controls of a path disagreed (conditioned)" in reading
+    assert "bent numbers" in reading
+    assert "the replicate arms of a path disagreed (conditioned)" in reading
+    # A path with one arm on each side has no check, and the reading says what that leaves open.
+    checks["replicate_arms"] = _replicates(available=False)
+    _, reading, _ = thesis._verdict(_tests(H1=True), checks, 0.05)
+    assert "a verdict path has no replicate arms" in reading
 
 
 def test_report_refuses_settings_that_differ_from_the_registered_hash(tmp_path: Path) -> None:

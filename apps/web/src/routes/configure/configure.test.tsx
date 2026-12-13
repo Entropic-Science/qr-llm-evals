@@ -686,7 +686,7 @@ describe("estimate sidebar", () => {
     expect(within(outcomes[2]!).getByRole("button")).toHaveClass("rec--sufficient");
     expect(within(outcomes[2]!).getByRole("button")).toHaveTextContent("30 prompts");
     expect(evidence.getByText("Tests for a difference").nextElementSibling).toHaveTextContent("m = 3");
-    expect(evidence.getByText("Negative-control tests").nextElementSibling).toHaveTextContent("m = 9");
+    expect(evidence.getByText("Checks of replicate arms").nextElementSibling).toHaveTextContent("m = 3");
     expect(evidence.getByText("Computed in this browser as a preview. The registered numbers are the server's.")).toBeInTheDocument();
     // The cost readout is still there.
     expect(within(screen.getByLabelText("Live study estimates")).getByText("Per arm")).toBeInTheDocument();
@@ -1135,9 +1135,11 @@ describe("loading a study file", () => {
     expect(saved().title).toBe("My unsaved work");
     expect(document.querySelector(".load-report")).toBeNull();
 
-    // Escape is Cancel.
+    // Escape is Cancel. The dialog listens for the key from the effect that also moves the focus into it,
+    // and that effect can run after the dialog is in the page: the key is pressed once the focus is there.
     pick(new File(["x"], "incoming.yaml"));
-    await question();
+    ask = await question();
+    await waitFor(() => expect(ask.getByRole("button", { name: "Close dialog" })).toHaveFocus());
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(saved().title).toBe("My unsaved work");

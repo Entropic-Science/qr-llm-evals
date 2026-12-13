@@ -48,13 +48,13 @@ describe("verdictReach", () => {
   });
 
   it("rules out an effect below the prompt floor", () => {
-    const [, , small] = draftHypotheses(setCardItems(template, "self_referential_probe", 6), cards);
+    const [, , small] = draftHypotheses(setCardItems(template, "self_referential_probe", 3), cards);
     const reach = verdictReach(small!, "difference");
     expect(reach.find((entry) => entry.verdict === "effect")).toMatchObject({ reachable: false, reason: "too few prompts to reach significance at any effect size" });
-    // Six prompts are also too few for a seed pair to fail its control, so the hypothesis could only come out
+    // Three prompts are also too few for the check of replicate arms to fail, so the hypothesis could only come out
     // invalid: no finding is within reach, and neither is 'inconclusive'.
     expect(reach.find((entry) => entry.verdict === "inconclusive")).toMatchObject({
-      reachable: false, reason: "fewer prompts than the seed-against-seed control is asked for, so the hypothesis is invalid",
+      reachable: false, reason: "fewer prompts than the check of replicate arms is asked for, so the hypothesis is invalid",
     });
     expect(reach.find((entry) => entry.verdict === "invalid")).toMatchObject({ reachable: true });
   });
@@ -126,8 +126,8 @@ describe("hypothesis in plain words", () => {
       expect(sampleSizeWords(pooledTest)).toBe(NO_CLOSED_FORM);
       expect(detectableWords(pooledTest)).toBe("Unknown: no closed-form power for this test.");
     }
-    expect(sampleSizeWords(probe)).toMatch(/^30 prompts detect a difference of 0\.049 or more with 80% power\. A difference as large as the margin ±0\.05 is detected with \d+\.\d% power\.$/);
-    expect(detectableWords(probe)).toMatch(/^0\.049 in the units of the outcome; \d+\.\d% power for a difference as large as the margin ±0\.05\.$/);
+    expect(sampleSizeWords(probe)).toMatch(/^30 prompts detect a difference of 0\.044 or more with 80% power\. A difference as large as the margin ±0\.05 is detected with \d+\.\d% power\.$/);
+    expect(detectableWords(probe)).toMatch(/^0\.044 in the units of the outcome; \d+\.\d% power for a difference as large as the margin ±0\.05\.$/);
   });
 
   it("drops the id from the generated statement, which the card shows on its own", () => {
@@ -197,7 +197,7 @@ describe("SampleSizeTable", () => {
   });
 
   it("says when more prompts are recommended than the eval has", () => {
-    const short: HypothesisPlan = { ...probe, sample_size: { ...probe.sample_size, n_recommended: 117, reachable: false, rating: "insufficient" } };
+    const short: HypothesisPlan = { ...probe, sample_size: { ...probe.sample_size, n_recommended: 117, reachable: false, rating: "insufficient", k_recommended: 24 } };
     render(<SampleSizeTable hypotheses={[short]} preview={false} />);
     // Where the eval has no more prompts, the repetitions that make them enough are named, as in the pre-registration.
     expect(screen.getByText("117, more than the eval has. With k = 24, its prompts are enough")).toBeInTheDocument();
@@ -211,13 +211,13 @@ describe("SampleSizeTable", () => {
     expect(recommendedWords(probe.sample_size)).toBe(String(probe.sample_size.n_recommended));
   });
 
-  it("says that too few prompts for the seed-against-seed control can only end in invalid, in the pre-registration's words", () => {
+  it("says that too few prompts for the check of replicate arms can only end in invalid, in the pre-registration's words", () => {
     const few: HypothesisPlan = { ...probe, sample_size: { ...probe.sample_size, n: 8, n_floor: 6, control_floor: 10 } };
-    expect(detectableWords(few)).toBe("None: with 8 prompts it is not certain that the seed-against-seed control can fail, so the analysis does not count it as passed and the hypothesis can only resolve to invalid. At least 10 prompts are needed.");
-    expect(sampleSizeWords(few)).toBe("With 8 prompts it is not certain that the seed-against-seed control can fail, so the analysis does not count it as passed and the hypothesis can only resolve to invalid. At least 10 prompts are needed.");
+    expect(detectableWords(few)).toBe("None: with 8 prompts it is not certain that the check of replicate arms can fail, so the analysis does not count it as passed and the hypothesis can only resolve to invalid. At least 10 prompts are needed.");
+    expect(sampleSizeWords(few)).toBe("With 8 prompts it is not certain that the check of replicate arms can fail, so the analysis does not count it as passed and the hypothesis can only resolve to invalid. At least 10 prompts are needed.");
     // The sentence is the pre-registration's (`_detectable` in prereg/render.py), and so is the reason a verdict is out of reach.
     const render = readFileSync(resolve(process.cwd(), "../../backend/src/qr_llm_evals/prereg/render.py"), "utf-8").replace(/"\s*\n\s*f?"/g, "");
-    expect(render).toContain("None: with {size.n} prompts it is not certain that the seed-against-seed control can fail, so the analysis does not count it as passed and the hypothesis can only resolve to invalid. At least {size.control_floor} prompts are needed.");
+    expect(render).toContain("None: with {size.n} prompts it is not certain that the check of replicate arms can fail, so the analysis does not count it as passed and the hypothesis can only resolve to invalid. At least {size.control_floor} prompts are needed.");
     expect(render).toContain(`"${UNREACHABLE_TEXT.control_cannot_fail}"`);
     expect(UNREACHABLE_TEXT.control_cannot_fail).toBe(MAP_UNREACHABLE_TEXT.control_cannot_fail);
     expect(`${Object.values(UNREACHABLE_TEXT).join(" ")} ${Object.values(MAP_UNREACHABLE_TEXT).join(" ")}`).not.toMatch(/cannot fail|able to fail/);
@@ -250,7 +250,7 @@ describe("FixedRules", () => {
     expect(row("fixed.permutations")).toHaveTextContent("10000");
     expect(row("fixed.completeness")).toHaveTextContent("≥ 90%");
     expect(row("fixed.envelope")).toHaveTextContent("Amplifier zscore_mean, calibration 0, prefetch off.");
-    expect(row("fixed.families")).toHaveTextContent("3 tests for a difference, 1 test for equivalence and 9 tests of seed against seed.");
+    expect(row("fixed.families")).toHaveTextContent("3 tests for a difference, 1 test for equivalence and 3 tests of replicate arms (one check for each hypothesis). Each family is corrected on its own.");
     expect(container.querySelectorAll(".fixed-rules__list .rec--locked")).toHaveLength(rules.length);
   });
 

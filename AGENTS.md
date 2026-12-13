@@ -69,13 +69,17 @@ Where the designed-study modules sit:
 ```
 cards/arm_roles.py          layer 0, standard library only, no internal import: path_of, server_drawn,
                             controls_of (same-route controls of the quantum arm's path and observer
-                            mode, else the cell's unsupervised prng_seeded arms), control_pairs; arms
-                            as dumped JSON. The built-in plan, the design rules, the runner's taints and
-                            stop rules ask it; apps/web/src/lib/roster.ts mirrors it
+                            mode, else the cell's unsupervised prng_seeded arms), control_pairs,
+                            comparisons (the quantum arms of a cell that share their controls, against
+                            those controls: any number of either); arms as dumped JSON. The built-in
+                            plan, the design rules, the runner's taints and stop rules ask it;
+                            apps/web/src/lib/roster.ts mirrors it
 cards/schedule.py           layer 0, standard library only: the interleaved schedule. schedule_key of
                             the config and plan hashes, set_id (prompt_id/epoch[/told]), the set and
                             arm order by ascending SHA-256, SCHEDULE_VERSION (Run.schedule_version);
-                            no random number generator. The runner and the time report use it.
+                            no random number generator. CARD_STREAMS (the entropy server's cards) and
+                            waves(): a set with more quantum arms than cards is sent in waves that
+                            hold both sources alike. The runner and the time report use it.
                             CARD_STREAMS (2): at most that many card-drawing replies (source qrng) are
                             in flight in a run, each on its own card; set_demand, sets_in_flight and
                             inflight_problem follow from it. A constant: no study, eval or env
@@ -100,7 +104,8 @@ api/registry.py             top: one run generates at a time. RunRegistry.enteri
                             not over, and it is not paused with nothing in flight)
 analysis/schedule_report.py imports store and cards only: the schedule_times table of a run with a
                             schedule_version (starts per arm, start differences within a set,
-                            overlap, sets completed in more than one sitting)
+                            overlap, sets completed in more than one sitting, and for each arm and
+                            side the share of replies in a later wave with their measured wait)
 cards/endpoint_meta.py      layer 0, pydantic only: what each headline endpoint is; outside the card
                             snapshot, so it never moves a cards_hash
 cards/prerequisites.py      layer 0, pydantic only: the optional packages and the sandbox an eval needs,
@@ -126,6 +131,12 @@ cards/power.py              layer 0, stdlib + the two above: sample-size ratings
 cards/design.py             layer 0, cards only: eligible, recommend, recommend_k, project, plan_permutations,
                             control_can_fail, VERDICT_RULES, problems (PROBLEM_CODES names every code);
                             takes the config as dumped JSON because cards may not import models
+cards/statistical_plan.py   layer 0: COMPARISON_VERSION (StatisticalPlan.comparison_version, set for a
+                            study with a design or a conditioning block, absent otherwise),
+                            registers_comparison, REPLICATE_KINDS, replicate_groups
+analysis/stats.py           the leaf: label_permutation_test (all quantum arms against all controls,
+                            arm labels permuted within a prompt), replicate_gap_test (the one check of
+                            replicate arms), paired_estimate (a gap with its interval, no p-value)
 analysis/decisions.py       imports cards and analysis.stats only: verdicts, run-order.json
 runner/preview.py           layer 2: prompt preview for GET /cards/{id}/items; imports only the task
                             modules named in PREVIEW_SAFE
@@ -274,6 +285,16 @@ other. `write_run` is for a new run. A field of the run belongs to
 `PublicRun` in `store/schema.py` unless it must stay on the server (the four
 of `SERVER_ONLY_RUN_FIELDS`, which no open route serves and no bundle holds).
 
+A study with a `design` or a `conditioning` block is planned and analysed
+under one rule for q quantum arms and c controls (`docs/ANALYSIS_PLAN.md`,
+"Several quantum arms and several controls"; decision matrix version 2). Three
+tests decide a hypothesis and nothing else does: the difference between the
+two sides, equivalence at the registered margin, and one check that replicate
+arms agree. The gap of a single pair is an estimate with its interval. Do not
+add a test of a single arm or pair, and do not assume one quantum arm or two
+controls anywhere: the full study has three and three, its smoke one and one
+(which is valid and resolves every hypothesis to `invalid`).
+
 `apps/web/src/lib/power.ts` and `apps/web/src/lib/design.ts` mirror
 `cards/power.py` and `cards/design.py` so the setup rates a study in the
 browser. Change both sides together and regenerate the fixtures (invariant 7).
@@ -409,7 +430,10 @@ package must be side-effect free (no network, no writes, no downloads).
    `golden.md` or the two bundles, and never edit `docs/prereg-template.md.j2`,
    `studies/study1.yaml` or `packages/contracts/fixtures/study1.json`.
    Anything new for designed studies goes behind `config.design is not None`
-   or `plan.design is not None`. The one exception so far: the envelope
+   or `plan.design is not None`; the comparison of several quantum arms with
+   several controls goes behind `plan.comparison_version` (a study with a
+   design or a conditioning block) and leaves a study with neither block as
+   it was. The one exception so far: the envelope
    printed in a pre-registration gained `qr_sample_count` and
    `qr_conditioning_mode` when the harness began to send the draw size and
    the conditioning mode with every request, which moved the envelope lines
@@ -421,7 +445,9 @@ package must be side-effect free (no network, no writes, no downloads).
     `novelty_bench`, interleaving of the arms of an Inspect eval, a replay
     control arm, a registration lock, a rating of the positive control, a
     claim of absence or an effect-size threshold on a token-stream outcome,
-    and a narrative that is held to the verdicts. For the result checks it
+    a test of a single quantum arm or of a single pair of replicate arms, a
+    result corrected for a late start, and a narrative that is held to the
+    verdicts. For the result checks it
     means a check that asks a model
     whether a reply makes sense, a flag that excludes a sample, scoring a
     stored reply again, flags for runs made before the checks, and score or

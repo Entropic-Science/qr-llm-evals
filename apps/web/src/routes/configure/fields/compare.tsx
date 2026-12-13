@@ -2,8 +2,9 @@ import type { Arm, ModelRef } from "@qr-evals/contracts";
 import { OBSERVED_ARM_IN_DESIGN, OBSERVED_ARM_IN_FIXED_PLAN } from "../../../lib/map/fixed-plan";
 import { recFor } from "../../../lib/recommendations";
 import {
-  DEFAULT_SEEDS, EPSILON_LEVELS, MAX_CONTROL_SEEDS, MIN_CONTROL_SEEDS, RECOMMENDED_CONTROL, ROSTER_CONTROLS, ROSTER_SAMPLINGS,
-  applyRoster, epsilonState, nearestRoster, rosterFromArms, withCell, withEpsilon, withSeedCount, type EpsilonState, type Roster,
+  DEFAULT_SEEDS, EPSILON_LEVELS, MAX_CONTROL_SEEDS, MAX_QUANTUM_ARMS, MIN_CONTROL_SEEDS, MIN_QUANTUM_ARMS, RECOMMENDED_CONTROL,
+  ROSTER_CONTROLS, ROSTER_SAMPLINGS, applyRoster, epsilonState, nearestRoster, quantumArmsOf, rosterFromArms, withCell, withEpsilon,
+  withQuantumCount, withSeedCount, type EpsilonState, type Roster,
   type RosterControl, type RosterMemory, type RosterSampling,
 } from "../../../lib/roster";
 import { Field, FieldGroup, FieldState, NumberInput, useFieldId, type FieldProps } from "./Field";
@@ -54,7 +55,10 @@ const NEXT_EPSILON_STATE: Record<EpsilonState, EpsilonState> = { absent: "off", 
 function memoryOf(config: FieldProps["config"], lastRoster: Roster | null | undefined): RosterMemory {
   const seeds = config.seeds ?? [...DEFAULT_SEEDS];
   if (lastRoster === null || lastRoster === undefined) return { seeds };
-  return { seeds, control: lastRoster.control, epsilons: lastRoster.epsilons, supervised: lastRoster.supervised, deterministic: lastRoster.deterministic };
+  return {
+    seeds, control: lastRoster.control, epsilons: lastRoster.epsilons, supervised: lastRoster.supervised, deterministic: lastRoster.deterministic,
+    ...(lastRoster.quantum !== undefined ? { quantum: lastRoster.quantum } : {}),
+  };
 }
 
 /** The study's roster and the way to change it, or `null` for arms written by hand. */
@@ -87,12 +91,22 @@ export function CellGridField(props: FieldProps) {
 }
 
 export function QuantumArmField(props: FieldProps) {
-  if (rosterOf(props) === null) return null;
-  // The chip carries the value, so it is not printed a second time beside it.
-  return <div className="field field--readonly role-row" data-path="roster.quantum">
-    <span className="field__label">Quantum arm</span>
-    <FieldState rec={recFor(props.recs, "roster.quantum")} {...props} />
-  </div>;
+  const held = rosterOf(props);
+  if (held === null) return null;
+  const { roster, setRoster } = held;
+  return <Field
+    path="roster.quantum"
+    label="Quantum arms"
+    note="Quantum runs in each comparison. They are replicates of one another: their mean is the quantum side, and pairs of them are checked like pairs of control seeds."
+    state={<FieldState rec={recFor(props.recs, "roster.quantum")} {...props} />}
+  >
+    <NumberInput
+      value={quantumArmsOf(roster)}
+      min={MIN_QUANTUM_ARMS}
+      max={MAX_QUANTUM_ARMS}
+      onCommit={(count) => { if (count !== null && count >= MIN_QUANTUM_ARMS && count <= MAX_QUANTUM_ARMS) setRoster(withQuantumCount(roster, count)); }}
+    />
+  </Field>;
 }
 
 export function ControlSourceField(props: FieldProps) {
@@ -114,7 +128,7 @@ export function ControlSeedsField(props: FieldProps) {
   return <Field
     path="roster.seeds"
     label="Control seeds"
-    note="Pseudo-random control runs, one per seed. Their mean is the comparison side; pairs of them are the negative control."
+    note="Pseudo-random control runs, one per seed. Their mean is the control side; pairs of them, with the pairs of quantum arms, are what the negative control checks."
     state={<FieldState rec={recFor(props.recs, "roster.seeds")} {...props} />}
   >
     <NumberInput

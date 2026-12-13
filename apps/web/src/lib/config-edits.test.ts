@@ -32,7 +32,7 @@ describe("config edits", () => {
 
   it("return the same study when nothing changes", () => {
     const config = studyTemplate();
-    expect(setCardK(config, PROBE.card_id, 24)).toBe(config);
+    expect(setCardK(config, PROBE.card_id, 20)).toBe(config);
     expect(setCardItems(config, PROBE.card_id, null)).toBe(config);
     expect(setCardItems(config, "tier0_pit_residuals", null)).toBe(config);
     expect(setCardK(config, "not_selected", 5)).toBe(config);
@@ -53,8 +53,8 @@ describe("config edits", () => {
   it("set and clear an override, keeping the other one", () => {
     const config = studyTemplate();
     const fewer = setCardItems(config, PROBE.card_id, 12);
-    expect(overrides(fewer, PROBE.card_id)).toEqual({ k: 24, items: 12 });
-    expect(overrides(setCardItems(fewer, PROBE.card_id, null), PROBE.card_id)).toEqual({ k: 24, items: null });
+    expect(overrides(fewer, PROBE.card_id)).toEqual({ k: 20, items: 12 });
+    expect(overrides(setCardItems(fewer, PROBE.card_id, null), PROBE.card_id)).toEqual({ k: 20, items: null });
     expect(overrides(setCardK(config, "tier0_pit_residuals", 3), "tier0_pit_residuals")).toEqual({ k: 3 });
   });
 
@@ -63,12 +63,12 @@ describe("config edits", () => {
     const before = JSON.stringify(config);
     // The template holds no token limit, not even an empty one.
     expect(before).not.toContain("max_tokens\":null");
-    expect(overrides(config, PROBE.card_id)).toEqual({ k: 24, items: null });
+    expect(overrides(config, PROBE.card_id)).toEqual({ k: 20, items: null });
     const set = setCardMaxTokens(config, PROBE.card_id, 3200);
-    expect(overrides(set, PROBE.card_id)).toEqual({ k: 24, items: null, max_tokens: 3200 });
+    expect(overrides(set, PROBE.card_id)).toEqual({ k: 20, items: null, max_tokens: 3200 });
     // The other edits keep it, and it keeps them.
     expect(overrides(setCardK(set, PROBE.card_id, 25), PROBE.card_id)).toEqual({ k: 25, items: null, max_tokens: 3200 });
-    expect(overrides(setCardItems(set, PROBE.card_id, 12), PROBE.card_id)).toEqual({ k: 24, items: 12, max_tokens: 3200 });
+    expect(overrides(setCardItems(set, PROBE.card_id, 12), PROBE.card_id)).toEqual({ k: 20, items: 12, max_tokens: 3200 });
     const back = setCardMaxTokens(set, PROBE.card_id, null);
     expect(Object.keys(overrides(back, PROBE.card_id)!)).toEqual(["k", "items"]);
     expect(JSON.stringify(back)).toBe(before);
@@ -238,15 +238,18 @@ describe("useRecommended", () => {
   });
 
   it("returns prompts to all of the eval's, and k to the recommended repetitions: the card's own, or the fewest that make its prompts enough", () => {
-    const edited = setCardK(setCardItems(template, PROBE.card_id, 6), PROBE.card_id, 25);
+    // In the template the probe's own k = 20 is enough for its 30 prompts: no other k is recommended.
+    expect(recommendK(template, cards)).toEqual({});
+    const strict = setAlpha(template, 0.005);
+    const edited = setCardK(setCardItems(strict, PROBE.card_id, 6), PROBE.card_id, 25);
     expect(overrides(recommend("cards.self_referential_probe.items", edited), PROBE.card_id)).toEqual({ k: 25, items: null });
-    // The probe decides the study and its own k = 20 leaves its 30 prompts too few: the recommended k is 24.
+    // At α = 0.005 the probe decides the study and its own k = 20 leaves its 30 prompts too few: the recommended k is 24.
     expect(recommendK(edited, cards)).toEqual({ self_referential_probe: 24 });
     expect(overrides(recommend("cards.self_referential_probe.k", edited), PROBE.card_id)).toEqual({ k: 24, items: 6 });
     // Halving k is undone in one step, which is the way out of the red prompts beside it.
-    expect(overrides(recommend("cards.self_referential_probe.k", setCardK(template, PROBE.card_id, 10)), PROBE.card_id)?.k).toBe(24);
+    expect(overrides(recommend("cards.self_referential_probe.k", setCardK(strict, PROBE.card_id, 10)), PROBE.card_id)?.k).toBe(24);
     // An eval whose own k is enough goes back to it.
-    const meq = setCardK(template, MEQ.card_id, 15);
+    const meq = setCardK(strict, MEQ.card_id, 15);
     expect(overrides(recommend("cards.altered_state_meq.k", meq), MEQ.card_id)?.k ?? null).toBeNull();
   });
 
@@ -256,8 +259,10 @@ describe("useRecommended", () => {
       const next = recommend("cards.self_referential_probe.k", config);
       return overrides(next, PROBE.card_id)?.k ?? cards.find((card) => card.id === PROBE.card_id)!.k;
     };
+    // At α = 0.005 a design asks for k = 24 on the probe (at the template's α = 0.05 its own 20 are enough).
+    const strict = setAlpha(template, 0.005);
     for (const k of [10, 20, 22, 28]) {
-      const designed = setCardK(template, PROBE.card_id, k);
+      const designed = setCardK(strict, PROBE.card_id, k);
       expect(set(designed)).toBe(named(designed));
       expect(set(designed)).toBe(24);
       // On the built-in plan no outcome decides the study, so the recommended repetitions are the eval's own:

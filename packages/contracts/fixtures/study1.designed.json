@@ -143,7 +143,7 @@
     {
       "card_id": "self_referential_probe",
       "overrides": {
-        "k": 24,
+        "k": null,
         "items": null
       }
     },

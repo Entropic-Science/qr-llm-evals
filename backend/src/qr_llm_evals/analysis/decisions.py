@@ -2,16 +2,22 @@
 
 A study with a ``design`` block registers its hypotheses in the plan
 (``plan.design.hypotheses``). Once the comparison tables exist, this module
-reads each hypothesis's quantum-vs-control comparison, its seed-vs-seed
-negative controls and its biased-sampler positive control, corrects the
-p-values within their Holm families, and walks the decision matrix
+reads each hypothesis's source comparison (all the quantum arms against all
+the controls), its check of replicate arms and its biased-sampler positive
+control, corrects the p-values within their Holm families, and walks the
+decision matrix
 (``cards.design.VERDICT_RULES``, the same rows the prereg prints) until the
 first row matches. The result is the ``decisions`` table: one row per
 hypothesis and one roll-up for the study.
 
-Nothing here computes a test. The numbers come from the comparison rows the
-executor already wrote, so a verdict can always be traced to a row of an
-endpoint table.
+Nothing here computes a test. The numbers come from the comparison rows and
+the check blocks the executor already wrote, so a verdict can always be traced
+to an endpoint table.
+
+Three tests decide a hypothesis: the difference test, the equivalence test
+and the check of replicate arms. Each has a Holm family of its own, over the
+hypotheses. The gaps between single arms are estimates: they are copied into
+the row with their intervals and no verdict reads them.
 
 Two things a verdict depends on are not in those rows, and both are settled
 here. Which evals the planned data of a token-stream test are counted on
@@ -50,6 +56,7 @@ from qr_llm_evals.cards.design_schema import (
     PositiveControl,
     PositiveControlStatus,
     Reason,
+    ReplicateGap,
     StudyVerdict,
     Verdict,
 )
@@ -85,7 +92,7 @@ class Gates:
     available: bool
     #: At least the registered share of the planned pairs was analysed.
     complete: bool
-    #: Every planned seed pair was computed and none differs after correction.
+    #: The check of replicate arms was computed and finds no difference after correction.
     negative_passed: bool
     #: Holm-adjusted difference p below alpha.
     differs: bool
@@ -98,8 +105,8 @@ class Gates:
     #: The test has a paired difference, so a margin can apply to it at all.
     paired: bool
     positive: PositiveControlStatus
-    #: Every computed seed pair could have failed: its test had the prompts and
-    #: the permutations to return a p-value below the corrected level.
+    #: The computed check could have failed: its test had the prompts and the
+    #: permutations to return a p-value below the corrected level.
     negative_can_fail: bool = True
 
 
@@ -342,23 +349,52 @@ def _count(value: object) -> int | None:
     return None if number is None else int(number)
 
 
-def _could_fail(
-    hypothesis: HypothesisPlan, row: Mapping[str, Any], plan: StatisticalPlan, family: int
-) -> bool:
-    """Whether one seed-pair comparison could have failed the negative control.
+def _check(tables: Mapping[str, Table], hypothesis: HypothesisPlan) -> Mapping[str, Any]:
+    """The check of replicate arms the executor wrote for a hypothesis; empty when none."""
+    table = tables.get(f"{hypothesis.card_id}--{hypothesis.endpoint}") or {}
+    blocks = table.get("replicate_checks")
+    block = blocks.get(str(hypothesis.contrast)) if isinstance(blocks, Mapping) else None
+    return block if isinstance(block, Mapping) else {}
 
-    A control that passes only because its test cannot return a small enough
-    p-value says nothing about the seeds. The limits are read from the row the
-    executor wrote (the prompts it paired and the permutations it ran), so the
-    answer is about the data that were analysed, not about the plan.
+
+def _could_fail(
+    hypothesis: HypothesisPlan, check: Mapping[str, Any], plan: StatisticalPlan, family: int
+) -> bool:
+    """Whether a computed check of replicate arms could have failed.
+
+    A check that passes only because its test cannot return a small enough
+    p-value says nothing about the arms. The limits are read from the block
+    the executor wrote (the prompts it compared, the permutations it ran, the
+    relabellings a prompt has), so the answer is about the data that were
+    analysed, not about the plan.
     """
-    permutations = _count(row.get("n_permutations"))
+    permutations = _count(check.get("n_permutations"))
+    arrangements = _count(check.get("arrangements_per_prompt"))
     return control_can_fail(
         hypothesis.test,
-        prompts=_count(row.get("n_prompts")),
+        prompts=_count(check.get("n_prompts")),
         permutations=plan.permutations if permutations is None else permutations,
         alpha=plan.alpha,
         family=family,
+        arrangements=2 if arrangements is None else arrangements,
+        pairs=len(hypothesis.negative_controls),
+    )
+
+
+def _gaps(check: Mapping[str, Any]) -> tuple[ReplicateGap, ...]:
+    """The pairs of replicate arms of a check, as the decision row carries them."""
+    listed = check.get("pairs")
+    return tuple(
+        ReplicateGap(
+            source="quantum" if pair.get("source") == "quantum" else "control",
+            arm_a=str(pair.get("arm_a")),
+            arm_b=str(pair.get("arm_b")),
+            gap=_number(pair.get("gap")),
+            ci_lower=_number(pair.get("ci_lower")),
+            ci_upper=_number(pair.get("ci_upper")),
+        )
+        for pair in (listed if isinstance(listed, list) else [])
+        if isinstance(pair, Mapping)
     )
 
 
@@ -406,9 +442,12 @@ def _completeness(
 ) -> float | None:
     """The share of the planned data that the comparison analysed.
 
-    A paired test counts its complete pairs. A token-stream test is planned on
-    the generations of the ``counted`` evals, so its share is that of the arm
-    with the fewest of those generations present. What "present" means follows
+    Both kinds of test count the arm with the fewest. A paired test counts,
+    for each arm of the comparison, the planned matched sets in which the arm
+    has a value: an arm that lost a tenth of its values fails the gate, and
+    six arms that each lost a few do not fail it together. A token-stream test
+    is planned on the generations of the ``counted`` evals, so its share is
+    that of the arm with the fewest of those generations present. What "present" means follows
     the test: the MMD test reads token ids, which every token record has; the
     KS test reads CDF brackets, so only a generation with a bracketed record
     is present for it. ``None`` when nothing was planned to compare against.
@@ -416,7 +455,13 @@ def _completeness(
     if hypothesis.planned_pairs <= 0:
         return None
     if hypothesis.test == PAIRED_TEST:
-        return (_number(row.get("n_pairs")) or 0.0) / hypothesis.planned_pairs
+        by_arm = row.get("n_values_by_arm")
+        counts = (
+            [_number(by_arm.get(arm)) or 0.0 for arm in (*contrast.a, *contrast.b)]
+            if isinstance(by_arm, Mapping)
+            else [_number(row.get("n_pairs")) or 0.0]
+        )
+        return min(counts) / hypothesis.planned_pairs
     usable = generations_bracketed if hypothesis.test == BRACKET_TEST else generations_present
 
     def present(arm: str) -> int:
@@ -474,12 +519,14 @@ def apply(
         zip(with_margin, _holm([raw_equivalence[i] for i in with_margin]), strict=True)
     )
 
-    # One family over every seed pair of every hypothesis.
-    controls = [[_comparison(tables, h, i) for i in h.negative_controls] for h in hypotheses]
-    raw_controls = [[_p_value(row) for row in rows] for rows in controls]
-    adjusted = iter(_holm([p for ps in raw_controls for p in ps]))
-    p_controls = [[next(adjusted) for _ in ps] for ps in raw_controls]
-    family_size = sum(len(ps) for ps in raw_controls)
+    # One check of replicate arms for each hypothesis that has replicates, and one
+    # Holm family over those checks. A hypothesis without replicates has no check,
+    # takes no place in the family and fails the gate as a missing control.
+    checks = [_check(tables, h) for h in hypotheses]
+    checked = [i for i, h in enumerate(hypotheses) if h.negative_controls]
+    raw_check = {i: _p_value(checks[i]) for i in checked}
+    p_check = dict(zip(checked, _holm([raw_check[i] for i in checked]), strict=True))
+    family_size = len(checked)
 
     why_not = non_confirmatory_reason(run_dir)
     prefix = "" if why_not is None else NOT_CONFIRMATORY_PREFIX
@@ -502,25 +549,22 @@ def apply(
             else None
         )
 
-        produced = [
-            adjusted_p
-            for adjusted_p, raw_p in zip(p_controls[i], raw_controls[i], strict=True)
-            if raw_p is not None
-        ]
-        # A cell without a seed pair has no control, which is a missing control.
-        clean = bool(produced) and len(produced) == len(raw_controls[i]) and min(produced) >= alpha
-        # A pair that could not have failed is no control either. Only computed
-        # pairs are asked: a missing one already fails the gate as missing.
-        can_fail = all(
-            _could_fail(hypothesis, control, plan, family_size)
-            for control, raw_p in zip(controls[i], raw_controls[i], strict=True)
-            if raw_p is not None
-        )
+        # A comparison without replicate arms has no check, which is a missing
+        # control; so is a check that could not be computed.
+        computed = raw_check.get(i) is not None
+        clean = computed and p_check[i] >= alpha
+        # A check that could not have failed is no control either. Only a
+        # computed one is asked: a missing one already fails the gate as missing.
+        can_fail = not computed or _could_fail(hypothesis, checks[i], plan, family_size)
+        gaps = _gaps(checks[i])
         negative = NegativeControl(
             passed=clean and can_fail,
-            n_pairs=len(raw_controls[i]),
-            min_p_adjusted=min(produced) if produced else None,
+            n_pairs=len(hypothesis.negative_controls),
+            statistic=_number(checks[i].get("statistic")) if computed else None,
+            p_value=raw_check.get(i),
+            p_adjusted=p_check[i] if computed else None,
             can_fail=can_fail,
+            gaps=gaps,
         )
 
         positive_p = _p_value(_comparison(tables, hypothesis, hypothesis.positive_control))
@@ -529,11 +573,7 @@ def apply(
         )
 
         estimate = _number(row.get("effect")) if available else None
-        seed_noise = [
-            abs(effect)
-            for control in controls[i]
-            if control.get("available") and (effect := _number(control.get("effect"))) is not None
-        ]
+        replicate_gaps = [abs(pair.gap) for pair in gaps if pair.gap is not None]
 
         equivalence = p_equivalence.get(i) if raw_equivalence.get(i) is not None else None
         rule, reason = resolve(
@@ -574,11 +614,13 @@ def apply(
                 positive_control=PositiveControl(
                     epsilon=design.sensitivity_epsilon, status=status, p_value=positive_p
                 ),
-                # Reported beside the verdict, never a gate: the seed pairs are
-                # single arms and the treatment is a pooled mean, so the two
-                # magnitudes are not on one scale.
-                above_seed_noise=(
-                    None if estimate is None or not seed_noise else abs(estimate) > max(seed_noise)
+                # Reported beside the verdict, never a gate: a gap is between two
+                # single arms and the estimate is between the means of the two
+                # sides, so the two magnitudes are not on one scale.
+                above_replicate_gaps=(
+                    None
+                    if estimate is None or not replicate_gaps
+                    else abs(estimate) > max(replicate_gaps)
                 ),
                 planned_mde_raw=hypothesis.sample_size.mde_raw,
                 planned_mde_standardized=hypothesis.sample_size.mde_standardized,

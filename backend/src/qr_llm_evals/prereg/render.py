@@ -128,18 +128,17 @@ def schedule_paragraphs(
         "matched set is one prompt, one repetition and one told condition of the eval, on "
         "every arm that has it and shares its observer mode: supervised and unsupervised "
         "arms form separate sets, because a supervised sample waits for an observer's "
-        "session. The arms of a set are started together, without waiting between them, so "
-        "they share the engine's batch, the entropy server's load and the moment. As many "
-        "sets run at once as the harness's limit on requests in flight allows for the number "
-        "of arms, at least one, and every arm of a set has finished before the next set is "
-        "taken in its place.",
+        "session. The arms of a set share the engine's batch, the entropy server's load and "
+        "the moment, as far as the cards of the entropy server allow, and every arm of a set "
+        "has finished before the next set is taken in its place.",
+        card_paragraph(config),
         "The order is fixed by this document and by nothing else. The schedule key is the "
         f"SHA-256 of `{schedule.SCHEDULE_PREFIX}<config_hash>:<plan_hash>`, the two hashes "
         f"printed under Hashes and frozen inputs; for this study it is `{key}`. The evals run "
         "in the order of the study. Within an eval the sets run in ascending order of the "
         "SHA-256 of `<schedule key>:<eval id>:<set id>`, where the set id is "
         "`<prompt id>/<repetition>`, followed by `/<told condition>` when the eval has one, "
-        "and the arms of a set are started in ascending order of the SHA-256 of "
+        "and the arms of a set are ordered by ascending SHA-256 of "
         "`<schedule key>:<eval id>:<set id>:<arm id>`. Every hash is the lower-case "
         "hexadecimal digest of the UTF-8 text. No random number generator is used, so anyone "
         "who holds this document can compute the order again. An eval whose prompts are built "
@@ -150,11 +149,90 @@ def schedule_paragraphs(
         "The analysis reports when the samples were generated: per arm and eval the first, "
         "median and last start, per pair of arms the mean and the largest difference of "
         "their start times within a set, the share of sets whose arms were all in flight at "
-        "one moment, and the sets completed in more than one sitting. The report describes "
-        "the run; it tests nothing and excludes nothing.",
+        "one moment, the sets completed in more than one sitting, and, for each arm and for "
+        "each side, the share of replies that were sent in a later wave and how long after "
+        "the first reply of their set the replies started. The report describes the run; it "
+        "tests nothing, excludes nothing and corrects no result.",
         "Evals that run through Inspect are dispatched by Inspect, one arm after another, and "
         f"are not interleaved. {inspect_text}",
     ]
+
+
+def _arm_count(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
+def card_paragraph(config: StudyConfig) -> str:
+    """What the two cards of the entropy server do to a matched set of this study.
+
+    The split of a set into waves is the runner's (``cards.schedule.waves``),
+    so the document states the waves the run will send, with this study's
+    arms.
+    """
+    cards = schedule.CARD_STREAMS
+    opening = (
+        f"The entropy server has {cards} quantum cards, and a reply that draws from a card "
+        f"has one of its own. At most {cards} replies of quantum arms are therefore in "
+        "flight at any moment of the run, in every study; a reply that draws from no card "
+        "is limited only by what the engine carries."
+    )
+    lanes = []
+    for mode in ("unsupervised", "supervised"):
+        lane = [a for a in config.arms if a.observer_mode == mode and a.availability == "available"]
+        quantum = [a.id for a in lane if a.source == "qrng"]
+        others = [a.id for a in lane if a.source != "qrng"]
+        if len(quantum) > cards:
+            lanes.append((mode, quantum, others))
+    if not lanes:
+        return (
+            f"{opening} No matched set of this study has more than {cards} quantum arms, so "
+            "the arms of a set are started together, without waiting between them. A set "
+            f"with one quantum arm leaves a card free, and {cards} such sets then run at "
+            "once where the harness's limit on requests in flight carries them."
+        )
+    texts = []
+    for mode, quantum, others in lanes:
+        split = schedule.waves([*quantum, *others], set(quantum))
+        sizes = [
+            (sum(arm in quantum for arm in wave), sum(arm not in quantum for arm in wave))
+            for wave in split
+        ]
+        waves_text = ", then ".join(
+            _arm_count(q, "quantum arm") + (f" and {_arm_count(c, 'other arm')}" if c else "")
+            for q, c in sizes
+        )
+        late_q = len(quantum) - sizes[0][0]
+        late_c = len(others) - sizes[0][1]
+        balanced = late_q * len(others) == late_c * len(quantum)
+        balance = (
+            f"A late start is as frequent among the other arms as among the quantum arms "
+            f"({late_q} of {len(quantum)} and {late_c} of {len(others)} in every set), and "
+            "which arms are late follows the registered arm order and differs from set to "
+            "set. A difference that comes from starting later therefore cannot stand in for "
+            "the difference between the sources."
+            if balanced
+            else (
+                f"In every set {late_q} of the {len(quantum)} quantum arms and {late_c} of "
+                f"the {_arm_count(len(others), 'other arm')} start late. The shares are not "
+                "equal, because the other arms are too few to be split like the quantum arms, "
+                "so a late start is more frequent on one side, and a difference that comes "
+                "from starting later is not separated from the difference between the "
+                "sources."
+            )
+        )
+        texts.append(
+            f"A matched set of the {mode} arms of this study has {len(quantum)} quantum arms, "
+            f"more than there are cards, so it is sent in waves. A wave holds {cards} quantum "
+            "arms and the same share of the set's other arms, both taken in the set's arm "
+            f"order (next paragraph): {waves_text}. The arms of a wave are started together, "
+            "at the moment each of its quantum arms has a card, so a later wave starts when "
+            "replies of the wave before it have freed the cards it needs, and a control arm "
+            "of a later wave starts with the quantum arm of its wave. A reply of a later wave "
+            "starts later than the first replies "
+            f"of its set, by about the time one reply takes. {balance} One set of such arms "
+            "runs at a time."
+        )
+    return " ".join([opening, *texts])
 
 
 def creative_sentence(config: StudyConfig) -> str:
@@ -195,34 +273,6 @@ def seed_sentence(config: StudyConfig) -> str:
         "not reused as one uniform stream for every prompt. The told cells of a prompt are "
         "therefore separate draws on a seeded arm, as they are on a quantum arm. The seed has "
         "no attempt number: a reply that is generated again is sent with the same seed."
-    )
-
-
-def told_cells_sentences(config: StudyConfig) -> tuple[str, str]:
-    """What the "Sample size" section says about told cells: in its text, and under its table.
-
-    The variance bound counts the told cells of a seeded run as one value on
-    the control side (``cards/power.sd_bound``). In a study without a
-    conditioning block that is a fact of the seeds. In a study with one the
-    told cells have seeds of their own, and the bound is only cautious.
-    """
-    if config.conditioning is None:
-        return (
-            "Told cells do the same on the quantum side only: the told cells of a seeded run "
-            "share one seed for each prompt and repetition, so the variance bound counts them "
-            "as one value on the control side.",
-            "The variance bound takes every reply of the quantum arm as independent and counts "
-            "the told cells of a seeded run as one value. Under those two facts it is the "
-            "largest variance a bounded outcome can have.",
-        )
-    return (
-        "Told cells do the same: each told cell of a prompt is a separate draw on every arm, "
-        "because the told condition is part of a seeded arm's seed. The variance bound still "
-        "counts the told cells of a seeded run as one value on the control side, which can "
-        "only overstate the variance.",
-        "The variance bound takes every reply of the quantum arm as independent and counts "
-        "the told cells of a seeded run as one value, although they are separate draws. It "
-        "is therefore at least the largest variance a bounded outcome can have.",
     )
 
 
@@ -391,8 +441,14 @@ _PAIRED_TEST = "paired_permutation"
 #: here, beside the template that prints them.
 _TEST_TEXT: Mapping[str, str] = {
     "paired_permutation": (
-        "Paired permutation test on the mean difference. The arm labels are swapped "
-        "within each prompt, so the prompt is the unit of analysis"
+        "Permutation test on the mean difference between the two sides. In a matched set "
+        "(prompt, repetition and told cell) the value of a side is the mean of the values "
+        "its arms have, and a set is analysed when each side has at least one. The arm "
+        "labels are permuted within each prompt: every way to call as many of a prompt's "
+        "arms quantum as the comparison has quantum arms is equally likely under the null "
+        "hypothesis, and one is drawn for each prompt and applied to all its sets. The "
+        "prompt is the unit of analysis, and the test is exact up to its Monte Carlo "
+        "estimate, whatever the distribution of the outcome"
     ),
     "ks_two_sample": (
         "Two-sample Kolmogorov–Smirnov test on the token sampling residuals, pooled per side"
@@ -418,8 +474,11 @@ _UNREACHABLE_TEXT: Mapping[str, str] = {
     "positive_control_absent": "no positive control is available",
     "below_n_floor": "too few prompts to reach significance at any effect size",
     "control_cannot_fail": (
-        "fewer prompts than the seed-against-seed control is asked for, "
-        "so the hypothesis is invalid"
+        "fewer prompts than the check of replicate arms is asked for, so the hypothesis is invalid"
+    ),
+    "no_replicates": (
+        "the comparison has one arm on each side, so the check of replicate arms cannot be "
+        "made and the hypothesis is invalid"
     ),
 }
 #: An endpoint's place in a designed study, as the card list prints it. An
@@ -517,15 +576,15 @@ def _hypothesis_row(hypothesis: HypothesisPlan, contrast: Contrast, claim: str) 
         "cell": f"{hypothesis.model} · {hypothesis.sampling}",
         "quantum": _arms(contrast.a),
         "seeded": _arms(contrast.b),
-        "compared_with": "the per-prompt mean of" if paired else "the pooled tokens of",
+        "side": "the mean of" if paired else "the pooled tokens of",
         "test": _TEST_TEXT[hypothesis.test],
         "sided": _SIDED_TEXT[hypothesis.sided],
         "margin": "none"
         if hypothesis.margin is None
         else f"±{hypothesis.margin:g}, {_MARGIN_SOURCE_TEXT[hypothesis.margin_source]}",
         "planned": (
-            f"{hypothesis.planned_units} prompts, {hypothesis.planned_pairs} paired values "
-            "(prompt, repetition and told cell)"
+            f"{hypothesis.planned_units} prompts, {hypothesis.planned_pairs} matched sets "
+            "(prompt, repetition and told cell) with one value for each arm"
             if paired
             # What the completeness of a pooled test is counted on
             # (``cards.design.in_planned_stream``).
@@ -560,7 +619,7 @@ def _detectable(hypothesis: HypothesisPlan) -> str | None:
         )
     if size.control_floor is not None and size.n < size.control_floor:
         return (
-            f"None: with {size.n} prompts it is not certain that the seed-against-seed control "
+            f"None: with {size.n} prompts it is not certain that the check of replicate arms "
             "can fail, so the analysis does not count it as passed and the hypothesis can only "
             f"resolve to invalid. At least {size.control_floor} prompts are needed."
         )
@@ -660,6 +719,36 @@ def _control_rows(config: StudyConfig, plan: StatisticalPlan) -> list[dict[str, 
                 f"{f' ({named})' if named else ''} is not available in this configuration. "
                 "The control is absent."
             )
+        quantum_pairs = [pair for pair in pairs if pair.kind == "quantum_vs_quantum"]
+        seed_pairs = [pair for pair in pairs if pair.kind == "seed_vs_seed"]
+        if not pairs:
+            check = (
+                "None. This comparison has one arm on each side, so no two arms are "
+                "replicates of one another, the check cannot be made, and every hypothesis "
+                "of this comparison resolves to invalid (row 3)."
+            )
+        else:
+            covered = [
+                text
+                for count, text in (
+                    (len(quantum_pairs), "of quantum arms"),
+                    (len(seed_pairs), "of control seeds"),
+                )
+                if count
+                for text in [f"{count} {'pair' if count == 1 else 'pairs'} {text}"]
+            ]
+            check = f"One check for each hypothesis, over {' and '.join(covered)}."
+            if not seed_pairs:
+                check += (
+                    " The comparison has no two control seeds, so no seed is checked against "
+                    "another: a difference that comes from the seed of its one control is not "
+                    "separated from the difference between the sources."
+                )
+            elif not quantum_pairs and len(source.a) == 1:
+                check += (
+                    " The comparison has one quantum arm, so no quantum arm is checked "
+                    "against another."
+                )
         rows.append(
             {
                 "cell": f"{model} · {sampling}",
@@ -668,6 +757,7 @@ def _control_rows(config: StudyConfig, plan: StatisticalPlan) -> list[dict[str, 
                 "seeded": _arms(source.b),
                 "negative": "; ".join(f"{_arms(pair.a)} vs {_arms(pair.b)}" for pair in pairs)
                 or "none",
+                "check": check,
                 "positive": positive,
                 "shifts": "; ".join(shifts),
             }
@@ -718,16 +808,26 @@ def _fixed_rules(plan: StatisticalPlan) -> list[dict[str, str]]:
         ),
         (
             "Negative-control family",
-            f"Holm–Bonferroni over {_tests(families.negative_control)}: every "
-            "seed-against-seed pair of every hypothesis. A pair whose test could not have "
-            "returned a p-value below the corrected level counts as a failed control.",
+            f"Holm–Bonferroni over {_tests(families.negative_control)}: one check of "
+            "replicate arms for each hypothesis whose comparison has replicate arms. A check "
+            "whose test could not have returned a p-value below the corrected level counts "
+            "as a failed control."
+            if families.negative_control
+            else "Empty: no comparison of this study has two arms of one source, so no check "
+            "of replicate arms can be made.",
+        ),
+        (
+            "Gaps between replicate arms",
+            "The gap between every two arms of one source is reported with its interval and "
+            "without a p-value. It is an estimate; no rule reads it.",
         ),
         ("Unavailable tests", plan.unavailable_family_rule),
         (
             "Confidence intervals",
-            f"{_percent(plan.ci_level)} for the mean difference of a paired test; "
-            f"{_percent(1 - 2 * plan.alpha)} for an equivalence test. The two tests on pooled "
-            "tokens report a statistic and no interval.",
+            f"{_percent(plan.ci_level)} for the mean difference of a paired test and for the "
+            "gap between two replicate arms, from the t distribution with a standard error "
+            f"clustered by prompt; {_percent(1 - 2 * plan.alpha)} for an equivalence test. "
+            "The two tests on pooled tokens report a statistic and no interval.",
         ),
         (
             "Resampling",
@@ -735,9 +835,11 @@ def _fixed_rules(plan: StatisticalPlan) -> list[dict[str, str]]:
             f"three numbers: {MIN_PERMUTATIONS}; {PERMUTATIONS_PER_LEVEL} times the number of "
             "difference tests divided by α, so that the smallest p-value a difference test "
             "can return is at most a twentieth of its corrected level; and "
-            f"{CONTROL_PERMUTATIONS_PER_LEVEL} times the number of seed-pair tests divided by "
-            "α, so that the smallest p-value a seed-pair test can return is at most half of "
-            f"its corrected level. {plan.bootstrap_replicates} bootstrap replicates for "
+            f"{CONTROL_PERMUTATIONS_PER_LEVEL} times the number of checks of replicate arms "
+            "divided by α (times the number of its pairs for the check of an MMD hypothesis, "
+            "which is read off the p-values of its pairs), so that the smallest p-value a "
+            "check can return is at most half of its corrected level. "
+            f"{plan.bootstrap_replicates} bootstrap replicates for "
             f"exploratory summaries; analysis random seed {plan.random_seed}.",
         ),
         ("Pairing", f"{plan.pairing}."),
@@ -828,14 +930,12 @@ def _design_context(
         confirmatory.setdefault(hypothesis.card_id, {}).setdefault(hypothesis.endpoint, []).append(
             hypothesis.id
         )
-    families = design.families
-    control_floor = (
-        power.control_floor(design.alpha, families.negative_control)
-        if families.negative_control >= 1
-        else None
-    )
     paired = [h for h in hypotheses if h.test == _PAIRED_TEST]
+    # The floors differ between comparisons with different numbers of arms, so
+    # each paired hypothesis is printed with its own.
+    floors = [h for h in paired if h.sample_size.control_floor is not None]
     selected = [cards[selection.card_id] for selection in config.cards]
+    without_check = [h.id for h in hypotheses if not h.negative_controls]
     return {
         "design": design,
         "hypotheses": [
@@ -875,11 +975,23 @@ def _design_context(
         ),
         "pooled": _arms([h.id for h in hypotheses if h.test != _PAIRED_TEST]),
         "pooled_count": sum(h.test != _PAIRED_TEST for h in hypotheses),
-        "control_floor": control_floor,
+        # "H3: 5" for each paired hypothesis that has a check; empty when none has.
+        "control_floors": "; ".join(f"{h.id}: {h.sample_size.control_floor}" for h in floors),
+        "n_floors": "; ".join(f"{h.id}: {h.sample_size.n_floor}" for h in paired),
         "paired_count": len(paired),
         "below_control_floor": _arms(
-            [h.id for h in paired if control_floor is not None and h.sample_size.n < control_floor]
+            [
+                h.id
+                for h in floors
+                if h.sample_size.control_floor is not None
+                and h.sample_size.n < h.sample_size.control_floor
+            ]
         ),
+        # The hypotheses whose comparison has one arm on each side: no check, so invalid.
+        "without_check": _arms(without_check),
+        "all_without_check": bool(hypotheses) and len(without_check) == len(hypotheses),
+        # Whether the told cell is part of a control's seed (a study that registers its entropy).
+        "told_in_seed": config.conditioning is not None,
         # Levels as the document prints them. ε keeps two decimals and a margin
         # its shortest form, as in the result sentences of the analysis.
         "levels": {
@@ -889,7 +1001,6 @@ def _design_context(
             "min_completeness": f"{design.min_completeness:.0%}",
             "reference_effect": f"{design.reference_effect:g}",
             "epsilon": None if epsilon is None else f"{epsilon:.2f}",
-            "n_floor": hypotheses[0].sample_size.n_floor if hypotheses else None,
         },
         "result_checks": _result_checks(),
     }
@@ -1107,7 +1218,6 @@ class Renderer:
             creative=creative_sentence(config),
             # Harness text, like the entropy paragraphs: printed as it is written.
             seed_rule=Markup(seed_sentence(config)),  # nosec B704
-            told_cells=[Markup(text) for text in told_cells_sentences(config)],  # nosec B704
             shared_cards=Markup(SHARED_CARDS_LIMIT),  # nosec B704
             schedule=(
                 [Markup(p) for p in schedule_paragraphs(config, plan, self.cards)]  # nosec B704

@@ -68,7 +68,7 @@ comparisons and cannot promise the identical pinned local pipeline.
 | D-12 | Apache-2.0 code, CC BY-SA 4.0 docs/prereg/results prose, CC BY 4.0 raw data. | [Publication](#preregistration-and-analysis) |
 | D-13 | Pseudonymous display name and random observer ID in localStorage; random host token. Observers have no accounts. People who launch runs do (amended November 2026): a username, a password and one linked api.entropic.science key, of which only the SHA-256 is stored. | [Supervision](#supervision) |
 | D-14 | Run-scoped BYO keys only in process memory; restart requires key resupply. | [Secrets](#storage-and-secrets) |
-| D-15 | A study with a `design` block is decided by a registered decision matrix. For such a study, exceeding the largest seed-pair difference is a reported flag (`above_seed_noise`), not a condition of a claim, and the negative-control gate is "no seed pair rejects after correction". This amends requirement FR-6.1 for designed studies only; a study without the block keeps the Study 1 plan and FR-6.1 unchanged. | [Designed studies](#designed-studies-d-15) |
+| D-15 | A study with a `design` block is decided by a registered decision matrix. For such a study, exceeding the largest gap between two replicate arms is a reported flag (`above_replicate_gaps`), not a condition of a claim, and the negative-control gate is one check that replicate arms (two seeds of a control, two quantum arms) do not differ after correction. This amends requirement FR-6.1 for designed studies only; a study without the block keeps the Study 1 plan and FR-6.1 unchanged. | [Designed studies](#designed-studies-d-15) |
 | D-16 | The harness checks every reply, token record, score and judgement as a run stores it, by rules that no study can change. A flag marks a sample and excludes nothing; exclusions stay with the four kinds of taint. A check that stops a run pauses it with a stored reason, and only the host goes on from there. | [Result checks](#result-checks-d-16) |
 | D-17 | A study may set the token limit of an eval (`cards[].overrides.max_tokens`) between the usual length of its replies and 64,000; unset, the card's own limit holds and the study keeps its bytes. The limit is one number per eval, the same for every arm, and part of the config hash. The recommended limits (standard, safe) are kept beside the cards, outside the card snapshot. | [Token limits](#token-limits-d-17) |
 
@@ -254,7 +254,7 @@ A study file may carry a `design` block: the outcomes that decide the study,
 the claim, the significance level, the positive control and the margins. The
 plan of such a study has one hypothesis per confirmatory outcome and compared
 (model, sampling preset) pair, and a script resolves each to one verdict
-under decision matrix version 1. The full contract is in
+under decision matrix version 2. The full contract is in
 `.\docs\ANALYSIS_PLAN.md` ("Designed studies"). This section records the
 decisions behind it.
 
@@ -262,36 +262,47 @@ decisions behind it.
 only if the effect survives the Holm correction and its magnitude exceeds the
 largest of the three seed-against-seed differences on the same statistic.
 The built-in Study 1 plan still applies that rule. A designed study does not:
-the quantum-against-control difference is taken against the mean of several
-seeded runs, while each seed pair compares two single runs, so the two
-magnitudes are not on one scale. A designed study may also have any number of
-seeded runs from two upward, where the Study 1 rule names three. In a
+the difference between the sources is taken between the means of the two
+sides, while a pair of seeds compares two single runs, so the two magnitudes
+are not on one scale. A designed study may also have any number of quantum
+arms and of seeded runs, where the Study 1 rule names one and three. In a
 designed study:
 
-- The seed-against-seed comparisons are a **gate**, not a yardstick. The
-  negative control of a hypothesis passes when every planned seed pair of its
-  comparison was computed on the outcome and none rejects after Holm
-  correction, in one family over every seed pair of every hypothesis. A
-  failed or missing seed control makes the hypothesis `invalid`.
-- A gate that cannot close is not a gate. A seed pair whose test ran too few
+- Three tests decide a hypothesis and nothing else does: the difference test
+  of all the quantum arms against all the controls (the arm labels permuted
+  within a prompt), the equivalence test against the registered margin, and
+  one check of replicate arms.
+- The comparison of replicate arms is a **gate**, not a yardstick. Arms that
+  ran the same pipeline on the same source (two seeds of a control, two
+  quantum arms) must not differ by more than chance. The negative control of
+  a hypothesis is one check, the largest gap between two such arms, in one
+  Holm family over the checks of all hypotheses (decision matrix version 2;
+  version 1 tested every seed pair on its own). A failed or missing check
+  makes the hypothesis `invalid`; a comparison with one arm on each side has
+  none.
+- A gate that cannot close is not a gate. A check that ran too few
   permutations to return a p-value below the corrected level passes whatever
-  the seeds do, and with too few prompts it is not certain that two seeds
-  that differ would fail. Such a control does not count as a pass: the
-  hypothesis is `invalid` with the reason `negative_control_cannot_fail`.
-  For the same reason the number of permutations is the largest of three
-  numbers: 10 000, 20 times the number of difference tests divided by α, and
-  2 times the number of seed-pair tests divided by α. A design whose paired
-  outcome plans fewer prompts than the control floor is reported by the
-  setup page as a blocking problem before launch.
-- Whether the estimate exceeds every seed-pair difference is still computed
-  and written beside the verdict as `above_seed_noise`. It is reported and
-  decides nothing.
+  the arms do, and with too few prompts it is not certain that arms that
+  differ would fail. Such a check does not count as a pass: the hypothesis
+  is `invalid` with the reason `negative_control_cannot_fail`. For the same
+  reason the number of permutations is the largest of three numbers: 10 000,
+  20 times the number of difference tests divided by α, and 2 times the
+  number of checks divided by α (times the pairs of a check that is read off
+  the p-values of its pairs). A design whose paired outcome plans fewer
+  prompts than the control floor is reported by the setup page as a blocking
+  problem before launch.
+- The gap of every pair of replicate arms is reported with its interval and
+  without a p-value. Whether the estimate exceeds every such gap is written
+  beside the verdict as `above_replicate_gaps`. Both are reported and decide
+  nothing.
 
 **What does not change.** A study without a `design` block keeps the Study 1
 plan, its claim rule, its bytes and its hashes
-(`.\backend\tests\test_legacy_bytes.py`). The contrasts of a designed study
-are those of the built-in plan; a design never changes which arms are
-compared, and comparisons are never pooled.
+(`.\backend\tests\test_legacy_bytes.py`). A design never changes which arms
+are compared, and comparisons are never pooled: a comparison is the arms of
+one model and sampling preset, and its source contrast holds all its quantum
+arms against all its controls. With one quantum arm that is the contrast of
+the built-in plan.
 
 **Decided with D-15.**
 
@@ -356,14 +367,15 @@ compared, and comparisons are never pooled.
 - **The variance bound counts what is independent.** The sample-size ratings
   rest on the largest variance a bounded outcome can have. Every reply of a
   quantum arm draws fresh entropy and counts as one value. The told cells of
-  a seeded run share one seed for each prompt and repetition, so on the
-  control side they count as one value, not three. (Since December 2026 a
-  study with a conditioning block puts the told condition into the seed, so
-  its told cells are separate draws; the bound still counts them as one,
-  which is only cautious.) With that bound the
-  experience-claim rate of Study 1 needs 24 repetitions, not the 20 of its
-  card, for its 30 prompts to be rated sufficient, and the designed form of
-  Study 1 runs it at 24.
+  a seeded run share one seed for each prompt and repetition in a study
+  without a conditioning block, so on the control side they count as one
+  value, not three. With that bound the experience-claim rate of Study 1
+  needs 24 repetitions, not the 20 of its card, for its 30 prompts to be
+  rated sufficient. A study with a conditioning block puts the told
+  condition into a control's seed, so its told cells are separate draws and
+  the bound counts them on both sides: (range / 2) · √(1 / (k · told cells ·
+  q) + 1 / (k · told cells · c)) for q quantum arms and c controls. The
+  designed form of Study 1 has the block and runs the probe at its own 20.
 - **Tainted samples decide nothing.** A sample marked as tainted never
   enters the clean analysis, also when every sample of an arm on an eval is
   tainted. The hypotheses that need that arm are then `unavailable`.

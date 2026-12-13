@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from itertools import combinations
 from typing import Any, Literal
 
@@ -22,7 +22,7 @@ from pydantic import (
     model_validator,
 )
 
-from qr_llm_evals.cards.arm_roles import control_pairs, controls_of
+from qr_llm_evals.cards.arm_roles import comparisons, control_pairs, controls_of
 from qr_llm_evals.cards.availability import CARD_ENDPOINTS, ENDPOINT_REQUIREMENTS
 from qr_llm_evals.cards.design_schema import PlanDesign
 from qr_llm_evals.cards.estimates import CardOverrides, tokens_per_arm
@@ -58,6 +58,52 @@ SPECIAL_TESTS = {
 }
 
 
+#: The comparison rule of a study with a ``design`` or a ``conditioning`` block
+#: (``StatisticalPlan.comparison_version``): all the quantum arms of a
+#: comparison against all its controls, the arm labels permuted within a
+#: prompt, binary outcomes tested the same way, and the pairs of replicate
+#: arms (seed against seed, quantum against quantum) reported as estimates.
+COMPARISON_VERSION: Literal[2] = 2
+#: The test a paired outcome is given under that rule, binary or not.
+PAIRED_TEST = "paired_permutation"
+#: The contrasts between two arms that should be replicates of one another.
+REPLICATE_KINDS: frozenset[str] = frozenset({"seed_vs_seed", "quantum_vs_quantum"})
+
+ContrastKind = Literal["source", "seed_vs_seed", "quantum_vs_quantum", "epsilon", "supervised"]
+
+
+def registers_comparison(data: Mapping[str, Any]) -> bool:
+    """Whether a study (as dumped JSON) is planned under :data:`COMPARISON_VERSION`.
+
+    A study with a ``design`` block or a ``conditioning`` block is. A study
+    with neither keeps the built-in plan it always had, byte for byte.
+    """
+    return data.get("design") is not None or data.get("conditioning") is not None
+
+
+def replicate_groups(pairs: Sequence[tuple[str, str]]) -> list[tuple[str, ...]]:
+    """The groups of arms that are replicates of one another, from their pairs.
+
+    ``pairs`` are the arms of the ``seed_vs_seed`` and ``quantum_vs_quantum``
+    contrasts of one comparison. Two arms belong to one group when a chain of
+    pairs joins them: the quantum arms of the comparison, and its controls of
+    one kind. The groups are in the order their first arm appears, and so are
+    the arms of a group.
+    """
+    groups: list[list[str]] = []
+    for a, b in pairs:
+        home = next((g for g in groups if a in g or b in g), None)
+        if home is None:
+            groups.append([a, b])
+            continue
+        other = next((g for g in groups if g is not home and (a in g or b in g)), None)
+        if other is not None:
+            home.extend(arm for arm in other if arm not in home)
+            groups.remove(other)
+        home.extend(arm for arm in (a, b) if arm not in home)
+    return [tuple(group) for group in groups]
+
+
 class _Frozen(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
@@ -79,7 +125,7 @@ class EndpointPlan(_Frozen):
 
 
 class Contrast(_Frozen):
-    kind: Literal["source", "seed_vs_seed", "epsilon", "supervised"]
+    kind: ContrastKind
     model: str
     sampling: str
     a: tuple[str, ...]
@@ -99,6 +145,15 @@ class StatisticalPlan(_Frozen):
     design: PlanDesign | None = Field(
         default=None,
         description="Set for a study with a design block; absent on a legacy plan.",
+    )
+    comparison_version: Literal[2] | None = Field(
+        default=None,
+        description=(
+            "Set for a study with a design or a conditioning block: every source contrast "
+            "holds all the quantum arms of a comparison against all its controls and is "
+            "tested by permuting the arm labels within a prompt. Absent on a plan of the "
+            "built-in rule (one contrast for each quantum arm, sign flips by prompt)."
+        ),
     )
     alpha: float = Field(default=0.05, ge=0.005, le=0.05)
     permutations: int = Field(default=2000, ge=2000)
@@ -160,6 +215,8 @@ class StatisticalPlan(_Frozen):
                 "a plan without a design must keep alpha 0.05, ci_level 0.90 and "
                 "pilot_quantile 0.95"
             )
+        if self.design is not None and self.comparison_version is None:
+            raise ValueError("a plan with a design names the comparison rule it was built under")
         return self
 
     # An archived legacy plan has no "design" key and its hash names its
@@ -169,7 +226,7 @@ class StatisticalPlan(_Frozen):
     @model_serializer(mode="wrap")
     def _omit_absent(self, handler: SerializerFunctionWrapHandler):  # type: ignore[no-untyped-def]
         data = handler(self)
-        for key in ("design", "pilot_quantile"):
+        for key in ("design", "pilot_quantile", "comparison_version"):
             if data.get(key) is None:
                 data.pop(key, None)
         return data
@@ -191,18 +248,31 @@ class StatisticalPlan(_Frozen):
     def from_config(cls, config: BaseModel, cards: Mapping[str, EvalCard]) -> StatisticalPlan:
         data = config.model_dump(mode="json")
         if data.get("design") is None:
-            return cls._legacy(data, cards)
+            return cls._legacy(data, cards, symmetric=registers_comparison(data))
         # Imported here: the projection is built on this module.
         from qr_llm_evals.cards.design import project
 
         return project(cls, data, cards)
 
     @classmethod
-    def _legacy(cls, data: Mapping[str, Any], cards: Mapping[str, EvalCard]) -> StatisticalPlan:
+    def _legacy(
+        cls,
+        data: Mapping[str, Any],
+        cards: Mapping[str, EvalCard],
+        *,
+        symmetric: bool = False,
+    ) -> StatisticalPlan:
         """The built-in Study 1 plan: the plan of every study without a design block.
 
         Its bytes are pinned (``backend/tests/test_legacy_bytes.py``). A designed
         study starts from the contrasts and card snapshots built here.
+
+        ``symmetric`` is the rule of a study with a ``design`` or a
+        ``conditioning`` block (:data:`COMPARISON_VERSION`): one source contrast
+        for each comparison, all its quantum arms against all its controls; the
+        pairs of quantum arms beside the pairs of seeds; a supervised arm
+        against all the unsupervised quantum arms; and the permutation test for
+        a binary outcome. Without it nothing here changes.
         """
         endpoints: list[EndpointPlan] = []
         snapshots = []
@@ -233,8 +303,8 @@ class StatisticalPlan(_Frozen):
                 test = {**SPECIAL_TESTS, **PRIMARY_TESTS}.get(
                     key,
                     "paired_binomial"
-                    if card.paired_stat == "paired_binomial"
-                    else "paired_permutation",
+                    if card.paired_stat == "paired_binomial" and not symmetric
+                    else PAIRED_TEST,
                 )
                 endpoints.append(
                     EndpointPlan(
@@ -280,7 +350,7 @@ class StatisticalPlan(_Frozen):
             baseline = [a for a in qrng if a["observer_mode"] == "unsupervised"]
 
             def add(
-                kind: Literal["source", "seed_vs_seed", "epsilon", "supervised"],
+                kind: ContrastKind,
                 a: tuple[str, ...],
                 b: tuple[str, ...],
                 epsilon: float | None = None,
@@ -294,9 +364,14 @@ class StatisticalPlan(_Frozen):
                         )
                     )
 
-            # Each quantum arm against its controls (``arm_roles``): the same-route
-            # controls of its path and observer mode, else the seeded arms above.
-            for a in baseline or qrng:
+            # The quantum arms against their controls (``arm_roles``): the same-route
+            # controls of their path and observer mode, else the seeded arms above.
+            # Under the symmetric rule the quantum arms that share their controls
+            # are one side; under the built-in rule each quantum arm is its own.
+            sides = comparisons(group, conditioning) if symmetric else []
+            for quantum, controls in sides:
+                add("source", tuple(a["id"] for a in quantum), tuple(c["id"] for c in controls))
+            for a in [] if symmetric else baseline or qrng:
                 add(
                     "source",
                     (a["id"],),
@@ -307,6 +382,10 @@ class StatisticalPlan(_Frozen):
                     add("seed_vs_seed", (a["id"],), (b["id"],))
             for a, b in control_pairs(group, conditioning):
                 add("seed_vs_seed", (a["id"],), (b["id"],))
+            # Quantum arms of one comparison are replicates, as two seeds are.
+            for quantum, controls in sides:
+                for a, b in combinations(quantum if controls else [], 2):
+                    add("quantum_vs_quantum", (a["id"],), (b["id"],))
             # A biased arm is held against the seeded arms; a cell without any
             # holds it against the controls of its unsupervised quantum arm.
             positive_side = prng or (
@@ -317,6 +396,9 @@ class StatisticalPlan(_Frozen):
                     add("epsilon", (a["id"],), tuple(p["id"] for p in positive_side), a["epsilon"])
             for a in qrng:
                 if a["observer_mode"] == "supervised":
+                    if symmetric:
+                        add("supervised", (a["id"],), tuple(b["id"] for b in baseline))
+                        continue
                     for b in baseline:
                         add("supervised", (a["id"],), (b["id"],))
 
@@ -339,6 +421,7 @@ class StatisticalPlan(_Frozen):
             ),
             endpoints=tuple(endpoints),
             contrasts=tuple(contrasts),
+            comparison_version=COMPARISON_VERSION if symmetric else None,
             supervised_exploratory=(
                 "intent_cosine",
                 "stouffer_z_windows",

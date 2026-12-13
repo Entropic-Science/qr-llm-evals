@@ -848,12 +848,6 @@ class StudyConfig(_Strict):
         for model, sampling in cells:
             cell = f"cell {model}/{sampling}"
             arms = [a for a in self.arms if a.model == model and a.sampling == sampling]
-            quantum = [a.id for a in arms if compared(a, "qrng")]
-            if len(quantum) != 1:
-                problems.append(
-                    f"{cell}: exactly one available unsupervised qrng arm is required, "
-                    f"found {quantum}"
-                )
             paths = sorted(
                 {path(a) for a in arms if a.source == "qrng" and a.availability == "available"}
             )
@@ -866,12 +860,18 @@ class StudyConfig(_Strict):
             kinds: dict[str, list[int | None]] = {}
             for control in controls(baseline, arms) if baseline is not None else []:
                 kinds.setdefault(control.source, []).append(control.study_seed)
-            if not any(len(s) >= 2 and len(set(s)) == len(s) for s in kinds.values()):
-                found = [seed for s in kinds.values() for seed in s]
+            # Any number of quantum arms and of controls, at least one of each. Two
+            # controls on one seed would be one reply twice, not two replicates.
+            found = [seed for s in kinds.values() for seed in s]
+            if not found:
                 problems.append(
-                    f"{cell}: at least two available unsupervised control arms of one kind on "
-                    f"the quantum arm's path with distinct seeds are required, found seeds "
-                    f"{found}"
+                    f"{cell}: at least one available unsupervised control arm on the quantum "
+                    "arms' path is required"
+                )
+            elif any(len(set(s)) != len(s) for s in kinds.values()):
+                problems.append(
+                    f"{cell}: control arms of one kind on the quantum arms' path must run on "
+                    f"distinct seeds, found seeds {found}"
                 )
             if epsilon is None:
                 continue

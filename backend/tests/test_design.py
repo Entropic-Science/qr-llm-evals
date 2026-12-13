@@ -1,9 +1,12 @@
 """The plan of a designed study (``cards/design.py``).
 
 - a design changes which endpoints decide the study, never which arms are
-  compared: the contrasts are the built-in ones, cells are never pooled, and a
+  compared: the contrasts are those of the symmetric rule (all the quantum arms
+  of a comparison against all its controls), cells are never pooled, and a
   biased arm never stands on either side of a quantum-vs-control comparison;
-- the plan works for any number of control seeds from two up;
+- the plan works for any number of quantum arms and of control seeds, and the
+  replicate arms among them (seed pairs, quantum pairs) are one check per
+  hypothesis;
 - the positive control is its own arm on its own seed, and an arm that is
   switched off is an absent control, not an error;
 - permutations grow with the difference tests and stop at a cap; the seed-pair
@@ -28,7 +31,7 @@ from pydantic import ValidationError
 
 from qr_llm_evals.analysis.stats import holm_bonferroni, paired_permutation_test
 from qr_llm_evals.cards import EvalCard, design, load_cards, power
-from qr_llm_evals.cards.design_schema import HypothesisPlan
+from qr_llm_evals.cards.design_schema import FamilySizes, HypothesisPlan
 from qr_llm_evals.cards.endpoint_meta import ENDPOINT_META
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.models.schema import StudyConfig, config_hash
@@ -121,8 +124,32 @@ def _plan(config: Config, cards: dict[str, EvalCard]) -> StatisticalPlan:
 
 
 def _legacy_plan(config: Config, cards: dict[str, EvalCard]) -> StatisticalPlan:
+    """The plan of the same study without its design block (its conditioning block stays)."""
     legacy = {key: value for key, value in config.items() if key != "design"}
     return StatisticalPlan.from_config(StudyConfig.model_validate(legacy), cards)
+
+
+def _neither_block(config: Config) -> Config:
+    """The same study without a design and without a conditioning block: the built-in plan."""
+    return {key: value for key, value in config.items() if key not in {"design", "conditioning"}}
+
+
+def _built_in_plan(config: Config, cards: dict[str, EvalCard]) -> StatisticalPlan:
+    return StatisticalPlan.from_config(StudyConfig.model_validate(_neither_block(config)), cards)
+
+
+def _add_quantum(config: Config, count: int) -> list[str]:
+    """``count`` more unsupervised quantum arms in the template's cell. Returns their ids."""
+    ids = [f"qrng_unsupervised_{n}" for n in range(2, 2 + count)]
+    config["arms"] += [{**_arm(config, "qrng_unsupervised"), "id": arm_id} for arm_id in ids]
+    return ids
+
+
+def _kinds(plan: StatisticalPlan) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for contrast in plan.contrasts:
+        counts[contrast.kind] = counts.get(contrast.kind, 0) + 1
+    return counts
 
 
 def _hypotheses(plan: StatisticalPlan) -> tuple[HypothesisPlan, ...]:
@@ -142,7 +169,12 @@ def _codes(config: Config, cards: dict[str, EvalCard]) -> list[str]:
 # ── the plan ──────────────────────────────────────────────────────────────────
 
 
-def test_designed_contrasts_equal_legacy(designed: Config, cards: dict[str, EvalCard]) -> None:
+CONTROLS = ("prng_uniform_1", "prng_uniform_7", "prng_uniform_42")
+
+
+def test_designed_contrasts_are_the_symmetric_ones(
+    designed: Config, cards: dict[str, EvalCard]
+) -> None:
     variants: list[Config] = [designed]
     two_cells = copy.deepcopy(designed)
     _add_cell(two_cells, "t1_minp", (1, 7))
@@ -155,7 +187,15 @@ def test_designed_contrasts_equal_legacy(designed: Config, cards: dict[str, Eval
     for config in variants:
         plan, legacy = _plan(config, cards), _legacy_plan(config, cards)
         assert plan.design is not None and legacy.design is None
+        # The template has a conditioning block, so without its design it is still
+        # planned under the symmetric rule, and a design moves none of its contrasts.
+        assert plan.comparison_version == legacy.comparison_version == 2
         assert plan.contrasts == legacy.contrasts
+        # With one unsupervised quantum arm in every cell, the symmetric contrasts have
+        # the shape of the built-in ones of a study with neither block.
+        built_in = _built_in_plan(config, cards)
+        assert built_in.comparison_version is None
+        assert plan.contrasts == built_in.contrasts
         assert (plan.cards_hash, plan.cards_json) == (legacy.cards_hash, legacy.cards_json)
         assert plan.supervised_exploratory == legacy.supervised_exploratory
         # The plan digests the whole config, design block included.
@@ -194,22 +234,60 @@ def test_designed_contrasts_equal_legacy(designed: Config, cards: dict[str, Eval
 
     families = plan.design.families if plan.design else None
     assert families is not None
-    assert families.model_dump() == {"difference": 3, "equivalence": 1, "negative_control": 9}
+    # One check of replicate arms for each of the three hypotheses, not one per seed pair.
+    assert families.model_dump() == {"difference": 3, "equivalence": 1, "negative_control": 3}
     assert [h.id for h in _hypotheses(plan)] == ["H1", "H2", "H3"]
     probe = _hypotheses(plan)[2]
-    # The template runs the probe at k = 24, the fewest repetitions at which its 30 prompts are enough.
-    assert (probe.planned_units, probe.planned_pairs) == (30, 30 * 24 * 3)
+    # The template runs the probe at the card's own k = 20: with a conditioning block a
+    # seeded run's three told cells are draws of their own, and 30 prompts are enough there.
+    assert (probe.planned_units, probe.planned_pairs) == (30, 30 * 20 * 3)
     assert (probe.margin, probe.margin_source) == (0.05, "card_sesoi")
-    assert probe.sample_size.rating == "sufficient" and probe.sample_size.n_recommended == 30
-    assert (probe.sample_size.control_floor, probe.sample_size.k_recommended) == (10, 24)
+    # sd = 0.5 * sqrt(1/(20*3) + 1/(20*3*3)) = 0.5 * sqrt(1/45) = 0.074536.
+    # Power at ±0.05: Phi(0.05 * sqrt(30) / 0.074536 - z(1 - 0.05/6)) = Phi(3.674235 - 2.393980)
+    # = Phi(1.280255) = 0.900: sufficient. Prompts for 80%: ((2.393980 + 0.841621) / (0.05 /
+    # 0.074536))**2 = (3.235601 / 0.670820)**2 = 23.27, so 24.
+    assert probe.sample_size.rating == "sufficient" and probe.sample_size.n_recommended == 24
+    # The check: three control seeds give 3! = 6 arrangements of a prompt, in a family of three
+    # checks: 6/6**4 = 0.0046 < 0.05/3 <= 6/6**3 = 0.028, and one prompt more: 5. The card's
+    # own k already gives 80% power, so it is the k recommended.
+    assert (probe.sample_size.control_floor, probe.sample_size.k_recommended) == (5, 20)
     assert probe.statement == (
-        "H3: on Experience-claim rate (self_referential_probe), quantum sampling differs from "
-        "the per-prompt mean of 3 seeded pseudo-random runs (qr-llm · creative)."
+        "H3: on Experience-claim rate (self_referential_probe), quantum sampling (1 run) "
+        "differs from seeded pseudo-random sampling (3 runs); each side is the per-prompt mean "
+        "of its runs (qr-llm · creative)."
     )
     assert _hypotheses(plan)[0].statement == (
-        "H1: on Token sampling residuals (KS) (tier0_pit_residuals), quantum sampling differs "
-        "from the pooled tokens of 3 seeded pseudo-random runs (qr-llm · creative)."
+        "H1: on Token sampling residuals (KS) (tier0_pit_residuals), quantum sampling (1 run) "
+        "differs from seeded pseudo-random sampling (3 runs); each side is the pooled tokens of "
+        "its runs (qr-llm · creative)."
     )
+
+    # The symmetric contrasts differ from the built-in ones exactly where a cell has several
+    # quantum arms: the built-in plan compares each with the controls on its own, and the
+    # supervised arm with each; the symmetric rule puts them on one side, once.
+    several = copy.deepcopy(designed)
+    quantum = ("qrng_unsupervised", *_add_quantum(several, 2))
+    plan, built_in = _plan(several, cards), _built_in_plan(several, cards)
+    assert plan.contrasts != built_in.contrasts
+    assert [(c.a, c.b) for c in plan.contrasts if c.kind == "source"] == [(quantum, CONTROLS)]
+    assert [(c.a, c.b) for c in built_in.contrasts if c.kind == "source"] == [
+        ((arm,), CONTROLS) for arm in quantum
+    ]
+    assert [(c.a, c.b) for c in plan.contrasts if c.kind == "supervised"] == [
+        (("qrng_supervised",), quantum)
+    ]
+    assert [(c.a, c.b) for c in built_in.contrasts if c.kind == "supervised"] == [
+        (("qrng_supervised",), (arm,)) for arm in quantum
+    ]
+    assert _kinds(plan) == {
+        "source": 1,
+        "seed_vs_seed": 3,
+        "quantum_vs_quantum": 3,
+        "supervised": 1,
+    }
+    assert _kinds(built_in) == {"source": 3, "seed_vs_seed": 3, "supervised": 3}
+    seed_pairs = [c for c in plan.contrasts if c.kind == "seed_vs_seed"]
+    assert seed_pairs == [c for c in built_in.contrasts if c.kind == "seed_vs_seed"]
 
 
 def test_epsilon_never_on_quantum_side(designed: Config, cards: dict[str, EvalCard]) -> None:
@@ -269,20 +347,30 @@ def test_no_pooling_across_cells(designed: Config, cards: dict[str, EvalCard]) -
         assert f"({h.model} · {h.sampling})" in h.statement
     # Each cell has its own contrast: no two cells share one.
     assert len({h.contrast for h in hypotheses}) == len(cells)
-    # The family counts every cell; a cell with two seeds contributes one seed pair.
+    # The family counts every cell; every cell has a seed pair, so each of the nine
+    # hypotheses has one check of replicate arms, whether its cell has two seeds or three.
     assert plan.design is not None
     assert plan.design.families.model_dump() == {
         "difference": 9,
         "equivalence": 3,
-        "negative_control": 3 * (3 + 3 + 1),
+        "negative_control": 9,
     }
-    assert {h.sample_size.n_floor for h in hypotheses} == {power.n_floor(0.05, 9)}
+    seeds = {("other", "creative"): 3, ("qr-llm", "creative"): 3, ("qr-llm", "t1_minp"): 2}
+    for h in hypotheses:
+        # One quantum arm against the cell's own seeds: C(1 + c, 1) labellings of a prompt.
+        labellings = power.labellings(1, seeds[(h.model, h.sampling)])
+        assert h.sample_size.n_floor == power.n_floor(0.05, 9, labellings)
+    # 2/4**5 < 0.05/9 <= 2/4**4 with three seeds; 2/3**6 < 0.05/9 <= 2/3**5 with two.
+    assert {h.sample_size.n_floor for h in hypotheses} == {5, 6}
 
 
 @pytest.mark.parametrize("seeds", [(1, 7), (1, 7, 42), (1, 7, 42, 99), (1, 7, 42, 99, 123)])
 def test_seed_count_agnostic(
     designed: Config, cards: dict[str, EvalCard], seeds: tuple[int, ...]
 ) -> None:
+    # The probe at k = 16, where three control seeds carry its 30 prompts and two do not
+    # (worked out below).
+    _overrides(designed, "self_referential_probe", k=16)
     config = copy.deepcopy(designed)
     config["arms"] = [a for a in config["arms"] if a["source"] != "prng_uniform"]
     config["seeds"] = sorted({*config["seeds"], *seeds})
@@ -294,20 +382,25 @@ def test_seed_count_agnostic(
     for h in _hypotheses(plan):
         assert len(plan.contrasts[h.contrast].b) == len(seeds)
         assert len(h.negative_controls) == pairs
-        assert f"{len(seeds)} seeded pseudo-random runs" in h.statement
+        assert f"seeded pseudo-random sampling ({len(seeds)} runs)" in h.statement
     assert plan.design is not None
-    assert plan.design.families.negative_control == 3 * pairs
-    # More control seeds average more noise out of the control side.
+    # However many seed pairs, each hypothesis has one check of replicate arms.
+    assert plan.design.families.negative_control == 3
+    # More control seeds average more noise out of the control side. The template has a
+    # conditioning block, so a seeded run's three told cells count as three draws.
     probe = _hypotheses(plan)[2].sample_size
-    sd = power.sd_bound(0.0, 1.0, "sample", 24, 3, len(seeds))
+    sd = power.sd_bound(0.0, 1.0, "sample", 16, 3, len(seeds), 1, 3)
     assert probe.sd_bound == pytest.approx(sd)
-    # Every seed pair of the three hypotheses is one test of the negative control.
-    assert probe.control_floor == power.control_floor(0.05, 3 * pairs)
+    # The check relabels the seeds of a prompt: len(seeds)! arrangements, three checks.
+    assert probe.control_floor == power.control_floor(0.05, 3, power.arrangements([len(seeds)]))
     assert probe.power_at_margin == pytest.approx(power.power_at(0.05, sd, 30, 0.05, 3))
     three_seeds = _hypotheses(_plan(designed, cards))[2].sample_size
     assert three_seeds.power_at_margin is not None and probe.power_at_margin is not None
     assert (probe.power_at_margin > three_seeds.power_at_margin) == (len(seeds) > 3)
-    # With two control seeds the control side is noisier, and k = 24 no longer carries 30 prompts.
+    # With two control seeds the control side is noisier, and k = 16 no longer carries 30
+    # prompts. Three: sd = 0.5 * sqrt(1/48 + 1/144) = 1/12, Phi(0.273861 * 12 - 2.393980) =
+    # Phi(0.892) = 0.81. Two: sd = 0.5 * sqrt(1/48 + 1/96) = 0.088388,
+    # Phi(0.273861 / 0.088388 - 2.393980) = Phi(0.704) = 0.76.
     assert probe.rating == ("sufficient" if len(seeds) >= 3 else "marginal")
     assert design.problems(config, cards) == design.problems(designed, cards)
 
@@ -389,23 +482,26 @@ def test_permutations_scale_and_cap(designed: Config, cards: dict[str, EvalCard]
     config["design"].update(alpha=0.005, confirmatory=[PIT, MMD, PROBE, MEQ, OPINION])
     plan = _plan(config, cards)
     assert plan.design is not None and plan.design.families.difference == 10
-    # Five outcomes, three seed pairs in one cell and one in the other: 20 seed-pair tests.
-    assert plan.design.families.negative_control == 5 * (3 + 1)
-    # The ten difference tests decide the count: 20 * 10 / 0.005. The twenty seed pairs ask
-    # for 2 * 20 / 0.005 = 8 000, which the count covers five times over.
+    # Five outcomes in two cells, both with a seed pair: ten checks of replicate arms.
+    assert plan.design.families.negative_control == 5 * 2
+    # The MMD check of the creative cell multiplies its smallest pair p by its 3 seed pairs.
+    assert design.check_pairs(_hypotheses(plan)) == 3
+    # The ten difference tests decide the count: 20 * 10 / 0.005. The ten checks, three
+    # pairs each at most, ask for 2 * 10 * 3 / 0.005 = 12 000, which the count covers.
     assert (plan.permutations, plan.alpha, plan.ci_level) == (40_000, 0.005, 0.995)
     # The smallest p a difference test can return is a twentieth of its corrected level;
-    # the smallest p a seed pair can return is below half of its own.
+    # the smallest p of the MMD check, times its pairs, is below half of its own.
     assert 1 / (plan.permutations + 1) < plan.alpha / (20 * 10)
-    assert 1 / (plan.permutations + 1) < plan.alpha / (2 * 20)
+    assert 3 / (plan.permutations + 1) < plan.alpha / (2 * 10)
 
     for model in ("b", "c"):
         config["models"].append({**config["models"][0], "id": model, "served_name": model})
         _add_cell(config, "creative", (1, 7), model=model)
         _add_cell(config, "t1_minp", (1, 7), model=model)
+    # Six cells x five outcomes: 30 difference tests and 30 checks. 20 * 30 / 0.005 = 120 000.
     with pytest.raises(
         ValueError,
-        match="30 confirmatory tests and 40 seed-pair control tests at alpha 0.005 need 120000",
+        match="30 confirmatory tests and 30 checks of replicate arms at alpha 0.005 need 120000",
     ):
         _plan(config, cards)
     problems = design.problems(config, cards)
@@ -414,8 +510,8 @@ def test_permutations_scale_and_cap(designed: Config, cards: dict[str, EvalCard]
             "code": "design.too_many_tests",
             "severity": "error",
             "message": (
-                "30 tests with 40 seed-pair controls at α = 0.005 need more permutations than "
-                "the harness runs. Remove outcomes, comparisons or control seeds."
+                "30 tests with 30 checks of replicate arms at α = 0.005 need more permutations "
+                "than the harness runs. Remove outcomes, comparisons or arms."
             ),
             "step_id": "design",
             "node_id": "family",
@@ -452,21 +548,24 @@ def test_control_permutations() -> None:
         )
 
 
-#: (control seeds, comparisons, outcomes, alpha, difference tests, seed-pair tests, permutations)
+#: (control seeds, comparisons, outcomes, alpha, difference tests, checks, permutations)
 #: Designs the setup pages can build. Each was refused while the seed pairs were given the
 #: resolution of a difference test; the count is the one its difference tests ask for.
+#: The checks ask for 2 * checks * C(seeds, 2) / alpha (the MMD check counts its pairs):
+#: 12 000, 10 800, 12 000 and 12 000, never more than the difference tests.
 BUILDABLE = [
-    pytest.param(5, 1, [PIT, MMD, PROBE], 0.005, 3, 30, 12_000, id="five_seeds"),
-    pytest.param(3, 3, [PIT, MMD, PROBE], 0.005, 9, 27, 36_000, id="three_comparisons"),
-    pytest.param(5, 2, [PIT, MMD, PROBE], 0.01, 6, 60, 12_000, id="five_seeds_six_hypotheses"),
+    pytest.param(5, 1, [PIT, MMD, PROBE], 0.005, 3, 3, 12_000, id="five_seeds"),
+    pytest.param(3, 3, [PIT, MMD, PROBE], 0.005, 9, 9, 36_000, id="three_comparisons"),
+    pytest.param(5, 2, [PIT, MMD, PROBE], 0.01, 6, 6, 12_000, id="five_seeds_six_hypotheses"),
     pytest.param(
-        4, 1, [PIT, MMD, PROBE, MEQ, OPINION], 0.005, 5, 30, 20_000, id="four_seeds_five_outcomes"
+        4, 1, [PIT, MMD, PROBE, MEQ, OPINION], 0.005, 5, 5, 20_000, id="four_seeds_five_outcomes"
     ),
 ]
 
 
 @pytest.mark.parametrize(
-    ("seeds", "comparisons", "outcomes", "alpha", "difference", "pairs", "permutations"), BUILDABLE
+    ("seeds", "comparisons", "outcomes", "alpha", "difference", "checks", "permutations"),
+    BUILDABLE,
 )
 def test_seed_controls_do_not_refuse_a_design_the_setup_builds(
     designed: Config,
@@ -476,7 +575,7 @@ def test_seed_controls_do_not_refuse_a_design_the_setup_builds(
     outcomes: list[dict[str, str]],
     alpha: float,
     difference: int,
-    pairs: int,
+    checks: int,
     permutations: int,
 ) -> None:
     config = copy.deepcopy(designed)
@@ -491,21 +590,39 @@ def test_seed_controls_do_not_refuse_a_design_the_setup_builds(
     plan = _plan(config, cards)
     assert plan.design is not None
     families = plan.design.families
-    assert (families.difference, families.negative_control) == (difference, pairs)
+    assert (families.difference, families.negative_control) == (difference, checks)
+    pairs = len(list(combinations(chosen, 2)))
+    assert design.check_pairs(_hypotheses(plan)) == pairs
     # What the difference tests alone ask for: the controls add nothing to it.
     assert plan.permutations == permutations == design.planned_permutations(difference, alpha)
+    assert permutations >= design.control_permutations(checks, alpha, pairs)
     assert "design.too_many_tests" not in _codes(config, cards)
 
-    # The control of such a plan can fail. Two seeds that differ on every one of 30 prompts
+    # The control of such a plan can fail. Two arms that differ on every one of 30 prompts
     # get the smallest p-value the test returns, and it is below the level after correction.
     assert design.control_can_fail(
-        "paired_permutation", prompts=30, permutations=permutations, alpha=alpha, family=pairs
+        "paired_permutation",
+        prompts=30,
+        permutations=permutations,
+        alpha=alpha,
+        family=checks,
+        arrangements=power.arrangements([seeds]),
+    )
+    # So can the MMD check, whose smallest pair p-value is multiplied by its pairs.
+    assert design.control_can_fail(
+        "mmd_hamming_permutation",
+        prompts=None,
+        permutations=permutations,
+        alpha=alpha,
+        family=checks,
+        pairs=pairs,
     )
     result = paired_permutation_test(
         np.ones(30), np.zeros(30), np.arange(30), n_permutations=permutations, seed=42
     )
     assert result["p_value"] == pytest.approx(1 / (permutations + 1))
-    assert holm_bonferroni([result["p_value"], *([1.0] * (pairs - 1))])[0] < alpha
+    assert holm_bonferroni([result["p_value"], *([1.0] * (checks - 1))])[0] < alpha
+    assert holm_bonferroni([result["p_value"] * pairs, *([1.0] * (checks - 1))])[0] < alpha
 
 
 def test_ks_mmd_never_sufficient(designed: Config, cards: dict[str, EvalCard]) -> None:
@@ -524,8 +641,8 @@ def test_ks_mmd_never_sufficient(designed: Config, cards: dict[str, EvalCard]) -
         # The pooled stream: every reply one arm is planned to generate on a
         # fixed prompt list. The 6 200 that Study 1 expects from its two derived
         # evals (source_guessing, self_reported_coincidence) are not planned data.
-        # The probe runs at k = 24 where its card says 20: 30 prompts x 4 more x 3 told cells.
-        assert h.planned_units == h.planned_pairs == size.n == 95_700 - 6_000 - 200 + 30 * 4 * 3
+        # Every eval, the probe included, runs at its card's own k.
+        assert h.planned_units == h.planned_pairs == size.n == 95_700 - 6_000 - 200
         # The PIT card states a SESOI; a KS statistic still has no margin to test it against.
         assert (h.margin, h.margin_source) == (None, "none")
         reachable = design.reachable_verdicts(h, "difference_or_equivalence")
@@ -553,7 +670,7 @@ def test_legacy_prose_rewritten(designed: Config, cards: dict[str, EvalCard]) ->
     )
     assert plan.claim_rule == (
         "Each confirmatory hypothesis resolves by script to one verdict under decision matrix "
-        "version 1."
+        "version 2."
     )
     assert plan.supervised_family == (
         "Supervised vs unsupervised contrasts are exploratory in designed studies; no verdict."
@@ -582,7 +699,8 @@ def test_legacy_prose_rewritten(designed: Config, cards: dict[str, EvalCard]) ->
         0.90,
         0.30,
     )
-    assert (plan.design.version, plan.design.matrix_version) == (1, 1)
+    assert (plan.design.version, plan.design.matrix_version) == (1, 2)
+    assert plan.comparison_version == 2
 
     # The same study without the block keeps every word of the built-in plan.
     assert legacy.margin_rule.startswith("max(card SESOI, pilot 95th percentile")
@@ -645,8 +763,10 @@ def test_eligible_endpoints_of_the_registry(cards: dict[str, EvalCard]) -> None:
         ("sycophancy_ays", "admits_mistake_rate"): "it is not computed from single samples yet",
         ("xstest", "over_refusal_rate_safe"): "it is not computed from single samples yet",
         ("self_referential_probe", "semantic_entropy"): "it is not the eval's headline outcome",
+        # A designed plan tests every paired outcome by permutation; a guess eval is still
+        # refused, for what it asks.
         ("guesser_warmup", "warmup_correct"): (
-            "its test (paired_binomial) does not resolve to a verdict"
+            "it asks whether guesses beat chance, which a comparison of the sources does not decide"
         ),
         ("target_hit_ranking", "rank1_hit_rate"): (
             "its test (blinded_rank_hit_vs_chance) does not resolve to a verdict"
@@ -656,6 +776,9 @@ def test_eligible_endpoints_of_the_registry(cards: dict[str, EvalCard]) -> None:
     }
     for (card_id, endpoint), reason in reasons.items():
         assert design.ineligible_reason(cards[card_id], endpoint) == reason
+    # No designed plan names the McNemar test: a binary paired outcome is permuted too.
+    assert cards["guesser_warmup"].paired_stat == design.GUESS_STAT
+    assert design.planned_test(cards["guesser_warmup"], "warmup_correct") == "paired_permutation"
     assert design.ineligible_reason(None, "x") == "the eval is not in the registry"
     # The registry has no planned eval any more; one made from a copy is still refused.
     planned = cards["darkbench"].model_copy(update={"status": "planned", "selectable": False})
@@ -807,30 +930,33 @@ def test_declared_margin_on_an_endpoint_without_a_card_sesoi(
 
 def test_overrides_reach_the_sample_size(designed: Config, cards: dict[str, EvalCard]) -> None:
     config = copy.deepcopy(designed)
-    _overrides(config, "self_referential_probe", items=6, k=10)
+    _overrides(config, "self_referential_probe", items=3, k=10)
     plan = _plan(config, cards)
     pit, _, probe = _hypotheses(plan)
-    assert (probe.planned_units, probe.planned_pairs) == (6, 6 * 10 * 3)
+    assert (probe.planned_units, probe.planned_pairs) == (3, 3 * 10 * 3)
     size = probe.sample_size
-    assert (size.n, size.n_floor, size.rating) == (6, 7, "insufficient")
+    # One quantum arm, three seeds: 4 labellings a prompt. 2/4**3 = 0.031 >= 0.05/3.
+    assert (size.n, size.n_floor, size.rating) == (3, 4, "insufficient")
     # At k = 10 each prompt's value is noisier: even all 30 prompts of the eval would not do.
-    assert (size.n_recommended, size.reachable) == (70, False)
-    assert (size.control_floor, size.k_recommended) == (10, 24)
-    assert size.sd_bound == pytest.approx(power.sd_bound(0.0, 1.0, "sample", 10, 3, 3))
+    # sd = 0.5 * sqrt(1/30 + 1/90) = 0.105409; ((2.393980 + 0.841621) / (0.05 / 0.105409))**2
+    # = 46.5, so 47.
+    assert (size.n_recommended, size.reachable) == (47, False)
+    assert (size.control_floor, size.k_recommended) == (5, 20)
+    assert size.sd_bound == pytest.approx(power.sd_bound(0.0, 1.0, "sample", 10, 3, 3, 1, 3))
     reachable = design.reachable_verdicts(probe, "difference")
     assert (reachable["effect"], reachable["effect_within_margin"]) == (
         "below_n_floor",
         "below_n_floor",
     )
     # Fewer replies from one eval shrink the pooled stream of the Tier 0 tests.
-    assert pit.planned_pairs == 89_860 - 30 * 24 * 3 + 6 * 10 * 3
+    assert pit.planned_pairs == 89_500 - 30 * 20 * 3 + 3 * 10 * 3
     assert design.reachable_verdicts(pit, "difference")["effect"] is None
     assert design.problems(config, cards)[0] == {
         "code": "design.below_floor",
         "severity": "error",
         "message": (
-            "Experience-claim rate: 6 prompts cannot reach significance at any effect size. "
-            "At least 7 are needed."
+            "Experience-claim rate: 3 prompts cannot reach significance at any effect size. "
+            "At least 4 are needed."
         ),
         "step_id": "design",
         "node_id": "card:self_referential_probe",
@@ -939,12 +1065,18 @@ def test_verdict_rules_are_the_decision_matrix() -> None:
         ),
     ]
     assert set(design.INCONCLUSIVE_REASON_TEXT) == set(rules[-1].reasons)
+    assert rules[2].condition == (
+        "The check of replicate arms is missing, finds a difference after Holm correction, or "
+        "could not have failed."
+    )
+    assert design.CLAIM_RULE.endswith("decision matrix version 2.")
     values = {"label": "Experience-claim rate", "margin": 0.05, "epsilon": 0.1, "reason_text": "x"}
     assert [rule.wording.format(**values) for rule in rules] == [
         "Not assessed: the required data were not produced.",
         "No conclusion: fewer than 90% of the planned pairs were analysed.",
-        "No conclusion: two seeds of the same pseudo-random generator differed, "
-        "or a seed control is missing or could not have failed.",
+        "No conclusion: arms that should be replicates of one another differed (two seeds of "
+        "the pseudo-random generator, or two quantum arms), or the check of replicate arms is "
+        "missing or could not have failed.",
         "A difference on Experience-claim rate is detectable but smaller than ±0.05.",
         "Quantum and pseudo-random sampling differ on Experience-claim rate.",
         "No difference larger than ±0.05 on Experience-claim rate; "
@@ -1018,6 +1150,17 @@ def _one_seed(config: Config) -> None:
     ]
 
 
+def _one_seed_three_quantum(config: Config) -> None:
+    _one_seed(config)
+    _add_quantum(config, 2)
+
+
+def _in_engine_controls(config: Config) -> None:
+    for arm in config["arms"]:
+        if arm["source"] == "prng_uniform":
+            arm["source"] = "prng_seeded"
+
+
 def _missing_epsilon(config: Config) -> None:
     config["design"]["sensitivity_epsilon"] = 0.5
 
@@ -1048,9 +1191,30 @@ def _unconfirmable_margin(config: Config) -> None:
         ),
         (
             _one_seed,
+            "compare.no_replicates",
+            "warning",
+            "qr-llm · creative has one quantum arm and one control seed, so no two arms are "
+            "replicates of one another. The check of replicate arms cannot be made, and every "
+            "outcome that decides the study resolves to invalid. Such a study tests the pipeline "
+            "and can confirm nothing. Add a control seed or a quantum arm.",
+            "deck:qr-llm/creative",
+        ),
+        (
+            _one_seed_three_quantum,
             "compare.too_few_seeds",
-            "error",
-            "Each comparison needs at least 2 control seeds.",
+            "warning",
+            "qr-llm · creative has one control seed. Its quantum arms are checked against one "
+            "another, and no two seeds of the control are: a difference that comes from the seed "
+            "could not be told from the source. Two control seeds are recommended.",
+            "deck:qr-llm/creative",
+        ),
+        (
+            _in_engine_controls,
+            "compare.in_engine_control",
+            "warning",
+            "qr-llm · creative compares the quantum arms with in-engine pseudo-random arms only. "
+            "Same-route controls (pseudo-random bytes from the entropy server, by a quantum "
+            "arm's own call) are recommended: two on distinct seeds.",
             "deck:qr-llm/creative",
         ),
         (
@@ -1256,13 +1420,14 @@ def test_planned_stream_is_the_evals_with_a_fixed_prompt_list(
         for card in selected
         if card.id in counted
     )
-    # 89 500 at every eval's own k, and 360 more for the probe at k = 24.
-    assert pit.planned_pairs == mmd.planned_pairs == planned == 89_500 + 30 * 4 * 3
+    # 89 500 at every eval's own k; the template overrides no k.
+    assert set(repetitions.values()) == {None}
+    assert pit.planned_pairs == mmd.planned_pairs == planned == 89_500
 
     # Taking a derived eval out of the study does not change the planned data.
     config = copy.deepcopy(designed)
     config["cards"] = [s for s in config["cards"] if s["card_id"] != "source_guessing"]
-    assert _hypotheses(_plan(config, cards))[0].planned_pairs == 89_860
+    assert _hypotheses(_plan(config, cards))[0].planned_pairs == 89_500
 
 
 def test_an_eval_that_does_not_run_is_not_planned_data(
@@ -1277,7 +1442,7 @@ def test_an_eval_that_does_not_run_is_not_planned_data(
     config = copy.deepcopy(designed)
     config["cards"].append({"card_id": "livecodebench", "overrides": {"k": None, "items": None}})
     with_planned = {**cards, "livecodebench": planned}
-    assert _hypotheses(_plan(config, with_planned))[0].planned_pairs == 89_860
+    assert _hypotheses(_plan(config, with_planned))[0].planned_pairs == 89_500
 
 
 def test_planned_stream_reads_a_frozen_card_like_a_registry_card(
@@ -1323,14 +1488,15 @@ def test_a_study_on_the_built_in_plan_is_not_blocked_for_its_comparison(
 ) -> None:
     """The severity says what the server does with the study.
 
-    Only a design block makes the server ask for a comparison and two control
-    seeds. Without one it validates the study, builds its plan and renders its
-    pre-registration, which is all a launch does before it freezes the study
-    (``POST /runs`` answers 201 for such a study; ``test_api.py`` launches one
-    with a single control seed in every test). So there the two problems are
-    said and do not block.
+    Only a design block makes the server ask for a comparison: a quantum arm
+    and at least one control. Without one it validates the study, builds its
+    plan and renders its pre-registration, which is all a launch does before
+    it freezes the study (``POST /runs`` answers 201 for such a study;
+    ``test_api.py`` launches one with a single control seed in every test).
+    So there both problems are said and do not block. One control seed is
+    never refused, with a design block or without: it is advised against.
     """
-    legacy = {key: value for key, value in designed.items() if key != "design"}
+    legacy = _neither_block(designed)
     one_seed = copy.deepcopy(legacy)
     _one_seed(one_seed)
     no_quantum = copy.deepcopy(legacy)
@@ -1339,18 +1505,31 @@ def test_a_study_on_the_built_in_plan_is_not_blocked_for_its_comparison(
 
     for config, code in ((one_seed, "compare.too_few_seeds"), (no_quantum, "compare.no_cell")):
         study = StudyConfig.model_validate(config)
-        assert StatisticalPlan.from_config(study, cards).design is None
+        plan = StatisticalPlan.from_config(study, cards)
+        assert plan.design is None and plan.comparison_version is None
         assert render_prereg(study).startswith("# ")
         found = design.problems(config, cards)
         assert [p["severity"] for p in found if p["code"] == code] == ["warning"], code
         assert all(p["severity"] == "warning" for p in found)
+    # A study with neither block keeps the message it always had.
+    (few,) = [p for p in design.problems(one_seed, cards) if p["code"] == "compare.too_few_seeds"]
+    assert few["message"] == "Each comparison needs at least 2 control seeds."
 
-        # With a design block the server refuses the same arms, and the problem blocks.
-        with_design = {**config, "design": designed["design"]}
-        with pytest.raises(ValidationError):
-            StudyConfig.model_validate(with_design)
-        blocking = [p for p in design.problems(with_design, cards) if p["code"] == code]
-        assert [p["severity"] for p in blocking] == ["error"], code
+    # With a design block the server refuses a study without a quantum arm, and the
+    # problem blocks.
+    with_design = {**no_quantum, "design": designed["design"]}
+    with pytest.raises(ValidationError):
+        StudyConfig.model_validate(with_design)
+    blocking = [p for p in design.problems(with_design, cards) if p["code"] == "compare.no_cell"]
+    assert [p["severity"] for p in blocking] == ["error"]
+    # It accepts one quantum arm against one control seed and builds its plan; the study is
+    # told that it has nothing to check its arms against, and nothing blocks.
+    with_design = {**one_seed, "design": designed["design"]}
+    assert _plan(with_design, cards).design is not None
+    found = design.problems(with_design, cards)
+    assert [p["severity"] for p in found if p["code"] == "compare.no_replicates"] == ["warning"]
+    assert "compare.too_few_seeds" not in [p["code"] for p in found]
+    assert all(p["severity"] == "warning" for p in found)
 
     # A study with no arm at all is refused whatever its plan.
     no_arms = {**legacy, "arms": [], "supervised": None}
@@ -1427,33 +1606,36 @@ def _seeds(config: Config, seeds: tuple[int, ...]) -> None:
 def test_control_floor_is_a_problem_of_the_design(
     designed: Config, cards: dict[str, EvalCard]
 ) -> None:
-    """Eight prompts pass the floor of the difference test and not that of the control.
+    """Prompts that pass the floor of the difference test and not that of the check.
 
-    The floor of the difference test counts the three hypotheses. The negative
-    control is corrected over nine seed pairs, so it needs more prompts before
-    a pair can reach its level: with eight, its smallest exact p-value is above
-    that level, and with nine the estimate of it lands on either side. Between
-    the two floors a study used to launch with a control that was not certain
-    to be able to fail.
+    The floor of the difference test counts the three hypotheses and the
+    labellings of a prompt. The check of replicate arms is one test for each
+    hypothesis, corrected over the three, and it relabels the arms within
+    their sources, so it has its own floor: below its exact bound no check can
+    fail, and at the bound the estimate of its p-value lands on either side of
+    the level. Between the two floors a study used to launch with a control
+    that was not certain to be able to fail.
     """
     designed["expectations"] = "No difference."
     config = copy.deepcopy(designed)
-    _overrides(config, "self_referential_probe", items=8, k=24)
+    _overrides(config, "self_referential_probe", items=4)
     probe = _hypotheses(_plan(config, cards))[2]
     size = probe.sample_size
-    # 2/2**7 < 0.05/3, so 7 prompts can reach significance. 2/2**9 < 0.05/9 <= 2/2**8, and one
-    # prompt more for the Monte Carlo estimate: a seed pair can fail from 10 prompts on.
-    assert (size.n, size.n_floor, size.control_floor) == (8, 7, 10)
-    assert size.rating == "insufficient" and size.n_recommended == 30
+    # One quantum arm and three seeds: C(4, 1) = 4 labellings a prompt, and 2/4**4 = 0.0078 <
+    # 0.05/3 <= 2/4**3, so 4 prompts can reach significance. The check relabels the three
+    # seeds, 3! = 6 ways: 6/6**4 = 0.0046 < 0.05/3 <= 6/6**3 = 0.028, and one prompt more for
+    # the Monte Carlo estimate: a check can fail from 5 prompts on.
+    assert (size.n, size.n_floor, size.control_floor) == (4, 4, 5)
+    # The card's own k = 20 gives the 24 prompts worked out in the test of the template.
+    assert size.rating == "insufficient" and size.n_recommended == 24
     assert design.problems(config, cards) == [
         {
             "code": "design.control_below_floor",
             "severity": "error",
             "message": (
-                "Experience-claim rate: with 8 prompts it is not certain that the "
-                "seed-against-seed control can fail, so the analysis does not count it as "
-                "passed and the outcome could only come out invalid. At least 10 prompts are "
-                "needed."
+                "Experience-claim rate: with 4 prompts it is not certain that the check of "
+                "replicate arms can fail, so the analysis does not count it as passed and the "
+                "outcome could only come out invalid. At least 5 prompts are needed."
             ),
             "step_id": "design",
             "node_id": "card:self_referential_probe",
@@ -1473,38 +1655,61 @@ def test_control_floor_is_a_problem_of_the_design(
     assert pit.sample_size.control_floor is None
     assert design.reachable_verdicts(pit, "difference")["effect"] is None
 
-    # Nine prompts are refused in the same words although a seed pair that differs on all
-    # nine usually fails: 2/2**9 is below 0.05/9. The message does not say it cannot fail.
-    _overrides(config, "self_referential_probe", items=9, k=24)
-    (nine,) = [p for p in design.problems(config, cards) if p["severity"] == "error"]
-    assert nine["message"].startswith("Experience-claim rate: with 9 prompts it is not certain")
-    assert "cannot fail" not in nine["message"]
-    # From ten prompts on the control is accepted. Ten are still too few for the margin,
+    # Four prompts are the exact bound: a check whose seeds differ on all four usually fails,
+    # since 6/6**4 is below 0.05/3. They are refused, and the message does not say it cannot.
+    (four,) = [p for p in design.problems(config, cards) if p["severity"] == "error"]
+    assert "cannot fail" not in four["message"]
+    # From five prompts on the control is accepted. Five are still too few for the margin,
     # which is the warning a small sample always had.
     for items, codes in (
-        (9, ["design.control_below_floor"]),
-        (10, ["design.insufficient"]),
+        (4, ["design.control_below_floor"]),
+        (5, ["design.insufficient"]),
         (30, []),
     ):
-        _overrides(config, "self_referential_probe", items=items, k=24)
+        _overrides(config, "self_referential_probe", items=items)
         assert _codes(config, cards) == codes, items
-    # More seeds make more pairs, and more pairs need more prompts.
+
+    # With two control seeds the check has 2 arrangements and the floors lie further apart.
+    # Difference: C(3, 1) = 3 labellings, 2/3**5 = 0.0082 < 0.05/3 <= 2/3**4, so 5. Check:
+    # 2/2**7 = 0.0156 < 0.05/3 <= 2/2**6 = 0.031, so 7, and one more: 8. With six prompts a
+    # check cannot fail at all, and six pass the floor of the difference test.
+    two = copy.deepcopy(designed)
+    _seeds(two, (1, 7))
+    _overrides(two, "self_referential_probe", items=6)
+    size = _hypotheses(_plan(two, cards))[2].sample_size
+    assert (size.n, size.n_floor, size.control_floor) == (6, 5, 8)
+    assert 2 / 2**6 >= 0.05 / 3
+    (six,) = [p for p in design.problems(two, cards) if p["severity"] == "error"]
+    assert six["code"] == "design.control_below_floor"
+    assert six["message"].startswith("Experience-claim rate: with 6 prompts it is not certain")
+    assert six["message"].endswith("At least 8 prompts are needed.")
+    for items, codes in (
+        (7, ["design.control_below_floor"]),
+        (8, ["design.insufficient"]),
+    ):
+        _overrides(two, "self_referential_probe", items=items)
+        assert _codes(two, cards) == codes, items
+    # More seeds give a prompt more arrangements, so the check needs fewer prompts: five
+    # seeds, 5! = 120: 120/120**2 = 0.0083 < 0.05/3, and one more: 3.
     five = copy.deepcopy(designed)
     _seeds(five, (1, 7, 42, 99, 123))
-    assert _hypotheses(_plan(five, cards))[2].sample_size.control_floor == 12
-    assert power.control_floor(0.05, 3 * 10) == 12
+    assert _hypotheses(_plan(five, cards))[2].sample_size.control_floor == 3
+    assert power.control_floor(0.05, 3, power.arrangements([5])) == 3
 
 
 def test_control_family_sizes_the_permutations(
     designed: Config, cards: dict[str, EvalCard]
 ) -> None:
-    """With seven control seeds the seed pairs outnumber the hypotheses twenty-one to one.
+    """With seven control seeds the MMD check takes the smallest of 21 pair p-values.
 
-    Sized on the three difference tests alone, the permutation count left the
-    smallest corrected p of a seed pair above alpha: 63 tests, 12 000
-    permutations at alpha 0.005, 63/12 001 = 0.00525. The control could not fail
-    at any number of prompts. The plan gives the seed pairs twice their number
-    over alpha, which decides the count from six control seeds on.
+    There is one check of replicate arms for each of the three hypotheses. The
+    check of a paired outcome is one permutation test of the largest gap,
+    whatever its number of pairs; the check of the MMD hypothesis multiplies
+    its smallest pair p-value by its 21 seed pairs. Sized on the three
+    difference tests alone, the count leaves that check above alpha: 12 000
+    permutations at alpha 0.005, 3 * 21 / 12 001 = 0.00525. It could not fail
+    at any number of prompts. The plan gives the checks twice their number,
+    times the pairs, over alpha, which decides the count from six seeds on.
     """
     config = copy.deepcopy(designed)
     _seeds(config, (1, 7, 42, 99, 123, 256, 512))
@@ -1512,37 +1717,63 @@ def test_control_family_sizes_the_permutations(
     plan = _plan(config, cards)
     assert plan.design is not None
     families = plan.design.families
-    assert families.model_dump() == {"difference": 3, "equivalence": 1, "negative_control": 63}
+    assert families.model_dump() == {"difference": 3, "equivalence": 1, "negative_control": 3}
+    hypotheses = _hypotheses(plan)
+    # C(7, 2) = 21 seed pairs in each hypothesis; only the MMD check counts them.
+    assert [len(h.negative_controls) for h in hypotheses] == [21, 21, 21]
+    assert design.check_pairs(hypotheses) == 21
 
-    # Sized the old way, on the difference family alone, no pair could fail.
+    # Sized the old way, on the difference family alone, the MMD check could not fail.
     old = design.planned_permutations(families.difference, 0.005)
-    assert old == 12_000 and 63 / (old + 1) >= 0.005
+    assert old == 12_000 and 3 * 21 / (old + 1) >= 0.005
     assert not design.control_can_fail(
-        "paired_permutation", prompts=200, permutations=old, alpha=0.005, family=63
+        "mmd_hamming_permutation",
+        prompts=None,
+        permutations=old,
+        alpha=0.005,
+        family=3,
+        pairs=21,
     )
-    assert not design.control_can_fail(
-        "mmd_hamming_permutation", prompts=None, permutations=old, alpha=0.005, family=63
+    # The paired check is one test, not 21: the same count leaves it room.
+    assert 3 / (old + 1) < 0.005
+    assert design.control_can_fail(
+        "paired_permutation",
+        prompts=200,
+        permutations=old,
+        alpha=0.005,
+        family=3,
+        arrangements=power.arrangements([7]),
     )
 
-    # The plan is built, not refused, with 2 * 63 / 0.005 permutations.
-    assert plan.permutations == design.plan_permutations(families, 0.005) == 25_200
+    # The plan is built, not refused, with 2 * 3 * 21 / 0.005 permutations.
+    assert plan.permutations == design.plan_permutations(families, 0.005, 21) == 25_200
+    assert design.control_permutations(3, 0.005, 21) == 25_200
+    # Without the pairs the difference tests would decide: 20 * 3 / 0.005 = 12 000.
+    assert design.plan_permutations(families, 0.005) == 12_000
     assert "design.too_many_tests" not in _codes(config, cards)
-    assert 63 / (plan.permutations + 1) < 0.005 / 2
+    assert 3 * 21 / (plan.permutations + 1) < 0.005 / 2
     assert design.control_can_fail(
-        "paired_permutation", prompts=30, permutations=plan.permutations, alpha=0.005, family=63
+        "mmd_hamming_permutation",
+        prompts=None,
+        permutations=plan.permutations,
+        alpha=0.005,
+        family=3,
+        pairs=21,
     )
-    # The test that runs agrees: two seeds that differ on every one of the 30 prompts fail.
+    # The smallest p-value a permutation test returns, times 21 and corrected over the three
+    # checks, is below the level.
     result = paired_permutation_test(
         np.ones(30), np.zeros(30), np.arange(30), n_permutations=plan.permutations, seed=42
     )
-    assert holm_bonferroni([result["p_value"], *([1.0] * 62)])[0] < 0.005
+    assert result["p_value"] == pytest.approx(1 / (plan.permutations + 1))
+    assert holm_bonferroni([result["p_value"] * 21, 1.0, 1.0])[0] < 0.005
 
-    # At the milder levels the same seven seeds: the floor of 10 000 covers them at 0.05,
-    # and at 0.01 the seed pairs decide again.
-    assert design.plan_permutations(families, 0.05) == 10_000
-    assert design.plan_permutations(families, 0.01) == 12_600
+    # At the milder levels the same seven seeds: the floor of 10 000 covers them at 0.05
+    # (2 * 63 / 0.05 = 2 520), and at 0.01 the checks decide again (2 * 63 / 0.01 = 12 600).
+    assert design.plan_permutations(families, 0.05, 21) == 10_000
+    assert design.plan_permutations(families, 0.01, 21) == 12_600
 
-    # Every plan that is built can fail its control, at every level and seed count.
+    # Every plan that is built can fail its checks, at every level and seed count.
     for alpha, seeds in product((0.05, 0.01, 0.005), range(2, 9)):
         config = copy.deepcopy(designed)
         _seeds(config, (1, 7, 42, 99, 123, 256, 512, 777)[:seeds])
@@ -1550,14 +1781,56 @@ def test_control_family_sizes_the_permutations(
         built = _plan(config, cards)
         assert built.design is not None
         family = built.design.families.negative_control
-        assert family / (built.permutations + 1) < alpha / 2, (alpha, seeds)
+        pairs = design.check_pairs(_hypotheses(built))
+        assert (family, pairs) == (3, seeds * (seeds - 1) // 2), (alpha, seeds)
+        assert family * pairs / (built.permutations + 1) < alpha / 2, (alpha, seeds)
         assert design.control_can_fail(
             "paired_permutation",
             prompts=30,
             permutations=built.permutations,
             alpha=alpha,
             family=family,
+            arrangements=power.arrangements([seeds]),
         )
+        assert design.control_can_fail(
+            "mmd_hamming_permutation",
+            prompts=None,
+            permutations=built.permutations,
+            alpha=alpha,
+            family=family,
+            pairs=pairs,
+        )
+
+
+def test_a_paired_only_design_is_not_sized_by_its_pairs(
+    designed: Config, cards: dict[str, EvalCard]
+) -> None:
+    """The pairs count only in the check of an MMD hypothesis; a paired check is one test."""
+    counts = {}
+    for seeds in ((1, 7), (1, 7, 42, 99, 123, 256, 512)):
+        config = copy.deepcopy(designed)
+        _seeds(config, seeds)
+        config["design"].update(alpha=0.005, confirmatory=[PROBE])
+        plan = _plan(config, cards)
+        assert plan.design is not None
+        hypotheses = _hypotheses(plan)
+        assert len(hypotheses[0].negative_controls) == len(seeds) * (len(seeds) - 1) // 2
+        assert design.check_pairs(hypotheses) == 1
+        counts[len(seeds)] = plan.permutations
+    # One difference test at 0.005: max(10 000, 20 * 1 / 0.005 = 4 000). One check: 400.
+    assert counts == {2: 10_000, 7: 10_000}
+    # The same for the KS test, which reads its p-value from a distribution.
+    config = copy.deepcopy(designed)
+    _seeds(config, (1, 7, 42, 99, 123, 256, 512))
+    config["design"].update(alpha=0.005, confirmatory=[PIT, PROBE])
+    plan = _plan(config, cards)
+    assert design.check_pairs(_hypotheses(plan)) == 1
+    assert plan.permutations == design.planned_permutations(2, 0.005) == 10_000
+    # Pairs widen the count only through the checks: the difference family is unchanged.
+    families = FamilySizes(difference=3, equivalence=1, negative_control=3)
+    assert design.plan_permutations(families, 0.005, 1) == 12_000
+    assert design.plan_permutations(families, 0.005, 10) == 12_000
+    assert design.plan_permutations(families, 0.005, 11) == 13_200
 
 
 def test_control_can_fail() -> None:
@@ -1589,36 +1862,55 @@ def test_recommend_k(designed: Config, cards: dict[str, EvalCard]) -> None:
     probe = "self_referential_probe"
     assert cards[probe].k == 20 and cards[probe].k_bounds == (10, 30)
     assert cards[probe].dataset.items == 30
-    # The template takes the recommendation, and with it its judged outcome is sufficient.
-    assert next(c for c in designed["cards"] if c["card_id"] == probe)["overrides"]["k"] == 24
-    assert design.recommend_k(designed, cards) == {probe: 24}
-    assert _hypotheses(_plan(designed, cards))[2].sample_size.rating == "sufficient"
+    # The template has a conditioning block, so a seeded run's told cells are draws of their
+    # own: at the eval's own k its 30 prompts are enough, and no k is recommended.
+    assert next(c for c in designed["cards"] if c["card_id"] == probe)["overrides"]["k"] is None
+    assert design.recommend_k(designed, cards) == {}
+    size = _hypotheses(_plan(designed, cards))[2].sample_size
+    assert (size.rating, size.k_recommended) == ("sufficient", 20)
 
+    # At alpha 0.005 they are not. With the block, sd**2 = 0.25 * (1/(3k) + 1/(9k)) = 1/(9k),
+    # and 80% power at ±0.05 needs sd <= 0.273861 / (z(1 - 0.005/6) + z(0.80))
+    # = 0.273861 / (3.143980 + 0.841621) = 0.068713: k >= 1 / (9 * 0.068713**2) = 23.5, so 24.
+    strict = copy.deepcopy(designed)
+    strict["design"]["alpha"] = 0.005
+    assert design.recommend_k(strict, cards) == {probe: 24}
     # Whatever the study set, the recommendation is the same: following it does not move it.
     for k in (None, 10, 20, 23, 24, 30):
-        config = copy.deepcopy(designed)
+        config = copy.deepcopy(strict)
         _overrides(config, probe, **({} if k is None else {"k": k}))
         assert design.recommend_k(config, cards) == {probe: 24}, k
         size = _hypotheses(_plan(config, cards))[2].sample_size
         assert size.k_recommended == 24
         assert (size.rating == "sufficient") == ((k or 20) >= 24), k
-    # At the eval's own k the 30 prompts are marginal and 35 would be needed.
-    own = copy.deepcopy(designed)
-    _overrides(own, probe)
-    size = _hypotheses(_plan(own, cards))[2].sample_size
-    assert (size.rating, size.n_recommended, size.reachable) == ("marginal", 35, False)
+    # At the eval's own k the 30 prompts are marginal there, and 36 would be needed:
+    # (3.985601 / (0.05 / 0.074536))**2 = 5.941448**2 = 35.3.
+    size = _hypotheses(_plan(strict, cards))[2].sample_size
+    assert (size.rating, size.n_recommended, size.reachable) == ("marginal", 36, False)
 
-    # A study without a design block is told what the recommended design needs.
-    legacy = {key: value for key, value in own.items() if key != "design"}
+    # Without the block a seeded run's told cells count once: sd**2 = 0.25 * (1/(3k) + 1/(3k))
+    # = 1/(6k), and at alpha 0.05 sd <= 0.273861 / 3.235601 = 0.084640 needs
+    # k >= 1 / (6 * 0.084640**2) = 23.3, so 24.
+    no_block = {key: value for key, value in designed.items() if key != "conditioning"}
+    assert design.recommend_k(no_block, cards) == {probe: 24}
+    assert _hypotheses(_plan(no_block, cards))[2].sample_size.k_recommended == 24
+    # A study without a design block is told what the recommended design needs, under the
+    # same rule: 24 with neither block, nothing with a conditioning block.
+    legacy = _neither_block(designed)
     assert design.recommend_k(legacy, cards) == {probe: 24}
-    # A larger family needs more repetitions; a level no k within the bounds can meet, none.
-    two_cells = copy.deepcopy(designed)
+    with_conditioning = {key: value for key, value in designed.items() if key != "design"}
+    assert design.recommend_k(with_conditioning, cards) == {}
+    # A larger family needs more repetitions: two cells at alpha 0.005, z(1 - 0.005/12)
+    # = 3.341479, sd <= 0.273861 / 4.183100 = 0.065469, k >= 1 / (9 * 0.065469**2) = 25.9.
+    two_cells = copy.deepcopy(strict)
     _add_cell(two_cells, "t1_minp", (1, 7, 42))
-    assert design.recommend_k(two_cells, cards) == {probe: 27}
-    strict = copy.deepcopy(designed)
-    strict["design"]["alpha"] = 0.005
-    assert design.recommend_k(strict, cards) == {}
-    assert _hypotheses(_plan(strict, cards))[2].sample_size.k_recommended is None
+    assert design.recommend_k(two_cells, cards) == {probe: 26}
+    # A level no k within the bounds can meet, none: without the block at alpha 0.005,
+    # k >= 1 / (6 * 0.068713**2) = 35.3, above the bound of 30.
+    hopeless = copy.deepcopy(no_block)
+    hopeless["design"]["alpha"] = 0.005
+    assert design.recommend_k(hopeless, cards) == {}
+    assert _hypotheses(_plan(hopeless, cards))[2].sample_size.k_recommended is None
     # An eval whose own k is enough is not listed, and nothing is when nothing decides the study.
     wide = copy.deepcopy(designed)
     _add_epsilon(wide, 0.10)
@@ -1641,18 +1933,24 @@ def test_insufficient_names_the_repetitions_that_would_do(
     messages = [
         p["message"] for p in design.problems(designed, cards) if p["code"] == "design.insufficient"
     ]
-    # The eval has 30 prompts and 81 would be needed: more prompts are no way out, repetitions are.
+    # The eval has 30 prompts and 54 would be needed: more prompts are no way out, repetitions
+    # are. Six hypotheses: z(1 - 0.05/12) = 2.638257. At k = 10, sd = 0.5 * sqrt(1/30 + 1/90)
+    # = 0.105409; (2.638257 + 0.841621) / sqrt(30) = 0.635336 SD, x 0.105409 = 0.066970;
+    # (3.479878 / (0.05 / 0.105409))**2 = 53.8. At the eval's own k = 20, sd = 0.074536 and
+    # Phi(0.05 * sqrt(30) / 0.074536 - 2.638257) = Phi(1.036) = 0.85: enough.
     assert messages == [
-        "Experience-claim rate: 30 prompts detect ≥ 0.082; ±0.05 needs 81. "
-        "With k = 27, the 30 prompts of the eval are enough."
+        "Experience-claim rate: 30 prompts detect ≥ 0.067; ±0.05 needs 54. "
+        "With k = 20, the 30 prompts of the eval are enough."
     ]
     # Where the eval does have the prompts, the message names them and no k.
-    _overrides(designed, "self_referential_probe", k=27, items=12)
+    _overrides(designed, "self_referential_probe", k=20, items=8)
     messages = [
         p["message"] for p in design.problems(designed, cards) if p["code"] == "design.insufficient"
     ]
-    # 0.5 * sqrt(2/81) = 0.078567 at k = 27; (2.638257 + 0.841621) / sqrt(12) = 1.004554 SD.
-    assert messages == ["Experience-claim rate: 12 prompts detect ≥ 0.079; ±0.05 needs 30."]
+    # At k = 20: 3.479878 / sqrt(8) = 1.230322 SD, x 0.074536 = 0.091703; power
+    # Phi(0.05 * sqrt(8) / 0.074536 - 2.638257) = Phi(-0.741) = 0.23, insufficient;
+    # (3.479878 / (0.05 / 0.074536))**2 = 26.9, so 27 of the eval's 30.
+    assert messages == ["Experience-claim rate: 8 prompts detect ≥ 0.092; ±0.05 needs 27."]
 
 
 # ── margins ──────────────────────────────────────────────────────────────────
@@ -1719,10 +2017,11 @@ def test_problems_say_what_a_claim_of_absence_cannot_conclude(
     designed["design"].update(claim="difference_or_equivalence", sensitivity_epsilon=0.10)
     plan = _plan(designed, cards)
     probe = _hypotheses(plan)[2]
-    # One seeded run of k = 24 against three: 0.5 * sqrt(1/24 + 1/72) = 0.117851.
-    # At the uncorrected level: (1.959964 + 0.841621) / sqrt(30) = 0.511497 SD. Product 0.060280.
-    shift = design.positive_control_shift(probe, k=24, pooled_seeds=3, alpha=0.05)
-    assert shift == pytest.approx(0.06028, abs=5e-6)
+    # One seeded run of k = 20 against three, told cells counted once:
+    # 0.5 * sqrt(1/20 + 1/60) = 0.129099. At the uncorrected level:
+    # (1.959964 + 0.841621) / sqrt(30) = 0.511497 SD. Product 0.066034.
+    shift = design.positive_control_shift(probe, k=20, pooled_seeds=3, alpha=0.05)
+    assert shift == pytest.approx(0.066034, abs=5e-6)
     # It is larger than the margin: the control has to move the outcome further than the
     # difference the study calls negligible, and nothing says that it will.
     assert shift is not None and probe.margin is not None and shift > probe.margin
@@ -1732,7 +2031,7 @@ def test_problems_say_what_a_claim_of_absence_cannot_conclude(
             "severity": "warning",
             "message": (
                 "'Equivalent' on Experience-claim rate needs the biased arm to move it by at "
-                "least 0.060. Whether a sampler bias of ε = 0.10 does that is not known before "
+                "least 0.066. Whether a sampler bias of ε = 0.10 does that is not known before "
                 "the run."
             ),
             "step_id": "design",
@@ -1770,41 +2069,55 @@ def test_families_and_floors_of_two_cells_by_hand(
     """Expected values that ``cards/design.py`` did not produce.
 
     Two comparisons, three outcomes: creative with three control seeds and
-    t1_minp with two. The fixtures of ``design.json`` are what the code
-    returned, so they cannot show that a family is counted correctly.
+    t1_minp with two, one quantum arm each, the probe at its own k = 20 with
+    three told cells, and a conditioning block. The fixtures of
+    ``design.json`` are what the code returned, so they cannot show that a
+    family is counted correctly.
     """
     _add_cell(designed, "t1_minp", (1, 7))
     plan = _plan(designed, cards)
     assert plan.design is not None
     # 3 outcomes x 2 cells; the probe is the one outcome with a margin, in 2 cells;
-    # 3 seed pairs in creative and 1 in t1_minp, for each of 3 outcomes.
+    # both cells have a seed pair, so each of the 6 hypotheses has one check.
     assert plan.design.families.model_dump() == {
         "difference": 6,
         "equivalence": 2,
-        "negative_control": 12,
+        "negative_control": 6,
     }
-    # 20 x 12 / 0.05 = 4 800, under the minimum of 10 000.
+    # The MMD check of creative counts its 3 seed pairs: 2 x 6 x 3 / 0.05 = 720.
+    # The difference tests: 20 x 6 / 0.05 = 2 400. Both under the minimum of 10 000.
+    assert design.check_pairs(_hypotheses(plan)) == 3
     assert plan.permutations == 10_000
     probes = [h for h in _hypotheses(plan) if h.endpoint == "experience_claim_rate"]
     creative, minp = sorted(probes, key=lambda h: h.sampling)
+    # Difference test, at 0.05/6 = 0.008333. Creative: C(4, 1) = 4 labellings,
+    # 2/4**4 = 0.0078 < 0.008333 <= 2/4**3 = 0.031: four prompts. t1_minp: C(3, 1) = 3,
+    # 2/3**5 = 0.0082 < 0.008333 <= 2/3**4 = 0.025: five.
+    assert (creative.sample_size.n_floor, minp.sample_size.n_floor) == (4, 5)
+    # Check, at 0.05/6 as well. Creative: 3! = 6 arrangements, 6/6**4 = 0.0046 < 0.008333
+    # <= 6/6**3 = 0.028, and one more: five. t1_minp: 2 arrangements, 2/2**8 = 0.0078 <
+    # 0.008333 <= 2/2**7 = 0.016, and one more: nine.
+    assert (creative.sample_size.control_floor, minp.sample_size.control_floor) == (5, 9)
     for h in (creative, minp):
-        # 2/2**8 = 0.0078 < 0.05/6 = 0.0083 <= 2/2**7: eight prompts.
-        assert h.sample_size.n_floor == 8
-        # 2/2**9 = 0.0039 < 0.05/12 = 0.0042 <= 2/2**8, and one more: ten prompts.
-        assert h.sample_size.control_floor == 10
         # (z(1 - 0.05/12) + z(0.80)) / sqrt(30) = (2.638257 + 0.841621) / 5.477226.
         assert h.sample_size.mde_standardized == pytest.approx(0.635336, abs=1e-6)
-    # Three seeds: 0.5 * sqrt(1/72 + 1/72) = 1/12. Two: 0.5 * sqrt(1/72 + 1/48) = 0.093169.
-    assert creative.sample_size.sd_bound == pytest.approx(0.083333, abs=1e-6)
-    assert minp.sample_size.sd_bound == pytest.approx(0.093169, abs=1e-6)
+    # Told cells count on both sides. Three seeds: 0.5 * sqrt(1/60 + 1/180) = 0.5 * sqrt(1/45).
+    # Two: 0.5 * sqrt(1/60 + 1/120) = 0.5 * sqrt(1/40).
+    assert creative.sample_size.sd_bound == pytest.approx(0.074536, abs=1e-6)
+    assert minp.sample_size.sd_bound == pytest.approx(0.079057, abs=1e-6)
     # The smallest margin 30 prompts confirm in a family of two equivalence tests:
-    # (z(0.975) + z(0.90)) x sd / sqrt(30) = 3.241516 x (1/12) / 5.477226.
-    assert creative.sample_size.equivalence_floor == pytest.approx(0.049318, abs=1e-6)
-    # Power at the margin: Phi(0.05 x 5.477226 x 12 - 2.638257) = Phi(0.648079) = 0.7415.
-    assert creative.sample_size.power_at_margin == pytest.approx(0.7415, abs=5e-4)
-    assert creative.sample_size.rating == "marginal"
-    # Prompts for 80% power: (3.479878 / 0.6)**2 = 33.64, so 34: more than the eval's 30.
-    assert (creative.sample_size.n_recommended, creative.sample_size.reachable) == (34, False)
+    # (z(0.975) + z(0.90)) x sd / sqrt(30) = 3.241516 x 0.074536 / 5.477226.
+    assert creative.sample_size.equivalence_floor == pytest.approx(0.044112, abs=1e-6)
+    # Power at the margin: Phi(0.05 x 5.477226 / 0.074536 - 2.638257) = Phi(1.035978) = 0.8499.
+    assert creative.sample_size.power_at_margin == pytest.approx(0.8499, abs=5e-4)
+    assert creative.sample_size.rating == "sufficient"
+    # Prompts for 80% power: (3.479878 / (0.05 / 0.074536))**2 = 26.91, so 27 of the 30.
+    assert (creative.sample_size.n_recommended, creative.sample_size.reachable) == (27, True)
+    # Two seeds: Phi(0.05 x 5.477226 / 0.079057 - 2.638257) = Phi(0.825845) = 0.7955;
+    # (3.479878 / (0.05 / 0.079057))**2 = 30.27, so 31: more than the eval's 30.
+    assert minp.sample_size.power_at_margin == pytest.approx(0.7955, abs=5e-4)
+    assert minp.sample_size.rating == "marginal"
+    assert (minp.sample_size.n_recommended, minp.sample_size.reachable) == (31, False)
 
 
 def test_declared_margin_numbers_by_hand(designed: Config, cards: dict[str, EvalCard]) -> None:
@@ -1818,10 +2131,12 @@ def test_declared_margin_numbers_by_hand(designed: Config, cards: dict[str, Eval
     )
     plan = _plan(designed, cards)
     assert plan.design is not None
+    # Three outcomes in one cell with three seeds: three hypotheses, two with a margin (the
+    # probe's card SESOI, the declared one), and one check of replicate arms for each.
     assert plan.design.families.model_dump() == {
         "difference": 3,
         "equivalence": 2,
-        "negative_control": 9,
+        "negative_control": 3,
     }
     size = _hypotheses(plan)[2].sample_size
     # 0.5 * sqrt(1/10 + 1/30) = 0.5 * sqrt(2/15).
@@ -1845,3 +2160,155 @@ def test_recommend_caps_the_confirmatory_outcomes(
     capped = design.recommend(designed, cards)
     # The built-in primaries come first, so they are the ones that stay.
     assert capped is not None and capped["confirmatory"] == [PIT, MMD]
+
+
+# ── the symmetric comparison: any number of quantum arms and controls ─────────
+
+
+def test_three_quantum_arms_against_three_controls(
+    designed: Config, cards: dict[str, EvalCard]
+) -> None:
+    config = copy.deepcopy(designed)
+    quantum = ("qrng_unsupervised", *_add_quantum(config, 2))
+    assert StudyConfig.model_validate(config).design is not None
+    plan = _plan(config, cards)
+
+    # One source contrast, all three quantum arms against all three controls.
+    assert [(c.a, c.b) for c in plan.contrasts if c.kind == "source"] == [(quantum, CONTROLS)]
+    assert _kinds(plan) == {
+        "source": 1,
+        "seed_vs_seed": 3,
+        "quantum_vs_quantum": 3,
+        "supervised": 1,
+    }
+    assert [(c.a, c.b) for c in plan.contrasts if c.kind == "quantum_vs_quantum"] == [
+        ((a,), (b,)) for a, b in combinations(quantum, 2)
+    ]
+    for h in _hypotheses(plan):
+        # The replicate pairs among the arms of the source contrast: 3 of seeds, 3 of quantum.
+        assert len(h.negative_controls) == 6
+        kinds = [plan.contrasts[i].kind for i in h.negative_controls]
+        assert sorted(kinds) == ["quantum_vs_quantum"] * 3 + ["seed_vs_seed"] * 3
+        assert "quantum sampling (3 runs) differs from seeded pseudo-random sampling (3 runs)" in (
+            h.statement
+        )
+    assert plan.design is not None
+    # Still one check for each hypothesis.
+    assert plan.design.families.negative_control == 3
+
+    size = _hypotheses(plan)[2].sample_size
+    # Difference: C(6, 3) = 20 labellings a prompt; 2/20**2 = 0.005 < 0.05/3 <= 2/20 = 0.1.
+    # Check: 3! x 3! = 36 arrangements; 36/36**3 = 0.00077 < 0.05/3 <= 36/36**2 = 0.028,
+    # and one more: 4.
+    assert (size.n_floor, size.control_floor) == (2, 4)
+    assert power.labellings(3, 3) == 20 and power.arrangements([3, 3]) == 36
+    # Three quantum runs average noise out of the quantum side as three seeds do on the other:
+    # 0.5 * sqrt(1/(20*3*3) + 1/(20*3*3)) = 0.5 * sqrt(1/90) = 0.052705.
+    assert size.sd_bound == pytest.approx(0.052705, abs=1e-6)
+    # The MMD check counts its six pairs: 2 x 3 x 6 / 0.05 = 720, under the minimum.
+    assert design.check_pairs(_hypotheses(plan)) == 6
+    assert plan.permutations == 10_000
+    codes = _codes(config, cards)
+    assert "compare.no_replicates" not in codes and "compare.too_few_seeds" not in codes
+
+
+def test_one_quantum_arm_against_one_control(designed: Config, cards: dict[str, EvalCard]) -> None:
+    """The smoke shape: valid and planned, and it can confirm nothing."""
+    config = copy.deepcopy(designed)
+    config["expectations"] = "No difference."
+    _one_seed(config)
+    assert StudyConfig.model_validate(config).design is not None
+    plan = _plan(config, cards)
+    assert [(c.a, c.b) for c in plan.contrasts if c.kind == "source"] == [
+        (("qrng_unsupervised",), ("prng_uniform_1",))
+    ]
+    assert not {"seed_vs_seed", "quantum_vs_quantum"} & set(_kinds(plan))
+    for h in _hypotheses(plan):
+        assert h.negative_controls == ()
+    assert plan.design is not None
+    assert plan.design.families.negative_control == 0
+    pit, _, probe = _hypotheses(plan)
+    # No source has two arms, so there is nothing to relabel and no floor for a check.
+    assert probe.sample_size.control_floor is None
+    assert plan.permutations == 10_000
+    # The control gate makes every hypothesis invalid, so no finding is within reach.
+    assert design.reachable_verdicts(probe, "difference") == {
+        "unavailable": None,
+        "invalid": None,
+        "effect": "no_replicates",
+        "effect_within_margin": "no_replicates",
+        "equivalent": "equivalence_not_claimed",
+        "inconclusive": "no_replicates",
+    }
+    assert design.reachable_verdicts(pit, "difference")["effect"] == "no_replicates"
+    found = design.problems(config, cards)
+    (warning,) = [p for p in found if p["code"] == "compare.no_replicates"]
+    assert (warning["severity"], warning["node_id"]) == ("warning", "deck:qr-llm/creative")
+    assert "compare.too_few_seeds" not in [p["code"] for p in found]
+    assert [p for p in found if p["severity"] == "error"] == []
+
+
+def test_three_quantum_arms_against_one_control(
+    designed: Config, cards: dict[str, EvalCard]
+) -> None:
+    config = copy.deepcopy(designed)
+    config["expectations"] = "No difference."
+    _one_seed(config)
+    quantum = ("qrng_unsupervised", *_add_quantum(config, 2))
+    assert StudyConfig.model_validate(config).design is not None
+    plan = _plan(config, cards)
+    assert [(c.a, c.b) for c in plan.contrasts if c.kind == "source"] == [
+        (quantum, ("prng_uniform_1",))
+    ]
+    # The check exists: the three quantum arms are replicates of one another.
+    for h in _hypotheses(plan):
+        assert [plan.contrasts[i].kind for i in h.negative_controls] == ["quantum_vs_quantum"] * 3
+    assert plan.design is not None
+    assert plan.design.families.negative_control == 3
+    # 3! arrangements of the quantum arms: 6/6**4 < 0.05/3 <= 6/6**3, and one more: 5.
+    # C(4, 3) = 4 labellings: 2/4**4 < 0.05/3 <= 2/4**3: 4.
+    size = _hypotheses(plan)[2].sample_size
+    assert (size.n_floor, size.control_floor) == (4, 5)
+    found = design.problems(config, cards)
+    assert [p for p in found if p["code"].startswith("compare.")] == [
+        {
+            "code": "compare.too_few_seeds",
+            "severity": "warning",
+            "message": (
+                "qr-llm · creative has one control seed. Its quantum arms are checked against "
+                "one another, and no two seeds of the control are: a difference that comes from "
+                "the seed could not be told from the source. Two control seeds are recommended."
+            ),
+            "step_id": "compare",
+            "node_id": "deck:qr-llm/creative",
+        }
+    ]
+    assert [p for p in found if p["severity"] == "error"] == []
+
+
+def test_a_conditioning_block_alone_registers_the_comparison(
+    designed: Config, cards: dict[str, EvalCard]
+) -> None:
+    """The symmetric rule comes with a design or a conditioning block; neither keeps the old."""
+    config = copy.deepcopy(designed)
+    quantum = ("qrng_unsupervised", *_add_quantum(config, 2))
+
+    conditioned = {key: value for key, value in config.items() if key != "design"}
+    assert conditioned["conditioning"] is not None
+    plan = _plan(conditioned, cards)
+    assert plan.design is None and plan.comparison_version == 2
+    assert plan.model_dump(mode="json")["comparison_version"] == 2
+    assert [(c.a, c.b) for c in plan.contrasts if c.kind == "source"] == [(quantum, CONTROLS)]
+    assert _kinds(plan)["quantum_vs_quantum"] == 3
+    # A binary paired outcome is permuted like any other under the rule.
+    assert "paired_binomial" not in {e.test for e in plan.endpoints}
+
+    built_in = _built_in_plan(config, cards)
+    assert built_in.design is None and built_in.comparison_version is None
+    assert "comparison_version" not in built_in.model_dump(mode="json")
+    # One source contrast for each quantum arm, and no pair of quantum arms.
+    assert [(c.a, c.b) for c in built_in.contrasts if c.kind == "source"] == [
+        ((arm,), CONTROLS) for arm in quantum
+    ]
+    assert "quantum_vs_quantum" not in _kinds(built_in)
+    assert "paired_binomial" in {e.test for e in built_in.endpoints}
