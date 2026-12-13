@@ -1660,7 +1660,7 @@ scheduled run adds `freezes_by_arm` and the sensitivity table
 
   A log file is a few hundred bytes per generated token (the candidate list is
   kept for the first token of a reply only) and is copied into the run's
-  `tier0.jsonl` when the reply finishes, so the engine-side files are
+  token records (`tier0.jsonl.zst`) when the reply finishes, so the engine-side files are
   duplicates afterwards. Remove old ones with a `systemd-tmpfiles` rule on the
   box, for example in `/etc/tmpfiles.d/qr-sampler-token-log.conf`:
 
@@ -1985,11 +1985,12 @@ nothing is deleted from it, so a run removed or quarantined in the live data
 by mistake is still there. What happens to a file that changed since the last
 night depends on what it is:
 
-- A file of JSON lines (`*.jsonl`: replies, token records, scores, judge
-  rows) is only ever appended to. The job compares the copy with the start of
-  the live file, byte for byte, and when they are equal it appends the new
-  lines to the copy. A token file that grows for weeks therefore costs its own
-  size once.
+- A file of JSON lines (`*.jsonl`: replies, scores, judge rows) is only ever
+  appended to, and so is the file of token records (`tier0.jsonl.zst`: JSON
+  lines in zstd frames, one frame appended for each reply). The job compares
+  the copy with the start of the live file, byte for byte, and when they are
+  equal it appends the new bytes to the copy. A token file that grows for
+  weeks therefore costs its own size once.
 - Any other file, and a file of JSON lines whose copy is **not** the start of
   the live file (it was rewritten, cut short or damaged), replaces its copy,
   and the copy's previous version is first moved to
@@ -2029,7 +2030,8 @@ changes nothing on the box. Do this after the pilot, after the full run, and
 before any maintenance on the box.
 
 Two options make the download smaller. `--study <study_id>` takes the runs of
-one study. `--slim` leaves out every `tier0.jsonl` and `*.eval`, which are
+one study. `--slim` leaves out the token records (`tier0.jsonl.zst`, and
+`tier0.jsonl` of a run made before December 2026) and every `*.eval`, which are
 most of the bytes, and names the archive `runs-slim-…`. A slim archive is not
 a backup of the study: the outcomes computed from the token records cannot be
 reproduced from it. Use it to work on the scores of a run on another machine,
@@ -2106,6 +2108,20 @@ so run it on the server or on a complete bundle.
 Disk space: the admin page shows the free space on the data volume and the
 space each account's runs use. A full thesis run is a few gigabytes; the copy
 doubles that.
+
+Nearly all the bytes of a run are its token records (`tier0.jsonl.zst`): about
+70 bytes for each generated token (68 measured on the canary of December 2026;
+the plain lines of a run made before that took 435).
+
+Memory of an analysis: an analysis loads the token records of its run and
+holds about 150 bytes a token (115 to 144 measured). While the test on token
+sequences runs it also holds the padded sequences twice: four bytes for each
+reply times the tokens of the longest reply. Measured on a run of 40 million
+tokens in six arms (29,400 replies, the longest of 16,000 tokens): 2.7 GB of
+token records on disk, 12 minutes to load them, 4.5 GB held and 8.6 GB at the
+peak. The server has about 14 GB free while the engine runs. Analyse a run
+that needs more while the engine is stopped, or on another machine from the
+complete bundle.
 
 ### Maintenance
 

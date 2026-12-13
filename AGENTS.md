@@ -265,6 +265,35 @@ cards/endpoint_meta.py      `descriptive` marks a headline outcome that is compu
 
 The group phase raises no flag, feeds no stop rule and excludes no sample.
 
+Where the token records sit (one row for each token of each reply; nearly all
+the bytes of a run and nearly all the memory of an analysis):
+
+```
+store/frames.py             layer 1: the file of token records, tier0.jsonl.zst: JSON lines in zstd
+                            frames, one frame for each append (a reply), each with a checksum, read
+                            whole or not at all. iter_token_rows reads the plain tier0.jsonl of a run
+                            made before December 2026 and then the frames. The two names are
+                            TOKEN_FILE_NAMES in store/paths.py
+tier0/table.py              layer 1, numpy only: TokenTable, the token records as one array for each
+                            field (COLUMN_KINDS names every field of Tier0Record, and a test
+                            compares the two). A slice shares its table's arrays
+tier0/endpoints.py          every measurement takes a table, or records that it turns into one, and
+                            computes on the columns
+analysis/endpoints.py       load_data builds one table for each arm; an eval's records are a slice
+                            of it, and _pooled gives the whole stream of an arm without a copy
+```
+
+A measurement on token records reads columns (`table.column(name)`,
+`table.present(name)`, `table.grouped()`). A loop over a table builds a record
+for each row and is for a handful of rows. The value and the order of the
+terms must be what a loop over the records gives, because the tables of a
+study without a `design` block are pinned byte for byte (invariant 9) and a
+float sum depends on the order of its terms: `backend/tests/test_token_table.py`
+holds every measurement to a reference written one record at a time, with
+exact equality. Whatever copies or leaves out token records by file name (the
+slim bundle, `scripts/pull-backup.sh --slim`, the append rule of
+`infra/qr-llm-evals-backup.py`) names both files.
+
 Nothing under `analysis/` reads a flag, a caution or a stop, and
 `backend/tests/test_docs_result_checks.py` fails if a module there starts to.
 A change to the catalogue (a kind, a rule, a threshold, a sentence, a list of

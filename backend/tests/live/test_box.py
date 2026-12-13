@@ -10,7 +10,6 @@ services, rejected envelopes and non-deterministic replays FAIL acceptance.
 from __future__ import annotations
 
 import faulthandler
-import json
 import secrets
 import sys
 from collections.abc import Iterator
@@ -159,12 +158,7 @@ def test_real_64_token_generation_per_arm(
             assert row.finish_reason in {"stop", "length"}
             # EOS before the requested 64-token cap is legitimate.
             assert 0 < row.usage.completion_tokens <= 64
-            records = [
-                json.loads(line)
-                for line in run_store.arm_card(arm.id, card.id)
-                .tier0_jsonl.read_text(encoding="utf-8")
-                .splitlines()
-            ]
+            records = list(run_store.iter_tier0_rows(arm.id, card.id))
             assert records, f"missing logprobs for {arm.id}"
             provenance = row.provenance
             assert provenance.pipeline_pinned

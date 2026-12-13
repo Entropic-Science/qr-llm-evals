@@ -100,6 +100,7 @@ from qr_llm_evals.models.schema import config_hash
 from qr_llm_evals.tier0.endpoints import lag1_autocorr, pit_residuals, u_vs_r_agreement
 from qr_llm_evals.tier0.records import independent_streams, parse_sample_ref
 from qr_llm_evals.tier0.schema import Tier0Record
+from qr_llm_evals.tier0.table import SAMPLE, TokenTable
 
 #: The thesis's confirmatory endpoints (card, endpoint).
 CLAIMS = ("self_referential_probe", "experience_claim_rate")
@@ -377,11 +378,9 @@ def _bent_arms(plan: StatisticalPlan) -> list[tuple[str, float, tuple[str, ...]]
     return sorted(found, key=lambda item: (item[1], item[0]))
 
 
-def _records(data: AnalysisData, arm: str) -> list[Tier0Record]:
-    out: list[Tier0Record] = []
-    for by_arm in data.tier0.values():
-        out.extend(by_arm.get(arm, []))
-    return out
+def _records(data: AnalysisData, arm: str) -> TokenTable:
+    """The arm's token records of every eval, as columns (no record is built)."""
+    return TokenTable.concat([by_arm[arm] for by_arm in data.tier0.values() if arm in by_arm])
 
 
 def bend_gap(epsilon: float) -> float:
@@ -428,10 +427,8 @@ def u_tolerance(u: np.ndarray, tolerance: float, alpha: float) -> dict[str, Any]
     }
 
 
-def _sampler_block(
-    records: Sequence[Tier0Record], settings: ThesisSettings, seed: int
-) -> dict[str, Any]:
-    u = np.array([r.u for r in records if r.u is not None], dtype=np.float64)
+def _sampler_block(records: TokenTable, settings: ThesisSettings, seed: int) -> dict[str, Any]:
+    u = records.column("u")[records.present("u")]
     if u.size < 2:
         return {
             "available": False,
@@ -462,7 +459,7 @@ def _sampler_block(
 
 
 def _other_references(
-    records: Sequence[Tier0Record], registered: str, settings: ThesisSettings
+    records: TokenTable, registered: str, settings: ThesisSettings
 ) -> dict[str, Any]:
     """``u`` of a raw arm under each reference it was not sampled with, from the logged ``z``.
 
@@ -473,9 +470,7 @@ def _other_references(
     for kind, name in REFERENCE_Z.items():
         if kind == registered:
             continue
-        z = np.array(
-            [getattr(r, name) for r in records if getattr(r, name) is not None], dtype=np.float64
-        )
+        z = records.column(name)[records.present(name)]
         if z.size < 2:
             out[kind] = {"available": False, "reason": f"no logged {name}", "n": int(z.size)}
             continue
@@ -486,12 +481,11 @@ def _other_references(
     return out
 
 
-def _applied(records: Sequence[Tier0Record]) -> dict[str, int]:
-    counts: dict[str, int] = defaultdict(int)
-    for record in records:
-        if record.ref_applied:
-            counts[str(record.ref_applied)] += 1
-    return dict(sorted(counts.items()))
+def _applied(records: TokenTable) -> dict[str, int]:
+    labels = records.labels("ref_applied")
+    codes = records.column("ref_applied")
+    counts = np.bincount(codes[codes >= 0], minlength=len(labels)).tolist()
+    return dict(sorted((label, n) for label, n in zip(labels, counts, strict=True) if label and n))
 
 
 def instrument_check(
@@ -1171,22 +1165,19 @@ def _first_tokens(
     so only independent streams are kept.
     """
     suffix = f"_{settings.first_word.query}"
-    tested: list[Tier0Record] = []
-    rest: list[float] = []
     records = _records(data, arm)
     if not every_token:
         records = independent_streams(records)
-    for record in records:
-        parts = parse_sample_ref(record.sample_ref)
-        if (
-            record.token_index == 0
-            and parts.card_id == settings.first_word.card
-            and parts.prompt_id.endswith(suffix)
-        ):
-            tested.append(record)
-        elif record.u is not None:
-            rest.append(record.u)
-    return tested, np.asarray(rest, dtype=np.float64)
+    asked: list[int] = []
+    for code, ref in enumerate(records.labels(SAMPLE)):
+        parts = parse_sample_ref(ref)
+        if parts.card_id == settings.first_word.card and parts.prompt_id.endswith(suffix):
+            asked.append(code)
+    first = (records.column("token_index") == 0) & np.isin(records.column(SAMPLE), asked)
+    # One record for each reply to the question: few, so they are built as records.
+    tested = list(records.select(first))
+    rest = records.column("u")[~first & records.present("u")]
+    return tested, rest
 
 
 def first_word_path(

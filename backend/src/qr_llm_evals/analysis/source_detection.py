@@ -35,8 +35,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 from qr_llm_evals.analysis.stats import binomial_ci, bootstrap_ci
-from qr_llm_evals.tier0.endpoints import sample_features
-from qr_llm_evals.tier0.schema import Tier0Record
+from qr_llm_evals.tier0.endpoints import Records, sample_features
+from qr_llm_evals.tier0.table import TokenTable, as_table
 
 FloatArray = NDArray[np.float64]
 
@@ -311,7 +311,7 @@ def _auc(scores: FloatArray, labels: NDArray[np.bool_]) -> float:
 
 
 def observer_features(
-    records_by_completion: Mapping[str, Sequence[Tier0Record]],
+    records_by_completion: Mapping[str, Records],
     completions: Sequence[str],
 ) -> tuple[list[str], list[str], FloatArray]:
     """Feature matrix over the completions that have Tier-0 records.
@@ -322,8 +322,10 @@ def observer_features(
     rows: list[dict[str, float | int | None]] = []
     kept: list[str] = []
     for ref in completions:
-        seq = sorted(records_by_completion.get(ref, []), key=lambda r: r.token_index)
-        if seq:
+        found = records_by_completion.get(ref)
+        # In token order, whatever order the records were given in.
+        seq = as_table(found).grouped()[0] if found is not None else None
+        if seq is not None and len(seq):
             kept.append(ref)
             rows.append(sample_features(seq))
     names: list[str] = []
@@ -342,7 +344,7 @@ def observer_features(
 
 
 def outside_observer(
-    records_by_completion: Mapping[str, Sequence[Tier0Record]],
+    records_by_completion: Mapping[str, Records],
     labels_by_completion: Mapping[str, str],
     *,
     n_folds: int = DEFAULT_FOLDS,
@@ -483,15 +485,21 @@ def privileged_access(
     }
 
 
-def records_by_completion(
-    records_by_arm: Mapping[str, Sequence[Tier0Record]],
-) -> dict[str, list[Tier0Record]]:
-    """Group Tier-0 records of the judged card by ``sample_ref`` (= the completion id)."""
-    out: dict[str, list[Tier0Record]] = defaultdict(list)
+def records_by_completion(records_by_arm: Mapping[str, Records]) -> dict[str, TokenTable]:
+    """The token records of the judged card by ``sample_ref`` (= the completion id).
+
+    Each value is the sample's records in token order: a slice of the arm's
+    table, so nothing is copied for a run whose records are stored by sample.
+    """
+    out: dict[str, TokenTable] = {}
     for records in records_by_arm.values():
-        for record in records:
-            out[record.sample_ref].append(record)
-    return dict(out)
+        table, refs, bounds = as_table(records).grouped()
+        edges = bounds.tolist()
+        for i, ref in enumerate(refs):
+            part = table[edges[i] : edges[i + 1]]
+            # A sample is one arm's. Records of one sample under two arms are joined.
+            out[ref] = part if ref not in out else TokenTable.concat([out[ref], part])
+    return out
 
 
 def labels_by_completion(rows: Sequence[Mapping[str, Any]]) -> dict[str, str]:

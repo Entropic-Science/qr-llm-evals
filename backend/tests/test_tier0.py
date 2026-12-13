@@ -478,38 +478,6 @@ def test_a_sampler_log_shorter_than_the_reply_is_refused() -> None:
     assert len(acquire.build_records("ref", api[:5], SAMPLER_LOG)) == 5
 
 
-def test_shared_fields_set_keeps_records_equal_and_much_smaller() -> None:
-    import tracemalloc
-
-    api = [{"token": f"t{i}", "logprob": -0.5, "top_logprobs": []} for i in range(6)]
-    template = acquire.build_records("ref", api, SAMPLER_LOG)[1].model_dump()
-
-    def load(shared: bool, n: int = 4000) -> tuple[list[Tier0Record], float]:
-        pool: records.FieldsSetPool = {}
-        tracemalloc.start()
-        out = []
-        for i in range(n):
-            rec = Tier0Record.model_validate({**template, "token_index": i})
-            out.append(records.share_fields_set(rec, pool) if shared else rec)
-        size, _peak = tracemalloc.get_traced_memory()
-        tracemalloc.stop()
-        if shared:
-            assert len(pool) == 1, "one shape, one shared set"
-        return out, size / n
-
-    plain, plain_bytes = load(shared=False)
-    lean, lean_bytes = load(shared=True)
-    # nothing about a record changes: equality, dump and the fields that were set
-    assert lean == plain
-    assert lean[7].model_dump_json() == plain[7].model_dump_json()
-    assert lean[7].model_fields_set == plain[7].model_fields_set
-    assert lean[7].model_dump(exclude_unset=True) == plain[7].model_dump(exclude_unset=True)
-    # a copy gets its own set, so changing a copy cannot leak into its siblings
-    copy = lean[0].model_copy(update={"session_id": "s"})
-    assert copy.model_fields_set is not lean[1].model_fields_set
-    assert lean_bytes < plain_bytes / 3, (plain_bytes, lean_bytes)
-
-
 def test_a_half_written_last_row_is_ignored_but_a_broken_row_is_not(tmp_path: Path) -> None:
     lines = SAMPLER_LOG.read_text(encoding="utf-8").splitlines(keepends=True)
     # the engine is still writing a row for a token sampled after the reply ended

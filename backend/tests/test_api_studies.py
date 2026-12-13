@@ -262,7 +262,8 @@ async def test_analysis_results_bundle_and_withdrawal(tmp_path: Path) -> None:
             with tarfile.open(fileobj=io.BytesIO(slim_bytes), mode="r:") as archive:
                 slim_names = archive.getnames()
             assert f"{run.study_id}/SLIM.md" in slim_names
-            assert not [n for n in slim_names if n.endswith(("tier0.jsonl", ".eval"))]
+            left_out = ("tier0.jsonl", "tier0.jsonl.zst", ".eval")
+            assert not [n for n in slim_names if n.endswith(left_out)]
             unknown = await client.get(f"/api/studies/{run.study_id}/bundle.tar.zst?parts=x")
             assert unknown.status_code == 400
             bundle = await client.get(f"/api/studies/{run.study_id}/bundle.tar.zst")

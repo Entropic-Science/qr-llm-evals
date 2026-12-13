@@ -59,7 +59,7 @@ class TokenLogprob:
     bytes_: tuple[int, ...] | None = None
 
     def as_record(self) -> dict[str, Any]:
-        """Plain-JSON form for ``tier0.jsonl`` (``api_logprobs`` source)."""
+        """Plain-JSON form for the token records (``api_logprobs`` source)."""
         return {
             "token": self.token,
             "logprob": self.logprob,

@@ -170,24 +170,39 @@ def ends_mid_line(path: Path) -> bool:
         return False
 
 
-#: Damaged lines this process has logged, so a file that is read many times is named once.
+#: Damaged lines and frames this process has logged, so a file that is read many times is named once.
 _LOGGED_DAMAGE: set[tuple[str, int]] = set()
 _LOGGED_DAMAGE_LOCK = threading.Lock()
 
 
-def _note_damage(path: Path, lineno: int, unreadable: list[int] | None) -> None:
+def note_damage(
+    path: Path, position: int, unreadable: list[int] | None, *, frame: bool = False
+) -> None:
+    """Record a damaged line (its number) or a damaged frame (its byte offset) of ``path``.
+
+    The position goes to ``unreadable`` when the caller gave a list, and the
+    damage is logged once for each process, however often the file is read.
+    """
     if unreadable is not None:
-        unreadable.append(lineno)
-    key = (str(path), lineno)
+        unreadable.append(position)
+    key = (str(path), position)
     with _LOGGED_DAMAGE_LOCK:
         if key in _LOGGED_DAMAGE:
             return
         _LOGGED_DAMAGE.add(key)
+    if frame:
+        logger.warning(
+            "%s: the frame at byte %d cannot be read and was skipped; the rows it held are missing",
+            path,
+            position,
+            extra={"event": "store.damaged_frame", "path": str(path), "offset": position},
+        )
+        return
     logger.warning(
         "%s:%d: a line that cannot be read was skipped; the row it held is missing",
         path,
-        lineno,
-        extra={"event": "store.damaged_line", "path": str(path), "line": lineno},
+        position,
+        extra={"event": "store.damaged_line", "path": str(path), "line": position},
     )
 
 
@@ -213,7 +228,7 @@ def iter_jsonl(
                 continue
             if pending is not None:
                 # Another line follows: the one before was not the last.
-                _note_damage(path, pending, unreadable)
+                note_damage(path, pending, unreadable)
                 pending = None
             try:
                 row = json.loads(line)
@@ -325,6 +340,7 @@ __all__ = [
     "encode_line",
     "ends_mid_line",
     "iter_jsonl",
+    "note_damage",
     "read_json",
     "read_jsonl",
     "write_json",

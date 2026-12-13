@@ -69,7 +69,7 @@ async def test_provider_rows_byte_equal_to_thin(tmp_path: Path, arm_index: int) 
     finally:
         sample_context.reset(token)
     assert result.completion == thin_store.generations(arm.id, job.card.id)[0].output
-    for name in ("generations_jsonl", "tier0_jsonl"):
+    for name in ("generations_jsonl", "tier0_frames"):
         assert (
             getattr(thin_store.arm_card(arm.id, job.card.id), name).read_bytes()
             == getattr(bridge_store.arm_card(arm.id, job.card.id), name).read_bytes()

@@ -28,6 +28,7 @@ from qr_llm_evals.runner import EntropyStatus, RunControlError, RunnerConfig, St
 from qr_llm_evals.runner.repair import LOST_RECORDS, PARTIAL_RECORDS
 from qr_llm_evals.runner.scoring import TASK_SCORER
 from qr_llm_evals.store import RunStore
+from qr_llm_evals.store.frames import append_frame
 from qr_llm_evals.store.schema import ArmReadiness, EntropyHealth, ReadinessReport
 from stub_engine import Reply, StubEngine
 from test_card_gate import designed_study
@@ -346,15 +347,38 @@ def test_a_completed_reply_without_its_score_is_scored_when_the_run_is_resumed(
     assert len(_score_lines(rs)) == 12 and h.flag_kinds(rs) == {"truncated": 24}
 
 
-def test_a_reply_whose_token_records_were_not_stored_is_flagged_not_rebuilt(tmp_path: Path) -> None:
+def _token_rows(rs: RunStore) -> dict[str, list[dict[str, Any]]]:
+    """The stored token rows of the quantum arm, by sample, in stored order."""
+    by_sample: dict[str, list[dict[str, Any]]] = {}
+    for row in rs.iter_tier0_rows(QRNG, h.CARD):
+        by_sample.setdefault(row["sample_ref"], []).append(row)
+    return by_sample
+
+
+@pytest.mark.parametrize("lost", ["never_written", "write_cut"])
+def test_a_reply_whose_token_records_were_not_stored_is_flagged_not_rebuilt(
+    tmp_path: Path, lost: str
+) -> None:
+    """The records of a reply are one frame, so a crash leaves all of them or none.
+
+    A frame that was never written and a frame whose write was cut are the
+    same to the repair: the reply has no token records. It is flagged and
+    stays in the analysis, and no other reply loses a record.
+    """
     config, cards, rs, log_dir, last = _crashed_run(tmp_path)
     _drop_score(rs, last)
     _drop_flags(rs, last)
-    tier0 = rs.arm_card(QRNG, h.CARD).tier0_jsonl
-    lines = tier0.read_text(encoding="utf-8").splitlines(keepends=True)
-    kept = [line for line in lines if json.loads(line)["sample_ref"] != last]
-    assert len(lines) - len(kept) == 6
-    tier0.write_text("".join(kept), encoding="utf-8", newline="\n")
+    frames = rs.arm_card(QRNG, h.CARD).tier0_frames
+    before = _token_rows(rs)
+    assert list(before)[-1] == last and len(before[last]) == 6
+    if lost == "write_cut":
+        whole = frames.read_bytes()
+        frames.write_bytes(whole[: len(whole) - 40])
+    else:
+        frames.unlink()
+        for ref, rows in before.items():
+            if ref != last:
+                append_frame(frames, rows)
 
     engine = _resume(tmp_path, config, cards, rs, log_dir)
 
@@ -362,18 +386,23 @@ def test_a_reply_whose_token_records_were_not_stored_is_flagged_not_rebuilt(tmp_
     assert json.loads(_score_lines(rs)[-1])["sample_ref"] == last
     found = {f["kind"]: f["detail"] for f in h.flags(rs) if f["sample_ref"] == last}
     assert found == {"truncated": found["truncated"], "tier0_missing": LOST_RECORDS}
-    # The engine's log holds no raw log-probability, so nothing was made up for the sample.
-    assert all(row["sample_ref"] != last for row in rs.iter_tier0_rows(QRNG, h.CARD))
+    # The engine's log holds no raw log-probability, so nothing was made up for the sample,
+    # and the records of every other reply are read as they were.
+    after = _token_rows(rs)
+    assert last not in after and after == {ref: rows for ref, rows in before.items() if ref != last}
     assert rs.taints() == []
 
 
-def test_a_reply_whose_token_records_were_cut_is_tainted_and_scored(tmp_path: Path) -> None:
+def test_a_reply_whose_plain_token_records_were_cut_is_tainted_and_scored(tmp_path: Path) -> None:
+    """A run made before the frames: a plain file can end in the middle of a reply's rows."""
     config, cards, rs, log_dir, last = _crashed_run(tmp_path)
     _drop_score(rs, last)
     _drop_flags(rs, last)
-    tier0 = rs.arm_card(QRNG, h.CARD).tier0_jsonl
-    whole = tier0.read_bytes()
-    tier0.write_bytes(whole[: len(whole) - 40])  # the write of its last record was cut
+    files = rs.arm_card(QRNG, h.CARD)
+    plain = "".join(json.dumps(row) + "\n" for rows in _token_rows(rs).values() for row in rows)
+    files.tier0_frames.unlink()
+    # The write of the last record was cut.
+    files.tier0_jsonl.write_text(plain[: len(plain) - 40], encoding="utf-8", newline="\n")
 
     engine = _resume(tmp_path, config, cards, rs, log_dir)
 

@@ -611,5 +611,5 @@ def test_a_supervised_target_is_drawn_from_the_token_log_of_a_quantum_request(
     uniform = drawer(rs.run_id, "sess_1")
     assert 0.0 <= uniform < 1.0
     assert engine.request_ids[0].startswith("qrng_supervised/target_draws/")
-    rows = list(h.iter_jsonl(rs.arm_card("qrng_supervised", "target_draws").tier0_jsonl))
+    rows = list(rs.iter_tier0_rows("qrng_supervised", "target_draws"))
     assert len(rows) == 1 and rows[0]["u"] == uniform and rows[0]["is_fallback"] is False

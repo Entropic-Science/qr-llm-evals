@@ -22,10 +22,11 @@ from running:
 The copy of the run artifacts is paid-for data and only ever grows:
 
 * A file that is new is copied.
-* A file of JSON lines is only ever appended to. When the copy is the start
-  of the live file, the new lines are appended to the copy. Nothing else is
-  written, so a run of weeks costs its own size once.
-* Any other file that changed, and a file of JSON lines whose copy is *not*
+* A file of JSON lines is only ever appended to, and so is the file of token
+  records, which holds its lines in zstd frames (``*.jsonl.zst``). When the
+  copy is the start of the live file, the new bytes are appended to the copy.
+  Nothing else is written, so a run of weeks costs its own size once.
+* Any other file that changed, and an appended file whose copy is *not*
   the start of the live file (it was rewritten, cut short or damaged),
   replaces its copy, and the copy's previous version is first moved to
   ``changed-<stamp>/``. A damaged live file can therefore not silently
@@ -78,8 +79,9 @@ OPERATOR_ASSETS = Path("/var/lib/qr-llm-evals-assets/operator")
 KEEP = 60
 #: Free space the run copy always leaves on the disk it shares with the live data.
 MIN_FREE_BYTES = 50 * 2**30
-#: Files that are only ever appended to.
-APPEND_ONLY: tuple[str, ...] = (".jsonl",)
+#: Files that are only ever appended to: JSON lines, and JSON lines in zstd frames
+#: (the token records, nearly all the bytes of a run).
+APPEND_ONLY: tuple[str, ...] = (".jsonl", ".jsonl.zst")
 #: Files a writer renames into place when they are complete; never copied.
 TEMPORARY: tuple[str, ...] = (".tmp",)
 CHUNK = 4 * 2**20

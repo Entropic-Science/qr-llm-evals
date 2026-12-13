@@ -40,6 +40,7 @@ from qr_llm_evals.runner.tasks import (
     told_preamble,
 )
 from qr_llm_evals.store import Run, RunStore, Store
+from qr_llm_evals.store.frames import iter_frames
 from qr_llm_evals.store.schema import ReadinessReport
 from stub_engine import StubEngine, StubJudge
 
@@ -152,7 +153,7 @@ def _artifact_bytes(rs: RunStore) -> dict[str, bytes]:
     out: dict[str, bytes] = {}
     for arm in ARMS:
         d = rs.arm_card(arm, "stub_free")
-        for path in (d.generations_jsonl, d.tier0_jsonl, d.scores_jsonl("task")):
+        for path in (d.generations_jsonl, d.tier0_frames, d.scores_jsonl("task")):
             out[f"{arm}/{path.name}"] = path.read_bytes()
     return out
 
@@ -601,7 +602,7 @@ def _log_header(xargs: dict[str, object]) -> dict[str, object]:
 
 def test_generations_ask_for_the_token_log_and_read_it_back(tmp_path: Path) -> None:
     """With a log directory configured, every request carries the two log keys
-    and a log the engine wrote is what ``tier0.jsonl`` is built from."""
+    and a log the engine wrote is what the token records are built from."""
     log_dir = tmp_path / "token-log"
     log_dir.mkdir()
     seen: list[dict[str, object]] = []
@@ -650,8 +651,11 @@ def test_generations_ask_for_the_token_log_and_read_it_back(tmp_path: Path) -> N
     assert logged and all(r["u"] == 0.25 and r["cdf_hi"] == 0.5 for r in logged)
     # A field without a value has no key in the stored row: the token records are
     # nearly all the bytes of a run, and most records use few of their fields.
-    stored = rs.arm_card("qrng", "stub_free").tier0_jsonl.read_text(encoding="utf-8")
-    assert "null" not in stored
+    files = rs.arm_card("qrng", "stub_free")
+    stored = b"".join(iter_frames(files.tier0_frames)).decode("utf-8")
+    assert stored and "null" not in stored
+    # The records are written in frames, and no plain file beside them.
+    assert not files.tier0_jsonl.exists()
     assert {r["token_index"] for r in logged if r.get("top_entries")} == {0}
     # the other arm had no file: its records come from the API logprobs
     unlogged = list(rs.iter_tier0_rows("prng_seed_7", "stub_free"))

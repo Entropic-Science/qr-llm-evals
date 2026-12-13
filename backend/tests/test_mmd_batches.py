@@ -283,3 +283,36 @@ def test_padding_to_a_longer_study_changes_nothing_but_the_scale() -> None:
         wide_a, wide_b, pa, pb, n_permutations=400, seed=42, implementation="vendored"
     )
     assert result == _reference_test(wide_a, wide_b, pa, pb, 400, 42)
+
+
+def test_sequences_in_32_bits_give_the_same_test_and_are_pooled_once() -> None:
+    """The padded sequences of a study are its samples times its longest reply.
+
+    They are held in 32 bits and copied once into the pooled rows, also when
+    prompts are left out. Token ids are only compared, so the width changes no
+    number of the test.
+    """
+    rng = np.random.default_rng(5)
+    wide_a = rng.integers(0, 2**31 - 1, size=(30, 12), dtype=np.int64)
+    wide_b = wide_a.copy()
+    wide_b[:, 3:] = rng.integers(0, 50, size=(30, 9))
+    # Prompts p0 to p4 have six samples in each arm; "lonely" has one in arm B and is dropped.
+    prompts_a = np.array([f"p{i % 5}" for i in range(30)])
+    prompts_b = np.array([*(f"p{i % 5}" for i in range(29)), "lonely"])
+    narrow_a, narrow_b = wide_a.astype(np.int32), wide_b.astype(np.int32)
+
+    wide = mmd.mmd_hamming_permutation_test(wide_a, wide_b, prompts_a, prompts_b, 200, 3)
+    narrow = mmd.mmd_hamming_permutation_test(narrow_a, narrow_b, prompts_a, prompts_b, 200, 3)
+    assert narrow == wide and narrow["n_prompts_dropped"] == 1 and narrow["n_b"] == 29
+
+    pooled, prompt_idx, labels, dropped = mmd._prepare(narrow_a, narrow_b, prompts_a, prompts_b)
+    assert pooled.dtype == np.int32 and dropped == 1
+    assert np.array_equal(pooled, np.concatenate([wide_a, wide_b[:29]]))
+    assert labels.tolist() == [1] * 30 + [0] * 29 and prompt_idx.max() == 4
+    # Nothing dropped: the same rows, again as given.
+    whole, _, _, none = mmd._prepare(narrow_a, narrow_b[:29], prompts_a, prompts_b[:29])
+    assert none == 0 and whole.dtype == np.int32 and np.array_equal(whole, pooled)
+    # A list of lists is still read.
+    assert mmd.mmd_hamming(wide_a.tolist(), wide_b[:29].tolist(), prompts_a, prompts_b[:29]) == (
+        mmd.mmd_hamming(narrow_a, narrow_b[:29], prompts_a, prompts_b[:29])
+    )

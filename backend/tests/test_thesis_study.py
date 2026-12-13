@@ -999,7 +999,9 @@ def test_clean_view_matches_a_clean_load_and_shares_records(tmp_path: Path) -> N
         assert len(clean.scores[card][QUANTUM]) == len(direct.scores[card][QUANTUM])
         assert len(everything.scores[card][QUANTUM]) == len(direct.scores[card][QUANTUM]) + 1
         assert len(clean.tier0[card][QUANTUM]) == len(direct.tier0[card][QUANTUM])
-        assert clean.tier0[card][QUANTUM][0] is everything.tier0[card][QUANTUM][0]
+        assert list(clean.tier0[card][QUANTUM]) == list(direct.tier0[card][QUANTUM])
+        # An arm without an excluded sample is not copied: both views hold one table.
+        assert clean.tier0[card][CONTROLS[0]] is everything.tier0[card][CONTROLS[0]]
     report = decide(clean, _plan(), execute(clean, _plan()), data_all=everything, study=_study())
     assert report["as_assigned"]["claim_replies_set_aside"][QUANTUM] == 1
 
@@ -1023,7 +1025,7 @@ def test_clean_view_of_a_fully_tainted_arm_is_empty_in_both_loads(tmp_path: Path
     clean = exclude_tainted(everything)
     direct = load_data(run_dir)
     assert clean.scores[card][QUANTUM] == direct.scores[card][QUANTUM] == []
-    assert clean.tier0[card][QUANTUM] == [] and not direct.tier0[card].get(QUANTUM)
+    assert len(clean.tier0[card][QUANTUM]) == 0 and not direct.tier0[card].get(QUANTUM)
     for arm in (*CONTROLS, *RAW_CONTROLS):
         assert direct.scores[card][arm] == clean.scores[card][arm]
         assert len(direct.scores[card][arm]) == 900
