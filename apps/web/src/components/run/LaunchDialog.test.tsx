@@ -116,8 +116,13 @@ describe("launch dialog", () => {
     fireEvent.click(screen.getByRole("radio", { name: /Full run/ }));
     fireEvent.click(screen.getByRole("button", { name: "Check readiness & launch" }));
     await waitFor(() => expect(onLaunched).toHaveBeenCalled());
-    // the hash is for this configuration with this readiness report
-    expect(prereg).toHaveBeenCalledWith({ config, readiness: report });
+    // The hash is of this configuration rendered without a report. The report is not sent back: its
+    // seeds are 63-bit numbers, which a browser reads rounded, so a document rendered from the
+    // browser's copy has another hash than the one the server freezes.
+    expect(prereg).toHaveBeenCalledWith({ config });
+    expect(Object.keys(prereg.mock.calls[0]![0])).toEqual(["config"]);
+    // A seed of a real readiness report, read the way a browser reads the report.
+    expect(String(JSON.parse("6400198858539025071"))).not.toBe("6400198858539025071");
     expect(launch.mock.calls[0]?.[0]).toMatchObject({ kind: "full", prereg_hash: "b".repeat(64), readiness_id: issued().report_id });
   });
 

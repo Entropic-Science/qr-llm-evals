@@ -67,9 +67,13 @@ export function LaunchDialog({ open, config, providerKeys, onClose, onClearKeys,
       }
       setHeld(null);
       setState("launching"); setMessage("Readiness recorded. Freezing the pre-registration and creating the run…");
-      // The hash of the pre-registration for exactly this configuration and this
-      // readiness report; the server compares it with the document it freezes.
-      const prereg = await api.prereg({ config, readiness: issued.report });
+      // The hash of the pre-registration of exactly this configuration, rendered without a readiness
+      // report: the document the pre-registration page shows. The server takes it as this study's and
+      // adds the report of this launch, which it holds itself, to the document it freezes. The report
+      // is never sent back from here: it carries each control arm's derived seed, a 63-bit number a
+      // browser cannot hold exactly, so a document rendered from the browser's copy has another hash,
+      // and the run would be marked as launched under a stale pre-registration.
+      const prereg = await api.prereg({ config });
       // The launch names the report; the server uses its own copy and takes none from here.
       const result = await api.launch({ config, readiness_id: issued.report_id, kind, prereg_hash: prereg.prereg_hash, provider_keys: providerKeys }, launchKey);
       setHostToken(result.run_id, result.host_token);
