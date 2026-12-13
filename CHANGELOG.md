@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **The measured throughput settings are the defaults of the box and of a new
+  study.** `infra/qr-llm-evals.env.example` sets `QR_EVALS_MAX_INFLIGHT=12`
+  (6 quantum and 6 pseudo-random streams; the engine has 16 slots, so four stay
+  for people) and `QR_EVALS_PRIORITY=100` (research after every interactive
+  client). A new study's draw is 25,600 bytes a token (5,120 AES blocks, 81,920
+  raw bytes at the discard of 88 bits), in the schema and in the web app, and
+  every study file of the repository with a conditioning block names it; a study
+  without the block keeps 10,000. A block that names a discard of 80 bits must
+  now name its own draw (25,600 is no whole number of 6-byte blocks). The
+  designed pre-registration states the blocks beside the bytes. New
+  `studies/thesis_prompt_or_physics/smoke_tenth.yaml`
+  (`scripts/gen_smoke_study.py --scale 0.1`): the smoke on a tenth of its
+  prompts. The cost planner prices 12 streams at the measured 11.75 tokens a
+  second each: the smoke takes about 6.8 hours of generation, its tenth 0.7.
 - **Replies are sent in two lines, not in matched sets** (schedule version 2).
   The quantum arms share one line and every other arm another; each line
   takes its arms' samples in the registered order, prompt 1 of every arm of

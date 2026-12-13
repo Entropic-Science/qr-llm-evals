@@ -65,18 +65,18 @@ planning:
     prng: {input: 5.0, output: 20.0}    # seeded and bent arms
   judge_usd_per_million: {input: 0.10, output: 0.50}   # Claude Haiku 5.5 on the launcher's key (test 2: $0.005405 for 48,400 in, 1,088 out)
   # The speed of one stream by the number of streams that generate at once, measured on the
-  # box on 13 December 2026 at a draw of 4,800 bytes (the throughput measurement, "The engine's
-  # curve"): the total keeps rising to the engine's limit of 8 streams. A draw of 76,800 bytes
-  # is 3 to 5% slower. More than 8 streams are not measured yet: the engine's limit is raised
-  # for the second measurement, and until then the value at 8 stands in for more. The canary
-  # run of 12 December gave 13.4 for three streams; that was before the entropy server's
-  # database was taken off the request path. A calibration file of a run replaces the curve.
-  tokens_per_second_by_streams: {1: 17.47, 2: 16.71, 3: 16.10, 4: 15.45, 5: 14.99, 6: 14.61, 8: 13.89}
-  # The limit on requests in flight (QR_EVALS_MAX_INFLIGHT on the box). Half the streams run
-  # the quantum arms and half the others (the owner's rule of 13 December 2026). The owner
-  # chooses the limit (8, 12 or 16) and the draw size after the second throughput
-  # measurement; 8 is the engine's limit today. Override with --max-inflight.
-  max_inflight: 8
+  # box on 13 December 2026 (the throughput measurement): 1 to 8 at a draw of 4,800 bytes
+  # ("The engine's curve"), 12 with half of the streams quantum at the study's draw of 25,600
+  # bytes (11.75; 1.0% below the same mix at 4,800), and 16 on the controls alone at 4,800.
+  # The canary run of 12 December gave 13.4 for three streams; that was before the entropy
+  # server's database was taken off the request path. A calibration file of a run replaces
+  # the curve.
+  tokens_per_second_by_streams: {1: 17.47, 2: 16.71, 3: 16.10, 4: 15.45, 5: 14.99, 6: 14.61, 8: 13.89, 12: 11.75, 16: 10.18}
+  # The limit on requests in flight (QR_EVALS_MAX_INFLIGHT on the box): 12, of which half run
+  # the quantum arms and half the others (the owner's decision of 13 December 2026). The
+  # engine has four slots more (SHARED_MAX_NUM_SEQS=16) for people. Override with
+  # --max-inflight.
+  max_inflight: 12
   # Mean generated tokens per reply in the same run, where they replace the registry's
   # estimate until a calibration file gives the run's own. Each is a mean over the replies
   # named, under the limit named; the share of that limit is what the run's report gave.

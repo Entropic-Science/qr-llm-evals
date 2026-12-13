@@ -683,7 +683,7 @@ describe("the conditioning panel", () => {
   it("has no control that sets raw on an AES-conditioned study", () => {
     const { state, container } = mount(["conditioning"]);
     expect(screen.getByText("AES-128: uniform bytes, 40 of 128 bits kept")).toBeInTheDocument();
-    expect(screen.getByText(/Each token draws 4,800 bytes, so 15,360 raw bytes are read from the card for one token\./)).toBeInTheDocument();
+    expect(screen.getByText(/Each token draws 25,600 bytes, so 81,920 raw bytes are read from the card for one token\./)).toBeInTheDocument();
     expect(container.querySelectorAll('input[type="radio"]')).toHaveLength(0);
     expect(screen.queryByText(/Raw: the card's measured bytes/)).toBeNull();
     expect(screen.queryByText(RAW)).toBeNull();
@@ -691,7 +691,7 @@ describe("the conditioning panel", () => {
     // Every control the panel has, used once: none of them leaves AES.
     fireEvent.change(screen.getByLabelText("AES-128 key"), { target: { value: "000102030405060708090a0b0c0d0e0f" } });
     fireEvent.change(screen.getByLabelText("Bits discarded of each block"), { target: { value: "64" } });
-    expect(state.latest.conditioning).toEqual({ mode: "aes128", key: "000102030405060708090a0b0c0d0e0f", discard_bits: 64, draw_bytes: 4800 });
+    expect(state.latest.conditioning).toEqual({ mode: "aes128", key: "000102030405060708090a0b0c0d0e0f", discard_bits: 64, draw_bytes: 25_600 });
     expect(screen.getByText("AES-128: uniform bytes, 64 of 128 bits kept")).toBeInTheDocument();
     for (const option of Array.from(container.querySelectorAll("option"))) expect(option.value).not.toBe("raw");
     // No discard below half of the block is offered.
@@ -745,7 +745,7 @@ describe("the conditioning panel", () => {
   it("gives a study without the block the AES defaults when asked", () => {
     const { state } = mount(["conditioning"], legacy());
     fireEvent.click(screen.getByRole("button", { name: "Use AES-conditioned entropy" }));
-    expect(state.latest.conditioning).toEqual({ mode: "aes128", key: "00000000000000000000000000000000", discard_bits: 88, draw_bytes: 4800 });
+    expect(state.latest.conditioning).toEqual({ mode: "aes128", key: "00000000000000000000000000000000", discard_bits: 88, draw_bytes: 25_600 });
   });
 
   it("refuses a key of the wrong length before the study is submitted", () => {

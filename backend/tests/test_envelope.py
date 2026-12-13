@@ -309,20 +309,23 @@ HALF_RULE = (
 )
 
 
-def test_a_new_conditioning_is_aes128_with_the_zero_key_and_a_4800_byte_draw() -> None:
+def test_a_new_conditioning_is_aes128_with_the_zero_key_and_a_25600_byte_draw() -> None:
     assert AES.model_dump() == {
         "mode": "aes128",
         "key": "00000000000000000000000000000000",
         "discard_bits": 88,
-        "draw_bytes": 4800,
+        "draw_bytes": 25_600,
     }
     assert AES.kept_bytes == 5
     assert AES.kept_bits == 40
-    # 960 blocks: 15,360 raw bytes for the 4,800 a token draws.
-    assert AES.raw_bytes_read() == 15_360
-    # The stack's process default, which a study file may still name.
-    assert Conditioning(discard_bits=80).raw_bytes_read() == 12_800
-    assert Conditioning(mode="raw").raw_bytes_read() == 4800
+    # 5,120 blocks: 81,920 raw bytes for the 25,600 a token draws.
+    assert AES.raw_bytes_read() == 81_920
+    # The stack's process default, which a study file may still name with a draw of its own
+    # (25,600 is no whole number of its 6 kept bytes): 800 blocks for 4,800 bytes.
+    assert Conditioning(discard_bits=80, draw_bytes=4800).raw_bytes_read() == 12_800
+    with pytest.raises(ValidationError, match="a multiple of the 6 bytes kept"):
+        Conditioning(discard_bits=80)
+    assert Conditioning(mode="raw").raw_bytes_read() == 25_600
     assert AES.canonical() == "aes128;00000000000000000000000000000000;88"
     assert Conditioning(mode="raw").canonical() == "raw"
 
@@ -401,11 +404,11 @@ def test_the_raw_keys_are_left_out_when_absent() -> None:
 
 def test_sample_count_follows_the_study() -> None:
     assert sample_count(None) == 10_000
-    assert sample_count(AES) == 4800
+    assert sample_count(AES) == 25_600
     assert sample_count(Conditioning(mode="raw", draw_bytes=10_000)) == 10_000
     assert amplifier_pins(AES) == {
         **DETERMINISTIC_ENVELOPE,
-        "qr_sample_count": 4800,
+        "qr_sample_count": 25_600,
         "qr_population_std": UNIFORM_BYTE_STD,
     }
     assert amplifier_pins(None) == {**DETERMINISTIC_ENVELOPE, "qr_sample_count": 10_000}
@@ -454,10 +457,10 @@ def test_the_bent_mean_bends_by_the_standard_error_of_the_studys_own_amplifier()
     # ε standard errors of the byte mean: the study's draw size, and the
     # deviation of a byte its amplifier compares with.
     assert sample_mean_se(None) == LEGACY_BYTE_STD / 100
-    assert sample_mean_se(AES) == UNIFORM_BYTE_STD / 4800**0.5
+    assert sample_mean_se(AES) == UNIFORM_BYTE_STD / 25_600**0.5
     assert bent_population_mean(0.5, None) == pytest.approx(127.5 - 0.5 * LEGACY_BYTE_STD / 100)
     assert bent_population_mean(0.5, AES) == pytest.approx(
-        127.5 - 0.5 * UNIFORM_BYTE_STD / 4800**0.5
+        127.5 - 0.5 * UNIFORM_BYTE_STD / 25_600**0.5
     )
     eps = _arm("eps", source="prng_epsilon", study_seed=1, epsilon=0.03)
     env = build_envelope(eps, CTX, conditioning=AES)
@@ -476,7 +479,7 @@ _CREATIVE_BLOCK = '"qr_preset":"creative_sampling"'
 #: Envelopes per arm kind under an AES study and a raw study, pinned as JSON bytes.
 _AES_PINS = (
     '"qr_signal_amplifier_type":"zscore_mean","qr_entropy_prefetch":false,'
-    '"qr_zscore_calibration_samples":0,"qr_sample_count":4800,'
+    '"qr_zscore_calibration_samples":0,"qr_sample_count":25600,'
     '"qr_population_std":73.90027063549903'
 )
 PINNED_BLOCK: dict[tuple[str, str], str] = {
@@ -624,7 +627,7 @@ def test_the_request_body_carries_the_study_conditioning() -> None:
         STUDY1_ARMS["qrng_unsupervised"], QR_LLM, CTX, MESSAGES, conditioning=AES
     )
     assert {k: body["vllm_xargs"][k] for k in _AES_KEYS} == _AES_KEYS
-    assert body["vllm_xargs"]["qr_sample_count"] == 4800
+    assert body["vllm_xargs"]["qr_sample_count"] == 25_600
 
 
 def test_epsilon_row_bends_the_reference_mean_only() -> None:

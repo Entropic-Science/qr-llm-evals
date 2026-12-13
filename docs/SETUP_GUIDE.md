@@ -268,9 +268,10 @@ sudoedit /etc/qr-llm-evals/qr-llm-evals.env
 Systemd reads the root-only environment file before changing user. Keep
 `QR_EVALS_BIND_HOST=127.0.0.1`, port `8830`, production-only CORS origin, and the
 default data root; custom state paths also require sandbox/drop-in changes.
-Keep `QR_EVALS_MAX_INFLIGHT=3` with the shared engine's four-sequence capacity
-(one slot reserved for other users), unless its operator explicitly revises the
-allocation. A replay profile with one sequence needs the harness cap reduced
+Set `QR_EVALS_MAX_INFLIGHT=12` and `QR_EVALS_PRIORITY=100` with the shared
+engine's sixteen sequences (`SHARED_MAX_NUM_SEQS=16`): the study's twelve
+streams and four slots for people, whose requests go first in the engine's
+queue (lower priority is sooner; the chat sends -100). A replay profile with one sequence needs the harness cap reduced
 to one. A run sends its replies in two lines, the quantum arms in one and
 every other arm in the other: at most half of the cap, rounded down, are
 quantum replies and the rest pseudo-random replies, whatever the number of
@@ -955,7 +956,7 @@ hexadecimal characters, zeros by default) and
 the bits discarded (64 to 120 in whole bytes, 88 by default; less is
 refused: "Bits discarded must be a whole number of bytes between 64 and 120.
 Serving more than half of each block may compromise the integrity of the
-signal."), and states the draw size (`draw_bytes`, 4,800 bytes a token) and
+signal."), and states the draw size (`draw_bytes`, 25,600 bytes a token by default) and
 the raw bytes it reads (15,360 a token at the defaults). Two options are
 kept for future experiments and exist in the study file only.
 
@@ -1698,10 +1699,10 @@ scheduled run adds `freezes_by_arm` and the sensitivity table
   qr-sampler that knows the key. Readiness sends every arm's real envelope,
   so an engine that lacks any of this refuses the arm there and not in the
   run. An AES-conditioned token reads 16 raw bytes for every 5 it serves at
-  the default discard of 88 bits: 15,360 raw bytes for a 4,800-byte draw. The request
+  the default discard of 88 bits: 81,920 raw bytes for a 25,600-byte draw. The request
   must stay within the entropy key's `max_bytes_per_request` (16,384 by
   default). The harness sends the draw size itself: every envelope carries
-  `qr_sample_count` (the study's `draw_bytes`, 4,800 by default, and 10,000
+  `qr_sample_count` (the study's `draw_bytes`, 25,600 by default, and 10,000
   for a study without the block), so a token draws that many bytes whatever
   the engine's process defaults are, and the engine's environment no longer
   carries `QR_PRESET`. The `creative` profile of a study with the block sends

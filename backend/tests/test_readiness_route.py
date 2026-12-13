@@ -141,7 +141,7 @@ def test_an_aes_study_on_a_healthy_server_passes_every_route_check(tmp_path: Pat
     assert {b["vllm_xargs"]["qr_seed"] for b in probes} == {probes[0]["vllm_xargs"]["qr_seed"]}
     assert all(b["vllm_xargs"]["qr_conditioning_mode"] == "raw" for b in probes)
     assert all(b["vllm_xargs"].get("qr_reference", "ideal") == "ideal" for b in probes)
-    assert all(b["vllm_xargs"]["qr_sample_count"] == 4800 for b in probes)
+    assert all(b["vllm_xargs"]["qr_sample_count"] == 25_600 for b in probes)
     assert probes[0]["messages"] == probes[1]["messages"]
 
 

@@ -80,14 +80,14 @@ arms:
     study_seed: 42
     deterministic: true
 # Entropy conditioning. Each 16-byte raw block is encrypted on its own with AES-128 under the
-# public zero key and the first 40 bits (5 bytes) are served: 15,360 raw bytes for the 4,800
+# public zero key and the first 40 bits (5 bytes) are served: 81,920 raw bytes for the 25,600
 # each token draws. 88 bits are discarded because the measured min-entropy of a raw block is
 # about 89 bits on both cards, and half of it must cover the bits served.
 conditioning:
   mode: aes128
   key: "00000000000000000000000000000000"
   discard_bits: 88
-  draw_bytes: 4800
+  draw_bytes: 25600
 cards:
   # Not confirmed by the owner yet: this list and every size in it.
   #
@@ -141,8 +141,8 @@ narrative_model:
   provider: qr_server
   served_name: qr-llm
 estimates:
-  # Measured on the box: 13.9 tokens a second for each of eight streams (battery/README.md).
-  tps_by_model: {qr-llm: 111}
+  # Measured on the box: 11.75 tokens a second for each of 12 streams at 25,600 bytes (battery/README.md).
+  tps_by_model: {qr-llm: 141}
   reading_tps: 45
   tiled_streams: 4
   session_min: 30
@@ -166,7 +166,7 @@ expectations: >-
   doing, the token distributions of the quantum and pseudorandom arms are identical and every
   difference below is zero. Every arm samples with the creative profile: dynamic temperature
   and dynamic min-p, with no top-p cut. The three quantum arms (qrng_a, qrng_b, qrng_c) read
-  AES-128-conditioned bytes (public zero key, 40 of every 128 bits kept, 4,800 bytes per
+  AES-128-conditioned bytes (public zero key, 40 of every 128 bits kept, 25,600 bytes per
   token); the three controls (ctrl_1, ctrl_7 and ctrl_42, on seeds 1, 7 and 42) read the
   entropy server's keyed pseudorandom bytes by the same call, with the same conditioning and
   draw. Every arm takes the prompts in the same order, fixed by the registered hashes, and

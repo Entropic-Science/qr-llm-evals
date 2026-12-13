@@ -114,8 +114,8 @@ COMMON, UNCOMMON = WORDS[:8], WORDS[8:]
 DEGRADED_REPLIES = 3
 #: Token rows of such a reply that are marked as fallback: 4 of 40, above the rule's 1%.
 FALLBACK_TOKENS = 4
-#: Requests in flight. A matched set of three quantum arms and three controls needs five.
-MAX_INFLIGHT = 8
+#: Requests in flight, as on the box: 6 quantum and 6 pseudo-random streams.
+MAX_INFLIGHT = 12
 #: Candidates logged per token: every one the simulator has.
 TOP_LOGPROBS = 50
 #: Sizes of the dry run. The default is a few minutes of plumbing check; ``--full`` is

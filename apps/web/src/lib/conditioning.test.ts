@@ -18,8 +18,8 @@ const CONTRACT = {
 };
 
 describe("entropy conditioning", () => {
-  it("starts a new study on AES-128 with the zero key, 88 bits discarded and a 4,800-byte draw", () => {
-    expect(studyTemplate().conditioning).toEqual({ mode: "aes128", key: "00000000000000000000000000000000", discard_bits: 88, draw_bytes: 4800 });
+  it("starts a new study on AES-128 with the zero key, 88 bits discarded and a 25,600-byte draw", () => {
+    expect(studyTemplate().conditioning).toEqual({ mode: "aes128", key: "00000000000000000000000000000000", discard_bits: 88, draw_bytes: 25_600 });
     expect(AES_DEFAULT).toEqual(studyTemplate().conditioning);
   });
 
@@ -47,12 +47,12 @@ describe("entropy conditioning", () => {
     expect(conditioningProblems(undefined)).toEqual([]);
   });
 
-  it("reads 15,360 raw bytes for a token at the defaults, and the draw itself for raw", () => {
-    expect(rawBytesPerToken(AES_DEFAULT)).toBe(15_360);
-    expect(rawBytesPerToken({ ...AES_DEFAULT, discard_bits: 80 })).toBe(12_800);
-    expect(rawBytesPerToken({ ...AES_DEFAULT, discard_bits: 64 })).toBe(9_600);
+  it("reads 81,920 raw bytes for a token at the defaults, and the draw itself for raw", () => {
+    expect(rawBytesPerToken(AES_DEFAULT)).toBe(81_920);
+    expect(rawBytesPerToken({ ...AES_DEFAULT, discard_bits: 80, draw_bytes: 4800 })).toBe(12_800);
+    expect(rawBytesPerToken({ ...AES_DEFAULT, discard_bits: 64 })).toBe(51_200);
     expect(rawBytesPerToken({ ...AES_DEFAULT, discard_bits: 120, draw_bytes: 4800 })).toBe(76_800);
-    expect(rawBytesPerToken({ ...AES_DEFAULT, mode: "raw" })).toBe(4800);
+    expect(rawBytesPerToken({ ...AES_DEFAULT, mode: "raw" })).toBe(25_600);
   });
 
   it("refuses a discard below 64 bits or not in whole bytes, and a key of the wrong length", () => {

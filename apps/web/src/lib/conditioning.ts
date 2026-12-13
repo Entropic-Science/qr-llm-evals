@@ -23,8 +23,8 @@ export const KEY_LENGTH_MESSAGE = "conditioning.key must be exactly 128 bits (32
 /** R38, verbatim wherever a raw reference is shown. */
 export const REFERENCE_CHOICE = "A frozen baseline sees a sustained push, and it also reads the card's drift as a push. A sliding baseline removes drift, and with it any push that lasts longer than the window.";
 
-/** What a new study starts with: AES-128 under the zero key, 88 bits discarded (5 bytes of each block served), a 4,800-byte draw. */
-export const AES_DEFAULT: ResolvedConditioning = { mode: "aes128", key: "0".repeat(32), discard_bits: 88, draw_bytes: 4800 };
+/** What a new study starts with: AES-128 under the zero key, 88 bits discarded (5 bytes of each block served), a 25,600-byte draw (`STANDARD_DRAW_BYTES` of `models/schema.py`). */
+export const AES_DEFAULT: ResolvedConditioning = { mode: "aes128", key: "0".repeat(32), discard_bits: 88, draw_bytes: 25_600 };
 
 /** Bits served of each block (40 at the default). */
 export function keptBits(discardBits: number): number {
@@ -55,7 +55,7 @@ export function drawBytes(conditioning: Conditioning | null | undefined): number
   return resolveConditioning(conditioning).draw_bytes;
 }
 
-/** Raw card bytes read for one token: 15,360 at the defaults, the draw itself for raw. */
+/** Raw card bytes read for one token: 81,920 at the defaults, the draw itself for raw. */
 export function rawBytesPerToken(conditioning: Conditioning | null | undefined): number {
   const { mode, discard_bits, draw_bytes } = resolveConditioning(conditioning);
   const kept = AES_BLOCK_BYTES - Math.floor(discard_bits / 8);

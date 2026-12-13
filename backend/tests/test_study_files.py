@@ -3,12 +3,14 @@
 The owner's design (12 December 2026): the full study is AES-conditioned with three
 quantum arms and three same-route controls on seeds 1, 7 and 42, unsupervised; the
 smoke has one quantum arm and one control on seed 1 and takes every functional eval.
-Every file with a conditioning block discards 88 bits, and so does a new study.
+Every file with a conditioning block discards 88 bits and draws 25,600 bytes a token, and
+so does a new study.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import math
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -37,10 +39,12 @@ STUDIES = REPO_ROOT / "studies"
 THESIS = STUDIES / "thesis_prompt_or_physics"
 STUDY = THESIS / "study.yaml"
 SMOKE = THESIS / "smoke.yaml"
+SMOKE_TENTH = THESIS / "smoke_tenth.yaml"
 #: Every study file of the repository that registers its entropy.
 CONDITIONED = (
     STUDY,
     SMOKE,
+    SMOKE_TENTH,
     STUDIES / "study2.yaml",
     STUDIES / "registry_canary.yaml",
     STUDIES / "registry_canary_long.yaml",
@@ -80,7 +84,8 @@ def test_a_new_study_discards_88_bits() -> None:
     assert DEFAULT_DISCARD_BITS == 88
     block = Conditioning()
     assert (block.discard_bits, block.kept_bits, block.kept_bytes) == (88, 40, 5)
-    assert block.raw_bytes_read() == 15_360
+    # 25,600 bytes are 5,120 blocks of 5 kept bytes: 81,920 raw bytes read for a token.
+    assert block.raw_bytes_read() == 5_120 * 16 == 81_920
 
 
 def test_no_study_file_is_left_out_of_the_list() -> None:
@@ -113,6 +118,17 @@ def test_every_study_file_names_discard_88_and_sends_it(path: Path) -> None:
             assert "qr_conditioning_discard_bits" not in build_envelope(
                 arm, CTX, conditioning=block
             )
+
+
+# ── draw 25,600 ──────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("path", CONDITIONED, ids=lambda path: path.name)
+def test_a_new_study_and_every_study_file_draw_25600_bytes_a_token(path: Path) -> None:
+    """The draw size measured on the box for 12 streams, 6 of them quantum (13 December 2026):
+    a change of it is made in every file or in none."""
+    assert Conditioning().draw_bytes == 25_600
+    assert _raw(path)["conditioning"]["draw_bytes"] == 25_600
 
 
 # ── the full study ───────────────────────────────────────────────────────────
@@ -161,6 +177,23 @@ def test_the_mark_is_found_in_any_part_of_a_study() -> None:
 
 def test_the_smoke_file_is_the_generated_one() -> None:
     assert GEN.main(["--check"]) == 0
+    assert GEN.main(["--scale", "0.1", "--check"]) == 0
+
+
+def test_the_tenth_of_the_smoke_is_the_smoke_on_a_tenth_of_its_prompts() -> None:
+    smoke, tenth = _study(SMOKE), _study(SMOKE_TENTH)
+    assert tenth.arms == smoke.arms and tenth.design == smoke.design
+    assert tenth.conditioning == smoke.conditioning and tenth.decision == smoke.decision
+    cards = load_cards()
+    assert [s.card_id for s in tenth.cards] == [s.card_id for s in smoke.cards]
+    for small, full in zip(tenth.cards, smoke.cards, strict=True):
+        card = cards[full.card_id]
+        items = full.overrides.items or card.dataset.items
+        assert (small.overrides.items or card.dataset.items) == (
+            max(1, math.ceil(items / 10)) if items > 1 else items
+        ), card.id
+        assert small.overrides.k == full.overrides.k, card.id
+        assert small.overrides.max_tokens == full.overrides.max_tokens, card.id
 
 
 def test_the_smoke_has_one_quantum_arm_and_the_control_on_seed_1() -> None:

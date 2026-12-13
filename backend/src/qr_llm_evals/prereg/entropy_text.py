@@ -16,6 +16,7 @@ from qr_llm_evals.cards import result_checks, schedule
 from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.models.schema import (
+    AES_BLOCK_BYTES,
     CONDITIONED_SOURCES,
     StudyConfig,
     config_hash,
@@ -256,8 +257,9 @@ def entropy_paragraphs(config: StudyConfig) -> list[str]:
             f"`{conditioning.key}`, serves the first {conditioning.kept_bits} bits "
             f"({conditioning.kept_bytes} bytes) of each result and discards the last "
             f"{conditioning.discard_bits} bits. Each token draws {_count(draw)} bytes, so "
-            f"{_count(conditioning.raw_bytes_read())} raw bytes are read from the card for one "
-            "token. The key is public: it is printed here and echoed by the server with every "
+            f"{_count(conditioning.raw_bytes_read() // AES_BLOCK_BYTES)} blocks, "
+            f"{_count(conditioning.raw_bytes_read())} raw bytes, are read from the card for "
+            "one token. The key is public: it is printed here and echoed by the server with every "
             f"request as `{conditioning.canonical()}`, and a token served without that "
             "confirmation is a labelled fallback, which taints its sample."
         )

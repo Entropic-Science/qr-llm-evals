@@ -407,7 +407,7 @@ package must be side-effect free (no network, no writes, no downloads).
    `models/envelope.py` per arm; never forward client-supplied `qr_*` from the
    browser. All arms pin the same amplifier (`zscore_mean`, calibration 0,
    prefetch off) and the same draw size (`qr_sample_count`: the study's
-   `conditioning.draw_bytes`, 4,800 by default, and 10,000 for a study
+   `conditioning.draw_bytes`, 25,600 by default, and 10,000 for a study
    without the block), so no process default of the engine decides either.
    A study with a conditioning block also pins the standard deviation of a
    byte that the amplifier compares with (`qr_population_std`,
@@ -498,6 +498,7 @@ package must be side-effect free (no network, no writes, no downloads).
    | `apps/web/src/components/run/checks-fixture.json` (the stops and health summaries the web tests read) | `cards/result_checks.py`, `store/health.py`, `store/schema.py` | `python scripts/gen_checks_fixture.py` |
    | `studies/registry_canary.yaml` and `studies/registry_canary_long.yaml` (the acceptance run in two studies: every eval at its smallest size, the three with long reasoning in the second) | `evals/*.yaml`, `cards/token_limits.py` (the measured limits), `scripts/gen_registry_canary.py` | `python scripts/gen_registry_canary.py` |
    | `studies/thesis_prompt_or_physics/smoke.yaml` (the smoke test of the thesis study: one quantum arm and the control on seed 1, every functional eval, the recommended design) | `evals/*.yaml`, `cards/token_limits.py`, `cards/shelved.py`, `cards/design.py` (the recommended design), `models/schema.py` (the default conditioning), `scripts/gen_smoke_study.py` | `python scripts/gen_smoke_study.py` |
+   | `studies/thesis_prompt_or_physics/smoke_tenth.yaml` (the same at a tenth of its prompts, the same k: the rehearsal from a clean account) | the sources of `smoke.yaml` | `python scripts/gen_smoke_study.py --scale 0.1` |
    | `packages/contracts/fixtures/study1.study.yaml`, `study1.designed.study.yaml` | `apps/web/src/lib/study-file.ts` and the two JSON fixtures | `cd apps/web && UPDATE_STUDY_FIXTURES=1 pnpm exec vitest run src/lib/study-file.test.ts` |
 
    A regenerated designed fixture moves the pins `STUDY1_DESIGNED_PLAN_HASH`

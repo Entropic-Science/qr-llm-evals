@@ -20,8 +20,8 @@ with intent").
 | | State |
 |---|---|
 | Arms | **Decided.** Three quantum arms and three same-route controls on seeds 1, 7 and 42, AES-conditioned, without observers. No raw arm, no steered arm, no arm with observers. |
-| Conditioning | **Decided.** AES-128 under the public zero key, 88 bits of every block discarded: 40 of 128 bits (5 bytes) are served, so the 4,800 bytes a token draws cost 15,360 raw bytes. |
-| Draw size | 4,800 bytes a token until the throughput measurement on the box proposes another and the owner confirms it. |
+| Conditioning | **Decided.** AES-128 under the public zero key, 88 bits of every block discarded: 40 of 128 bits (5 bytes) are served, so the 25,600 bytes a token draws cost 81,920 raw bytes (5,120 blocks). |
+| Draw size | **Decided.** 25,600 bytes a token, measured on the box for 12 requests in flight, 6 of them quantum (1.0% slower than 4,800 bytes; no fallback token). |
 | Evals and sizes | **Not decided.** `study.yaml` holds the earlier list (experiments 1 to 3) and the mark `TO_BE_CONFIRMED`. The server refuses to launch a study with the mark, so no pre-registration of the template can be frozen. |
 | Registered hypotheses | **Decided** (13 December 2026). The study has a design block, the recommended one: the token sampling residuals, the token-stream distance and the experience-claim rate, each as a difference between all quantum arms and all controls. The web app shows their verdicts. The thesis's own tests and rules (below) are computed beside them. |
 | Smoke test | `smoke.yaml`: one quantum arm, the control on seed 1, the 41 evals that run. Run it first, from the web app. |
@@ -114,9 +114,11 @@ python studies/thesis_prompt_or_physics/battery/plan_costs.py estimate \
     studies/thesis_prompt_or_physics/smoke.yaml studies/thesis_prompt_or_physics/study.yaml
 ```
 
-Today it gives about 9 hours for the smoke and about 26 hours for the
-template's own evals on six arms, at eight requests in flight and the 13.9
-generated tokens a second per stream the box measured for eight streams.
+Today it gives about 6.8 hours of generation for the smoke (0.7 hours for
+`smoke_tenth.yaml`, the rehearsal at a tenth of its prompts) and about 20 hours
+for the template's own evals on six arms, at 12 requests in flight and the 11.75
+generated tokens a second per stream the box measured for 12 streams at a draw
+of 25,600 bytes.
 
 ## Checks, tests and decision rules (frozen in `expectations` and the settings file)
 

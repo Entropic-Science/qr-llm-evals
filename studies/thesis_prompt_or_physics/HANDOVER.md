@@ -6,7 +6,7 @@
 > Four things in this letter no longer hold, and `README.md` has the current runbook:
 >
 > - **The arms.** The study has three quantum arms and three same-route controls on seeds 1, 7 and 42, all AES-conditioned. The raw path and its three arms are shelved.
-> - **The conditioning.** 88 bits of every block are discarded, so 40 bits (5 bytes) are served and 4,800 bytes per token cost 15,360 raw ones. The numbers 48 and 12,800 below are those of the earlier discard of 80.
+> - **The conditioning.** 88 bits of every block are discarded, so 40 bits (5 bytes) are served and 25,600 bytes per token (the draw size measured for 12 streams) cost 81,920 raw ones. The numbers 48 and 12,800 below are those of the earlier discard of 80.
 > - **The smoke test.** It is one file, `smoke.yaml`, with one quantum arm and the control on seed 1, and it is run from the web app as a full run. The `battery/smoke_*.yaml` files and the control-arms-only smoke run are gone.
 > - **Where the work is done.** Everything from loading the study file to the download is done in the web app. `thesis_launch.py` is the operator's tool; `thesis_report.py` is run on your own machine, on the downloaded data, for the thesis's decision report.
 

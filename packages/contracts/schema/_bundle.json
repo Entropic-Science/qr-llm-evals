@@ -1459,7 +1459,7 @@
           "type": "integer"
         },
         "draw_bytes": {
-          "default": 4800,
+          "default": 25600,
           "description": "Bytes the amplifier draws per token (qr_sample_count).",
           "minimum": 1,
           "title": "Draw Bytes",

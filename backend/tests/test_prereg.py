@@ -1166,10 +1166,13 @@ def test_designed_document_prints_the_discard_of_the_study_s_own_block() -> None
     assert "serves the first 40 bits (5 bytes) of each result and discards the last 88 bits" in (
         paragraph
     )
-    # 4,800 bytes drawn for a token are 960 blocks of 5 kept bytes: 15,360 raw bytes read.
-    assert "Each token draws 4,800 bytes, so 15,360 raw bytes are read from the card" in paragraph
+    # 25,600 bytes drawn for a token are 5,120 blocks of 5 kept bytes: 81,920 raw bytes read.
+    assert (
+        "Each token draws 25,600 bytes, so 5,120 blocks, 81,920 raw bytes, are read from the card"
+    ) in paragraph
     other = designed_data()
     other["conditioning"]["discard_bits"] = 80
+    other["conditioning"]["draw_bytes"] = 4800  # 25,600 is no whole number of 6-byte blocks
     assert "serves the first 48 bits (6 bytes) of each result and discards the last 80 bits" in (
         render(StudyConfig.model_validate(other))
     )
@@ -1203,7 +1206,7 @@ def test_a_designed_document_states_the_draw_size_the_envelopes_send(with_block:
         data.pop("conditioning")
     study = StudyConfig.model_validate(data)
     count = sample_count(study.conditioning)
-    assert count == (4800 if with_block else 10_000)
+    assert count == (25_600 if with_block else 10_000)
     document = render(study)
     arms = _section(document, "Arms and equivalence")
     assert f"draw size (`{count}` entropy bytes per token)" in arms
@@ -1248,7 +1251,9 @@ def test_a_designed_document_states_the_conditioning_the_study_carries() -> None
     assert "Entropy conditioning: AES-128." in arms
     assert "under the key `00000000000000000000000000000000`" in arms
     assert "serves the first 40 bits (5 bytes) of each result and discards the last 88 bits" in arms
-    assert "Each token draws 4,800 bytes, so 15,360 raw bytes are read from the card" in arms
+    assert (
+        "Each token draws 25,600 bytes, so 5,120 blocks, 81,920 raw bytes, are read from the card"
+    ) in arms
     assert "`aes128;00000000000000000000000000000000;88`" in arms
     # The four things the ANU extractor does that this one does not.
     for absent in ("no chaining", "no key renewal", "no secret", "no dropping of the top bits"):
@@ -1271,7 +1276,7 @@ def test_a_designed_document_states_the_conditioning_the_study_carries() -> None
     assert (
         "serves the first 64 bits (8 bytes) of each result and discards the last 64 bits" in other
     )
-    assert "so 9,600 raw bytes are read" in other
+    assert "so 600 blocks, 9,600 raw bytes, are read" in other
 
     raw_block = {
         "mode": "raw",

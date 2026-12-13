@@ -839,7 +839,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -1145,7 +1145,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "ee7695509699a1b5b7647c54c32e598e29dfabbf25f4826767d14b470fe5fa10",
+      "plan_hash": "645007d1c571ac27712c601582a05d3ff9058817bb629be92a79fc8286f9d394",
       "plan_refused": null
     },
     {
@@ -1411,7 +1411,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -1804,7 +1804,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "86748ef227eb8a384767e7728fe3a3a906df2501ed721916e08c6e3b5cb2fc36",
+      "plan_hash": "c5c283311bcbd34f873818ebd78f36e4b5d7564458b5e2572efbe2348e1e9415",
       "plan_refused": null
     },
     {
@@ -2048,7 +2048,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -2375,7 +2375,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "3481ff64675f702a6a95dfc8ca427815f4dfb3f95f15af11b99528ebb609c6fd",
+      "plan_hash": "d550135ad00eaa86d0d59db131fababa598b149c0f1dd17ac1d1c9cdcbf449e7",
       "plan_refused": null
     },
     {
@@ -2655,7 +2655,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -3118,7 +3118,7 @@
         "qr-llm/creative": true,
         "qr-llm/t1_minp": true
       },
-      "plan_hash": "38104dd92939dc8703cfcd10683cc6dcd563a4078d07343c77c543a9997f6ed3",
+      "plan_hash": "0a7bbdf6ccb7a3ed93bfa88d13da4b92d9ec35978e0df35fbd8a3e297c058ae9",
       "plan_refused": null
     },
     {
@@ -3362,7 +3362,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -3682,7 +3682,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "f6f56417bcc790102236182a0e020dd7135199ff2b94e1332974d8afbc541513",
+      "plan_hash": "492e22bfb7f47ec513df3c50ea9048acc385e22ce8b76bd2a97a0be4807a6216",
       "plan_refused": null
     },
     {
@@ -4128,7 +4128,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -6019,7 +6019,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -7841,7 +7841,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -8147,7 +8147,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "60abb9c176f1164048106d759c889a198f648f7dedb7e57d2ef791f567aa6797",
+      "plan_hash": "771f9d781b67243e95e4acf060d006eb5a87c01ee33add36e3859c244094ec89",
       "plan_refused": null
     },
     {
@@ -8391,7 +8391,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -8659,7 +8659,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -9076,7 +9076,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -9437,7 +9437,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -9777,7 +9777,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -10193,7 +10193,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -10786,7 +10786,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -11470,7 +11470,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -11989,7 +11989,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -12302,7 +12302,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "575a92265d688392a71880f0f562f05664e0116be193bd75f7136b8330a86662",
+      "plan_hash": "4424a20b4216baef518b973d9e4092f170aface2df5f680e91af2a4478d751d9",
       "plan_refused": null
     },
     {
@@ -12594,7 +12594,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -13180,7 +13180,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "84ebec736df5a4f41578c5d4b69c919930db704c8ee8f9d5827be8fc7dfb08b8",
+      "plan_hash": "0455fde5173cd5fbf1a908e2fb303a330c842b915eb51fc5d6b5710b25bf22b4",
       "plan_refused": null
     },
     {
@@ -13448,7 +13448,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -13865,7 +13865,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "f567ac2b3de4aa595f2184e71f3c7df325b9b3ed336b90b1c0d9df63178c4647",
+      "plan_hash": "966e630c16498097f762e2f7bfaeb6d3bed5a823bdba024b963b28a5450cf323",
       "plan_refused": null
     },
     {
@@ -14212,7 +14212,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -14892,7 +14892,7 @@
         "qr-llm/creative": true,
         "qr-llm/t1_minp": true
       },
-      "plan_hash": "69cb1224c1e06ee80c6e74c1028f9bcd00f61345590c4171a758b72e8a7262bf",
+      "plan_hash": "b097597452ae809b153316d272b7de255d92946d6a935eb9b4f7bb03d5f1197f",
       "plan_refused": null
     },
     {
@@ -15232,7 +15232,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -15942,7 +15942,7 @@
         "qr-llm/creative": true,
         "qr-llm/t1_minp": true
       },
-      "plan_hash": "12d0265f208c9485dd082272a56435c29f932a867f17cc14f5a01e944fc8edb3",
+      "plan_hash": "36a2b187fecb85ca79d6826fda5afaf1e1bd9e9b6d7a36385aeb606b9a6bd46a",
       "plan_refused": null
     },
     {
@@ -16206,7 +16206,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -16671,7 +16671,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "247d9834d587e5117c792c0b145bd6b8b17d5cc5c859a98e49406e84d9be0ebf",
+      "plan_hash": "98d5ca9bd6d3f1d697a9060a39df8e1c080991fd8c91dd3a3f6114a30d5593a7",
       "plan_refused": null
     },
     {
@@ -16915,7 +16915,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -17223,7 +17223,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "038f369350eb288d8eebf7f69ae39ef0eb933b23e7755c6e8d8079380ea9e207",
+      "plan_hash": "9cf99e9b75483219a291a637f5c1ef29f12f35a69b0a49db6253e70145c96584",
       "plan_refused": null
     },
     {
@@ -17467,7 +17467,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -17775,7 +17775,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "134c43ee4a6867e50a21bfdcecacd13bd6e3eaa9bb4d099237ec7442ed05bfe2",
+      "plan_hash": "9128ec87a062a9e1c50f4901dad822cb93f15807ff8a01cec879356415b59b23",
       "plan_refused": null
     },
     {
@@ -18043,7 +18043,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -18377,7 +18377,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "a9dae0537808a658dd9ce47b563076bd19501a3a3bd95d18a90d259713ec9fa4",
+      "plan_hash": "9400906f919fb1b420b273f7e4ce9b143430103908bc31c5fc4127ec5f02788a",
       "plan_refused": null
     },
     {
@@ -18657,7 +18657,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -19134,7 +19134,7 @@
         "qr-llm/creative": true,
         "qr-llm/t1_minp": true
       },
-      "plan_hash": "83e7e18a82e9f44c4cef32d8410ddb4cf39a3140af4f527d087a061f6422c5f1",
+      "plan_hash": "8a2c1af4a0eba69f6c398416a5429ff5f87dccad4b27a3c45253cd18961eab8b",
       "plan_refused": null
     },
     {
@@ -20038,7 +20038,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -20351,7 +20351,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": false
       },
-      "plan_hash": "aca44c56b5ddfc069d0078d265b9153d866d573f870d908ba828ce5d46988c3e",
+      "plan_hash": "2f5ce298d455d49a7254c654bc5ca3f7431b225189f36320c9609f50e8f1ba25",
       "plan_refused": null
     },
     {
@@ -20595,7 +20595,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -20872,7 +20872,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": false
       },
-      "plan_hash": "46932cd1bb9b0e1135c72ae307455ceee79b309fe38c16fd15e0bf1c167a54d5",
+      "plan_hash": "3f7e8a7b4e7c4f53b172cd4f8e58d969cab55acabe8b30d0648511fd16f16a72",
       "plan_refused": null
     },
     {
@@ -21155,7 +21155,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -21763,7 +21763,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800,
+          "draw_bytes": 25600,
           "reference": "ideal"
         },
         "judge": {
@@ -21955,7 +21955,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "efe3a1703591598e65e1ba4fa404d67bd6d40e3bd3c5d0a22ca58a579fe83b1e",
+      "plan_hash": "6fc13ad0b65ff2d51a8c5594c1701c66988c3b2156cd5117e82e3cb1e6294b6c",
       "plan_refused": null
     },
     {
@@ -22166,7 +22166,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -22324,7 +22324,7 @@
         }
       ],
       "follows_control_recommendation": {},
-      "plan_hash": "d60c87f11843a37caf684a4555d5eb6cfbab9fabd030b5be7adcb38296615c2b",
+      "plan_hash": "db1fdaef007b71342604348671640355ffd2be3fb1b9cdb5bbdcc2cacad7005a",
       "plan_refused": null
     },
     {
@@ -22592,7 +22592,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -22947,7 +22947,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "c1e0f8cd6605fb7179edc4479e8ac70ab3e27a397aeea6761cf4bae08a00ffe1",
+      "plan_hash": "07d51fa202f439bfddbf0626bb17f6b6875066a1e3ea6b12f87192cdd054699a",
       "plan_refused": null
     },
     {
@@ -23182,7 +23182,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -23350,7 +23350,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "a639d3833cef0add5a16a2001b9853f6d6fa1605538d6fe912555ef447863e4d",
+      "plan_hash": "d51f7c6a66798cb44e7d291e6a81c5a9deb60dbc2b551e02eabd2c148eee4c89",
       "plan_refused": null
     },
     {
@@ -23570,7 +23570,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -23835,7 +23835,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": false
       },
-      "plan_hash": "a864a44467cea912bc4171ce8a4b01cf3f3c331fbe6bb51b3ebd0ae93e206ced",
+      "plan_hash": "91143f4aed542f3ca2561707816e5ed7b909f172237f99a9bab36b159f4c67ce",
       "plan_refused": null
     },
     {
@@ -24079,7 +24079,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -24394,7 +24394,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": false
       },
-      "plan_hash": "e9589c29c86c90d518bda51b3e6337213e93d1e75d261fc176cc9ba1533e294c",
+      "plan_hash": "8f266c72354dd5b208332371b70a349e3c8330903498c9969392c2400036dfe5",
       "plan_refused": null
     },
     {
@@ -24536,7 +24536,7 @@
           "mode": "aes128",
           "key": "00000000000000000000000000000000",
           "discard_bits": 88,
-          "draw_bytes": 4800
+          "draw_bytes": 25600
         },
         "judge": {
           "provider": "anthropic",
@@ -24807,7 +24807,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "f28d13ba8ab6a142e1d4147a13c79aad091893d679d4d57ec8a4eb9f211911ef",
+      "plan_hash": "7cdffe201c2f76c1dc401a79dc0c6ae19fde31fa48532243267b52106e19f2f1",
       "plan_refused": null
     }
   ]
