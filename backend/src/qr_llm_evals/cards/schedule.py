@@ -23,12 +23,15 @@ it. Nothing is added to the study or to its plan.
 One thing besides the order is fixed here: the entropy server has
 ``CARD_STREAMS`` cards, and a reply that draws from a card has one of its own.
 So at most that many card-drawing replies are in flight at any moment of a
-run, and in a set with more quantum arms than cards the last of them in the
-set's arm order start when a card is free. What a set needs in flight when it
-starts (:func:`set_demand`), how many sets run at once
-(:func:`sets_in_flight`) and why a limit on requests in flight is too low for
-a study (:func:`inflight_problem`) follow from that constant; the runner and
-readiness both ask here.
+run. A set with more quantum arms than cards is sent in *waves*
+(:func:`waves`): each wave holds as many quantum arms as there are cards and
+the same share of the set's other arms, in the set's arm order, and a later
+wave starts together when the cards are free. A late start is then as
+frequent among the controls as among the quantum arms and cannot stand in for
+the source. What a set needs in flight when it starts (:func:`set_demand`),
+how many sets run at once (:func:`sets_in_flight`) and why a limit on requests
+in flight is too low for a study (:func:`inflight_problem`) follow from the
+same constant; the runner, readiness and the time report all ask here.
 
 Layer 0, standard library only.
 """
@@ -37,7 +40,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Sequence
 
 #: The version of the rule a run records in ``Run.schedule_version``.
 SCHEDULE_VERSION = 1
@@ -102,6 +105,48 @@ def registered_plan_hash(prereg_md: str) -> str | None:
     return found.group(1) if found else None
 
 
+def waves(arm_order: Sequence[str], card_arms: Collection[str]) -> list[list[str]]:
+    """The waves one matched set is sent in, each in the set's arm order.
+
+    ``arm_order`` is the set's arms as :func:`order_arms` returns them and
+    ``card_arms`` the ids among them that draw from a card (source ``qrng``).
+    A wave holds at most ``CARD_STREAMS`` card-drawing arms, taken in the set's
+    arm order, and the same share of the other arms, also in that order: after
+    wave ``i`` the number of other arms sent is ``others * sent_card_arms /
+    card_arms``, rounded to the nearest whole arm (a half rounds up). The
+    arms of a wave start together; the next wave starts together when the
+    replies of the wave before it have freed the cards.
+
+    Three quantum arms and three controls give two waves: two quantum arms and
+    two controls, then one of each. Which arms are in the late wave follows
+    the set's arm order, so the registered hashes fix it and it differs from
+    set to set. A set with no more card-drawing arms than cards is one wave,
+    and so is a set without any. Where the other arms are too few to split
+    alike (three quantum arms and one control), the split is the nearest one,
+    and the time report shows the shares that resulted.
+    """
+    drawing = [arm for arm in arm_order if arm in card_arms]
+    others = [arm for arm in arm_order if arm not in card_arms]
+    if len(drawing) <= CARD_STREAMS:
+        return [list(arm_order)] if arm_order else []
+    place = {arm: index for index, arm in enumerate(arm_order)}
+    out: list[list[str]] = []
+    sent_others = 0
+    for start in range(0, len(drawing), CARD_STREAMS):
+        sent_drawing = min(len(drawing), start + CARD_STREAMS)
+        # Nearest whole arm, a half rounding up, in whole numbers.
+        upto = (2 * len(others) * sent_drawing + len(drawing)) // (2 * len(drawing))
+        members = drawing[start:sent_drawing] + others[sent_others:upto]
+        sent_others = upto
+        out.append(sorted(members, key=place.__getitem__))
+    return out
+
+
+def late_arms(arm_order: Sequence[str], card_arms: Collection[str]) -> frozenset[str]:
+    """The arms of a matched set that are not in its first wave (:func:`waves`)."""
+    return frozenset(arm for wave in waves(arm_order, card_arms)[1:] for arm in wave)
+
+
 def set_demand(card_arms: int, other_arms: int) -> int:
     """Requests in flight at the moment a matched set starts.
 
@@ -156,6 +201,7 @@ __all__ = [
     "SCHEDULE_VERSION",
     "arm_rank",
     "inflight_problem",
+    "late_arms",
     "order_arms",
     "order_sets",
     "registered_plan_hash",
@@ -164,4 +210,5 @@ __all__ = [
     "set_id",
     "set_rank",
     "sets_in_flight",
+    "waves",
 ]

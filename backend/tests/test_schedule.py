@@ -355,3 +355,65 @@ def test_the_designed_pre_registration_states_the_key_of_its_own_hashes() -> Non
     assert f"for this study it is `{key}`" in golden
     assert "Evals that run through Inspect are dispatched by Inspect" in golden
     assert "are not interleaved" in golden
+
+
+# ── the waves of a matched set (decision: a late start is balanced over the sources) ──
+
+
+def test_three_and_three_are_sent_as_two_and_two_then_one_and_one() -> None:
+    order = ["c1", "q1", "c2", "q2", "q3", "c3"]
+    quantum = {"q1", "q2", "q3"}
+    assert schedule.waves(order, quantum) == [["c1", "q1", "c2", "q2"], ["q3", "c3"]]
+    assert schedule.late_arms(order, quantum) == {"q3", "c3"}
+
+
+def test_a_set_the_cards_serve_at_once_is_one_wave() -> None:
+    assert schedule.waves(["q1", "c1", "q2"], {"q1", "q2"}) == [["q1", "c1", "q2"]]
+    assert schedule.waves(["c1", "c2"], set()) == [["c1", "c2"]]
+    assert schedule.waves([], set()) == []
+    assert schedule.late_arms(["q1", "c1"], {"q1"}) == frozenset()
+
+
+def test_no_wave_holds_more_quantum_arms_than_there_are_cards() -> None:
+    for q in range(1, 8):
+        for c in range(0, 8):
+            order = [f"q{i}" for i in range(q)] + [f"c{i}" for i in range(c)]
+            quantum = {a for a in order if a.startswith("q")}
+            split = schedule.waves(order, quantum)
+            assert sorted(a for wave in split for a in wave) == sorted(order)
+            assert all(
+                sum(a in quantum for a in wave) <= schedule.CARD_STREAMS for wave in split
+            )
+            # The share of the other arms sent after each wave follows the quantum arms'.
+            sent_q = sent_c = 0
+            for wave in split:
+                sent_q += sum(a in quantum for a in wave)
+                sent_c += sum(a not in quantum for a in wave)
+                assert abs(sent_c - c * sent_q / q) <= 0.5
+
+
+def test_the_late_wave_follows_the_registered_order_and_is_balanced_over_sets() -> None:
+    key = schedule.schedule_key("a" * 64, "b" * 64)
+    arms = ["q1", "q2", "q3", "c1", "c7", "c42"]
+    quantum = {"q1", "q2", "q3"}
+    late = {arm: 0 for arm in arms}
+    n_sets = 3000
+    for index in range(n_sets):
+        order = schedule.order_arms(key, "eval", f"p{index}/0", arms)
+        found = schedule.late_arms(order, quantum)
+        assert len(found & quantum) == 1 and len(found - quantum) == 1
+        for arm in found:
+            late[arm] += 1
+    # One arm in three of each source is late in a set: about a third of the sets each.
+    assert all(abs(count / n_sets - 1 / 3) < 0.04 for count in late.values())
+
+
+def test_too_few_other_arms_are_split_as_evenly_as_whole_arms_allow() -> None:
+    assert schedule.waves(["q1", "c1", "q2", "q3"], {"q1", "q2", "q3"}) == [
+        ["q1", "c1", "q2"],
+        ["q3"],
+    ]
+    assert schedule.waves(["q1", "c1", "q2", "c2", "q3"], {"q1", "q2", "q3"}) == [
+        ["q1", "c1", "q2"],
+        ["c2", "q3"],
+    ]
