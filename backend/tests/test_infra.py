@@ -608,8 +608,9 @@ def test_pull_backup_can_take_one_study_and_leave_out_the_token_records() -> Non
     script = (ROOT / "scripts/pull-backup.sh").read_text(encoding="utf-8")
     # The study id reaches a command on the box, so it is checked first.
     assert "[[ $study =~ ^[A-Za-z0-9._-]+$" in script
-    assert "--exclude=tier0.jsonl --exclude=\\*.eval" in script
-    assert "! -name tier0.jsonl ! -name \\*.eval" in script
+    # Both files of token records: the frames, and the plain file of an older run.
+    assert "--exclude=tier0.jsonl --exclude=tier0.jsonl.zst --exclude=\\*.eval" in script
+    assert "! -name tier0.jsonl ! -name tier0.jsonl.zst ! -name \\*.eval" in script
     # A slim archive is named so, and cannot be taken for the full copy.
     assert "name=$folder-slim" in script
     # The pilot instance's runs are a copy of their own on the box, and an archive of their own.

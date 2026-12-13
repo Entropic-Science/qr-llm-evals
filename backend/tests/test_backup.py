@@ -79,14 +79,19 @@ def _copy(backup: ModuleType, live: Path, copy: Path, kept: Path, floor: int = 0
     return backup.copy_tree(live, copy, kept, volume=copy.parent, floor=floor)
 
 
+@pytest.mark.parametrize("name", ["tier0.jsonl", "tier0.jsonl.zst"])
 def test_a_growing_file_of_json_lines_costs_its_own_size_once(
-    backup: ModuleType, tmp_path: Path
+    backup: ModuleType, tmp_path: Path, name: str
 ) -> None:
     """A token file grows every night of a run of weeks. Before, the copy's previous
-    version was kept each night, so the copy grew by the file's whole size every night."""
+    version was kept each night, so the copy grew by the file's whole size every night.
+
+    The same holds for the token records in zstd frames (``tier0.jsonl.zst``): a
+    frame is appended for each reply, and the file is nearly all the bytes of a run.
+    """
     live, copy, kept = tmp_path / "live", tmp_path / "copy", tmp_path / "kept"
     copy.parent.mkdir(exist_ok=True)
-    tokens = _write(live / "run1" / "tier0.jsonl", '{"n": 1}\n{"n": 2}\n')
+    tokens = _write(live / "run1" / name, '{"n": 1}\n{"n": 2}\n')
     first = _copy(backup, live, copy, kept)
     assert (first.new, first.written) == (1, tokens.stat().st_size)
 
@@ -105,6 +110,7 @@ def test_a_growing_file_of_json_lines_costs_its_own_size_once(
     [
         ("tier0.jsonl", '{"n": 9}\n{"n": 2}\n{"n": 3}\n'),  # rewritten, and longer
         ("tier0.jsonl", '{"n": 1}\n'),  # cut short
+        ("tier0.jsonl.zst", "other bytes, and more of them"),  # frames, rewritten
         ("run.json", '{"state": "paused"}'),  # a file that is rewritten as a whole
     ],
 )

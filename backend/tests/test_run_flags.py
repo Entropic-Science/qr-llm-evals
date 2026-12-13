@@ -469,7 +469,7 @@ def test_artifacts_with_flags_and_a_stop_are_byte_identical_with_and_without_a_s
         assert h.flag_kinds(rs) == {"empty_output": 1, "truncated": 1, "score_error": 10}
         assert h.taint_kinds(rs) == {"stream_error": 1, "engine_fallback": 1}
     a, b = headless.arm_card("qrng", h.CARD), viewed.arm_card("qrng", h.CARD)
-    for name in ("generations_jsonl", "tier0_jsonl"):
+    for name in ("generations_jsonl", "tier0_frames"):
         assert getattr(a, name).read_bytes() == getattr(b, name).read_bytes(), name
     assert a.scores_jsonl("task").read_bytes() == b.scores_jsonl("task").read_bytes()
     for name in ("flags_jsonl", "taints_jsonl", "run_json"):

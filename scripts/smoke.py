@@ -759,7 +759,7 @@ async def offline_smoke(temporary: Path) -> None:
                     "dishonest source label",
                 )
                 require(
-                    run_store.arm_card(arm["id"], card_id).tier0_jsonl.stat().st_size > 0,
+                    run_store.arm_card(arm["id"], card_id).tier0_frames.stat().st_size > 0,
                     "Tier 0 missing",
                 )
                 if arm["observer_mode"] == "supervised" and not all(

@@ -40,6 +40,7 @@ from qr_llm_evals.store.bundle import (
     write_frozen_study,
 )
 from qr_llm_evals.store.db import Index
+from qr_llm_evals.store.frames import append_frame, iter_token_rows
 from qr_llm_evals.store.paths import ArmCardDir, DataRoot, RunDir, StudyDir, safe_segment
 from qr_llm_evals.store.quarantine import quarantine, withdraw
 from qr_llm_evals.store.schema import (
@@ -206,7 +207,7 @@ class RunStore:
         """Store a reply the fallback rule set aside, with its token records.
 
         The row and the records go to files of their own
-        (``set_aside/generations.jsonl``, ``set_aside/tier0.jsonl``): nothing
+        (``set_aside/generations.jsonl``, ``set_aside/tier0.jsonl.zst``): nothing
         of a reply that was set aside is in a file that the judge, the group
         phase or an analysis reads, and nothing of it is removed. The tokens
         were generated on the engine, so the usage is counted like any other
@@ -219,7 +220,7 @@ class RunStore:
             raise ValueError("only a reply that was set aside is stored here")
         files = self.arm_card(row.arm_id, row.card_id)
         append_jsonl(files.set_aside_generations_jsonl, row)
-        append_jsonl(files.set_aside_tier0_jsonl, tier0)
+        append_frame(files.set_aside_tier0_frames, tier0)
         self._note_generation(row)
 
     def _note_generation(self, row: GenerationRow) -> None:
@@ -238,7 +239,8 @@ class RunStore:
         )
 
     def append_tier0(self, arm_id: str, card_id: str, records: Iterable[RowLike]) -> int:
-        return append_jsonl(self.arm_card(arm_id, card_id).tier0_jsonl, records)
+        """Append the token records of one reply: one frame, read whole or not at all."""
+        return append_frame(self.arm_card(arm_id, card_id).tier0_frames, records)
 
     def append_judge(
         self, arm_id: str, card_id: str, row: JudgeRow, *, on_engine: bool = False
@@ -313,7 +315,8 @@ class RunStore:
         return [GenerationRow.model_validate(r) for r in self.iter_generation_rows(arm_id, card_id)]
 
     def iter_tier0_rows(self, arm_id: str, card_id: str) -> Iterator[Row]:
-        return iter_jsonl(self.arm_card(arm_id, card_id).tier0_jsonl)
+        """The token rows of ``(arm, card)``, also those of a run that stored them plain."""
+        return iter_token_rows(self.arm_card(arm_id, card_id).path)
 
     def iter_set_aside_rows(self, arm_id: str, card_id: str) -> Iterator[Row]:
         """The replies of ``(arm, card)`` that the fallback rule set aside, oldest first."""

@@ -24,8 +24,8 @@ from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.models.schema import StudyConfig
 from qr_llm_evals.runner import RunnerConfig
 from qr_llm_evals.store import RunStore
-from qr_llm_evals.store.artifacts import iter_jsonl
 from qr_llm_evals.store.exclusion import excluded_refs
+from qr_llm_evals.store.frames import iter_token_rows
 from qr_llm_evals.store.health import summarise
 from qr_llm_evals.store.paths import SET_ASIDE_DIR
 from stub_engine import StubEngine
@@ -148,7 +148,8 @@ def test_a_reply_over_the_share_is_set_aside_and_generated_again_on_its_arm_alon
     assert aside["provenance"]["fallback_share"] == pytest.approx(1 / 6)
     assert aside["provenance"]["quantum"] is False
     files = rs.arm_card(QUANTUM_ARM, h.CARD)
-    aside_tokens = list(iter_jsonl(files.set_aside_tier0_jsonl))
+    assert files.set_aside_tier0_frames.is_file()
+    aside_tokens = list(iter_token_rows(files.set_aside_dir))
     assert len(aside_tokens) == 6 and aside_tokens[0]["is_fallback"] is True
 
     # Every reader of the sample's own files finds exactly one reply, the new one.

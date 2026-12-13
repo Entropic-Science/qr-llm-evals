@@ -23,7 +23,6 @@ from qr_llm_evals.runner.events import NullEventSink
 from qr_llm_evals.runner.orchestrator import Orchestrator
 from qr_llm_evals.runner.watchdog import Watched
 from qr_llm_evals.store import Run, RunStore, Store
-from qr_llm_evals.store.artifacts import iter_jsonl
 from qr_llm_evals.supervised.groups import observer_id_for
 from qr_llm_evals.supervised.session import SessionController
 from stub_engine import StubEngine
@@ -231,7 +230,7 @@ async def test_production_dispatch_boundaries_and_multi_sitting_resume(
     rows = list(h.run_store.generations("qrng_supervised", "stub_free"))
     assert {row.session_id for row in rows} == {first.session_id, second.session_id}
     assert all(row.window == "supervised" for row in rows)
-    tier0 = list(iter_jsonl(h.run_store.arm_card("qrng_supervised", "stub_free").tier0_jsonl))
+    tier0 = list(h.run_store.iter_tier0_rows("qrng_supervised", "stub_free"))
     by_ref = {row.sample_ref: row for row in rows}
     assert tier0 and all(
         record["window"] == "supervised"

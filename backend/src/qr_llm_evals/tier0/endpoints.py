@@ -1,4 +1,11 @@
-"""Tier 0 endpoint measurements from ``Tier0Record`` streams (registry B.2, C.4; spec §2.6, §2.10).
+"""Tier 0 endpoint measurements from token records (registry B.2, C.4; spec §2.6, §2.10).
+
+Every function takes its records as a :class:`~qr_llm_evals.tier0.table.TokenTable`
+or as any iterable of ``Tier0Record`` (a list is turned into a table first), and
+computes on the table's columns: a study has tens of millions of tokens, and a
+loop over records would hold each of them as an object. The values and their
+order are those a loop over the records gives, so a result does not depend on
+which of the two a caller passed.
 
 Layer 1 — this module may use numpy/scipy but **not** ``qr_llm_evals.analysis``
 (the layering rule; ``analysis.stats`` is a leaf importable only from
@@ -36,17 +43,19 @@ from qr_llm_evals.tier0.acquire import ENTROPY_RAW_TOP20_LABEL
 from qr_llm_evals.tier0.availability import CARD_ENDPOINTS, is_available, requirement_for
 from qr_llm_evals.tier0.records import (
     choice_entropy_summary,
-    group_by_sample,
     independent_streams,
     parse_sample_ref,
-    selection_entropy,
 )
 from qr_llm_evals.tier0.schema import Tier0Record
+from qr_llm_evals.tier0.table import SAMPLE, TokenTable, as_table
 
 FloatArray = NDArray[np.float64]
-IntArray = NDArray[np.int64]
+#: Padded token ids of the MMD test (:func:`mmd_inputs`).
+IdArray = NDArray[np.int32]
 Table = dict[str, Any]
-RecordsByArm = Mapping[str, Sequence[Tier0Record]]
+#: Token records: a table, or records that are turned into one.
+Records = TokenTable | Iterable[Tier0Record]
+RecordsByArm = Mapping[str, Records]
 
 #: Pad value for :func:`mmd_inputs`; negative so it never collides with a token id
 #: (same convention as ``analysis.mmd.PAD_TOKEN``).
@@ -115,13 +124,14 @@ def _check_source(endpoint: str, tier0_source: Tier0Source | None) -> Table | No
     return None if is_available(endpoint, tier0_source) else unavailable(endpoint, tier0_source)
 
 
-def _select(records_by_arm: RecordsByArm, arms: str | Sequence[str]) -> list[Tier0Record]:
+def _tables(records_by_arm: RecordsByArm, arms: str | Sequence[str]) -> list[TokenTable]:
+    """The tables of the named arms, in the order they are named."""
     names = [arms] if isinstance(arms, str) else list(arms)
-    out: list[Tier0Record] = []
+    out: list[TokenTable] = []
     for name in names:
         if name not in records_by_arm:
             raise KeyError(f"unknown arm {name!r}; have {sorted(records_by_arm)}")
-        out.extend(records_by_arm[name])
+        out.append(as_table(records_by_arm[name]))
     return out
 
 
@@ -134,8 +144,9 @@ def _label(arms: str | Sequence[str]) -> str:
 # --------------------------------------------------------------------------- #
 
 
-def _bracketed(records: Iterable[Tier0Record]) -> list[Tier0Record]:
-    return [r for r in records if r.cdf_lo is not None and r.cdf_hi is not None]
+def _bracket(table: TokenTable) -> NDArray[np.bool_]:
+    """The rows that carry the CDF bracket of their token."""
+    return table.present("cdf_lo") & table.present("cdf_hi")
 
 
 _SPLITMIX_GAMMA = np.uint64(0x9E3779B97F4A7C15)
@@ -149,7 +160,25 @@ def _sample_key(seed: int, sample_ref: str) -> int:
     return int.from_bytes(digest[:8], "little")
 
 
-def token_uniforms(records: Sequence[Tier0Record], seed: int = 42) -> FloatArray:
+def _uniforms(table: TokenTable, rows: NDArray[np.bool_] | None, seed: int) -> FloatArray:
+    """:func:`token_uniforms` of the rows of ``table`` that ``rows`` keeps (all without it)."""
+    codes = table.column(SAMPLE)
+    index = table.column("token_index")
+    if rows is not None:
+        codes, index = codes[rows], index[rows]
+    labels = table.labels(SAMPLE)
+    key_of = np.zeros(len(labels), dtype=np.uint64)
+    for code in np.unique(codes).tolist():
+        key_of[code] = _sample_key(seed, labels[code])
+    x = key_of[codes] + (index.astype(np.uint64) + np.uint64(1)) * _SPLITMIX_GAMMA  # wraps
+    x = (x ^ (x >> np.uint64(30))) * _SPLITMIX_M1
+    x = (x ^ (x >> np.uint64(27))) * _SPLITMIX_M2
+    x = x ^ (x >> np.uint64(31))
+    result: FloatArray = ((x >> np.uint64(11)).astype(np.float64) + 0.5) / float(1 << 53)
+    return result
+
+
+def token_uniforms(records: Records, seed: int = 42) -> FloatArray:
     """One ``V ~ U(0,1)`` per record, keyed by ``(seed, sample_ref, token_index)``.
 
     Keyed, not drawn in list order: ``V`` is independent across tokens, samples
@@ -159,19 +188,22 @@ def token_uniforms(records: Sequence[Tier0Record], seed: int = 42) -> FloatArray
     index — which inflated the lag-1 and pooled uniformity tests under H0.)
     SplitMix64 over a per-sample SHA-256 key; deterministic across processes.
     """
-    keys = np.fromiter(
-        (_sample_key(seed, r.sample_ref) for r in records), dtype=np.uint64, count=len(records)
-    )
-    index = np.fromiter((r.token_index for r in records), dtype=np.uint64, count=len(records))
-    x = keys + (index + np.uint64(1)) * _SPLITMIX_GAMMA  # uint64 arithmetic wraps mod 2**64
-    x = (x ^ (x >> np.uint64(30))) * _SPLITMIX_M1
-    x = (x ^ (x >> np.uint64(27))) * _SPLITMIX_M2
-    x = x ^ (x >> np.uint64(31))
-    result: FloatArray = ((x >> np.uint64(11)).astype(np.float64) + 0.5) / float(1 << 53)
+    return _uniforms(as_table(records), None, seed)
+
+
+def _residuals(table: TokenTable, seed: int, rows: NDArray[np.bool_] | None = None) -> FloatArray:
+    """The PIT residuals of the bracketed rows of ``table``, among ``rows`` when given."""
+    keep = _bracket(table) if rows is None else _bracket(table) & rows
+    if not keep.any():
+        return np.empty(0, dtype=np.float64)
+    lo = table.column("cdf_lo")[keep]
+    hi = table.column("cdf_hi")[keep]
+    v = _uniforms(table, keep, seed)
+    result: FloatArray = np.clip(lo + v * (hi - lo), 0.0, 1.0)
     return result
 
 
-def pit_residuals(records: Iterable[Tier0Record], seed: int = 42) -> FloatArray:
+def pit_residuals(records: Records, seed: int = 42) -> FloatArray:
     """Randomised quantile residuals ``r = F(t−1) + V·p(t)``, ``V ~ U[0,1]`` fresh and seeded.
 
     With ``cdf_lo = F(t−1)`` and ``cdf_hi = F(t)`` this is ``cdf_lo + V·(cdf_hi − cdf_lo)``
@@ -180,42 +212,35 @@ def pit_residuals(records: Iterable[Tier0Record], seed: int = 42) -> FloatArray:
     calls. Records without a bracket (degraded path) are skipped, never imputed.
     Order follows the input order so callers can align residuals with their records.
     """
-    recs = _bracketed(records)
-    if not recs:
-        return np.empty(0, dtype=np.float64)
-    lo = np.array([r.cdf_lo for r in recs], dtype=np.float64)
-    hi = np.array([r.cdf_hi for r in recs], dtype=np.float64)
-    v = token_uniforms(recs, seed)
-    result: FloatArray = np.clip(lo + v * (hi - lo), 0.0, 1.0)
-    return result
+    return _residuals(as_table(records), seed)
 
 
-def first_token_residuals(records: Iterable[Tier0Record], seed: int = 42) -> FloatArray:
+def first_token_residuals(records: Records, seed: int = 42) -> FloatArray:
     """Residuals of ``token_index == 0`` only — the widest distributions, most sensitive."""
-    return pit_residuals([r for r in records if r.token_index == 0], seed=seed)
+    table = as_table(records)
+    return _residuals(table, seed, table.column("token_index") == 0)
 
 
-def lag1_autocorr(records: Iterable[Tier0Record], seed: int = 42) -> dict[str, Any]:
+def lag1_autocorr(records: Records, seed: int = 42) -> dict[str, Any]:
     """Lag-1 Pearson autocorrelation of residuals, pairs formed **within** a sequence only."""
-    left: list[float] = []
-    right: list[float] = []
-    for seq in group_by_sample(records).values():
-        res = pit_residuals(seq, seed=seed)
-        if res.size >= 2:
-            left.extend(res[:-1].tolist())
-            right.extend(res[1:].tolist())
-    n = len(left)
+    table, _refs, _bounds = as_table(records).grouped()
+    keep = _bracket(table)
+    residuals = _residuals(table, seed)
+    codes = table.column(SAMPLE)[keep]
+    # A pair is two residuals in a row of one sample, in token order.
+    same = codes[1:] == codes[:-1]
+    a = residuals[:-1][same]
+    b = residuals[1:][same]
+    n = int(a.size)
     if n < 3:
         return {"r": None, "n_pairs": n, "p_value": None}
-    a = np.asarray(left)
-    b = np.asarray(right)
     if a.std() == 0.0 or b.std() == 0.0:
         return {"r": 0.0, "n_pairs": n, "p_value": 1.0}
     res = sp.pearsonr(a, b)
     return {"r": float(res.statistic), "n_pairs": n, "p_value": float(res.pvalue)}
 
 
-def u_vs_r_agreement(records: Iterable[Tier0Record]) -> dict[str, Any]:
+def u_vs_r_agreement(records: Records) -> dict[str, Any]:
     """Fraction of tokens whose consumed ``u`` lies in the chosen token's CDF bracket.
 
     An inverse-CDF sampler satisfies ``cdf_lo ≤ u < cdf_hi`` for every token; a
@@ -223,22 +248,20 @@ def u_vs_r_agreement(records: Iterable[Tier0Record]) -> dict[str, Any]:
     the T0-a residuals cannot be trusted. Reported with the mean absolute gap
     between ``u`` and the nearest bracket edge for the misses.
     """
-    hits = 0
-    n = 0
-    gaps: list[float] = []
-    for r in _bracketed(records):
-        if r.u is None or r.cdf_lo is None or r.cdf_hi is None:
-            continue
-        n += 1
-        if r.cdf_lo <= r.u <= r.cdf_hi:
-            hits += 1
-        else:
-            gaps.append(min(abs(r.u - r.cdf_lo), abs(r.u - r.cdf_hi)))
+    table = as_table(records)
+    keep = _bracket(table) & table.present("u")
+    u = table.column("u")[keep]
+    lo = table.column("cdf_lo")[keep]
+    hi = table.column("cdf_hi")[keep]
+    hit = (lo <= u) & (u <= hi)
+    n = int(u.size)
+    hits = int(hit.sum())
+    gaps = np.minimum(np.abs(u - lo), np.abs(u - hi))[~hit]
     return {
         "agreement_fraction": (hits / n) if n else None,
         "n": n,
         "n_misses": n - hits,
-        "mean_miss_gap": (float(np.mean(gaps)) if gaps else 0.0) if n else None,
+        "mean_miss_gap": (float(np.mean(gaps)) if gaps.size else 0.0) if n else None,
     }
 
 
@@ -259,6 +282,17 @@ def _ks_two_sample(x: FloatArray, y: FloatArray) -> dict[str, Any]:
         "n_x": int(x.size),
         "n_y": int(y.size),
     }
+
+
+def _pooled_residuals(tables: Sequence[TokenTable], seed: int) -> FloatArray:
+    """The residuals of several tables, one table after the other.
+
+    A token's residual depends on its own record only, so this is what the
+    residuals of the pooled records are, and no pooled table is built.
+    """
+    if not tables:
+        return np.empty(0, dtype=np.float64)
+    return np.concatenate([_residuals(table, seed) for table in tables])
 
 
 def pit_inputs(records_by_arm: RecordsByArm, seed: int = 42) -> dict[str, FloatArray]:
@@ -284,14 +318,14 @@ def t0a_table(
     if blocked is not None:
         return {**blocked, "card": "tier0_pit_residuals"}
     # One told cell per (card, prompt, epoch): seeded arms share the stream across cells.
-    records_by_arm = {arm: independent_streams(recs) for arm, recs in records_by_arm.items()}
+    tables = {arm: independent_streams(as_table(recs)) for arm, recs in records_by_arm.items()}
     arms: dict[str, Any] = {}
-    for arm, recs in records_by_arm.items():
-        bracketed = _bracketed(recs)
-        residuals = pit_residuals(bracketed, seed=seed)
-        u = np.array([r.u for r in bracketed if r.u is not None], dtype=np.float64)
+    for arm, table in tables.items():
+        bracketed = table.select(_bracket(table))
+        residuals = _residuals(bracketed, seed)
+        u = bracketed.column("u")[bracketed.present("u")]
         arms[arm] = {
-            "n_tokens": len(recs),
+            "n_tokens": len(table),
             "n_bracketed": len(bracketed),
             "residual_mean": float(residuals.mean()) if residuals.size else None,
             "residual_var": float(residuals.var()) if residuals.size else None,
@@ -315,8 +349,8 @@ def t0a_table(
     if not any_bracketed:
         out["reason"] = "no record carries u / cdf_lo / cdf_hi (engine token log absent)"
     for label, (a, b) in (contrasts or {}).items():
-        ra = pit_residuals(_select(records_by_arm, a), seed=seed)
-        rb = pit_residuals(_select(records_by_arm, b), seed=seed)
+        ra = _pooled_residuals(_tables(tables, a), seed)
+        rb = _pooled_residuals(_tables(tables, b), seed)
         out["contrasts"][label] = {
             "a": _label(a),
             "b": _label(b),
@@ -334,8 +368,8 @@ def t0a_table(
 class MmdInputs:
     """Padded token-id matrices and prompt keys for ``analysis.mmd.mmd_hamming_permutation_test``."""
 
-    seqs_a: IntArray
-    seqs_b: IntArray
+    seqs_a: IdArray
+    seqs_b: IdArray
     prompts_a: list[str]
     prompts_b: list[str]
     length: int
@@ -343,21 +377,28 @@ class MmdInputs:
     sample_refs_b: list[str]
 
 
-def _sequences(records: Iterable[Tier0Record]) -> tuple[list[str], list[str], list[list[int]]]:
-    refs: list[str] = []
-    prompts: list[str] = []
-    seqs: list[list[int]] = []
-    for ref, seq in group_by_sample(records).items():
-        refs.append(ref)
-        prompts.append(parse_sample_ref(ref).prompt_key)
-        seqs.append([r.token_id for r in seq])
+#: What the token sequences of a pooled table are read from.
+_SEQUENCE_COLUMNS = ("token_index", "token_id")
+
+
+def _sequences(records: Records) -> tuple[list[str], list[str], list[NDArray[Any]]]:
+    """``(refs, prompt keys, token-id sequences)``, one entry for each sample."""
+    table, refs, bounds = as_table(records).grouped()
+    ids = table.column("token_id")
+    prompts = [parse_sample_ref(ref).prompt_key for ref in refs]
+    seqs = [ids[bounds[i] : bounds[i + 1]] for i in range(len(refs))]
     return refs, prompts, seqs
 
 
-def _pad(seqs: Sequence[Sequence[int]], length: int) -> IntArray:
-    out = np.full((len(seqs), length), PAD_TOKEN, dtype=np.int64)
+def _pad(seqs: Sequence[Sequence[int] | NDArray[Any]], length: int) -> IdArray:
+    """``samples x length`` token ids, padded on the right.
+
+    In 32 bits: every token id is below 2**31 (``records.token_id_from_api_token``),
+    and the matrix of a study is its samples times its longest reply.
+    """
+    out = np.full((len(seqs), length), PAD_TOKEN, dtype=np.int32)
     for i, seq in enumerate(seqs):
-        row = np.asarray(seq, dtype=np.int64)[:length]
+        row = np.asarray(seq)[:length]
         out[i, : row.size] = row
     return out
 
@@ -374,8 +415,12 @@ def mmd_inputs(
     within-prompt permutation pairs the same prompt across arms. ``length``
     defaults to the longest sequence in either arm.
     """
-    refs_a, prompts_a, seqs_a = _sequences(_select(records_by_arm, arms_a))
-    refs_b, prompts_b, seqs_b = _sequences(_select(records_by_arm, arms_b))
+    refs_a, prompts_a, seqs_a = _sequences(
+        TokenTable.concat(_tables(records_by_arm, arms_a), _SEQUENCE_COLUMNS)
+    )
+    refs_b, prompts_b, seqs_b = _sequences(
+        TokenTable.concat(_tables(records_by_arm, arms_b), _SEQUENCE_COLUMNS)
+    )
     if not seqs_a or not seqs_b:
         raise ValueError("both arms need at least one sample for MMD inputs")
     longest = max(len(s) for s in [*seqs_a, *seqs_b])
@@ -405,7 +450,7 @@ def t0b_table(records_by_arm: RecordsByArm, *, tier0_source: Tier0Source | None 
     arms: dict[str, Any] = {}
     for arm, recs in records_by_arm.items():
         _refs, prompts, seqs = _sequences(recs)
-        lengths = [len(s) for s in seqs]
+        lengths = [int(len(s)) for s in seqs]
         arms[arm] = {
             "n_samples": len(seqs),
             "n_prompts": len(set(prompts)),
@@ -429,35 +474,54 @@ def t0b_table(records_by_arm: RecordsByArm, *, tier0_source: Tier0Source | None 
 T0C_ENDPOINTS: tuple[str, ...] = CARD_ENDPOINTS["tier0_logprob_endpoints"]
 
 
-def sample_features(seq: Sequence[Tier0Record]) -> dict[str, float | int | None]:
-    """The Blind-PRNG-Hijacking detector set for one sample (``None`` where the field is absent)."""
-    if not seq:
-        raise ValueError("a sample needs at least one token")
-    n = len(seq)
-    logprobs = np.array([r.logprob for r in seq], dtype=np.float64)
-    ranks = np.array([r.rank_raw for r in seq], dtype=np.float64)
-    ent_post = [h for h in map(selection_entropy, seq) if h is not None]
-    p_post = [r.p_post for r in seq if r.p_post is not None]
-    ids = [r.token_id for r in seq]
+def _selection_entropy(table: TokenTable) -> FloatArray:
+    """Per row, the entropy of the distribution the token was drawn from (``NaN`` without one).
+
+    ``choice_entropy`` where the record has it, else the ``entropy_post`` of an
+    archived record: what ``records.selection_entropy`` gives for one record.
+    """
+    choice = table.column("choice_entropy")
+    result: FloatArray = np.where(np.isnan(choice), table.column("entropy_post"), choice)
+    return result
+
+
+def _features(
+    table: TokenTable, start: int, stop: int, entropy: FloatArray
+) -> dict[str, float | int | None]:
+    """:func:`sample_features` of the rows ``start`` to ``stop`` of ``table``."""
+    n = stop - start
+    ranks = table.column("rank_raw")[start:stop].astype(np.float64)
+    chosen = entropy[start:stop]
+    p_post = table.column("p_post")[start:stop]
+    distinct = int(np.unique(table.column("token_id")[start:stop]).size)
     return {
-        "mean_logprob": float(logprobs.mean()),
-        "mean_entropy": float(np.mean(ent_post)) if len(ent_post) == n else None,
-        "mean_entropy_raw_top20": float(np.mean([r.entropy_raw_top20 for r in seq])),
+        "mean_logprob": float(table.column("logprob")[start:stop].mean()),
+        "mean_entropy": None if np.isnan(chosen).any() else float(np.mean(chosen)),
+        "mean_entropy_raw_top20": float(np.mean(table.column("entropy_raw_top20")[start:stop])),
         "mean_rank": float(ranks.mean()),
         "argmax_fraction": float(np.mean(ranks == 0)),
-        "tail_fraction_p001": (
-            float(np.mean([p < TAIL_P for p in p_post])) if len(p_post) == n else None
-        ),
+        "tail_fraction_p001": None if np.isnan(p_post).any() else float(np.mean(p_post < TAIL_P)),
         "sequence_length": n,
-        "repetition_rate": 1.0 - len(set(ids)) / n,
+        "repetition_rate": 1.0 - distinct / n,
     }
+
+
+def sample_features(seq: Records) -> dict[str, float | int | None]:
+    """The Blind-PRNG-Hijacking detector set for one sample (``None`` where the field is absent)."""
+    table = as_table(seq)
+    if not len(table):
+        raise ValueError("a sample needs at least one token")
+    return _features(table, 0, len(table), _selection_entropy(table))
 
 
 def sample_feature_rows(records_by_arm: RecordsByArm) -> list[dict[str, Any]]:
     """One row per sample: ``arm_id, sample_ref, prompt_key, epoch`` + :func:`sample_features`."""
     rows: list[dict[str, Any]] = []
     for arm, recs in records_by_arm.items():
-        for ref, seq in group_by_sample(recs).items():
+        table, refs, bounds = as_table(recs).grouped()
+        entropy = _selection_entropy(table)
+        edges = bounds.tolist()
+        for i, ref in enumerate(refs):
             parts = parse_sample_ref(ref)
             rows.append(
                 {
@@ -465,7 +529,7 @@ def sample_feature_rows(records_by_arm: RecordsByArm) -> list[dict[str, Any]]:
                     "sample_ref": ref,
                     "prompt_key": parts.prompt_key,
                     "epoch": parts.epoch,
-                    **sample_features(seq),
+                    **_features(table, edges[i], edges[i + 1], entropy),
                 }
             )
     return rows
@@ -486,15 +550,14 @@ def prompt_feature_rows(records_by_arm: RecordsByArm) -> list[dict[str, Any]]:
     return out
 
 
-def rank_histogram(records: Iterable[Tier0Record], max_rank: int = RANK_HIST_MAX) -> list[int]:
+def rank_histogram(records: Records, max_rank: int = RANK_HIST_MAX) -> list[int]:
     """Counts of ``rank_raw`` in ``0 … max_rank-1`` plus an overflow bin for ``>= max_rank``."""
-    counts = [0] * (max_rank + 1)
-    for r in records:
-        counts[min(r.rank_raw, max_rank)] += 1
+    ranks = as_table(records).column("rank_raw")
+    counts: list[int] = np.bincount(np.minimum(ranks, max_rank), minlength=max_rank + 1).tolist()
     return counts
 
 
-def topk_coverage(records: Iterable[Tier0Record], top_k: int) -> float | None:
+def topk_coverage(records: Records, top_k: int) -> float | None:
     """Share of sampled tokens that fall inside the returned top-``top_k`` (``rank_raw < top_k``).
 
     On the ``api_logprobs`` path ``rank_raw`` equals ``top_k`` exactly when the
@@ -506,10 +569,10 @@ def topk_coverage(records: Iterable[Tier0Record], top_k: int) -> float | None:
     """
     if top_k <= 0:
         return None
-    ranks = [r.rank_raw for r in records]
-    if not ranks:
+    ranks = as_table(records).column("rank_raw")
+    if not ranks.size:
         return None
-    return float(np.mean([rank < top_k for rank in ranks]))
+    return float(np.mean(ranks < top_k))
 
 
 def t0c_table(
@@ -523,9 +586,10 @@ def t0c_table(
     ``top_k`` is the run's recorded ``top_logprobs`` depth; when given, each arm
     also reports :func:`topk_coverage` and the labels name the depth.
     """
-    prompt_rows = prompt_feature_rows(records_by_arm)
+    tables = {arm: as_table(recs) for arm, recs in records_by_arm.items()}
+    prompt_rows = prompt_feature_rows(tables)
     arms: dict[str, Any] = {}
-    for arm, recs in records_by_arm.items():
+    for arm, recs in tables.items():
         mine = [r for r in prompt_rows if r["arm_id"] == arm]
         summary: dict[str, Any] = {
             "n_samples": sum(r["n_samples"] for r in mine),
@@ -597,21 +661,41 @@ class SecondBin:
         return (self.successes - 0.5 * self.trials) / math.sqrt(0.25 * self.trials)
 
 
-def second_bins(records: Iterable[Tier0Record]) -> list[SecondBin]:
+#: The fields the per-second bins are read from.
+SECOND_BIN_COLUMNS = ("u", "timestamp_ns", "session_id", "window")
+
+
+def second_bins(records: Records) -> list[SecondBin]:
     """Bin ``u`` values by ``(session_id, window, floor(timestamp_ns / 1e9))``, ordered by time.
 
     The bit is ``u >= 0.5`` — one honest bit per consumed uniform — so under H0
     the per-second count is Binomial(n, ½) and its z-score is
     ``(k − n/2) / sqrt(n/4)`` (the PHASE_K bit-fraction statistic).
     """
-    acc: dict[tuple[str | None, str, int], list[int]] = {}
-    for r in records:
-        if r.u is None:
-            continue
-        key = (r.session_id, r.window, r.timestamp_ns // NS_PER_SECOND)
-        cell = acc.setdefault(key, [0, 0])
-        cell[0] += int(r.u >= 0.5)
-        cell[1] += 1
+    table = as_table(records)
+    keep = table.present("u")
+    if not keep.any():
+        return []
+    bit = table.column("u")[keep] >= 0.5
+    second = table.column("timestamp_ns")[keep].astype(np.int64) // NS_PER_SECOND
+    # One whole number for each (second, session, window). A code is -1 for "no
+    # session", so every code is moved up by one.
+    sessions = table.labels("session_id")
+    windows = table.labels("window")
+    n_sessions, n_windows = len(sessions) + 1, len(windows) + 1
+    session = table.column("session_id")[keep].astype(np.int64) + 1
+    window = table.column("window")[keep].astype(np.int64) + 1
+    cells, inverse = np.unique(
+        (second * n_sessions + session) * n_windows + window, return_inverse=True
+    )
+    trials = np.bincount(inverse, minlength=cells.size)
+    successes = np.bincount(inverse, weights=bit, minlength=cells.size).astype(np.int64)
+    acc: dict[tuple[str | None, str, int], tuple[int, int]] = {}
+    for cell, k, n in zip(cells.tolist(), successes.tolist(), trials.tolist(), strict=True):
+        rest, window_code = divmod(cell, n_windows)
+        sec, session_code = divmod(rest, n_sessions)
+        sid = sessions[session_code - 1] if session_code else None
+        acc[(sid, windows[window_code - 1], sec)] = (k, n)
     return [
         SecondBin(sid, win, sec, k, n)
         for (sid, win, sec), (k, n) in sorted(acc.items(), key=lambda kv: (kv[0][2], str(kv[0])))
@@ -658,7 +742,7 @@ def _window_permutation(
 
 
 def stream_deviation_table(
-    records: Iterable[Tier0Record],
+    records: Records,
     *,
     n_permutations: int = 2000,
     seed: int = 42,
@@ -784,33 +868,30 @@ def raw_reference_table(
     """
     arms: dict[str, dict[str, Any]] = {}
     for arm, records in sorted(records_by_arm.items()):
-        referenced = [r for r in records if r.ref_kind in SERVER_REFERENCES]
+        referenced = _referenced(as_table(records))
         if not referenced:
             continue
-        missing = sum(1 for r in referenced if r.ref_fingerprint is None)
-        if fingerprints is None:
-            unregistered = 0
-        else:
-            unregistered = sum(
-                1
-                for r in referenced
-                if r.ref_fingerprint is not None
-                and fingerprints.get(r.entropy_device or "") != r.ref_fingerprint
-            )
-        other_window = (
-            0
-            if window_draws is None
-            else sum(1 for r in referenced if r.ref_window != window_draws)
-        )
+        kinds: dict[str, int] = {}
+        missing = unregistered = other_window = differs = 0
+        for (kind, applied, fingerprint, device, window), count in referenced.items():
+            kinds[str(kind)] = kinds.get(str(kind), 0) + count
+            if applied != kind:
+                differs += count
+            if fingerprint is None:
+                missing += count
+            elif fingerprints is not None and fingerprints.get(device or "") != fingerprint:
+                unregistered += count
+            if window_draws is not None and window != window_draws:
+                other_window += count
         arms[arm] = {
-            "n_tokens": len(referenced),
-            "ref_kind": dict(sorted(_count(r.ref_kind for r in referenced).items())),
-            "applied_differs": sum(1 for r in referenced if r.ref_applied != r.ref_kind),
+            "n_tokens": sum(referenced.values()),
+            "ref_kind": dict(sorted(kinds.items())),
+            "applied_differs": differs,
             "fingerprint_missing": missing,
             "fingerprint_unregistered": unregistered,
             "window_unregistered": other_window,
-            "devices": sorted({r.entropy_device for r in referenced if r.entropy_device}),
-            "windows": sorted({r.ref_window for r in referenced if r.ref_window is not None}),
+            "devices": sorted({key[3] for key in referenced if key[3]}),
+            "windows": sorted({key[4] for key in referenced if key[4] is not None}),
             "carries_registration": missing == 0 and unregistered == 0 and other_window == 0,
         }
     if not arms:
@@ -879,9 +960,34 @@ def choice_entropy_table(records: Mapping[str, RecordsByArm]) -> Table | None:
     }
 
 
-def _count(values: Iterable[str | None]) -> dict[str, int]:
-    out: dict[str, int] = {}
-    for value in values:
-        key = str(value)
-        out[key] = out.get(key, 0) + 1
+#: The text fields of a referenced token that the raw-reference report reads.
+_REFERENCE_TEXTS = ("ref_kind", "ref_applied", "ref_fingerprint", "entropy_device")
+#: ``(ref_kind, ref_applied, ref_fingerprint, entropy_device, ref_window)`` of a token.
+ReferenceKey = tuple[str | None, str | None, str | None, str | None, int | None]
+
+
+def _referenced(table: TokenTable) -> dict[ReferenceKey, int]:
+    """The tokens that asked for a server reference, counted by what they carry.
+
+    Empty for a table without such a token, which is every table of a study
+    that draws conditioned entropy.
+    """
+    kinds = table.labels("ref_kind")
+    asked = [code for code, label in enumerate(kinds) if label in SERVER_REFERENCES]
+    keep = np.isin(table.column("ref_kind"), asked)
+    if not keep.any():
+        return {}
+    names = (*_REFERENCE_TEXTS, "ref_window")
+    cells, counts = np.unique(
+        np.stack([table.column(name)[keep].astype(np.int64) for name in names], axis=1),
+        axis=0,
+        return_counts=True,
+    )
+    out: dict[ReferenceKey, int] = {}
+    for cell, count in zip(cells.tolist(), counts.tolist(), strict=True):
+        kind, applied, fingerprint, device = (
+            None if code < 0 else table.labels(name)[code]
+            for name, code in zip(_REFERENCE_TEXTS, cell, strict=False)
+        )
+        out[(kind, applied, fingerprint, device, None if cell[4] < 0 else cell[4])] = count
     return out

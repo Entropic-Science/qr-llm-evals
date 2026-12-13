@@ -19,9 +19,13 @@ finished here (:func:`repair_torn`):
   log-probability, and the API's were lost with the process. So nothing is
   rebuilt. A sample that should have token records and has none gets the flag
   ``tier0_missing``. A sample whose records may be a part of what the reply
-  had (the write was cut, or their number is not the reply's token count) gets
-  the taint ``stateless_row`` and is left out of the clean analysis, because a
-  token-stream outcome over half a reply is a wrong value.
+  had gets the taint ``stateless_row`` and is left out of the clean analysis,
+  because a token-stream outcome over half a reply is a wrong value. That is a
+  sample whose number of records is not the reply's token count, and, in a run
+  that stored its records as plain lines, the sample at the end of a file that
+  was cut. The records of a reply are now one frame, which is read whole or
+  not at all (``store/frames.py``): a write that was cut leaves the reply
+  without records, and it is flagged ``tier0_missing``.
 
 Nothing is generated again and nothing is removed. The Breaker is not fed: the
 sample belongs to a sitting that ended.
@@ -122,6 +126,9 @@ def repair_torn(
             rows[row.sample_ref] = row
     by_prompt = {str(item["prompt_id"]): item for item in items}
     files = store.arm_card(arm_id, card.id)
+    # Only a plain token file can end in the middle of a reply's rows. A frame is
+    # read whole or not at all (store/frames.py), so a reply stored in frames has
+    # all of its records or none.
     cut = ends_mid_line(files.tier0_jsonl)
     records_of = _stored_records(store, arm_id, card.id, set(rows))
     flagged = {str(row.get("sample_ref")) for row in store.iter_flag_rows()}

@@ -3,7 +3,9 @@
 * :mod:`~qr_llm_evals.tier0.schema` — ``Tier0Record``.
 * :mod:`~qr_llm_evals.tier0.acquire` — ``build_records`` from DEP-1 engine logs
   and/or vLLM logprobs.
-* :mod:`~qr_llm_evals.tier0.records` — join-key parsing, grouping, JSONL I/O.
+* :mod:`~qr_llm_evals.tier0.records` — join-key parsing, grouping, the stored rows.
+* :mod:`~qr_llm_evals.tier0.table` — ``TokenTable``: the records of a run as columns,
+  which is how an analysis holds them.
 * :mod:`~qr_llm_evals.tier0.availability` — which endpoints a ``tier0_source`` supports.
 * :mod:`~qr_llm_evals.tier0.endpoints` — T0-a/b/c and T4-l measurement tables.
 
