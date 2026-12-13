@@ -14,8 +14,8 @@ import numpy as np
 import pytest
 
 from qr_llm_evals.analysis import mmd, stats
-from qr_llm_evals.cards import load_cards
-from qr_llm_evals.tier0 import acquire, availability, endpoints, records
+from qr_llm_evals.cards import availability, load_cards
+from qr_llm_evals.tier0 import acquire, endpoints, records
 from qr_llm_evals.tier0.schema import Tier0Record
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
