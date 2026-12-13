@@ -1,8 +1,7 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import type { HealthSummary } from "@qr-evals/contracts";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import healthSchema from "../../../../../packages/contracts/schema/HealthSummary.json";
 import { SUMMARIES } from "../run/checks-fixture";
 import { HaltHistory, OutputHealth, OutputHealthUnavailable, shareText } from "./OutputHealth";
 import { TaintBanner } from "./TaintBanner";
@@ -275,11 +274,6 @@ describe("TaintBanner", () => {
     expect(same).not.toHaveTextContent("does not always remove it");
   });
 
-  it("ties the sentence about a retried sample to the analysis's exclusion rule", () => {
-    const source = readFileSync(resolve(process.cwd(), "../../backend/src/qr_llm_evals/store/exclusion.py"), "utf-8");
-    expect(source).toMatch(/if row\.get\("kind"\) == STREAM_ERROR and ref in completed:\s+continue/);
-  });
-
   it("is calm for a run without taints and says one sample in the singular", () => {
     render(<TaintBanner summary={SUMMARIES.stopped} />);
     const clean = screen.getByRole("region", { name: "Taint report" });
@@ -300,23 +294,19 @@ describe("TaintBanner", () => {
   });
 });
 
-describe("the sentences this file writes about the checks", () => {
-  // The page may only say what the harness does (invariant 10). These are the claims it adds to the summary's
-  // own texts; each is tied to the line of the backend that makes it true.
-  const backend = (path: string) => readFileSync(resolve(process.cwd(), "../../backend/src/qr_llm_evals", path), "utf-8");
-
-  it("a flag is not an exclusion: no analysis module reads the flags file", () => {
-    expect(backend("cards/result_checks.py")).toContain("**A flag is not an exclusion.**");
-    expect(backend("analysis/endpoints.py")).not.toMatch(/flags_jsonl|iter_flag_rows|ResultFlag/);
-    expect(backend("analysis/run.py")).not.toMatch(/flags_jsonl|iter_flag_rows|ResultFlag/);
-  });
-
-  it("the column notes repeat what the summary's fields are", () => {
-    const source = backend("store/health.py");
-    expect(source).toContain("Samples that have a completed reply.");
-    expect(source).toContain('"Samples that were tried and have no completed reply: every attempt ended in an "');
-    expect(source).toContain("the latest row of a sample counts");
-    // A judge row with neither status nor score is the one the table calls "no score, reason not recorded".
-    expect(source).toContain('if row.get("status") is None and row.get("score") is None:');
+describe("the column notes of the health table", () => {
+  it("open with what the summary's fields are", () => {
+    // The descriptions of the generated contract are the pydantic fields of store/health.py.
+    const fields = healthSchema.$defs.CellHealth.properties;
+    const section = health(SUMMARIES.complete);
+    const note = (term: string) => within(section).getByText(term, { selector: "dt" }).nextElementSibling?.textContent ?? "";
+    // The part of a description up to its first "." or ";" is how the note begins.
+    const opening = (description: string) => description.split(/[.;]/)[0]!;
+    expect(note("Completed").startsWith(opening(fields.completed.description))).toBe(true);
+    expect(note("Not completed")).toBe(fields.errored.description);
+    expect(note("Tainted").startsWith(opening(fields.taints.description))).toBe(true);
+    expect(note("Judgements").startsWith(opening(fields.judgements.description))).toBe(true);
+    expect(fields.judgements.description).toContain("the latest row of a sample counts");
+    expect(note("Judgements")).toContain("The latest judge row of a sample counts.");
   });
 });

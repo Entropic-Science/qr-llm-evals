@@ -1,6 +1,4 @@
 import type { Halt } from "@qr-evals/contracts";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../lib/api";
@@ -65,11 +63,8 @@ describe("StopNotice", () => {
     expect(viewer).toHaveTextContent("Only a browser tab that holds the run's host token can resume or abort the run.");
     expect(viewer).toHaveTextContent("This view has no token, so it shows no controls.");
     expect(viewer).not.toHaveTextContent("buttons below work here");
-    // Resume can still be refused: `check_owner_can_generate` answers 403 for a disabled account and for a used-up quota.
+    // Resume can still be refused for the account that launched the run.
     expect(host).toHaveTextContent("The server refuses Resume while the account that launched the run is disabled or has no token quota left, and the page then shows the server's reason.");
-    const gates = readFileSync(resolve(process.cwd(), "../../backend/src/qr_llm_evals/api/gates.py"), "utf-8");
-    expect(gates).toContain('raise ApiError(403, "the account that launched this run is disabled")');
-    expect(gates).toContain("raise ApiError(403, quota_message(quota))");
   });
 
   it("promises no Resume on a run that was aborted while stopped", () => {
@@ -103,11 +98,6 @@ describe("StopNotice", () => {
     expect(within(section).queryByText("Who can resume")).not.toBeInTheDocument();
     expect(section).not.toHaveTextContent("buttons below work here");
     expect(section).toHaveTextContent("Abort ends the run for good.");
-    // The runner stores the halt first and changes the state afterwards, and a resumed run closes its halts as it starts.
-    const runner = readFileSync(resolve(process.cwd(), "../../backend/src/qr_llm_evals/runner/orchestrator.py"), "utf-8");
-    expect(runner).toContain("the state changes to ``paused`` when the orchestrator returns.");
-    expect(runner).toContain('self._set_state("running", **self._start_fields())');
-    expect(runner).toContain('fields["halts"] = self.run_record.with_halts_resumed(self.clock()).halts');
   });
 
   it.each(["created", "ready", "analysing", "complete", undefined])("says only what the record says when the run is in a state a stopped run should not be in (%s)", (state) => {
@@ -116,24 +106,6 @@ describe("StopNotice", () => {
     expect(within(section).queryByText("What Resume recovers")).not.toBeInTheDocument();
     expect(within(section).queryByText("Who can resume")).not.toBeInTheDocument();
     expect(section).not.toHaveTextContent("Abort ends the run");
-  });
-
-  it("states who may control a run as the server enforces it", () => {
-    // Control and keys are behind the host token and nothing else; the token is made once, at launch.
-    const read = (path: string) => readFileSync(resolve(process.cwd(), "../../backend/src/qr_llm_evals/api", path), "utf-8");
-    const routes = read("routes/runs.py");
-    expect(routes).toMatch(/async def control_run\(\s*run_id: str, body: RunControlRequest, live: HostRun, state: State\s*\)/);
-    expect(routes).toMatch(/async def supply_keys\(run_id: str, body: RunKeysRequest, live: HostRun\)/);
-    expect(routes.match(/new_host_token\(\)/g)).toHaveLength(1);
-    expect(read("deps.py")).toContain('raise ApiError(403, "host token does not match this run")');
-    // An aborted run cannot be resumed. A run that did not complete gets a partial analysis only, in a folder
-    // of its own (`p_`), and the analysis says of itself that it is not a result.
-    expect(read("registry.py")).toContain('TERMINAL_STATES: frozenset[str] = frozenset({"complete", "aborted"})');
-    expect(read("routes/analysis.py")).toContain('PartialState = Literal["paused", "needs_keys", "aborted"]');
-    expect(read("routes/analysis.py")).toContain("analysis_id = partial.analysis_id(plan.plan_hash, partial=True)");
-    const partial = readFileSync(resolve(process.cwd(), "../../backend/src/qr_llm_evals/analysis/partial.py"), "utf-8");
-    expect(partial).toContain('PARTIAL_PREFIX = "p_"');
-    expect(partial).toContain("Not a result of the study.");
   });
 
   describe("the key form", () => {

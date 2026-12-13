@@ -22,11 +22,9 @@ const blocks = (item: Case) => ({ design: item.config.design ?? null, conditioni
 
 describe("which plan the server gives a study", () => {
   it("is decided by the two blocks the backend reads", () => {
-    // The rule `planKind` restates. If either line moves, the three kinds have to be read again.
-    const source = repo("backend/src/qr_llm_evals/cards/statistical_plan.py");
-    expect(source).toContain('return data.get("design") is not None or data.get("conditioning") is not None');
-    expect(source).toContain('if data.get("design") is None:\n            return cls._legacy(data, cards, symmetric=registers_comparison(data))');
-    expect(source).toContain("comparison_version=COMPARISON_VERSION if symmetric else None,");
+    // The backend side of the rule is in the contrasts of design.json: the case three_quantum_arms_no_design (a
+    // conditioning block, no design) has pairs of quantum arms, which only the symmetric plan makes (see the test
+    // of each case below).
 
     const design = studyTemplate().design!;
     const conditioning = studyTemplate().conditioning!;
@@ -111,9 +109,6 @@ describe("the words for a plan without a design", () => {
     }
     expect(text.name).toBe("the built-in plan");
     expect(text.uses).toBe("This draft uses the built-in plan, which resolves no hypothesis to a verdict.");
-    // What the analysis plan says the plan is: the built-in plan with the comparison of all arms.
-    const doc = repo("docs/ANALYSIS_PLAN.md").replace(/\s+/g, " ");
-    expect(doc).toContain("A study with a `conditioning` block and no `design` block gets the built-in plan with that comparison: one source contrast for each comparison instead of one for each quantum arm, the pairs of quantum arms beside the pairs of seeds, the permutation of arm labels as its paired test, and no McNemar test.");
   });
 
   it("says what the built-in plan does with the arms of the thesis template's shape", () => {

@@ -24,12 +24,14 @@ describe("ProvenanceSummary", () => {
     expect(screen.getAllByText("not recorded")).toHaveLength(2);
   });
 
-  it("keeps its columns for rows written before the server reported them", () => {
+  it("leaves out the entropy columns for rows written before the server reported them", () => {
     render(
       <ProvenanceSummary
         arms={[{ arm_id: "qrng", source_label: "quantum", samples: 1, tainted_samples: 0 }]}
       />,
     );
+    expect(screen.queryByRole("columnheader", { name: "Entropy asked" })).not.toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: "Served by" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Arm", "Source label", "Samples", "Tainted samples"]);
   });
 });

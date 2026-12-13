@@ -206,29 +206,14 @@ describe("toStudyYaml: the golden study file", () => {
     }
   });
 
-  it.each(FILE_ONLY)("writes %s byte for byte as the committed %s", (source, target) => {
+  it.each(GOLDENS)("writes %s byte for byte as the committed %s", (source, target) => {
     const golden = readFileSync(resolve(fixtures, target));
     expect(golden.includes(13)).toBe(false);
     const written = Buffer.from(toStudyYaml(JSON.parse(readFileSync(resolve(fixtures, source), "utf8"))), "utf8");
     expect(written.toString("utf8")).toBe(golden.toString("utf8"));
     expect(written.equals(golden)).toBe(true);
-  });
-
-  it("writes Study 1 byte for byte as the committed study1.study.yaml", () => {
-    const golden = readFileSync(resolve(fixtures, "study1.study.yaml"));
-    expect(golden.includes(13)).toBe(false);
-    const written = Buffer.from(toStudyYaml(studyOne), "utf8");
-    expect(written.equals(golden)).toBe(true);
-    expect(written.toString("utf8")).toBe(golden.toString("utf8"));
-  });
-
-  // The designed fixture and its study file arrive with the design block; once both are committed they are pinned.
-  it.skipIf(!existsSync(resolve(fixtures, "study1.designed.json")) || !existsSync(resolve(fixtures, "study1.designed.study.yaml")))("writes the designed Study 1 byte for byte as study1.designed.study.yaml", () => {
-    const designed: unknown = JSON.parse(readFileSync(resolve(fixtures, "study1.designed.json"), "utf8"));
-    const golden = readFileSync(resolve(fixtures, "study1.designed.study.yaml"));
-    expect(golden.includes(13)).toBe(false);
-    expect(Buffer.from(toStudyYaml(designed), "utf8").equals(golden)).toBe(true);
-    expect(toStudyYaml(designed)).toContain("\ndesign:\n");
+    // The designed study is the one golden with a design block.
+    expect(written.toString("utf8").includes("\ndesign:\n")).toBe(source === "study1.designed.json");
   });
 
   it("leaves `design` out of a legacy study, with every other null", () => {

@@ -13,6 +13,6 @@ describe("public routes", () => {
   it("says so for a document that is not part of the build", async () => { renderAt("/docs/no-such-note"); expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("Document not found"); });
   it("renders the eval registry", async () => { renderAt("/evals"); expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("Evaluation registry"); });
   it("renders the contribution route, with the brief to copy once it is there", async () => { renderAt("/evals/add"); expect(await screen.findByRole("heading", { level: 1, name: "Add an eval to qr-llm-evals" })).toBeInTheDocument(); expect(screen.getByRole("button", { name: "Copy agent brief" })).toBeEnabled(); });
-  it("renders a quiet fallback", async () => { renderAt("/not-registered"); expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("not registered"); });
-  it("has no page left over from before the setup existed", async () => { renderAt("/home"); expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("not registered"); });
+  // `/home` was a page before the setup existed; none is left over.
+  it.each(["/not-registered", "/home"])("renders a quiet fallback at %s", async (path) => { renderAt(path); expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("not registered"); });
 });

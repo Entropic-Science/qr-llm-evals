@@ -12,9 +12,9 @@ const studies = resolve(process.cwd(), "../../studies");
 /**
  * The `arms:` and `seeds:` of a study YAML, read from the file itself so the test follows the study.
  *
- * The web app has no YAML parser (the server reads study files). Both studies write their arms as a block
- * list of flat maps, which is all this reads; anything else in that block fails the test rather than being
- * skipped.
+ * The web app has no YAML parser (the server reads study files). The study files read here write their arms
+ * as a block list of flat maps, which is all this reads; anything else in that block fails the test rather
+ * than being skipped.
  */
 function armsOf(path: string): { arms: Arm[]; seeds: number[] } {
   const lines = readFileSync(resolve(studies, path), "utf8").split(/\r?\n/);
@@ -60,8 +60,8 @@ function rosterOf(config: WizardStudyConfig): Roster {
 }
 
 describe("rosterFromArms then applyRoster", () => {
-  it.each(["study1.yaml"])("round-trips the arms of studies/%s byte for byte", (path) => {
-    for (const config of Object.values(studiesWith(path))) {
+  it("round-trips the arms of studies/study1.yaml byte for byte", () => {
+    for (const config of Object.values(studiesWith("study1.yaml"))) {
       const before = JSON.stringify(config);
       const result = applyRoster(config, rosterOf(config));
       expect(JSON.stringify(result)).toBe(before);
