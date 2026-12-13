@@ -57,6 +57,7 @@ import httpx
 from qr_llm_evals.cards.arm_roles import QUANTUM_SOURCE
 from qr_llm_evals.cards.prerequisites import MissingPrerequisite
 from qr_llm_evals.cards.schedule import CARD_STREAMS
+from qr_llm_evals.client.card_gate import CardGate
 from qr_llm_evals.client.openai_client import OpenAIClient
 from qr_llm_evals.config import Settings
 from qr_llm_evals.models.envelope import (
@@ -86,6 +87,7 @@ from qr_llm_evals.readiness.determinism import (
 )
 from qr_llm_evals.readiness.prerequisites import missing_prerequisites
 from qr_llm_evals.readiness.probe import (
+    DEFAULT_CARD_WAIT_S,
     REQUEST_ID_PREFIX,
     EngineProbe,
     ProbeResult,
@@ -166,6 +168,8 @@ class ReadinessConfig:
     token_log_wait_s: float = 2.0
     #: The run's in-flight cap; below what a matched set needs the report says so (spec 9.3).
     max_inflight: int | None = None
+    #: How long a probe of a quantum arm waits for a card that a generating run holds.
+    card_wait_s: float = DEFAULT_CARD_WAIT_S
 
     @classmethod
     def from_settings(
@@ -278,6 +282,17 @@ def _streams_on(arm: Arm | None, wanted: int) -> int:
     return wanted
 
 
+def busy_warning(card_waits: int) -> str | None:
+    """What the report says when probes of the check stood in line for a card."""
+    if card_waits <= 0:
+        return None
+    return (
+        f"{card_waits} probe(s) of this check waited for a card of the entropy server that a "
+        "generating run held. The checks themselves stand; the measured tokens per second are "
+        "those of an engine that was busy with that run."
+    )
+
+
 def _wait_for(path: Path, *, timeout_s: float, sleep: Sleep, perf: Callable[[], float]) -> bool:
     deadline = perf() + timeout_s
     while True:
@@ -301,6 +316,7 @@ def run_readiness(
     clock: Clock | None = None,
     sleep: Sleep = time.sleep,
     perf: Callable[[], float] = time.perf_counter,
+    card_gate: CardGate | None = None,
 ) -> ReadinessReport:
     """Run the six steps and return (and persist, when ``run_store`` is given) the report.
 
@@ -312,9 +328,13 @@ def run_readiness(
             default client (tests pass the stub engine's).
         run_store: When given, ``readiness.json`` and ``run.json`` are updated.
         clock / sleep / perf: Injectable time sources.
+        card_gate: The backend's card gate. Every probe of a quantum arm then
+            holds a card of it while it is in flight, so a check made beside a
+            generating run waits in that run's line and shares no card with it.
 
     Raises:
         EquivalenceError: step 3 failed; the report (persisted if possible) is attached.
+        CardsBusy: a probe waited ``config.card_wait_s`` seconds for a card and got none.
     """
     now = clock or (lambda: datetime.now(UTC))
     gen_client = client or OpenAIClient(
@@ -327,6 +347,8 @@ def run_readiness(
         priority=config.priority,
         top_logprobs=config.top_logprobs,
         conditioning=study.conditioning,
+        card_gate=card_gate,
+        card_wait_s=config.card_wait_s,
     )
 
     # 1. entropy health
@@ -441,9 +463,13 @@ def run_readiness(
             sleep=sleep,
             perf=perf,
         )
-    warning = inflight_warning(study, config.max_inflight)
-    if warning is not None:
-        logger.warning("readiness: %s", warning)
+    warnings = [
+        text
+        for text in (inflight_warning(study, config.max_inflight), busy_warning(probe.card_waits))
+        if text is not None
+    ]
+    for text in warnings:
+        logger.warning("readiness: %s", text)
 
     # 8. what the selected evals need on this machine
     prerequisites: list[MissingPrerequisite] = []
@@ -479,7 +505,7 @@ def run_readiness(
         epsilon_supported=epsilon_supported,
         measured_tps=measured_tps,
         checks=route.checks,
-        warnings=[] if warning is None else [warning],
+        warnings=warnings,
         prerequisites=prerequisites,
         components=found,
     )

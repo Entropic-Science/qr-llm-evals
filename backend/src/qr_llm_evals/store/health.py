@@ -30,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from qr_llm_evals.cards.result_checks import (
     CAUTION_SHARE,
+    FALLBACK_SHARE_MAX,
     FINAL_JUDGE_STATUSES,
     FLAG_KINDS,
     FlagKind,
@@ -39,7 +40,8 @@ from qr_llm_evals.cards.result_checks import (
 from qr_llm_evals.models.schema import ArmId, CardId, StudyConfig
 from qr_llm_evals.store.artifacts import COMPLETE_FINISH_REASONS, iter_jsonl, read_json
 from qr_llm_evals.store.bundle import load_frozen_study
-from qr_llm_evals.store.paths import RunDir
+from qr_llm_evals.store.exclusion import fallback_share_of
+from qr_llm_evals.store.paths import SET_ASIDE_DIR, RunDir
 from qr_llm_evals.store.schema import Halt, Progress, Run, RunState, TaintKind
 from qr_llm_evals.store.store import RunStore
 
@@ -145,6 +147,41 @@ class CellHealth(_Model):
     judgements: dict[JudgementKey, int] = Field(
         description="Samples by what became of their judgement; the latest row of a sample counts.",
     )
+    set_aside: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Completed replies the fallback rule set aside: more than its share of their "
+            "tokens were not drawn from the arm's entropy source. They are kept in files of "
+            "their own and are in no analysis."
+        ),
+    )
+    generated_again: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Samples whose reply was generated in place of one that was set aside "
+            "(the reply's `attempt` is above 1)."
+        ),
+    )
+    fallback_kept: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Completed samples whose reply has fallback tokens at or below the rule's share. "
+            "They stay in the analysis, are never labelled quantum, and the analysis has a "
+            "table without them."
+        ),
+    )
+    max_fallback_share: float | None = Field(
+        default=None,
+        gt=0,
+        le=1,
+        description=(
+            "The largest fallback share among the replies counted in `fallback_kept`; "
+            "empty when there is none."
+        ),
+    )
 
 
 class CautionArm(_Model):
@@ -210,6 +247,12 @@ class _Cell:
     def __init__(self) -> None:
         self.completed: set[str] = set()
         self.tried: set[str] = set()
+        #: Replies the fallback rule set aside (a sample can have two).
+        self.set_aside = 0
+        #: Samples whose stored reply was generated in place of one set aside.
+        self.generated_again: set[str] = set()
+        #: Sample -> fallback share of its stored reply, when it has one.
+        self.fallback_share: dict[str, float] = {}
         self.taints: dict[str, set[str]] = {}
         self.flags: dict[str, set[str]] = {}
         #: The latest judge row of each sample, as (status key, reply received).
@@ -260,6 +303,15 @@ def _read_cells(
                 here.tried.add(ref)
                 if row.get("finish_reason") in COMPLETE_FINISH_REASONS:
                     here.completed.add(ref)
+                    attempt = row.get("attempt")
+                    if isinstance(attempt, int) and attempt > 1:
+                        here.generated_again.add(ref)
+                    share = fallback_share_of(row)
+                    if share is not None:
+                        here.fallback_share[ref] = share
+            for row in rows(card_path / SET_ASIDE_DIR / "generations.jsonl"):
+                if isinstance(row.get("sample_ref"), str):
+                    here.set_aside += 1
             # A score row holds no count of this summary; the file is read for
             # the lines of it that cannot be.
             for score_path in sorted((card_path / "scores").glob("*.jsonl")):
@@ -475,6 +527,11 @@ def summarise_run_dir(
         judgements: dict[str, int] = {}
         for status, _ in here.judged.values():
             judgements[status] = judgements.get(status, 0) + 1
+        # A share above the rule's is the reply of a sample that was excluded
+        # after its last attempt: it is counted with the engine_fallback taint.
+        kept_shares = [
+            share for share in here.fallback_share.values() if share <= FALLBACK_SHARE_MAX
+        ]
         cell_rows.append(
             CellHealth.model_validate(
                 {
@@ -491,6 +548,10 @@ def summarise_run_dir(
                         else None
                     ),
                     "judgements": dict(sorted(judgements.items())),
+                    "set_aside": here.set_aside,
+                    "generated_again": len(here.generated_again),
+                    "fallback_kept": len(kept_shares),
+                    "max_fallback_share": max(kept_shares, default=None),
                 }
             )
         )

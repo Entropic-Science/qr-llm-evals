@@ -53,7 +53,9 @@ from qr_llm_evals.api.session_runtime import restore_sessions
 from qr_llm_evals.api.sse import EventStreams
 from qr_llm_evals.api.storage import StorageMeter
 from qr_llm_evals.api.usage import UsageRecorder
+from qr_llm_evals.cards.schedule import CARD_STREAMS
 from qr_llm_evals.cards.schema import EvalCard
+from qr_llm_evals.client.card_gate import CardGate
 from qr_llm_evals.config import Settings
 from qr_llm_evals.keys.verify import (
     DigestVerifier,
@@ -67,6 +69,7 @@ from qr_llm_evals.models.catalogue import ModelCatalogue
 from qr_llm_evals.models.providers import ProviderProfile
 from qr_llm_evals.models.schema import StudyConfig
 from qr_llm_evals.readiness.check import ReadinessConfig
+from qr_llm_evals.readiness.probe import DEFAULT_CARD_WAIT_S
 from qr_llm_evals.runner.preview import PreviewCache
 from qr_llm_evals.store.schema import ReadinessReport
 from qr_llm_evals.store.store import RunStore, Store
@@ -139,6 +142,11 @@ class AppState:
     streams: EventStreams = field(default_factory=EventStreams)
     #: The readiness reports this server made, which a launch names by id.
     reports: IssuedReports = field(default_factory=IssuedReports)
+    #: The entropy server's cards, for the whole backend: every orchestrator the
+    #: default factory builds and every readiness check draw through this one gate.
+    card_gate: CardGate = field(default_factory=lambda: CardGate(CARD_STREAMS))
+    #: How long a probe of a readiness check waits for a card a generating run holds.
+    card_wait_s: float = DEFAULT_CARD_WAIT_S
     #: Replaces the readiness check on the engine; ``None`` is the real one.
     readiness_checker: ReadinessChecker | None = None
     #: Addresses an account has signed in from, which a full login bucket does not hold back.

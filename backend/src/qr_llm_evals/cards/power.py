@@ -105,11 +105,14 @@ def sd_bound(
     The quantum side is the mean of ``k * told_cells`` independent values per
     prompt: every request of a quantum arm draws fresh entropy. The control
     side is the mean over ``pooled_seeds`` seeded runs, and each run counts
-    ``k`` independent values, not ``k * told_cells``: the told cells of a
-    seeded run share one ``qr_seed`` per prompt and repetition
-    (``models.envelope.request_seed`` leaves the told cell out of the key), so
-    in the worst case they repeat one another. Without the told factor the two
-    sides count the same and the variance is ``(1 + 1 / pooled_seeds) / k``.
+    ``k`` independent values, not ``k * told_cells``. In a study without a
+    ``conditioning`` block the told cells of a seeded run share one
+    ``qr_seed`` per prompt and repetition, so in the worst case they repeat
+    one another. In a study with the block each told cell has a seed of its
+    own (``models.envelope.request_seed``); the bound counts them as one value
+    all the same, which can only overstate the variance and keeps one bound
+    for every study. Without the told factor the two sides count the same and
+    the variance is ``(1 + 1 / pooled_seeds) / k``.
     """
     if level == "token_stream":
         raise ValueError("a test on the pooled token stream has no per-prompt variance bound")

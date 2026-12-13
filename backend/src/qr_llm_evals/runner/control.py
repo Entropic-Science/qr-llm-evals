@@ -18,126 +18,27 @@ Semantics:
 Thread-safe: backed by ``threading.Event`` / ``Lock``; queried from worker
 threads, driven from the API's event loop.
 
-:class:`CardGate` is the other thing the workers of a run share: the entropy
-server's cards, of which a card-drawing reply holds one while it is in flight.
+:class:`~qr_llm_evals.client.card_gate.CardGate` is the other thing the
+workers share: the entropy server's cards, of which a card-drawing reply
+holds one while it is in flight. It is named here for the code that imports
+it from this module; one gate serves every run of a backend.
 """
 
 from __future__ import annotations
 
 import threading
-from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
 from typing import Literal
 
 from qr_llm_evals.client.cancel import CancelToken
+from qr_llm_evals.client.card_gate import CardGate, CardPlace, WaveStart
 
 ControlState = Literal["created", "running", "paused", "aborted"]
 
 
 class RunControlError(RuntimeError):
     """A control call that is not valid in the current state."""
-
-
-@dataclass(eq=False, slots=True)
-class CardPlace:
-    """One reply's place in the line for a card."""
-
-    #: The runner's clock when the place was taken; the wait is measured from here.
-    queued_at: float = 0.0
-    #: True once the place was asked for a card and none was free for it.
-    waited: bool = False
-
-
-class CardGate:
-    """The entropy server's cards, one for each card-drawing reply in flight.
-
-    At most ``streams`` replies hold a card at any moment
-    (``cards/schedule.CARD_STREAMS``), whatever the limit on requests in
-    flight is. A reply takes a place in line (:meth:`queue`), asks until a
-    card is free for it (:meth:`acquire`) and gives the card back when it has
-    ended (:meth:`release`).
-
-    Places are served in the order they were taken. The runner takes the
-    places of a matched set in the schedule's arm order before it starts the
-    set's requests, so the registered hashes decide which quantum arm of a set
-    waits, and no thread's timing does. A place is served as soon as it is
-    among the first ``free`` of the line, so two replies that both have a card
-    waiting for them never wait for each other.
-
-    A place that is not being asked for must not stay in the line: it would
-    hold a card back from the places behind it. A reply that stops asking (a
-    pause, a session it waits for, an abort) calls :meth:`leave`.
-    """
-
-    def __init__(self, streams: int) -> None:
-        if streams < 1:
-            raise ValueError("a card gate needs at least one card")
-        self.streams = streams
-        self._free = streams
-        self._line: deque[CardPlace] = deque()
-        self._changed = threading.Condition()
-
-    def queue(self, now: float = 0.0) -> CardPlace:
-        """Take the last place in the line."""
-        place = CardPlace(queued_at=now)
-        with self._changed:
-            self._line.append(place)
-        return place
-
-    def acquire(self, place: CardPlace, timeout: float) -> bool:
-        """Wait up to ``timeout`` seconds for a card; ``True`` when ``place`` holds one.
-
-        The place leaves the line when it gets its card. On ``False`` it keeps
-        its place and may ask again.
-        """
-        with self._changed:
-            if not self._served(place):
-                place.waited = True
-                self._changed.wait_for(lambda: self._served(place), timeout)
-                if not self._served(place):
-                    return False
-            self._line.remove(place)
-            self._free -= 1
-            return True
-
-    def _served(self, place: CardPlace) -> bool:
-        for index, queued in enumerate(self._line):
-            if index >= self._free:
-                return False
-            if queued is place:
-                return True
-        raise ValueError("this place is not in the line")
-
-    def leave(self, place: CardPlace) -> None:
-        """Give up a place that holds no card; nothing happens when it has left already."""
-        with self._changed:
-            try:
-                self._line.remove(place)
-            except ValueError:
-                return
-            self._changed.notify_all()
-
-    def release(self) -> None:
-        """Give a card back."""
-        with self._changed:
-            if self._free >= self.streams:
-                raise RuntimeError("a card was given back that nobody held")
-            self._free += 1
-            self._changed.notify_all()
-
-    @property
-    def in_use(self) -> int:
-        """Cards held now."""
-        with self._changed:
-            return self.streams - self._free
-
-    @property
-    def waiting(self) -> int:
-        """Places in the line now."""
-        with self._changed:
-            return len(self._line)
 
 
 class RunControl:
@@ -152,6 +53,8 @@ class RunControl:
         self._tokens: set[CancelToken] = set()
         #: Replies on their way to the engine that a pause no longer holds back.
         self._starting = 0
+        #: Set by the runner when it has generated what it had to generate.
+        self._generation_over = threading.Event()
 
     # ── host controls ─────────────────────────────────────────────────────
 
@@ -293,6 +196,15 @@ class RunControl:
             with self._lock:
                 self._starting -= 1
 
+    def end_generation(self) -> None:
+        """The runner sends no more replies to the engine: what follows is judged and computed."""
+        self._generation_over.set()
+
+    @property
+    def generation_over(self) -> bool:
+        """True once the runner has left its generation phases (:meth:`end_generation`)."""
+        return self._generation_over.is_set()
+
     @property
     def quiet(self) -> bool:
         """True when no reply of the run is in flight and none is on its way.
@@ -307,4 +219,11 @@ class RunControl:
             return not self._tokens and self._starting == 0
 
 
-__all__ = ["CardGate", "CardPlace", "ControlState", "RunControl", "RunControlError"]
+__all__ = [
+    "CardGate",
+    "CardPlace",
+    "ControlState",
+    "RunControl",
+    "RunControlError",
+    "WaveStart",
+]

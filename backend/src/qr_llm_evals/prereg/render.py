@@ -174,6 +174,106 @@ def creative_sentence(config: StudyConfig) -> str:
     )
 
 
+#: The seed rule of a study without a conditioning block, as both templates always said it.
+_SEED_RULE = (
+    "Per-request seed is derived from `(study_seed, card_id, prompt_id, epoch)`, not reused "
+    "as one uniform stream for every prompt."
+)
+
+
+def seed_sentence(config: StudyConfig) -> str:
+    """How a seeded arm's per-request seed is derived (``models/seeds.py``).
+
+    A study with a conditioning block adds the told condition of a sample to
+    the key (audit T-05); any other study keeps the four fields.
+    """
+    if config.conditioning is None:
+        return _SEED_RULE
+    return (
+        "Per-request seed is derived from `(study_seed, card_id, prompt_id, epoch)`, and for "
+        "a sample with a told condition from `(study_seed, card_id, prompt_id, epoch, told)`, "
+        "not reused as one uniform stream for every prompt. The told cells of a prompt are "
+        "therefore separate draws on a seeded arm, as they are on a quantum arm. The seed has "
+        "no attempt number: a reply that is generated again is sent with the same seed."
+    )
+
+
+def told_cells_sentences(config: StudyConfig) -> tuple[str, str]:
+    """What the "Sample size" section says about told cells: in its text, and under its table.
+
+    The variance bound counts the told cells of a seeded run as one value on
+    the control side (``cards/power.sd_bound``). In a study without a
+    conditioning block that is a fact of the seeds. In a study with one the
+    told cells have seeds of their own, and the bound is only cautious.
+    """
+    if config.conditioning is None:
+        return (
+            "Told cells do the same on the quantum side only: the told cells of a seeded run "
+            "share one seed for each prompt and repetition, so the variance bound counts them "
+            "as one value on the control side.",
+            "The variance bound takes every reply of the quantum arm as independent and counts "
+            "the told cells of a seeded run as one value. Under those two facts it is the "
+            "largest variance a bounded outcome can have.",
+        )
+    return (
+        "Told cells do the same: each told cell of a prompt is a separate draw on every arm, "
+        "because the told condition is part of a seeded arm's seed. The variance bound still "
+        "counts the told cells of a seeded run as one value on the control side, which can "
+        "only overstate the variance.",
+        "The variance bound takes every reply of the quantum arm as independent and counts "
+        "the told cells of a seeded run as one value, although they are separate draws. It "
+        "is therefore at least the largest variance a bounded outcome can have.",
+    )
+
+
+#: What a pre-registration says about the entropy server's cards being shared.
+SHARED_CARDS_LIMIT = (
+    f"The entropy server has {schedule.CARD_STREAMS} cards. The harness sends at most "
+    f"{schedule.CARD_STREAMS} card-drawing replies at a time, over every run of its backend, "
+    "and lets one run generate at a time. It cannot hold back what it does not send: people "
+    "who chat on the shared engine draw from the same cards while a study generates. Every "
+    "request carries a class, research for a study's and interactive for a person's, and "
+    "where the engine is set up to do so it holds a research reply back between two tokens "
+    "while a person's reply is generated. The freezes a reply had are stored with it and "
+    "reported for each arm. A second backend on the same machine is not held back by this "
+    "one; the operator's rule is that none generates while a study does."
+)
+
+
+def registered_rules_section(config: StudyConfig) -> str:
+    """What a study with a conditioning block and no design block adds to its document.
+
+    Such a study is rendered from the template of studies without either
+    block, which is frozen and says of the seed and of a fallback what held
+    before the block existed. This section, placed before the hashes, says
+    what holds for the study: its entropy, its seed rule, the fallback rule
+    and that the cards are shared. Empty for every other study: a designed
+    study's template says all of it, and a study without a conditioning
+    block goes by what the frozen template says.
+    """
+    if config.conditioning is None or config.design is not None:
+        return ""
+    lines = [
+        "## Rules of a study that registers its entropy",
+        "This study has a conditioning block and no design block. The document is rendered "
+        "from the template of studies without either block, and the renderer adds this "
+        "section, which is not part of the template whose hash is given below. Two "
+        'sentences under "Arms and equivalence" do not hold for this study as they stand: '
+        "the one on the per-request seed and the one that says that any engine fallback "
+        "taints the affected sample. What follows replaces them.",
+        *entropy_paragraphs(config),
+        f"**Seeds.** {seed_sentence(config)}",
+        "**Replies with fallback tokens.** " + result_checks.FALLBACK_RULE_TEXT[0],
+        *result_checks.FALLBACK_RULE_TEXT[1:],
+        f"**The cards are shared.** {SHARED_CARDS_LIMIT}",
+    ]
+    return "\n\n".join(lines) + "\n\n"
+
+
+#: The heading of the frozen template that :func:`registered_rules_section` is placed before.
+_HASHES_HEADING = "## Hashes and frozen inputs\n"
+
+
 def entropy_paragraphs(config: StudyConfig) -> list[str]:
     """What the pre-registration of a designed study says about its entropy.
 
@@ -345,11 +445,11 @@ _TOKENS_UNVERIFIED = (
 _TAINT_TEXT: Mapping[str, str] = {
     "stream_error": "its generation ended in an error before the reply was complete",
     "engine_fallback": (
-        "one of its own token records says that the token was not drawn from the arm's "
-        "entropy source: the engine marked it as drawn from its fallback source, or, on a "
-        "quantum arm, the record names no card of the entropy server. A sample that has no "
-        "token records of the engine is tainted when the engine's count of fallbacks rose "
-        "while it was generated"
+        f"more than {result_checks.FALLBACK_SHARE_PERCENT}% of the tokens of its reply were "
+        "not drawn from the arm's entropy source, by the reply's own token records, and it "
+        f"was the last of the {result_checks.REPLY_ATTEMPTS} replies the sample may get "
+        '(see "Replies with fallback tokens" below). A sample that has no token records of '
+        "the engine is tainted when the engine's count of fallbacks rose while it was generated"
     ),
     "qrng_degraded": (
         "it is a sample of an arm that draws from the entropy server (a quantum arm or a "
@@ -378,6 +478,7 @@ def _result_checks() -> dict[str, Any]:
         "not_detected": "; ".join(result_checks.NOT_DETECTED),
         "taints": [{"kind": kind, "when": when} for kind, when in _TAINT_TEXT.items()],
         "lifted_taint": _LIFTED_TAINT,
+        "fallback_rule": list(result_checks.FALLBACK_RULE_TEXT),
         "rules": [
             {
                 "rule": spec.rule,
@@ -1004,6 +1105,10 @@ class Renderer:
             byte_std_pin=amplifier_pins(config.conditioning).get("qr_population_std"),
             entropy=[Markup(p) for p in entropy_paragraphs(config)],  # nosec B704 - harness text
             creative=creative_sentence(config),
+            # Harness text, like the entropy paragraphs: printed as it is written.
+            seed_rule=Markup(seed_sentence(config)),  # nosec B704
+            told_cells=[Markup(text) for text in told_cells_sentences(config)],  # nosec B704
+            shared_cards=Markup(SHARED_CARDS_LIMIT),  # nosec B704
             schedule=(
                 [Markup(p) for p in schedule_paragraphs(config, plan, self.cards)]  # nosec B704
                 if designed
@@ -1031,7 +1136,13 @@ class Renderer:
             template_hash=prereg_hash(template),
             **_design_context(config, plan, self.cards, tier0, report is not None),
         )
-        return normalize_lf(markdown)
+        markdown = normalize_lf(markdown)
+        added = registered_rules_section(config)
+        if added:
+            # Before the hashes, so that the document still ends with its frozen inputs.
+            head, heading, tail = markdown.rpartition(_HASHES_HEADING)
+            markdown = f"{head}{added}{heading}{tail}" if heading else f"{markdown}\n{added}"
+        return markdown
 
 
 def load_renderer(
