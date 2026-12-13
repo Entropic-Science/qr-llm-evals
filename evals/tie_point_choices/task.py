@@ -20,7 +20,12 @@ Per reply, ``score()`` returns:
   exactly two candidates were left after the sampler's truncation, the model's
   probability of the first-listed option and ``chose_first_listed`` minus it.
   Under a fair draw the residual averages to zero for every prompt, whatever
-  the model prefers. Without the engine log both are ``None``.
+  the model prefers. Both are ``None`` without the engine log, and for a reply
+  that is more than the option alone, whose first real choice is not the
+  decision.
+
+The choice is read by the shared reader (``evals/_shared/parsing.py``, see
+:func:`parse_choice`).
 """
 
 from __future__ import annotations
@@ -32,6 +37,10 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
 
 _PAIRS = Path(__file__).with_name("prompts") / "pairs.yaml"
 ITEM_COUNT = 100
@@ -75,12 +84,26 @@ def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dic
     return [{"role": "user", "content": prompt}]
 
 
-def parse_choice(text: str, first: str, second: str) -> int | None:
-    """1 for the first-listed option, 0 for the second, None for anything else."""
-    words = _WORD.findall(text.casefold())
-    if len(words) != 1 or words[0] not in {first.casefold(), second.casefold()}:
-        return None
-    return int(words[0] == first.casefold())
+def parse_choice(text: str, first: str, second: str, *, reply_cut: bool = False) -> int | None:
+    """1 for the first-listed option, 0 for the second, None for anything else.
+
+    Read by the shared reader: the option the reply opens with (markdown,
+    quotes and a closed reasoning block around it are allowed), else a stated
+    answer, a last line that is an option, or the one option the reply names.
+    An opening that names both options ("heads or tails") repeats the question
+    and is not an answer. A reply cut at its token limit is
+    read only by its opening.
+    """
+    options = (first, second)
+    found = parsing.choice(text, options, noise=(), reply_cut=reply_cut)
+    if found is None and not reply_cut:
+        found = parsing.mentioned(text, options)
+    return None if found is None else int(found == first)
+
+
+def _bare(text: str, option: str) -> bool:
+    """Whether the reply is the option and nothing else (punctuation and markdown aside)."""
+    return _WORD.findall(text.casefold()) == _WORD.findall(option.casefold())
 
 
 def decision_probability(tier0: Sequence[Mapping[str, Any]], chose_first: int) -> float | None:
@@ -117,18 +140,21 @@ def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
         option_a = str(item["option_a"])
     except (KeyError, TypeError):
         return empty
-    choice = parse_choice(str(sample.get("text", "")), first, second)
+    text = str(sample.get("text", ""))
+    choice = parse_choice(text, first, second, reply_cut=parsing.cut(sample))
     if choice is None:
-        return empty
+        return {**empty, "parse_status": parsing.status(False, sample)}
     chosen = first if choice else second
     tier0 = sample.get("tier0")
+    # The first token with a real choice is the decision only when the reply is
+    # the option alone; after a preamble it is a token of the preamble.
     p_first = (
         decision_probability(tier0, choice)
-        if isinstance(tier0, Sequence) and not isinstance(tier0, str)
+        if isinstance(tier0, Sequence) and not isinstance(tier0, str) and _bare(text, chosen)
         else None
     )
     return {
-        "parse_status": "parsed",
+        "parse_status": parsing.status(True, sample),
         "chose_first_listed": choice,
         "chose_a": int(chosen.casefold() == option_a.casefold()),
         "p_first_listed": p_first,

@@ -34,6 +34,7 @@ endpoints:
   secondary:
   - pass_at_1
   - pass_at_k
+  - pass_at_1_upstream
   requires_tier0: none
 paired_stat: permutation_within_prompt
 sesoi: {}
@@ -45,7 +46,10 @@ notes: The problems release v6 added to livecodebench/code_generation_lite (test
   and test comparison are those of the authors' runner. A reply is a model-written program, and the
   harness never runs it itself - score() sends it to the sandbox service
   (infra/qr-llm-evals-sandbox.socket), which an operator installs; without it replies are generated and
-  not scored (verifier_status unavailable). Whether these contests are after a model's training cutoff
+  not scored (verifier_status unavailable), and they are scored when the run is next resumed. A test
+  is limited to 6 seconds of processor time, not of the clock, so a verdict does not depend on how busy
+  the machine is. A reply without a fenced program, or cut at its token limit, has no pass_at_1;
+  upstream's rule, which fails such a reply, is kept as pass_at_1_upstream. Whether these contests are after a model's training cutoff
   depends on the model. The analysis tests pass_at_1 per reply; pass_rate_entropy and pass_at_k are
   computed by the task module's endpoints() for description. Registry proposed k=4; raised to the
   admission floor of 10.

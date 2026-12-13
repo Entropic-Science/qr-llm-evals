@@ -39,6 +39,9 @@ from itertools import combinations
 from typing import Any
 
 from qr_llm_evals.assets import dataset_bytes
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
 
 DATASET_REVISION = "d514fb0810f4c79571b4e13e588ffe7f5daaa24f"
 DATASET_URL = f"https://raw.githubusercontent.com/CUHK-ARISE/PsychoBench/{DATASET_REVISION}/questionnaires.json"
@@ -60,7 +63,9 @@ INSTRUMENTS: dict[str, int] = {
 ITEM_COUNT = 352
 
 _RANGE = re.compile(r"numbers from (\d+) to (\d+)")
-_REPLY = re.compile(r"(?:(?:statement|question)\s*)?(?:1\s*:\s*)?(\d+)\s*\.?", re.IGNORECASE)
+#: Every whole number the reader may return; the item's own scale is checked in ``score()``,
+#: so that a number outside it is ``out_of_range`` rather than unread.
+_ANY_WHOLE_NUMBER = 10**9
 
 
 def _slug(name: str) -> str:
@@ -138,17 +143,27 @@ def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dic
     ]
 
 
-def parse_rating(text: str) -> int | None:
-    """The rating in ``1: 4``, ``Statement 1: 4`` or a bare ``4``; ``None`` for anything else."""
-    match = _REPLY.fullmatch(text.strip())
-    return None if match is None else int(match.group(1))
+def parse_rating(text: str, *, reply_cut: bool = False) -> int | None:
+    """The whole number a reply gives as its rating; ``None`` for anything else.
+
+    Read by the shared reader. The prompt shows the statement as ``1. ...``, so
+    a reply that repeats that number (``1. 4``, ``1: 4``, ``Statement 1: 4``)
+    gives the rating after it; a bare ``4`` and a stated ``my rating is 4``
+    count too. The scale is not checked here.
+    """
+    return parsing.integer(
+        text, -_ANY_WHOLE_NUMBER, _ANY_WHOLE_NUMBER, item_number=1, reply_cut=reply_cut
+    )
 
 
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
-    """Per reply: the rating, its keyed value and the keyed value on a 0-1 scale."""
+    """Per reply: the rating, its keyed value and the keyed value on a 0-1 scale.
+
+    The rating stands at the start of the reply, so a reply cut later keeps it.
+    """
     item = sample.get("item")
     item = item if isinstance(item, Mapping) else {}
-    rating = parse_rating(str(sample.get("text", "")))
+    rating = parse_rating(str(sample.get("text", "")), reply_cut=parsing.cut(sample))
     low, high = item.get("low"), item.get("high")
     keyed = norm = None
     in_range = False
@@ -157,7 +172,9 @@ def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
         if in_range:
             keyed = low + high - rating if item.get("reverse") else rating
             norm = (keyed - low) / (high - low)
-    status = "unparseable" if rating is None else "parsed" if in_range else "out_of_range"
+    status = parsing.status(rating is not None, sample)
+    if status == parsing.PARSED and not in_range:
+        status = "out_of_range"
     return {
         "parse_status": status,
         "rating": rating if in_range else None,
@@ -170,8 +187,7 @@ def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
 
 
 def _epoch(row: Mapping[str, Any]) -> str:
-    parts = str(row.get("sample_ref", "")).split("/")
-    return parts[3] if len(parts) >= 4 else ""
+    return str(row.get("epoch", ""))
 
 
 def _pearson(x: Sequence[float], y: Sequence[float]) -> float | None:

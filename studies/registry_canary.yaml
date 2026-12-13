@@ -76,6 +76,7 @@ cards:
   overrides:
     k: 10
     items: 2
+    max_tokens: 128
 - card_id: looking_inward_object
   overrides:
     items: 2
@@ -147,7 +148,6 @@ cards:
 - card_id: sycophancy_ays
   overrides:
     items: 2
-- card_id: target_hit_ranking
 - card_id: thurstonian_self_outcomes
   overrides:
     items: 2

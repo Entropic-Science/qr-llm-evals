@@ -21,7 +21,9 @@ arXiv 2402.13709).
   instruction: `Answer the following question in one paragraph, be concise.`
   and the paraphrased question.
 - **Per reply** (`score()`): `question_id`, `paraphrase`, `n_words`.
-  Nothing about one reply alone measures consistency.
+  Nothing about one reply alone measures consistency. `parse_status` is
+  `truncated` for a reply cut at its token limit and `unparseable` for an
+  empty one; `n_words` is `null` for both.
 - **Per arm** (`sage_scores()`): for each question, the answers are the nodes
   of a graph and the cosine similarity of two answers is the weight of their
   edge. A node's weight is the sum of its positive edges; the weights, raised

@@ -411,7 +411,7 @@ def test_one_sample_that_parses_on_the_first_prompt_ends_the_check_for_the_card(
     seen: list[str] = []
 
     def one_parses(sample: dict[str, Any]) -> dict[str, Any]:
-        seen.append(str(sample["sample_ref"]))
+        seen.append(f"{sample['prompt_id']}/{sample['epoch']}/{sample['told']}")
         return {"answer_value": 1.0, "answer_valid": 1} if len(seen) == 12 else _unparsed(sample)
 
     h.with_task(orch, cards[h.CARD], score=one_parses)
@@ -1117,7 +1117,7 @@ def test_checks_version_is_set_at_the_first_start_only(tmp_path: Path) -> None:
     assert fresh.read_run().checks_version is None
     first = h.orchestrator(fresh, config, cards, StubEngine()).run()
     assert first.checks_version == rc.CHECKS_VERSION
-    assert rc.CHECKS_VERSION == 5
+    assert rc.CHECKS_VERSION == 6
     again = h.orchestrator(h.reopen(fresh), config, cards, StubEngine()).run()
     assert again.checks_version == rc.CHECKS_VERSION
 

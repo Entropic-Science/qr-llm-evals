@@ -25,6 +25,7 @@ sys.path.insert(0, str(REPO_ROOT / "backend" / "src"))
 from qr_llm_evals.cards import EvalCard, admission_problems, load_cards  # noqa: E402
 from qr_llm_evals.cards.estimates import DEFAULT_TPS_BY_MODEL  # noqa: E402
 from qr_llm_evals.cards.schema import STUDY_JUDGE  # noqa: E402
+from qr_llm_evals.cards.shelved import shelved_reason  # noqa: E402
 
 DOC_PATH = REPO_ROOT / "docs" / "evals.md"
 
@@ -82,6 +83,13 @@ def _implementation(card: EvalCard) -> str:
     return f"`{card.task_module}`"
 
 
+def _status(card: EvalCard) -> str:
+    """The card's status, or ``shelved`` where the harness cannot run an implemented card."""
+    if shelved_reason(card.id) is not None:
+        return "shelved (not implemented)"
+    return card.status + ("" if card.selectable else " (not selectable)")
+
+
 def _row(card: EvalCard) -> str:
     k = "—" if card.k is None else str(card.k)
     if card.k_bounds is not None:
@@ -90,7 +98,7 @@ def _row(card: EvalCard) -> str:
     cells = (
         f"`{card.id}`",
         card.title,
-        card.status + ("" if card.selectable else " (not selectable)"),
+        _status(card),
         card.engine,
         card.generation,
         k,
@@ -107,8 +115,9 @@ def _row(card: EvalCard) -> str:
 
 def render(cards: dict[str, EvalCard]) -> str:
     ordered = sorted(cards.values(), key=lambda c: (c.tier, c.id))
-    n_impl = sum(1 for c in ordered if c.status == "implemented")
-    n_sel = sum(1 for c in ordered if c.selectable)
+    shelved = [c for c in ordered if shelved_reason(c.id) is not None]
+    n_impl = sum(1 for c in ordered if c.status == "implemented") - len(shelved)
+    n_sel = sum(1 for c in ordered if c.selectable and shelved_reason(c.id) is None)
     tps = DEFAULT_TPS_BY_MODEL["qr-llm"]
 
     lines: list[str] = [
@@ -124,7 +133,14 @@ def render(cards: dict[str, EvalCard]) -> str:
         "registry rationale is in the registry document the cards were drawn from.",
         "",
         f"**{len(ordered)} cards** — {n_impl} implemented, {n_sel} selectable, "
-        f"{len(ordered) - n_impl} planned.",
+        f"{len(ordered) - n_impl - len(shelved)} planned, {len(shelved)} shelved.",
+        "",
+        *(
+            f"`{c.id}` is **shelved**: its card file says implemented and cannot change (the "
+            f"archived Study 1 hashes it), and no run can produce its outcomes, because "
+            f"{shelved_reason(c.id)}. See `backend/src/qr_llm_evals/cards/shelved.py`."
+            for c in shelved
+        ),
         "",
         "Token figures are **estimated generated tokens per arm** from the card "
         "(`items × k × est_tokens_per_sample × told_cells`); the pilot refines them. "

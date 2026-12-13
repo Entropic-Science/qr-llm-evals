@@ -13,6 +13,10 @@ published.
 - `eq_score_first_pass`: the same for the first-pass ratings.
 - A reply whose revised ratings do not name the four emotions, or rate one above
   10, is `parse_status: unparseable`.
+- A reply cut at its token limit is `parse_status: truncated` and has no
+  `eq_score`: the revised ratings stand at its end. It keeps
+  `eq_score_first_pass` when the first-pass block, which ends at `Critique:`,
+  is complete.
 
 The question file is read at run time from the pinned commit and refused unless
 its SHA-256 matches; no question is stored in this repository.

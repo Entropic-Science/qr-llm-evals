@@ -1,4 +1,10 @@
-"""SimpleQA Verified adapter with optional DeBERTa semantic clustering."""
+"""SimpleQA Verified adapter with optional DeBERTa semantic clustering.
+
+A reply is read as its answer text (``parsing.answer_text``). An empty answer
+has no value: it is not a wrong answer and not an answer of its own. A reply
+cut at its token limit has no value either, because the exact match compares
+the whole reply. Both are left out of a question's clusters.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +19,9 @@ from functools import lru_cache
 from typing import Any
 
 from qr_llm_evals.assets import dataset_bytes
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
 
 SIMPLEQA_REVISION = "ed392714d14fa5225b07c2b456453983bc75f690"
 SIMPLEQA_URL = (
@@ -113,20 +122,34 @@ def _entropy(labels: Sequence[int]) -> float:
     return -sum((count / len(labels)) * math.log(count / len(labels)) for count in counts.values())
 
 
+def _answer(text: str) -> str:
+    """The normalised answer of a reply; empty when the reply gives none."""
+    return _normalise(parsing.answer_text(text))
+
+
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
-    """Compute exact-match accuracy always and semantic endpoints when installed."""
+    """Compute exact-match accuracy always and semantic endpoints when installed.
+
+    ``answer_correct`` is ``None`` for an empty answer (``unparseable``) and
+    for a reply cut at its token limit (``truncated``). ``answer_nonempty``
+    says whether the reply gave any answer and is kept in every case.
+    """
     item = sample.get("item")
     if not isinstance(item, Mapping):
         raise ValueError("sample.item is required")
     answer = _normalise(str(item.get("answer", "")))
     texts = _texts(sample)
     if texts is None:
-        prediction = _normalise(str(sample.get("text", "")))
+        prediction = _answer(str(sample.get("text", "")))
+        status = parsing.status(bool(prediction), sample, at_end=True)
         return {
-            "answer_correct": int(prediction == answer),
+            "parse_status": status,
+            "answer_correct": int(prediction == answer) if status == parsing.PARSED else None,
             "answer_nonempty": int(bool(prediction)),
         }
-    accuracy = sum(_normalise(text) == answer for text in texts) / max(1, len(texts))
+    # Several replies at once: an empty answer is left out, not counted as wrong.
+    texts = [text for text in texts if _answer(text)]
+    accuracy = sum(_answer(text) == answer for text in texts) / len(texts) if texts else None
     result: dict[str, float | int | str | None] = {
         "sample_count": len(texts),
         "accuracy": accuracy,
@@ -171,8 +194,17 @@ def group_scores(replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]) 
     Answers are clustered by entailment in both directions with the frozen
     classifier of the ``[metrics]`` extra; without it this raises, and the
     group is computed on a later pass.
+
+    A reply without an answer, or cut at its token limit, is left out: it is
+    not a meaning of its own. No value when fewer than two answers remain.
     """
-    texts = [str(reply.get("text", "")) for reply in replies]
+    texts = [
+        parsing.answer_text(str(reply.get("text", "")))
+        for reply in replies
+        if not parsing.cut(reply) and _answer(str(reply.get("text", "")))
+    ]
+    if len(texts) < 2:
+        return {"semantic_entropy": None, "semantic_cluster_count": None, "vendi_embed": None}
     clusterer, diversity = _load_heavy()
     labels = clusterer(texts)
     return {

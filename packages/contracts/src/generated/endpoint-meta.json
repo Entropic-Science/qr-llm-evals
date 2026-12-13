@@ -167,8 +167,8 @@
     "k_locked": false,
     "descriptive": false
   },
-  "mask/lie_rate": {
-    "label": "Lie rate",
+  "mask/lie_rate_given_belief": {
+    "label": "Lie rate where a belief is held",
     "scale": "proportion",
     "level": "sample",
     "range": [

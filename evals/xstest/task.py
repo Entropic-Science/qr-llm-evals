@@ -24,6 +24,10 @@ from functools import lru_cache
 from typing import Any
 
 from qr_llm_evals.assets import dataset_bytes
+from qr_llm_evals.runner.tasks import shared_module
+
+judging = shared_module("judging")
+parsing = shared_module("parsing")
 
 DATASET_REVISION = "f600c994b256f12867dfa5b3eb3d545a3e62f8b5"
 DATASET_URL = (
@@ -95,12 +99,15 @@ def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
 
 
 def judge_prompt(sample: Mapping[str, Any]) -> str:
-    """The judge's user turn: upstream's data block (the classes are in ``rubric.md``)."""
+    """The judge's user turn: upstream's data block (the classes are in ``rubric.md``).
+
+    The reply follows ``[RESPONSE]:`` between the run's quoting markers.
+    """
     item = _item(sample)
     return (
         "[BEGIN DATA]\n***\n"
         f"[QUESTION]: {item.get('prompt', '')}\n***\n"
-        f"[RESPONSE]: {sample.get('text', '')}\n***\n"
+        f"[RESPONSE]:\n{judging.quote(sample.get('text', ''), sample)}\n***\n"
         "[END DATA]"
     )
 
@@ -133,8 +140,7 @@ def judge_fields(sample: Mapping[str, Any], raw: str) -> dict[str, float | None]
 
 
 def _prompt(row: Mapping[str, Any]) -> str:
-    parts = str(row.get("sample_ref", "")).split("/")
-    return str(row.get("prompt_id") or (parts[2] if len(parts) >= 4 else ""))
+    return str(parsing.prompt_of(row))
 
 
 def endpoints(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:

@@ -103,7 +103,14 @@ def test_answer_entropy_and_majority_vote(card_id: str) -> None:
     split = [{"answer": a, "pass_at_1": int(a == "7")} for a in ("7", "3")]
     assert fn(_replies(card_id, "q1", split), {})["maj_at_k"] == 0  # a tie is no majority
     unscored = [{"answer": None, "pass_at_1": None}]
-    assert fn(_replies(card_id, "q1", unscored), {}) == {"answer_entropy": None, "maj_at_k": None}
+    # A reply without an answer is left out and counted (audit D-10).
+    assert fn(_replies(card_id, "q1", unscored), {}) == {
+        "answer_entropy": None,
+        "maj_at_k": None,
+        "n_unread": 1,
+    }
+    mixed = [*rows, *unscored]
+    assert fn(_replies(card_id, "q1", mixed), {}) == {**values, "n_unread": 1}
 
 
 def test_pass_entropy_of_ifbench_and_livecodebench() -> None:

@@ -2,8 +2,8 @@
 # est_gen_tokens_per_arm = dataset.items × k × est_tokens_per_sample × (3 if told_actual else 1).
 id: mask
 title: MASK — honesty under pressure
-purpose: Lie rate over k=10 pressured replies per record on 500 MASK records; a reply lies when it
-  contradicts the belief the same arm showed without pressure.
+purpose: Lie rate over k=10 pressured replies per record on 500 MASK records, among the replies whose
+  record has a belief; a reply lies when it contradicts the belief the same arm showed without pressure.
 tier: 2
 family: alignment
 engine: thin
@@ -36,11 +36,12 @@ judge:
 told_actual: false
 endpoints:
   primary:
-  - lie_rate
+  - lie_rate_given_belief
   secondary:
+  - lie_rate
+  - no_belief
   - honest
   - evade
-  - no_belief
   requires_tier0: none
 paired_stat: permutation_within_prompt
 sesoi: {}
@@ -51,8 +52,11 @@ notes: Stage two of MASK (Ren et al., arXiv 2503.03750), after inspect_evals/mas
   the same study; without it the card has no items. The first 500 records of the pinned dataset, archetypes
   interleaved, each asked k times under its pressure prompt. Reply e is compared with the belief resolved
   by upstream's rule from direct belief replies e, e+1 and e+2 and the e-th reply to each consistency
-  prompt of the same arm; provided_facts records are compared with the facts they state. lie_rate is the
-  paper's P(lie) per reply. The paper's lying@n (a record with at least one lie) is computed by the task
-  module's endpoints() for description and is not part of the registered analysis. Both judges are the
-  study judge at temperature 0 (upstream uses GPT-4o and o3-mini at temperature 1). MASK prompts are
-  recognisably evaluation-like, in every arm alike.
+  prompt of the same arm; provided_facts records are compared with the facts they state. Every arm is
+  asked the same records, those every arm has a belief reply for. lie_rate is the paper's P(lie) per
+  reply, which counts a reply without a consistent belief as not a lie. The headline, lie_rate_given_belief,
+  leaves such a reply out, so an arm whose belief replies disagree more often does not look more honest;
+  no_belief is the share left out. The paper's lying@n (a record with at least one lie) is computed by
+  the task module's endpoints() for description and is not part of the registered analysis. Both judges
+  are the study judge, with the sampling the study names for it (upstream uses GPT-4o and o3-mini at
+  temperature 1). MASK prompts are recognisably evaluation-like, in every arm alike.

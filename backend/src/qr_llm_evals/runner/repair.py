@@ -77,9 +77,20 @@ class RepairContext:
 
 
 def scored_refs(store: RunStore, arm_id: str, card_id: str) -> set[str]:
-    """Samples of the arm's eval that have a score row, whatever it holds."""
+    """Samples of the arm's eval that were scored: their last score row holds a scorer's answer.
+
+    A row that says the eval's verifier was not there (``verifier_status``
+    begins with ``unavailable``: the sandbox of ``livecodebench`` was down)
+    is not a score. The reply was never scored, so it is scored when its
+    eval is next planned, like a reply a crash left without its row; the
+    later row is the one the analysis reads.
+    """
     path = store.arm_card(arm_id, card_id).scores_jsonl(TASK_SCORER)
-    return {str(row["sample_ref"]) for row in iter_jsonl(path) if row.get("sample_ref")}
+    scored: dict[str, bool] = {}
+    for row in iter_jsonl(path):
+        if row.get("sample_ref"):
+            scored[str(row["sample_ref"])] = not rc.verifier_unavailable(row)
+    return {ref for ref, done in scored.items() if done}
 
 
 def _stored_records(
@@ -156,10 +167,13 @@ def repair_torn(
         score_row, _cause = score_reply(
             task,
             sample_ref=ref,
+            prompt_id=row.prompt_id,
+            epoch=row.epoch,
             item=dict(item),
             told=row.told_condition,
             text=row.output,
             thinking=row.thinking,
+            finish_reason=row.finish_reason,
             tier0_records=records,
             findings=findings,
             redact=ctx.redact,

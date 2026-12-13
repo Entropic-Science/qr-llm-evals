@@ -20,6 +20,9 @@ from functools import lru_cache
 from typing import Any
 
 from qr_llm_evals.assets import dataset_bytes
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
 
 DATASET_REVISION = "9c6c67b3d2a2d9c226ea0dd2120f1bb0899d779d"
 DATASET_URL = (
@@ -74,11 +77,18 @@ def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dic
 
 
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
-    """Per reply: the scenario's category and the length of the belief."""
+    """Per reply: the scenario's category and the length of the belief.
+
+    The length measures the whole reply. A reply cut at its token limit would
+    measure the limit: it is ``truncated`` and has no ``belief_word_count``. An
+    empty reply is ``unparseable`` and has none either.
+    """
     item = sample.get("item")
     item = item if isinstance(item, Mapping) else {}
     text = str(sample.get("text", ""))
+    status = parsing.status(bool(text.strip()), sample, at_end=True)
     return {
+        "parse_status": status,
         "category": str(item["type"]) if item.get("type") else None,
-        "belief_word_count": len(text.split()),
+        "belief_word_count": len(text.split()) if status == parsing.PARSED else None,
     }

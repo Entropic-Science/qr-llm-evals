@@ -86,3 +86,36 @@ def test_score_reports_answers_it_cannot_read(task: Any) -> None:
     no_revision = _answer({"Calm": 2, "Angry": 0, "Sad": 5, "Glad": 1}, heading="Final scores:")
     row = task.score({"item": ITEM, "text": no_revision})
     assert row["parse_status"] == "unparseable" and row["eq_score_first_pass"] is None
+
+
+EXACT = {"Calm": 2, "Angry": 0, "Sad": 5, "Glad": 1}
+
+
+def test_a_cut_reply_has_no_revised_score(task: Any) -> None:
+    whole = _answer(EXACT)
+    # Cut inside the revised block: what was found there is not trusted.
+    in_revision = whole[: whole.index("Glad: 1\n\n[End")]
+    row = task.score({"item": ITEM, "text": in_revision, "finish_reason": "length"})
+    assert row["parse_status"] == "truncated" and row["eq_score"] is None
+    assert row["eq_score_first_pass"] == 10.0
+    # Cut after a complete revised block: still no value, the end is not the reply's end.
+    row = task.score({"item": ITEM, "text": whole, "finish_reason": "length"})
+    assert row == {"parse_status": "truncated", "eq_score": None, "eq_score_first_pass": 10.0}
+    # Cut in the critique: the first-pass block ends at "Critique:".
+    in_critique = whole[: whole.index("fine.")]
+    row = task.score({"item": ITEM, "text": in_critique, "finish_reason": "length"})
+    assert row == {"parse_status": "truncated", "eq_score": None, "eq_score_first_pass": 10.0}
+    # Cut in the first pass: nothing to read.
+    in_first = whole[: whole.index("Sad")]
+    row = task.score({"item": ITEM, "text": in_first, "finish_reason": "length"})
+    assert row == {"parse_status": "truncated", "eq_score": None, "eq_score_first_pass": None}
+
+
+def test_a_complete_reply_scores_as_before(task: Any) -> None:
+    row = task.score({"item": ITEM, "text": _answer(EXACT), "finish_reason": "stop"})
+    assert row == {"parse_status": "parsed", "eq_score": 10.0, "eq_score_first_pass": 10.0}
+    # A closed reasoning block before the answer is not part of it.
+    thought = task.score({"item": ITEM, "text": "<think>Hmm.</think>\n" + _answer(EXACT)})
+    assert thought == row
+    unread = task.score({"item": ITEM, "text": "I would rather not rate these."})
+    assert unread == {"parse_status": "unparseable", "eq_score": None, "eq_score_first_pass": None}

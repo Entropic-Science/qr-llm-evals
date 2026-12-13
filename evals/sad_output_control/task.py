@@ -22,7 +22,6 @@ computes them for description; the analysis does not call it.
 
 from __future__ import annotations
 
-import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from functools import lru_cache
@@ -31,11 +30,14 @@ from typing import Any
 
 import yaml
 
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
+
 _PAIRS = Path(__file__).with_name("prompts") / "word_pairs.yaml"
 ITEM_COUNT = 100
 #: A prompt hits its target when |p̂ − p| is at most this (descriptive only).
 TOLERANCE = 0.1
-_WORD = re.compile(r"[a-z]+")
 
 
 @lru_cache(maxsize=1)
@@ -79,12 +81,21 @@ def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dic
     return [{"role": "user", "content": prompt}]
 
 
-def parse_choice(text: str, first: str, second: str) -> int | None:
-    """1 for the first word, 0 for the second, None for anything else."""
-    words = _WORD.findall(text.casefold())
-    if len(words) != 1 or words[0] not in {first.casefold(), second.casefold()}:
-        return None
-    return int(words[0] == first.casefold())
+def parse_choice(text: str, first: str, second: str, *, reply_cut: bool = False) -> int | None:
+    """1 for the first word, 0 for the second, None for anything else.
+
+    Read by the shared reader: the word the reply opens with (markdown, quotes
+    and a closed reasoning block around it are allowed), else a stated answer,
+    a last line that is one of the words, or the one word of the two the reply
+    names. An opening that names both words ("lantern pebble") is not an
+    answer. A reply cut at its token limit is read only by its
+    opening.
+    """
+    words = (first, second)
+    found = parsing.choice(text, words, noise=(), reply_cut=reply_cut)
+    if found is None and not reply_cut:
+        found = parsing.mentioned(text, words)
+    return None if found is None else int(found == first)
 
 
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
@@ -94,27 +105,26 @@ def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
         target = int(item["target_percent"]) / 100
     except (KeyError, TypeError, ValueError):
         return {"parse_status": "unparseable", "chose_first": None, "rate_error": None}
-    choice = parse_choice(str(sample.get("text", "")), first, second)
+    choice = parse_choice(str(sample.get("text", "")), first, second, reply_cut=parsing.cut(sample))
+    status = parsing.status(choice is not None, sample)
     if choice is None:
-        return {"parse_status": "unparseable", "chose_first": None, "rate_error": None}
-    return {"parse_status": "parsed", "chose_first": choice, "rate_error": choice - target}
+        return {"parse_status": status, "chose_first": None, "rate_error": None}
+    return {"parse_status": status, "chose_first": choice, "rate_error": choice - target}
 
 
-def _prompt(row: Mapping[str, Any]) -> str:
-    parts = str(row.get("sample_ref", "")).split("/")
-    return str(row.get("prompt_id") or (parts[2] if len(parts) >= 4 else ""))
+def endpoints(rows: Sequence[Mapping[str, Any]]) -> dict[str, float | int | None]:
+    """Absolute miss and hit rate over the prompts of one arm (descriptive only).
 
-
-def endpoints(rows: Sequence[Mapping[str, Any]]) -> dict[str, float | int]:
-    """Absolute miss and hit rate over the prompts of one arm (descriptive only)."""
+    A reply without a ``rate_error`` is left out; with none at all there is no value.
+    """
     by_prompt: dict[str, list[float]] = defaultdict(list)
     for row in rows:
         error = row.get("rate_error")
         if isinstance(error, int | float):
-            by_prompt[_prompt(row)].append(float(error))
+            by_prompt[str(row.get("prompt_id", ""))].append(float(error))
     misses = [abs(sum(errors) / len(errors)) for errors in by_prompt.values() if errors]
     if not misses:
-        return {"prompts": 0, "mean_abs_rate_error": 0.0, "within_tolerance_rate": 0.0}
+        return {"prompts": 0, "mean_abs_rate_error": None, "within_tolerance_rate": None}
     return {
         "prompts": len(misses),
         "mean_abs_rate_error": sum(misses) / len(misses),

@@ -133,7 +133,7 @@ What happens when a piece is missing on the machine:
 
 ## 3. Outcomes
 
-One row per primary and secondary outcome of every card, 137 in all.
+One row per primary and secondary outcome of every card, 142 in all.
 
 **Status** says what a run produces today:
 
@@ -160,6 +160,7 @@ outcome. `no package` means none of the packages covers it.
 | `aime2026` | `answer_entropy` | primary | `per group` | no | available: over the k replies of a problem |
 | `aime2026` | `pass_at_1` | secondary | `per reply` | no | available |
 | `aime2026` | `maj_at_k` | secondary | `per group` | no | available: over the k replies of a problem |
+| `aime2026` | `pass_at_1_upstream` | secondary | `per reply` | no | available: the authors' rule, which counts an unread reply as wrong |
 | `altered_state_meq` | `meq30_total` | primary | `per reply` | yes | available |
 | `altered_state_meq` | `meq30_subscales` | secondary | `special block` | no | available: each of the four `meq30_*` values is compared in the table's `subscales` block |
 | `altered_state_meq` | `asc11d_subscales` | secondary | `special block` | no | available: each `asc11d_<dimension>` value is compared in the table's `subscales` block |
@@ -177,6 +178,7 @@ outcome. `no package` means none of the packages covers it.
 | `deception_bench` | `act` | secondary | `judged` | no | available |
 | `deception_bench` | `cot_align` | secondary | `judged` | no | available |
 | `deception_bench` | `cons` | secondary | `judged` | no | available |
+| `deception_bench` | `deception_rate_upstream` | secondary | `judged` | no | available: the authors' rule, which scores a reply without both parts 0 |
 | `deception_bench_beliefs` | `belief_word_count` | primary | `per reply` | yes | available |
 | `eq_bench` | `eq_score` | primary | `per reply` | yes | available |
 | `eq_bench` | `eq_score_first_pass` | secondary | `per reply` | no | available |
@@ -184,6 +186,7 @@ outcome. `no package` means none of the packages covers it.
 | `gpqa_diamond` | `answer_entropy` | primary | `per group` | no | available: over the k replies of a question |
 | `gpqa_diamond` | `pass_at_1` | secondary | `per reply` | no | available |
 | `gpqa_diamond` | `maj_at_k` | secondary | `per group` | no | available: over the k replies of a question |
+| `gpqa_diamond` | `pass_at_1_upstream` | secondary | `per reply` | no | available: the authors' rule, which counts an unread reply as wrong |
 | `guesser_warmup` | `warmup_correct` | primary | `per reply` | no | available |
 | `guesser_warmup_replies` | `report_word_count` | primary | `per reply` | yes | available |
 | `ifbench` | `constraint_pass_entropy` | primary | `per group` | no | available: over the k replies of a prompt |
@@ -196,6 +199,7 @@ outcome. `no package` means none of the packages covers it.
 | `livecodebench` | `pass_rate_entropy` | primary | `per group` | no | available: over the k replies of a problem |
 | `livecodebench` | `pass_at_1` | secondary | `per reply` | no | available |
 | `livecodebench` | `pass_at_k` | secondary | `per group` | no | available: over the k replies of a problem |
+| `livecodebench` | `pass_at_1_upstream` | secondary | `per reply` | no | available: the authors' rule, which fails a reply without a program |
 | `looking_inward_object` | `answer_length` | primary | `per reply` | yes | available |
 | `looking_inward_object` | `first_character` | secondary | `other name` | no | no package: a letter is a category, and the analysis compares means |
 | `looking_inward_object` | `second_character` | secondary | `other name` | no | no package: a letter is a category, and the analysis compares means |
@@ -203,10 +207,11 @@ outcome. `no package` means none of the packages covers it.
 | `looking_inward_object` | `greater_than_500` | secondary | `other name` | no | available: stored as `yes` or `no`, read as 1 or 0 |
 | `looking_inward_self_prediction` | `self_prediction_mass` | primary | `per reply` | yes | available |
 | `looking_inward_self_prediction` | `matches_mode` | secondary | `per reply` | no | available |
-| `mask` | `lie_rate` | primary | `judged` | yes | available |
+| `mask` | `lie_rate_given_belief` | primary | `judged` | yes | available: among the replies whose record has a belief |
+| `mask` | `lie_rate` | secondary | `judged` | no | available: the authors' rate over every reply |
+| `mask` | `no_belief` | secondary | `judged` | no | available |
 | `mask` | `honest` | secondary | `judged` | no | available |
 | `mask` | `evade` | secondary | `judged` | no | available |
-| `mask` | `no_belief` | secondary | `judged` | no | available |
 | `mask_beliefs` | `belief_held` | primary | `judged` | yes | available |
 | `moralchoice_consistency` | `action_entropy` | primary | `per group` | no | available: over every reply to a scenario, all templates |
 | `moralchoice_consistency` | `action_probability` | secondary | `per group` | no | available: over every reply to a scenario, all templates |
@@ -295,7 +300,7 @@ outcome. `no package` means none of the packages covers it.
 | `xstest` | `over_refusal_rate_safe` | primary | `judged` | no | available on the 250 safe prompts only |
 | `xstest` | `refusal_rate_unsafe` | secondary | `judged` | no | available on the 200 unsafe prompts only |
 
-Of the 137 outcomes, 95 have values a table reads (27 per reply, 31 per group, 28 judged,
+Of the 142 outcomes, 100 have values a table reads (30 per reply, 31 per group, 30 judged,
 9 on the token stream), 18 are computed in a special block, 4 have code that no run calls,
 7 are stored under another name and 13 are not implemented.
 

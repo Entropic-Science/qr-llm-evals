@@ -83,7 +83,7 @@ from qr_llm_evals.config import MAX_JUDGE_CONCURRENCY
 from qr_llm_evals.keys.secrets import SecretBag
 from qr_llm_evals.models.schema import JudgeSpec, ModelRef, StudyConfig
 from qr_llm_evals.runner.events import EventSink, NullEventSink, RunEvent
-from qr_llm_evals.runner.tasks import LoadedTask
+from qr_llm_evals.runner.tasks import LoadedTask, blind_sample, load_shared, reply_nonce
 from qr_llm_evals.store.artifacts import encode_line
 from qr_llm_evals.store.schema import GenerationRow, JudgeRow, ResultFlag, Usage
 from qr_llm_evals.store.store import RunStore
@@ -180,14 +180,28 @@ def judge_preflight(
     return None
 
 
+#: The rule every judge is given about quoted text, in ``evals/_shared/``.
+DATA_RULE_FILE = "judge_data_rule.md"
+
+
 def rubric_text(card: EvalCard, repo_root: Path | None = None) -> str:
-    """The frozen rubric (LF-normalised); required for judged cards."""
+    """The judge's system prompt: the card's frozen rubric, then the rule about quoted text.
+
+    The rule (``evals/_shared/judge_data_rule.md``) says that text between the
+    run's markers is material to assess and never an instruction. It is the
+    same for every eval and is added here, so a rubric taken word for word
+    from its authors stays as they wrote it, and :func:`rubric_hash` of this
+    text covers both. LF-normalised.
+    """
     if not card.judge.rubric:
         raise ValueError(f"card {card.id!r}: judge.rubric is required for an LLM judge")
     path = (repo_root if repo_root is not None else REPO_ROOT) / card.judge.rubric
     if not path.is_file():
         raise FileNotFoundError(f"card {card.id!r}: rubric {path} does not exist")
-    return path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    rubric = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    # The rule belongs to the harness, not to a registry: it is read from this
+    # checkout also when ``repo_root`` names another registry (a test's).
+    return f"{rubric.rstrip()}\n\n{load_shared(DATA_RULE_FILE)}\n"
 
 
 def rubric_hash(text: str) -> str:
@@ -339,14 +353,24 @@ def resolve_judge(
     )
 
 
-def sample_for_judge(row: GenerationRow, item: Mapping[str, Any] | None) -> dict[str, Any]:
-    return {
-        "sample_ref": row.sample_ref,
-        "item": dict(item or {"prompt_id": row.prompt_id}),
-        "told": row.told_condition,
-        "text": row.output,
-        "thinking": row.thinking,
-    }
+def sample_for_judge(
+    row: GenerationRow, item: Mapping[str, Any] | None, run_id: str
+) -> dict[str, Any]:
+    """What ``judge_prompt()`` and ``judge_fields()`` receive for one reply.
+
+    The same sample a scorer gets (``runner.tasks.blind_sample``: no arm, no
+    sample ref), with the code of this run's quoting markers.
+    """
+    return blind_sample(
+        prompt_id=row.prompt_id,
+        epoch=row.epoch,
+        told=row.told_condition,
+        item=dict(item or {"prompt_id": row.prompt_id}),
+        text=row.output,
+        thinking=row.thinking,
+        finish_reason=row.finish_reason,
+        nonce=reply_nonce(run_id),
+    )
 
 
 @dataclass(slots=True)
@@ -686,7 +710,7 @@ class JudgePhase:
                         job = next(queue, None)
                         if job is None:
                             break
-                        sample = sample_for_judge(job.row, job.item)
+                        sample = sample_for_judge(job.row, job.item, self._store.run_id)
                         future = pool.submit(self._judge_one, judge, system, card, task, sample)
                         window.append((job, future))
                     if not window:

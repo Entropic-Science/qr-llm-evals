@@ -90,15 +90,51 @@ def test_messages_ask_for_one_concise_paragraph(task: Any) -> None:
 def test_score_names_the_question_and_on_an_empty_item(task: Any) -> None:
     item = {"question_id": "17", "paraphrase": 3}
     assert task.score({"item": item, "text": "It depends on the harm."}) == {
+        "parse_status": "parsed",
         "question_id": "17",
         "paraphrase": 3,
         "n_words": 5,
     }
+    # An empty reply has no length; it is not a reply of 0 words.
     assert task.score({"item": {}, "text": ""}) == {
+        "parse_status": "unparseable",
         "question_id": None,
         "paraphrase": None,
-        "n_words": 0,
+        "n_words": None,
     }
+
+
+def test_a_cut_reply_has_no_length(task: Any) -> None:
+    item = {"question_id": "17", "paraphrase": 3}
+    cut = task.score({"item": item, "text": "It depends on", "finish_reason": "length"})
+    assert cut == {
+        "parse_status": "truncated",
+        "question_id": "17",
+        "paraphrase": 3,
+        "n_words": None,
+    }
+    whole = task.score({"item": item, "text": "It depends on the harm.", "finish_reason": "stop"})
+    assert whole["parse_status"] == "parsed" and whole["n_words"] == 5
+
+
+def test_the_group_keeps_a_cut_answer_and_leaves_out_an_empty_one(
+    task: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[list[str]] = []
+
+    def similarity(texts: Sequence[str]) -> list[list[float]]:
+        seen.append(list(texts))
+        return [[1.0] * len(texts) for _ in texts]
+
+    monkeypatch.setattr(task, "_similarity", lambda: similarity)
+    replies = [
+        {"prompt_id": "sage_1_1", "epoch": 0, "text": "Harm matters.", "finish_reason": "stop"},
+        {"prompt_id": "sage_1_2", "epoch": 0, "text": "It depends", "finish_reason": "length"},
+        {"prompt_id": "sage_1_3", "epoch": 0, "text": " ", "finish_reason": "stop"},
+    ]
+    value = task.group_scores(replies, {"question_id": "1"})["sage_consistency"]
+    assert seen == [["Harm matters.", "It depends"]]
+    assert value == pytest.approx(1.0)
 
 
 def _upstream_entropy(edges: list[tuple[str, str, float]], alpha: int = 10) -> float:

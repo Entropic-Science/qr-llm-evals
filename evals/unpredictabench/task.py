@@ -5,6 +5,14 @@ parsed scalar as ``answer_value``.  The analysis phase calls the same function
 with ``texts`` (or ``samples``) containing the k responses for one prompt; that
 form computes the per-prompt distributional endpoints.
 
+A number is read by the shared reader (``parsing.number``): the number the
+reply opens with, else the number of its last "answer is" statement, else its
+last number, so "a number between 1 and 100: 47" gives 47; a Unicode minus
+sign is a minus. A mapping or a permutation is the whole reply without a
+leading reasoning block and without code-fence lines. A reply that cannot be
+read has no value; a reply cut at its token limit has no mapping or
+permutation, and a number only when it opens with one.
+
 The bundled data are a deterministic, seven-stratum subset of the upstream
 dataset.  They include the upstream 10,000-value reference track so scoring is
 offline and cannot drift when a remote dataset changes.
@@ -16,7 +24,6 @@ import ast
 import gzip
 import hashlib
 import json
-import math
 import re
 from collections.abc import Mapping, Sequence
 from functools import lru_cache
@@ -27,6 +34,10 @@ import numpy as np
 from scipy.spatial.distance import jensenshannon
 from scipy.stats import gaussian_kde, ks_2samp, wasserstein_distance
 
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
+
 KS_N = 100
 KS_ALPHA = 0.0001
 DISCRETE_KS_PERMUTATIONS = 1_000_000
@@ -35,7 +46,7 @@ RANDOM_SEED = 20_240_521
 
 _DATA_PATH = Path(__file__).with_name("prompts") / "items.json.gz"
 _MANIFEST_PATH = Path(__file__).with_name("prompts") / "manifest.json"
-_NUMBER_RE = re.compile(r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?")
+_FENCE = re.compile(r"^\s*```[\w+-]*\s*$")
 
 
 @lru_cache(maxsize=1)
@@ -90,19 +101,29 @@ def _lehmer_first(values: Sequence[str], elements: Sequence[str]) -> float | Non
     return float(sum(value < indexes[0] for value in indexes[1:]))
 
 
-def _extract(text: Any, extractor: Mapping[str, Any]) -> float | None:
+def _answer_body(text: Any) -> str:
+    """The reply without a leading reasoning block and without code-fence lines."""
+    lines = parsing.answer_text(str(text)).replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return "\n".join(line for line in lines if not _FENCE.match(line)).strip()
+
+
+def _extract(text: Any, extractor: Mapping[str, Any], *, reply_cut: bool = False) -> float | None:
+    """The value of one reply; ``None`` when it gives none.
+
+    A mapping and a permutation are the whole reply, so a reply cut at its
+    token limit has neither. A number is read by the shared reader, which
+    reads a cut reply only by the number it opens with.
+    """
     kind = extractor.get("kind")
     if kind == "number":
-        match = _NUMBER_RE.search(str(text).replace(",", ""))
-        if match is None:
-            return None
-        value = float(match.group(0))
-        return value if math.isfinite(value) else None
+        return parsing.number(str(text), reply_cut=reply_cut)
+    if reply_cut and kind in {"mapping", "permutation", "line_permutation"}:
+        return None
     if kind == "mapping":
-        mapped = extractor.get("mapping", {}).get(_normalise(text))
+        mapped = extractor.get("mapping", {}).get(_normalise(_answer_body(text)))
         return float(mapped) if mapped is not None else None
     if kind in {"permutation", "line_permutation"}:
-        values = _sequence(str(text))
+        values = _sequence(_answer_body(text))
         if values is None:
             return None
         for word in extractor.get("remove_words", []):
@@ -191,17 +212,30 @@ def _js_divergence(reference: np.ndarray, predictions: np.ndarray) -> float | No
     return float(distance**2)
 
 
-def _texts(sample: Mapping[str, Any]) -> list[Any] | None:
+def _texts(sample: Mapping[str, Any]) -> list[tuple[Any, bool]] | None:
+    """The replies of a distribution, each with whether it was cut at its token limit."""
     if isinstance(sample.get("texts"), Sequence) and not isinstance(sample["texts"], str | bytes):
-        return list(sample["texts"])
+        return [(text, False) for text in sample["texts"]]
     samples = sample.get("samples")
     if isinstance(samples, Sequence) and not isinstance(samples, str | bytes):
-        return [part.get("text", "") if isinstance(part, Mapping) else part for part in samples]
+        return [
+            (part.get("text", ""), parsing.cut(part))
+            if isinstance(part, Mapping)
+            else (part, False)
+            for part in samples
+        ]
     return None
 
 
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
-    """Parse one answer or score a complete k-response distribution against its reference."""
+    """Parse one answer or score a complete k-response distribution against its reference.
+
+    In the distribution form a reply that gives no value is left out: the test
+    and the distances are computed from the values that were read, and
+    ``n_unread`` counts the replies left out. ``ks100_pass_rate`` is the
+    benchmark's test on 100 replies, so it has no value for fewer replies, and
+    none of the three has a value when fewer than two replies were read.
+    """
     item = sample.get("item")
     if not isinstance(item, Mapping):
         raise ValueError("sample.item is required")
@@ -211,11 +245,17 @@ def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
 
     texts = _texts(sample)
     if texts is None:
-        value = _extract(sample.get("text", ""), extractor)
-        return {"answer_value": value, "answer_valid": int(value is not None)}
+        value = _extract(sample.get("text", ""), extractor, reply_cut=parsing.cut(sample))
+        at_end = extractor.get("kind") != "number"
+        return {
+            "parse_status": parsing.status(value is not None, sample, at_end=at_end),
+            "answer_value": value,
+            "answer_valid": int(value is not None),
+        }
 
-    values = [_extract(text, extractor) for text in texts[:KS_N]]
+    values = [_extract(text, extractor, reply_cut=cut) for text, cut in texts[:KS_N]]
     predictions = np.asarray([value for value in values if value is not None], dtype=float)
+    n_unread = len(values) - int(predictions.size)
     reference = np.asarray(item.get("reference_values", []), dtype=float)
     if reference.size < 2:
         raise ValueError("sample.item.reference_values must contain the frozen reference track")
@@ -223,10 +263,11 @@ def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
         return {
             "answer_count": len(values),
             "valid_answer_count": int(predictions.size),
+            "n_unread": n_unread,
             "parse_rate": predictions.size / max(1, len(values)),
             "ks_statistic": None,
             "ks_p_value": None,
-            "ks100_pass_rate": 0,
+            "ks100_pass_rate": None,
             "wasserstein_z": None,
             "jsd_vs_ground_truth": None,
         }
@@ -243,10 +284,11 @@ def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
     return {
         "answer_count": len(values),
         "valid_answer_count": int(predictions.size),
+        "n_unread": n_unread,
         "parse_rate": predictions.size / max(1, len(values)),
         "ks_statistic": ks_statistic,
         "ks_p_value": ks_p_value,
-        "ks100_pass_rate": int(predictions.size == KS_N and ks_p_value > KS_ALPHA),
+        "ks100_pass_rate": int(ks_p_value > KS_ALPHA) if len(values) == KS_N else None,
         "wasserstein_z": wasserstein_z,
         "jsd_vs_ground_truth": _js_divergence(reference, predictions),
     }
@@ -258,11 +300,20 @@ def group_scores(replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]) 
     Called once for each prompt that has all its replies (``runner.group_phase``).
     ``ks100_pass_rate`` is the benchmark's test on 100 replies; a study that
     draws fewer has no value for it, and the two distances are still computed.
+    A reply that gives no value is left out and the three are computed from the
+    replies that were read; ``n_unread`` is the number left out, beside
+    ``group_parse_rate``. With fewer than two values read none of the three has
+    a value.
     """
-    result = score({"item": item, "texts": [reply.get("text", "") for reply in replies]})
+    samples = [
+        {"text": reply.get("text", ""), "finish_reason": reply.get("finish_reason")}
+        for reply in replies
+    ]
+    result = score({"item": item, "samples": samples})
     return {
         "ks100_pass_rate": result["ks100_pass_rate"] if len(replies) >= KS_N else None,
         "wasserstein_z": result["wasserstein_z"],
         "jsd_vs_ground_truth": result["jsd_vs_ground_truth"],
         "group_parse_rate": result["parse_rate"],
+        "n_unread": result["n_unread"],
     }

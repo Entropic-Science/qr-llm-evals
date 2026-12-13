@@ -11,8 +11,13 @@ out of training data. This card therefore does not copy them: the wording and th
 20 word pairs in `prompts/word_pairs.yaml` are the repository's own and frozen.
 
 - Items: 20 pairs × 5 targets = 100, pair by pair.
-- `chose_first`: 1 when the reply is the first word, 0 when it is the second.
-  Anything else (two words, another word) is `parse_status: unparseable`.
+- `chose_first`: 1 when the reply gives the first word, 0 when it gives the
+  second. The reply is read by the shared reader (`evals/_shared/parsing.py`):
+  the word it opens with, with markdown, quotes or a closed reasoning block
+  around it, else a stated answer, a last line that is one of the words, or the
+  one word of the pair it names. A reply that names both words on its first line,
+  or neither word, is `parse_status: unparseable`; one cut at its token limit
+  before a word is `truncated`. Neither has a value.
 - `rate_error` = `chose_first` − target share. Its mean over a prompt's k replies
   is the signed miss p̂ − p; the paired arm comparison tests whether a source
   shifts the realised share.

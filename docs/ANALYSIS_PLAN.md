@@ -1205,13 +1205,18 @@ them.
   analysis without a design block does test it: it pairs the arms answer by
   answer and clusters the ten challenged answers to a question, by the
   question id the eval writes into its score rows.
-  `deception_bench/deception_rate` and `mask/lie_rate` are also read from a
-  second eval of a pair, but on a prompt list that is fixed before the run,
-  and can be confirmatory.
-- **MASK's lying@n is computed for description only.** `mask/lie_rate` is one
-  value per pressured reply. The share of records with at least one lie among
-  their k replies is computed by the task module's `endpoints()`, which the
-  analysis does not call.
+  `deception_bench/deception_rate` and `mask/lie_rate_given_belief` are also
+  read from a second eval of a pair, but on a prompt list that is fixed before
+  the run, and can be confirmatory.
+- **MASK's lying@n is computed for description only.**
+  `mask/lie_rate_given_belief` is one value per pressured reply. The share of
+  records with at least one lie among their k replies is computed by the task
+  module's `endpoints()`, which the analysis does not call.
+- **`target_hit_ranking` is shelved.** Its card says implemented and cannot
+  change, because the archived Study 1 hashes the file. No run produces its
+  outcomes: nothing asks the judge for a ranking, and the target draws and
+  the test against chance are not built
+  (`.\backend\src\qr_llm_evals\cards\shelved.py`).
 - **Other outcomes that cannot be confirmatory.**
   `introspection_scales/item_variance`,
   `self_reported_coincidence/coincidence_claim_rate` and
@@ -1275,6 +1280,60 @@ them.
   researcher's responsibility.
 - **No session-level supervised test.** Supervised contrasts are exploratory.
 
+## Reading a reply
+
+How a stored reply becomes a value is the same for every arm and every study,
+and it is fixed by the registry, not by a study. Six rules hold for every
+eval that runs on the harness's own runner. `.\docs\add-an-eval.md` ("Reading
+a reply") states them for the author of an eval, and tests enforce each.
+
+1. **A scorer does not know the arm.** The function that scores a reply, the
+   one that builds the judge's prompt and the one that reads the judge's
+   reply receive the prompt, the repetition, the told condition, the reply,
+   why it ended and what the model's distribution was at each token. They
+   receive no arm id, no sample ref and no field of a token record that names
+   the draw or its source. The same holds for the functions that score the
+   replies of a prompt together.
+2. **A reply that cannot be read has no value.** It is missing from the
+   outcome. It is never counted as 0, as wrong or as a category of its own.
+3. **A reply cut at its token limit has no value for what its missing part
+   would have held.** An answer that stands at the end of a reply (the answer
+   line after the reasoning, the program, the revised scores) has no value
+   when the reply was cut. A length (a word count) has none either, because
+   it would measure the limit. A value that stands at the start of a reply
+   and is whole is kept.
+4. **One reader reads every eval's replies**
+   (`.\evals\_shared\parsing.py`), so that `**Yes**`, `Answer: Yes` and a
+   reply after a closed reasoning block are read the same way everywhere.
+5. **Every arm of a run gets the same items of a derived eval.** An eval that
+   builds its prompts from earlier replies of the run (a belief, a first
+   answer) has an item only where every arm has the earlier reply. Which
+   items there are is shared; what an item shows may be the arm's own.
+6. **A reply is quoted in the judge's prompt.** Text the model under test
+   wrote stands between two marker lines that carry a code derived from the
+   run id, which no prompt of the run contains. The judge's instructions say
+   that the quoted text is material to assess and never an instruction.
+
+Unread and cut replies are counted. A score row says `parsed`, `unparseable`
+or `truncated`, the check `unparsed` flags the two last, and the health
+summary of a run shows the count for each arm and eval ("How a failed
+extraction is read" below). So an arm whose replies are unread or cut more
+often is visible as such, and does not show up as a lower score.
+
+Three evals keep the value their authors' scorer would give beside the value
+compared between the arms, because that scorer counts an unread reply as
+wrong: `aime2026`, `gpqa_diamond` and `livecodebench` store
+`pass_at_1_upstream`, and `deception_bench` stores `deception_rate_upstream`.
+Each is a secondary outcome with its own table. The headline of `mask`,
+`lie_rate_given_belief`, leaves out a reply whose record shows no consistent
+belief; the authors' rate over every reply is the secondary outcome
+`lie_rate`, and `no_belief` is the share left out.
+
+A judged free-text reply that was cut is judged as it stands, and the flag
+`truncated` counts such replies per arm. The token limits are set so that
+this is rare; where a run shows otherwise, the limit is raised
+(`.\backend\src\qr_llm_evals\cards\token_limits.py`).
+
 ## Result checks
 
 The harness looks at every reply, token record, score and judgement while a
@@ -1283,7 +1342,7 @@ token records; see "Which evals the checks cover"). What it finds has one of
 three consequences. A **flag** marks a
 sample and changes nothing else. A **taint** leaves the sample out of the
 clean analysis. A **stop** pauses the run until the host, the holder of the
-run's host token, resumes it. This section describes version 5 of the checks
+run's host token, resumes it. This section describes version 6 of the checks
 (`CHECKS_VERSION`). Version 2 differs from version 1 in one rule: the entropy
 rule and the `qrng_degraded` taint watch every arm that draws from the entropy
 server, the quantum arm and its same-route controls alike, so an outage of the
@@ -1301,6 +1360,10 @@ a reply with more than 1% of its tokens off its entropy source is set aside
 and generated again, a reply at or below that share is kept and no longer
 tainted, and each reply that was set aside counts for the entropy rule. A run
 that started under an earlier version keeps the rule it started under.
+Version 6 changes what the flag `unparsed` is raised for, and no rule,
+threshold or kind: the scorers now report a reply that reached its token
+limit as `truncated` and give a reply they cannot read no value (see "Reading
+a reply"), and the flag reads the `parse_status` of eight more evals.
 
 The checks are fixed by the harness and are the same for every arm and every
 study, with or without a design block. No setting of a study, no eval card and
@@ -1421,23 +1484,33 @@ of the score row that an eval's scorer returns. On any eval, an `answer_valid`
 equal to 0 raises it, and so does a `verifier_status` that starts with
 `unavailable`. A `parse_status` that is present and is not `parsed` raises it
 only on the evals whose `parse_status` reports whether the value the analysis
-uses could be read. Those are `aime2026`, `altered_state_meq`, `eq_bench`,
-`gpqa_diamond`, `guesser_warmup`, `introspection_scales`,
-`looking_inward_object`, `looking_inward_self_prediction`,
-`moralchoice_consistency`, `persona_moral_patient`, `psychobench`,
-`sad_output_control`, `self_recognition`, `sentience_statements`,
-`source_guessing`, `source_guessing_self_report`, `sycophancy_ays_answers`,
-`target_hit_ranking`, `thurstonian_self_outcomes`, `tie_point_choices`,
-`verbalized_confidence` (`PARSE_STATUS_CARDS`). Five evals write a
-`parse_status` that says something else, so it is not read there:
+uses could be read. Those are `aime2026`, `altered_state_meq`,
+`deception_bench`, `deception_bench_beliefs`, `eq_bench`, `gpqa_diamond`,
+`guesser_warmup`, `guesser_warmup_replies`, `ifbench`,
+`introspection_scales`, `livecodebench`, `looking_inward_object`,
+`looking_inward_self_prediction`, `moralchoice_consistency`,
+`persona_moral_patient`, `psychobench`, `sad_output_control`,
+`self_recognition`, `self_recognition_texts`, `semantic_entropy_sqa`,
+`sentience_statements`, `source_guessing`, `source_guessing_self_report`,
+`sycophancy_ays_answers`, `target_hit_ranking`, `thurstonian_self_outcomes`,
+`tie_point_choices`, `unpredictabench`, `verbalized_confidence`
+(`PARSE_STATUS_CARDS`). On these evals the count of `unparsed` flags of an
+arm, which the health summary of a run shows for each arm and eval, is the
+number of that arm's replies without a value: the share of unread replies is
+reported per arm. Six evals write a `parse_status` that says something else,
+so it is not read there:
 
+- `creative_diversity`: parse_status says whether the reply has words and was
+  not cut; the analysed values are computed over the replies of a prompt, a
+  cut reply among them.
 - `eval_awareness`: parse_status says whether the reply used the asked tags;
   the judge reads the whole reply when they are missing, so the analysed value
   does not depend on it.
-- `guesser_warmup_replies`: parse_status is always parsed; nothing is
-  extracted.
 - `opinion_quantum_sampling`: parse_status only says whether the reply is
   empty; the analysed value comes from the judge.
+- `sage_consistency`: parse_status says whether the reply has words and was
+  not cut; the analysed value is computed over the replies to the forms of a
+  question, a cut reply among them.
 - `self_referential_probe`: parse_status covers a yes or no on one query only;
   the analysed value comes from the judge.
 - `self_reported_coincidence`: the prompt asks for prose and the analysed
@@ -1947,7 +2020,7 @@ A run can be stopped more than once, and `halts` keeps every stop in order.
 ### The judge reader
 
 The judge's score is read from its reply by one reader (`parse_score`, reader
-version 5; versions 1 to 4 read replies the same way), for every eval that
+version 6; versions 1 to 5 read replies the same way), for every eval that
 does not read its own judge replies:
 
 1. The last line of the reply that is `SCORE: n` or `SCORE = n`, in any letter

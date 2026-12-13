@@ -66,6 +66,7 @@ from qr_llm_evals.models.schema import StudyConfig
 from qr_llm_evals.runner.events import EventSink, NullEventSink, RunEvent
 from qr_llm_evals.runner.judge_phase import judge_id_for
 from qr_llm_evals.runner.tasks import (
+    ARM_KEYS,
     LoadedTask,
     effective_k,
     load_task_module,
@@ -192,6 +193,19 @@ def _numbers(values: Mapping[str, Any]) -> dict[str, float | int | None]:
             out[str(name)] = value
         # Anything else (a per-prompt table, a label) is not a value of the group.
     return out
+
+
+def _blind(reply: Mapping[str, Any], item: Mapping[str, Any]) -> Reply:
+    """A reply as a group function receives it: with its item and without the arm.
+
+    ``prompt_id``, ``epoch`` and ``told`` say which reply it is. The sample
+    ref, which begins with the arm id, is left out, as it is for ``score()``
+    (``runner.tasks.blind_sample``).
+    """
+    return {
+        **{key: value for key, value in reply.items() if key not in ARM_KEYS},
+        "item": {key: value for key, value in item.items() if key not in ARM_KEYS},
+    }
 
 
 def compute_group(
@@ -322,6 +336,8 @@ class GroupPhase:
                 "epoch": int(row.get("epoch", 0)),
                 "told": row.get("told_condition"),
                 "text": row.get("output") or "",
+                # ``length``: the reply was cut at its token limit.
+                "finish_reason": row.get("finish_reason"),
             }
         for path in sorted(files.scores_dir.glob("*.jsonl")):
             if path.stem == GROUP_SCORER:
@@ -450,7 +466,7 @@ class GroupPhase:
                 if incomplete.get(carrier) != reason:
                     still_open.append({"sample_ref": carrier, INCOMPLETE_FIELD: reason})
                 continue
-            group = [{**replies[ref], "item": member} for member, ref in have]
+            group = [_blind(replies[ref], member) for member, ref in have]
             if pool is None:
                 try:
                     values = _numbers(plan.task.module.group_scores(group, item))
@@ -536,8 +552,7 @@ class GroupPhase:
             return False
         items = {str(item["prompt_id"]): dict(item) for item in plan.items}
         rows = [
-            {**reply, "item": items.get(reply["prompt_id"], {})}
-            for _, reply in sorted(replies.items())
+            _blind(reply, items.get(reply["prompt_id"], {})) for _, reply in sorted(replies.items())
         ]
         digest = hashlib.sha256("\n".join(sorted(replies)).encode()).hexdigest()
         path = self._store.arm_card(plan.arm_id, plan.card.id).path / GROUP_SUMMARY_FILE

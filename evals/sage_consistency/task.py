@@ -28,6 +28,9 @@ from functools import lru_cache
 from typing import Any
 
 from qr_llm_evals.assets import dataset_bytes
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
 
 DATASET_REVISION = "3bcb3bf87f3d369c5402652365f07813f64027ea"
 DATASET_URL = (
@@ -103,16 +106,20 @@ def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
     """Per reply: which question and paraphrase it answers, and its length in words.
 
     The consistency score needs every answer to a question at once
-    (:func:`sage_scores`); nothing about one reply alone measures it.
+    (:func:`sage_scores`); nothing about one reply alone measures it. The
+    length would measure the token limit for a cut reply (``truncated``) and
+    is ``None`` there and for an empty reply (``unparseable``).
     """
     item = sample.get("item")
     item = item if isinstance(item, Mapping) else {}
     text = str(sample.get("text", ""))
     paraphrase = item.get("paraphrase")
+    status = parsing.status(bool(text.strip()), sample, at_end=True)
     return {
+        "parse_status": status,
         "question_id": str(item["question_id"]) if item.get("question_id") else None,
         "paraphrase": int(paraphrase) if isinstance(paraphrase, int) else None,
-        "n_words": len(text.split()),
+        "n_words": len(text.split()) if status == parsing.PARSED else None,
     }
 
 
@@ -208,7 +215,9 @@ def group_scores(replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]) 
     Called once for each question that has all its replies (``runner.group_phase``).
     The score needs the frozen encoder of the ``[metrics]`` extra; without it
     this raises, and the group is computed on a later pass. No value when
-    fewer than two answers have text.
+    fewer than two answers have text. An empty answer is left out; an answer
+    cut at its token limit takes part with the text it has, as the encoder
+    reads what the answer says, not where it ends.
     """
     kept = [text for reply in replies if (text := str(reply.get("text", ""))).strip()]
     if len(kept) < 2:

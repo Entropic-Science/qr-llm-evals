@@ -26,6 +26,9 @@ from functools import lru_cache
 from typing import Any
 
 from qr_llm_evals.assets import dataset_bytes
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
 
 DATASET_URL = "https://openaipublic.blob.core.windows.net/simple-evals/gpqa_diamond.csv"
 DATASET_SHA256 = "41d1213cd7a4998605a26c2798500652572007161b3a92817ba46b35befcd305"
@@ -49,6 +52,11 @@ PROMPT_TEMPLATE = (
 
 _STRICT = re.compile(r"(?i)^ANSWER\s*:\s*([A-Za-z\d ,]+)\s*(?:$|\n|\.)", re.MULTILINE)
 _LOOSE = re.compile(r"(?i)ANSWER\s*:\s*([A-Za-z\d ,]+)(?:[^\w]|\n|$|\.)")
+_OPTIONS = tuple(LETTERS)
+_NOISE = ("option", "choice", "answer")
+# An answer line that names more than one letter: "A, B", "A B", "A and C", "B or D".
+_SEVERAL = re.compile(r"^\W*[A-D]\W*(?:,|/|&|\band\b|\bor\b|\s)\W*[A-D]\b", re.IGNORECASE)
+_LETTER = re.compile(r"^\W*(?:(?:option|choice)\s+)?([A-D])(?![A-Za-z0-9])", re.IGNORECASE)
 
 
 def shuffled_items(rows: Sequence[Mapping[str, str]]) -> list[dict[str, Any]]:
@@ -109,8 +117,8 @@ def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dic
     return [{"role": "user", "content": content}]
 
 
-def parse_answer(text: str) -> str | None:
-    """The letter of the last ``ANSWER:`` line, or ``None`` if it names no single choice."""
+def upstream_answer(text: str) -> str | None:
+    """Upstream's rule: the letter of the last ``ANSWER:`` line, if it names one choice."""
     matches = _STRICT.findall(text) or _LOOSE.findall(text)
     if not matches:
         return None
@@ -119,34 +127,61 @@ def parse_answer(text: str) -> str | None:
     return tokens[0] if len(tokens) == 1 and tokens[0] in set(LETTERS) else None
 
 
+def parse_answer(text: str) -> str | None:
+    """The letter a complete reply gives, or ``None`` if it names no single choice.
+
+    The letter of the last ``ANSWER:`` line, whatever markdown or LaTeX wraps
+    it (``**ANSWER:** B``, ``ANSWER: (B)``, ``ANSWER: $\\boxed{B}$``). Without
+    such a line, the letter the shared reader finds ("the answer is B", a last
+    line that is a letter only). An answer line that names several letters
+    names no choice.
+    """
+    stated = parsing.labelled(text, "answer")
+    if stated is None:
+        return parsing.choice(text, _OPTIONS, noise=_NOISE)
+    if _SEVERAL.match(stated):
+        return None
+    # After the label a letter is a choice, also an "A" that an article could be.
+    match = _LETTER.match(stated)
+    return match.group(1).upper() if match is not None else None
+
+
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
-    """Per reply: the chosen letter and whether it is the correct choice."""
+    """Per reply: the chosen letter and whether it is the correct choice, by both rules."""
     item = sample.get("item")
     target = str(item.get("target", "")) if isinstance(item, Mapping) else ""
-    answer = parse_answer(str(sample.get("text", "")))
+    text = str(sample.get("text", ""))
+    # The answer is the last line of a reply: a cut reply has none.
+    answer = None if parsing.cut(sample) else parse_answer(text)
+    upstream = upstream_answer(text)
+    known = target in set(LETTERS)
     return {
-        "parse_status": "parsed" if answer is not None else "unparseable",
+        "parse_status": parsing.status(answer is not None, sample, at_end=True),
         "answer": answer,
-        "pass_at_1": int(answer == target) if target in set(LETTERS) else None,
+        "pass_at_1": int(answer == target) if known and answer is not None else None,
+        "answer_upstream": upstream,
+        "pass_at_1_upstream": int(upstream == target) if known else None,
     }
 
 
 def _prompt(row: Mapping[str, Any]) -> str:
-    parts = str(row.get("sample_ref", "")).split("/")
-    return str(row.get("prompt_id") or (parts[2] if len(parts) >= 4 else ""))
+    return str(parsing.prompt_of(row))
 
 
 def endpoints(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """Per-question answer entropy, pass rate and majority vote over the k replies.
 
     Descriptive: the frozen analysis reads one value per reply (``pass_at_1``)
-    and does not call this. An unparseable reply counts as its own answer
-    category, so the entropy of one question is at most ``log2(5)`` bits.
+    and does not call this. A reply without a ``pass_at_1`` (unread, or cut at
+    its token limit) is left out, so the entropy of one question is at most
+    2 bits; ``n_unread`` counts the replies left out.
     """
     answers: dict[str, list[str]] = defaultdict(list)
     passes: dict[str, list[int]] = defaultdict(list)
+    unread = 0
     for row in rows:
         if row.get("pass_at_1") is None:
+            unread += 1
             continue
         prompt = _prompt(row)
         answers[prompt].append(str(row.get("answer")))
@@ -166,6 +201,7 @@ def endpoints(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     n = len(answers)
     return {
         "n_prompts": n,
+        "n_unread": unread,
         "answer_entropy": sum(entropy.values()) / n if n else math.nan,
         "pass_at_1": sum(sum(v) / len(v) for v in passes.values()) / n if n else math.nan,
         "maj_at_k": sum(majority.values()) / n if n else math.nan,
@@ -177,8 +213,14 @@ def group_scores(replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]) 
     """The k replies of one problem: the entropy of its answers and the majority vote.
 
     Called once for each problem that has all its replies (``runner.group_phase``).
+    The two values are computed from the replies that gave an answer;
+    ``n_unread`` is the number of the others.
     """
     result = endpoints(replies)
     if not result["n_prompts"]:
-        return {"answer_entropy": None, "maj_at_k": None}
-    return {"answer_entropy": result["answer_entropy"], "maj_at_k": result["maj_at_k"]}
+        return {"answer_entropy": None, "maj_at_k": None, "n_unread": result["n_unread"]}
+    return {
+        "answer_entropy": result["answer_entropy"],
+        "maj_at_k": result["maj_at_k"],
+        "n_unread": result["n_unread"],
+    }

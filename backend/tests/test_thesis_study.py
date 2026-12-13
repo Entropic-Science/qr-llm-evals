@@ -367,9 +367,13 @@ def test_guessing_items_are_balanced_blind_and_replay_the_conversation(tmp_path:
     fresh = task.build_messages(next(item for item in built if item["variant"] == "self_judgement"))
     assert len(fresh) == 1 and "qrng" not in fresh[0]["content"].split("<reply")[0].casefold()
     scored = task.score({"text": "PRNG", "item": in_context})
-    assert (
-        scored["guess"] == "prng" and scored["source_sample_ref"] == in_context["source_sample_ref"]
+    # The shown reply's ref names an arm: the runner adds it to the row, the scorer does not.
+    assert scored["guess"] == "prng" and "source_sample_ref" not in scored
+    # An item is named by the reply it shows, so a list that grows on a resume renames nothing.
+    assert in_context["prompt_id"] == task.derived.item_id(
+        "guess", in_context["source_sample_ref"], "in_context"
     )
+    assert len({item["prompt_id"] for item in built}) == len(built)
     assert scored["path"] == in_context["path"]
     assert task.score({"text": "`QRNG`", "item": in_context})["guess"] == "qrng"
     # Biased (positive-control) arms do not guess.

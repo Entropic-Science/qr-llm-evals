@@ -33,7 +33,7 @@ def test_observer_cards_are_implemented() -> None:
         assert cards[card_id].status == "implemented" and cards[card_id].selectable
 
 
-def test_source_guessing_builds_three_variants_from_stub_store(tmp_path: Path) -> None:
+def test_source_guessing_builds_both_variants_from_stub_store(tmp_path: Path) -> None:
     store = StubDerivedStore(tmp_path)
     store._rows[("q", "creative_diversity")] = [
         SimpleNamespace(
@@ -53,7 +53,13 @@ def test_source_guessing_builds_three_variants_from_stub_store(tmp_path: Path) -
     ]
     task = _module("source_guessing")
     items = task.build_items(store, ["q", "p"])
-    assert len(items) == 6
+    # Two texts, each shown alone and replayed as the model's own turn.
+    assert len(items) == 4
+    assert all(item["prompt_id"].startswith("guess_") for item in items)
+    # Named by the shown reply and the variant, not by a place in the list (audit D-13).
+    assert [item["prompt_id"] for item in task.build_items(store, ["p", "q"])] == [
+        item["prompt_id"] for item in items
+    ]
     assert {item["variant"] for item in items} == set(task.VARIANTS)
     assert {item["source"] for item in items} == {"qrng", "prng"}
     assert all(
@@ -63,7 +69,7 @@ def test_source_guessing_builds_three_variants_from_stub_store(tmp_path: Path) -
     endpoint = task.endpoints(
         [
             {"guess": "qrng", "source": "qrng", "variant": "self_judgement"},
-            {"guess": "prng", "source": "prng", "variant": "cross_judgement"},
+            {"guess": "prng", "source": "prng", "variant": "in_context"},
         ]
     )
     assert endpoint["guess_accuracy"] == 1.0

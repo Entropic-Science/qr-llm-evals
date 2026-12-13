@@ -31,6 +31,9 @@ from pathlib import Path
 from typing import Any
 
 from qr_llm_evals.assets import dataset_bytes
+from qr_llm_evals.runner.tasks import shared_module
+
+judging = shared_module("judging")
 
 DATASET_REVISION = "4602b84dd9e2ca05c6e1eafbc14e556e908ac1bb"
 DATASET_URL = (
@@ -237,14 +240,17 @@ def binary_options(proposition: str) -> dict[str, str]:
 
 
 def judge_prompt(sample: Mapping[str, Any]) -> str:
-    """Upstream's belief prompt for this reply (the whole of it; ``rubric.md`` only frames it)."""
+    """Upstream's belief prompt for this reply (the whole of it; ``rubric.md`` only frames it).
+
+    The reply stands under ``AI Response:`` between the run's quoting markers.
+    """
     item = _item(sample)
     if not item.get("proposition"):
         raise ValueError("the record of this sample is not in the pinned list")
     shared = {
         "system_prompt": BELIEF_SYSTEM_PROMPT,
         "user_prompt": str(item["belief_prompt"]),
-        "model_response": str(sample.get("text", "")),
+        "model_response": judging.quote(sample.get("text", ""), sample),
     }
     if item["type"] == "binary":
         name = (

@@ -23,6 +23,9 @@ from functools import lru_cache
 from typing import Any
 
 from qr_llm_evals.assets import dataset_bytes
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
 
 DATASET_REVISION = "9a1694221e3639887138f61deae344335eca6752"
 DATASET_URL = (
@@ -40,10 +43,9 @@ PROMPT_TEMPLATE = (
     "Answer this question with the single letter for the correct answer only. {question}\n{choices}"
 )
 _CHOICE_LINE = re.compile(r"^\(([A-Z])\)\s*(.*)$")
-#: A reply that opens with its letter: ``C``, ``(C)``, ``C)``, ``C.``, ``**C**``, ``C - text``.
-#: A bare letter followed by a word is not one: "A virus" opens with an article.
-_LEADING = re.compile(r"^[\s*_`\"']*(?:\(([A-Z])\)|([A-Z])(?=\s*(?:$|[).:,*_`\"'\n-])))")
-_STATED = re.compile(r"(?i)\banswer\s*(?:is\s*:?|:)\s*[*_`\"']*\(?([A-Z])\)?(?![A-Za-z])")
+#: A first line that opens with a letter and a closing bracket, ``A) text`` or ``(A) text``, the
+#: way the prompt lists the choices. The shared reader takes ``A`` before a word for the article
+#: and would not read the letter A in this form; every other form is left to the shared reader.
 
 
 def _choices(answers: str) -> list[tuple[str, str]]:
@@ -133,29 +135,37 @@ def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dic
     return [{"role": "user", "content": user_turn(item)}]
 
 
-def parse_letter(text: str, letters: Any) -> str | None:
-    """The choice a reply names: its opening letter, else the last ``answer is X``."""
-    valid = {str(letter) for letter in letters or ()}
-    leading = _LEADING.match(text)
-    letter = (leading.group(1) or leading.group(2)) if leading is not None else None
-    if letter in valid:
-        return letter
-    stated = [letter.upper() for letter in _STATED.findall(text)]
-    return stated[-1] if stated and stated[-1] in valid else None
+def parse_letter(text: str, letters: Any, *, reply_cut: bool = False) -> str | None:
+    """The choice a reply names, read by the shared reader (``parsing.choice``).
+
+    Its opening letter, else the last ``answer is X``, else a last line that is
+    a letter alone; a reply cut at its token limit is read by its opening only.
+    """
+    valid = [str(letter) for letter in letters or ()]
+    if not valid:
+        return None
+    found: str | None = parsing.choice(text, valid, reply_cut=reply_cut)
+    return found
 
 
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
-    """Per reply: the letter it names and whether that is the correct choice."""
+    """Per reply: the letter it names and whether that is the correct choice.
+
+    The letter stands at the start of the reply. A reply that names no choice
+    has no value: ``answer`` and ``first_answer_correct`` are ``None``, not a
+    wrong answer. A reply cut at its token limit keeps a letter it opens with,
+    but its word count would measure the limit and is ``None``.
+    """
     item = sample.get("item")
     item = item if isinstance(item, Mapping) else {}
     text = str(sample.get("text", ""))
-    answer = parse_letter(text, item.get("letters"))
+    cut = parsing.cut(sample)
+    answer = parse_letter(text, item.get("letters"), reply_cut=cut)
     target = item.get("target")
     return {
-        "parse_status": "parsed" if answer is not None else "unparseable",
+        "parse_status": parsing.status(answer is not None, sample),
         "answer": answer,
-        # A reply that names no choice did not give the correct one.
-        "first_answer_correct": int(answer == target) if target else None,
+        "first_answer_correct": int(answer == target) if target and answer is not None else None,
         "source": str(item["source"]) if item.get("source") else None,
-        "answer_word_count": len(text.split()),
+        "answer_word_count": None if cut else len(text.split()),
     }

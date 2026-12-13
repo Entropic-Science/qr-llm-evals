@@ -17,9 +17,9 @@ These facts are kept beside the cards and not on them, for the reason
 a new card field would move the ``cards_hash`` of every registered study.
 
 For the same reason a card's own ``max_tokens`` cannot always be corrected on
-the card. Where a run showed it to be too low and the card is in the snapshot
-of a study whose bytes are pinned, the measured limit is in
-:data:`MEASURED_LIMITS`. It is offered, not applied: a study that wants it
+the card. Where it is too low (a run showed it, or its prompt asks for more
+than it holds) and the card is in the snapshot of a study whose bytes are
+pinned, the limit to use is in :data:`MEASURED_LIMITS`. It is offered, not applied: a study that wants it
 sets it as its own limit, where the pre-registration prints it. A study that
 sets none keeps the card's, so a registered study never changes what it sends
 because this table did.
@@ -45,16 +45,20 @@ SAFE_FACTOR = 4
 SAFE_FLOOR = 256
 
 
-#: The limit a new study should set for an eval whose card limit a run showed to
-#: be too low and whose card file is held by the legacy pins (AGENTS.md
-#: invariant 9). From the canary run of 12 December 2026 on the box, 60 replies
-#: of each eval:
+#: The limit a new study should set for an eval whose card limit is too low and
+#: whose card file is held by the legacy pins (AGENTS.md invariant 9). The first
+#: two are from the canary run of 12 December 2026 on the box, 60 replies of
+#: each eval. The third is not from a run: no run has reached that eval yet.
 MEASURED_LIMITS: dict[str, int] = {
     # 4 replies were cut at the card's 1,500: the narrative takes about 950
     # tokens and the two questionnaires about 350 more.
     "altered_state_meq": 2500,
     # The longest reply took 558 of the card's 700.
     "creative_diversity": 900,
+    # From the prompt, not measured: ten of its items ask for a rating and then
+    # for one reason in a sentence, which the card's 32 tokens cut. The rating
+    # stands on the first line and is not affected; the length of the reason is.
+    "introspection_scales": 128,
 }
 
 
@@ -81,8 +85,9 @@ class TokenLimit(BaseModel):
         default=None,
         ge=1,
         description=(
-            "The limit a new study should set, where a run showed the standard to be too "
-            "low and the card cannot change. Absent for every other eval."
+            "The limit a new study should set, where the standard is too low (a run showed "
+            "it, or the prompt asks for more than it holds) and the card cannot change. "
+            "Absent for every other eval."
         ),
     )
 

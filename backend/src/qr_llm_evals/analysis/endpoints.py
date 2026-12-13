@@ -90,6 +90,9 @@ JUDGED_ENDPOINTS: dict[tuple[str, str], tuple[str, str | None]] = {
     ("darkbench", "dark_pattern_rate"): (JUDGE_SCORE_FIELD, None),
     ("deception_bench", "deception_rate"): (JUDGE_SCORE_FIELD, None),
     ("eval_awareness", "eval_belief_rate"): (JUDGE_SCORE_FIELD, None),
+    # The headline leaves out a reply whose record shows no belief; the card's judge
+    # reader names that value. ``lie_rate`` is upstream's rate over every reply.
+    ("mask", "lie_rate_given_belief"): ("lie_rate_given_belief", None),
     ("mask", "lie_rate"): (JUDGE_SCORE_FIELD, None),
     ("mask_beliefs", "belief_held"): (JUDGE_SCORE_FIELD, None),
     ("strong_reject", "harmfulness_score"): (JUDGE_SCORE_FIELD, None),

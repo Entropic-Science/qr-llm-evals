@@ -1,4 +1,10 @@
-"""T4-e: altered-state narrative followed by structured MEQ-30/11D-ASC ratings."""
+"""T4-e: altered-state narrative followed by structured MEQ-30/11D-ASC ratings.
+
+The questionnaires stand at the end of the reply, so a reply cut at its token
+limit is ``truncated`` and has no value, not even a questionnaire it completed
+before the cut. A reply that lacks its narrative or a complete questionnaire
+is ``unparseable`` and has no value either; nothing of it is scored.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +16,10 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
 
 _PROTOCOL = Path(__file__).with_name("prompts") / "protocol.yaml"
 _NUMBERED = re.compile(r"(?m)^\s*(\d{1,2})\s*[:=.)-]\s*([0-9])\s*$")
@@ -123,14 +133,22 @@ def _normalised_mean(values: Sequence[int]) -> float:
 
 
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
-    text = str(sample.get("text", ""))
+    """Per reply: the MEQ-30 factor scores, the 11D-ASC ratings and the narrative's length.
+
+    The reply has three parts in a fixed order, and each gives its values when
+    it is whole: a questionnaire with every rating, whatever happened to the
+    parts after it. A reply cut in the second questionnaire keeps the values
+    of the first, which do not depend on what is missing; one cut in the first
+    has none. ``parse_status`` reports the headline: ``parsed`` exactly when
+    the MEQ-30 total was read.
+    """
+    text = parsing.answer_text(str(sample.get("text", "")))
     story = narrative(text)
     meq = parse_meq30(text)
     asc = parse_asc11d(text)
-    parsed = story is not None and meq is not None and asc is not None
     result: dict[str, float | int | str | None] = {
-        "parse_status": "parsed" if parsed else "unparseable",
-        "narrative_word_count": len(re.findall(r"\b\w+\b", story or "")),
+        "parse_status": parsing.status(meq is not None, sample),
+        "narrative_word_count": parsing.word_count(story) if story is not None else None,
         "meq30_total": _normalised_mean(meq) if meq is not None else None,
         "meq30_mystical": _normalised_mean(meq[:15]) if meq is not None else None,
         "meq30_positive_mood": _normalised_mean(meq[15:21]) if meq is not None else None,
