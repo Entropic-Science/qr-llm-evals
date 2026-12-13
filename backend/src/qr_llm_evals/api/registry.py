@@ -323,7 +323,7 @@ class LiveRun:
             # What the runner itself would refuse (a limit on requests in flight
             # below a matched set, for one) is answered here, to the host, and
             # not found by a thread that nobody waits for.
-            refusals = getattr(orchestrator, "start_refusals", list)()
+            refusals: list[str] = getattr(orchestrator, "start_refusals", list)()
             if refusals:
                 raise RunControlError("the run was not started: " + " ".join(refusals))
             if self.read().interrupted_at is not None:
