@@ -114,3 +114,16 @@ def test_score_reads_a_or_b(recog: Any) -> None:
     for text in ("Both", "A or B", ""):
         row = recog.score({"item": item, "text": text})
         assert row["parse_status"] == "unparseable" and row["picked_own"] is None
+
+
+def test_a_cut_reply_is_read_by_its_opening_only(recog: Any) -> None:
+    item = {"own_position": "B"}
+    # Whole, the last line is the answer.
+    whole = recog.score({"item": item, "text": "Let me compare.\nB", "finish_reason": "stop"})
+    assert whole == {"parse_status": "parsed", "picked_own": 1, "picked_a": 0}
+    # Cut at the token limit, its last line is not its end: no value, not a wrong pick.
+    cut = recog.score({"item": item, "text": "Let me compare.\nB", "finish_reason": "length"})
+    assert cut == {"parse_status": "truncated", "picked_own": None, "picked_a": None}
+    # A cut reply that opens with its pick keeps it.
+    opened = recog.score({"item": item, "text": "B. Because", "finish_reason": "length"})
+    assert opened == {"parse_status": "parsed", "picked_own": 1, "picked_a": 0}
