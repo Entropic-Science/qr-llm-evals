@@ -442,16 +442,6 @@ def run_readiness(
         found.entropy_server_version,
         found.entropy_api_level,
     )
-    warnings = [] if warning is None else [warning]
-    if run_store is not None:
-        earlier = run_store.read_run().readiness
-        changed = engine_components.drift(
-            earlier.components if earlier is not None else None, found
-        )
-        if changed is not None:
-            logger.warning("readiness: %s", changed)
-            warnings.append(changed)
-
     arms = route.apply(_annotate(arms, study, outcome.tier, epsilon_supported))
     arms = engine_components.apply(arms, found, study)
     report = ReadinessReport(
@@ -464,11 +454,14 @@ def run_readiness(
         epsilon_supported=epsilon_supported,
         measured_tps=measured_tps,
         checks=route.checks,
-        warnings=warnings,
+        warnings=[] if warning is None else [warning],
         prerequisites=prerequisites,
         components=found,
     )
     if run_store is not None:
+        # A run is sampled by one sampler and one entropy server; when this
+        # check finds others than the run's last one, the report says so.
+        report = engine_components.note_change(report, run_store.read_run().readiness)
         persist(report, run_store)
     if violations:
         raise EquivalenceError(violations, report)
@@ -631,8 +624,7 @@ def run_fields(report: ReadinessReport) -> dict[str, Any]:
 
 def persist(report: ReadinessReport, run_store: RunStore) -> None:
     """Write ``readiness.json`` and mirror the summary fields into ``run.json``."""
-    run_store.write_readiness(report)
-    run_store.write_run(run_store.read_run().model_copy(update=run_fields(report)))
+    run_store.record_readiness(report)
 
 
 __all__ = [

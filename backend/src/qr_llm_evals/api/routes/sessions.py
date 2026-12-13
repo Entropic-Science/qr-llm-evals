@@ -77,7 +77,7 @@ def _controller(state: State, session_id: str) -> SessionController:
     return controller
 
 
-def _require_host(stored_hash: str, token: str | None) -> None:
+def _require_host(stored_hash: str | None, token: str | None) -> None:
     if not token:
         raise ApiError(401, f"{HOST_TOKEN_HEADER} header is required for host actions")
     if not host_token_matches(token.strip(), stored_hash):

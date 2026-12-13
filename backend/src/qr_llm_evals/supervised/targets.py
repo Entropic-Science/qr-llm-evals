@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import httpx
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -48,12 +49,20 @@ class EngineTier0UniformDrawer:
     """Perform a dedicated one-token QRNG request and return its logged ``u``."""
 
     def __init__(
-        self, store: Store, origin: str, token_log_dir: Path, *, priority: int = 0
+        self,
+        store: Store,
+        origin: str,
+        token_log_dir: Path,
+        *,
+        priority: int = 0,
+        transport: httpx.BaseTransport | None = None,
     ) -> None:
         self.store = store
         self.origin = origin
         self.token_log_dir = token_log_dir
         self.priority = priority
+        #: How the engine is reached; a test or the offline smoke gives the stub engine's.
+        self.transport = transport
 
     def __call__(self, run_id: str, session_id: str) -> float:
         run_store = self.store.find_run(run_id)
@@ -97,7 +106,7 @@ class EngineTier0UniformDrawer:
             request_class="interactive",
         )
         target = target_for("qr_server", None, vllm_origin=self.origin)
-        completion = OpenAIClient(target.base_url).generate(body)
+        completion = OpenAIClient(target.base_url, transport=self.transport).generate(body)
         path = engine_log_path(self.token_log_dir, request_id)
         # The stream may close a few milliseconds before the engine-log flush.
         for _ in range(50):

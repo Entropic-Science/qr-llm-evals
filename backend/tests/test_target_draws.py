@@ -15,11 +15,9 @@ from typing import Any
 
 import pytest
 
-from qr_llm_evals.client.openai_client import OpenAIClient
 from qr_llm_evals.models.envelope import SOURCE_TYPES
 from qr_llm_evals.models.schema import StudyConfig, SupervisedConfig
 from qr_llm_evals.store import RunStore
-from qr_llm_evals.supervised import targets
 from qr_llm_evals.supervised.targets import EngineTier0UniformDrawer, TargetDrawUnavailable
 from run_check_helpers import run_store, study
 from stub_engine import StubEngine
@@ -41,11 +39,10 @@ def run(tmp_path: Path) -> RunStore:
 def _drawer(
     run: RunStore, engine: StubEngine, monkeypatch: pytest.MonkeyPatch
 ) -> EngineTier0UniformDrawer:
-    monkeypatch.setattr(
-        targets, "OpenAIClient", lambda base_url: OpenAIClient(base_url, transport=engine.transport)
-    )
     assert engine.token_log_dir is not None
-    return EngineTier0UniformDrawer(run.store, "http://stub", engine.token_log_dir)
+    return EngineTier0UniformDrawer(
+        run.store, "http://stub", engine.token_log_dir, transport=engine.transport
+    )
 
 
 def test_a_draw_on_the_quantum_lane_is_taken(

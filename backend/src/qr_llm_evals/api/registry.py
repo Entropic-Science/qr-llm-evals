@@ -6,36 +6,65 @@ fan-out), its :class:`~qr_llm_evals.keys.secrets.SecretBag` and the thread the
 orchestrator runs on. The store holds the durable half (``run.json`` + JSONL).
 
 A backend restart therefore loses every ``LiveRun``; :func:`mark_orphans`
-flips each unfinished run on disk to ``needs_keys`` at boot so the host
-re-enters the BYO keys and resumes (D-14: honest about never persisting keys).
-A run that held no key has none to re-enter and becomes ``paused`` instead.
+flips each run it interrupted to ``needs_keys`` at boot so the host re-enters
+the BYO keys and resumes (D-14: honest about never persisting keys). A run
+that held no key has none to re-enter and becomes ``paused`` instead. A run
+that was never started keeps its state: its first start is still to come, and
+the orchestrator records what a first start records. A run that was executing
+when the backend stopped, or when it ended without stopping, carries
+``interrupted_at`` until it is started or resumed again; the boot tells its
+host by that field.
 
 Threading: the orchestrator is synchronous and blocks; it runs on a daemon
 thread per run. ``start`` / ``resume`` are the only paths into ``running``
 and both need an explicit host control call (AGENTS.md invariant 6).
+
+``run.json`` is changed only through ``RunStore.update_run``, here and in the
+orchestrator: each writer changes its own fields on the record as it is on
+disk, so the thread of a run and a host action never undo each other.
+
+Shutdown (:meth:`RunRegistry.close_all`): every run is paused first, so that
+no new matched set starts while the sets in flight finish; after the drain
+time the work that is left is ended with ``RunControl.shutdown``, which the
+orchestrator stores as ``paused``. A backend that stops never leaves a run
+``aborted``.
 """
 
 from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable, Iterable
+import time
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime
-from typing import Protocol
+from typing import Any, Literal, Protocol
 
 from qr_llm_evals.keys.secrets import SecretBag
+from qr_llm_evals.readiness.components import note_change
 from qr_llm_evals.runner.control import RunControl, RunControlError
 from qr_llm_evals.runner.events import EventSink, RunEvent, RunEventBus
-from qr_llm_evals.store.schema import Run, RunState
+from qr_llm_evals.store.schema import ReadinessReport, Run, RunState
 from qr_llm_evals.store.store import RunStore
 
 log = logging.getLogger("qr_llm_evals.api.registry")
 
 TERMINAL_STATES: frozenset[str] = frozenset({"complete", "aborted"})
-#: States from which ``start`` is accepted.
+#: States from which ``start`` is accepted: the run was never started.
 STARTABLE: frozenset[str] = frozenset({"created", "ready"})
 #: States from which ``resume`` is accepted.
 RESUMABLE: frozenset[str] = frozenset({"paused", "needs_keys", "ready"})
+#: How long a shutdown waits for a run's thread once its work has been ended.
+CLOSE_JOIN_S = 10.0
+#: How often a shutdown looks whether the sets in flight have finished.
+DRAIN_POLL_S = 0.05
+
+#: The two host actions that lead into ``running``.
+Entry = Literal["start", "resume"]
+#: Why a readiness check was made for a run (``readiness_log.jsonl``).
+ReadinessPurpose = Literal["launch", "start", "resume"]
+
+NEEDS_KEYS_FIRST = "run needs its provider keys first (POST /runs/{id}/keys)"
 
 
 class Runnable(Protocol):
@@ -60,6 +89,11 @@ class LiveRun:
         #: state (paused, aborted), so a crash cannot leave it in another one;
         #: this is what keeps a start or a resume out meanwhile.
         self._partial_analysis = threading.Lock()
+        #: Held from the first check of a start or a resume until its thread
+        #: runs, the readiness check in between included: one at a time.
+        self._entering = threading.Lock()
+        #: Set once the backend began to shut down: nothing starts any more.
+        self._closing = False
 
     @property
     def run_id(self) -> str:
@@ -70,16 +104,21 @@ class LiveRun:
         t = self._thread
         return t is not None and t.is_alive()
 
+    @property
+    def at_rest(self) -> bool:
+        """True when no reply of the run is being generated."""
+        return not self.thread_alive or self.control.in_flight_count == 0
+
     def read(self) -> Run:
         return self.run_store.read_run()
 
-    def write(self, run: Run) -> None:
-        self.run_store.write_run(run)
+    def update(self, **fields: Any) -> Run:
+        """Change fields of ``run.json`` on the record as it is on disk now."""
+        return self.run_store.update_run(lambda run: run.model_copy(update=fields))
 
     def set_state(self, state: RunState, **extra: object) -> Run:
         """Persist a state change made by the API itself (not by the orchestrator)."""
-        run = self.read().model_copy(update={"state": state, **extra})
-        self.write(run)
+        run = self.update(state=state, **extra)
         self.bus.emit(
             RunEvent(
                 "run.state",
@@ -107,34 +146,110 @@ class LiveRun:
                 f"a partial analysis of this run is being computed; {action} it when that has ended"
             )
 
-    # ── host controls ─────────────────────────────────────────────────────
+    # ── the way into running ──────────────────────────────────────────────
+
+    @contextmanager
+    def entering(self) -> Iterator[None]:
+        """Claim the run for one start or resume, from its first check to its thread.
+
+        A start is several steps (the state, the readiness report, the
+        thread), and the readiness check between them takes seconds. A second
+        start or resume that arrives meanwhile is refused, not queued.
+        """
+        if not self._entering.acquire(blocking=False):
+            raise RunControlError(
+                "this run is already being started or resumed; wait for that to finish"
+            )
+        try:
+            yield
+        finally:
+            self._entering.release()
+
+    def check(self, action: Entry) -> Run:
+        """Refuse a start or a resume the run cannot take; the record otherwise.
+
+        Asked before the readiness check, so that nothing is generated on the
+        engine for a run that could not start anyway, and again by
+        :meth:`start` and :meth:`resume` themselves.
+        """
+        run = self.read()
+        self._refuse_during_partial_analysis(action)
+        if self._closing:
+            raise RunControlError("the backend is shutting down; nothing is started now")
+        if action == "start":
+            if run.state not in STARTABLE:
+                raise RunControlError(f"cannot start a run in state {run.state!r}")
+            if run.needs_keys:
+                raise RunControlError(NEEDS_KEYS_FIRST)
+            return run
+        if run.state in TERMINAL_STATES:
+            raise RunControlError(f"cannot resume a run in state {run.state!r}")
+        if run.state == "needs_keys" or run.needs_keys:
+            raise RunControlError(NEEDS_KEYS_FIRST)
+        if run.state not in RESUMABLE and run.state != "running":
+            raise RunControlError(f"cannot resume a run in state {run.state!r}")
+        if self.thread_alive and not self.control.paused and not run.open_halts():
+            raise RunControlError("this run is running; there is nothing to resume")
+        if self.thread_alive and run.open_halts():
+            # Lifting the pause would do nothing: the orchestrator is on
+            # its way out and only a new one goes on past a check stop.
+            raise RunControlError(
+                "a check has stopped this run and the samples that were already "
+                "being generated are still finishing; resume once the run is paused"
+            )
+        return run
+
+    def check_at_rest(self) -> None:
+        """Refuse a readiness check while a reply of this run is still being generated.
+
+        The check generates on the engine and draws from the entropy cards. A
+        reply of the run that is in flight would share a card with it, and the
+        check would measure an engine that is busy with the run.
+        """
+        if not self.at_rest:
+            raise RunControlError(
+                f"{self.control.in_flight_count} reply(ies) of this run are still being "
+                "generated; the readiness check that a resume makes waits for them, so "
+                "resume when they have finished"
+            )
+
+    def note_readiness(
+        self, report: ReadinessReport, *, purpose: ReadinessPurpose, blocking: list[str]
+    ) -> None:
+        """Keep a readiness check that was made for this run.
+
+        Every check is a line of ``readiness_log.jsonl``. Only a report that
+        lets the study start becomes the report the run goes by
+        (``readiness.json`` and ``run.json``); one that refused changes
+        nothing of the run. A check that finds another sampler or entropy
+        server than the run's last report names gets a warning that says so
+        (``readiness.components.note_change``): the run may go on, and its
+        record shows that it was not sampled by one software throughout.
+        """
+        report = note_change(report, self.run_store.read_run().readiness)
+        dumped = report.model_dump(mode="json")
+        self.run_store.append_readiness_log(
+            {
+                "at": dumped["at"],
+                "purpose": purpose,
+                "passed": not blocking,
+                "blocking": blocking,
+                "report": dumped,
+            }
+        )
+        if not blocking:
+            self.run_store.record_readiness(report)
 
     def start(self, factory: OrchestratorFactory) -> Run:
-        run = self.read()
-        if run.state not in STARTABLE:
-            raise RunControlError(f"cannot start a run in state {run.state!r}")
-        self._refuse_during_partial_analysis("start")
+        self.check("start")
         self._launch(factory)
         return self.read()
 
     def resume(self, factory: OrchestratorFactory) -> Run:
-        run = self.read()
-        self._refuse_during_partial_analysis("resume")
-        if run.state in TERMINAL_STATES:
-            raise RunControlError(f"cannot resume a run in state {run.state!r}")
-        if run.state == "needs_keys" or run.needs_keys:
-            raise RunControlError("run needs its provider keys first (POST /runs/{id}/keys)")
-        if run.state not in RESUMABLE and run.state != "running":
-            raise RunControlError(f"cannot resume a run in state {run.state!r}")
+        run = self.check("resume")
+        del run  # checked; the record is read again once the run has moved
         with self._lock:
             if self.thread_alive:
-                if run.open_halts():
-                    # Lifting the pause would do nothing: the orchestrator is on
-                    # its way out and only a new one goes on past a check stop.
-                    raise RunControlError(
-                        "a check has stopped this run and the samples that were already "
-                        "being generated are still finishing; resume once the run is paused"
-                    )
                 self.control.resume()
                 return self.read()
         # The orchestrator returned (a check stop, needs_keys after a restart,
@@ -144,6 +259,8 @@ class LiveRun:
         self.control = RunControl()
         self._launch(factory)
         return self.read()
+
+    # ── the other host controls ───────────────────────────────────────────
 
     def pause(self) -> Run:
         run = self.read()
@@ -159,22 +276,37 @@ class LiveRun:
         self.control.abort(reason)
         if not self.thread_alive:
             # Nothing is running that would persist the transition; do it here.
-            run = self.set_state("aborted")
+            self.set_state("aborted")
+            run = self._drop_keys()
             self.bus.close()
         return run
 
-    def supply_keys(self, keys: dict[str, str | None]) -> Run:
+    def supply_keys(self, keys: Mapping[str, str]) -> Run:
+        """Take provider keys for the run; a run that waited for them is ``paused`` again.
+
+        A run that was never started keeps its state: it only stops asking
+        for keys, and its first start is still a start.
+        """
+        if self.read().state == "aborted":
+            raise RunControlError("this run is aborted and takes no keys")
         for name, value in keys.items():
-            if value:
-                self.secrets.set(name, value)
-        run = self.read()
-        update: dict[str, object] = {"keys_present": self.secrets.keys_present()}
-        if run.needs_keys or run.state == "needs_keys":
-            update["needs_keys"] = False
-            update["state"] = "paused"
-        run = run.model_copy(update=update)
-        self.write(run)
-        return run
+            self.secrets.set(name, value)
+        present = self.secrets.keys_present()
+
+        def supplied(run: Run) -> Run:
+            fields: dict[str, object] = {"keys_present": present}
+            if run.needs_keys or run.state == "needs_keys":
+                fields["needs_keys"] = False
+            if run.state == "needs_keys":
+                fields["state"] = "paused"
+            return run.model_copy(update=fields)
+
+        return self.run_store.update_run(supplied)
+
+    def _drop_keys(self) -> Run:
+        """An aborted run is over: forget its keys, and say so in the record."""
+        self.secrets.clear()
+        return self.update(keys_present=self.secrets.keys_present())
 
     # ── thread ────────────────────────────────────────────────────────────
 
@@ -182,6 +314,9 @@ class LiveRun:
         with self._lock:
             if self.thread_alive:
                 raise RunControlError("run is already executing")
+            if self.read().interrupted_at is not None:
+                # It goes on now: what interrupted it is over.
+                self.update(interrupted_at=None)
             orchestrator = factory(self.run_store, self.secrets, self.control, self.bus)
             self.control.start()
             thread = threading.Thread(
@@ -193,9 +328,11 @@ class LiveRun:
     def _body(self, orchestrator: Runnable) -> None:
         try:
             run = orchestrator.run()
-        except Exception:  # noqa: BLE001 - the orchestrator persisted 'aborted' already
+        except Exception:  # noqa: BLE001 - the orchestrator persisted the state already
             log.exception("run %s failed", self.run_id, extra={"run_id": self.run_id})
             run = self.read()
+        if run.state == "aborted":
+            self._drop_keys()
         if run.state in TERMINAL_STATES:
             self.bus.close()
 
@@ -204,18 +341,62 @@ class LiveRun:
         if t is not None:
             t.join(timeout)
 
-    def close(self) -> None:
-        if self.thread_alive:
-            host_aborted = self.control.aborted
-            self.control.abort("backend shutdown")
-            self.join(10.0)
+    # ── shutdown ──────────────────────────────────────────────────────────
+
+    def begin_close(self) -> None:
+        """Shutdown, first step: the run takes no more work; what is in flight goes on.
+
+        A pause is honoured before the next matched set, so a set that has
+        started finishes with all its arms.
+        """
+        self._closing = True
+        if self.thread_alive and not self.control.aborted:
+            self.control.pause()
+
+    def close(self, join_s: float = CLOSE_JOIN_S) -> None:
+        """Shutdown, last step: end the thread, leave the run resumable, drop the keys.
+
+        The work is ended with ``RunControl.shutdown``, which the orchestrator
+        stores as ``paused``. A thread that does not end within ``join_s`` (a
+        judge call, a group computation) is left to end by itself: whatever it
+        stores then is ``paused`` too, and a run it leaves ``running`` is
+        flipped at the next boot. Never raises for a slow thread, so that the
+        other runs are closed as well.
+        """
+        self._closing = True
+        try:
             if self.thread_alive:
-                raise RuntimeError("runner did not stop during backend shutdown")
-            if not host_aborted and self.read().state != "complete":
-                held = held_keys(self.read())
-                self.set_state("needs_keys" if held else "paused", needs_keys=held)
-        self.bus.close()
-        self.secrets.clear()
+                host_aborted = self.control.aborted
+                self.control.shutdown()
+                if not host_aborted:
+                    # A fact of the run, whatever its thread stores after this.
+                    self.update(interrupted_at=datetime.now(UTC))
+                self.join(join_s)
+                if self.thread_alive:
+                    log.error(
+                        "run %s did not stop within %.0f s of the backend shutdown",
+                        self.run_id,
+                        join_s,
+                        extra={"event": "run.shutdown_slow", "run_id": self.run_id},
+                    )
+                elif not host_aborted:
+                    self._store_at_rest()
+        finally:
+            self.bus.close()
+            self.secrets.clear()
+
+    def _store_at_rest(self) -> None:
+        """After a shutdown ended the thread: a run that did not complete is resumable."""
+
+        def at_rest(run: Run) -> Run:
+            if run.state == "complete":
+                return run
+            held = held_keys(run)
+            return run.model_copy(
+                update={"state": "needs_keys" if held else "paused", "needs_keys": held}
+            )
+
+        self.run_store.update_run(at_rest)
 
 
 class RunRegistry:
@@ -256,9 +437,36 @@ class RunRegistry:
         with self._lock:
             return list(self._runs.values())
 
-    def close_all(self) -> None:
-        for live in self.values():
-            live.close()
+    def generating(self) -> list[str]:
+        """The ids of the runs whose thread is alive in this process."""
+        return [live.run_id for live in self.values() if live.thread_alive]
+
+    def close_all(self, drain_s: float = 0.0) -> None:
+        """Shut every run down: pause them all, wait for the sets in flight, then end them.
+
+        ``drain_s`` is how long the sets that were in flight get to finish
+        before their streams are cut. All runs share the one wait. A run that
+        fails to close is logged and the others are still closed.
+        """
+        runs = self.values()
+        for live in runs:
+            _closing_step(live, live.begin_close)
+        deadline = time.monotonic() + max(0.0, drain_s)
+        while time.monotonic() < deadline and not all(live.at_rest for live in runs):
+            time.sleep(DRAIN_POLL_S)
+        for live in runs:
+            _closing_step(live, live.close)
+
+
+def _closing_step(live: LiveRun, step: Callable[[], None]) -> None:
+    try:
+        step()
+    except Exception:  # noqa: BLE001 - one run that will not close must not keep the others open
+        log.exception(
+            "run %s was not shut down cleanly",
+            live.run_id,
+            extra={"event": "run.shutdown_failed", "run_id": live.run_id},
+        )
 
 
 def held_keys(run: Run) -> bool:
@@ -266,27 +474,50 @@ def held_keys(run: Run) -> bool:
     return any(run.keys_present.values())
 
 
-def mark_orphans(runs: Iterable[Run], write: Callable[[Run], None]) -> list[str]:
-    """Flip every unfinished run after a restart (boot, D-14); the ids that changed.
+def orphaned(run: Run, at: datetime | None = None) -> Run:
+    """The record of ``run`` after a restart took its thread and its keys (boot, D-14).
 
-    A run that held a provider key becomes ``needs_keys``: the key is gone with
-    the process and the host supplies it again. A run that held none has
-    nothing to supply, and the keys route refuses an empty request, so it
-    becomes ``paused`` and the host resumes it. Neither goes on by itself.
+    ``at`` is the time of the boot. A run found ``running`` had no backend to
+    stop it: it is marked as interrupted at ``at``. A run the backend stopped
+    in order carries the mark already.
+
+    A finished run is unchanged. A run that was never started keeps its
+    state, so that its first start is still one: the orchestrator records the
+    schedule and the checks it starts under only then. If it held a key it is
+    marked as needing it, and a start is refused until the host supplies it.
+
+    Any other run was interrupted. One that held a provider key becomes
+    ``needs_keys``: the key is gone with the process and the host supplies it
+    again. One that held none has nothing to supply, and the keys route
+    refuses an empty request, so it becomes ``paused`` and the host resumes
+    it. Nothing goes on by itself.
     """
-    flipped: list[str] = []
+    if run.state in TERMINAL_STATES:
+        return run
+    held = held_keys(run)
+    if run.state in STARTABLE:
+        return run if run.needs_keys == held else run.model_copy(update={"needs_keys": held})
+    fields: dict[str, object] = {"state": "needs_keys" if held else "paused", "needs_keys": held}
+    if run.state == "running" and at is not None and run.interrupted_at is None:
+        fields["interrupted_at"] = at
+    return run.model_copy(update=fields)
+
+
+def mark_orphans(
+    runs: Iterable[Run], write: Callable[[Run], None], at: datetime | None = None
+) -> list[str]:
+    """Store what a restart did to every run (:func:`orphaned`); the ids that changed."""
+    changed: list[str] = []
     for run in runs:
-        if run.state in TERMINAL_STATES:
-            continue
-        held = held_keys(run)
-        write(
-            run.model_copy(update={"state": "needs_keys" if held else "paused", "needs_keys": held})
-        )
-        flipped.append(run.run_id)
-    return flipped
+        after = orphaned(run, at)
+        if after != run:
+            write(after)
+            changed.append(run.run_id)
+    return changed
 
 
 __all__ = [
+    "CLOSE_JOIN_S",
     "RESUMABLE",
     "STARTABLE",
     "TERMINAL_STATES",
@@ -295,4 +526,5 @@ __all__ = [
     "RunRegistry",
     "Runnable",
     "mark_orphans",
+    "orphaned",
 ]

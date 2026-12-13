@@ -306,3 +306,64 @@ def test_a_report_without_components_keeps_the_bytes_it_always_had() -> None:
     assert ReadinessReport.model_validate(report.model_dump(mode="json")) == report
     with_them = report.model_copy(update={"components": HEALTHY})
     assert with_them.model_dump(mode="json")["components"]["entropy_api_level"] == 2
+
+
+def test_a_check_kept_for_a_run_carries_the_change_into_the_record(tmp_path: Path) -> None:
+    """The API makes a fresh check before a resume and keeps it on the run
+    (``LiveRun.note_readiness``). That is where a redeploy between two sittings
+    of a run becomes visible: in the report the run goes on with, and in the
+    log of its checks."""
+    from qr_llm_evals.api.registry import RunRegistry
+    from qr_llm_evals.keys.secrets import SecretBag
+    from qr_llm_evals.store.artifacts import iter_jsonl
+
+    study = _study([QRNG, UNIFORM])
+    run_store = _run_store(tmp_path / "data", study)
+    live = RunRegistry().register(run_store, SecretBag())
+    base = ReadinessReport(
+        at=NOW,
+        entropy={"rpc_ok": True, "currently_degraded": False, "fallback_count": 0},
+        equivalence_ok=True,
+        determinism_tier="none",
+        tier0_source="engine_log",
+        epsilon_supported=False,
+        components=HEALTHY,
+    )
+    live.note_readiness(base, purpose="launch", blocking=[])
+    assert run_store.read_run().readiness == base
+
+    redeployed = base.model_copy(
+        update={"components": HEALTHY.model_copy(update={"entropy_server_version": "1.2.0"})}
+    )
+    live.note_readiness(redeployed, purpose="resume", blocking=[])
+    kept = run_store.read_run().readiness
+    assert kept is not None and kept.components == redeployed.components
+    (warning,) = kept.warnings
+    assert "the entropy server 1.1.0 → 1.2.0" in warning
+    log = list(iter_jsonl(run_store.run_dir.readiness_log_jsonl))
+    assert log[0]["report"].get("warnings", []) == [] and log[1]["report"]["warnings"] == [warning]
+
+    # The same components again: nothing to say.
+    live.note_readiness(redeployed, purpose="resume", blocking=[])
+    again = run_store.read_run().readiness
+    assert again is not None and again.warnings == []
+
+
+def test_the_change_is_noted_once() -> None:
+    report = ReadinessReport(
+        at=NOW,
+        entropy={"rpc_ok": True, "currently_degraded": False, "fallback_count": 0},
+        equivalence_ok=True,
+        determinism_tier="none",
+        tier0_source="engine_log",
+        epsilon_supported=False,
+        components=HEALTHY,
+    )
+    later = report.model_copy(
+        update={"components": HEALTHY.model_copy(update={"sampler_version": "1.0.0"})}
+    )
+    assert components.note_change(report, None) is report
+    assert components.note_change(report, report) is report
+    noted = components.note_change(later, report)
+    assert len(noted.warnings) == 1 and "qr-sampler 0.9.0+stub → 1.0.0" in noted.warnings[0]
+    assert components.note_change(noted, report) is noted

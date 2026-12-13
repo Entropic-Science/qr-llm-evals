@@ -1045,10 +1045,10 @@ study or adds a run to a registered one. The document of record of a
 registered study is at `/studies/<study_id>/prereg` in the web app and at
 `/api/studies/<study_id>/prereg.md`. A document rendered later can have
 another hash, because a pre-registration prints the readiness report it was
-rendered with. A study with a design block can be launched
-again only from the account that launched it first; anybody else is refused
-and told to change the title or the creation time, which registers the
-design as a study of their own.
+rendered with. A study can be launched again only from the account that
+launched it first, whether it has a design block or not; anybody else is
+refused and told to change the title or the creation time, which registers
+the study as their own.
 
 **The map view.** "Map" in the study bar shows the same study as one
 hand-drawn diagram, read from left to right: the question, the arms, the
@@ -1096,6 +1096,19 @@ the verdicts, with one lane per comparison.
    Save the readiness report and serving versions. Do not assert load invariance
    just because a seed is set. All arms pin `zscore_mean`, zero calibration,
    and prefetch off; they differ only in source/derived seed/optional epsilon.
+   The server makes the check itself and a run goes only by the server's own
+   report: the launch dialog makes the check, shows why a study would be
+   refused, and launches with that report. A study is refused, with the
+   reasons, when its arms do not share one pipeline, when an arm it runs is
+   not available, when an arm draws from the entropy server and the engine's
+   token log is not there (`QR_EVALS_TOKEN_LOG_DIR` unset, or the engine
+   writes none), or when it has a quantum arm and the entropy source is not
+   healthy. A report is good for 30 minutes. **Start** within that time goes
+   by the launch's report; later, and at every **Resume**, the server makes
+   the check again, which takes a few seconds, and refuses with the reasons
+   when it does not pass. The run page shows the refusal; nothing of the run
+   changes, and the same button works once the engine is in order. Every
+   check made for a run is a line of `runs/<run_id>/readiness_log.jsonl`.
    The report also names the qr-sampler and the entropy server it ran against
    (`components`); see "The engine's components" below for what makes
    readiness refuse an arm because of them.
@@ -1336,6 +1349,30 @@ ones in `run.json` and in the health summary.
 A run made before result checks shows no flag counts under "Output health"
 and says so. If it is resumed under the current harness, the stop rules
 apply to it.
+
+### When the backend stops during a run
+
+A deploy, a restart of the service or a reboot does not abort a run. The
+backend pauses every run first, so no new matched set starts, and gives the
+sets that are in flight `QR_EVALS_SHUTDOWN_DRAIN_S` seconds (60 by default)
+to finish. What is still being generated after that is cut and generated
+again later. The run is stored as paused, or as waiting for its keys when it
+held one, because keys live in memory only. On the run page the host supplies
+the key again where asked and presses **Resume**; the server makes a new
+readiness check and the run goes on with the samples that have no completed
+reply. A run that was launched and not yet started is still started with
+**Start** after it has its key again. Only **Abort** on the run page ends a
+run for good. When mail is on, the host and the operator get the notice
+"interrupted by a restart" once the backend is up again, for a run that was
+executing when it stopped.
+
+A set that was cut is completed in a second sitting, which the schedule
+report lists. To keep that from happening, stop a deploy while a run is
+generating, or pause the run first and wait until the run page shows it
+paused. Keep `QR_EVALS_SHUTDOWN_DRAIN_S` at least 10 seconds below
+`TimeoutStopSec` of `qr-llm-evals.service` (120) for every run that may be
+generating at once: systemd kills a service that takes longer, and the runs
+it interrupts are then made resumable at the next start.
 
 ### People first: frozen research replies
 

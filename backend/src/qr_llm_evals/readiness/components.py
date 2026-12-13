@@ -35,7 +35,7 @@ import httpx
 
 from qr_llm_evals.cards.arm_roles import server_drawn
 from qr_llm_evals.models.schema import StudyConfig
-from qr_llm_evals.store.schema import ArmReadiness, Components
+from qr_llm_evals.store.schema import ArmReadiness, Components, ReadinessReport
 from qr_llm_evals.tier0.acquire import SUPPORTED_LOG_VERSIONS
 
 #: The path of the engine's health route (also ``readiness.check.ENTROPY_HEALTH_PATH``).
@@ -193,12 +193,27 @@ def drift(before: Components | None, after: Components | None) -> str | None:
     )
 
 
+def note_change(report: ReadinessReport, earlier: ReadinessReport | None) -> ReadinessReport:
+    """``report`` with the sentence of :func:`drift` among its warnings, when there is one.
+
+    ``earlier`` is the report the run went by until now. Whoever keeps a check
+    that was made for a run calls this first, so the change is in the report
+    the run goes on with and in the log of its checks. The sentence is added
+    once: a report that already has it is returned as it is.
+    """
+    changed = drift(earlier.components if earlier is not None else None, report.components)
+    if changed is None or changed in report.warnings:
+        return report
+    return report.model_copy(update={"warnings": [*report.warnings, changed]})
+
+
 __all__ = [
     "HEALTH_PATH",
     "REQUIRED_API_LEVEL",
     "apply",
     "drift",
     "fetch_components",
+    "note_change",
     "read_components",
     "unmet",
 ]

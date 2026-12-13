@@ -1,0 +1,385 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ReadinessResponse.json",
+  "$defs": {
+    "ArmReadiness": {
+      "additionalProperties": false,
+      "properties": {
+        "available": {
+          "title": "Available",
+          "type": "boolean"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "resolved_qr_args": {
+          "additionalProperties": true,
+          "description": "The qr_* envelope the engine accepted for this arm.",
+          "title": "Resolved Qr Args",
+          "type": "object"
+        }
+      },
+      "required": [
+        "available"
+      ],
+      "title": "ArmReadiness",
+      "type": "object"
+    },
+    "Components": {
+      "additionalProperties": false,
+      "description": "What the harness ran against: the sampler in the engine and its entropy server.\n\nRead from the engine's ``GET /health/entropy`` at readiness, after the\nprobes have drawn. A value the engine did not report is ``None``; an older\nqr-sampler reports none of them.",
+      "properties": {
+        "sampler_version": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The qr-sampler installed in the engine.",
+          "title": "Sampler Version"
+        },
+        "token_log_version": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Layout version of the token logs that sampler writes.",
+          "title": "Token Log Version"
+        },
+        "entropy_server_version": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The entropy server (Qbert0G) as it named itself in its latest answer.",
+          "title": "Entropy Server Version"
+        },
+        "entropy_api_level": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The entropy server's contract level; 2 is the draw context of a reply.",
+          "title": "Entropy Api Level"
+        }
+      },
+      "title": "Components",
+      "type": "object"
+    },
+    "EntropyHealth": {
+      "additionalProperties": false,
+      "description": "Snapshot of ``GET /health/entropy`` (spec §2.7 step 1).",
+      "properties": {
+        "rpc_ok": {
+          "title": "Rpc Ok",
+          "type": "boolean"
+        },
+        "currently_degraded": {
+          "title": "Currently Degraded",
+          "type": "boolean"
+        },
+        "fallback_count": {
+          "minimum": 0,
+          "title": "Fallback Count",
+          "type": "integer"
+        },
+        "source_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Type"
+        },
+        "detail": {
+          "additionalProperties": true,
+          "title": "Detail",
+          "type": "object"
+        }
+      },
+      "required": [
+        "rpc_ok",
+        "currently_degraded",
+        "fallback_count"
+      ],
+      "title": "EntropyHealth",
+      "type": "object"
+    },
+    "MissingPrerequisite": {
+      "additionalProperties": false,
+      "description": "One piece an eval needs that this machine does not have.",
+      "properties": {
+        "card": {
+          "description": "The eval that needs it.",
+          "title": "Card",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "dataset",
+            "operator_file",
+            "nltk_data",
+            "checkpoint",
+            "package",
+            "sandbox"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "description": "The asset id, the module name or the socket path.",
+          "title": "Name",
+          "type": "string"
+        },
+        "needed_for": {
+          "description": "prompts: a run stops when it reaches the eval. scores: the eval generates and every score is empty. group_scores: the replies are scored one by one, and the outcomes over several replies wait until the piece is there.",
+          "enum": [
+            "prompts",
+            "scores",
+            "group_scores"
+          ],
+          "title": "Needed For",
+          "type": "string"
+        },
+        "fix": {
+          "description": "What the operator does about it, in one sentence.",
+          "title": "Fix",
+          "type": "string"
+        }
+      },
+      "required": [
+        "card",
+        "kind",
+        "name",
+        "needed_for",
+        "fix"
+      ],
+      "title": "MissingPrerequisite",
+      "type": "object"
+    },
+    "ReadinessCheck": {
+      "additionalProperties": false,
+      "description": "One check of the entropy server's route, for one arm (spec 9.3).\n\nA check that fails makes its arm unavailable with the same text as reason.",
+      "properties": {
+        "name": {
+          "enum": [
+            "server_control",
+            "same_route_equivalence",
+            "route_test",
+            "raw_reference",
+            "conditioning_applied"
+          ],
+          "title": "Name",
+          "type": "string"
+        },
+        "arm_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9_]+$",
+          "title": "Arm Id",
+          "type": "string"
+        },
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "detail": {
+          "maxLength": 4000,
+          "title": "Detail",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "arm_id",
+        "ok",
+        "detail"
+      ],
+      "title": "ReadinessCheck",
+      "type": "object"
+    },
+    "ReadinessReport": {
+      "additionalProperties": false,
+      "description": "Result of ``POST /api/readiness`` (spec §2.7).",
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "title": "At",
+          "type": "string"
+        },
+        "entropy": {
+          "$ref": "#/$defs/EntropyHealth"
+        },
+        "arms": {
+          "patternProperties": {
+            "^[a-z0-9_]+$": {
+              "$ref": "#/$defs/ArmReadiness"
+            }
+          },
+          "propertyNames": {
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "title": "Arms",
+          "type": "object"
+        },
+        "equivalence_ok": {
+          "description": "All qr-llm arms differ only in entropy source / seed / epsilon.",
+          "title": "Equivalence Ok",
+          "type": "boolean"
+        },
+        "determinism_tier": {
+          "enum": [
+            "none",
+            "sampling_deterministic",
+            "serialized_replay",
+            "load_invariant"
+          ],
+          "title": "Determinism Tier",
+          "type": "string"
+        },
+        "tier0_source": {
+          "enum": [
+            "engine_log",
+            "api_logprobs"
+          ],
+          "title": "Tier0 Source",
+          "type": "string"
+        },
+        "epsilon_supported": {
+          "title": "Epsilon Supported",
+          "type": "boolean"
+        },
+        "measured_tps": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Measured Tps"
+        },
+        "checks": {
+          "description": "Checks of the entropy server's route; absent when the study needs none.",
+          "items": {
+            "$ref": "#/$defs/ReadinessCheck"
+          },
+          "title": "Checks",
+          "type": "array"
+        },
+        "warnings": {
+          "description": "Findings that leave every arm available.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        },
+        "prerequisites": {
+          "description": "What the selected evals need and this machine does not have: a dataset file, an optional package, the sandbox service. Empty when nothing is missing.",
+          "items": {
+            "$ref": "#/$defs/MissingPrerequisite"
+          },
+          "title": "Prerequisites",
+          "type": "array"
+        },
+        "components": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Components"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The versions of the sampler and of the entropy server the check ran against. Absent on a report made before the harness read them."
+        }
+      },
+      "required": [
+        "at",
+        "entropy",
+        "equivalence_ok",
+        "determinism_tier",
+        "tier0_source",
+        "epsilon_supported"
+      ],
+      "title": "ReadinessReport",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "A readiness report the server made, and the id a launch names it by.",
+  "properties": {
+    "report_id": {
+      "description": "Names this report in POST /runs (readiness_id). The server keeps the report under this id, for this study and this account, until expires_at.",
+      "title": "Report Id",
+      "type": "string"
+    },
+    "expires_at": {
+      "description": "A launch that names the report after this time is refused.",
+      "format": "date-time",
+      "title": "Expires At",
+      "type": "string"
+    },
+    "report": {
+      "$ref": "#/$defs/ReadinessReport"
+    },
+    "blocking": {
+      "description": "Why a run of this study would be refused with this report, one sentence each. Empty when the study may be launched.",
+      "items": {
+        "type": "string"
+      },
+      "title": "Blocking",
+      "type": "array"
+    }
+  },
+  "required": [
+    "report_id",
+    "expires_at",
+    "report",
+    "blocking"
+  ],
+  "title": "ReadinessResponse",
+  "type": "object"
+}

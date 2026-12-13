@@ -458,6 +458,202 @@
       "title": "Progress",
       "type": "object"
     },
+    "PublicRun": {
+      "additionalProperties": false,
+      "description": "What an open route may say about a run: ``run.json`` without its server-only fields.\n\nA field of the run belongs here unless it must stay on the server; those\nare the four that :class:`Run` adds.",
+      "properties": {
+        "run_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Run Id",
+          "type": "string"
+        },
+        "study_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Study Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "pilot",
+            "full"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "state": {
+          "default": "created",
+          "enum": [
+            "created",
+            "ready",
+            "running",
+            "paused",
+            "needs_keys",
+            "analysing",
+            "complete",
+            "aborted"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "prereg_hash": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Prereg Hash"
+        },
+        "config_hash": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Config Hash",
+          "type": "string"
+        },
+        "prereg_stale": {
+          "default": false,
+          "title": "Prereg Stale",
+          "type": "boolean"
+        },
+        "readiness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReadinessReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tier0_source": {
+          "anyOf": [
+            {
+              "enum": [
+                "engine_log",
+                "api_logprobs"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tier0 Source"
+        },
+        "determinism_tier": {
+          "default": "none",
+          "enum": [
+            "none",
+            "sampling_deterministic",
+            "serialized_replay",
+            "load_invariant"
+          ],
+          "title": "Determinism Tier",
+          "type": "string"
+        },
+        "progress": {
+          "$ref": "#/$defs/Progress"
+        },
+        "taints": {
+          "description": "Never written: always an empty list. The taints of a run are the lines of taints.jsonl; their counts are on GET /runs/{id}/health and in StudyView.health.",
+          "items": {
+            "$ref": "#/$defs/Taint"
+          },
+          "title": "Taints",
+          "type": "array"
+        },
+        "withdrawn": {
+          "default": false,
+          "title": "Withdrawn",
+          "type": "boolean"
+        },
+        "needs_keys": {
+          "default": false,
+          "title": "Needs Keys",
+          "type": "boolean"
+        },
+        "halts": {
+          "description": "Every stop of the run by a result check, oldest first; never shortened.",
+          "items": {
+            "$ref": "#/$defs/Halt"
+          },
+          "title": "Halts",
+          "type": "array"
+        },
+        "checks_version": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Version of the result checks the run started under; empty for a run made before result checks.",
+          "title": "Checks Version"
+        },
+        "schedule_version": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Version of the interleaved schedule (cards/schedule.py) the run started under: its samples are generated in matched sets, in the order fixed by the config and plan hashes. Empty for a run started before the schedule; such a run keeps the per-arm loops when resumed.",
+          "title": "Schedule Version"
+        },
+        "sittings": {
+          "description": "When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets completed in more than one sitting. Empty for a run without a schedule_version.",
+          "items": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "title": "Sittings",
+          "type": "array"
+        },
+        "interrupted_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When a backend that stopped, or was found to have ended without stopping, interrupted this run while it was executing. Empty for a run nothing interrupted, and again once the run was started or resumed afterwards.",
+          "title": "Interrupted At"
+        }
+      },
+      "required": [
+        "run_id",
+        "study_id",
+        "kind",
+        "created_at",
+        "config_hash"
+      ],
+      "title": "PublicRun",
+      "type": "object"
+    },
     "ReadinessCheck": {
       "additionalProperties": false,
       "description": "One check of the entropy server's route, for one arm (spec 9.3).\n\nA check that fails makes its arm unavailable with the same text as reason.",
@@ -612,221 +808,6 @@
       "title": "ReadinessReport",
       "type": "object"
     },
-    "Run": {
-      "additionalProperties": false,
-      "description": "``runs/<run_id>/run.json``. Secrets never appear here: ``keys_present`` only.",
-      "properties": {
-        "run_id": {
-          "maxLength": 128,
-          "minLength": 1,
-          "title": "Run Id",
-          "type": "string"
-        },
-        "study_id": {
-          "maxLength": 128,
-          "minLength": 1,
-          "title": "Study Id",
-          "type": "string"
-        },
-        "kind": {
-          "enum": [
-            "pilot",
-            "full"
-          ],
-          "title": "Kind",
-          "type": "string"
-        },
-        "state": {
-          "default": "created",
-          "enum": [
-            "created",
-            "ready",
-            "running",
-            "paused",
-            "needs_keys",
-            "analysing",
-            "complete",
-            "aborted"
-          ],
-          "title": "State",
-          "type": "string"
-        },
-        "created_at": {
-          "format": "date-time",
-          "title": "Created At",
-          "type": "string"
-        },
-        "key_name": {
-          "description": "Name of the launch key that gated the run (never the key).",
-          "title": "Key Name",
-          "type": "string"
-        },
-        "owner_id": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Account that launched the run; None for a run launched with a bare key.",
-          "title": "Owner Id"
-        },
-        "host_token_hash": {
-          "pattern": "^[0-9a-f]{64}$",
-          "title": "Host Token Hash",
-          "type": "string"
-        },
-        "prereg_hash": {
-          "anyOf": [
-            {
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Prereg Hash"
-        },
-        "config_hash": {
-          "pattern": "^[0-9a-f]{64}$",
-          "title": "Config Hash",
-          "type": "string"
-        },
-        "prereg_stale": {
-          "default": false,
-          "title": "Prereg Stale",
-          "type": "boolean"
-        },
-        "readiness": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ReadinessReport"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "tier0_source": {
-          "anyOf": [
-            {
-              "enum": [
-                "engine_log",
-                "api_logprobs"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Tier0 Source"
-        },
-        "determinism_tier": {
-          "default": "none",
-          "enum": [
-            "none",
-            "sampling_deterministic",
-            "serialized_replay",
-            "load_invariant"
-          ],
-          "title": "Determinism Tier",
-          "type": "string"
-        },
-        "progress": {
-          "$ref": "#/$defs/Progress"
-        },
-        "taints": {
-          "description": "Never written: always an empty list. The taints of a run are the lines of taints.jsonl; their counts are on GET /runs/{id}/health and in StudyView.health.",
-          "items": {
-            "$ref": "#/$defs/Taint"
-          },
-          "title": "Taints",
-          "type": "array"
-        },
-        "withdrawn": {
-          "default": false,
-          "title": "Withdrawn",
-          "type": "boolean"
-        },
-        "needs_keys": {
-          "default": false,
-          "title": "Needs Keys",
-          "type": "boolean"
-        },
-        "keys_present": {
-          "additionalProperties": {
-            "type": "boolean"
-          },
-          "description": "e.g. {'judge': true, 'openai': false}.",
-          "title": "Keys Present",
-          "type": "object"
-        },
-        "halts": {
-          "description": "Every stop of the run by a result check, oldest first; never shortened.",
-          "items": {
-            "$ref": "#/$defs/Halt"
-          },
-          "title": "Halts",
-          "type": "array"
-        },
-        "checks_version": {
-          "anyOf": [
-            {
-              "minimum": 1,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Version of the result checks the run started under; empty for a run made before result checks.",
-          "title": "Checks Version"
-        },
-        "schedule_version": {
-          "anyOf": [
-            {
-              "minimum": 1,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Version of the interleaved schedule (cards/schedule.py) the run started under: its samples are generated in matched sets, in the order fixed by the config and plan hashes. Empty for a run started before the schedule; such a run keeps the per-arm loops when resumed.",
-          "title": "Schedule Version"
-        },
-        "sittings": {
-          "description": "When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets completed in more than one sitting. Empty for a run without a schedule_version.",
-          "items": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "title": "Sittings",
-          "type": "array"
-        }
-      },
-      "required": [
-        "run_id",
-        "study_id",
-        "kind",
-        "created_at",
-        "key_name",
-        "host_token_hash",
-        "config_hash"
-      ],
-      "title": "Run",
-      "type": "object"
-    },
     "Taint": {
       "additionalProperties": false,
       "description": "A sample or window whose quantum claim (or integrity) is compromised.",
@@ -889,10 +870,10 @@
     }
   },
   "additionalProperties": false,
-  "description": "``GET /runs/{id}``: the stored record plus live facts the record does not hold.",
+  "description": "``GET /runs/{id}``: the stored record plus live facts the record does not hold.\n\nThe route is open, so ``run`` is the record without its server-only\nfields: who launched it, the hash of its host token and which keys it holds.",
   "properties": {
     "run": {
-      "$ref": "#/$defs/Run"
+      "$ref": "#/$defs/PublicRun"
     },
     "live": {
       "description": "An orchestrator for this run exists in this process.",

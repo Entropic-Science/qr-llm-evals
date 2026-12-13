@@ -308,21 +308,29 @@ async def test_route_open_rate_limited_and_export_launch_hash_parity(tmp_path: P
             "QR_EVALS_KEYS_FILE": str(keys),
         }
     )
+    config = small_study()
+    # The server's own readiness check, and its clock at the moment of that check: the
+    # launch takes the report from the server by its id, never from the request.
+    checked = readiness(config, "engine_log")
     app = create_app(
         settings,
         cards=load_cards(FIXTURES / "registry/evals"),
         repo_root=FIXTURES / "registry",
         limiter=TokenBucketLimiter(burst=1, rate_per_s=0.001, clock=lambda: 0.0),
+        readiness_checker=lambda study, check_config: checked,
     )
-    config = small_study()
-    body = {
-        "config": config.model_dump(mode="json"),
-        "readiness": readiness(config).model_dump(mode="json"),
-    }
+    app.state.qr.clock = lambda: checked.at
+    auth = {"Authorization": f"Bearer {key}"}
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
     ):
+        issued = await client.post(
+            "/api/readiness", json={"config": config.model_dump(mode="json")}, headers=auth
+        )
+        assert issued.status_code == 200, issued.text
+        assert issued.json()["report"] == checked.model_dump(mode="json")
+        body = {"config": config.model_dump(mode="json"), "readiness": issued.json()["report"]}
         response = await client.post("/api/prereg/render", json=body)
         assert response.status_code == 200, response.text
         exported = response.json()
@@ -334,11 +342,12 @@ async def test_route_open_rate_limited_and_export_launch_hash_parity(tmp_path: P
         launched = await client.post(
             "/api/runs",
             json={
-                **body,
+                "config": body["config"],
+                "readiness_id": issued.json()["report_id"],
                 "prereg_hash": exported["prereg_hash"],
                 "provider_keys": {"anthropic": "sk-ant-" + "api03-prereg-judge-0123456789"},
             },
-            headers={"Authorization": f"Bearer {key}"},
+            headers=auth,
         )
         assert launched.status_code == 201, launched.text
         assert launched.json()["prereg_stale"] is False
