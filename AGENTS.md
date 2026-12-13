@@ -532,7 +532,8 @@ python scripts/check.py --list
 ```
 
 Run it before marking any step done or opening a PR. CI runs the same table via
-`--only`. Rows whose tool does not exist yet skip with a printed reason.
+`--only`. The `web` row is skipped with a printed reason on a machine without
+pnpm, and a skipped row fails the gate unless `--allow-skipped` is given.
 
 Setup:
 

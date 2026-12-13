@@ -36,7 +36,8 @@ from typing import IO, Any, TypeVar
 
 from pydantic import BaseModel
 
-from qr_llm_evals.cards.result_checks import FINAL_JUDGE_STATUSES
+from qr_llm_evals.cards.result_checks import COMPLETED_FINISH_REASONS, FINAL_JUDGE_STATUSES
+from qr_llm_evals.records import stored_form
 
 logger = logging.getLogger("qr_llm_evals.store")
 
@@ -44,9 +45,6 @@ T = TypeVar("T")
 
 Row = dict[str, Any]
 RowLike = BaseModel | Mapping[str, Any]
-
-#: ``finish_reason`` values that make a generation row count as complete for resume.
-COMPLETE_FINISH_REASONS: frozenset[str] = frozenset({"stop", "length"})
 
 
 def dump_row(row: RowLike) -> Row:
@@ -56,34 +54,9 @@ def dump_row(row: RowLike) -> Row:
     ``None`` or an empty list or mapping, so the file of a record that does not
     use the field has no key for it. The rule also holds for a record nested in
     another (the provenance of a generation row, the readiness report of a run).
+    It is :func:`qr_llm_evals.records.stored_form`; a mapping is written as it is.
     """
-    if not isinstance(row, BaseModel):
-        return dict(row)
-    data = row.model_dump(mode="json")
-    _omit_empty(row, data)
-    return data
-
-
-def _omit_empty(model: BaseModel, data: dict[str, Any]) -> None:
-    """Drop the empty ``OMIT_WHEN_EMPTY`` fields of ``model`` and of the records inside it."""
-    for key in getattr(type(model), "OMIT_WHEN_EMPTY", ()):
-        if key in data and (data[key] is None or data[key] == [] or data[key] == {}):
-            del data[key]
-    for name in type(model).model_fields:
-        if name not in data:
-            continue
-        value, dumped = getattr(model, name), data[name]
-        if isinstance(value, BaseModel) and isinstance(dumped, dict):
-            _omit_empty(value, dumped)
-        elif isinstance(value, list | tuple) and isinstance(dumped, list):
-            for item, item_dumped in zip(value, dumped, strict=False):
-                if isinstance(item, BaseModel) and isinstance(item_dumped, dict):
-                    _omit_empty(item, item_dumped)
-        elif isinstance(value, dict) and isinstance(dumped, dict):
-            for item_key, item in value.items():
-                item_dumped = dumped.get(str(item_key))
-                if isinstance(item, BaseModel) and isinstance(item_dumped, dict):
-                    _omit_empty(item, item_dumped)
+    return stored_form(row) if isinstance(row, BaseModel) else dict(row)
 
 
 def encode_line(row: RowLike) -> str:
@@ -252,9 +225,37 @@ def completed_refs(generations_jsonl: Path) -> set[str]:
     refs: set[str] = set()
     for row in iter_jsonl(generations_jsonl):
         ref = row.get("sample_ref")
-        if isinstance(ref, str) and row.get("finish_reason") in COMPLETE_FINISH_REASONS:
+        if isinstance(ref, str) and row.get("finish_reason") in COMPLETED_FINISH_REASONS:
             refs.add(ref)
     return refs
+
+
+def iter_card_dirs(run_dir: Path) -> Iterator[tuple[str, str, Path]]:
+    """``(arm_id, card_id, folder)`` of every eval folder of a run, by arm and then by eval.
+
+    The one walk over ``arms/<arm_id>/cards/<card_id>/``: whatever reads the
+    generation rows of a whole run starts here, so every reader sees the same
+    folders in the same order.
+    """
+    for arm_dir in sorted((run_dir / "arms").glob("*")):
+        cards_dir = arm_dir / "cards"
+        if not cards_dir.is_dir():
+            continue
+        for card_dir in sorted(cards_dir.glob("*")):
+            if card_dir.is_dir():
+                yield arm_dir.name, card_dir.name, card_dir
+
+
+def iter_completed_generations(run_dir: Path) -> Iterator[tuple[str, str, Row]]:
+    """``(arm_id, card_id, row)`` of every completed generation row of a run.
+
+    The arm and the eval are the row's own, and the folder's for a row that
+    names none (a fixture from before rows did).
+    """
+    for arm_id, card_id, card_dir in iter_card_dirs(run_dir):
+        for row in iter_jsonl(card_dir / "generations.jsonl"):
+            if row.get("finish_reason") in COMPLETED_FINISH_REASONS:
+                yield str(row.get("arm_id") or arm_id), str(row.get("card_id") or card_id), row
 
 
 def completed_judge_refs(judge_jsonl: Path) -> set[str]:
@@ -329,7 +330,7 @@ def write_text(path: Path, text: str) -> None:
 
 
 __all__ = [
-    "COMPLETE_FINISH_REASONS",
+    "COMPLETED_FINISH_REASONS",
     "JsonlWriter",
     "Row",
     "RowLike",
@@ -339,6 +340,8 @@ __all__ = [
     "dump_row",
     "encode_line",
     "ends_mid_line",
+    "iter_card_dirs",
+    "iter_completed_generations",
     "iter_jsonl",
     "note_damage",
     "read_json",

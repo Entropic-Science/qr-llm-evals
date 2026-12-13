@@ -36,6 +36,7 @@ from typing import Any
 
 import zstandard
 
+from qr_llm_evals.hashing import normalize_lf, text_sha256
 from qr_llm_evals.models.schema import (
     RETIRED_CONDITIONING_KEYS,
     RETIRED_CONDITIONING_MODE,
@@ -107,13 +108,13 @@ SLIM_NOTE = (
 # -- helpers -------------------------------------------------------------------
 
 
-def normalise_lf(text: str) -> str:
-    return text.replace("\r\n", "\n").replace("\r", "\n")
+#: The bundle's own name for :func:`qr_llm_evals.hashing.normalize_lf`.
+normalise_lf = normalize_lf
 
 
 def prereg_sha256(markdown: str) -> str:
     """SHA-256 of the prereg Markdown as UTF-8 LF bytes (spec D-11)."""
-    return hashlib.sha256(normalise_lf(markdown).encode("utf-8")).hexdigest()
+    return text_sha256(markdown)
 
 
 def derive_study_id(study: StudyConfig) -> str:

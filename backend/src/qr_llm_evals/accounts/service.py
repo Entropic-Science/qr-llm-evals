@@ -16,7 +16,6 @@ behind an ``RLock``, WAL mode, static SQL with bound parameters only.
 
 from __future__ import annotations
 
-import hashlib
 import re
 import secrets
 import sqlite3
@@ -35,6 +34,7 @@ from qr_llm_evals.accounts.passwords import (
     needs_rehash,
     verify_password,
 )
+from qr_llm_evals.hashing import sha256_hex
 
 ACCOUNTS_DB_NAME = "accounts.sqlite"
 SESSION_PREFIX = "qrs_"
@@ -184,10 +184,6 @@ class IssuedSession:
 
     token: str
     expires_at: datetime
-
-
-def sha256_hex(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 def normalise_username(raw: str) -> str:

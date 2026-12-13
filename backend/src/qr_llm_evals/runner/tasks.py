@@ -29,7 +29,6 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import inspect
-import json
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -41,6 +40,7 @@ from typing import Any, Protocol, runtime_checkable
 from qr_llm_evals.cards.loader import REPO_ROOT
 from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.cards.token_limits import effective_max_tokens
+from qr_llm_evals.hashing import canonical_sha256
 from qr_llm_evals.models.schema import CardOverrides
 from qr_llm_evals.store.schema import ToldCondition
 
@@ -345,28 +345,12 @@ def told_preamble(told: Told, repo_root: Path | None = None) -> str:
     return load_shared(f"{told}.md", repo_root)
 
 
-def shared_hash(repo_root: Path | None = None) -> str:
-    """sha256 over every ``evals/_shared/*`` file (name + LF bytes) — frozen in the prereg."""
-    digest = hashlib.sha256()
-    root = shared_dir(repo_root)
-    for path in sorted(root.glob("*")) if root.is_dir() else []:
-        if path.is_file():
-            digest.update(path.name.encode("utf-8"))
-            digest.update(b"\0")
-            digest.update(path.read_bytes().replace(b"\r\n", b"\n"))
-            digest.update(b"\0")
-    return digest.hexdigest()
-
-
 # ── helpers shared with the orchestrator / judge phase ───────────────────────
 
 
 def messages_hash(messages: Sequence[Mapping[str, Any]]) -> str:
     """``sha256`` of the canonical JSON of the messages (``GenerationRow.messages_hash``)."""
-    payload = json.dumps(
-        [dict(m) for m in messages], sort_keys=True, separators=(",", ":"), ensure_ascii=False
-    )
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    return canonical_sha256([dict(m) for m in messages], allow_nan=True)
 
 
 def prompt_preview(messages: Sequence[Mapping[str, Any]], limit: int = 120) -> str:
@@ -505,7 +489,6 @@ __all__ = [
     "scorer_tokens",
     "select_items",
     "shared_dir",
-    "shared_hash",
     "shared_module",
     "task_module_path",
     "told_conditions",

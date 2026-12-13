@@ -17,6 +17,7 @@ from typing import Any, overload
 
 import numpy as np
 
+from qr_llm_evals.sample_refs import SampleRefParts, parse_sample_ref, prompt_key
 from qr_llm_evals.tier0.schema import Tier0Record
 from qr_llm_evals.tier0.table import SAMPLE, TokenTable
 
@@ -26,45 +27,6 @@ TOKEN_ID_PREFIX = "token_id:"  # nosec B105 - a wire-format prefix, not a creden
 #: collide with a real vocabulary index (vocabularies are far below 2**30).
 _SYNTHETIC_ID_BASE = 1 << 30
 _SYNTHETIC_ID_SPAN = 1 << 30
-
-
-@dataclass(frozen=True, slots=True)
-class SampleRefParts:
-    """``<arm_id>/<card_id>/<prompt_id>/<epoch>[/<told>]`` split into its parts."""
-
-    arm_id: str
-    card_id: str
-    prompt_id: str
-    epoch: int
-    told_condition: str | None = None
-
-    @property
-    def prompt_key(self) -> str:
-        """The arm-independent pairing key (``card/prompt[/told]``) used within-prompt."""
-        key = f"{self.card_id}/{self.prompt_id}"
-        return f"{key}/{self.told_condition}" if self.told_condition else key
-
-
-def parse_sample_ref(sample_ref: str) -> SampleRefParts:
-    """Split a join key; raises ``ValueError`` for anything that is not one."""
-    parts = sample_ref.split("/")
-    if len(parts) not in (4, 5) or not all(parts):
-        raise ValueError(
-            f"sample_ref {sample_ref!r} must be '<arm>/<card>/<prompt>/<epoch>[/<told>]'"
-        )
-    try:
-        epoch = int(parts[3])
-    except ValueError as err:
-        raise ValueError(f"sample_ref {sample_ref!r}: epoch {parts[3]!r} is not an int") from err
-    if epoch < 0:
-        raise ValueError(f"sample_ref {sample_ref!r}: epoch must be >= 0")
-    return SampleRefParts(
-        parts[0], parts[1], parts[2], epoch, parts[4] if len(parts) == 5 else None
-    )
-
-
-def prompt_key(sample_ref: str) -> str:
-    return parse_sample_ref(sample_ref).prompt_key
 
 
 def token_id_from_api_token(token: str) -> int:

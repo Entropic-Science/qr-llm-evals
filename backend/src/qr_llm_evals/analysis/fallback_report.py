@@ -52,8 +52,13 @@ from scipy import stats as scipy_stats
 
 from qr_llm_evals.analysis.stats import prompt_clustered_se
 from qr_llm_evals.cards.arm_roles import QUANTUM_SOURCE, controls_of
-from qr_llm_evals.store.artifacts import iter_jsonl, read_json
-from qr_llm_evals.store.exclusion import COMPLETED_FINISH_REASONS, fallback_share_of
+from qr_llm_evals.store.artifacts import (
+    COMPLETED_FINISH_REASONS,
+    iter_card_dirs,
+    iter_jsonl,
+    read_json,
+)
+from qr_llm_evals.store.exclusion import fallback_share_of
 from qr_llm_evals.store.paths import SET_ASIDE_DIR
 
 #: The table's name in an analysis.
@@ -119,35 +124,33 @@ def _tokens(row: Mapping[str, Any]) -> int:
 
 
 def _replies(run_dir: Path) -> Iterator[_Reply]:
-    for arm_dir in sorted((run_dir / "arms").glob("*")):
-        cards_dir = arm_dir / "cards"
-        for card_dir in sorted(cards_dir.glob("*")) if cards_dir.is_dir() else []:
-            for path, aside in (
-                (card_dir / "generations.jsonl", False),
-                (card_dir / SET_ASIDE_DIR / "generations.jsonl", True),
-            ):
-                for row in iter_jsonl(path):
-                    ref = row.get("sample_ref")
-                    if not isinstance(ref, str) or not ref:
-                        continue
-                    if row.get("finish_reason") not in COMPLETED_FINISH_REASONS:
-                        continue
-                    attempt = row.get("attempt")
-                    yield _Reply(
-                        arm_id=str(row.get("arm_id") or arm_dir.name),
-                        card_id=str(row.get("card_id") or card_dir.name),
-                        prompt_id=str(row.get("prompt_id") or ""),
-                        sample_ref=ref,
-                        tokens=_tokens(row),
-                        set_aside=aside,
-                        generated_again=(
-                            not aside
-                            and isinstance(attempt, int)
-                            and not isinstance(attempt, bool)
-                            and attempt > 1
-                        ),
-                        share=fallback_share_of(row),
-                    )
+    for arm_id, card_id, card_dir in iter_card_dirs(run_dir):
+        for path, aside in (
+            (card_dir / "generations.jsonl", False),
+            (card_dir / SET_ASIDE_DIR / "generations.jsonl", True),
+        ):
+            for row in iter_jsonl(path):
+                ref = row.get("sample_ref")
+                if not isinstance(ref, str) or not ref:
+                    continue
+                if row.get("finish_reason") not in COMPLETED_FINISH_REASONS:
+                    continue
+                attempt = row.get("attempt")
+                yield _Reply(
+                    arm_id=str(row.get("arm_id") or arm_id),
+                    card_id=str(row.get("card_id") or card_id),
+                    prompt_id=str(row.get("prompt_id") or ""),
+                    sample_ref=ref,
+                    tokens=_tokens(row),
+                    set_aside=aside,
+                    generated_again=(
+                        not aside
+                        and isinstance(attempt, int)
+                        and not isinstance(attempt, bool)
+                        and attempt > 1
+                    ),
+                    share=fallback_share_of(row),
+                )
 
 
 def _fallback_tainted(run_dir: Path) -> set[str]:

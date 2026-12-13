@@ -21,8 +21,6 @@ from typing import Any
 
 from qr_llm_evals.store.artifacts import iter_jsonl
 
-#: Finish reasons of a generation row that holds a completed reply.
-COMPLETED_FINISH_REASONS = frozenset({"stop", "length"})
 #: The taint of a generation that ended in an error before the reply was complete.
 STREAM_ERROR = "stream_error"
 

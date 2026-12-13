@@ -38,7 +38,13 @@ from qr_llm_evals.cards.result_checks import (
     stored_judge_status,
 )
 from qr_llm_evals.models.schema import ArmId, CardId, StudyConfig
-from qr_llm_evals.store.artifacts import COMPLETE_FINISH_REASONS, iter_jsonl, read_json
+from qr_llm_evals.sample_refs import cell_of
+from qr_llm_evals.store.artifacts import (
+    COMPLETED_FINISH_REASONS,
+    iter_card_dirs,
+    iter_jsonl,
+    read_json,
+)
 from qr_llm_evals.store.bundle import load_frozen_study
 from qr_llm_evals.store.exclusion import fallback_share_of
 from qr_llm_evals.store.paths import SET_ASIDE_DIR, RunDir
@@ -259,12 +265,6 @@ class _Cell:
         self.judged: dict[str, tuple[str, bool]] = {}
 
 
-def _cell_of(sample_ref: str) -> tuple[str, str] | None:
-    """``(arm_id, card_id)`` of ``<arm_id>/<card_id>/<prompt_id>/<epoch>[/<told>]``."""
-    parts = sample_ref.split("/")
-    return (parts[0], parts[1]) if len(parts) >= 4 and parts[0] and parts[1] else None
-
-
 def _judgement_key(row: Mapping[str, Any]) -> str:
     if row.get("status") is None and row.get("score") is None:
         return "no_score"
@@ -291,17 +291,14 @@ def _read_cells(
             damaged[path.relative_to(run_dir.path).as_posix()] = len(unreadable)
 
     if run_dir.arms_dir.is_dir():
-        for card_path in sorted(run_dir.arms_dir.glob("*/cards/*")):
-            if not card_path.is_dir():
-                continue
-            arm_id, card_id = card_path.parents[1].name, card_path.name
+        for arm_id, card_id, card_path in iter_card_dirs(run_dir.path):
             here = cell(arm_id, card_id)
             for row in rows(card_path / "generations.jsonl"):
                 ref = row.get("sample_ref")
                 if not isinstance(ref, str):
                     continue
                 here.tried.add(ref)
-                if row.get("finish_reason") in COMPLETE_FINISH_REASONS:
+                if row.get("finish_reason") in COMPLETED_FINISH_REASONS:
                     here.completed.add(ref)
                     attempt = row.get("attempt")
                     if isinstance(attempt, int) and attempt > 1:
@@ -334,7 +331,7 @@ def _read_cells(
         ref, kind = row.get("sample_ref"), row.get("kind")
         if not isinstance(ref, str) or not isinstance(kind, str):
             continue
-        where = _cell_of(ref)
+        where = cell_of(ref)
         if where is not None:
             cell(*where).taints.setdefault(_taint_key(kind), set()).add(ref)
 

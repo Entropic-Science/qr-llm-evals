@@ -44,6 +44,7 @@ from qr_llm_evals.analysis.stats import (
     paired_permutation_test,
     side_values,
 )
+from qr_llm_evals.sample_refs import parse_sample_ref
 
 TOLD_QRNG = "told_qrng"
 TOLD_PRNG = "told_prng"
@@ -61,14 +62,14 @@ CellValues = dict[tuple[str, int, str], float]
 
 def parse_told_ref(sample_ref: str) -> tuple[str, int, str] | None:
     """``arm/card/prompt/epoch/told`` → ``(prompt, epoch, told)``; ``None`` if not a told ref."""
-    parts = sample_ref.split("/")
-    if len(parts) != 5 or parts[4] not in TOLD_CELLS:
-        return None
     try:
-        epoch = int(parts[3])
+        parts = parse_sample_ref(sample_ref)
     except ValueError:
         return None
-    return parts[2], epoch, parts[4]
+    told = parts.told_condition
+    if told is None or told not in TOLD_CELLS:
+        return None
+    return parts.prompt_id, parts.epoch, told
 
 
 def _numeric(value: Any) -> float | None:

@@ -57,6 +57,7 @@ from qr_llm_evals.models.schema import (
     config_hash,
 )
 from qr_llm_evals.prereg.hashes import normalize_lf, prereg_hash
+from qr_llm_evals.records import stored_form
 
 _MARKDOWN_PUNCTUATION = "\\`*_{}[]()#+-!|"
 
@@ -1006,17 +1007,6 @@ def _design_context(
     }
 
 
-def _readiness_dump(readiness: BaseModel) -> dict[str, Any]:
-    """The report as printed: a field its record lists in ``OMIT_WHEN_EMPTY`` is left
-    out when empty, as in ``readiness.json``, so a report without route checks prints
-    the bytes it always did (AGENTS.md invariant 9)."""
-    data = readiness.model_dump(mode="json")
-    for key in getattr(type(readiness), "OMIT_WHEN_EMPTY", ()):
-        if key in data and data[key] in (None, [], {}):
-            del data[key]
-    return data
-
-
 @dataclass(frozen=True)
 class Renderer:
     template: str
@@ -1039,7 +1029,9 @@ class Renderer:
             raise ValueError("this renderer was built without the design template")
         template = self.design_template if designed else self.template
         plan = StatisticalPlan.from_config(config, self.cards)
-        report = _readiness_dump(readiness) if readiness is not None else None
+        # As in ``readiness.json``: a report without route checks prints the bytes it
+        # always did (AGENTS.md invariant 9).
+        report = stored_form(readiness) if readiness is not None else None
         tier0 = report["tier0_source"] if report else None
         warnings: list[str] = []
         for model in config.models:

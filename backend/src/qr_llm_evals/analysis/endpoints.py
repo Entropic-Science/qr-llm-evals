@@ -48,8 +48,8 @@ from qr_llm_evals.cards.statistical_plan import (
     StatisticalPlan,
     replicate_groups,
 )
-from qr_llm_evals.store.artifacts import iter_jsonl
-from qr_llm_evals.store.exclusion import COMPLETED_FINISH_REASONS, excluded_refs
+from qr_llm_evals.store.artifacts import COMPLETED_FINISH_REASONS, iter_jsonl
+from qr_llm_evals.store.exclusion import excluded_refs
 from qr_llm_evals.store.frames import iter_token_rows
 from qr_llm_evals.tier0.endpoints import (
     CHOICE_ENTROPY_TABLE,
@@ -435,13 +435,6 @@ def _paired(
         right.append(float(np.mean([values[key][0] for values in right_by_arm])))
         prompts.append(left_by_arm[0][key][1])
     return np.asarray(left), np.asarray(right), np.asarray(prompts)
-
-
-def paired_values(
-    data: AnalysisData, endpoint: EndpointPlan, contrast: Contrast
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The frozen pairing (card/prompt/epoch/told) every score contrast uses: ``(a, b, prompts)``."""
-    return _paired(data, endpoint, contrast)
 
 
 def _set_matrix(
@@ -1579,6 +1572,5 @@ __all__ = [
     "excluded_refs",
     "execute",
     "load_data",
-    "paired_values",
     "tainted_refs",
 ]

@@ -7,8 +7,6 @@ the layer-zero isolation between cards and models.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Mapping, Sequence
 from itertools import combinations
 from typing import Any, Literal
@@ -27,6 +25,7 @@ from qr_llm_evals.cards.availability import CARD_ENDPOINTS, ENDPOINT_REQUIREMENT
 from qr_llm_evals.cards.design_schema import PlanDesign
 from qr_llm_evals.cards.estimates import CardOverrides, tokens_per_arm
 from qr_llm_evals.cards.schema import EvalCard
+from qr_llm_evals.hashing import canonical_json, canonical_sha256, sha256_hex
 
 PRIMARY_TESTS = {
     ("tier0_pit_residuals", "pit_ks_two_sample"): "ks_two_sample",
@@ -232,17 +231,11 @@ class StatisticalPlan(_Frozen):
         return data
 
     def canonical_json(self) -> str:
-        return json.dumps(
-            self.model_dump(mode="json"),
-            sort_keys=True,
-            separators=(",", ":"),
-            ensure_ascii=False,
-            allow_nan=False,
-        )
+        return canonical_json(self.model_dump(mode="json"))
 
     @property
     def plan_hash(self) -> str:
-        return hashlib.sha256(self.canonical_json().encode("utf-8")).hexdigest()
+        return sha256_hex(self.canonical_json())
 
     @classmethod
     def from_config(cls, config: BaseModel, cards: Mapping[str, EvalCard]) -> StatisticalPlan:
@@ -402,23 +395,11 @@ class StatisticalPlan(_Frozen):
                     for b in baseline:
                         add("supervised", (a["id"],), (b["id"],))
 
-        def digest(value: object) -> str:
-            encoded = json.dumps(
-                value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
-            )
-            return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-
         supervised = data.get("supervised") is not None
         return cls(
-            config_hash=digest(data),
-            cards_hash=digest(snapshots),
-            cards_json=json.dumps(
-                snapshots,
-                sort_keys=True,
-                separators=(",", ":"),
-                ensure_ascii=False,
-                allow_nan=False,
-            ),
+            config_hash=canonical_sha256(data),
+            cards_hash=canonical_sha256(snapshots),
+            cards_json=canonical_json(snapshots),
             endpoints=tuple(endpoints),
             contrasts=tuple(contrasts),
             comparison_version=COMPARISON_VERSION if symmetric else None,

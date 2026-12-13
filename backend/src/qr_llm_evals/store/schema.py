@@ -82,10 +82,12 @@ Identifier = Annotated[str, Field(min_length=1, max_length=128)]
 class _Record(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    #: Fields left out of the file when they are ``None`` or empty
-    #: (``store.artifacts.dump_row``). A field added to a record after files of
-    #: it were written is listed here, so a record that does not use it keeps the
-    #: bytes it always had and an older harness can still read it.
+    #: Fields left out of the stored form when they are ``None`` or empty. The one
+    #: reader of this list is ``qr_llm_evals.records.stored_form``, which is what a
+    #: file holds (``store.artifacts.dump_row``) and what a pre-registration prints.
+    #: A field added to a record after files of it were written is listed here, so
+    #: a record that does not use it keeps the bytes it always had and an older
+    #: harness can still read it. ``model_dump()`` keeps every field.
     OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset()
 
 
@@ -365,9 +367,11 @@ class ReadinessReport(_Record):
         ),
     )
 
-    # A report with nothing missing is written as it was before the check existed, so the
-    # readiness snapshot of a pre-registration, and with it every pinned document, keeps
-    # its bytes. No return annotation: pydantic would take it as the serialization schema.
+    # The one record whose ``model_dump()`` leaves fields out as well, and only these
+    # two: the answer of ``POST /readiness`` never had them when they were empty, and a
+    # client renders a pre-registration from the report it was given. Everything else is
+    # ``OMIT_WHEN_EMPTY`` and the stored form. No return annotation: pydantic would take
+    # it as the serialization schema.
     @model_serializer(mode="wrap")
     def _omit_empty_prerequisites(self, handler: SerializerFunctionWrapHandler):  # type: ignore[no-untyped-def]
         data = handler(self)
