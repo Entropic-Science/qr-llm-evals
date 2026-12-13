@@ -381,9 +381,7 @@ def test_no_wave_holds_more_quantum_arms_than_there_are_cards() -> None:
             quantum = {a for a in order if a.startswith("q")}
             split = schedule.waves(order, quantum)
             assert sorted(a for wave in split for a in wave) == sorted(order)
-            assert all(
-                sum(a in quantum for a in wave) <= schedule.CARD_STREAMS for wave in split
-            )
+            assert all(sum(a in quantum for a in wave) <= schedule.CARD_STREAMS for wave in split)
             # The share of the other arms sent after each wave follows the quantum arms'.
             sent_q = sent_c = 0
             for wave in split:
