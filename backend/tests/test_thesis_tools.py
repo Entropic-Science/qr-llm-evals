@@ -579,6 +579,8 @@ def test_the_dry_run_takes_its_arms_from_the_study_file() -> None:
     assert [arm.id for arm in full.arms] == [arm["id"] for arm in template["arms"]]
     off = [arm.id for arm in pilot.arms if arm.availability == "unavailable"]
     assert off == quantum and len(quantum) == 3
+    # The study registers a design; a pilot on the controls has no quantum arm and none.
+    assert full.design is not None and pilot.design is None
     # Three replies of every quantum arm get fallback tokens, and no reply of a control.
     refs = thesis_dry_run.degraded_refs(full)
     by_arm = [ref.split("/", 1)[0] for ref in refs]

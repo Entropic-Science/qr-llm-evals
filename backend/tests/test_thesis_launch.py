@@ -157,6 +157,19 @@ def test_a_study_naming_the_derived_cards_can_be_launched(client: TestClient, st
     assert _run_record(client, launched.json()["run_id"])["state"] == "created"
 
 
+def test_a_pilot_on_the_controls_registers_no_design() -> None:
+    """The template has a design block, and a design needs a quantum arm that runs."""
+    config = yaml.safe_load((STUDY_DIR / "study.yaml").read_text(encoding="utf-8"))
+    assert config["design"]["confirmatory"]
+    pilot = thesis_launch.pilot_config(config)
+    assert "design" not in pilot and "design" in config
+    assert all(a["availability"] == "unavailable" for a in pilot["arms"] if a["source"] == "qrng")
+    from qr_llm_evals.models.schema import StudyConfig
+
+    pilot["expectations"] = str(pilot["expectations"]).replace("TO_BE_CONFIRMED", "Confirmed")
+    assert StudyConfig.model_validate(pilot).design is None
+
+
 def test_the_thesis_template_is_launched_only_once_its_evals_are_confirmed(
     client: TestClient,
 ) -> None:

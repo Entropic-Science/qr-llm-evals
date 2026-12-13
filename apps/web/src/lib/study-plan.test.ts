@@ -45,7 +45,10 @@ describe("which plan the server gives a study", () => {
       conditioning: has(path, "conditioning") ? studyTemplate().conditioning! : null,
     });
     expect(kindOf("studies/study1.yaml")).toBe("fixed");
-    expect(kindOf("studies/thesis_prompt_or_physics/study.yaml")).toBe("symmetric");
+    // The acceptance canary registers its entropy and no hypotheses.
+    expect(kindOf("studies/registry_canary.yaml")).toBe("symmetric");
+    // The thesis study registers the recommended design (the owner's decision of 13 December 2026), as its smoke does.
+    expect(kindOf("studies/thesis_prompt_or_physics/study.yaml")).toBe("designed");
     expect(kindOf("studies/thesis_prompt_or_physics/smoke.yaml")).toBe("designed");
   });
 

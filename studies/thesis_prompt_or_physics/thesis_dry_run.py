@@ -408,6 +408,10 @@ def dry_run_study(*, pilot: bool = False, full: bool = False) -> StudyConfig:
         if pilot and arm["source"] == "qrng":
             arm["availability"] = "unavailable"
             arm["unavailable_reason"] = "pilot: ordinary random numbers only"
+    if pilot:
+        # A design registers a comparison of quantum arms with controls, and the pilot
+        # has no quantum arm that runs: it registers nothing.
+        raw.pop("design", None)
     return StudyConfig.model_validate(raw)
 
 

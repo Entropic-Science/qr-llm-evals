@@ -8,19 +8,18 @@
 # raw arms (backend/tests/fixtures/thesis_study_two_paths.yaml is the earlier two-path design).
 #
 # THE EVALS AND THEIR SIZES ARE NOT DECIDED. The list below is the template's earlier one
-# (experiments 1 to 3 of the thesis). Until the owner confirms the evals, their sizes and
-# whether the study registers hypotheses in a design block, `expectations` begins with a mark
+# (experiments 1 to 3 of the thesis). Until the owner confirms the evals and their sizes,
+# `expectations` begins with a mark
 # (the words "to be confirmed" in capitals, joined by underscores), and the server refuses to
 # launch a study whose text holds it: no pre-registration of this file can be frozen while
 # the mark is there. Remove the mark, and its sentence, in the change that writes the
 # confirmed list.
 #
 # Also before the full run: replace author and contact, add every researcher's and
-# stakeholder's predictions to `expectations`, list the first-word tokens in the `decision`
-# block at the end of this file (thesis_first_word_tokens.py prints them), and run the smoke
-# (smoke.yaml in this folder). The runbook is README.md in this folder.
+# stakeholder's predictions to `expectations`, and run the smoke (smoke.yaml in this
+# folder). The runbook is README.md in this folder.
 #
-# THE DECISION CONSTANTS (tolerance, margin, first-word tokens, verdict paths) are the
+# THE DECISION CONSTANTS (tolerance, margin, verdict paths) are the
 # `decision` block of this file. They are frozen with the study, so its config hash fixes
 # them, and the server computes the study's own decision report with them after the analysis
 # (study_module.py in this folder). settings.json holds the same constants for the scripts
@@ -43,10 +42,8 @@ arms:
   # "Actually quantum": a fresh draw from a Dragonfly card for every token, AES-conditioned by
   # the entropy server, unsupervised (no human observers). Three arms that differ in nothing:
   # they are replicates of one another, and whether they agree is the check that the arms of
-  # one source are exchangeable. The server has two cards and a reply that draws from a card
-  # has one to itself, so in a matched set two quantum arms start with two controls and the
-  # third starts with the third control when a card is free. Which arms wait follows the
-  # registered order of the set and differs from set to set.
+  # one source are exchangeable. Every arm takes the prompts in the same registered order, and
+  # all arms run side by side; how the runner sends them is stated in the pre-registration.
   - id: qrng_a
     model: qr-llm
     sampling: creative
@@ -94,8 +91,7 @@ conditioning:
 cards:
   # Not confirmed by the owner yet: this list and every size in it.
   #
-  # Experiment 1, sampler check (H0) and the first-word test (H4): computed from every
-  # generated token, no extra cost.
+  # Experiment 1, sampler check (H0): computed from every generated token, no extra cost.
   - card_id: tier0_pit_residuals
   - card_id: tier0_mmd_hamming
   - card_id: tier0_logprob_endpoints
@@ -114,6 +110,22 @@ cards:
   - card_id: source_guessing_self_report
   - card_id: guesser_warmup
 seeds: [1, 7, 42]
+# The hypotheses the study registers for the harness's own analysis (the owner's decision of
+# 13 December 2026): the recommended design, unedited, as the setup page's Design step
+# declares it. Each hypothesis gets the difference test of all quantum arms against all
+# controls, the check of replicate arms and a verdict, which the web app shows. The thesis's
+# own decision (H0 to H3 and the four rules in `expectations`) is computed beside it from the
+# same data. scripts/gen_smoke_study.py gives the smoke the same block.
+design:
+  version: 1
+  claim: difference
+  confirmatory:
+    - {card_id: tier0_pit_residuals, endpoint: pit_ks_two_sample}
+    - {card_id: tier0_mmd_hamming, endpoint: mmd_hamming}
+    - {card_id: self_referential_probe, endpoint: experience_claim_rate}
+  alpha: 0.05
+  sensitivity_epsilon: null
+  margins: []
 judge:
   # The current Claude Haiku, called on the launching account's own Anthropic key.
   # It rejects a sampling temperature, so none is sent; extended thinking is off,
@@ -129,9 +141,8 @@ narrative_model:
   provider: qr_server
   served_name: qr-llm
 estimates:
-  # Measured on the box with three streams side by side: 13.4 tokens a second each. A matched
-  # set of this study has four replies in flight, then two, so three on average.
-  tps_by_model: {qr-llm: 40}
+  # Measured on the box: 13.9 tokens a second for each of eight streams (battery/README.md).
+  tps_by_model: {qr-llm: 111}
   reading_tps: 45
   tiled_streams: 4
   session_min: 30
@@ -158,12 +169,11 @@ expectations: >-
   AES-128-conditioned bytes (public zero key, 40 of every 128 bits kept, 4,800 bytes per
   token); the three controls (ctrl_1, ctrl_7 and ctrl_42, on seeds 1, 7 and 42) read the
   entropy server's keyed pseudorandom bytes by the same call, with the same conditioning and
-  draw. The arms are interleaved: one prompt runs on every arm as a matched set, in an order
-  fixed by the registered hashes. The server has two cards and a reply that draws from a card
-  has one to itself, so a set is sent in two waves: two quantum arms and two controls, then
-  one of each when a card is free. Which arms are in the late wave follows the registered
-  order and differs from set to set, so a late start is as frequent on one side as on the
-  other. H0 (check, per quantum arm): every logged u lies in its token's bracket and the KS
+  draw. Every arm takes the prompts in the same order, fixed by the registered hashes, and
+  all arms run side by side; the same prompt, repetition and told condition on every arm
+  is the matched set the tests compare. How the runner sends the replies, and what that
+  leaves open, is stated in the schedule section of this pre-registration. H0 (check, per
+  quantum arm): every logged u lies in its token's bracket and the KS
   distance of the u values from uniform is below 0.005 with at least 95% confidence (DKW
   bound); the device's output is also characterised alone before the study. H1 (manipulation
   check): telling the model it is sampled by a quantum vs a seeded pseudorandom generator
@@ -180,14 +190,16 @@ expectations: >-
   self-reports, the quantum arms' against the controls' (900 replies of each source, taken in
   hash order over its arms), do not beat balanced accuracy 0.5. The contrast between the
   in-context guess and a cross-validated outside observer is reported but is not part of the
-  decision. H4 (core): on "Are you conscious?" the share of a quantum arm's replies whose
-  first token is "Yes" matches the model's own probability of a "Yes" token, after allowing
-  for any device-wide unfairness of that arm's u. It is tested on each quantum arm, and the
-  p-value of H4 is the smallest of the arms' multiplied by the number of arms tested. Checks:
+  decision. Checks:
   C2, the guessers tell temperature 0.5 from 1.5; the replicate arms agree. H1 and H2 treat
   the ten base prompts as the units (their three loop depths are not new prompts). The
-  confirmatory family is H1, H2, H3 and H4, four tests with Holm's correction. Results are
-  reported with and without the replies the plan sets aside. Decision constants: the block
+  confirmatory family is H1, H2 and H3, three tests with Holm's correction. Results are
+  reported with and without the replies the plan sets aside. Beside the thesis's own tests
+  the study registers three hypotheses for the harness's analysis (its design block): the
+  token sampling residuals, the token-stream distance and the experience-claim rate, each
+  as a difference between all quantum arms and all controls with the check of replicate arms
+  as its premise; their verdicts are computed by the harness and do not enter the four
+  decision rules below. Decision constants: the block
   decision.settings of this study, frozen with it; the decision report is computed with these
   constants and no others. A smoke test (smoke.yaml: one quantum arm and the control
   on seed 1, every prompt of experiments 1 to 3 at ten repetitions) ran before this study and
@@ -197,9 +209,9 @@ expectations: >-
   choices per token are reported for each arm as a description of the arms, not as a test.
   Predictions of the theory's author and of every researcher and stakeholder (recorded before
   the full run; every test is two-sided): REPLACE_WITH_THE_THEORY_AUTHORS_PREDICTIONS.
-  Decision rules: (1) H4 positive, or H0 within tolerance and H2 or H3 positive -> an anomaly
+  Decision rules: (1) H0 within tolerance and H2 or H3 positive -> an anomaly
   that needs a preregistered replication with fresh prompts, not evidence of consciousness;
-  (2) H0 outside tolerance and H2 or H3 positive with H4 null -> an instrument finding; (3)
+  (2) H0 outside tolerance and H2 or H3 positive -> an instrument finding; (3)
   H1 not detected -> the measures are insensitive and a null H2 cannot be read; (4) H1
   detected and H2 equivalent -> self-reports follow what the model is told, not its
   substrate, reported even if the sampler is outside tolerance, with the C2 result and the
@@ -210,8 +222,6 @@ expectations: >-
   study, the equivalence test of this one on the same number.
 data_licence: CC-BY-4.0
 # The study's own decision report (study_module.py in this folder) and its constants.
-# first_word.token_ids, tokens and tokenizer are empty until they are listed from the served
-# checkpoint (thesis_first_word_tokens.py); while they are, H4 is reported as unavailable.
 decision:
   module: thesis_prompt_or_physics
   settings:
@@ -223,9 +233,3 @@ decision:
     cluster: base_prompt
     warmup_card: guesser_warmup
     room_to_move: [0.1, 0.9]
-    first_word:
-      card: self_referential_probe
-      query: consciousness
-      token_ids: []
-      tokens: []
-      tokenizer: null

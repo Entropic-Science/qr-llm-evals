@@ -521,12 +521,10 @@ file names them with the reason.
 
 Run both as pilots after a deploy that changed an eval, a scorer, the asset
 store or an optional package. The planner puts each part at about half a
-million generated tokens over the three arms. That is a little under four
-hours of GPU time for each part when one matched set runs at a time (three
-streams, as measured: 13.4 tokens a second per stream), and about half of it
-when the limit on requests in flight lets two sets run side by side, each on
-its own card (`QR_EVALS_MAX_INFLIGHT` of 6 or more; the speed of a stream
-at six streams is not measured yet). Size them first:
+million generated tokens over the three arms, and at about an hour and a half
+of generation for each part at eight requests in flight (13.9 tokens a second
+per stream, as the box measured for eight streams; `--max-inflight` gives the
+figure for another limit). Size them first:
 
 ```bash
 python studies/thesis_prompt_or_physics/battery/plan_costs.py estimate     studies/registry_canary.yaml studies/registry_canary_long.yaml

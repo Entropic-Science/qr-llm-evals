@@ -147,6 +147,10 @@ def controls_only(config: dict[str, Any], reason: str) -> dict[str, Any]:
             arm["availability"] = "unavailable"
             arm["unavailable_reason"] = reason
     pilot["pilot"] = {**(pilot.get("pilot") or {}), "enabled": True}
+    # A design block registers a comparison of quantum arms with controls. With every
+    # quantum arm switched off there is none, and the server refuses such a design: a
+    # pilot on the controls registers nothing.
+    pilot.pop("design", None)
     return pilot
 
 

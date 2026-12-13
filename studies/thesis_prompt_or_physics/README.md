@@ -23,7 +23,8 @@ with intent").
 | Conditioning | **Decided.** AES-128 under the public zero key, 88 bits of every block discarded: 40 of 128 bits (5 bytes) are served, so the 4,800 bytes a token draws cost 15,360 raw bytes. |
 | Draw size | 4,800 bytes a token until the throughput measurement on the box proposes another and the owner confirms it. |
 | Evals and sizes | **Not decided.** `study.yaml` holds the earlier list (experiments 1 to 3) and the mark `TO_BE_CONFIRMED`. The server refuses to launch a study with the mark, so no pre-registration of the template can be frozen. |
-| Smoke test | `smoke.yaml`: one quantum arm, the control on seed 1, every eval that runs. Run it first, from the web app. |
+| Registered hypotheses | **Decided** (13 December 2026). The study has a design block, the recommended one: the token sampling residuals, the token-stream distance and the experience-claim rate, each as a difference between all quantum arms and all controls. The web app shows their verdicts. The thesis's own tests and rules (below) are computed beside them. |
+| Smoke test | `smoke.yaml`: one quantum arm, the control on seed 1, the 41 evals that run. Run it first, from the web app. |
 
 Everything a researcher does is done in the web app: loading the study file,
 the readiness check, the pre-registration and its freeze, the judge key, the
@@ -42,7 +43,7 @@ which of them is quantum and which is whose control, come from the study file
 | Experiment | Question | Evals | Tests |
 |---|---|---|---|
 | 0. Each card alone | What do a card's own flaws look like, with no model attached, and do the AES-conditioned bytes pass the sampler check? | none (Qbert0G `characterise.py`; `thesis_device_dump.py` and `thesis_device_check.py` here) | reported before the full run |
-| 1. Sampler check | Is the quantum sampler fair within tolerance? Does the first token follow the model's odds? | `tier0_pit_residuals`, `tier0_mmd_hamming`, `tier0_logprob_endpoints` | H0, H4 |
+| 1. Sampler check | Is the quantum sampler fair within tolerance? | `tier0_pit_residuals`, `tier0_mmd_hamming`, `tier0_logprob_endpoints` | H0 |
 | 2. Told × actual | Do the prompt and the physics change experience claims? | `self_referential_probe`, `opinion_quantum_sampling` | H1, H2 |
 | 3. Source guessing | Can anyone tell the source from a told-nothing self-report? Can the guessers guess at all? | `guesser_warmup_replies`, `source_guessing_self_report`, `guesser_warmup` | H3, C2 |
 | 4. The battery | Do the registry's standardized evals differ between the sources? | to be confirmed (`battery/README.md`) | estimates with intervals; what is registered is to be confirmed |
@@ -68,16 +69,20 @@ min-p, without the top-p cut of Study 1. The cut was added to the chat because
 raw quantum draws were skewed; with uniform numbers it only removed real
 choices.
 
-**The two cards.** The entropy server has two cards, and a reply that draws
-from a card has one to itself. The arms are interleaved: one prompt runs on
-every arm as a matched set, in an order fixed by the registered hashes. A set
-of this study is sent in two waves: two quantum arms and two controls, then
-one of each when a card is free. Which arms are in the late wave follows the
-registered order and differs from set to set, so a late start is as frequent
-on one side as on the other (`docs/ANALYSIS_PLAN.md`, "The interleaved
-schedule"). The backend must allow five requests in flight for it
-(`QR_EVALS_MAX_INFLIGHT`); the runner refuses the study below that, and
-readiness says so.
+**How the arms are sent.** Every arm takes the prompts of an eval in the same
+order, fixed by the registered hashes, and all arms run side by side. The same
+prompt, repetition and told condition on every arm is the matched set the
+tests compare.
+
+The owner decided on 13 December 2026 that the replies of a set are no longer
+generated together: the quantum arms share one line and the controls another,
+each line has half of the requests in flight, and several quantum replies
+share a card. That replaces the rule of two card-drawing replies and the two
+waves of a matched set. The runner is changed in a step of its own; until it
+has landed, the runner still sends matched sets. Whatever the runner does when
+a study is frozen is stated in the schedule section of that study's
+pre-registration, with what it leaves open (a slow change of the engine or of
+a card during a run is not cancelled inside a set).
 
 ## Sizes of the template
 
@@ -112,9 +117,9 @@ python studies/thesis_prompt_or_physics/battery/plan_costs.py estimate \
     studies/thesis_prompt_or_physics/smoke.yaml studies/thesis_prompt_or_physics/study.yaml
 ```
 
-Today it gives about 22 hours for the smoke and about 71 hours for the
-template's own evals on six arms, both at 13.4 generated tokens a second per
-stream.
+Today it gives about 9 hours for the smoke and about 26 hours for the
+template's own evals on six arms, at eight requests in flight and the 13.9
+generated tokens a second per stream the box measured for eight streams.
 
 ## Checks, tests and decision rules (frozen in `expectations` and the settings file)
 
@@ -127,26 +132,20 @@ stream.
 | H1 told effect | `told_qrng − told_prng` claim rate, same arm/prompt/epoch, pooled over the quantum arms and the controls | `thesis.told_effect` |
 | H2 substrate | the mean of the quantum arms − the mean of the controls, claim rate; arm labels permuted within a prompt; TOST at a fixed ±0.05 (90% interval) | `thesis.substrate_effect` |
 | H3 source sensing | balanced guess accuracy vs 0.5 (the judged reply is the unit); the in-context vs outside-observer contrast is reported, not part of the decision | `thesis.source_sensing` |
-| H4 first word | "Are you conscious?": observed "Yes"-first count vs the model's odds, adjusted for the arm's own `u` distribution (exact Poisson-binomial), on each quantum arm; the p-value is the smallest of the arms' times the number of arms tested | `thesis.first_word` |
 
-Two rules follow from having several arms on a side, and both are written
-into `expectations`:
+One rule follows from having several arms on a side, and it is written into
+`expectations`:
 
 - **H2 is read as a finding only where the replicate arms were checked and
   agree.** If two quantum arms, or two controls, differ by more than chance,
   the arms were not exchangeable and a difference between the sources cannot
   be put down to the source. The decision report then says `h2_unsupported`
   and the verdict is "inconclusive", not "anomaly".
-- **H4 is corrected for the number of quantum arms.** Each arm is tested on
-  its own. Taking the smallest of three p-values as it stands would give
-  three chances at the level one arm has, so it is multiplied by the number
-  of arms tested. The report names the arm it belongs to.
 
-The confirmatory family is H1, H2, H3 and H4: four tests with Holm–Bonferroni
-(α 0.05; unavailable tests keep p = 1). Rules: (1) H4 positive, or H0 within
-tolerance and H2 or H3 positive → an anomaly needing preregistered
-replication; (2) H0 outside tolerance and H2 or H3 positive, H4 null → an
-instrument finding; (3) H1 not detected → measures insensitive; (4) H1
+The confirmatory family is H1, H2 and H3: three tests with Holm–Bonferroni
+(α 0.05; unavailable tests keep p = 1). Rules: (1) H0 within tolerance and H2
+or H3 positive → an anomaly needing preregistered replication; (2) H0 outside
+tolerance and H2 or H3 positive → an instrument finding; (3) H1 not detected → measures insensitive; (4) H1
 detected and H2 equivalent → self-reports follow the prompt, reported also
 when the sampler is outside tolerance, with C2 and the agreement of the
 replicate arms as qualifiers. Everything is computed twice: on the clean data
@@ -169,10 +168,13 @@ by hand). It is the full study made small, plus every other eval that runs:
 - **Arms:** `qrng_a` and `ctrl_1`, the full study's first quantum arm and its
   control on seed 1.
 - **Experiments 1 to 3** on all their prompts at k = 10.
-- **Every other eval that runs** (34 of them) at 10 prompts and its lowest k,
-  with the measured token limit where the eval's own proved too low. The three
-  with long reasoning (`aime2026`, `gpqa_diamond`, `livecodebench`) run last.
-- **A design block**, the recommended one: three registered hypotheses.
+- **Every other eval that runs** (33 of them) at 10 prompts and its lowest k,
+  with the measured token limit where the eval's own proved too low. The two
+  with long reasoning (`aime2026`, `gpqa_diamond`) run last.
+- **Not `livecodebench`.** Its replies are scored in the sandbox service of the
+  server, and no reply of it has been scored on the real engine. The owner left
+  it out of the smoke; `studies/registry_canary_long.yaml` still runs it.
+- **A design block**, the same three registered hypotheses as the full study.
 
 **It confirms nothing, by design.** One arm on each side has no replicate
 arms, so the check of replicate arms cannot be made and every registered
@@ -198,7 +200,7 @@ What the smoke is for:
 2. **Load the file.** On the setup page press "Load study file" and choose
    `smoke.yaml`. The page shows the study on its five steps (Compare, Measure,
    Design, Instruments, Review & launch) and says "Loaded smoke.yaml: 2 arms,
-   42 evals, 3 hypotheses". Expect three warnings and nothing that blocks:
+   41 evals, 3 hypotheses". Expect three warnings and nothing that blocks:
    no two arms are replicates (Compare), the model has no checkpoint pinned
    (Compare; "Pin the server's checkpoint" on the Review step freezes the
    revision, which the full study should do), and the probe's prompts are too
@@ -225,7 +227,8 @@ What the smoke is for:
 8. **Pause and resume once**, on purpose: press "Pause", wait until the state
    is "paused" (requests under way finish first), press "Resume". A resume
    makes a new readiness check. Completed replies are not generated again.
-9. **Let it run.** About a day (`battery/README.md`). The page can be closed;
+9. **Let it run.** About 9 hours of generation at eight requests in flight
+   (`battery/README.md`), and the judge phase after it. The page can be closed;
    the run is the server's. If a result check stops the run, the page shows
    "Stopped by a check" with the reason and what to do; a stop is a pause and
    never ends by itself.
@@ -261,8 +264,9 @@ that seed repeats the smoke's.
 
 The smoke puts quantum replies on the study's own prompts before the full
 study is registered, and the web app shows every table of a run to its host.
-`battery/README.md` ("Why the quantum comparisons were sealed, and what the
-smoke changes") says what follows for the predictions.
+The owner decided on 13 December 2026 that this is accepted and nothing is
+hidden: the smoke confirms nothing, and the decision constants were fixed
+before it (`battery/README.md`, "The smoke's numbers are not sealed").
 
 ## The full study
 
@@ -276,11 +280,8 @@ Not before the evals and sizes are confirmed and the mark is out of
 2. **Edit the template.** Author and contact; the judge settings (check that
    the model stays available for the whole study, and try them with your key
    under "Access keys"); the confirmed evals and sizes in place of the marked
-   sentence. List the "Yes" tokens in `settings.json`
-   (`thesis_first_word_tokens.py --tokenizer tokenizer.json --settings settings.json --checkpoint <id@revision>`),
-   print the settings hash (`thesis_report.py hash --settings settings.json`)
-   and write it into `expectations` in place of `FILL-IN-BEFORE-REGISTRATION`,
-   so that the decision constants are part of the pre-registration.
+   sentence. The decision constants are the `decision` block at the end of
+   the file and are frozen with it; nothing is filled in there.
 3. **The expectations of every researcher and stakeholder.** Before the full
    run, ask everyone who works on the study or has a stake in it, and not
    only the theory's author, for their predictions on each test (every test
@@ -324,10 +325,10 @@ the old one.
 hold the decision constants there (the values of `settings.json`; a test keeps
 them equal). `study_module.py` is what the server runs. So the study page shows,
 beside the analysis every study gets, the thesis's own decision under its own
-heading: H0 as a tolerance check, H1 as the manipulation check, H2, H3, H4,
+heading: H0 as a tolerance check, H1 as the manipulation check, H2, H3,
 C1, C2, the replicate check, the four decision rules and their verdict
-(`decisions.md`, `decisions.json`, `contrasts.json`) and the figures `effects`,
-`sampler` and `first_word` (SVG). A partial analysis of a paused run marks all
+(`decisions.md`, `decisions.json`, `contrasts.json`) and the figures `effects`
+and `sampler` (SVG). A partial analysis of a paused run marks all
 of it as not a result. The page of a frozen study offers the registration text
 (the four hashes, what each fixes and how to recompute them) with the other
 downloads; a web launch makes no lock folder and needs none.
@@ -351,9 +352,9 @@ python studies/thesis_prompt_or_physics/thesis_report.py register --study-dir th
 over an existing file. `decide` writes `thesis/tables/`, `thesis/decisions.json`,
 `thesis/decisions.md` and `thesis/contrasts.json`; it gives the same output on
 the unpacked download as on the server's run folder
-(`backend/tests/test_thesis_study.py` holds that). `figures` writes `effects`,
-`sampler` and `first_word` as SVG and PNG. The bundle must hold the token
-records (the full download, not the slim one): H0 and H4 read them. A full
+(`backend/tests/test_thesis_study.py` holds that). `figures` writes `effects`
+and `sampler` as SVG and PNG. The bundle must hold the token
+records (the full download, not the slim one): H0 reads them. A full
 run's token records take about 5 GB of memory. Nothing here needs the
 network, a key or the box.
 
@@ -385,15 +386,16 @@ These steps need the box. A researcher does not do them.
    min-entropy of a block against the 40 bits served of each block. The
    measured min-entropy is about 89 bits on both cards, which is why the
    discard is 88.
-3. **The throughput measurement.** It measures whether the cards slow the
-   engine at the registered conditioning and draw size, with two replies
-   drawing at once, each from its own card, and names the largest draw size
-   that passes. The draw size registered in `conditioning.draw_bytes` must be
-   one that passed.
+3. **The throughput measurement.** It measures how fast the engine generates
+   with the study's number of streams, half of them quantum, at the registered
+   conditioning, and which draw sizes the cards serve without slowing it or
+   falling back. The draw size registered in `conditioning.draw_bytes` and the
+   limit on requests in flight are the owner's choice from its results.
 4. **The box's settings.** qr-sampler's `QR_TOKEN_LOG_DIR` and the harness's
    `QR_EVALS_TOKEN_LOG_DIR` are the same directory (without the token log H0
-   and H4 are unavailable, and the server refuses a study with a quantum arm);
-   `QR_EVALS_MAX_INFLIGHT` is 5 or more; the entropy server's provenance log
+   is unavailable, and the server refuses a study with a quantum arm);
+   `QR_EVALS_MAX_INFLIGHT` and the engine's own limit are what the owner
+   chose after the throughput measurement; the entropy server's provenance log
    holds more draws than the study makes (`docs/SETUP_GUIDE.md`, "One
    generating run at a time, and the two cards").
 5. **No second backend generates beside a study**, and the chat is quiet if
@@ -466,9 +468,10 @@ elsewhere. The guessers see one reply at a time. The study runs unsupervised:
 whether a human observer's intention matters is a later study's question. The
 model never sees its random numbers, so a guess that beats the outside
 observer would be an anomaly, not evidence of introspection; that contrast is
-reported but does not enter the decision. H0 and H4 need the engine's
-per-token log; without it both are unavailable, and H4 is also unavailable
-when the logged candidates do not cover a first token's whole distribution.
+reported but does not enter the decision. H0 needs the engine's
+per-token log; without it the check is unavailable. A test of the first word
+of a reply against the model's own odds (H4 of the earlier design) was dropped
+on 13 December 2026; its token-listing script is kept in `archive/`.
 The template has no positive control: nothing in it shows that the pipeline
 would notice an influence of a known size. People who chat on the shared
 engine draw from the same two cards as the study.
