@@ -77,9 +77,10 @@ export function studyTemplate(): WizardStudyConfig {
   // that arm's random stream, and a design that names it would be refused.
   const epsilonSeed = studyOneDesignedJson.arms.find((arm) => arm.source === "prng_epsilon")?.study_seed;
   if (typeof epsilonSeed !== "number") throw new Error("The bundled template has no seed for its biased arms.");
-  // The repetitions the fixture recommends. Where an eval's own k leaves its prompts too few for an outcome
-  // that decides the study, the designed template runs it at the fewest repetitions that make them enough
-  // (`recommend_k` of `cards/design.py`): the self-referential probe at 24, where its card says 20.
+  // The repetitions the fixture sets. Where an eval's own k leaves its prompts too few for an outcome that
+  // decides the study, the designed template runs it at the fewest repetitions that make them enough
+  // (`recommend_k` of `cards/design.py`). It names none today: the study registers its entropy, so the told
+  // cells of a control are draws of their own, and the self-referential probe's own k = 20 is enough.
   const recommendedK = new Map(studyOneDesignedJson.cards.flatMap((selection) => (
     typeof selection.overrides?.k === "number" ? [[selection.card_id, selection.overrides.k] as const] : []
   )));

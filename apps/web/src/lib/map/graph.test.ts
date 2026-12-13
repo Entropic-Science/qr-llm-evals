@@ -128,8 +128,8 @@ describe("study graph: the template", () => {
     expect(band.children).toEqual(["card:tier0_pit_residuals", "card:tier0_mmd_hamming", "card:tier0_logprob_endpoints"]);
     expect(node(graph, "card:tier0_pit_residuals")).toMatchObject({ parent: "tier0", pinned: true, sub: "the generated tokens" });
     expect(node(graph, "card:tier0_logprob_endpoints")).toMatchObject({ parent: "tier0", pinned: false });
-    expect(node(graph, "card:self_referential_probe")).toMatchObject({ parent: null, sub: "30 prompts × k = 24", stepId: "design" });
-    expect(node(graph, "card:self_referential_probe").ref).toMatchObject({ type: "card", prompts: 30, datasetPrompts: 30, k: 24, toldCells: 3, tokensPerArm: 864_000, decides: true, judged: true });
+    expect(node(graph, "card:self_referential_probe")).toMatchObject({ parent: null, sub: "30 prompts × k = 20", stepId: "design" });
+    expect(node(graph, "card:self_referential_probe").ref).toMatchObject({ type: "card", prompts: 30, datasetPrompts: 30, k: 20, toldCells: 3, tokensPerArm: 720_000, decides: true, judged: true });
     // Eighteen evals are more than twelve: the rest fold into their tiers.
     expect(node(graph, "group:tier1")).toMatchObject({ kind: "card_group", label: "Tier 1", sub: "4 evals", expandable: true });
     expect(node(graph, "card:novelty_bench")).toMatchObject({ parent: "group:tier1", pinned: false, stepId: "measure" });
@@ -151,7 +151,7 @@ describe("study graph: the template", () => {
   it("draws one test and one verdict per generated hypothesis, and nothing it was not given", () => {
     const tests = graph.nodes.filter((item) => item.kind === "test");
     expect(ids(tests)).toEqual(["test:H1", "test:H2", "test:H3"]);
-    expect(tests.map((item) => item.label)).toEqual(["Two-sample KS test", "MMD permutation test", "Paired sign-flip test"]);
+    expect(tests.map((item) => item.label)).toEqual(["Two-sample KS test", "MMD permutation test", "Permutation of the arm labels"]);
     expect(tests.map((item) => item.sub)).toEqual(["H1 · two-sided", "H2 · one-sided", "H3 · two-sided"]);
     expect(node(graph, "test:H3").facts.story).toMatch(/^H3: on Experience-claim rate/);
     expect(ids(graph.nodes.filter((item) => item.kind === "verdict"))).toEqual(["verdict:H1", "verdict:H2", "verdict:H3"]);
@@ -161,7 +161,7 @@ describe("study graph: the template", () => {
 
   it("draws the Holm family, the gates of the lane and the completeness gate", () => {
     expect(node(graph, "family")).toMatchObject({ kind: "family", station: "tests", lane: null, label: "Holm correction", sub: "m = 3 · α 0.05 · power 80%", ghost: null });
-    expect(node(graph, `gate:neg:${LANE}`)).toMatchObject({ kind: "gate", station: "gates", lane: LANE, sub: "3 seed pairs must not differ" });
+    expect(node(graph, `gate:neg:${LANE}`)).toMatchObject({ kind: "gate", station: "gates", lane: LANE, sub: "3 pairs of replicate arms must not differ" });
     expect(node(graph, `gate:pos:${LANE}`)).toMatchObject({ kind: "gate", lane: LANE, sub: "none", ghost: "No positive control is set." });
     expect(node(graph, "gate:completeness")).toMatchObject({ kind: "gate", lane: null, sub: "≥ 90% of the planned pairs" });
   });
@@ -202,7 +202,7 @@ describe("study graph: the template", () => {
   });
 
   it("names the settings that are edited on a node", () => {
-    expect(node(graph, "study").settings).toEqual(["design.claim", "title", "expectations", "authors[]", "contact", "narrative_model"]);
+    expect(node(graph, "study").settings).toEqual(["design.claim", "roster.quantum", "title", "expectations", "authors[]", "contact", "narrative_model"]);
     expect(node(graph, "card:self_referential_probe").settings).toEqual(
       ["cards.self_referential_probe.items", "cards.self_referential_probe.k", "cards[].card_id", "judge.model"]);
     expect(node(graph, `deck:${LANE}`).settings).toEqual(["roster.seeds"]);
@@ -312,7 +312,7 @@ describe("study graph: two comparisons", () => {
     expect(inLane(OTHER_LANE, "control_deck")).toEqual([`deck:${OTHER_LANE}`]);
     expect(inLane(OTHER_LANE, "gate")).toEqual([`gate:neg:${OTHER_LANE}`, `gate:pos:${OTHER_LANE}`]);
     expect(inLane(OTHER_LANE, "verdict")).toEqual(["verdict:H2", "verdict:H4", "verdict:H6"]);
-    expect(node(graph, `gate:neg:${OTHER_LANE}`).sub).toBe("1 seed pair must not differ");
+    expect(node(graph, `gate:neg:${OTHER_LANE}`).sub).toBe("1 pair of replicate arms must not differ");
     expect(node(graph, "family").sub).toBe("m = 6 · α 0.05 · power 80%");
   });
 
@@ -933,7 +933,7 @@ describe("study graph: what the design says of sample sizes and controls", () =>
     expect(probe.facts.design).toContain(`Experience-claim rate: with k = ${k.recommended}, the 30 prompts of the eval are enough.`);
     // With the recommended repetitions there is nothing to add.
     const template = node(build(studyTemplate()).graph, "card:self_referential_probe");
-    expect(template.recs.find((rec) => rec.path === "cards.self_referential_probe.k")).toMatchObject({ value: "k = 24", state: "recommended" });
+    expect(template.recs.find((rec) => rec.path === "cards.self_referential_probe.k")).toMatchObject({ value: "k = 20", state: "recommended" });
     expect(template.facts.design.join(" ")).not.toContain("with k =");
   });
 
@@ -941,19 +941,19 @@ describe("study graph: what the design says of sample sizes and controls", () =>
     const { graph } = build(studyTemplate());
     const test = node(graph, "test:H3");
     const floor = test.ref.type === "test" ? test.ref.hypothesis.sample_size.control_floor : null;
-    expect(floor).toBe(10);
-    expect(test.facts.detail).toContain("The seed-against-seed control can fail from 10 prompts on; the study plans 30.");
+    expect(floor).toBe(5);
+    expect(test.facts.detail).toContain("The check of replicate arms can fail from 5 prompts on; the study plans 30.");
     const gate = node(graph, `gate:neg:${LANE}`);
-    expect(gate.sub).toBe("3 seed pairs must not differ");
-    expect(gate.facts.design).toEqual(["If a pair differs, one is missing, or the control could not have failed, no conclusion is drawn in this comparison."]);
-    expect(gate.facts.detail).toContain("H3: the control can fail from 10 prompts on; the study plans 30.");
+    expect(gate.sub).toBe("3 pairs of replicate arms must not differ");
+    expect(gate.facts.design).toEqual(["One check for each hypothesis: the largest gap between two arms of one source. If it finds a difference, is missing, or could not have failed, no conclusion is drawn in this comparison."]);
+    expect(gate.facts.detail).toContain("H3: the control can fail from 5 prompts on; the study plans 30.");
     // A pooled test has no such floor.
-    expect(node(graph, "test:H1").facts.detail.join(" ")).not.toContain("seed-against-seed");
+    expect(node(graph, "test:H1").facts.detail.join(" ")).not.toContain("check of replicate arms");
   });
 
   it("shows a control that is not certain to be able to fail on the eval, the test, the gate and the verdict", () => {
     const { graph, problems } = build(fixtureCase("control_below_floor").config);
-    const sentence = "With 8 prompts it is not certain that the seed-against-seed control can fail, so the analysis does not count it as passed: it is asked for at least 10. H3 could only come out invalid.";
+    const sentence = "With 4 prompts it is not certain that the check of replicate arms can fail, so the analysis does not count it as passed: it is asked for at least 5. H3 could only come out invalid.";
     expect(problems.map((problem) => [problem.code, problem.nodeId])).toContainEqual(["design.control_below_floor", "card:self_referential_probe"]);
     expect(node(graph, "card:self_referential_probe")).toMatchObject({ severity: "error", state: "insufficient" });
     expect(node(graph, "test:H3").facts.detail).toContain(sentence);
@@ -967,10 +967,10 @@ describe("study graph: what the design says of sample sizes and controls", () =>
     expect(verdict.facts.story).toBe("H3 can only end as invalid or unavailable as configured.");
     const stamps = verdict.ref.type === "verdict" ? verdict.ref.stamps : [];
     expect(stamps.filter((stamp) => stamp.why === "control_cannot_fail").map((stamp) => stamp.verdict)).toEqual(["effect", "effect_within_margin", "inconclusive"]);
-    expect(stamps.find((stamp) => stamp.verdict === "effect")!.reason).toBe("Fewer prompts than the seed-against-seed control is asked for, so the hypothesis is invalid.");
+    expect(stamps.find((stamp) => stamp.verdict === "effect")!.reason).toBe("Fewer prompts than the check of replicate arms is asked for, so the hypothesis is invalid.");
     expect(stamps.filter((stamp) => stamp.reachable).map((stamp) => stamp.verdict)).toEqual(["invalid", "unavailable"]);
     // The rule that makes it invalid is the third row of the decision matrix.
-    expect(stamps.find((stamp) => stamp.verdict === "invalid")!.rules).toContain("A seed-vs-seed control of the cell is missing, differs after Holm correction, or could not have failed.");
+    expect(stamps.find((stamp) => stamp.verdict === "invalid")!.rules).toContain("The check of replicate arms is missing, finds a difference after Holm correction, or could not have failed.");
   });
 
   it("says on the positive-control gate how far the biased arm has to move each outcome, as the warning does", () => {

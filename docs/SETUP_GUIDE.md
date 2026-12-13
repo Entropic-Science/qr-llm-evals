@@ -790,8 +790,11 @@ time. Only a problem marked "Blocks launch" stops the pre-registration and
 the launch; a warning does not.
 
 1. **Compare.** The models and sampling presets to compare. Each ticked pair
-   is its own comparison: one quantum arm against the mean of several seeded
-   pseudo-random control runs. Pairs are never pooled. The control runs are
+   is its own comparison: its quantum arms against its seeded pseudo-random
+   control runs, each side taken as the mean of its arms. Pairs are never
+   pooled. The step sets the number of quantum arms of a comparison (1 to 5;
+   every quantum arm draws fresh entropy, so further arms are further runs of
+   the same pipeline). The control runs are
    same-route by default and recommended so (`prng_uniform`: pseudo-random
    bytes the entropy server serves by the quantum arm's own call, with the
    same conditioning, draw size and amplifier, so the two arms differ in the
@@ -993,10 +996,11 @@ kept for future experiments and exist in the study file only.
       entropy: "raw"     # in an AES study; a raw study needs no such line
   ```
 
-  The plan compares each quantum arm with the same-route controls of its
-  path and observer mode (`cards/arm_roles.py`): a raw quantum arm with its
-  keyed `prng_resample` or `prng_markov` arms, and two of one kind on
-  different seeds are its seed-against-seed check. An arm without a seed is
+  The plan compares the quantum arms of a path with the same-route controls
+  of that path and observer mode (`cards/arm_roles.py`): raw quantum arms
+  with their keyed `prng_resample` or `prng_markov` arms. Two controls of
+  one kind on different seeds are replicate arms, and so are two quantum
+  arms; the check of replicate arms compares them. An arm without a seed is
   run and stored, and no comparison of the plan uses it.
   What the box needs for it is under DEP-3 below.
 
@@ -1143,12 +1147,19 @@ verdict no outcome can reach), the page reports:
   written into the study file by hand), and a judge that is sent a
   temperature other than 0.
 - **Too few prompts for the control.** An outcome whose eval has fewer
-  prompts than the seed-against-seed control is asked for blocks the launch:
-  "with 8 prompts it is not certain that the seed-against-seed control can
+  prompts than the check of replicate arms is asked for blocks the launch:
+  "with 4 prompts it is not certain that the check of replicate arms can
   fail, so the analysis does not count it as passed and the outcome could
-  only come out invalid. At least 10 prompts are needed." Where an eval has
+  only come out invalid. At least 5 prompts are needed." Where an eval has
   no more prompts, the warning on its sample size names the repetitions (k)
   that would make them enough.
+- **No replicate arms.** A comparison with one quantum arm and one control
+  seed (a smoke test) has no two arms that should agree, so the check of
+  replicate arms cannot be made and every outcome that decides the study
+  resolves to invalid. The setup says so in a warning and does not block,
+  and the pre-registration states it in its summary. Such a study tests the
+  pipeline. With several quantum arms and one control seed the warning
+  recommends a second seed.
 - **A token-level outcome with no data planned.** A study that decides on
   one of the two token-level tests and selects no eval with a prompt list of
   its own plans no data for that outcome. This blocks the launch; the way

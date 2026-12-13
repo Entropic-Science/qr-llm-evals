@@ -6,6 +6,42 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- A comparison may hold any number of quantum arms and of control seeds, and
+  three tests decide a hypothesis of a study with a `design` or a
+  `conditioning` block (decision matrix version 2, `comparison_version: 2`
+  in the plan). The source test holds all the quantum arms against all the
+  controls and permutes the arm labels within a prompt, which is exact under
+  the null hypothesis; a binary outcome is tested the same way and the
+  McNemar test is gone from such a study. The negative control is one check
+  of replicate arms for each hypothesis: the largest gap between two arms of
+  one source (two seeds of a control, two quantum arms), with one Holm
+  family over the checks. The gap of every pair is reported with its
+  interval and without a p-value. Completeness counts the arm with the
+  fewest values. A plan registered under matrix version 1 is refused; a
+  study with neither block keeps its plan and its bytes.
+- A designed study is no longer refused for having more than one quantum arm
+  or fewer than two control seeds. One quantum arm and one control seed (a
+  smoke test) is a valid study that can confirm nothing: every hypothesis
+  resolves to invalid, its pre-registration says so, and the setup warns
+  (`compare.no_replicates`) without blocking. The setup's comparison panel
+  sets the number of quantum arms (1 to 5) and takes one control seed.
+- `schedule_times` reports the waves of a matched set (next entries): for
+  each arm and for each side the share of replies sent in a later wave and
+  how long after the first reply of their set the replies started, and the
+  time the waves stood in line for a card. The designed pre-registration
+  states the waves this study's sets are sent in, and says so where the
+  controls are too few to be split like the quantum arms.
+- Sample-size ratings follow the number of arms: the variance bound is
+  (range / 2) · √(1 / (k · told cells · q) + 1 / (k · told cells · c)) in a
+  study with a `conditioning` block, where the told cell is part of a
+  control's seed, and the two floors of prompts follow the labellings and
+  the relabellings of a prompt. The designed template now runs the
+  self-referential probe at its own k = 20.
+- The two tables that repeat the headline results without some replies
+  (`headline_without_frozen`, `headline_without_fallback_replies`) leave out
+  an outcome that is one value over several replies of a prompt: its value
+  was computed with the replies that are set aside and cannot be computed
+  again without them. Each table names the outcomes it left out.
 - The fallback rule (checks version 5). In a study with a `design` or a
   `conditioning` block, a completed reply whose own token records show more
   than 1% of its tokens drawn from the engine's fallback source is set aside

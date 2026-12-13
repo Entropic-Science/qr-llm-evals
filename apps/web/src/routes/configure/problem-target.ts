@@ -16,6 +16,7 @@ export function problemPath(problem: Problem): string | undefined {
   if (card !== null && problem.path === TOKEN_LIMIT_PATH) return `cards.${card}.max_tokens`;
   switch (problem.code) {
     case "compare.no_cell": return "roster.cells";
+    case "compare.no_replicates": return "roster.seeds";
     case "compare.too_few_seeds": return "roster.seeds";
     // Same-route controls are chosen with the kind of control run.
     case "compare.in_engine_control": return "roster.control";

@@ -3,7 +3,7 @@ import fixture from "../../../../packages/contracts/fixtures/design.json";
 import studyOneJson from "../../../../packages/contracts/fixtures/study1.json";
 import { parseStudyConfig, studyTemplate, type WizardStudyConfig } from "./config-store";
 import { REGISTRY_CODES, armContradictions, hasErrors, loadRefusals, problems, problemsFor, type Problem, type StepId } from "./problems";
-import { applyRoster, rosterFromArms, withEpsilon, type Roster } from "./roster";
+import { applyRoster, rosterFromArms, withEpsilon, withQuantumCount, type Roster } from "./roster";
 
 interface Case { name: string; config: WizardStudyConfig; problems: { code: string; severity: string; message: string; step_id: string; node_id: string }[] }
 const cases = fixture.cases as unknown as Case[];
@@ -105,9 +105,31 @@ describe("problems, one case per code", () => {
     expect(problem).toMatchObject({ severity: "error", message: "Tick at least one model and sampling preset.", stepId: "compare", nodeId: "study" });
   });
 
-  it("compare.too_few_seeds", () => {
-    const problem = find(study(withArms((arms) => arms.filter((arm) => arm.id !== "prng_uniform_7" && arm.id !== "prng_uniform_42"))), "compare.too_few_seeds");
-    expect(problem).toMatchObject({ severity: "error", message: "Each comparison needs at least 2 control seeds.", stepId: "compare", nodeId: "deck:qr-llm/creative" });
+  it("compare.no_replicates: one quantum arm and one control seed warn and do not block", () => {
+    const smoke = study(withArms((arms) => arms.filter((arm) => arm.id !== "prng_uniform_7" && arm.id !== "prng_uniform_42")));
+    const problem = find(smoke, "compare.no_replicates");
+    expect(problem).toMatchObject({
+      severity: "warning",
+      message: "qr-llm · creative has one quantum arm and one control seed, so no two arms are replicates of one another. The check of replicate arms cannot be made, and every outcome that decides the study resolves to invalid. Such a study tests the pipeline and can confirm nothing. Add a control seed or a quantum arm.",
+      stepId: "compare",
+      nodeId: "deck:qr-llm/creative",
+    });
+    expect(codes(smoke)).not.toContain("compare.too_few_seeds");
+    expect(hasErrors(problems(smoke, cards))).toBe(false);
+  });
+
+  it("compare.too_few_seeds: one control seed beside several quantum arms", () => {
+    const config = study((base) => withArms((arms) => arms.filter((arm) => arm.id !== "prng_uniform_7" && arm.id !== "prng_uniform_42"))(withRoster((roster) => withQuantumCount(roster, 3))(base)));
+    const problem = find(config, "compare.too_few_seeds");
+    expect(problem).toMatchObject({
+      severity: "warning",
+      message: "qr-llm · creative has one control seed. Its quantum arms are checked against one another, and no two seeds of the control are: a difference that comes from the seed could not be told from the source. Two control seeds are recommended.",
+      stepId: "compare",
+      nodeId: "deck:qr-llm/creative",
+    });
+    expect(codes(config)).not.toContain("compare.no_replicates");
+    // Three quantum arms and three control seeds, the full study's shape, have nothing to say here.
+    expect(codes(study(withRoster((roster) => withQuantumCount(roster, 3))))).toEqual([]);
   });
 
   it("compare.custom_arms", () => {
@@ -184,11 +206,11 @@ describe("problems, one case per code", () => {
   });
 
   it("design.below_floor, cleared by using the recommended prompts", () => {
-    const config = study(withItems(PROBE.card_id, 6));
+    const config = study(withItems(PROBE.card_id, 3));
     const problem = find(config, "design.below_floor");
     expect(problem).toMatchObject({
       severity: "error",
-      message: "Experience-claim rate: 6 prompts cannot reach significance at any effect size. At least 7 are needed.",
+      message: "Experience-claim rate: 3 prompts cannot reach significance at any effect size. At least 4 are needed.",
       stepId: "design",
       nodeId: "card:self_referential_probe",
     });
@@ -196,33 +218,37 @@ describe("problems, one case per code", () => {
     expect(problems(problem.fix!.apply(config, cards), cards)).toEqual([]);
   });
 
-  it("design.control_below_floor: enough prompts for the test, too few for the seed-against-seed control", () => {
-    // Eight prompts reach significance in a family of three. They are fewer than the control of nine seed
-    // pairs is asked for: below ten it is not certain that a pair could fail, so the analysis does not take it.
-    const config = study(withItems(PROBE.card_id, 8));
+  it("design.control_below_floor: enough prompts for the test, too few for the check of replicate arms", () => {
+    // Four prompts reach significance in a family of three. They are fewer than the check of three control
+    // seeds is asked for: below five it is not certain that it could fail, so the analysis does not take it.
+    const config = study(withItems(PROBE.card_id, 4));
     expect(codes(config)).not.toContain("design.below_floor");
     const problem = find(config, "design.control_below_floor");
     expect(problem).toMatchObject({
       severity: "error",
-      message: "Experience-claim rate: with 8 prompts it is not certain that the seed-against-seed control can fail, so the analysis does not count it as passed and the outcome could only come out invalid. At least 10 prompts are needed.",
+      message: "Experience-claim rate: with 4 prompts it is not certain that the check of replicate arms can fail, so the analysis does not count it as passed and the outcome could only come out invalid. At least 5 prompts are needed.",
       stepId: "design",
       nodeId: "card:self_referential_probe",
     });
     expect(problem.fix?.label).toBe("Use recommended");
     expect(problems(problem.fix!.apply(config, cards), cards)).toEqual([]);
-    expect(codes(study(withItems(PROBE.card_id, 10)))).not.toContain("design.control_below_floor");
+    expect(codes(study(withItems(PROBE.card_id, 5)))).not.toContain("design.control_below_floor");
   });
 
   it("design.insufficient names the repetitions that would do where the eval has no more prompts", () => {
-    const problem = only(problems(named("fewer_repetitions"), cards).filter((item) => item.message.includes("With k")), "design.insufficient");
-    expect(problem.message).toBe("Experience-claim rate: 30 prompts detect ≥ 0.082; ±0.05 needs 81. With k = 27, the 30 prompts of the eval are enough.");
+    // Two comparisons with other numbers of control seeds: each names the repetitions its own prompts need.
+    const messages = problems(named("fewer_repetitions"), cards).filter((item) => item.code === "design.insufficient" && item.message.includes("With k")).map((item) => item.message);
+    expect(messages).toEqual([
+      "Experience-claim rate: 30 prompts detect ≥ 0.067; ±0.05 needs 54. With k = 20, the 30 prompts of the eval are enough.",
+      "Experience-claim rate: 30 prompts detect ≥ 0.071; ±0.05 needs 61. With k = 21, the 30 prompts of the eval are enough."
+    ]);
   });
 
   it("design.control_not_rated and design.study_absence_unreachable, only for a claim of absence", () => {
     const config = named("equivalence_claim");
     const found = problems(config, cards);
     expect(found.filter((problem) => problem.code === "design.control_not_rated").map((problem) => problem.message)).toEqual([
-      "'Equivalent' on Experience-claim rate needs the biased arm to move it by at least 0.060. Whether a sampler bias of ε = 0.10 does that is not known before the run.",
+      "'Equivalent' on Experience-claim rate needs the biased arm to move it by at least 0.066. Whether a sampler bias of ε = 0.10 does that is not known before the run.",
       "'Equivalent' on MEQ-30 total needs the biased arm to move it by at least 0.072. Whether a sampler bias of ε = 0.10 does that is not known before the run.",
     ]);
     expect(only(found, "design.study_absence_unreachable")).toMatchObject({
@@ -239,7 +265,7 @@ describe("problems, one case per code", () => {
     const problem = find(config, "design.too_many_tests");
     expect(problem).toMatchObject({
       severity: "error",
-      message: "30 tests with 40 seed-pair controls at α = 0.005 need more permutations than the harness runs. Remove outcomes, comparisons or control seeds.",
+      message: "30 tests with 30 checks of replicate arms at α = 0.005 need more permutations than the harness runs. Remove outcomes, comparisons or arms.",
       nodeId: "family",
     });
     const fixed = problem.fix!.apply(config, cards);
@@ -324,8 +350,8 @@ describe("problems, one case per code", () => {
   });
 
   it("design.insufficient offers the repetitions that make the eval's prompts enough, where it has no more prompts", () => {
-    // Fewer repetitions than the template's on the probe: its 30 prompts are all it has.
-    const halved = study((config) => ({ ...config, cards: config.cards.map((selection) => (selection.card_id === PROBE.card_id ? { ...selection, overrides: { ...selection.overrides, k: 10 } } : selection)) }));
+    // Fewer repetitions than the eval's own on the probe, at the strictest level: its 30 prompts are all it has.
+    const halved = study((config) => withDesign({ alpha: 0.005 })({ ...config, cards: config.cards.map((selection) => (selection.card_id === PROBE.card_id ? { ...selection, overrides: { ...selection.overrides, k: 10 } } : selection)) }));
     const problem = find(halved, "design.insufficient");
     expect(problem.message).toMatch(/needs \d+\. With k = 24, the 30 prompts of the eval are enough\.$/);
     expect(problem.fix?.label).toBe("Use k = 24");
@@ -340,7 +366,9 @@ describe("problems, one case per code", () => {
     for (const row of rows) {
       const promised = Number(row.fix!.label.slice("Use k = ".length));
       expect(row.message).toContain(`With k = ${promised}, the 30 prompts of the eval are enough.`);
-      expect(row.fix!.apply(two, cards).cards.find((selection) => selection.card_id === PROBE.card_id)?.overrides?.k).toBe(promised);
+      // The eval's own k is stored as no override.
+      const own = cards.find((card) => card.id === PROBE.card_id)?.k ?? null;
+      expect(row.fix!.apply(two, cards).cards.find((selection) => selection.card_id === PROBE.card_id)?.overrides?.k ?? own).toBe(promised);
     }
   });
 
@@ -589,7 +617,7 @@ describe("the cross-references the server checks", () => {
     expect(loadRefusals(null).length).toBeGreaterThan(0);
   });
 
-  it("names a comparison whose roles are filled twice: control runs on one seed, two quantum arms, two arms at the registered ε", () => {
+  it("names a comparison whose roles are filled twice: control runs on one seed, two arms at the registered ε", () => {
     const sameSeed = study(withArms((arms) => arms.map((arm) => (arm.id === "prng_uniform_7" ? { ...arm, study_seed: 1 } : arm))));
     expect(find(sameSeed, "compare.repeated_control_seed")).toMatchObject({
       severity: "error", message: "Two control runs of qr-llm · creative use the seed 1. Each control run needs a seed of its own.", nodeId: "deck:qr-llm/creative",
@@ -598,7 +626,8 @@ describe("the cross-references the server checks", () => {
     expect(codes(sameSeed)).not.toContain("compare.too_few_seeds");
 
     const twoQuantum = study(withArms((arms) => [...arms, { id: "qrng_again", model: "qr-llm", sampling: "creative", source: "qrng", deterministic: true }]));
-    expect(find(twoQuantum, "compare.quantum_arms").message).toBe("qr-llm · creative has 2 quantum arms that run unobserved (qrng_unsupervised, qrng_again). A comparison has exactly one.");
+    // Two quantum arms are two replicates of one side, not a role filled twice.
+    expect(problems(twoQuantum, cards).filter((problem) => problem.severity === "error")).toEqual([]);
 
     const twoBiased = study((base) => withDesign({ sensitivity_epsilon: 0.1 })(withArms((arms) => [
       ...arms.map((arm) => (arm.epsilon === 0.1 ? { ...arm, availability: "available" as const, unavailable_reason: null } : arm)),
@@ -621,13 +650,18 @@ describe("the cross-references the server checks", () => {
   it("asks none of the roles of a study on the built-in plan, and does not block it for a comparison the server does not ask of it", () => {
     const legacy = study((config) => ({ ...config, design: null }));
     const oneSeed = withArms((arms) => arms.filter((arm) => arm.id !== "prng_uniform_7" && arm.id !== "prng_uniform_42"))(legacy);
-    expect(find(oneSeed, "compare.too_few_seeds").severity).toBe("warning");
+    // The template registers its entropy, so it is told that it has no replicate arms; a study with neither
+    // block is told what it always was.
+    expect(find(oneSeed, "compare.no_replicates").severity).toBe("warning");
+    expect(find({ ...oneSeed, conditioning: null }, "compare.too_few_seeds")).toMatchObject({ severity: "warning", message: "Each comparison needs at least 2 control seeds." });
     const noQuantum = withArms((arms) => arms.filter((arm) => arm.source !== "qrng"))({ ...legacy, supervised: null });
     expect(find(noQuantum, "compare.no_cell").severity).toBe("warning");
     expect(hasErrors(problems(oneSeed, cards))).toBe(false);
     expect(hasErrors(problems(noQuantum, cards))).toBe(false);
-    // With a design block both block, as the server refuses them; and a study with no arm at all is refused whatever its plan.
-    expect(find(withArms((arms) => arms.filter((arm) => arm.id !== "prng_uniform_7" && arm.id !== "prng_uniform_42"))(study()), "compare.too_few_seeds").severity).toBe("error");
+    // With a design block a missing comparison blocks, as the server refuses it; one control seed never does;
+    // and a study with no arm at all is refused whatever its plan.
+    expect(find(withArms((arms) => arms.filter((arm) => arm.source !== "qrng"))({ ...study(), supervised: null }), "compare.no_cell").severity).toBe("error");
+    expect(find(withArms((arms) => arms.filter((arm) => arm.id !== "prng_uniform_7" && arm.id !== "prng_uniform_42"))(study()), "compare.no_replicates").severity).toBe("warning");
     expect(find({ ...legacy, arms: [] }, "compare.no_cell").severity).toBe("error");
   });
 });

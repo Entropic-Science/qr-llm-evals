@@ -10,7 +10,11 @@
 This study compares hardware quantum-random token sampling with seeded pseudo-random sampling on matched prompts. It registers {{ n_hypotheses }} confirmatory {{ 'hypothesis' if n_hypotheses == 1 else 'hypotheses' }}: {{ n_outcomes }} {{ 'outcome' if n_outcomes == 1 else 'outcomes' }}, tested in {{ n_cells }} model and sampling {{ 'comparison' if n_cells == 1 else 'comparisons' }}. A script resolves each hypothesis to exactly one verdict under the decision rules below, and nothing else in the analysis decides the study.
 
 {% if design.claim == 'difference_or_equivalence' %}The study registers two claims. The first is that the two sources differ on an outcome. The second is that they do not differ by more than a margin fixed in this document. The second claim is made only where the equivalence test passes and a sampler deliberately biased by ε = {{ levels.epsilon | md }} was detected on the same outcome.{% else %}The study registers one claim: that the two sources differ on an outcome. Where no difference is detected the verdict is inconclusive. This design cannot show that the two sources are the same.{% endif %} Neither consciousness nor an observer influence is assumed or established by the design.
-
+{% if all_without_check %}
+**This study can confirm nothing.** Every comparison of it has one quantum arm and one control. A hypothesis is trusted only where arms that should be replicates of one another (two seeds of the control, or two quantum arms) were shown to agree, and this study has no such arms. The check of replicate arms therefore cannot be made, and every hypothesis resolves to invalid (decision rules, row 3), whatever the data show. The study tests the pipeline from registration to report.
+{% elif without_check %}
+The following hypotheses belong to a comparison with one quantum arm and one control, which has no arms that are replicates of one another. Their check of replicate arms cannot be made, so they resolve to invalid (decision rules, row 3), whatever the data show: {{ without_check | md }}.
+{% endif %}
 Publish this Markdown and its separately displayed SHA-256 **before the full run**. Generating this document is not a timestamped public registration or proof of prior publication. This export is a draft wherever pins or readiness evidence are missing.
 {% for warning in warnings %}
 - **Validity warning:** {{ warning | md }}
@@ -18,7 +22,9 @@ Publish this Markdown and its separately displayed SHA-256 **before the full run
 
 ## Hypotheses
 
-Each hypothesis is stated as the alternative. Its null is that quantum and seeded pseudo-random sampling do not differ on the outcome in that comparison. There is one hypothesis per confirmatory outcome and per (model, sampling) comparison; models and sampling presets are never pooled. The significance level is α = {{ levels.alpha | md }} across all of them together.
+Each hypothesis is stated as the alternative. Its null is that quantum and seeded pseudo-random sampling do not differ on the outcome in that comparison: the replies of the arms to a prompt are then exchangeable. A comparison holds all of its quantum arms against all of its control arms. The quantum arms of a comparison are replicates of one another (the same model, sampling and pipeline, and no seed), and so are its control arms, which differ in their seed alone. There is one hypothesis per confirmatory outcome and per (model, sampling) comparison; models and sampling presets are never pooled, and no hypothesis is about a single quantum arm. The significance level is α = {{ levels.alpha | md }} across all of them together.
+
+Three tests decide a hypothesis, and nothing else in the analysis decides anything: a test of difference, a test of equivalence where a margin is registered, and one check that the replicate arms agree. Every other number of the report is an estimate with its interval.
 
 Every other endpoint of the selected evals is exploratory. Where the harness computes it, it is reported with an effect size and an interval; an endpoint the harness does not compute is reported as unavailable. An exploratory endpoint is not corrected for multiple testing and decides nothing.
 {% for row in hypotheses %}
@@ -26,7 +32,7 @@ Every other endpoint of the selected evals is exploratory. Where the harness com
 
 - **Statement:** {{ row.plan.statement | md }}
 - **Outcome:** endpoint {{ row.plan.endpoint | md }} of eval card {{ row.plan.card_id | md }}.
-- **Comparison:** {{ row.quantum | md }} (quantum) against {{ row.compared_with | md }} {{ row.seeded | md }} (seeded pseudo-random).
+- **Comparison:** {{ row.side | md }} {{ row.quantum | md }} (quantum) against {{ row.side | md }} {{ row.seeded | md }} (seeded pseudo-random).
 - **Test:** {{ row.test | md }}; {{ row.sided | md }}.
 - **Equivalence margin:** {{ row.margin | md }}.
 - **Planned data:** {{ row.planned | md }}.
@@ -46,28 +52,35 @@ Terms used in the conditions:
 - **alpha** is {{ levels.alpha | md }}, the significance level of the study.
 - **pD** is the p-value of the hypothesis's difference test after Holm–Bonferroni correction over every confirmatory hypothesis ({{ design.families.difference }} in this study). A hypothesis whose comparison could not be computed keeps its place in the family at p = 1.
 - **pE** is the p-value of the equivalence test against the registered margin, after Holm–Bonferroni correction over every hypothesis that has a margin ({{ design.families.equivalence }} in this study).
-- **Planned pairs analysed** is, for a paired test, the complete pairs divided by the planned pairs. For a test on pooled tokens it is the generations present in the arm that has the fewest, divided by the generations planned per arm. A generation is present for the MMD test when its tokens were recorded, and for the KS test when they were recorded with the cumulative probabilities that test is computed from. The threshold is {{ levels.min_completeness | md }}.
+- **Planned pairs analysed** is counted on the arm of the comparison that has the fewest. For a paired test it is the matched sets in which that arm has a value, divided by the planned matched sets: an arm that lost a tenth of its values fails the condition, and several arms that each lost a few do not fail it together. For a test on pooled tokens it is the generations present in that arm, divided by the generations planned per arm. A generation is present for the MMD test when its tokens were recorded, and for the KS test when they were recorded with the cumulative probabilities that test is computed from. The threshold is {{ levels.min_completeness | md }}.
 - **The claim includes equivalence** {{ 'in this study.' if design.claim == 'difference_or_equivalence' else 'in no hypothesis of this study, which registers a claim of difference only.' }}
-- **The seed-vs-seed control** and **the positive control** are defined under Controls below.
+- **The check of replicate arms** and **the positive control** are defined under Controls below.
 
 In a result sentence, {label} stands for the name of the outcome, {margin} for its registered margin, {epsilon} for the ε of the positive control with two decimals, and {reason_text} for the text of the reason that row 7 records:
 {% for row in reason_texts %}
 - {{ row.reason | md }}: {{ row.text | md }}
 {%- endfor %}
 
-Whether the estimate is larger than every seed-against-seed difference of its comparison is reported beside each verdict. It is not a condition.
+Whether the estimate is larger than every gap between two replicate arms of its comparison is reported beside each verdict. It is not a condition.
 
 ### Controls
 
-**Negative control (seed against seed).** Two runs of the same pseudo-random generator on different seeds must not differ. Every seed pair of a comparison is tested on each hypothesis's own outcome with that hypothesis's test. The control passes for a hypothesis when every one of its pairs was computed and none has a p-value below alpha after Holm–Bonferroni correction over every seed-pair test of the study ({{ design.families.negative_control }} in all). A failed or missing control makes the hypothesis invalid (row 3). So does a control that is not accepted as one that could have failed. That is a seed pair whose paired test had fewer prompts than the floor stated in the Sample size section, or whose permutation test ran too few permutations to return a p-value below the corrected level. Such a control says nothing about the seeds. The decision matrix calls it a control that could not have failed, and the reason recorded is then negative\_control\_cannot\_fail.
+**Negative control (the check of replicate arms).** Arms that ran the same pipeline on the same source must not differ by more than chance: two control arms on different seeds, and two quantum arms. If they do, something other than the source moved the outcome (a seed, a card, the moment, the engine), the arms of a prompt were not exchangeable, and the difference test means nothing. The check is the premise of that test, and it is one test for each hypothesis, not one for each pair of arms.
 
-**Positive control (biased sampler).** {% if levels.epsilon %}A seeded arm whose sampler is deliberately biased by ε = {{ levels.epsilon | md }} is compared with the seeded arms on each hypothesis's own outcome with that hypothesis's test. It is detected when its uncorrected p-value is below alpha. A hypothesis resolves to equivalent only where it was detected (row 6). The sample-size ratings do not cover this comparison. For each hypothesis that can resolve to equivalent, the list below states how far the biased arm must move the outcome to be detected with {{ levels.power | md }} power under the worst-case variance. How far a sampler bias of ε = {{ levels.epsilon | md }} moves an outcome is not known before the run, so whether the control will be detected is not rated. Where it is not detected, the hypothesis is inconclusive, not equivalent.{% else %}This study registers none, so no hypothesis can resolve to equivalent.{% endif %}
+For a paired outcome the statistic is the largest gap between two arms of the same source, over both sources. The gap of two arms is the mean, over the matched sets in which both have a value, of the difference of their values within the set; only differences within a set enter, so a missing value cannot let a difference between prompts into a gap. The null distribution comes from relabelling the arms within their source, independently for each prompt and applied to all its sets, and taking the largest gap again. For a test on pooled tokens (KS, MMD) each pair of replicate arms is compared with the hypothesis's own test, and the check is the smallest of those p-values multiplied by the number of pairs.
+
+The check passes for a hypothesis when it was computed and its p-value is not below alpha after Holm–Bonferroni correction over the checks of all hypotheses ({{ design.families.negative_control }} in this study). A failed or missing check makes the hypothesis invalid (row 3); a comparison with one arm on each side has no replicate arms, so its check is missing. A check that is not accepted as one that could have failed also makes the hypothesis invalid. That is a check whose paired test had fewer prompts than the floor stated in the Sample size section, or whose permutation test ran too few permutations to return a p-value below the corrected level. Such a check says nothing about the arms. The decision matrix calls it a control that could not have failed, and the reason recorded is then negative\_control\_cannot\_fail.
+
+The gap of every pair of replicate arms is reported beside the check, with its interval and without a p-value, so that a reader can see which arm it was. No rule reads a single gap.
+
+**Positive control (biased sampler).** {% if levels.epsilon %}A seeded arm whose sampler is deliberately biased by ε = {{ levels.epsilon | md }} is compared with the control arms on each hypothesis's own outcome with that hypothesis's test. It is detected when its uncorrected p-value is below alpha. A hypothesis resolves to equivalent only where it was detected (row 6). The sample-size ratings do not cover this comparison. For each hypothesis that can resolve to equivalent, the list below states how far the biased arm must move the outcome to be detected with {{ levels.power | md }} power under the worst-case variance. How far a sampler bias of ε = {{ levels.epsilon | md }} moves an outcome is not known before the run, so whether the control will be detected is not rated. Where it is not detected, the hypothesis is inconclusive, not equivalent.{% else %}This study registers none, so no hypothesis can resolve to equivalent. Without a positive control nothing shows that the outcomes of this study can move with the sampler at all: a result that is not significant may mean that the sources do not differ, or that the outcome would not have shown it if they did.{% endif %}
 {% for row in controls %}
 **{{ row.cell | md }}** ({{ row.hypotheses | md }})
 
-- **Quantum arm:** {{ row.quantum | md }}
-- **Seeded arms:** {{ row.seeded | md }}
-- **Seed pairs:** {{ row.negative | md }}
+- **Quantum arms:** {{ row.quantum | md }}
+- **Control arms:** {{ row.seeded | md }}
+- **Pairs of replicate arms:** {{ row.negative | md }}
+- **Check of replicate arms:** {{ row.check | md }}
 - **Positive control:** {{ row.positive | md }}
 {%- if row.shifts %}
 - **Shift the positive control must produce:** {{ row.shifts | md }}
@@ -87,9 +100,11 @@ In this study verdict 4 cannot occur, because the following cannot resolve to eq
 {% endif %}
 ## Sample size
 
-The prompt is the unit of analysis of a paired test. Repetitions (k) sharpen the value of each prompt and add no units. {{ told_cells[0] }} With {{ design.families.difference }} difference {{ 'test' if design.families.difference == 1 else 'tests' }} at α = {{ levels.alpha | md }}, a paired test on fewer than {{ levels.n_floor }} prompts cannot reach significance at the first step of the correction, whatever the effect. Every number below was computed before any data existed, at the first and strictest step of the Holm–Bonferroni correction.
-{% if control_floor is not none %}
-The seed-against-seed control has a floor of its own. It is corrected over {{ design.families.negative_control }} {{ 'test' if design.families.negative_control == 1 else 'tests' }}, so a seed pair fails only at a p-value below α / {{ design.families.negative_control }}. A paired test on n prompts has no exact p-value below 2 / 2ⁿ. From {{ control_floor }} prompts on, that smallest p-value is at most half the level a seed pair must reach. With fewer prompts it is not certain that two seeds that differ as much as the outcome allows would fail the control, so the harness does not accept such a control: a seed pair of a paired test on fewer than {{ control_floor }} prompts counts as a control that could not have failed, and the hypothesis is invalid (row 3). {% if below_control_floor %}In this study the following plan fewer prompts than that and can only resolve to invalid: {{ below_control_floor | md }}.{% elif paired_count %}Every paired hypothesis of this study plans at least that many.{% else %}This study has no paired hypothesis.{% endif %} No number of prompts below this floor is rated above insufficient or recommended.
+The prompt is the unit of analysis of a paired test. Repetitions (k), told cells and further arms of a side sharpen the value of each prompt and add no units. {% if told_in_seed %}The told condition is part of a control arm's seed, so the told cells of a seeded run are draws of their own, as they are on a quantum arm, and the variance bound counts them alike on both sides.{% else %}Told cells sharpen it on the quantum side only: the told cells of a seeded run share one seed for each prompt and repetition, so the variance bound counts them as one value on the control side.{% endif %} Every number below was computed before any data existed, at the first and strictest step of the Holm–Bonferroni correction.
+{% if paired_count %}
+A comparison of q quantum arms with c control arms has C(q + c, q) labellings of a prompt, so the permutation test on n prompts has no two-sided p-value below 2 / C(q + c, q)ⁿ. With {{ design.families.difference }} difference {{ 'test' if design.families.difference == 1 else 'tests' }} at α = {{ levels.alpha | md }}, a paired test cannot reach significance at the first step of the correction, whatever the effect, on fewer prompts than these: {{ n_floors | md }}.
+{% endif %}{% if control_floors %}
+The check of replicate arms has a floor of its own. It is corrected over {{ design.families.negative_control }} {{ 'check' if design.families.negative_control == 1 else 'checks' }}, so it fails only at a p-value below α / {{ design.families.negative_control }}. The arms of a prompt can be relabelled within their sources in q! · c! ways, and the same relabelling of every prompt leaves the largest gap as it is, so on n prompts the check has no exact p-value below (q! · c!)¹⁻ⁿ. The floor is one prompt above the fewest at which that smallest p-value is below the level the check must reach; for the paired hypotheses of this study it is: {{ control_floors | md }}. With fewer prompts it is not certain that arms that differ as much as the outcome allows would fail the check, so the harness does not accept such a check: it counts as a control that could not have failed, and the hypothesis is invalid (row 3). {% if below_control_floor %}In this study the following plan fewer prompts than that and can only resolve to invalid: {{ below_control_floor | md }}.{% else %}Every paired hypothesis of this study plans at least that many.{% endif %} No number of prompts below this floor is rated above insufficient or recommended.
 {% endif %}
 | ID | Outcome | Model · sampling | Planned | Rating | Smallest difference detected with {{ levels.power | md }} power | Prompts recommended |
 |---|---|---|---|---|---|---|
@@ -98,13 +113,13 @@ The seed-against-seed control has a floor of its own. It is corrected over {{ de
 {% endfor %}
 Worst-case variance, no prompt-by-source heterogeneity; true power may be lower.
 
-{{ told_cells[1] }}
+The variance bound is (range / 2) · √(1 / (k · told cells · q) + 1 / (k · {{ 'told cells' if told_in_seed else '1' }} · c)) for q quantum arms and c control arms: it takes every reply of a quantum arm as independent and {% if told_in_seed %}every reply of a control arm as a draw of its own seed{% else %}counts the told cells of a seeded run as one value{% endif %}. Under those two facts it is the largest variance a bounded outcome can have.
 
 The recommended number of prompts gives {{ levels.power | md }} power for a difference as large as the margin, or for a difference of {{ levels.reference_effect | md }} standard deviations where the outcome has no margin in its own units. The ratings mean:
 
 - **sufficient**: at least {{ levels.power | md }} power for a difference as large as the registered margin, under the largest variance a bounded outcome can have.
 - **marginal**: at least {{ levels.marginal_power | md }} power at the margin. For an outcome without a margin in its own units: a detectable difference of at most {{ levels.reference_effect | md }} standard deviations. Such an outcome is never rated sufficient.
-- **insufficient**: less than that, or too few prompts to reach significance at all, or fewer prompts than the seed-against-seed control is asked for, as stated above.
+- **insufficient**: less than that, or too few prompts to reach significance at all, or fewer prompts than the check of replicate arms is asked for, as stated above.
 - **unknown**: the test runs on pooled tokens and has no closed-form power.
 
 A rating is not a verdict and changes no decision rule. With an insufficient or unknown rating, an inconclusive result is likely even if the sources differ.
@@ -195,7 +210,7 @@ These are **planned full-suite** estimates, including unavailable cards/arms for
 
 {{ plan.stopping_rule | md }} {{ plan.exclusion_rule | md }}
 
-Missing paired data are not imputed; report denominators and exclusions per arm/card and restrict paired analyses to complete matching units. A hypothesis with fewer than {{ levels.min_completeness | md }} of its planned data analysed is invalid, not negative. No silent retries that replace observed outcomes. Scheduling timers are advisory; every transition into running requires explicit host start/resume. A stopped run is labelled incomplete, not a completed negative finding. Paid-for artifacts are retained or quarantined, never deleted.
+Missing paired data are not imputed; report denominators and exclusions per arm/card. A matched set enters a paired analysis when each side has at least one value in it, and the value of a side is the mean of the values its arms have there. A hypothesis with fewer than {{ levels.min_completeness | md }} of its planned data analysed is invalid, not negative. No silent retries that replace observed outcomes. Scheduling timers are advisory; every transition into running requires explicit host start/resume. A stopped run is labelled incomplete, not a completed negative finding. Paid-for artifacts are retained or quarantined, never deleted.
 
 The exclusion of error samples has one exception, stated under "Result checks" below: a sample whose attempt ended in an error, and which was generated again and completed after the host resumed the run, is analysed. A resume generates only samples that have no completed reply, so it replaces no observed outcome. A completed reply is generated again in one case only, the fallback rule stated there, and that rule reads no outcome.
 
@@ -247,7 +262,7 @@ Public by default: frozen config, preregistration, script-generated statistics/f
 
 ## Validity limits
 
-The consciousness/intention mechanism is a hypothesis, not an established physical fact. QRNG-vs-PRNG differences alone would not demonstrate that mechanism. Forward-pass nondeterminism, unequal compute/scheduling, observer selection and timing, prompt dependence, judge/embedding bias, evaluation awareness and told-source priming are nuisance factors. Equivalent sampling is a conditional engineering claim, not proof of quantum purity or of consciousness influence. Raw-logprob fallback does not recover post-truncation probabilities or PIT residuals. T0-a and T4-l require engine logs; T0-c is only partially available on API logprobs. A public render request does not verify the submitted readiness evidence. The sample-size ratings are bounds computed before the run, not achieved power. Within each eval on the harness's own runner the arms are interleaved in matched sets, in an order fixed by the registered hashes (see Schedule). Evals that run through Inspect are not interleaved, so for them a drift of the engine or of the entropy source during the run is not separated from the difference between the sources. {{ shared_cards }}
+The consciousness/intention mechanism is a hypothesis, not an established physical fact. QRNG-vs-PRNG differences alone would not demonstrate that mechanism. Forward-pass nondeterminism, unequal compute/scheduling, observer selection and timing, prompt dependence, judge/embedding bias, evaluation awareness and told-source priming are nuisance factors. Equivalent sampling is a conditional engineering claim, not proof of quantum purity or of consciousness influence. Raw-logprob fallback does not recover post-truncation probabilities or PIT residuals. T0-a and T4-l require engine logs; T0-c is only partially available on API logprobs. A public render request does not verify the submitted readiness evidence. The sample-size ratings are bounds computed before the run, not achieved power. Within each eval on the harness's own runner the arms are interleaved in matched sets, in an order fixed by the registered hashes (see Schedule). A set with more quantum arms than the entropy server has cards is sent in waves that hold both sources alike; the replies of a later wave start later than the first of their set, and the time report shows by how much on each side. Evals that run through Inspect are not interleaved, so for them a drift of the engine or of the entropy source during the run is not separated from the difference between the sources. The check of replicate arms compares arms that ran within the same matched sets, so it does not see a cause that acts on every arm of a source alike. {{ shared_cards }}
 
 ## Hashes and frozen inputs
 

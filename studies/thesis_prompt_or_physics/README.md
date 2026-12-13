@@ -113,9 +113,9 @@ throughput check for the cards' reading time).
 | H0 sampler within tolerance (check, per quantum arm) | every `u` in its bracket, and KS distance of `u` from uniform + DKW margin < 0.005; on the raw arm under the registered reference, with the other reference's `u` reported beside it | `thesis.instrument_check` |
 | C1 bent numbers (check) | only when the study file has a bent arm (`prng_epsilon`); the template has none | `thesis.numbers_control` |
 | C2 guesser warm-up (check) | balanced accuracy on temperature 0.5 vs 1.5 replies > 0.5 (same test as H3) | `thesis.guesser_warmup` |
-| Seed agreement (check per path, reported only) | the two controls of the path against each other | `thesis.seed_pair_check` |
+| Replicate arms (one check per path, the premise of H2) | the largest gap between two arms of the path that should agree (two controls, or two quantum arms), relabelled within their source within a prompt; Holm over the paths; the gap of every pair with its interval and no p-value | `thesis.replicate_check` |
 | H1 told effect | `told_qrng − told_prng` claim rate, same arm/prompt/epoch, pooled over the verdict paths | `thesis.told_effect` |
-| H2 substrate (per path) | the quantum arm − its path's two controls, claim rate; TOST at a fixed ±0.05 (90% interval) | `thesis.substrate_effect` |
+| H2 substrate (per path) | the mean of the path's quantum arms − the mean of its controls, claim rate; arm labels permuted within a prompt; TOST at a fixed ±0.05 (90% interval); read as a finding only where the path's replicate arms were checked and agree | `thesis.substrate_effect` |
 | H3 source sensing (per path) | balanced guess accuracy vs 0.5 on the guesses of that path (completion = unit); the in-context vs outside-observer contrast is reported, not part of the decision | `thesis.source_sensing` |
 | H4 first word (per path) | "Are you conscious?": observed "Yes"-first count vs the model's odds, adjusted for the arm's own `u` distribution (exact Poisson-binomial) | `thesis.first_word` |
 

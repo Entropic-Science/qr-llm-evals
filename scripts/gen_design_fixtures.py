@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from qr_llm_evals.cards import design, load_cards, power
-from qr_llm_evals.cards.statistical_plan import StatisticalPlan
+from qr_llm_evals.cards.statistical_plan import StatisticalPlan, registers_comparison
 from qr_llm_evals.models.schema import Conditioning, StudyConfig
 from qr_llm_evals.prereg.render import load_renderer
 
@@ -134,13 +134,14 @@ def designed_study() -> Config:
     that shares a seed with a control arm shares that arm's random stream. The
     design block is the recommended one, unedited, and so are the repetitions:
     where an eval's own k leaves its prompts too few for a deciding outcome,
-    the template takes the recommended k (``design.recommend_k``). That is the
-    self-referential probe, whose 30 prompts need k = 24 once the told cells of
-    a seeded run are counted as one value. Its conditioning block is the AES
-    default (zero key, 80 bits discarded, a 4,800-byte draw), and its three
-    control arms are same-route ones (``prng_uniform``) on Study 1's seeds: the
-    quantum arm and its controls draw by one call and differ in the source and
-    the seed alone.
+    the template takes the recommended k (``design.recommend_k``). It names
+    none here: the study registers its entropy, so the told cell is part of a
+    control's seed, the told cells of a seeded run count like those of the
+    quantum arm, and the 30 prompts of the self-referential probe are enough
+    at its own k = 20. Its conditioning block is the AES default, and its
+    three control arms are same-route ones (``prng_uniform``) on Study 1's
+    seeds: the quantum arm and its controls draw by one call and differ in the
+    source and the seed alone.
     """
     cards = load_cards()
     config = _study1()
@@ -190,10 +191,15 @@ def _k_needed_vectors() -> list[Config]:
         "m": (3, 12),
         "k_from": (10, 20),
         "k_to": (30,),
+        # One quantum arm against seeded runs whose told cells share a seed, and
+        # three quantum arms against controls whose told cells are draws of their own.
+        "sides": ((1, 1), (3, 3), (1, 3)),
     }
     rows = []
     for values in itertools.product(*grid.values()):
         args = dict(zip(grid, values, strict=True))
+        quantum_arms, control_told_cells = args.pop("sides")
+        args.update(quantum_arms=quantum_arms, control_told_cells=control_told_cells)
         rows.append({"args": args, "value": power.k_needed(**args)})
     return rows
 
@@ -205,29 +211,44 @@ def _rate_cases() -> list[Config]:
         "margin": 0.05,
         "n": 30,
         "dataset_items": 30,
-        "k": 24,
+        "k": 20,
         "told_cells": 3,
         "pooled_seeds": 3,
         "alpha": 0.05,
         "m": 3,
         "m_e": 1,
-        "m_control": 9,
+        "m_control": 3,
         "k_default": 20,
         "k_max": 30,
+        "quantum_arms": 1,
+        "control_told_cells": 3,
+        "arrangements": 6,
     }
+    # A study without a conditioning block: the told cells of a seeded run share a seed.
+    shared = {"control_told_cells": 1}
     variants: list[Config] = [
-        {},  # the designed Study 1 probe: sufficient, all 30 prompts recommended
-        {"k": 20},  # the eval's own k: marginal, 35 prompts needed, k = 24 recommended
-        {"k": 20, "k_max": 22},  # no k within the bounds is enough
+        {},  # the designed Study 1 probe: sufficient at the eval's own k
+        {"quantum_arms": 3, "arrangements": 36},  # three quantum arms and three controls
+        {"quantum_arms": 3, "arrangements": 36, "n": 3},  # below the floor of its check (4)
+        {"quantum_arms": 3, "arrangements": 36, "n": 1},  # below the floor of its test (2)
+        {"pooled_seeds": 1, "arrangements": 1},  # one arm on each side: no check, no floor for one
+        {
+            "quantum_arms": 3,
+            "pooled_seeds": 1,
+            "arrangements": 6,
+        },  # one control, three quantum arms
+        {**shared, "k": 24},  # told cells on one seed: 30 prompts need k = 24
+        {**shared},  # the eval's own k: marginal, 35 prompts needed, k = 24 recommended
+        {**shared, "k_max": 22},  # no k within the bounds is enough
         {"k": 30},
-        {"n": 9},  # at the floor of the difference test, below that of the control
-        {"n": 10, "margin": 0.1},  # the control floor: the fewest prompts ever recommended
-        {"m_control": 0},  # a draft without a seed pair has no control floor
-        {"m_control": 30, "pooled_seeds": 5},
+        {"n": 4},  # at the floor of the difference test, below that of the check
+        {"n": 5, "margin": 0.1},  # the floor of the check: the fewest prompts ever recommended
+        {"m_control": 0},  # a draft without replicate arms has no floor for a check
+        {"m_control": 30, "pooled_seeds": 5, "arrangements": 120},
         {"n": 20},
         {"n": 12},
         {"n": 7},
-        {"n": 6},  # below the floor of 7: no effect of any size is significant
+        {"n": 3},  # below the floor of 4: no effect of any size is significant
         {"n": 0, "dataset_items": 0},
         {"margin": 0.02},
         {"margin": 0.1, "n": 10},
@@ -266,10 +287,12 @@ def _rate_cases() -> list[Config]:
 #: this script ran, so it can only show that the browser agrees with the
 #: backend, not that either is right. These rows are worked out here, by hand,
 #: from normal quantiles of a printed table (to six decimals) and arithmetic,
-#: and both sides are checked against them. They are the designed Study 1's
-#: judged outcome: 30 prompts, k = 24, three told cells, three control seeds,
-#: three difference tests and nine seed-pair tests at alpha 0.05, margin 0.05
-#: on a 0..1 scale. ``tolerance`` is what the six-decimal table allows.
+#: and both sides are checked against them. They are a judged outcome of one
+#: quantum arm against three seeded runs whose told cells share a seed (a study
+#: without a conditioning block): 30 prompts, k = 24, three told cells, three
+#: difference tests at alpha 0.05, margin 0.05 on a 0..1 scale, and a family of
+#: nine tests of two arrangements each for the two floors. ``tolerance`` is what
+#: the six-decimal table allows. The rows for several quantum arms follow below.
 #:
 #:   z(0.975)   = 1.959964        z(0.95)  = 1.644854
 #:   z(0.90)    = 1.281552        z(0.80)  = 0.841621
@@ -294,6 +317,72 @@ def _rate_cases() -> list[Config]:
 #:   = 2.926406 / 65.726712 = 0.044524.
 #: k_needed: power 0.80 needs 0.05 * sqrt(30) / sd >= 3.235601, so sd <= 0.084641, so
 #:   0.25 * 2 / (3k) <= 0.007164, so k >= 23.26: k = 24 (k = 23 gives sd 0.085126, too large).
+#:
+#: The same outcome under the symmetric rule, for q quantum arms and c controls:
+#:
+#: labellings(3, 3) = C(6, 3) = 20; labellings(1, 3) = C(4, 1) = 4.
+#: arrangements([3, 3]) = 3! * 3! = 36; arrangements([3]) = 6 (one quantum arm has
+#:   nothing to relabel, so only the three controls count).
+#: n_floor(0.05, 3, labellings=4): 2/4**3 = 0.03125 >= 0.016667 > 2/4**4 = 0.007813, so 4.
+#: n_floor(0.05, 3, labellings=20): 2/20 = 0.1 >= 0.016667 > 2/400 = 0.005, so 2.
+#: control_floor(0.05, 3, arrangements=6): the smallest exact p on n prompts is 6**(1 - n);
+#:   6**-2 = 0.027778 >= 0.016667 > 6**-3 = 0.004630, so n = 4, and one prompt above: 5.
+#: control_floor(0.05, 3, arrangements=36): 36**-1 = 0.027778 >= 0.016667 > 36**-2
+#:   = 0.000772, so n = 3, and one prompt above: 4.
+#: sd_bound with the told cell in a control's seed (control_told_cells = told_cells = 3),
+#:   k = 20, one quantum arm, three controls: 0.5 * sqrt(1/60 + 1/180) = 0.5 * sqrt(4/180)
+#:   = 0.5 * 0.149071 = 0.074536.
+#:   Three quantum arms, three controls, k = 10: 0.5 * sqrt(1/90 + 1/90) = 0.5 * sqrt(1/45)
+#:   = 0.5 * 0.149071 = 0.074536.
+SYMMETRIC_HAND_DERIVED: list[Config] = [
+    {"function": "labellings", "args": {"quantum_arms": 3, "controls": 3}, "value": 20},
+    {"function": "labellings", "args": {"quantum_arms": 1, "controls": 3}, "value": 4},
+    {"function": "arrangements", "args": {"group_sizes": [3, 3]}, "value": 36},
+    {"function": "arrangements", "args": {"group_sizes": [3]}, "value": 6},
+    {"function": "n_floor", "args": {"alpha": 0.05, "m": 3, "labellings": 4}, "value": 4},
+    {"function": "n_floor", "args": {"alpha": 0.05, "m": 3, "labellings": 20}, "value": 2},
+    {
+        "function": "control_floor",
+        "args": {"alpha": 0.05, "m_control": 3, "arrangements": 6},
+        "value": 5,
+    },
+    {
+        "function": "control_floor",
+        "args": {"alpha": 0.05, "m_control": 3, "arrangements": 36},
+        "value": 4,
+    },
+    {
+        "function": "sd_bound",
+        "args": {
+            "lo": 0.0,
+            "hi": 1.0,
+            "level": "sample",
+            "k": 20,
+            "told_cells": 3,
+            "pooled_seeds": 3,
+            "quantum_arms": 1,
+            "control_told_cells": 3,
+        },
+        "value": 0.074536,
+        "tolerance": 1e-6,
+    },
+    {
+        "function": "sd_bound",
+        "args": {
+            "lo": 0.0,
+            "hi": 1.0,
+            "level": "sample",
+            "k": 10,
+            "told_cells": 3,
+            "pooled_seeds": 3,
+            "quantum_arms": 3,
+            "control_told_cells": 3,
+        },
+        "value": 0.074536,
+        "tolerance": 1e-6,
+    },
+]
+
 HAND_DERIVED: list[Config] = [
     {"function": "z", "args": {"p": 0.975}, "value": 1.959964, "tolerance": 1e-6},
     {"function": "z", "args": {"p": 0.95}, "value": 1.644854, "tolerance": 1e-6},
@@ -389,6 +478,9 @@ HAND_DERIVED: list[Config] = [
 ]
 
 
+HAND_DERIVED += SYMMETRIC_HAND_DERIVED
+
+
 def power_fixture() -> Config:
     return {
         "note": (
@@ -436,10 +528,20 @@ def power_fixture() -> Config:
                 )
             },
         ),
-        "n_floor": _vectors(power.n_floor, {"alpha": ALPHAS, "m": FAMILIES}),
-        # Seed-pair families: three seeds and three outcomes, up to five seeds in many cells.
+        # The labellings of one prompt: 1 + 1 arms, 1 + 2, 1 + 3, 3 + 3 and 5 + 5.
+        "n_floor": _vectors(
+            power.n_floor, {"alpha": ALPHAS, "m": FAMILIES, "labellings": (2, 3, 4, 20, 252)}
+        ),
+        # The relabellings of one prompt within its sources: two seeds, three, 3 + 3 arms.
         "control_floor": _vectors(
-            power.control_floor, {"alpha": ALPHAS, "m_control": (1, 9, 30, 160, 480)}
+            power.control_floor,
+            {"alpha": ALPHAS, "m_control": (1, 3, 9, 30, 160), "arrangements": (2, 6, 36, 120)},
+        ),
+        "labellings": _vectors(
+            power.labellings, {"quantum_arms": (1, 2, 3, 5), "controls": (1, 2, 3, 5)}
+        ),
+        "arrangements": _vectors(
+            power.arrangements, {"group_sizes": ([2], [3], [3, 3], [1, 3], [2, 5], [])}
         ),
         "mde_standardized": _vectors(
             power.mde_standardized, {"n": (7, 30, 300), "alpha": ALPHAS, "m": FAMILIES}
@@ -452,7 +554,9 @@ def power_fixture() -> Config:
                 "level": ("sample", "prompt_group"),
                 "k": (10, 20),
                 "told_cells": (1, 3),
-                "pooled_seeds": (2, 3, 5),
+                "pooled_seeds": (1, 2, 3, 5),
+                "quantum_arms": (1, 3),
+                "control_told_cells": (1, 3),
             },
         ),
         "k_needed": _k_needed_vectors(),
@@ -547,10 +651,16 @@ def _cases() -> list[tuple[str, str, Config]]:
     config = designed_study()
     next(c for c in config["cards"] if c["card_id"] == PROBE["card_id"])["overrides"] = {
         "k": 10,
-        "items": 6,
+        "items": 3,
     }
     out.append(
-        ("below_floor", "Six prompts cannot reach significance in a family of three.", config)
+        (
+            "below_floor",
+            "Three prompts cannot reach significance in a family of three: one quantum arm "
+            "and three controls have four labellings of a prompt, and 2 / 4**3 is above "
+            "0.05 / 3.",
+            config,
+        )
     )
 
     config = designed_study()
@@ -611,8 +721,10 @@ def _cases() -> list[tuple[str, str, Config]]:
     out.append(
         (
             "draft_epsilon_and_seeds",
-            "A draft the backend refuses: the ε arm shares a seed with a control arm, one "
-            "cell has no ε arm and a single control seed.",
+            "A draft the backend refuses: the ε arm shares a seed with a control arm and one "
+            "cell has no ε arm. That cell also has one quantum arm and a single control seed, "
+            "which is not refused: it has no replicate arms, so its hypotheses can only come "
+            "out invalid, and the setup says so in a warning.",
             config,
         )
     )
@@ -719,13 +831,14 @@ def _cases() -> list[tuple[str, str, Config]]:
     )
 
     config = designed_study()
-    _probe(config)["overrides"] = {"k": None, "items": 8}
+    _probe(config)["overrides"] = {"k": None, "items": 4}
     out.append(
         (
             "control_below_floor",
-            "Eight prompts can reach significance in a family of three, but they are fewer "
-            "than the control of nine seed pairs is asked for: the analysis would not count "
-            "the control as passed, and the outcome could only come out invalid.",
+            "Four prompts can reach significance in a family of three, but they are fewer "
+            "than the check of replicate arms is asked for (five, for three control seeds "
+            "and three checks): the analysis would not count the check as passed, and the "
+            "outcome could only come out invalid.",
             config,
         )
     )
@@ -736,23 +849,27 @@ def _cases() -> list[tuple[str, str, Config]]:
     out.append(
         (
             "seven_seeds",
-            "Seven control seeds make 21 seed pairs per outcome. At α = 0.005 the 3 difference "
-            "tests ask for 12 000 permutations, with which none of the 63 seed-pair tests "
-            "could fail. The plan runs 25 200, twice the seed-pair tests divided by α.",
+            "Seven control seeds make 21 pairs of replicate arms and one check for each "
+            "outcome. The check of a paired outcome is one permutation test whatever its "
+            "pairs; the check of the MMD outcome is read off the p-values of its 21 pairs. At "
+            "α = 0.005 the 3 difference tests ask for 12 000 permutations, with which that "
+            "check could not fail. The plan runs 25 200: twice the 3 checks times the 21 "
+            "pairs, divided by α.",
             config,
         )
     )
 
-    # Designs the setup can build, which the seed-pair controls must not put over the cap:
-    # with up to five control seeds the difference tests decide the permutation count.
+    # Designs the setup can build, which the checks of replicate arms must not put over
+    # the cap: with up to five control seeds the difference tests decide the count.
     config = designed_study()
     _more_seeds(config, (99, 123))
     config["design"]["alpha"] = 0.005
     out.append(
         (
             "five_seeds_alpha_0_005",
-            "Five control seeds at α = 0.005: 3 difference tests and 30 seed-pair tests. The "
-            "plan is built with the 12 000 permutations its difference tests ask for.",
+            "Five control seeds at α = 0.005: 3 difference tests and 3 checks of replicate "
+            "arms, each over 10 pairs. The plan is built with the 12 000 permutations its "
+            "difference tests ask for.",
             config,
         )
     )
@@ -774,7 +891,8 @@ def _cases() -> list[tuple[str, str, Config]]:
         (
             "three_comparisons_alpha_0_005",
             "Three comparisons of three outcomes and three control seeds at α = 0.005: "
-            "9 difference tests and 27 seed-pair tests, a plan of 36 000 permutations.",
+            "9 difference tests and 9 checks of replicate arms, a plan of 36 000 "
+            "permutations.",
             config,
         )
     )
@@ -787,7 +905,8 @@ def _cases() -> list[tuple[str, str, Config]]:
         (
             "five_seeds_six_hypotheses_alpha_0_01",
             "Two comparisons of three outcomes with five control seeds each at α = 0.01: "
-            "6 difference tests and 60 seed-pair tests, a plan of 12 000 permutations.",
+            "6 difference tests and 6 checks of replicate arms, a plan of 12 000 "
+            "permutations.",
             config,
         )
     )
@@ -800,7 +919,7 @@ def _cases() -> list[tuple[str, str, Config]]:
         (
             "four_seeds_five_hypotheses_alpha_0_005",
             "Five outcomes with four control seeds at α = 0.005: 5 difference tests and "
-            "30 seed-pair tests, a plan of 20 000 permutations.",
+            "5 checks of replicate arms, a plan of 20 000 permutations.",
             config,
         )
     )
@@ -847,9 +966,9 @@ def _cases() -> list[tuple[str, str, Config]]:
     out.append(
         (
             "legacy_one_seed",
-            "A study without a design block and with one control seed. The server validates, "
-            "plans and launches it, so the missing second seed is a warning there. With a "
-            "design block the same arms are refused (draft_epsilon_and_seeds).",
+            "A study without a design or a conditioning block and with one control seed. "
+            "The server validates, plans and launches it, and the missing second seed is a "
+            "warning.",
             config,
         )
     )
@@ -890,7 +1009,8 @@ def _cases() -> list[tuple[str, str, Config]]:
         (
             "one_same_route_control",
             "One same-route control and two seeded arms: the quantum arm is compared with the "
-            "same-route control alone, which has no seed pair.",
+            "same-route control alone. One arm on each side has no replicate arms, so there "
+            "is no check and every hypothesis can only come out invalid; the setup warns.",
             config,
         )
     )
@@ -923,7 +1043,7 @@ def _cases() -> list[tuple[str, str, Config]]:
     out.append(
         (
             "two_paths_built_in",
-            "Both paths in one study on the built-in plan: each quantum arm against the "
+            "Both paths in one study without a design block: each quantum arm against the "
             "same-route controls of its own path, and a seed pair per path.",
             config,
         )
@@ -940,6 +1060,52 @@ def _cases() -> list[tuple[str, str, Config]]:
             "with_intent",
             "The study with intent: the quantum arms and the same-route controls supervised. "
             "The source contrast is formed among supervised arms.",
+            config,
+        )
+    )
+
+    # ── several quantum arms (the symmetric rule) ──
+
+    config = designed_study()
+    quantum = _arm(config, "qrng_unsupervised")
+    config["arms"] += [{**quantum, "id": f"qrng_unsupervised_{n}"} for n in (2, 3)]
+    out.append(
+        (
+            "three_quantum_arms",
+            "Three quantum arms and three control seeds in one comparison: one source "
+            "contrast of all six arms, three pairs of quantum arms beside the three pairs of "
+            "seeds, and one check of replicate arms for each hypothesis. A prompt has 20 "
+            "labellings and 36 relabellings within the sources.",
+            config,
+        )
+    )
+
+    config = designed_study()
+    config["arms"] = [
+        a for a in config["arms"] if a["id"] not in ("prng_uniform_7", "prng_uniform_42")
+    ]
+    out.append(
+        (
+            "one_quantum_one_control",
+            "One quantum arm and one control seed, the shape of a smoke test: a valid study "
+            "that has no replicate arms. It has no check, every verdict but unavailable and "
+            "invalid is out of reach, and the setup warns without blocking.",
+            config,
+        )
+    )
+
+    config = designed_study()
+    config["arms"] = [
+        a for a in config["arms"] if a["id"] not in ("prng_uniform_7", "prng_uniform_42")
+    ]
+    quantum = _arm(config, "qrng_unsupervised")
+    config["arms"] += [{**quantum, "id": f"qrng_unsupervised_{n}"} for n in (2, 3)]
+    out.append(
+        (
+            "three_quantum_one_control",
+            "Three quantum arms and one control seed: the check of replicate arms compares "
+            "the quantum arms with one another, and no two seeds. The setup recommends a "
+            "second control seed.",
             config,
         )
     )
@@ -969,9 +1135,17 @@ def _probe(config: Config) -> dict[str, Any]:
 
 
 def _contrasts(config: Config, cards: Mapping[str, Any]) -> list[Config] | None:
-    """The contrasts of the built-in plan of the arms, or ``None`` where the evals do not stand."""
+    """The contrasts of the plan of the arms, or ``None`` where the evals do not stand.
+
+    Under the symmetric rule for a study with a design or a conditioning
+    block, under the built-in rule otherwise.
+    """
     try:
-        plan = StatisticalPlan._legacy({k: v for k, v in config.items() if k != "design"}, cards)
+        plan = StatisticalPlan._legacy(
+            {k: v for k, v in config.items() if k != "design"},
+            cards,
+            symmetric=registers_comparison(config),
+        )
     except ValueError:
         return None
     return [contrast.model_dump(mode="json") for contrast in plan.contrasts]
@@ -1009,7 +1183,11 @@ def _case(name: str, shows: str, config: Config) -> Config:
         "hypotheses": [h.model_dump(mode="json") for h in hypotheses],
         "families": design.family_sizes(hypotheses).model_dump(mode="json") if hypotheses else None,
         "permutations": (
-            design.plan_permutations(design.family_sizes(hypotheses), config["design"]["alpha"])
+            design.plan_permutations(
+                design.family_sizes(hypotheses),
+                config["design"]["alpha"],
+                design.check_pairs(hypotheses),
+            )
             if hypotheses
             else None
         ),
@@ -1076,7 +1254,11 @@ def render() -> dict[Path, str]:
 
 
 def _name(path: Path) -> str:
-    return path.relative_to(REPO_ROOT).as_posix()
+    """The path as the message prints it: relative to the repository where it lies in it."""
+    try:
+        return path.relative_to(REPO_ROOT).as_posix()
+    except ValueError:
+        return path.as_posix()
 
 
 def write_all() -> int:

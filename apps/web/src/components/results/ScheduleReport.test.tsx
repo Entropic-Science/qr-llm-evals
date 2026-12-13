@@ -63,6 +63,45 @@ describe("ScheduleReport", () => {
     expect(section).toHaveTextContent("stub_free/p2/1/told_qrng: sittings 1, 2");
   });
 
+  it("shows the late wave on both sides, with the shares and the measured times", () => {
+    const waited = { median_s: 20, p90_s: 21.5, max_s: 30 };
+    const all = { median_s: 0, p90_s: 20, max_s: 30 };
+    const row = (extra: Record<string, unknown>) => ({ n_replies: 180, n_late: 60, share_late: 0.333, start_after_first: all, late_start_after_first: waited, ...extra });
+    const late = {
+      available: true,
+      by_side: [row({ side: "quantum", n_arms: 3 }), row({ side: "control", n_arms: 3 })],
+      by_arm: [
+        { arm_id: "qrng_a", side: "quantum", n_replies: 60, n_late: 21, share_late: 0.35, start_after_first: all, late_start_after_first: waited },
+        { arm_id: "prng_uniform_7", side: "control", n_replies: 60, n_late: 0, share_late: 0, start_after_first: all, late_start_after_first: { median_s: null, p90_s: null, max_s: null } },
+      ],
+    };
+    render(<ScheduleReport table={{ ...TABLE, late }} />);
+    expect(screen.getByText(/sent in\s+waves that hold both sources alike/)).toBeVisible();
+    expect(screen.getByText(/No result is corrected for a late start\./)).toBeVisible();
+    const table = screen.getByRole("table", { name: "Replies sent in a later wave, by side and by arm" });
+    const rows = within(table).getAllByRole("row").slice(1).map((item) => within(item).getAllByRole("cell").map((cell) => cell.textContent));
+    const headers = within(table).getAllByRole("rowheader").map((cell) => cell.textContent);
+    expect(headers).toEqual(["Quantum arms", "Arms that draw from no card", "qrng_a", "prng_uniform_7"]);
+    expect(rows[0]).toEqual(["180", "60", "33.3%", "0 s / 20 s / 30 s", "20 s / 21.5 s / 30 s"]);
+    expect(rows[1]).toEqual(rows[0]);
+    expect(rows[3]).toEqual(["60", "0", "0%", "0 s / 20 s / 30 s", "none"]);
+  });
+
+  it("says that nothing started late by design where every set was one wave, and nothing where the block is missing", () => {
+    const none = { median_s: null, p90_s: null, max_s: null };
+    const late = { available: true, by_side: [{ side: "quantum", n_arms: 1, n_replies: 12, n_late: 0, share_late: 0, start_after_first: none, late_start_after_first: none }], by_arm: [] };
+    render(<ScheduleReport table={{ ...TABLE, late }} />);
+    expect(screen.getByText("No matched set of this run was sent in more than one wave: no reply started late by design.")).toBeVisible();
+    expect(screen.queryByRole("table", { name: /later wave/ })).not.toBeInTheDocument();
+    cleanup();
+    // A table written before the block, or one whose study could not be read, shows neither.
+    render(<ScheduleReport table={{ ...TABLE, late: { available: false, reason: "the frozen study or its registered hashes could not be read" } }} />);
+    expect(screen.queryByText(/later wave|started late by design/)).not.toBeInTheDocument();
+    cleanup();
+    render(<ScheduleReport table={TABLE} />);
+    expect(screen.queryByText(/later wave|started late by design/)).not.toBeInTheDocument();
+  });
+
   it("says so when the run has no completed sample", () => {
     render(
       <ScheduleReport

@@ -404,7 +404,7 @@ describe("study map: the diagram", () => {
     const card = graph.nodes.find((node) => node.id === "card:self_referential_probe")!;
     const element = () => nodeEl(card.id)!;
     // Design: the numbers.
-    expect(element().querySelector(".map-node__sub")).toHaveTextContent("30 prompts × k = 24");
+    expect(element().querySelector(".map-node__sub")).toHaveTextContent("30 prompts × k = 20");
     expect([...element().querySelectorAll(".map-node__chips .rec")].map((chip) => chip.textContent)).toEqual(expect.arrayContaining(["✓30 prompts"]));
     expect(element().querySelector(".map-node__facts")).toBeNull();
     expect(nodeEl("family")!.querySelector(".map-node__sub")).toHaveTextContent("m = 3 · α 0.05");
@@ -440,12 +440,12 @@ describe("study map: an open node", () => {
     renderMap(studyTemplate(), { onOpenNode: (node) => opened.push(node?.id ?? null) });
     focus(title("test:H3"));
     fireEvent.click(title("test:H3"));
-    const sheet = screen.getByRole("dialog", { name: "Paired sign-flip test" });
+    const sheet = screen.getByRole("dialog", { name: "Permutation of the arm labels" });
     expect(sheet).toHaveAttribute("data-sheet", "test:H3");
     expect(window.location.search).toBe("?open=test%3AH3");
     expect(map()).toHaveClass("has-open");
     expect(nodeEl("test:H3")).toHaveClass("is-open");
-    expect(document.activeElement).toBe(within(sheet).getByRole("button", { name: "Close the details of Paired sign-flip test" }));
+    expect(document.activeElement).toBe(within(sheet).getByRole("button", { name: "Close the details of Permutation of the arm labels" }));
     // The Design step's own card and stamps.
     const card = sheet.querySelector(".hypothesis-card[data-hypothesis='H3']")!;
     expect(card).toHaveTextContent("Experience-claim rate");
@@ -453,7 +453,7 @@ describe("study map: an open node", () => {
     expect(opened).toEqual(["test:H3"]);
 
     key(document.activeElement!, "Escape");
-    expect(screen.queryByRole("dialog", { name: "Paired sign-flip test" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Permutation of the arm labels" })).not.toBeInTheDocument();
     expect(window.location.search).toBe("");
     expect(document.activeElement).toBe(title("test:H3"));
     expect(opened).toEqual(["test:H3", null]);
@@ -739,7 +739,7 @@ describe("study map: the open node and the address", () => {
     expect(window.location.search).toBe("");
 
     fireEvent.click(screen.getByRole("button", { name: "Switch the view" }));
-    expect(screen.getByRole("dialog", { name: "Paired sign-flip test" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Permutation of the arm labels" })).toBeInTheDocument();
     expect(window.location.search).toBe("?open=test%3AH3");
 
     // A node that was closed stays closed.

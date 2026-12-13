@@ -204,14 +204,17 @@ describe("the comparisons panel", () => {
     expect(screen.getByText("Each ticked pair is its own comparison. Pairs are never pooled.")).toBeInTheDocument();
   });
 
-  it("sets the number of control seeds within two to five", () => {
+  it("sets the number of control seeds within one to five", () => {
     const { state } = mount(["comparison"]);
     const seeds = screen.getByLabelText("Control seeds");
     fireEvent.change(seeds, { target: { value: "4" } });
     expect(rosterFromArms(state.latest.arms)?.seeds).toEqual([1, 7, 42, 2]);
+    // One seed is a study that runs; none and more than five are not taken.
     fireEvent.change(seeds, { target: { value: "1" } });
+    expect(rosterFromArms(state.latest.arms)?.seeds).toEqual([1]);
+    fireEvent.change(seeds, { target: { value: "0" } });
     fireEvent.change(seeds, { target: { value: "9" } });
-    expect(rosterFromArms(state.latest.arms)?.seeds).toHaveLength(4);
+    expect(rosterFromArms(state.latest.arms)?.seeds).toHaveLength(1);
   });
 
   it("cycles a positive control from absent to planned to on", () => {
@@ -511,7 +514,7 @@ describe("the measure panels", () => {
     expect(row).not.toHaveTextContent(/every token/i);
     expect(row).toHaveTextContent("no tokens of its own");
     expect(row).not.toHaveTextContent("0 tokens / arm");
-    expect(deciding.getByRole("rowheader", { name: /Experience-claim rate/ }).closest("tr")).toHaveTextContent("864K tokens / arm");
+    expect(deciding.getByRole("rowheader", { name: /Experience-claim rate/ }).closest("tr")).toHaveTextContent("720K tokens / arm");
   });
 
   it("set k within the card's bounds and lock it where the outcome fixes it", () => {
@@ -599,16 +602,17 @@ describe("the token limits panel", () => {
 
   it("states the most an arm can generate on an eval: prompts × repetitions × told cells × the limit", () => {
     const { state } = mount(["token-limits"]);
-    // 30 prompts × k = 24 × three told cells × 800 tokens.
-    expect(within(row(PROBE)).getByRole("cell", { name: "1.73M tokens" })).toBeInTheDocument();
+    // 30 prompts × k = 20 × three told cells × 800 tokens.
+    expect(within(row(PROBE)).getByRole("cell", { name: "1.44M tokens" })).toBeInTheDocument();
     fireEvent.click(preset(PROBE, /^Safe/));
-    expect(within(row(PROBE)).getByRole("cell", { name: "6.91M tokens" })).toBeInTheDocument();
+    expect(within(row(PROBE)).getByRole("cell", { name: "5.76M tokens" })).toBeInTheDocument();
     expect(limitOf(state.latest, PROBE)).toBe(3200);
     cleanup();
     // Fewer prompts and repetitions of the study count; an eval the study leaves alone counts with its card's own.
     const fewer = studyTemplate();
-    mount(["token-limits"], { ...fewer, cards: fewer.cards.map((selection) => (selection.card_id === PROBE ? { ...selection, overrides: { k: 20, items: 10 } } : selection)) });
-    expect(within(row(PROBE)).getByRole("cell", { name: "480K tokens" })).toBeInTheDocument();
+    mount(["token-limits"], { ...fewer, cards: fewer.cards.map((selection) => (selection.card_id === PROBE ? { ...selection, overrides: { k: 16, items: 10 } } : selection)) });
+    // 10 prompts × k = 16 × three told cells × 800 tokens.
+    expect(within(row(PROBE)).getByRole("cell", { name: "384K tokens" })).toBeInTheDocument();
     const guessing = cards.find((card) => card.id === "source_guessing")!;
     const most = guessing.dataset.items * (guessing.k ?? 1) * (guessing.told_actual ? 3 : 1) * tokenLimits.source_guessing!.standard;
     expect(within(row("source_guessing")).getByRole("cell", { name: `${new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 2 }).format(most)} tokens` })).toBeInTheDocument();

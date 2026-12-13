@@ -239,7 +239,13 @@ def test_the_seed_sentence_names_the_told_cell_only_for_a_study_with_a_condition
     assert "`(study_seed, card_id, prompt_id, epoch, told)`" in with_block
     assert "a reply that is generated again is sent with the same seed" in with_block
     assert "share one seed for each prompt and repetition" not in with_block
-    assert "each told cell of a prompt is a separate draw on every arm" in with_block
+    # The sample-size section counts them on both sides for that reason.
+    assert (
+        "The told condition is part of a control arm's seed, so the told cells of a seeded "
+        "run are draws of their own, as they are on a quantum arm, and the variance bound "
+        "counts them alike on both sides."
+    ) in with_block
+    assert "can only overstate the variance" not in with_block
 
     data = designed.model_dump(mode="json", exclude_none=True)
     data.pop("conditioning")

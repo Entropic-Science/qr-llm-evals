@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -27,14 +28,26 @@ from qr_llm_evals.analysis.stats import (
     holm_bonferroni,
     ks_two_sample,
     ks_uniform,
+    label_permutation_test,
     mcnemar_test,
+    paired_estimate,
     paired_permutation_test,
+    replicate_gap_test,
+    side_values,
     tost_margin,
     tost_paired,
 )
 from qr_llm_evals.analysis.told_actual import decompose
+from qr_llm_evals.cards.design_schema import HypothesisPlan
 from qr_llm_evals.cards.endpoint_meta import in_range
-from qr_llm_evals.cards.statistical_plan import Contrast, EndpointPlan, StatisticalPlan
+from qr_llm_evals.cards.statistical_plan import (
+    PAIRED_TEST,
+    REPLICATE_KINDS,
+    Contrast,
+    EndpointPlan,
+    StatisticalPlan,
+    replicate_groups,
+)
 from qr_llm_evals.store.artifacts import iter_jsonl
 from qr_llm_evals.store.exclusion import COMPLETED_FINISH_REASONS, excluded_refs
 from qr_llm_evals.tier0.endpoints import (
@@ -118,6 +131,10 @@ SPLIT_BY: dict[tuple[str, str], tuple[str, str]] = {
 }
 #: The per-arm values of a card, written by the group phase of a run.
 GROUP_SUMMARY_FILE = "group_summary.json"
+#: The score file of the group phase (``scores/group.jsonl``) and the keys of its rows
+#: that are not values.
+GROUP_SCORER = "group"
+_NOT_A_GROUP_VALUE = frozenset({"sample_ref", "group_incomplete", "group_error"})
 _SUBSCALE_PREFIX = {("altered_state_meq", "asc11d_subscales"): "asc11d_"}
 _NOT_A_SUBSCALE = frozenset({"asc11d_mean", "asc11d_complete"})
 
@@ -157,6 +174,9 @@ class AnalysisData:
     #: The frozen study's conditioning block (``study.json``), for the raw-reference
     #: report. ``None`` for a study without the block or a run read without its study.
     conditioning: dict[str, Any] | None = None
+    #: Per card, the names of the values the group phase stored (``scores/group.jsonl``).
+    #: Such a value is computed over several replies and sits on the row of the first.
+    group_fields: dict[str, frozenset[str]] = field(default_factory=dict)
 
 
 def _read_object(path: Path) -> dict[str, Any]:
@@ -181,6 +201,7 @@ def load_data(run_dir: Path, *, include_tainted: bool = False) -> AnalysisData:
     scores: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
     tier0: dict[str, dict[str, list[Tier0Record]]] = defaultdict(lambda: defaultdict(list))
     arm_values: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
+    group_fields: dict[str, set[str]] = defaultdict(set)
     # One shared fields-set per record shape: see share_fields_set (memory).
     shapes: FieldsSetPool = {}
     # The exclusion rule needs to know which samples completed, so the generation
@@ -209,6 +230,10 @@ def load_data(run_dir: Path, *, include_tainted: bool = False) -> AnalysisData:
                     if ref in tainted or (clean_refs and ref not in clean_refs):
                         continue
                     merged.setdefault(ref, {"sample_ref": ref}).update(row)
+                    if score_path.stem == GROUP_SCORER:
+                        group_fields[card_dir.name].update(
+                            name for name in row if name not in _NOT_A_GROUP_VALUE
+                        )
             # Judged cards: the study judge's per-sample score (judge/<judge_id>.jsonl)
             # joins the score row so judged endpoints have a value to analyse.
             for judge_path in sorted((card_dir / "judge").glob("*.jsonl")):
@@ -257,6 +282,7 @@ def load_data(run_dir: Path, *, include_tainted: bool = False) -> AnalysisData:
         completed=completed,
         arm_values={card: dict(arms) for card, arms in arm_values.items()},
         conditioning=_study_conditioning(run_dir),
+        group_fields={card: frozenset(names) for card, names in group_fields.items()},
     )
 
 
@@ -397,6 +423,77 @@ def paired_values(
     return _paired(data, endpoint, contrast)
 
 
+def _set_matrix(
+    data: AnalysisData, endpoint: EndpointPlan, arms: Sequence[str], *, bounded: bool
+) -> tuple[np.ndarray, np.ndarray]:
+    """``(values, prompts)``: one row for each matched set, one column for each arm.
+
+    A matched set is a pairing suffix (prompt, repetition and told cell) that
+    at least one of the arms has a value for; a missing value is ``NaN``.
+    """
+    by_arm = [
+        _arm_values(data, endpoint.card_id, endpoint.endpoint, arm, bounded=bounded) for arm in arms
+    ]
+    keys = sorted(set().union(*(set(values) for values in by_arm))) if by_arm else []
+    matrix = np.full((len(keys), len(arms)), np.nan)
+    prompts: list[str] = []
+    for row, key in enumerate(keys):
+        prompt = ""
+        for column, values in enumerate(by_arm):
+            found = values.get(key)
+            if found is not None:
+                matrix[row, column] = found[0]
+                prompt = found[1]
+        prompts.append(prompt)
+    return matrix, np.asarray(prompts)
+
+
+def _symmetric(plan: StatisticalPlan) -> bool:
+    """Whether the plan was registered under the symmetric comparison rule
+    (``statistical_plan.COMPARISON_VERSION``): a study with a design or a conditioning block."""
+    return plan.comparison_version is not None
+
+
+def _label_contrast(
+    matrix: np.ndarray, prompts: np.ndarray, contrast: Contrast, plan: StatisticalPlan
+) -> tuple[dict[str, Any], np.ndarray, np.ndarray]:
+    """One contrast under the symmetric rule, from its (sets x arms) matrix.
+
+    Returns the comparison row and, for an equivalence test, the per-set
+    differences with their prompts (empty when the comparison is unavailable).
+    A pair of replicate arms gets an estimate and its interval and no p-value:
+    the check of replicate arms is the one test made on such pairs. Every
+    other contrast is tested by permuting the arm labels within a prompt.
+    """
+    none = np.asarray([])
+    left, right, analysed = side_values(matrix, len(contrast.a))
+    if int(analysed.sum()) < 2:
+        return {"available": False, "reason": "fewer than two complete paired scores"}, none, none
+    left, right, kept = left[analysed], right[analysed], prompts[analysed]
+    if np.unique(kept).size < 2:
+        return {"available": False, "reason": ONE_PROMPT_REASON}, none, none
+    level = LEGACY_CI if plan.design is None else plan.ci_level
+    if contrast.kind in REPLICATE_KINDS:
+        result = paired_estimate(left, right, kept, ci=level)
+    else:
+        result = label_permutation_test(
+            matrix,
+            prompts,
+            len(contrast.a),
+            n_permutations=plan.permutations,
+            seed=plan.random_seed,
+            ci=level,
+        )
+    out = {
+        "available": True,
+        "effect": float(result["mean_diff"]),
+        "mean_a": float(left.mean()),
+        "mean_b": float(right.mean()),
+        **result,
+    }
+    return out, left - right, kept
+
+
 #: Zero-generation cards that test the pooled stream as independent tokens or samples.
 #: They keep one told cell per (card, prompt, epoch): seeded arms share one stream across
 #: the three told cells (``tier0.records.independent_streams``).
@@ -438,6 +535,11 @@ def _logprob_contrast(
     arms = [*contrast.a, *contrast.b]
     if not arms or any(arm not in by_arm for arm in arms):
         return {"available": False, "reason": "no token records with this feature for both sides"}
+    if _symmetric(plan):
+        # Each prompt is one matched set: the feature is a mean over its repetitions.
+        every = sorted(set().union(*(set(by_arm[arm]) for arm in arms)))
+        matrix = np.array([[by_arm[arm].get(p, np.nan) for arm in arms] for p in every])
+        return _label_contrast(matrix, np.array(every), contrast, plan)[0]
     prompts = sorted(set.intersection(*(set(by_arm[arm]) for arm in arms)))
     if len(prompts) < 2:
         return {"available": False, "reason": ONE_PROMPT_REASON}
@@ -522,10 +624,71 @@ def _registered_margin(plan: StatisticalPlan, endpoint: EndpointPlan) -> float |
 ONE_PROMPT_REASON = "fewer than two prompts with complete pairs"
 
 
+def _symmetric_score_contrast(
+    data: AnalysisData, endpoint: EndpointPlan, contrast: Contrast, plan: StatisticalPlan
+) -> dict[str, Any]:
+    """A score contrast of a plan registered under the symmetric comparison rule.
+
+    All the arms of side A against all the arms of side B: in a matched set
+    the value of a side is the mean of the values its arms have, and a set is
+    analysed when each side has at least one. A binary outcome is tested the
+    same way, on its per-set means.
+    """
+    arms = [*contrast.a, *contrast.b]
+    # Only a designed study registers the range of an outcome.
+    matrix, prompts = _set_matrix(data, endpoint, arms, bounded=plan.design is not None)
+    if matrix.shape[0] == 0:
+        return {"available": False, "reason": "fewer than two complete paired scores"}
+    out, diffs, kept = _label_contrast(matrix, prompts, contrast, plan)
+    if not out.get("available"):
+        return out
+    # What the completeness of a hypothesis is counted on: the arm with the fewest values.
+    out["n_values_by_arm"] = {
+        arm: int(np.count_nonzero(~np.isnan(matrix[:, column]))) for column, arm in enumerate(arms)
+    }
+    if plan.design is not None:
+        margin = _registered_margin(plan, endpoint)
+        if margin is not None and contrast.kind not in REPLICATE_KINDS:
+            out["equivalence"] = tost_paired(diffs, margin, alpha=plan.alpha, prompt_ids=kept)
+        return out
+    return _pilot_equivalence(data, endpoint, out, diffs, kept, one_prompt=False)
+
+
+def _pilot_equivalence(
+    data: AnalysisData,
+    endpoint: EndpointPlan,
+    out: dict[str, Any],
+    diffs: np.ndarray,
+    prompts: np.ndarray,
+    *,
+    one_prompt: bool,
+) -> dict[str, Any]:
+    """The equivalence block of a plan without a design: a margin from the pilot file."""
+    pilot_path = data.run_dir.parent / "pilot" / f"{endpoint.card_id}--{endpoint.endpoint}.json"
+    if endpoint.equivalence == "tost" and endpoint.sesoi is not None and pilot_path.is_file():
+        pilot = _read_object(pilot_path).get("seed_pair_differences")
+        if isinstance(pilot, list) and pilot and one_prompt:
+            out["equivalence"] = {"available": False, "reason": ONE_PROMPT_REASON}
+        elif isinstance(pilot, list) and pilot:
+            margin = tost_margin(endpoint.sesoi, pilot)
+            out["equivalence"] = tost_paired(diffs, margin, prompt_ids=prompts)
+        else:
+            out["equivalence"] = {"available": False, "reason": "pilot differences unavailable"}
+    elif endpoint.equivalence != "unavailable":
+        out["equivalence"] = {
+            "available": False,
+            "reason": "frozen SESOI and independent pilot differences are required",
+        }
+    return out
+
+
 def _score_contrast(
     data: AnalysisData, endpoint: EndpointPlan, contrast: Contrast, plan: StatisticalPlan
 ) -> dict[str, Any]:
-    # Only a designed study registers the range; a legacy study keeps every value it always had.
+    if _symmetric(plan):
+        return _symmetric_score_contrast(data, endpoint, contrast, plan)
+    # The built-in rule of a study without a design or a conditioning block, as it
+    # always was: complete pairs, sign flips by prompt, McNemar for a binary outcome.
     left, right, prompts = _paired(data, endpoint, contrast, bounded=plan.design is not None)
     if left.size < 2:
         return {"available": False, "reason": "fewer than two complete paired scores"}
@@ -568,22 +731,92 @@ def _score_contrast(
                 else tost_paired(left - right, margin, alpha=plan.alpha, prompt_ids=prompts)
             )
         return out
-    pilot_path = data.run_dir.parent / "pilot" / f"{endpoint.card_id}--{endpoint.endpoint}.json"
-    if endpoint.equivalence == "tost" and endpoint.sesoi is not None and pilot_path.is_file():
-        pilot = _read_object(pilot_path).get("seed_pair_differences")
-        if isinstance(pilot, list) and pilot and one_prompt:
-            out["equivalence"] = {"available": False, "reason": ONE_PROMPT_REASON}
-        elif isinstance(pilot, list) and pilot:
-            margin = tost_margin(endpoint.sesoi, pilot)
-            out["equivalence"] = tost_paired(left - right, margin, prompt_ids=prompts)
-        else:
-            out["equivalence"] = {"available": False, "reason": "pilot differences unavailable"}
-    elif endpoint.equivalence != "unavailable":
-        out["equivalence"] = {
-            "available": False,
-            "reason": "frozen SESOI and independent pilot differences are required",
+    return _pilot_equivalence(data, endpoint, out, left - right, prompts, one_prompt=one_prompt)
+
+
+def _replicate_check(
+    data: AnalysisData,
+    endpoint: EndpointPlan,
+    plan: StatisticalPlan,
+    hypothesis: HypothesisPlan,
+    comparisons: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """The negative control of one hypothesis: one check that its replicate arms agree.
+
+    Arms of one source that ran the same pipeline (two seeds of a control, two
+    quantum arms) must not differ by more than chance. For a paired outcome
+    the statistic is the largest gap between two such arms, and its null
+    distribution comes from relabelling the arms within a source within a
+    prompt (``stats.replicate_gap_test``). A test on pooled tokens has no
+    such statistic: its check is the smallest p-value of its pairs times the
+    number of pairs. Either way a hypothesis has one check and one p-value.
+
+    The gap of every pair is listed with the interval of its comparison row,
+    without a p-value, so a reader sees which arm it was.
+    """
+    indices = list(hypothesis.negative_controls)
+    if not indices:
+        return {"available": False, "reason": "the comparison has no replicate arms"}
+    source = plan.contrasts[hypothesis.contrast]
+    pairs = [plan.contrasts[index] for index in indices]
+    listed = [
+        {
+            "contrast": index,
+            "source": "quantum" if pair.a[0] in source.a else "control",
+            "arm_a": pair.a[0],
+            "arm_b": pair.b[0],
+            "gap": comparisons[index].get("effect")
+            if comparisons[index].get("available")
+            else None,
+            "ci_lower": comparisons[index].get("ci_lower"),
+            "ci_upper": comparisons[index].get("ci_upper"),
         }
-    return out
+        for index, pair in zip(indices, pairs, strict=True)
+    ]
+    if hypothesis.test != PAIRED_TEST:
+        rows = [comparisons[index] for index in indices]
+        p_values = [
+            float(row["p_value"])
+            for row in rows
+            if row.get("available") and row.get("p_value") is not None
+        ]
+        if len(p_values) != len(rows):
+            return {
+                "available": False,
+                "reason": "a pair of replicate arms could not be compared",
+                "pairs": listed,
+            }
+        permutations = [row["n_permutations"] for row in rows if "n_permutations" in row]
+        return {
+            "available": True,
+            "kind": "smallest_pair_p",
+            "statistic": max(float(row["effect"]) for row in rows),
+            "p_value": min(1.0, len(rows) * min(p_values)),
+            "n_pairs": len(rows),
+            **({"n_permutations": min(permutations)} if permutations else {}),
+            "pairs": listed,
+        }
+    groups = replicate_groups([(pair.a[0], pair.b[0]) for pair in pairs])
+    arms = [arm for group in groups for arm in group]
+    matrix, prompts = _set_matrix(data, endpoint, arms, bounded=True)
+    columns = [[arms.index(arm) for arm in group] for group in groups]
+    try:
+        result = replicate_gap_test(
+            matrix, prompts, columns, n_permutations=plan.permutations, seed=plan.random_seed
+        )
+    except ValueError as error:
+        return {"available": False, "reason": str(error), "pairs": listed}
+    return {
+        "available": True,
+        "kind": "largest_gap",
+        "statistic": result["statistic"],
+        "p_value": result["p_value"],
+        "n_pairs": len(pairs),
+        "n_prompts": result["n_prompts"],
+        "n_permutations": result["n_permutations"],
+        "arrangements_per_prompt": result["arrangements_per_prompt"],
+        "pairs": listed,
+    }
 
 
 def _per_arm_block(
@@ -772,6 +1005,7 @@ def _told_actual_block(
             n_permutations=plan.permutations,
             seed=plan.random_seed,
             ci=LEGACY_CI if level is None else level,
+            label_permutation=_symmetric(plan),
         )
         for index, contrast in enumerate(plan.contrasts)
         if contrast.kind == "source"
@@ -956,6 +1190,18 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
                     **result,
                 }
             )
+        checks = (
+            {
+                str(hypothesis.contrast): _replicate_check(
+                    data, endpoint, plan, hypothesis, comparisons
+                )
+                for hypothesis in plan.design.hypotheses
+                if (hypothesis.card_id, hypothesis.endpoint)
+                == (endpoint.card_id, endpoint.endpoint)
+            }
+            if plan.design is not None
+            else {}
+        )
         special: dict[str, Any] | None
         if endpoint.card_id == "stream_deviation_windows":
             records = [
@@ -1058,6 +1304,8 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
             "comparisons": comparisons,
             "controls": [item for item in comparisons if item["kind"] == "seed_vs_seed"],
             "epsilon_curve": [item for item in comparisons if item["kind"] == "epsilon"],
+            # One check for each hypothesis on this outcome, keyed by its source contrast.
+            **({"replicate_checks": checks} if checks else {}),
             "special": special,
             **(
                 {
@@ -1097,7 +1345,7 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
     if choice is not None:
         tables[CHOICE_ENTROPY_TABLE] = choice
     # Only a run started under the interleaved schedule has one.
-    times = schedule_report.build(data.run_dir)
+    times = schedule_report.build(data.run_dir, plan.plan_hash)
     if times is not None:
         tables[schedule_report.SCHEDULE_TABLE] = times
     # Freezes (spec 7.5, R51): described per arm, and the headline results
@@ -1156,6 +1404,13 @@ def _set_aside(data: AnalysisData, refs: AbstractSet[str]) -> AnalysisData:
     )
 
 
+#: Why an outcome over several replies has no row in a table that sets replies aside.
+GROUP_VALUE_REASON = (
+    "the outcome is one value computed over several replies of a prompt when the run was "
+    "made; it cannot be computed again without the replies that are set aside among them"
+)
+
+
 def _without(data: AnalysisData, plan: StatisticalPlan, refs: set[str], name: str) -> Table:
     """The primary endpoints' contrasts again, without the samples in ``refs``.
 
@@ -1164,6 +1419,15 @@ def _without(data: AnalysisData, plan: StatisticalPlan, refs: set[str], name: st
     D-06). It sets the samples aside here only and excludes nothing from the
     main analysis. Its p-values are each contrast's own, before any
     correction, and no verdict is read from them.
+
+    An outcome that the group phase computed over several replies
+    (``AnalysisData.group_fields``) is left out (audit R-14). Its value sits on
+    the row of the group's first reply and was computed with every reply of
+    the group, set aside or not: dropping rows by reference would keep a value
+    that includes a reply that is set aside, and would drop a whole group
+    whose first reply happened to be one. The analysis never scores again, so
+    such an outcome is listed as unavailable with the reason, and
+    ``group_outcomes_left_out`` names it.
     """
     table: Table = {
         "schema_version": 1,
@@ -1172,6 +1436,7 @@ def _without(data: AnalysisData, plan: StatisticalPlan, refs: set[str], name: st
         "available": True,
         "n_set_aside": len(refs),
         "corrected": False,
+        "group_outcomes_left_out": [],
         "endpoints": [],
     }
     if not refs:
@@ -1181,9 +1446,17 @@ def _without(data: AnalysisData, plan: StatisticalPlan, refs: set[str], name: st
     for endpoint in plan.endpoints:
         if endpoint.role != "primary":
             continue
+        outcome = f"{endpoint.card_id}--{endpoint.endpoint}"
+        over_replies = _field(endpoint.card_id, endpoint.endpoint) in data.group_fields.get(
+            endpoint.card_id, frozenset()
+        )
+        if over_replies:
+            table["group_outcomes_left_out"].append(outcome)
         comparisons: list[dict[str, Any]] = []
         for index, contrast in enumerate(plan.contrasts):
-            if endpoint.card_id.startswith("tier0_"):
+            if over_replies:
+                result = {"available": False, "reason": GROUP_VALUE_REASON}
+            elif endpoint.card_id.startswith("tier0_"):
                 result = _tier0_contrast(kept, endpoint, contrast, plan)
             else:
                 result = _score_contrast(kept, endpoint, contrast, plan)
@@ -1199,7 +1472,7 @@ def _without(data: AnalysisData, plan: StatisticalPlan, refs: set[str], name: st
             )
         rows.append(
             {
-                "name": f"{endpoint.card_id}--{endpoint.endpoint}",
+                "name": outcome,
                 "card_id": endpoint.card_id,
                 "endpoint": endpoint.endpoint,
                 "comparisons": comparisons,

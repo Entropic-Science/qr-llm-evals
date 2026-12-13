@@ -1,18 +1,24 @@
 """Can the planned number of prompts carry a hypothesis? Closed-form bounds only.
 
-The unit of analysis of a paired test is the prompt: labels are flipped per
-prompt and the standard error is clustered on it. Repetitions (k) and told
-cells sharpen each prompt's value; they add no units. Everything here is
-therefore a function of ``n``, the number of prompts, and is computed before
-any data exist:
+The unit of analysis of a paired test is the prompt: the arm labels are
+permuted within a prompt and the standard error is clustered on it.
+Repetitions (k), told cells and further arms of a side sharpen each prompt's
+value; they add no units. Everything here is therefore a function of ``n``,
+the number of prompts, and is computed before any data exist:
 
-* a paired sign-flip test on ``n`` prompts cannot return a two-sided p below
-  ``2 / 2**n``, so below :func:`n_floor` no effect of any size is significant
-  at the first step of the correction;
-* the same bound holds for the seed-against-seed control, whose Holm family
-  is larger: below :func:`control_floor` it is not certain that two seeds
-  that differ as much as the outcome allows would fail, so the harness does
-  not take the control as one that can fail;
+* a comparison of ``q`` quantum arms with ``c`` controls has
+  ``C(q + c, q)`` labellings of a prompt (:func:`labellings`), so the
+  permutation test on ``n`` prompts returns no two-sided p-value below
+  ``2 / C(q + c, q)**n``, and below :func:`n_floor` no effect of any size is
+  significant at the first step of the correction. With one arm on each side
+  that is ``2 / 2**n``;
+* the check of replicate arms relabels the arms within a source, which a
+  prompt allows in ``q! * c!`` ways (:func:`arrangements`), and the same
+  relabelling of every prompt leaves its statistic as it is, so on ``n``
+  prompts it returns no p-value below ``(q! * c!)**(1 - n)``. Below
+  :func:`control_floor` it is not certain that arms that differ as much as
+  the outcome allows would fail the check, so the harness does not take it as
+  a check that can fail;
 * for a bounded value the standard deviation of one prompt's difference has a
   worst case (:func:`sd_bound`), which turns a margin in raw units into a power
   (:func:`power_at`) and a number of prompts (:func:`prompts_needed`) or of
@@ -34,6 +40,7 @@ Layer 0: standard library and the pydantic shapes of ``design_schema`` only.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from statistics import NormalDist
 
 from qr_llm_evals.cards.design_schema import SampleSize, SampleSizeBasis, SampleSizeRating
@@ -66,29 +73,71 @@ def z(p: float) -> float:
     return _NORMAL.inv_cdf(p)
 
 
-def n_floor(alpha: float, m: int) -> int:
-    """The fewest prompts at which a sign-flip test can reach ``alpha / m`` at all."""
-    return math.floor(1 + math.log2(m / alpha)) + 1
+def labellings(quantum_arms: int, controls: int) -> int:
+    """The ways to call ``quantum_arms`` of a prompt's arms quantum: ``C(q + c, q)``."""
+    return math.comb(quantum_arms + controls, quantum_arms)
 
 
-def control_floor(alpha: float, m_control: int) -> int:
-    """The fewest prompts the harness accepts for a seed-against-seed control.
+def arrangements(group_sizes: Sequence[int]) -> int:
+    """The ways to relabel the arms of a prompt within their sources.
 
-    The control is one Holm family over every seed pair of every hypothesis
-    (``m_control`` tests), so a pair fails only at ``p < alpha / m_control``.
-    The floor is one prompt above the exact bound of :func:`n_floor`. The
-    analysis estimates the p-value by Monte Carlo, and at the exact bound the
-    estimate lands on either side of the level; one prompt more halves the
-    smallest exact p, which leaves the estimate room. How much room depends on
-    the permutations: with the fewest a plan gives its controls
-    (``design.control_permutations``), a pair that differs as much as the
-    outcome allows fails in about three analyses in four at the floor itself
-    and in practically all of them three prompts above it. One prompt below
-    the floor such a pair often still fails, so "cannot fail" is true only
-    further down. The floor is where the harness stops taking the risk: a
-    control that cannot fail passes whatever the seeds do.
+    ``group_sizes`` are the numbers of replicate arms of each source (the
+    quantum arms, the controls of one kind): the product of their factorials.
+    1 when no source has two arms, and there is then nothing to check.
     """
-    return n_floor(alpha, m_control) + 1
+    return math.prod(math.factorial(size) for size in group_sizes)
+
+
+def _fewest_prompts(alpha: float, tests: int, per_prompt: int, tied: int) -> int:
+    """The fewest prompts ``n`` with ``tied / per_prompt**n < alpha / tests``.
+
+    ``per_prompt`` relabellings of each prompt give ``per_prompt**n`` in all,
+    of which ``tied`` return the observed statistic, so ``tied / per_prompt**n``
+    is the smallest exact p-value. Counted in whole numbers of relabellings so
+    that both mirrors of this module agree at an exact power.
+    """
+    n = 1
+    total = float(per_prompt)
+    while total * alpha <= tied * tests:
+        n += 1
+        total *= per_prompt
+    return n
+
+
+def n_floor(alpha: float, m: int, labellings: int = 2) -> int:
+    """The fewest prompts at which the permutation test can reach ``alpha / m`` at all.
+
+    ``labellings`` is the number of labellings of one prompt
+    (:func:`labellings`; 2 with one arm on each side, which is the sign flip).
+    The bound counts the observed labelling and its mirror image, so it is
+    exact for equal sides and one labelling too cautious otherwise.
+    """
+    return _fewest_prompts(alpha, m, labellings, 2)
+
+
+def control_floor(alpha: float, m_control: int, arrangements: int = 2) -> int:
+    """The fewest prompts the harness accepts for the check of replicate arms.
+
+    The check is one test for each hypothesis, and the checks form one Holm
+    family (``m_control`` tests), so a check fails only at
+    ``p < alpha / m_control``. ``arrangements`` is the number of ways to
+    relabel the arms of one prompt within their sources (:func:`arrangements`;
+    2 for two control seeds and one quantum arm). The same relabelling of every
+    prompt leaves the largest gap as it is, so ``arrangements`` of the
+    ``arrangements**n`` relabellings return the observed statistic.
+
+    The floor is one prompt above that exact bound. The analysis estimates
+    the p-value by Monte Carlo, and at the exact bound the estimate lands on
+    either side of the level; one prompt more divides the smallest exact p by
+    ``arrangements``, which leaves the estimate room. With two arrangements
+    and the fewest permutations a plan gives its checks
+    (``design.control_permutations``), arms that differ as much as the outcome
+    allows fail in about three analyses in four at the floor itself and in
+    practically all of them three prompts above it. The floor is where the
+    harness stops taking the risk: a check that cannot fail passes whatever
+    the arms do.
+    """
+    return _fewest_prompts(alpha, m_control, arrangements, arrangements) + 1
 
 
 def mde_standardized(n: int, alpha: float, m: int) -> float:
@@ -97,31 +146,41 @@ def mde_standardized(n: int, alpha: float, m: int) -> float:
 
 
 def sd_bound(
-    lo: float, hi: float, level: Level, k: int, told_cells: int, pooled_seeds: int
+    lo: float,
+    hi: float,
+    level: Level,
+    k: int,
+    told_cells: int,
+    pooled_seeds: int,
+    quantum_arms: int = 1,
+    control_told_cells: int = 1,
 ) -> float:
     """Worst-case standard deviation of one prompt's quantum-minus-control difference.
 
     A value in ``[lo, hi]`` has a standard deviation of at most half the range.
     The quantum side is the mean of ``k * told_cells`` independent values per
-    prompt: every request of a quantum arm draws fresh entropy. The control
-    side is the mean over ``pooled_seeds`` seeded runs, and each run counts
-    ``k`` independent values, not ``k * told_cells``. In a study without a
-    ``conditioning`` block the told cells of a seeded run share one
-    ``qr_seed`` per prompt and repetition, so in the worst case they repeat
-    one another. In a study with the block each told cell has a seed of its
-    own (``models.envelope.request_seed``); the bound counts them as one value
-    all the same, which can only overstate the variance and keeps one bound
-    for every study. Without the told factor the two sides count the same and
-    the variance is ``(1 + 1 / pooled_seeds) / k``.
+    prompt for each of its ``quantum_arms``: every request of a quantum arm
+    draws fresh entropy. The control side is the mean over ``pooled_seeds``
+    seeded runs, and each run counts ``k * control_told_cells`` independent
+    values per prompt.
+
+    ``control_told_cells`` says how many of a seeded run's told cells are
+    independent. In a study with a ``conditioning`` block the told cell is
+    part of a control's seed (``models.envelope.request_seed``), so each told
+    cell is a draw of its own and the caller passes ``told_cells``: the two
+    sides are then alike, ``(range / 2) * sqrt(1 / (k * told * q) + 1 / (k *
+    told * c))``. In a study without the block the told cells of a seeded run
+    share one seed for each prompt and repetition and in the worst case repeat
+    one another, so they count as one value, which is the default.
     """
     if level == "token_stream":
         raise ValueError("a test on the pooled token stream has no per-prompt variance bound")
     if hi <= lo:
         raise ValueError(f"range must have hi > lo, got ({lo}, {hi})")
     if level == "sample":
-        variance = 1 / (k * told_cells) + 1 / (k * pooled_seeds)
+        variance = 1 / (k * told_cells * quantum_arms) + 1 / (k * control_told_cells * pooled_seeds)
     else:
-        variance = 1 + 1 / pooled_seeds
+        variance = 1 / quantum_arms + 1 / pooled_seeds
     return (hi - lo) / 2 * math.sqrt(variance)
 
 
@@ -153,6 +212,8 @@ def k_needed(
     m: int,
     k_from: int,
     k_to: int,
+    quantum_arms: int = 1,
+    control_told_cells: int = 1,
 ) -> int | None:
     """The fewest repetitions in ``[k_from, k_to]`` at which ``n`` prompts detect ``margin``.
 
@@ -161,7 +222,9 @@ def k_needed(
     ``None`` when no number of repetitions in the range gives :data:`POWER`.
     """
     for k in range(k_from, k_to + 1):
-        sd = sd_bound(lo, hi, "sample", k, told_cells, pooled_seeds)
+        sd = sd_bound(
+            lo, hi, "sample", k, told_cells, pooled_seeds, quantum_arms, control_told_cells
+        )
         if power_at(margin, sd, n, alpha, m) >= POWER:
             return k
     return None
@@ -192,14 +255,21 @@ def rate(
     m_control: int,
     k_default: int | None,
     k_max: int | None,
+    quantum_arms: int = 1,
+    control_told_cells: int = 1,
+    arrangements: int = 2,
 ) -> SampleSize:
     """Rate ``n`` prompts for one hypothesis in a family of ``m`` difference tests.
 
     ``m_e`` is the size of the equivalence family and ``m_control`` that of the
-    seed-against-seed family (0 when the study has no seed pair). Only a margin
+    checks of replicate arms (one for each hypothesis that has replicates).
+    ``quantum_arms`` and ``pooled_seeds`` are the arms of the two sides;
+    ``arrangements`` is the number of ways to relabel a prompt's arms within
+    their sources (:func:`arrangements`), 1 when no source has two arms, and
+    the comparison then has no check and no floor for one. Only a margin
     together with a range can earn ``sufficient``: without both there is no
     raw-unit effect to have power for. Below :func:`control_floor` the analysis
-    does not count the control as passed and the hypothesis could only resolve
+    does not count the check as passed and the hypothesis could only resolve
     to invalid, so no number of prompts under it is rated above
     ``insufficient`` or recommended.
 
@@ -209,7 +279,7 @@ def rate(
     enough for the margin. It does not depend on ``k`` or ``n``, so following
     the recommendation does not change it.
     """
-    floor = n_floor(alpha, m)
+    floor = n_floor(alpha, m, labellings(quantum_arms, pooled_seeds))
     if level == "token_stream":
         return SampleSize(
             n=n,
@@ -226,7 +296,11 @@ def rate(
             rating="unknown",
             basis="no_closed_form",
         )
-    controls = control_floor(alpha, m_control) if m_control >= 1 else None
+    controls = (
+        control_floor(alpha, m_control, arrangements)
+        if m_control >= 1 and arrangements >= 2
+        else None
+    )
     least = floor if controls is None else max(floor, controls)
     # A card whose prompts are only known at run time plans zero of them.
     mde = mde_standardized(n, alpha, m) if n >= 1 else None
@@ -239,7 +313,14 @@ def rate(
     if margin is not None and range is not None:
         basis = "margin_worst_case"
         sd = sd_bound(
-            range[0], range[1], level, k if k is not None else 1, told_cells, pooled_seeds
+            range[0],
+            range[1],
+            level,
+            k if k is not None else 1,
+            told_cells,
+            pooled_seeds,
+            quantum_arms,
+            control_told_cells,
         )
         power = power_at(margin, sd, n, alpha, m)
         if m_e >= 1 and n >= 1:
@@ -257,6 +338,8 @@ def rate(
                 m,
                 k_default,
                 max(k_default, k_max if k_max is not None else k_default),
+                quantum_arms,
+                control_told_cells,
             )
         rating = (
             "sufficient"
@@ -298,9 +381,11 @@ __all__ = [
     "PRECISION",
     "REFERENCE_EFFECT",
     "SampleSizeRating",
+    "arrangements",
     "control_floor",
     "equivalence_floor",
     "k_needed",
+    "labellings",
     "mde_standardized",
     "n_floor",
     "power_at",

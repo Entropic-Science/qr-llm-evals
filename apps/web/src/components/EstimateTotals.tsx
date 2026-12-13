@@ -59,7 +59,7 @@ function Evidence({ evidence, onOpenSetting }: { evidence: EvidencePreview; onOp
         <dl>
           <div><dt>Tests for a difference</dt><dd>m = {families.difference}</dd></div>
           <div><dt>Tests for equivalence</dt><dd>m = {families.equivalence}</dd></div>
-          <div><dt>Negative-control tests</dt><dd>m = {families.negative_control}</dd></div>
+          <div><dt>Checks of replicate arms</dt><dd>m = {families.negative_control}</dd></div>
         </dl>
         <p className="evidence-preview__note">{FAMILIES_NOTE}</p>
         <p className="evidence-preview__note">Computed in this browser as a preview. The registered numbers are the server's.</p>

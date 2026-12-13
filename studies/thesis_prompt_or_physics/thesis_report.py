@@ -209,7 +209,7 @@ def render_smoke_markdown(report: dict[str, Any], sealed_sha256: str | None) -> 
     lines += [
         f"- C2 guesser warm-up passed: **{_fmt(c2.get('passed'))}** (balanced accuracy "
         f"{_fmt(c2.get('balanced_accuracy'))}, p {_fmt(c2.get('p_value'), 4)})",
-        f"- Seed pairs: {checks['seed_pairs'].get('reading')}",
+        f"- Replicate arms: {checks['replicate_arms'].get('reading')}",
         "",
         "## The told effect (H1, the manipulation check)",
         "",

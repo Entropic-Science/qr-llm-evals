@@ -146,14 +146,14 @@ describe("study map: the popover of a node", () => {
     expect(document.activeElement).toBe(prompts);
     expect(sheet.querySelector(".map-sheet__problems")).toBeNull();
 
-    fireEvent.change(prompts, { target: { value: "6" } });
-    expect(storedDraft().cards?.find((selection) => selection.card_id === "self_referential_probe")?.overrides?.items).toBe(6);
+    fireEvent.change(prompts, { target: { value: "3" } });
+    expect(storedDraft().cards?.find((selection) => selection.card_id === "self_referential_probe")?.overrides?.items).toBe(3);
     expect(nodeEl(PROBE)).toHaveClass("is-insufficient", "has-error");
     expect(chip(PROBE, "cards.self_referential_probe.items")).toHaveClass("rec--insufficient");
     expect(chip(PROBE, "cards.self_referential_probe.items")).toHaveTextContent("↓");
     const problem = sheet.querySelector(".map-sheet__problem[data-code='design.below_floor']")!;
     expect(problem).toHaveTextContent("Blocks launch");
-    expect(said()).toMatch(/^Prompts: 6 prompts\. Too few prompts\./);
+    expect(said()).toMatch(/^Prompts: 3 prompts\. Too few prompts\./);
 
     fireEvent.click(within(problem as HTMLElement).getByRole("button", { name: "Use recommended" }));
     expect(storedDraft().cards?.find((selection) => selection.card_id === "self_referential_probe")?.overrides?.items ?? null).toBeNull();
@@ -644,7 +644,7 @@ describe("study map: lineage", () => {
     expect(rule("equivalent")).toHaveTextContent("Equivalent: unreachable");
     expect(rule("equivalent")).toHaveTextContent("The study registered no equivalence claim.");
     expect(rule("equivalent")).toHaveTextContent("The claim includes equivalence, a margin is registered, pE < alpha, and the positive control was detected.");
-    expect(rule("invalid")).toHaveTextContent("Returned when one of these holds: Fewer than 90% of the planned pairs were analysed. Or: A seed-vs-seed control");
+    expect(rule("invalid")).toHaveTextContent("Returned when one of these holds: Fewer than 90% of the planned pairs were analysed. Or: The check of replicate arms is missing");
     // A press on a stamp opens the verdict, which has every rule.
     fireEvent.click(stamps[0]!.querySelector("button")!);
     expect(popover()).toHaveAttribute("data-sheet", "verdict:H3");

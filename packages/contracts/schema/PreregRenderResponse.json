@@ -9,6 +9,7 @@
           "enum": [
             "source",
             "seed_vs_seed",
+            "quantum_vs_quantum",
             "epsilon",
             "supervised"
           ],
@@ -325,8 +326,8 @@
           "type": "integer"
         },
         "matrix_version": {
-          "const": 1,
-          "default": 1,
+          "const": 2,
+          "default": 2,
           "title": "Matrix Version",
           "type": "integer"
         },
@@ -581,6 +582,20 @@
           ],
           "default": null,
           "description": "Set for a study with a design block; absent on a legacy plan."
+        },
+        "comparison_version": {
+          "anyOf": [
+            {
+              "const": 2,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Set for a study with a design or a conditioning block: every source contrast holds all the quantum arms of a comparison against all its controls and is tested by permuting the arm labels within a prompt. Absent on a plan of the built-in rule (one contrast for each quantum arm, sign flips by prompt).",
+          "title": "Comparison Version"
         },
         "alpha": {
           "default": 0.05,
