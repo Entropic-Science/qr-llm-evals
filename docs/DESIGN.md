@@ -143,7 +143,7 @@ the entropy server are conditioned (`StudyConfig.conditioning`). With
 `aes128`, the default of a new study, the server reads fresh raw bytes, cuts
 them into 16-byte blocks, encrypts every block on its own with AES-128 under a
 public key (all zeros by default) and serves only the first part of each
-result: 48 of every 128 bits by default, 80 discarded. At least half of every
+result: 40 of every 128 bits by default, 88 discarded. At least half of every
 block is always discarded (64 to 120 bits, in whole bytes). There is no
 chaining, no key renewal and no secret, and the card already drops the top
 bits of its samples. The quantum arm then samples from uniform bytes like the

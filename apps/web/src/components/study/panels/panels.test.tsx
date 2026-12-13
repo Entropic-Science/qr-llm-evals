@@ -172,13 +172,13 @@ describe("every key a panel claims", () => {
     const stray = (cardId: string, overrides: { k?: number; items?: number }) => (config: WizardStudyConfig): WizardStudyConfig => ({
       ...config, cards: config.cards.map((selection) => (selection.card_id === cardId ? { ...selection, overrides } : selection)),
     });
-    // target_hit_ranking takes no k, and the free logprob endpoints have no prompts of their own: neither had a row to see such a value in.
-    const { state } = mount(["prompts"], stray("tier0_logprob_endpoints", { items: 5 })(stray("target_hit_ranking", { k: 7 })(studyTemplate())));
+    // stream_deviation_windows takes no k, and the free logprob endpoints have no prompts of their own: neither had a row to see such a value in.
+    const { state } = mount(["prompts"], stray("tier0_logprob_endpoints", { items: 5 })(stray("stream_deviation_windows", { k: 7 })(studyTemplate())));
     fireEvent.click(screen.getByText(/Evals that do not decide the study/));
     const row = (id: string) => screen.getAllByRole("row").find((candidate) => within(candidate).queryByText(id, { selector: "code" }))!;
-    expect(within(row("target_hit_ranking")).getByText(/set in this study, but this eval takes no repetitions/)).toBeInTheDocument();
-    fireEvent.click(within(row("target_hit_ranking")).getByRole("button", { name: "Use the card's value" }));
-    expect(state.latest.cards.find((selection) => selection.card_id === "target_hit_ranking")?.overrides?.k ?? null).toBeNull();
+    expect(within(row("stream_deviation_windows")).getByText(/set in this study, but this eval takes no repetitions/)).toBeInTheDocument();
+    fireEvent.click(within(row("stream_deviation_windows")).getByRole("button", { name: "Use the card's value" }));
+    expect(state.latest.cards.find((selection) => selection.card_id === "stream_deviation_windows")?.overrides?.k ?? null).toBeNull();
     expect(within(row("tier0_logprob_endpoints")).getByText(/set in this study, but this eval has no prompts of its own and takes no prompt count/)).toBeInTheDocument();
     fireEvent.click(within(row("tier0_logprob_endpoints")).getByRole("button", { name: "Use the card's value" }));
     expect(state.latest.cards.find((selection) => selection.card_id === "tier0_logprob_endpoints")?.overrides?.items ?? null).toBeNull();
@@ -542,8 +542,8 @@ describe("the token limits panel", () => {
     expect(table().getAllByRole("row")).toHaveLength(limited.length + 1);
     expect(table().getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Eval", "Token limit", "Presets", "At most, per arm"]);
     // An eval that generates nothing has no row.
-    expect(tokenLimits.target_hit_ranking).toBeUndefined();
-    expect(row("target_hit_ranking")).toBeUndefined();
+    expect(tokenLimits.stream_deviation_windows).toBeUndefined();
+    expect(row("stream_deviation_windows")).toBeUndefined();
     const input = screen.getByLabelText(`Token limit for ${PROBE}`);
     expect(input).toHaveValue(800);
     expect(input).toHaveAttribute("min", "400");
@@ -620,16 +620,16 @@ describe("the token limits panel", () => {
 
   it("shows a limit the study carries for an eval that generates nothing, with the way back", () => {
     const template = studyTemplate();
-    const { state } = mount(["token-limits"], { ...template, cards: template.cards.map((selection) => (selection.card_id === "target_hit_ranking" ? { ...selection, overrides: { max_tokens: 500 } } : selection)) });
-    expect(within(row("target_hit_ranking")).getByText(/set in this study, but this eval generates nothing and takes no token limit/)).toBeInTheDocument();
-    expect(within(row("target_hit_ranking")).queryByRole("spinbutton")).toBeNull();
+    const { state } = mount(["token-limits"], { ...template, cards: template.cards.map((selection) => (selection.card_id === "stream_deviation_windows" ? { ...selection, overrides: { max_tokens: 500 } } : selection)) });
+    expect(within(row("stream_deviation_windows")).getByText(/set in this study, but this eval generates nothing and takes no token limit/)).toBeInTheDocument();
+    expect(within(row("stream_deviation_windows")).queryByRole("spinbutton")).toBeNull();
     // The buttons for all evals leave it alone: it has no standard and no safe limit.
     fireEvent.click(screen.getByRole("button", { name: "Set all to safe" }));
-    expect(limitOf(state.latest, "target_hit_ranking")).toBe(500);
+    expect(limitOf(state.latest, "stream_deviation_windows")).toBe(500);
     fireEvent.click(screen.getByRole("button", { name: "Set all to standard" }));
-    fireEvent.click(within(row("target_hit_ranking")).getByRole("button", { name: "Use the card's value" }));
+    fireEvent.click(within(row("stream_deviation_windows")).getByRole("button", { name: "Use the card's value" }));
     expect(JSON.stringify(state.latest)).toBe(JSON.stringify(template));
-    expect(row("target_hit_ranking")).toBeUndefined();
+    expect(row("stream_deviation_windows")).toBeUndefined();
   });
 
   it("says so when no selected eval generates replies", () => {
@@ -647,8 +647,8 @@ describe("the conditioning panel", () => {
 
   it("has no control that sets raw on an AES-conditioned study", () => {
     const { state, container } = mount(["conditioning"]);
-    expect(screen.getByText("AES-128: uniform bytes, 48 of 128 bits kept")).toBeInTheDocument();
-    expect(screen.getByText(/Each token draws 4,800 bytes, so 12,800 raw bytes are read from the card for one token\./)).toBeInTheDocument();
+    expect(screen.getByText("AES-128: uniform bytes, 40 of 128 bits kept")).toBeInTheDocument();
+    expect(screen.getByText(/Each token draws 4,800 bytes, so 15,360 raw bytes are read from the card for one token\./)).toBeInTheDocument();
     expect(container.querySelectorAll('input[type="radio"]')).toHaveLength(0);
     expect(screen.queryByText(/Raw: the card's measured bytes/)).toBeNull();
     expect(screen.queryByText(RAW)).toBeNull();
@@ -710,7 +710,7 @@ describe("the conditioning panel", () => {
   it("gives a study without the block the AES defaults when asked", () => {
     const { state } = mount(["conditioning"], legacy());
     fireEvent.click(screen.getByRole("button", { name: "Use AES-conditioned entropy" }));
-    expect(state.latest.conditioning).toEqual({ mode: "aes128", key: "00000000000000000000000000000000", discard_bits: 80, draw_bytes: 4800 });
+    expect(state.latest.conditioning).toEqual({ mode: "aes128", key: "00000000000000000000000000000000", discard_bits: 88, draw_bytes: 4800 });
   });
 
   it("refuses a key of the wrong length before the study is submitted", () => {

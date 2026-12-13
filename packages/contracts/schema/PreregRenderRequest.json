@@ -316,7 +316,7 @@
           "type": "string"
         },
         "discard_bits": {
-          "default": 80,
+          "default": 88,
           "description": "Bits thrown away of each 128-bit block: one of [64, 72, 80, 88, 96, 104, 112, 120].",
           "title": "Discard Bits",
           "type": "integer"

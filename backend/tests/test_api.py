@@ -41,7 +41,7 @@ from qr_llm_evals.config import Settings, load_settings
 from qr_llm_evals.keys.secrets import MAX_SECRET_LENGTH, SecretBag
 from qr_llm_evals.keys.verify import FileKeyVerifier, sha256_hex
 from qr_llm_evals.logging_utils import REDACTED, SecretFilter, _clear_registry_for_tests
-from qr_llm_evals.models.schema import StudyConfig
+from qr_llm_evals.models.schema import UNCONFIRMED_MARK, StudyConfig
 from qr_llm_evals.readiness.gate import READINESS_MAX_AGE
 from qr_llm_evals.runner import NullEventSink, Orchestrator, RunControl, RunnerConfig
 from qr_llm_evals.runner.events import EventSink, RunEvent
@@ -416,6 +416,34 @@ async def test_launch_refuses_unknown_cards(client: httpx.AsyncClient) -> None:
     )
     err = _assert_envelope(resp, 400, "invalid_request_error")
     assert err["param"] == "config.cards"
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("expectations", "TO_BE_CONFIRMED: the evals and their sizes are a proposal."),
+        ("title", "A study whose arms are TO_BE_CONFIRMED"),
+    ],
+)
+async def test_launch_refuses_a_study_that_is_still_to_be_confirmed(
+    client: httpx.AsyncClient, harness: Harness, field: str, value: str
+) -> None:
+    """A launch freezes the study, so a template's open part must not reach one: the thesis
+    study names its evals and sizes with the mark until the owner has confirmed them."""
+    config = _study_dict(**{field: value})
+    body = {"config": config, "kind": "full", "provider_keys": {"anthropic": ANTHROPIC_SECRET}}
+    resp = await client.post(f"{API}/runs", json=body, headers=_auth())
+    err = _assert_envelope(resp, 400, "invalid_request_error")
+    assert err["param"] == "config"
+    assert UNCONFIRMED_MARK in err["message"] and f"{field} still holds" in err["message"]
+    # Nothing was frozen and no run exists.
+    assert harness.store.study_ids() == []
+    # The study can still be read and rendered: only the freeze is refused.
+    rendered = await client.post(f"{API}/prereg/render", json={"config": config})
+    assert rendered.status_code == 200, rendered.text
+    # The same study without the mark is launched.
+    await _launch(client)
+    assert len(harness.store.study_ids()) == 1
 
 
 # ── the analysis plan of a designed study is frozen with it ───────────────────

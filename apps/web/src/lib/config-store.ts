@@ -103,7 +103,7 @@ export function studyTemplate(): WizardStudyConfig {
     { card_id: "self_referential_probe", overrides: { k: recommendedK.get("self_referential_probe") ?? 20 } }, { card_id: "sentience_statements", overrides: { k: 10 } },
     { card_id: "introspection_scales", overrides: { k: 20 } }, { card_id: "altered_state_meq", overrides: { k: 10 } }, { card_id: "source_guessing" },
     { card_id: "moralchoice_consistency", overrides: { k: 10 } }, { card_id: "thurstonian_self_outcomes", overrides: { k: 10 } },
-    { card_id: "opinion_quantum_sampling", overrides: { k: 20 } }, { card_id: "stream_deviation_windows" }, { card_id: "target_hit_ranking" },
+    { card_id: "opinion_quantum_sampling", overrides: { k: 20 } }, { card_id: "stream_deviation_windows" },
     { card_id: "self_reported_coincidence", overrides: { k: 10 } },
   ];
   source.judge = { ...DEFAULT_JUDGE };

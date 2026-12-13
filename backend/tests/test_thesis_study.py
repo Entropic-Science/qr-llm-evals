@@ -37,6 +37,7 @@ from thesis import (  # noqa: E402
     bend_gap,
     contrasts_file,
     decide,
+    first_word_path,
     first_word_test,
     join_contrasts,
     load_settings,
@@ -589,7 +590,7 @@ def test_two_trios_with_the_conditioned_verdict(tmp_path: Path) -> None:
         gap = block["pairs"][0]
         assert "p_value" not in gap and gap["ci_lower"] <= gap["effect"] <= gap["ci_upper"]
         assert block["statistic"] == pytest.approx(abs(gap["effect"]))
-    assert report["schema_version"] == 4
+    assert report["schema_version"] == 5
     c1 = report["checks"]["C1"]
     assert c1["available"] is False and c1["reason"] == "the study has no bent arm"
     assert report["verdict"] in {"prompt_not_substrate", "inconclusive"}
@@ -830,6 +831,42 @@ def test_first_word_test_separates_device_flaws_from_meaning() -> None:
     meaning = first_word_test(*_first_tokens(1350, 0.4, extra_yes=0.15, seed=3), settings)
     assert meaning["device_adjusted"]["p_value"] < 0.001
     assert first_word_test([], np.array([]), ThesisSettings())["available"] is False
+
+
+def _arm_test(p_value: float, observed: float = 0.4) -> dict[str, Any]:
+    return {
+        "available": True,
+        "p_value": p_value,
+        "observed_rate": observed,
+        "device_adjusted": {"expected_rate": 0.41},
+        "raw": {"expected_rate": 0.42},
+    }
+
+
+def test_h4_of_a_path_is_corrected_for_the_number_of_its_quantum_arms() -> None:
+    """The study has three quantum arms. The smallest of three p-values is below 0.05 in one
+    study in seven when nothing is there, so the path's p-value is that smallest one times
+    the number of arms tested."""
+    tested = {"a": _arm_test(0.30), "b": _arm_test(0.02, observed=0.47), "c": _arm_test(0.60)}
+    path = first_word_path(tested, ["a", "b", "c"])
+    assert path["available"] and path["arms_tested"] == 3 and path["arm"] == "b"
+    assert path["p_value_smallest"] == 0.02
+    assert path["p_value"] == pytest.approx(0.06)  # not significant at 0.05, as 0.02 alone was
+    # The rates are those of the arm the p-value belongs to, not of the first arm listed.
+    assert (path["observed_rate"], path["expected_rate"], path["raw_expected_rate"]) == (
+        0.47,
+        0.41,
+        0.42,
+    )
+    # One quantum arm: its own p-value, as before.
+    one = first_word_path(tested, ["b"])
+    assert one["p_value"] == one["p_value_smallest"] == 0.02 and one["arms_tested"] == 1
+    # An arm whose test could not be made is not counted, and a p-value never passes 1.
+    partly = first_word_path({**tested, "c": {"available": False}}, ["a", "c"])
+    assert partly["arms_tested"] == 1 and partly["p_value"] == 0.30
+    assert first_word_path({"a": _arm_test(0.7), "b": _arm_test(0.9)}, ["a", "b"])["p_value"] == 1.0
+    none = first_word_path({"a": {"available": False}}, ["a"])
+    assert none["available"] is False and none["p_value"] is None and none["arms_tested"] == 0
 
 
 # ── the guesser warm-up ──────────────────────────────────────────────────────
@@ -1233,21 +1270,25 @@ def test_the_package_does_not_depend_on_the_thesis_folder() -> None:
     assert not offenders, offenders
 
 
-def test_the_template_is_the_aes_trio_without_the_raw_path() -> None:
-    """The raw path is shelved (2026-12-12): the template runs no raw arm and pins no card."""
+def test_the_template_is_three_quantum_arms_and_three_controls_without_the_raw_path() -> None:
+    """The owner's design of 12 December 2026: AES only, three and three, seeds 1, 7 and 42.
+    The raw path is shelved: the template runs no raw arm and pins no card."""
     template = StudyConfig.model_validate(
         yaml.safe_load((STUDY_DIR / "study.yaml").read_text(encoding="utf-8"))
     )
     assert [(a.id, a.source, a.study_seed) for a in template.arms] == [
-        ("qrng_aes", "qrng", None),
-        ("ctrl_aes_a", "prng_uniform", 7),
-        ("ctrl_aes_b", "prng_uniform", 42),
+        ("qrng_a", "qrng", None),
+        ("qrng_b", "qrng", None),
+        ("qrng_c", "qrng", None),
+        ("ctrl_1", "prng_uniform", 1),
+        ("ctrl_7", "prng_uniform", 7),
+        ("ctrl_42", "prng_uniform", 42),
     ]
     assert template.raw_arms() == []
     block = template.conditioning
     assert block is not None and (block.mode, block.draw_bytes) == ("aes128", 4800)
     assert (block.reference, block.card, block.window_draws, block.fingerprints) == (None,) * 4
-    # one path: the card's own 3,600 items guess every told-nothing reply, no override
+    # one path: the card's own 3,600 items (900 replies of each source), no override
     guessing = next(c for c in template.cards if c.card_id == "source_guessing_self_report")
     assert guessing.overrides is None or guessing.overrides.items is None
     cards = load_cards()

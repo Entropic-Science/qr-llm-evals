@@ -143,7 +143,7 @@ def _sha256(path: Path) -> str:
 
 
 @pytest.mark.parametrize(
-    "study", ["studies/study1.yaml", "studies/thesis_prompt_or_physics/study.yaml"]
+    "study", ["studies/study1.yaml", "studies/thesis_prompt_or_physics/smoke.yaml"]
 )
 def test_a_study_naming_the_derived_cards_can_be_launched(client: TestClient, study: str) -> None:
     config = yaml.safe_load((REPO_ROOT / study).read_text(encoding="utf-8"))
@@ -155,6 +155,35 @@ def test_a_study_naming_the_derived_cards_can_be_launched(client: TestClient, st
     )
     assert launched.status_code == 201, launched.text
     assert _run_record(client, launched.json()["run_id"])["state"] == "created"
+
+
+def test_the_thesis_template_is_launched_only_once_its_evals_are_confirmed(
+    client: TestClient,
+) -> None:
+    """The template's evals and sizes are a proposal, and a launch would freeze them: the
+    server refuses the file as written and takes it once the mark is replaced."""
+    config = yaml.safe_load((STUDY_DIR / "study.yaml").read_text(encoding="utf-8"))
+    body = {"config": config, "kind": "full", "provider_keys": {"anthropic": JUDGE_KEY}}
+    refused = client.post("/api/runs", json=body, headers=_auth(client))
+    assert refused.status_code == 400, refused.text
+    error = refused.json()["error"]
+    assert error["param"] == "config"
+    assert "expectations still holds the mark TO_BE_CONFIRMED" in error["message"]
+    assert client.app.state.qr.store.study_ids() == []  # type: ignore[attr-defined]
+    # The lock of the script refuses it for the same reason, before it asks the server.
+    assert "TO_BE_CONFIRMED" in thesis_launch.placeholders_in(config)
+
+    config["expectations"] = str(config["expectations"]).replace(
+        "TO_BE_CONFIRMED: the evals of this study and their sizes are the template's proposal "
+        "and have not been confirmed; this sentence is removed when they are, and no "
+        "pre-registration of the study is frozen while it stands.",
+        "The evals of this study and their sizes were confirmed on the date of this file.",
+    )
+    assert "TO_BE_CONFIRMED" not in json.dumps(config)
+    launched = client.post("/api/runs", json={**body, "config": config}, headers=_auth(client))
+    assert launched.status_code == 201, launched.text
+    frozen = client.app.state.qr.store.load_study(launched.json()["study_id"])  # type: ignore[attr-defined]
+    assert [arm.source for arm in frozen.arms] == ["qrng"] * 3 + ["prng_uniform"] * 3
 
 
 def test_a_planned_card_still_cannot_be_launched(client: TestClient) -> None:
@@ -327,15 +356,14 @@ def test_the_pilot_switches_the_quantum_arms_off(client: TestClient, tmp_path: P
     assert any(arm.availability == "available" for arm in frozen.arms)
 
 
-@pytest.mark.parametrize("name", ["smoke_core.yaml", "smoke_battery.yaml", "smoke_thinking.yaml"])
-@pytest.mark.parametrize("with_quantum", [False, True])
-def test_a_smoke_file_launches_as_a_pilot_on_its_controls_unless_asked(
-    client: TestClient, tmp_path: Path, name: str, with_quantum: bool
+def test_the_smoke_file_launches_as_a_full_run_with_every_arm(
+    client: TestClient, tmp_path: Path
 ) -> None:
+    """The smoke rehearses the full study: both arms, a full run, a frozen pre-registration
+    whose hash is the one the script sent."""
     out = tmp_path / "smoke"
-    base = [*_files(tmp_path), "--study", str(STUDY_DIR / "battery" / name), "smoke"]
+    base = [*_files(tmp_path), "smoke"]  # no --study: the smoke file of the folder
     key = ["--judge-key-file", _judge_key_file(tmp_path), "--out", str(out)]
-    key += ["--with-quantum"] if with_quantum else []
     # An eval that lacks something on the server stops the smoke test unless --force is given.
     checker = _readiness(client)
     checker.fields["prerequisites"] = [MISSING]
@@ -344,13 +372,16 @@ def test_a_smoke_file_launches_as_a_pilot_on_its_controls_unless_asked(
     assert thesis_launch.run([*base, *key, "--force"], client=client) == 0
     (token_file,) = out.glob("*.host-token")
     record = _run_record(client, token_file.name.removesuffix(".host-token"))
-    assert record["kind"] == "pilot" and record["state"] == "created"
+    assert record["kind"] == "full" and record["state"] == "created"
+    assert record["prereg_stale"] is False
     frozen = client.app.state.qr.store.load_study(record["study_id"])  # type: ignore[attr-defined]
-    quantum = [arm.availability for arm in frozen.arms if arm.source == "qrng"]
-    assert quantum == ["available" if with_quantum else "unavailable"]
-    controls = [arm for arm in frozen.arms if arm.source != "qrng"]
-    assert controls and all(arm.availability == "available" for arm in controls)
-    assert all(arm.source == "prng_uniform" for arm in controls)
+    assert [(arm.id, arm.source, arm.availability) for arm in frozen.arms] == [
+        ("qrng_a", "qrng", "available"),
+        ("ctrl_1", "prng_uniform", "available"),
+    ]
+    # It is the file as written: a designed study at a discard of 88 bits.
+    assert frozen.design is not None and frozen.conditioning is not None
+    assert frozen.conditioning.discard_bits == 88
 
 
 def test_readiness_lines_name_the_servers_checks_and_arms_not_ready() -> None:
@@ -383,7 +414,9 @@ def test_readiness_lines_name_the_servers_checks_and_arms_not_ready() -> None:
 
 
 def test_the_thesis_template_is_not_a_smoke_test(client: TestClient, tmp_path: Path) -> None:
-    args = [*_files(tmp_path), "smoke", "--judge-key-file", _judge_key_file(tmp_path)]
+    study = str(STUDY_DIR / "study.yaml")
+    args = [*_files(tmp_path), "--study", study, "smoke"]
+    args += ["--judge-key-file", _judge_key_file(tmp_path)]
     with pytest.raises(SystemExit, match="not a smoke test"):
         thesis_launch.run(args, client=client)
 
@@ -392,8 +425,7 @@ def test_control_aborts_a_run_with_its_token_file(
     client: TestClient, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     out = tmp_path / "smoke"
-    study = str(STUDY_DIR / "battery" / "smoke_thinking.yaml")
-    launch = [*_files(tmp_path), "--study", study, "smoke", "--force", "--out", str(out),
+    launch = [*_files(tmp_path), "smoke", "--force", "--out", str(out),
               "--judge-key-file", _judge_key_file(tmp_path)]  # fmt: skip
     assert thesis_launch.run(launch, client=client) == 0
     (token_file,) = out.glob("*.host-token")

@@ -6,6 +6,7 @@ import {
   CONTROL_PERMUTATIONS_PER_LEVEL, HYPOTHESIS_TESTS, MAX_CONFIRMATORY, MAX_PERMUTATIONS, MIN_PERMUTATIONS, PAIRED_TEST, PERMUTATIONS_PER_LEVEL,
   PREFERRED_EPSILON, PRIMARY_TESTS, SPECIAL_TESTS,
 } from "./design";
+import { UNCONFIRMED_MARK } from "./problems";
 import { SAME_ROUTE_CONTROLS, SERVER_DRAWN } from "./roster";
 
 // Constants this app repeats by hand from the backend, compared with the backend's own source.
@@ -101,5 +102,11 @@ describe("the sources that draw from the entropy server (cards/arm_roles.py)", (
     expect([...SAME_ROUTE_CONTROLS].sort()).toEqual([...controls].sort());
     expect(/^QUANTUM_SOURCE = "([^"]+)"$/m.exec(roles)?.[1]).toBe("qrng");
     expect([...SERVER_DRAWN].sort()).toEqual(["qrng", ...controls].sort());
+  });
+});
+
+describe("the mark of a study that is still to be confirmed (models/schema.py)", () => {
+  it("is the word the server refuses a launch for", () => {
+    expect(/^UNCONFIRMED_MARK = "([^"]+)"$/m.exec(python("models/schema.py"))?.[1]).toBe(UNCONFIRMED_MARK);
   });
 });

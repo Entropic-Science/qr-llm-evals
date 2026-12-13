@@ -1,8 +1,10 @@
 #!/usr/bin/env python
 """Lock and launch the thesis study from a terminal.
 
-The web wizard can load this study too (the "Load study file" button). This
-script does the same steps in a way that is easy to repeat and to check, and
+The web app does every step of a study (the "Load study file" button on the
+setup page, then readiness, the pre-registration, the launch and the run
+page), and a researcher needs nothing else. This script is the operator's
+tool: it does the same steps in a way that is easy to repeat and to check, and
 keeps what was registered in one folder:
 
     # 1. readiness, then the pre-registration and its four hashes, saved to a folder
@@ -14,9 +16,8 @@ keeps what was registered in one folder:
     # 3. the full run: refuses unless the study still matches the locked hashes
     python studies/thesis_prompt_or_physics/thesis_launch.py launch --lock registration/ --start
 
-    # a smoke test: a small study file as a pilot run, on its control arms only
-    # (--with-quantum keeps the quantum arms on)
-    python studies/thesis_prompt_or_physics/thesis_launch.py --study battery/smoke_core.yaml smoke --start
+    # the smoke test: smoke.yaml of this folder, both arms, as a full run
+    python studies/thesis_prompt_or_physics/thesis_launch.py smoke --start
 
     # start, pause, resume or abort a run with the host token file a launch wrote
     python studies/thesis_prompt_or_physics/thesis_launch.py control --token-file <run_id>.host-token pause
@@ -75,8 +76,12 @@ import yaml
 HERE = Path(__file__).resolve().parent
 DEFAULT_API = "https://evals-api.entropic.science"
 DEFAULT_STUDY = HERE / "study.yaml"
+#: The one smoke file: every functional eval on one quantum arm and one control.
+DEFAULT_SMOKE = HERE / "smoke.yaml"
 DEFAULT_SETTINGS = HERE / "settings.json"
-PLACEHOLDERS = ("REPLACE_WITH_", "FILL-IN-BEFORE-REGISTRATION", "PIN_")
+#: What a template still has to have replaced. The last one marks a part nobody has
+#: confirmed yet (``models/schema.UNCONFIRMED_MARK``); the server refuses a launch for it.
+PLACEHOLDERS = ("REPLACE_WITH_", "FILL-IN-BEFORE-REGISTRATION", "PIN_", "TO_BE_CONFIRMED")
 HASH_KEYS = ("config_hash", "plan_hash", "prereg_hash", "settings_sha256")
 #: The quantum source (``cards/arm_roles.py`` ``QUANTUM_SOURCE``); every other arm is a control.
 QUANTUM_SOURCE = "qrng"
@@ -100,7 +105,7 @@ def load_study(path: Path) -> dict[str, Any]:
 
 
 def placeholders_in(config: dict[str, Any]) -> list[str]:
-    """Template placeholders still in the study (author, contact, settings hash)."""
+    """Template placeholders still in the study (author, contact, settings hash, an open part)."""
     text = json.dumps(config)
     left = [marker for marker in PLACEHOLDERS if marker in text]
     # The raw arms' reference is registered only once both cards are characterised:
@@ -338,7 +343,8 @@ def cmd_lock(api: Api, args: argparse.Namespace) -> int:
     if left and not args.allow_placeholders:
         raise LaunchError(
             f"{args.study.name} still has template placeholders ({', '.join(left)}); fill in the "
-            "author, the contact, the settings hash and the raw reference first (runbook)"
+            "author, the contact, the settings hash and the raw reference, and confirm what is "
+            "marked as to be confirmed, first (runbook)"
         )
     settings_hash = settings_sha256(args.settings)
     if settings_hash not in json.dumps(config) and not args.allow_placeholders:
@@ -383,34 +389,30 @@ def cmd_pilot(api: Api, args: argparse.Namespace) -> int:
 
 
 def cmd_smoke(api: Api, args: argparse.Namespace) -> int:
-    """A smoke test: a small study file run as a pilot, on its control arms only.
+    """The smoke test: the smoke file, launched as the web app launches a study.
 
-    A pilot run is never confirmatory and needs no lock, which is what a smoke test is. The
-    quantum arms are switched off, so no quantum number exists before the lock; the smoke run
-    of the runbook reads the control arms' replies for coherence. ``--with-quantum`` keeps
-    them on (the reports then seal the quantum comparisons). The thesis template itself is
-    refused: its pilot is ``pilot``.
+    Every arm of the file runs, the quantum arm included, and the run is a full run under
+    a frozen pre-registration: the smoke rehearses the full study, so it is launched the
+    way the full study is. The hash sent with the launch is that of the document rendered
+    with the readiness report of this launch, as the web app sends it. The thesis template
+    itself is refused: its smoke file is ``smoke.yaml``, the default of this command.
     """
     if args.study.resolve() == DEFAULT_STUDY.resolve():
         raise LaunchError(
-            "the thesis study itself is not a smoke test; pass --study with a smoke file "
-            "(studies/thesis_prompt_or_physics/battery/smoke_*.yaml)"
+            "the thesis study itself is not a smoke test; its smoke file is "
+            f"{DEFAULT_SMOKE.name} in the same folder, the default of this command"
         )
     config = load_study(args.study)
-    if args.with_quantum:
-        config["pilot"] = {**(config.get("pilot") or {}), "enabled": True}
-        print("Checking readiness for the smoke test (quantum arms included)…")
-    else:
-        config = controls_only(config, "smoke test: control arms only (thesis runbook)")
-        if not any(
-            (arm.get("availability") or "available") == "available" for arm in config["arms"]
-        ):
-            raise LaunchError(f"{args.study.name} has no control arm to run")
-        print("Checking readiness for the smoke test (control arms only)…")
+    print("Checking readiness for the smoke test…")
     issued = check_ready(api, config, need_token_log=True, force=args.force, what="launch")
     judge_key = read_secret(args.judge_key_file, "Anthropic judge key: ")
+    rendered = api.prereg(config, issued["report"])
     launched = api.launch(
-        config, issued["report_id"], kind="pilot", prereg_hash=None, judge_key=judge_key
+        config,
+        issued["report_id"],
+        kind="full",
+        prereg_hash=rendered["prereg_hash"],
+        judge_key=judge_key,
     )
     return _after_launch(api, args, launched, args.out)
 
@@ -512,7 +514,11 @@ def parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     top.add_argument("--api", default=DEFAULT_API, help=f"API origin (default {DEFAULT_API})")
-    top.add_argument("--study", type=Path, default=DEFAULT_STUDY, help="study file (YAML)")
+    top.add_argument(
+        "--study",
+        type=Path,
+        help=f"study file (YAML); default {DEFAULT_STUDY.name}, and {DEFAULT_SMOKE.name} for 'smoke'",
+    )
     top.add_argument("--settings", type=Path, default=DEFAULT_SETTINGS, help="thesis settings file")
     top.add_argument("--username", help="account name (asked for when omitted)")
     top.add_argument("--password-file", type=Path, help="file holding the account password")
@@ -532,12 +538,7 @@ def parser() -> argparse.ArgumentParser:
     )
 
     pilot = sub.add_parser("pilot", help="launch the pilot with the quantum arms switched off")
-    smoke = sub.add_parser("smoke", help="launch a smoke-test file as a pilot, control arms only")
-    smoke.add_argument(
-        "--with-quantum",
-        action="store_true",
-        help="keep the quantum arms on (the reports seal the quantum comparisons)",
-    )
+    smoke = sub.add_parser("smoke", help="launch the smoke file as a full run, every arm")
     launch = sub.add_parser("launch", help="launch the full run from a lock folder")
     launch.add_argument("--lock", type=Path, required=True, help="folder written by 'lock'")
     for command in (pilot, smoke, launch):
@@ -565,6 +566,8 @@ def parser() -> argparse.ArgumentParser:
 
 def run(argv: list[str] | None = None, *, client: httpx.Client | None = None) -> int:
     args = parser().parse_args(argv)
+    if args.study is None:
+        args.study = DEFAULT_SMOKE if args.command == "smoke" else DEFAULT_STUDY
     own = client is None
     http = client or httpx.Client(timeout=httpx.Timeout(600, connect=15))
     try:

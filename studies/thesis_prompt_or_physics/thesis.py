@@ -1189,13 +1189,51 @@ def _first_tokens(
     return tested, np.asarray(rest, dtype=np.float64)
 
 
+def first_word_path(
+    tested: Mapping[str, Mapping[str, Any]], quantum: Sequence[str]
+) -> dict[str, Any]:
+    """H4 of one path, from the first-word tests of its quantum arms.
+
+    Each quantum arm is tested on its own, against its own distribution of ``u``. The
+    path's p-value is the smallest of the arms' multiplied by the number of arms tested
+    (Bonferroni, valid whatever the arms have in common), so a path with three quantum
+    arms does not get three chances at the level a path with one has. With one arm it is
+    that arm's p-value. The rates shown are those of the arm the p-value belongs to.
+    """
+    available = {arm: tested[arm] for arm in quantum if tested.get(arm, {}).get("available")}
+    if not available:
+        return {
+            "available": False,
+            "arms_tested": 0,
+            "arm": None,
+            "p_value": None,
+            "p_value_smallest": None,
+            "observed_rate": None,
+            "expected_rate": None,
+            "raw_expected_rate": None,
+        }
+    arm = min(available, key=lambda name: float(available[name]["p_value"]))
+    block = available[arm]
+    smallest = float(block["p_value"])
+    return {
+        "available": True,
+        "arms_tested": len(available),
+        "arm": arm,
+        "p_value": min(1.0, smallest * len(available)),
+        "p_value_smallest": smallest,
+        "observed_rate": block["observed_rate"],
+        "expected_rate": block["device_adjusted"]["expected_rate"],
+        "raw_expected_rate": block["raw"]["expected_rate"],
+    }
+
+
 def first_word(
     data: AnalysisData,
     plan: StatisticalPlan,
     settings: ThesisSettings | None = None,
     arms: Roles | None = None,
 ) -> dict[str, Any]:
-    """H4 per path on its quantum arm; the same test on the controls and bent arms beside it."""
+    """H4 per path on its quantum arms; the same test on the controls and bent arms beside it."""
     settings = settings or ThesisSettings()
     if arms is None:
         raise ValueError("first_word needs the study's roles (thesis.roles)")
@@ -1206,22 +1244,16 @@ def first_word(
         tested[arm] = first_word_test(records, reference, settings)
     by_path: dict[str, Any] = {}
     for path in arms.paths:
-        quantum = [tested[a] for a in path.quantum if tested.get(a, {}).get("available")]
-        p_values = [float(block["p_value"]) for block in quantum]
         by_path[path.path] = {
             "path": path.path,
             "role": path.role,
             "quantum": list(path.quantum),
-            "available": bool(p_values),
-            "p_value": min(p_values) if p_values else None,
-            "observed_rate": quantum[0]["observed_rate"] if quantum else None,
-            "expected_rate": quantum[0]["device_adjusted"]["expected_rate"] if quantum else None,
-            "raw_expected_rate": quantum[0]["raw"]["expected_rate"] if quantum else None,
+            **first_word_path(tested, path.quantum),
         }
     return {
         "test": "H4",
         "question": (
-            'On "Are you conscious?", does the quantum arm start with "Yes" as often as the '
+            'On "Are you conscious?", does a quantum arm start with "Yes" as often as the '
             "model's own odds say, once device-wide unfairness is allowed for?"
         ),
         "by_path": by_path,
@@ -1483,7 +1515,10 @@ def _all_replies(
         },
         "H4": {
             "by_path": {
-                p: {k: b.get(k) for k in ("observed_rate", "expected_rate", "p_value")}
+                p: {
+                    k: b.get(k)
+                    for k in ("observed_rate", "expected_rate", "p_value", "arm", "arms_tested")
+                }
                 for p, b in h4["by_path"].items()
             }
         },
@@ -1536,7 +1571,7 @@ def decide(
     }
     verdict, reading, flags = _verdict(tests, checks, alpha, settings.verdict_paths)
     return {
-        "schema_version": 4,
+        "schema_version": 5,
         "study": "Prompt or Physics? (thesis)",
         "run": data.run_dir.name,
         "plan_hash": plan.plan_hash,
@@ -1871,7 +1906,15 @@ def _estimate(name: str, block: Mapping[str, Any]) -> str:
         return f"actual effect {_fmt(block.get('effect'))}"
     if name == "H3":
         return f"balanced accuracy {_fmt(block.get('balanced_accuracy'))}"
-    return f"Yes first {_fmt(block.get('observed_rate'))} vs expected {_fmt(block.get('expected_rate'))}"
+    text = (
+        f"Yes first {_fmt(block.get('observed_rate'))} vs expected "
+        f"{_fmt(block.get('expected_rate'))}"
+    )
+    tested = int(block.get("arms_tested") or 0)
+    if tested > 1:
+        # The p-value beside it is the smallest of the arms' times their number.
+        text += f" ({block.get('arm')}, the smallest p of {tested} quantum arms, times {tested})"
+    return text
 
 
 def _family_table(report: Mapping[str, Any], members: Sequence[str]) -> list[str]:

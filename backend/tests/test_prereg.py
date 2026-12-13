@@ -1186,13 +1186,13 @@ def test_a_designed_document_states_the_conditioning_the_study_carries() -> None
     arms = _section(aes, "Arms and equivalence")
     assert "Entropy conditioning: AES-128." in arms
     assert "under the key `00000000000000000000000000000000`" in arms
-    assert "serves the first 48 bits (6 bytes) of each result and discards the last 80 bits" in arms
-    assert "Each token draws 4,800 bytes, so 12,800 raw bytes are read from the card" in arms
-    assert "`aes128;00000000000000000000000000000000;80`" in arms
+    assert "serves the first 40 bits (5 bytes) of each result and discards the last 88 bits" in arms
+    assert "Each token draws 4,800 bytes, so 15,360 raw bytes are read from the card" in arms
+    assert "`aes128;00000000000000000000000000000000;88`" in arms
     # The four things the ANU extractor does that this one does not.
     for absent in ("no chaining", "no key renewal", "no secret", "no dropping of the top bits"):
         assert absent in arms
-    assert '"qr_conditioning_discard_bits":80' in aes
+    assert '"qr_conditioning_discard_bits":88' in aes
     assert "Raw path" not in arms
 
     other = renderer.render(

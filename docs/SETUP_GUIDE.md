@@ -942,13 +942,14 @@ and "Done".
 **Options of the study file that the app does not offer.** A study made in
 the app runs on AES-conditioned entropy: the entropy server encrypts every
 16-byte raw block on its own with AES-128 under a public key and serves the
-first 48 of its 128 bits. The "Entropy conditioning" panel shows the mode as
-a statement, edits the key (32 hexadecimal characters, zeros by default) and
-the bits discarded (64 to 120 in whole bytes, 80 by default; less is
+first 40 of its 128 bits (at the default discard). The "Entropy
+conditioning" panel shows the mode as a statement, edits the key (32
+hexadecimal characters, zeros by default) and
+the bits discarded (64 to 120 in whole bytes, 88 by default; less is
 refused: "Bits discarded must be a whole number of bytes between 64 and 120.
 Serving more than half of each block may compromise the integrity of the
 signal."), and states the draw size (`draw_bytes`, 4,800 bytes a token) and
-the raw bytes it reads (12,800 a token at the defaults). Two options are
+the raw bytes it reads (15,360 a token at the defaults). Two options are
 kept for future experiments and exist in the study file only.
 
 - *Raw conditioning.* The arms that draw from the entropy server sample from
@@ -1670,8 +1671,8 @@ scheduled run adds `freezes_by_arm` and the sensitivity table
   mode decides nothing, and every study, raw ones included, needs a
   qr-sampler that knows the key. Readiness sends every arm's real envelope,
   so an engine that lacks any of this refuses the arm there and not in the
-  run. An AES-conditioned token reads 16 raw bytes for every 6 it serves at
-  the default discard: 12,800 raw bytes for a 4,800-byte draw. The request
+  run. An AES-conditioned token reads 16 raw bytes for every 5 it serves at
+  the default discard of 88 bits: 15,360 raw bytes for a 4,800-byte draw. The request
   must stay within the entropy key's `max_bytes_per_request` (16,384 by
   default). The harness sends the draw size itself: every envelope carries
   `qr_sample_count` (the study's `draw_bytes`, 4,800 by default, and 10,000

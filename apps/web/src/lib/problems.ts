@@ -20,8 +20,8 @@ import { TOKEN_LIMIT_PATH, tokenLimitFor } from "./token-limits";
 // `problems()` in `backend/src/qr_llm_evals/cards/design.py` word for word and is checked against
 // `packages/contracts/fixtures/design.json`; the rest is what only the page knows or only the page says: a
 // setting outside what a study can hold, the cross-references the server checks when it reads a study, pins
-// the pre-registration will warn about, hand-written arms, a missing judge, a placeholder contact, a draft
-// the browser did not store, a study the server refused.
+// the pre-registration will warn about, hand-written arms, a missing judge, a placeholder contact, a study
+// that still says part of it is to be confirmed, a draft the browser did not store, a study the server refused.
 
 export type StepId = "compare" | "measure" | "design" | "instruments" | "review";
 
@@ -71,6 +71,19 @@ export const REGISTRY_CODES: readonly string[] = [
 
 /** The contact a template ships with, and any other `REPLACE_WITH_…` left in its place. */
 const PLACEHOLDER = /REPLACE_WITH/;
+
+/**
+ * The mark of a study whose content somebody still has to confirm (`UNCONFIRMED_MARK` in
+ * `backend/src/qr_llm_evals/models/schema.py`). A template writes it into the text of the part that is open.
+ * A launch freezes the study and its pre-registration, so the server refuses one while the mark is anywhere in
+ * the study.
+ */
+export const UNCONFIRMED_MARK = "TO_BE_CONFIRMED";
+
+/** The top-level keys of a study whose value holds the mark, in the study's own order (`unconfirmed_fields`). */
+export function unconfirmedFields(config: WizardStudyConfig): string[] {
+  return Object.entries(config).filter(([, value]) => (JSON.stringify(value) ?? "").includes(UNCONFIRMED_MARK)).map(([key]) => key);
+}
 
 const cardTitle = (card: EvalCard) => (card as EvalCard & { title?: string }).title ?? card.id;
 const recommended = (path: string): ProblemFix => ({ label: "Use recommended", apply: useRecommended(path) });
@@ -302,6 +315,14 @@ export function problems(config: WizardStudyConfig, cards: readonly EvalCard[], 
   }
   if (!config.contact.trim() || PLACEHOLDER.test(config.contact)) {
     add("review.contact_placeholder", "error", "Replace the placeholder contact.", "study");
+  }
+  const open = unconfirmedFields(config);
+  if (open.length > 0) {
+    add(
+      "review.unconfirmed", "error",
+      `This study is not confirmed yet: ${nameList(open)} still ${open.length === 1 ? "holds" : "hold"} the mark ${UNCONFIRMED_MARK}. Replace the marked text with what was decided. A launch freezes the study and its pre-registration, so the server refuses one while the mark is there.`,
+      "study", undefined, stepOf([open[0]!]), open[0],
+    );
   }
   if (context.serverError) add("review.server_rejected", "error", context.serverError, "study");
   pins(config, context.modelOptions ?? [], add);

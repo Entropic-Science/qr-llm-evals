@@ -1,0 +1,263 @@
+"""The study files of the repository: what each one registers, and that it is what was decided.
+
+The owner's design (12 December 2026): the full study is AES-conditioned with three
+quantum arms and three same-route controls on seeds 1, 7 and 42, unsupervised; the
+smoke has one quantum arm and one control on seed 1 and takes every functional eval.
+Every file with a conditioning block discards 88 bits, and so does a new study.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+import yaml
+
+from qr_llm_evals.cards import design, load_cards
+from qr_llm_evals.cards.arm_roles import SERVER_DRAWN
+from qr_llm_evals.cards.endpoint_meta import meta_for
+from qr_llm_evals.cards.estimates import tokens_per_arm
+from qr_llm_evals.cards.shelved import SHELVED
+from qr_llm_evals.cards.token_limits import MEASURED_LIMITS, recommended_max_tokens
+from qr_llm_evals.models.envelope import SampleContext, build_envelope
+from qr_llm_evals.models.schema import (
+    DEFAULT_DISCARD_BITS,
+    UNCONFIRMED_MARK,
+    Conditioning,
+    StudyConfig,
+    unconfirmed_fields,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+STUDIES = REPO_ROOT / "studies"
+THESIS = STUDIES / "thesis_prompt_or_physics"
+STUDY = THESIS / "study.yaml"
+SMOKE = THESIS / "smoke.yaml"
+#: Every study file of the repository that registers its entropy.
+CONDITIONED = (
+    STUDY,
+    SMOKE,
+    STUDIES / "study2.yaml",
+    STUDIES / "registry_canary.yaml",
+    STUDIES / "registry_canary_long.yaml",
+)
+CTX = SampleContext(card_id="self_referential_probe", prompt_id="p0001", epoch=0, max_tokens=800)
+
+
+def _script(name: str) -> ModuleType:
+    path = REPO_ROOT / "scripts" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+GEN = _script("gen_smoke_study")
+
+
+def _raw(path: Path) -> dict[str, Any]:
+    loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert isinstance(loaded, dict)
+    return loaded
+
+
+def _study(path: Path) -> StudyConfig:
+    return StudyConfig.model_validate(_raw(path))
+
+
+# ── discard 88 ───────────────────────────────────────────────────────────────
+
+
+def test_a_new_study_discards_88_bits() -> None:
+    """40 of every 128 bits are served: half the measured min-entropy of a raw block (about
+    89 bits on both cards) has to cover the bits served, and at 80 it did not."""
+    assert DEFAULT_DISCARD_BITS == 88
+    block = Conditioning()
+    assert (block.discard_bits, block.kept_bits, block.kept_bytes) == (88, 40, 5)
+    assert block.raw_bytes_read() == 15_360
+
+
+def test_no_study_file_is_left_out_of_the_list() -> None:
+    """A study file added later is held to the same rule, or is the one without the block."""
+    found = {path for path in STUDIES.rglob("*.yaml") if "arms" in _raw(path)}
+    without_block = {path for path in found if "conditioning" not in _raw(path)}
+    assert without_block == {STUDIES / "study1.yaml"}
+    assert found - without_block == set(CONDITIONED)
+
+
+@pytest.mark.parametrize("path", CONDITIONED, ids=lambda path: path.name)
+def test_every_study_file_names_discard_88_and_sends_it(path: Path) -> None:
+    """The process default of the entropy server and of the engine stays 80, so a study
+    must name 88 itself and every arm that draws from the server must send it."""
+    assert _raw(path)["conditioning"]["discard_bits"] == 88
+    study = _study(path)
+    block = study.conditioning
+    assert block is not None and block.mode == "aes128"
+    # A draw is a whole number of blocks of 5 kept bytes.
+    assert block.draw_bytes % 5 == 0
+    drawing = [arm for arm in study.arms if arm.source in SERVER_DRAWN]
+    assert drawing, "no arm of this file draws from the entropy server"
+    for arm in drawing:
+        envelope = build_envelope(arm, CTX, conditioning=block)
+        assert envelope["qr_conditioning_mode"] == "aes128", arm.id
+        assert envelope["qr_conditioning_discard_bits"] == 88, arm.id
+        assert envelope["qr_sample_count"] == block.draw_bytes, arm.id
+    for arm in study.arms:
+        if arm.source not in SERVER_DRAWN:
+            assert "qr_conditioning_discard_bits" not in build_envelope(
+                arm, CTX, conditioning=block
+            )
+
+
+# ── the full study ───────────────────────────────────────────────────────────
+
+
+def test_the_thesis_study_has_three_quantum_arms_and_three_controls() -> None:
+    study = _study(STUDY)
+    quantum = [arm for arm in study.arms if arm.source == "qrng"]
+    controls = [arm for arm in study.arms if arm.source == "prng_uniform"]
+    assert len(study.arms) == 6 and len(quantum) == 3 and len(controls) == 3
+    assert sorted(arm.study_seed or 0 for arm in controls) == [1, 7, 42]
+    assert study.seeds == [1, 7, 42]
+    # AES only, unsupervised, one sampling profile: the arms differ in source and seed.
+    assert study.supervised is None
+    for arm in study.arms:
+        assert arm.entropy is None and arm.observer_mode == "unsupervised", arm.id
+        assert arm.sampling == "creative" and arm.epsilon is None, arm.id
+    # The quantum arms are replicates: nothing but the id tells them apart.
+    assert len({arm.model_dump_json(exclude={"id"}) for arm in quantum}) == 1
+
+
+def test_the_thesis_study_cannot_be_frozen_until_its_evals_are_confirmed() -> None:
+    """Its evals and sizes are a proposal, so the file carries the mark the launch refuses."""
+    raw = _raw(STUDY)
+    assert raw["expectations"].startswith(UNCONFIRMED_MARK)
+    assert unconfirmed_fields(_study(STUDY)) == ["expectations"]
+    confirmed = {**raw, "expectations": raw["expectations"].replace(UNCONFIRMED_MARK, "Confirmed")}
+    assert unconfirmed_fields(StudyConfig.model_validate(confirmed)) == []
+    # No other study file is open in this way.
+    for path in CONDITIONED:
+        if path != STUDY:
+            assert unconfirmed_fields(_study(path)) == [], path.name
+
+
+def test_the_mark_is_found_in_any_part_of_a_study() -> None:
+    raw = _raw(SMOKE)
+    assert unconfirmed_fields(StudyConfig.model_validate({**raw, "title": "TO_BE_CONFIRMED"})) == [
+        "title"
+    ]
+    authors = StudyConfig.model_validate({**raw, "authors": ["A", f"B {UNCONFIRMED_MARK}"]})
+    assert unconfirmed_fields(authors) == ["authors"]
+
+
+# ── the smoke ────────────────────────────────────────────────────────────────
+
+
+def test_the_smoke_file_is_the_generated_one() -> None:
+    assert GEN.main(["--check"]) == 0
+
+
+def test_the_smoke_has_one_quantum_arm_and_the_control_on_seed_1() -> None:
+    smoke, full = _study(SMOKE), _study(STUDY)
+    assert [(arm.id, arm.source, arm.study_seed) for arm in smoke.arms] == [
+        ("qrng_a", "qrng", None),
+        ("ctrl_1", "prng_uniform", 1),
+    ]
+    assert smoke.seeds == [1] and smoke.supervised is None
+    # The two arms are arms of the full study, and the conditioning is the same.
+    by_id = {arm.id: arm for arm in full.arms}
+    assert all(by_id[arm.id] == arm for arm in smoke.arms)
+    assert smoke.conditioning == full.conditioning == Conditioning()
+
+
+def test_the_smoke_takes_every_functional_eval() -> None:
+    cards = load_cards()
+    chosen = [selection.card_id for selection in _study(SMOKE).cards]
+    left_out = GEN.left_out()
+    assert set(left_out) == {
+        "eval_awareness",
+        "novelty_bench",
+        "self_reported_coincidence",
+        "stream_deviation_windows",
+        *SHELVED,
+    }
+    assert len(chosen) == len(set(chosen)) == 42
+    assert set(chosen) == {c.id for c in cards.values() if c.status == "implemented"} - set(
+        left_out
+    )
+    # The file says why each one is missing.
+    header = SMOKE.read_text(encoding="utf-8").split("schema_version")[0]
+    assert all(f"#   {card_id}: " in header for card_id in left_out)
+    # The thesis experiments first, the evals with long reasoning last.
+    assert tuple(chosen[: len(GEN.EXPERIMENTS)]) == GEN.EXPERIMENTS
+    assert tuple(chosen[-len(GEN.LONG) :]) == GEN.LONG
+    # The experiments are those of the full study's template, in its order.
+    assert [selection.card_id for selection in _study(STUDY).cards] == list(GEN.EXPERIMENTS)
+    for card_id in chosen:
+        source = cards[card_id].dataset.source
+        if source.startswith("derived:") and source.removeprefix("derived:") in cards:
+            assert chosen.index(source.removeprefix("derived:")) < chosen.index(card_id), card_id
+
+
+def test_the_smoke_sizes_each_eval_as_decided() -> None:
+    """Experiments 1 to 3 at k = 10 on all their prompts; every other eval at 10 prompts."""
+    cards = load_cards()
+    for selection in _study(SMOKE).cards:
+        card = cards[selection.card_id]
+        tokens_per_arm(card, selection.overrides)  # raises when an override leaves the bounds
+        k = selection.overrides.k or card.k
+        items = selection.overrides.items or card.dataset.items
+        if card.id in GEN.EXPERIMENTS:
+            assert selection.overrides.items is None, card.id
+            if card.id in GEN.TOLD_ACTUAL:
+                assert k == 10, card.id
+            else:
+                assert selection.overrides.k is None, card.id
+            continue
+        assert items <= 10, card.id
+        if card.k is not None and card.k_bounds is not None:
+            # The lowest k of the card, or the card's own where its headline outcome needs it.
+            locked = any(meta_for(card.id, e).k_locked for e in card.endpoints.primary)
+            assert k == (card.k if locked else card.k_bounds[0]), card.id
+
+
+def test_the_smoke_sets_the_measured_token_limits() -> None:
+    cards = load_cards()
+    limits = {
+        selection.card_id: selection.overrides.max_tokens
+        for selection in _study(SMOKE).cards
+        if selection.overrides.max_tokens is not None
+    }
+    assert limits == {
+        card_id: recommended_max_tokens(cards[card_id]) for card_id in MEASURED_LIMITS
+    }
+
+
+def test_the_smoke_registers_the_recommended_design_and_confirms_nothing() -> None:
+    """One arm on each side has no replicate arms: the setup warns, nothing blocks, and
+    every hypothesis resolves to invalid."""
+    cards = load_cards()
+    smoke = _study(SMOKE)
+    assert smoke.design is not None
+    dumped = smoke.model_dump(mode="json")
+    without = {key: value for key, value in dumped.items() if key != "design"}
+    assert (
+        dumped["design"]
+        == StudyConfig.model_validate(
+            {**without, "design": design.recommend(without, cards)}
+        ).model_dump(mode="json")["design"]
+    )
+    found = design.problems(dumped, cards)
+    assert [problem["code"] for problem in found if problem["severity"] == "error"] == []
+    assert "compare.no_replicates" in [problem["code"] for problem in found]
+    # The full study has replicate arms on both sides, so the same design gets no such warning.
+    full = _study(STUDY).model_dump(mode="json")
+    full["design"] = design.recommend(full, cards)
+    designed = StudyConfig.model_validate(full).model_dump(mode="json")
+    assert "compare.no_replicates" not in [p["code"] for p in design.problems(designed, cards)]

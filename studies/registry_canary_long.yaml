@@ -40,7 +40,7 @@ arms:
 conditioning:
   mode: aes128
   key: '00000000000000000000000000000000'
-  discard_bits: 80
+  discard_bits: 88
   draw_bytes: 4800
 cards:
 - card_id: aime2026

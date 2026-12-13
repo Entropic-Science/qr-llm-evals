@@ -7,7 +7,9 @@
     create the run record with the host token's hash and the report → put the
     BYO keys into the run's ``SecretBag``. Returns the host token exactly
     once. A study whose report does not let it start is refused and nothing
-    is created. A study that is already frozen with the same config is not
+    is created. So is a study whose text still holds the mark
+    ``TO_BE_CONFIRMED`` (``models.schema.UNCONFIRMED_MARK``), before anything
+    else is asked. A study that is already frozen with the same config is not
     frozen again: it keeps its pre-registration and plan and gets the new run.
     A study takes runs only from the launcher who registered it.
 ``GET /runs/{id}``
@@ -70,7 +72,12 @@ from qr_llm_evals.api.schema import (
 from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.keys.secrets import SecretBag, clean_provider_keys
-from qr_llm_evals.models.schema import StudyConfig, config_hash
+from qr_llm_evals.models.schema import (
+    UNCONFIRMED_MARK,
+    StudyConfig,
+    config_hash,
+    unconfirmed_fields,
+)
 from qr_llm_evals.readiness import gate
 from qr_llm_evals.readiness.check import run_fields
 from qr_llm_evals.runner.control import RunControlError
@@ -101,6 +108,26 @@ def _check_cards(state: AppState, config: StudyConfig) -> None:
     if unselectable:
         raise ApiError(
             400, f"cards not selectable in this registry: {unselectable}", param="config.cards"
+        )
+
+
+def _check_confirmed(config: StudyConfig) -> None:
+    """Refuse a study that still says part of it is to be confirmed.
+
+    A launch freezes the study and its pre-registration. A template marks what
+    nobody has decided yet with ``UNCONFIRMED_MARK``; freezing it would register
+    a proposal as the study. The refusal comes first, so nothing is checked,
+    created or frozen for such a study.
+    """
+    left = unconfirmed_fields(config)
+    if left:
+        raise ApiError(
+            400,
+            f"this study is not confirmed: {', '.join(left)} still "
+            f"{'holds' if len(left) == 1 else 'hold'} the mark {UNCONFIRMED_MARK}. A launch "
+            "freezes the study and its pre-registration, so it is refused while the mark is "
+            "there. Replace the marked text with what was decided and launch again",
+            param="config",
         )
 
 
@@ -282,6 +309,7 @@ async def _launch_report(state: AppState, body: LaunchRequest, key: Launcher) ->
 
 @router.post("/runs", response_model=LaunchResponse, status_code=201)
 async def launch_run(body: LaunchRequest, state: State, key: LaunchAuth) -> LaunchResponse:
+    _check_confirmed(body.config)
     _check_cards(state, body.config)
     keys = _provider_keys(body.provider_keys)
     check_external_models(state, body.config)
