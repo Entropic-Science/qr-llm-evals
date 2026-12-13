@@ -114,6 +114,11 @@ def test_every_judgement_gets_a_status_and_a_reply_that_was_received_is_final(
     assert last[rows[3].sample_ref].status == "ok"
 
 
+def _where(sample: dict[str, Any]) -> str:
+    """``prompt/epoch/told`` of a sample: all a card's judge functions are told about it."""
+    return f"{sample['prompt_id']}/{sample['epoch']}/{sample['told']}"
+
+
 def test_an_error_in_the_cards_own_judge_prompt_or_judge_fields_is_one_failed_judgement(
     tmp_path: Path,
 ) -> None:
@@ -126,16 +131,16 @@ def test_an_error_in_the_cards_own_judge_prompt_or_judge_fields_is_one_failed_ju
     real_prompt = orch._task_for(cards[h.CARD]).module.judge_prompt
 
     def judge_prompt(sample: dict[str, Any]) -> str:
-        if sample["sample_ref"] == no_prompt:
+        if no_prompt.endswith(_where(sample)):
             raise ValueError(MARK)
         return str(real_prompt(sample))
 
     def judge_fields(sample: dict[str, Any], raw: str) -> dict[str, float] | None:
-        if sample["sample_ref"] == no_fields:
+        if no_fields.endswith(_where(sample)):
             raise KeyError(MARK)
-        if sample["sample_ref"] == unread:
+        if unread.endswith(_where(sample)):
             return None
-        if sample["sample_ref"] == infinite:
+        if infinite.endswith(_where(sample)):
             return {"score": float("inf")}
         return {"score": 1.0, "severity": 0.5}
 

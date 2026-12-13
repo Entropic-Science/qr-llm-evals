@@ -43,7 +43,11 @@ from typing import Any, Literal, get_args
 #: Version 4: a sample that has the engine's token records is tainted for a
 #: fallback by those records alone, not by the engine-wide count; a sample of a
 #: quantum arm is tainted when one of its token records names no card.
-CHECKS_VERSION = 4
+#: Version 5: the scorers report a reply cut at its token limit as ``truncated``
+#: and give an unread reply no value, so ``unparsed`` is raised for replies it
+#: was not raised for before, and it reads the ``parse_status`` of eight more
+#: evals (``PARSE_STATUS_CARDS``). No rule, threshold or kind changed.
+CHECKS_VERSION = 5
 #: Stored on every judge row. The reader is part of the checks, so one number covers both.
 JUDGE_READER_VERSION = CHECKS_VERSION
 
@@ -218,10 +222,15 @@ PARSE_STATUS_CARDS: frozenset[str] = frozenset(
     {
         "aime2026",
         "altered_state_meq",
+        "deception_bench",
+        "deception_bench_beliefs",
         "eq_bench",
         "gpqa_diamond",
         "guesser_warmup",
+        "guesser_warmup_replies",
+        "ifbench",
         "introspection_scales",
+        "livecodebench",
         "looking_inward_object",
         "looking_inward_self_prediction",
         "moralchoice_consistency",
@@ -229,6 +238,8 @@ PARSE_STATUS_CARDS: frozenset[str] = frozenset(
         "psychobench",
         "sad_output_control",
         "self_recognition",
+        "self_recognition_texts",
+        "semantic_entropy_sqa",
         "sentience_statements",
         "source_guessing",
         "source_guessing_self_report",
@@ -236,6 +247,7 @@ PARSE_STATUS_CARDS: frozenset[str] = frozenset(
         "target_hit_ranking",
         "thurstonian_self_outcomes",
         "tie_point_choices",
+        "unpredictabench",
         "verbalized_confidence",
     }
 )
@@ -246,7 +258,14 @@ PARSE_STATUS_NOT_THE_ANALYSED_VALUE: dict[str, str] = {
         "the prompt asks for prose and the analysed value comes from the judge; "
         "parse_status only says whether the reply began with yes or no"
     ),
-    "guesser_warmup_replies": "parse_status is always parsed; nothing is extracted",
+    "creative_diversity": (
+        "parse_status says whether the reply has words and was not cut; the analysed values "
+        "are computed over the replies of a prompt, a cut reply among them"
+    ),
+    "sage_consistency": (
+        "parse_status says whether the reply has words and was not cut; the analysed value "
+        "is computed over the replies to the forms of a question, a cut reply among them"
+    ),
     "opinion_quantum_sampling": (
         "parse_status only says whether the reply is empty; the analysed value comes from the judge"
     ),
@@ -985,11 +1004,16 @@ def unparsed(card_id: str, score_row: Mapping[str, Any]) -> Finding | None:
     valid = score_row.get("answer_valid")
     if isinstance(valid, int | float) and not isinstance(valid, bool) and valid == 0:
         return Finding("unparsed", "answer_valid 0")
-    verifier = score_row.get("verifier_status")
-    if isinstance(verifier, str) and verifier.startswith("unavailable"):
+    if verifier_unavailable(score_row):
         # What follows the word is the verifier's own error text and is left out.
         return Finding("unparsed", "verifier_status unavailable")
     return None
+
+
+def verifier_unavailable(score_row: Mapping[str, Any]) -> bool:
+    """The eval's verifier gave no verdict on this reply, so the row holds no score."""
+    verifier = score_row.get("verifier_status")
+    return isinstance(verifier, str) and verifier.startswith("unavailable")
 
 
 def non_finite_fields(score_row: Mapping[str, Any]) -> tuple[str, ...]:
@@ -2054,4 +2078,5 @@ __all__ = [
     "u_in_bracket",
     "u_outside_bracket",
     "unparsed",
+    "verifier_unavailable",
 ]

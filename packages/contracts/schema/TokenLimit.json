@@ -39,7 +39,7 @@
         }
       ],
       "default": null,
-      "description": "The limit a new study should set, where a run showed the standard to be too low and the card cannot change. Absent for every other eval.",
+      "description": "The limit a new study should set, where the standard is too low (a run showed it, or the prompt asks for more than it holds) and the card cannot change. Absent for every other eval.",
       "title": "Measured"
     }
   },

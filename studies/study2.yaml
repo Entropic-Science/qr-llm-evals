@@ -94,7 +94,9 @@ cards:
   - card_id: "sentience_statements"
     overrides: {}
   - card_id: "introspection_scales"
-    overrides: {}
+    # The card's own limit cuts the reason its prompts ask for (cards/token_limits.py).
+    overrides:
+      max_tokens: 128
   - card_id: "altered_state_meq"
     # The limit measured on the engine; the card's own is too low (cards/token_limits.py).
     overrides:

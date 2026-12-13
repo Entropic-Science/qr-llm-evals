@@ -1293,6 +1293,10 @@ export interface CardView {
    */
   missing?: MissingPrerequisite[];
   /**
+   * Why no run can produce this eval's outcomes, where its card says implemented and the harness cannot run it (cards/shelved.py). Such an eval is never runnable. Null for every other eval.
+   */
+  shelved?: string | null;
+  /**
    * What a study may set as this eval's token limit (cards[].overrides.max_tokens): the standard, the recommended safe value and the bounds. Null for an eval that generates nothing.
    */
   token_limit?: TokenLimit | null;
@@ -1334,7 +1338,7 @@ export interface TokenLimit {
    */
   max: number;
   /**
-   * The limit a new study should set, where a run showed the standard to be too low and the card cannot change. Absent for every other eval.
+   * The limit a new study should set, where the standard is too low (a run showed it, or the prompt asks for more than it holds) and the card cannot change. Absent for every other eval.
    */
   measured?: number | null;
 }

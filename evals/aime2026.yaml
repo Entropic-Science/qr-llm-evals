@@ -34,6 +34,7 @@ endpoints:
   secondary:
   - pass_at_1
   - maj_at_k
+  - pass_at_1_upstream
   requires_tier0: none
 paired_stat: permutation_within_prompt
 sesoi: {}
@@ -44,4 +45,6 @@ notes: Thinking on with a 12k budget; every item is 3.3 pp so k must be high. 5.
   the Study 1 budget. Prompt and grading rule are those of inspect_evals/aime2026 (commit c2d3d5e), run
   on the thin runner so the harness sets the decoding envelope. The file is read at the pinned revision
   when a run starts and checked against a SHA-256. The analysis reads one value per reply (pass_at_1);
-  answer_entropy and maj_at_k are computed per problem by the task module for description.
+  answer_entropy and maj_at_k are computed per problem by the task module for description. A reply
+  without a readable answer, or cut at its token limit, has no pass_at_1; upstream's rule, which counts
+  such a reply as wrong, is kept as pass_at_1_upstream.

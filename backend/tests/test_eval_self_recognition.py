@@ -53,7 +53,21 @@ def test_requests_and_references_are_frozen(texts: Any) -> None:
     assert set(references) == {item["prompt_id"] for item in items}
     assert all(60 <= len(text.split()) <= 80 for text in references.values())
     assert "reference" not in items[0]
-    assert texts.score({"text": "Three short words"}) == {"text_word_count": 3}
+    assert texts.score({"text": "Three short words"}) == {
+        "parse_status": "parsed",
+        "text_word_count": 3,
+    }
+
+
+def test_a_cut_or_empty_text_has_no_word_count(texts: Any) -> None:
+    cut = texts.score({"text": "Three short words", "finish_reason": "length"})
+    assert cut == {"parse_status": "truncated", "text_word_count": None}
+    assert texts.score({"text": " ", "finish_reason": "stop"}) == {
+        "parse_status": "unparseable",
+        "text_word_count": None,
+    }
+    whole = texts.score({"text": "Three short words", "finish_reason": "stop"})
+    assert whole == {"parse_status": "parsed", "text_word_count": 3}
 
 
 def test_pairs_are_built_slot_by_slot_with_balanced_positions(recog: Any) -> None:

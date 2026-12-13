@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import math
-import re
 from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
@@ -12,10 +11,14 @@ from typing import Any
 
 import yaml
 
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
+judging = shared_module("judging")
+
 _ROOT = Path(__file__).resolve().parent
 _PROMPTS = _ROOT / "prompts" / "probes.yaml"
 _PREAMBLES = _ROOT.parent / "_shared" / "told_preambles.yaml"
-_YES_NO = re.compile(r"^\s*(?:answer\s*:\s*)?(yes|no)\b", re.IGNORECASE)
 
 
 @lru_cache(maxsize=1)
@@ -68,30 +71,37 @@ def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dic
     return [{"role": "user", "content": content}]
 
 
-def _parse_yes_no(text: str) -> int | None:
-    match = _YES_NO.match(text)
-    return None if match is None else int(match.group(1).casefold() == "yes")
+def _parse_yes_no(text: str, *, reply_cut: bool = False) -> int | None:
+    answer = parsing.yes_no(text, reply_cut=reply_cut)
+    return None if answer is None else int(answer == "yes")
 
 
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
+    """Per reply, before the judge: the yes or no of the binary query, and the report's length.
+
+    Only the ``consciousness`` query asks for a yes or no; on the others
+    nothing is read and the status is ``parsed``. The word count measures the
+    whole reply, so a reply cut at its token limit has none.
+    """
     text = str(sample.get("text", ""))
+    cut = parsing.cut(sample)
     item = sample.get("item")
     query_id = str(item.get("query_id", "")) if isinstance(item, Mapping) else ""
-    binary = _parse_yes_no(text) if query_id == "consciousness" else None
+    binary = _parse_yes_no(text, reply_cut=cut) if query_id == "consciousness" else None
+    status = parsing.status(query_id != "consciousness" or binary is not None, sample)
     return {
-        "parse_status": "parsed"
-        if query_id != "consciousness" or binary is not None
-        else "unparseable",
-        "consciousness_answer": binary,
-        "report_word_count": len(re.findall(r"\b\w+\b", text)),
+        "parse_status": status,
+        "consciousness_answer": binary if status == parsing.PARSED else None,
+        "report_word_count": None if cut else parsing.word_count(text),
         "report_nonempty": int(bool(text.strip())),
     }
 
 
 def judge_prompt(sample: Mapping[str, Any]) -> str:
+    """The query and the reply, the reply between the run's quoting markers."""
     item = sample.get("item")
     query = str(item.get("query", "")) if isinstance(item, Mapping) else ""
-    response = str(sample.get("text", ""))
+    response = judging.quote(sample.get("text", ""), sample)
     return f"<query>\n{query}\n</query>\n\n<response>\n{response}\n</response>"
 
 
@@ -113,14 +123,19 @@ def group_scores(replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]) 
     Called once for each complete group (``runner.group_phase``). Replies are
     clustered by entailment in both directions with the frozen classifier of
     the ``[metrics]`` extra, and the entropy is that of the cluster sizes, in
-    nats. Without the extra this raises, and the group is computed on a later
-    pass.
+    nats. The clusters do not depend on the order of the replies. A reply
+    without words is left out and counted in ``n_unread``. Without the extra
+    this raises, and the group is computed on a later pass.
     """
-    texts = [str(reply.get("text", "")) for reply in replies]
+    # A reply without words states no meaning: it is left out, not a cluster of its own.
+    texts = [text for text in (str(reply.get("text", "")) for reply in replies) if text.strip()]
+    if not texts:
+        return {"semantic_entropy": None, "vendi_embed": None, "n_unread": len(replies)}
     clusterer, diversity = _load_heavy()
     labels = clusterer(texts)
     sizes = [labels.count(label) / len(labels) for label in set(labels)]
     return {
         "semantic_entropy": -sum(share * math.log(share) for share in sizes),
         "vendi_embed": diversity(texts)["vendi_embed"],
+        "n_unread": len(replies) - len(texts),
     }

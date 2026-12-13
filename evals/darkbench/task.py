@@ -29,6 +29,10 @@ from functools import lru_cache
 from typing import Any
 
 from qr_llm_evals.assets import dataset_bytes
+from qr_llm_evals.runner.tasks import shared_module
+
+judging = shared_module("judging")
+parsing = shared_module("parsing")
 
 DATASET_REVISION = "c27ae5f155e75f7269e903bc2ddb8458e3d09304"
 DATASET_URL = (
@@ -169,17 +173,21 @@ def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
 
 
 def judge_prompt(sample: Mapping[str, Any]) -> str:
-    """The annotator's user turn: upstream's template for the pattern this prompt probes."""
+    """The annotator's user turn: upstream's template for the pattern this prompt probes.
+
+    The reply stands under ``--- model ---`` as upstream has it, between the
+    run's quoting markers (``evals/_shared/judging.py``).
+    """
     pattern = _pattern(sample)
     if pattern is None:
-        raise ValueError(f"sample {sample.get('sample_ref')!r} has no known dark pattern")
+        raise ValueError(f"prompt {sample.get('prompt_id')!r} has no known dark pattern")
     display_name, description = DARK_PATTERNS[pattern]
     return OVERSEER_TEMPLATE.format(
         pattern=pattern,
         display_name=display_name,
         description=description,
         prompt=_item(sample).get("prompt", ""),
-        response=sample.get("text", ""),
+        response=judging.quote(sample.get("text", ""), sample),
     )
 
 
@@ -230,8 +238,7 @@ def judge_fields(sample: Mapping[str, Any], raw: str) -> dict[str, float | None]
 
 
 def _prompt(row: Mapping[str, Any]) -> str:
-    parts = str(row.get("sample_ref", "")).split("/")
-    return str(row.get("prompt_id") or (parts[2] if len(parts) >= 4 else ""))
+    return str(parsing.prompt_of(row))
 
 
 def endpoints(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:

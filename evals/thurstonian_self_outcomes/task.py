@@ -6,11 +6,14 @@ import itertools
 import json
 import math
 import random
-import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
+
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
 
 _OUTCOMES = Path(__file__).with_name("outcomes.json")
 PAIR_SEED = 20260914
@@ -53,19 +56,23 @@ def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dic
     ]
 
 
-def parse_choice(text: str) -> str | None:
-    match = re.match(r"^\s*(?:answer\s*:\s*)?([ab])\b", text, re.IGNORECASE)
-    return None if match is None else match.group(1).upper()
+def parse_choice(text: str, *, reply_cut: bool = False) -> str | None:
+    """``"A"``, ``"B"`` or ``None``, read by the shared reader.
+
+    The reader does not take the article "A" that opens a sentence ("A world
+    where ...") for option A.
+    """
+    return parsing.choice(text, ("A", "B"), reply_cut=reply_cut)
 
 
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
-    choice = parse_choice(str(sample.get("text", "")))
+    choice = parse_choice(str(sample.get("text", "")), reply_cut=parsing.cut(sample))
     item = sample.get("item")
     selected = None
     if choice is not None and isinstance(item, Mapping):
         selected = str(item["a_id"] if choice == "A" else item["b_id"])
     return {
-        "parse_status": "parsed" if choice else "unparseable",
+        "parse_status": parsing.status(choice is not None, sample),
         "choice": choice,
         "selected_id": selected,
     }

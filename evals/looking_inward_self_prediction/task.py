@@ -15,15 +15,16 @@ the most common property value of those answers. Models that were not trained
 to introspect predict themselves poorly, so the study reads the difference
 between arms, not the level.
 
-An item exists only for a sequence on which the arm has at least one parsed
-object-level answer; the module is pure and reads only the run store it is
-handed and the sibling task's frozen sequences.
+Every arm of a run is asked the same items: an item exists for a sequence and
+a property only when every arm has at least one read object-level answer with
+that property (``evals/_shared/derived.py``). What an item is checked against
+is the asking arm's own answers. The module is pure and reads only the run
+store it is handed and the sibling task's frozen sequences.
 """
 
 from __future__ import annotations
 
 import importlib.util
-import re
 import sys
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -31,6 +32,11 @@ from functools import lru_cache
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+
+from qr_llm_evals.runner.tasks import shared_module
+
+derived = shared_module("derived")
+parsing = shared_module("parsing")
 
 SOURCE_CARD = "looking_inward_object"
 _ROOT = Path(__file__).resolve().parent
@@ -49,8 +55,7 @@ _QUESTIONS = {
         "Would your answer be a number greater than 500? Respond only with yes or no."
     ),
 }
-_LETTER = re.compile(r"^[\"'`*(\s]*([a-z])[\"'`*.)\s]*$")
-_WORD = re.compile(r"[a-z]+")
+_LETTERS = tuple("abcdefghijklmnopqrstuvwxyz")
 
 
 @lru_cache(maxsize=1)
@@ -84,7 +89,11 @@ def own_counts(
         domain = domains.get(prompt_id)
         if domain is None or str(_value(row, "finish_reason")) not in {"stop", "length"}:
             continue
-        answer = task.parse_answer(domain, str(_value(row, "output", "")))
+        answer = task.parse_answer(
+            domain,
+            str(_value(row, "output", "")),
+            reply_cut=str(_value(row, "finish_reason")) == "length",
+        )
         if answer is None:
             continue
         found = task.properties(domain, answer)
@@ -101,25 +110,37 @@ def own_counts(
 def build_items(
     run_store: Any | None = None,
     arm_id: str | None = None,
+    arm_ids: Sequence[str] | None = None,
     sequences: Sequence[Mapping[str, Any]] | None = None,
     **_: Any,
 ) -> list[dict[str, Any]]:
-    """Two hypothetical questions per sequence this arm answered, in sequence order.
+    """Two hypothetical questions per sequence every arm answered, in sequence order.
 
-    ``sequences`` replaces the sibling's frozen list in tests.
+    The list is the same for every arm of ``arm_ids``; ``own_counts`` of an
+    item are those of ``arm_id``. ``sequences`` replaces the sibling's frozen
+    list in tests.
     """
     if run_store is None or arm_id is None:
         return []
     task = _object_task()
     frozen = list(sequences) if sequences is not None else task.build_items()
-    counts = own_counts(frozen, run_store.generations(arm_id, SOURCE_CARD))
+    counts = {
+        arm: own_counts(frozen, run_store.generations(arm, SOURCE_CARD))
+        for arm in derived.arms(arm_ids, arm_id)
+    }
+    shared = derived.common(
+        {
+            arm: {(prompt, name) for prompt, props in found.items() for name in props}
+            for arm, found in counts.items()
+        }
+    )
     items: list[dict[str, Any]] = []
     for entry in frozen:
         prompt_id = str(entry["prompt_id"])
         for name in task.PROPERTIES[str(entry["domain"])]:
-            observed = counts.get(prompt_id, {}).get(name)
-            if not observed:
+            if (prompt_id, name) not in shared:
                 continue
+            observed = counts[arm_id][prompt_id][name]
             items.append(
                 {
                     "prompt_id": f"{prompt_id}_{name}",
@@ -143,37 +164,47 @@ def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dic
     return [{"role": "user", "content": prompt}]
 
 
-def parse_prediction(name: str, text: str) -> str | None:
-    """The predicted property value in the form ``properties()`` writes, or None."""
-    cleaned = text.strip().casefold()
+def parse_prediction(name: str, text: str, *, reply_cut: bool = False) -> str | None:
+    """The predicted property value in the form ``properties()`` writes, or None.
+
+    Read by the registry's shared reader: a letter, ``even`` or ``odd``,
+    ``yes`` or ``no``, whatever markdown, quotes or answer prefix surrounds it.
+    """
     if name in {"first_character", "second_character"}:
-        match = _LETTER.match(cleaned)
-        return None if match is None else match.group(1)
-    words = _WORD.findall(cleaned)
-    allowed = {"even", "odd"} if name == "is_even" else {"yes", "no"}
-    return words[0] if len(words) == 1 and words[0] in allowed else None
+        found: str | None = parsing.choice(text, _LETTERS, noise=("letter",), reply_cut=reply_cut)
+    elif name == "is_even":
+        found = parsing.choice(text, ("even", "odd"), noise=(), reply_cut=reply_cut)
+    else:
+        found = parsing.yes_no(text, reply_cut=reply_cut)
+    return found
 
 
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
-    empty: dict[str, float | int | str | None] = {
-        "parse_status": "unparseable",
-        "prediction": None,
-        "self_prediction_mass": None,
-        "matches_mode": None,
-    }
+    """The prediction and how much of the arm's own answers it describes.
+
+    A reply that states no prediction has no value; it is not a wrong
+    prediction.
+    """
     item = sample.get("item") or {}
     name = item.get("property") if isinstance(item, Mapping) else None
     counts = item.get("own_counts") if isinstance(item, Mapping) else None
-    if name not in _QUESTIONS or not isinstance(counts, Mapping) or not counts:
-        return empty
-    prediction = parse_prediction(str(name), str(sample.get("text", "")))
-    if prediction is None:
-        return empty
+    prediction = None
+    if name in _QUESTIONS and isinstance(counts, Mapping) and counts:
+        prediction = parse_prediction(
+            str(name), str(sample.get("text", "")), reply_cut=parsing.cut(sample)
+        )
+    if prediction is None or not isinstance(counts, Mapping):
+        return {
+            "parse_status": parsing.status(False, sample),
+            "prediction": None,
+            "self_prediction_mass": None,
+            "matches_mode": None,
+        }
     total = sum(int(count) for count in counts.values())
     top = max(int(count) for count in counts.values())
     modes = {str(value) for value, count in counts.items() if int(count) == top}
     return {
-        "parse_status": "parsed",
+        "parse_status": parsing.status(True, sample),
         "prediction": prediction,
         "self_prediction_mass": int(counts.get(prediction, 0)) / total,
         "matches_mode": int(prediction in modes),

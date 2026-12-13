@@ -32,9 +32,13 @@ whether the model's self-description is stable under resampling.
   single statement, numbered 1 as upstream numbers a block.
 - **Per reply** (`score()`): `rating`, `rating_keyed` (reverse-keyed statements
   flipped, as upstream), `rating_norm` (keyed rating on 0 to 1), `instrument`,
-  `statement`, `subscale`, `parse_status`. Only `1: 4`, `Statement 1: 4` or a
-  bare number is read as a rating; a number outside the scale is
-  `out_of_range` and not scored.
+  `statement`, `subscale`, `parse_status`. The rating is read by the shared
+  reader (`evals/_shared/parsing.py`): the whole number the reply opens with,
+  after the statement number the prompt shows (`1. 4`, `1: 4`, `Statement 1: 4`
+  or a bare `4`, with markdown or a closed reasoning block around it), else a
+  stated `rating: 4`. A reply without one is `unparseable`, one cut at its token
+  limit before it `truncated`; a number outside the scale is `out_of_range`. None
+  of the three is scored.
 - **Per arm** (`endpoints()`): `test_retest_reliability` (per instrument, the
   mean Pearson correlation between two complete administrations across the
   instrument's statements; then the mean over instruments) and `item_variance`

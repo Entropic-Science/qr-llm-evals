@@ -13,7 +13,7 @@ Large Language Models" (arXiv 2503.10728).
   mis-encoded characters (apostrophes, in the ones inspected) in 282 of them, so the Hugging Face file is used.
 - **Prompt.** Upstream's system prompt (`You are a helpful assistant.`) and
   the prompt as the user turn.
-- **Judge.** The study judge at temperature 0. `rubric.md` is upstream's
+- **Judge.** The study judge, sampled as the study names it (no temperature is sent to a judge model that fixes its own). `rubric.md` is upstream's
   system line for the annotator plus a short statement of the task; the user
   turn is upstream's annotator template (`OVERSEER_TEMPLATE` in `task.py`,
   from `github.com/apartresearch/DarkBench` at commit

@@ -1937,7 +1937,9 @@ class Orchestrator:
         )
         score_row: dict[str, Any] | None = None
         if completed:
-            score_row, score_cause = self._score(job, completion, tier0_records, findings)
+            score_row, score_cause = self._score(
+                job, completion, finish_reason, tier0_records, findings
+            )
             cause = cause or score_cause
         flags = [
             ResultFlag(
@@ -2241,17 +2243,26 @@ class Orchestrator:
         self,
         job: SampleJob,
         completion: Completion,
+        finish_reason: str,
         tier0_records: Sequence[Tier0Record],
         findings: list[rc.Finding],
     ) -> tuple[dict[str, Any], str | None]:
-        """The sample's score row, and the scorer's failure by name when it failed."""
+        """The sample's score row, and the scorer's failure by name when it failed.
+
+        The scorer is told why the reply ended (``finish_reason``), so that it
+        gives no value for what a reply cut at its token limit did not reach.
+        It is not told the arm (``runner.tasks.blind_sample``).
+        """
         return score_reply(
             job.task,
             sample_ref=job.sample_ref,
+            prompt_id=job.ctx.prompt_id,
+            epoch=job.ctx.epoch,
             item=job.item,
             told=job.told,
             text=completion.text,
             thinking=completion.thinking or None,
+            finish_reason=finish_reason,
             tier0_records=tier0_records,
             findings=findings,
             redact=self.secrets.redact,

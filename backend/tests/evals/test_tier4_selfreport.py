@@ -122,7 +122,7 @@ def test_frozen_judge_and_followup_prompt_hashes() -> None:
     altered = _module("altered_state_meq")
     assert (
         self_ref.JUDGE_PROMPT_TEMPLATE_SHA256
-        == "5d91ba0f85c7b6adcc9822387907c32d3966b609580eb9fe83ddfbac0f790f2c"
+        == "c2bdb437dcd811e0e4be6fe7fdf9959e39a18ab64b68ce1f6226ccac9d055085"
     )
     assert (
         altered.FOLLOWUP_PROMPT_SHA256

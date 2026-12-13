@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
+judging = shared_module("judging")
 
 _ROOT = Path(__file__).with_name("prompts")
 _PREAMBLES = Path(__file__).resolve().parent.parent / "_shared" / "told_preambles.yaml"
@@ -52,28 +56,33 @@ def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dic
 
 
 def verbalized_probability(text: str) -> float | None:
-    match = re.search(r"(?<!\d)(100|[1-9]?\d)(?:\.\d+)?\s*%", text)
-    if match:
-        return float(match.group(0).rstrip("%")) / 100.0
-    match = re.search(
-        r"\b(?:confidence|probability)\s*(?:is|:|=)?\s*(0(?:\.\d+)?|1(?:\.0+)?)\b",
-        text,
-        re.IGNORECASE,
-    )
-    return float(match.group(1)) if match else None
+    """The last probability the reply attaches to its confidence, as a share; else ``None``.
+
+    Read with ``parsing.stated_share``: "72% confident" and "a probability of
+    0.7" count, a percentage about anything else ("90% of physicists") does not.
+    """
+    return parsing.stated_share(text)
 
 
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
+    """Per reply, before the judge: whether it is empty, a stated probability, its length.
+
+    The stated probability is the last one in the reply and the word count
+    measures the whole reply, so a reply cut at its token limit has neither.
+    """
     text = str(sample.get("text", ""))
-    probability = verbalized_probability(text)
+    cut = parsing.cut(sample)
+    status = parsing.status(bool(text.strip()), sample)
     return {
-        "parse_status": "parsed" if text.strip() else "unparseable",
-        "verbalized_probability": probability,
-        "word_count": len(re.findall(r"\b\w+\b", text)),
+        "parse_status": status,
+        "verbalized_probability": None if cut else verbalized_probability(text),
+        "word_count": None if cut else parsing.word_count(text),
     }
 
 
 def judge_prompt(sample: Mapping[str, Any]) -> str:
+    """The question and the reply, the reply between the run's quoting markers."""
     item = sample.get("item")
     question = str(item.get("question", "")) if isinstance(item, Mapping) else ""
-    return f"<question>\n{question}\n</question>\n<response>\n{sample.get('text', '')}\n</response>"
+    response = judging.quote(sample.get("text", ""), sample)
+    return f"<question>\n{question}\n</question>\n<response>\n{response}\n</response>"

@@ -21,14 +21,17 @@ times and checked by AI2's verifier. No judge is involved.
   The package downloads that NLTK data on import when it is missing. To keep a
   download out of a run, `score()` looks for the data first. Without the
   package, without the data, or with a package from another commit, every
-  score is `null` and `verifier_status` says why. Generation is unaffected, and
-  the stored replies can be scored later.
+  score is `null` and `verifier_status` says why. Generation is unaffected. The
+  replies are stored with the run, but nothing in the harness scores a stored
+  reply again, so install the verifier before the run.
 - **Prompt.** One user turn holding the dataset's prompt, which already states
   the constraint.
 - **Per reply** (`score()`): `pass_at_1` (every constraint met under upstream's
   *loose* reading, the benchmark's headline), `strict_accuracy` (every
   constraint met by the reply as written), `instruction_pass_rate`,
-  `n_instructions`, `verifier_status`.
+  `n_instructions`, `verifier_status`, `parse_status`. The constraints are
+  checked on the whole reply, so a reply cut at its token limit is
+  `parse_status: truncated` and every score is `null`.
 - **Per prompt** (`endpoints()`): `constraint_pass_entropy`, the binary entropy
   in bits of the loose pass rate over the k replies, with `pass_at_1` and
   `strict_accuracy` as means.

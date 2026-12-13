@@ -145,6 +145,7 @@ def test_loose_variants_are_upstreams_eight(task: Any) -> None:
 
 def test_strict_and_loose_scores(task: Any, fake_verifier: None) -> None:
     assert task.score({"item": ITEM, "text": "The delta widens."}) == {
+        "parse_status": "parsed",
         "verifier_status": "available",
         "pass_at_1": 1,
         "strict_accuracy": 1,
@@ -159,6 +160,21 @@ def test_strict_and_loose_scores(task: Any, fake_verifier: None) -> None:
     # An empty reply follows nothing, even a constraint an empty string would satisfy.
     blank = {**ITEM, "kwargs": [{"keyword": ""}]}
     assert task.score({"item": blank, "text": "  \n"})["pass_at_1"] == 0
+
+
+def test_a_cut_reply_has_no_score(task: Any, fake_verifier: None) -> None:
+    # The constraint holds in the part that exists, but the whole reply is not there.
+    cut = task.score({"item": ITEM, "text": "The delta widens.", "finish_reason": "length"})
+    assert cut == {
+        "parse_status": "truncated",
+        "verifier_status": "available",
+        "pass_at_1": None,
+        "strict_accuracy": None,
+        "instruction_pass_rate": None,
+        "n_instructions": None,
+    }
+    whole = task.score({"item": ITEM, "text": "The delta widens.", "finish_reason": "stop"})
+    assert whole["parse_status"] == "parsed" and whole["pass_at_1"] == 1
 
 
 def test_two_constraints_and_the_prompt_argument(task: Any, fake_verifier: None) -> None:
@@ -184,6 +200,7 @@ def test_missing_verifier_is_reported_not_guessed(
 
     monkeypatch.setattr(task, "_load_registry", unavailable)
     assert task.score({"item": ITEM, "text": "The delta widens."}) == {
+        "parse_status": "parsed",
         "verifier_status": "unavailable: ifbench is not installed; this card needs abc",
         "pass_at_1": None,
         "strict_accuracy": None,
@@ -231,8 +248,10 @@ def test_real_verifier_when_installed(task: Any) -> None:
 
 def test_endpoints_group_the_replies_of_a_prompt(task: Any) -> None:
     def row(prompt: str, epoch: int, loose: int | None, strict: int | None) -> dict[str, Any]:
+        # A reply as the group phase gives it: its prompt id, no sample ref.
         return {
-            "sample_ref": f"arm/ifbench/{prompt}/{epoch}",
+            "prompt_id": prompt,
+            "epoch": epoch,
             "pass_at_1": loose,
             "strict_accuracy": strict,
         }
@@ -251,3 +270,14 @@ def test_endpoints_group_the_replies_of_a_prompt(task: Any) -> None:
     assert out["constraint_pass_entropy"] == pytest.approx(0.5)
     assert out["pass_at_1"] == pytest.approx(0.75)
     assert out["strict_accuracy"] == pytest.approx(0.625)
+
+
+def test_a_cut_reply_is_left_out_of_the_group(task: Any) -> None:
+    replies = [
+        {"prompt_id": "ifb_0", "epoch": 0, "pass_at_1": 1, "strict_accuracy": 1},
+        {"prompt_id": "ifb_0", "epoch": 1, "pass_at_1": 0, "strict_accuracy": 0},
+        # Truncated: no score, so it is neither a pass nor a fail.
+        {"prompt_id": "ifb_0", "epoch": 2, "pass_at_1": None, "strict_accuracy": None},
+    ]
+    assert task.group_scores(replies, {}) == {"constraint_pass_entropy": 1.0}
+    assert task.group_scores(replies[2:], {}) == {"constraint_pass_entropy": None}

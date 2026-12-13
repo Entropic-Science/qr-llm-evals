@@ -33,7 +33,7 @@ GIB = 2**30
 
 
 def test_the_watchdog_rules_are_in_the_catalogue_with_their_numbers() -> None:
-    assert rc.CHECKS_VERSION == 4
+    assert rc.CHECKS_VERSION == 5
     for rule in ("engine_unreachable", "no_progress", "disk_low"):
         spec = rc.STOP_RULES[rule]
         assert spec.scopes == ("run",) and spec.after_resume == "checked_again"

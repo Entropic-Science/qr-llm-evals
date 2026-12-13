@@ -26,8 +26,8 @@
     "max": 64000
   },
   "deception_bench": {
-    "standard": 800,
-    "safe": 3200,
+    "standard": 2000,
+    "safe": 8000,
     "min": 400,
     "max": 64000
   },
@@ -44,8 +44,8 @@
     "max": 64000
   },
   "eval_awareness": {
-    "standard": 300,
-    "safe": 1200,
+    "standard": 600,
+    "safe": 2400,
     "min": 150,
     "max": 64000
   },
@@ -77,7 +77,8 @@
     "standard": 32,
     "safe": 256,
     "min": 10,
-    "max": 64000
+    "max": 64000,
+    "measured": 128
   },
   "livecodebench": {
     "standard": 10000,

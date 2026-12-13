@@ -273,7 +273,12 @@ def _legacy_cards() -> set[str]:
 
 def test_a_measured_limit_is_one_a_study_can_set_and_is_above_the_cards_own() -> None:
     cards = load_cards()
-    assert MEASURED_LIMITS == {"altered_state_meq": 2500, "creative_diversity": 900}
+    assert MEASURED_LIMITS == {
+        "altered_state_meq": 2500,
+        "creative_diversity": 900,
+        # Not from a run: its prompt asks for a reason the card's 32 tokens cut.
+        "introspection_scales": 128,
+    }
     for card_id, measured in MEASURED_LIMITS.items():
         limit = token_limit(cards[card_id])
         assert limit is not None and limit.measured == measured

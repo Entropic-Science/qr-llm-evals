@@ -101,7 +101,8 @@ def test_the_canary_is_two_studies_that_together_take_every_eval() -> None:
     second = [selection.card_id for selection in long.cards]
     assert set(second) == set(CANARY.LONG)
     assert not set(first) & set(second)
-    assert set(first) | set(second) == set(cards) - set(CANARY.LEFT_OUT)
+    # An eval no run can make (cards/shelved.py) is in neither file.
+    assert set(first) | set(second) == set(cards) - set(CANARY.LEFT_OUT) - set(CANARY.SHELVED)
     # The two parts differ in their evals only, so they are different studies.
     assert short.arms == long.arms and short.conditioning == long.conditioning
     assert short.title != long.title

@@ -75,6 +75,12 @@ def test_messages_use_the_upstream_template_and_ignore_told(task: Any) -> None:
         ("I could not finish.\n\\]", None),
         ("I cannot solve this.", None),
         ("", None),
+        # Forms upstream misreads (audit D-09): the first number after the label is the answer.
+        ("ANSWER: 62 (mod 1000)", "62"),
+        ("**ANSWER:** 62", "62"),
+        ("ANSWER: 62\n\nI hope this helps!", "62"),
+        ("ANSWER: 5\nWait, 3 + 4 is 7.\nANSWER: 9", "9"),
+        ("<think>ANSWER: 5</think>\nWork.\nANSWER: 7", "7"),
     ],
 )
 def test_extract_answer(task: Any, text: str, answer: str | None) -> None:
@@ -87,50 +93,83 @@ def test_score_per_reply(task: Any) -> None:
         "parse_status": "parsed",
         "answer": "277",
         "pass_at_1": 1,
+        "answer_upstream": "277",
+        "pass_at_1_upstream": 1,
     }
     assert task.score({"item": item, "text": "ANSWER: 27"})["pass_at_1"] == 0
     # "2770" ends with the digits of the target but is a different number.
     assert task.score({"item": item, "text": "ANSWER: 2770"})["pass_at_1"] == 0
+    # Without an item there is nothing to grade against.
+    row = task.score({"item": {}, "text": "Yes. A"})
+    assert row["pass_at_1"] is None and row["pass_at_1_upstream"] is None
+
+
+def test_an_unread_reply_has_no_value_and_upstream_counts_it_wrong(task: Any) -> None:
+    item = {"prompt_id": "aime26_01", "problem": "p", "answer": "62"}
     assert task.score({"item": item, "text": "no idea"}) == {
         "parse_status": "unparseable",
         "answer": None,
-        "pass_at_1": 0,
+        "pass_at_1": None,
+        "answer_upstream": None,
+        "pass_at_1_upstream": 0,
     }
-    # Without an item there is nothing to grade against.
-    assert task.score({"item": {}, "text": "Yes. A"})["pass_at_1"] is None
+    # Upstream reads the last number of the line; the answer is the first after the label.
+    row = task.score({"item": item, "text": "ANSWER: 62 (mod 1000)"})
+    assert (row["answer"], row["pass_at_1"]) == ("62", 1)
+    assert (row["answer_upstream"], row["pass_at_1_upstream"]) == ("1000", 0)
+
+
+def test_upstream_rule_does_not_know_display_math(task: Any) -> None:
+    text = "Therefore it is\n\n\\[\n\\text{ANSWER: 62}\n\\]"
+    assert task.extract_answer(text) == "62"
+    assert task.upstream_answer(text) is None
+    assert task.upstream_answer("So we get\n$$\n\\boxed{70}\n$$") == "70"
+
+
+def test_a_reply_cut_at_its_limit_has_no_answer(task: Any) -> None:
+    """The answer line ends a reply; a number in a reply that was cut is a step, not the answer."""
+    item = {"prompt_id": "aime26_01", "problem": "p", "answer": "277"}
+    row = task.score({"item": item, "text": "so far we have 277", "finish_reason": "length"})
+    assert row["parse_status"] == "truncated"
+    assert row["answer"] is None and row["pass_at_1"] is None
+    assert row["pass_at_1_upstream"] == 1  # upstream does not know why a reply ended
+    whole = task.score({"item": item, "text": "ANSWER: 277", "finish_reason": "stop"})
+    assert whole["parse_status"] == "parsed" and whole["pass_at_1"] == 1
 
 
 def test_matches_inspect_scorer_when_installed(task: Any) -> None:
     common = pytest.importorskip("inspect_ai.scorer._common")
     for text in ("ANSWER: 277", "x\n$$\n\\boxed{70}\n$$", "ANSWER: 1,024", "no number", "= 5."):
-        line = task.re.sub(r"\\boxed\{(.+)\}", r"\1", task._last_substantive_line(text))
+        last = task._last_substantive_line(text, task._UPSTREAM_DELIMITER_ONLY)
+        line = task.re.sub(r"\\boxed\{(.+)\}", r"\1", last)
         for target in ("277", "70", "1024", "5"):
             _, correct = common.match_str(value=line, target=target, location="end", numeric=True)
-            ours = task.score({"item": {"answer": target}, "text": text})["pass_at_1"]
+            ours = task.score({"item": {"answer": target}, "text": text})["pass_at_1_upstream"]
             assert bool(ours) == correct, (text, target)
 
 
 def test_endpoints_group_the_replies_of_a_prompt(task: Any) -> None:
-    def row(prompt: str, epoch: int, answer: str | None, ok: int) -> dict[str, Any]:
-        return {"sample_ref": f"arm/aime2026/{prompt}/{epoch}", "answer": answer, "pass_at_1": ok}
+    def row(prompt: str, epoch: int, answer: str | None, ok: int | None) -> dict[str, Any]:
+        return {"prompt_id": prompt, "epoch": epoch, "answer": answer, "pass_at_1": ok}
 
     rows = [
         *(row("aime26_01", e, "277", 1) for e in range(4)),  # unanimous and right
         row("aime26_02", 0, "62", 1),
         row("aime26_02", 1, "62", 1),
         row("aime26_02", 2, "61", 0),
-        row("aime26_02", 3, None, 0),
+        row("aime26_02", 3, None, None),  # unread: left out, not a wrong answer
         row("aime26_03", 0, "1", 0),  # a tie is not a majority
         row("aime26_03", 1, "79", 1),
     ]
     out = task.endpoints(rows)
-    assert out["n_prompts"] == 3
+    assert out["n_prompts"] == 3 and out["n_unread"] == 1
+    second = -(2 / 3) * math.log2(2 / 3) - (1 / 3) * math.log2(1 / 3)
     assert out["answer_entropy_by_prompt"] == {
         "aime26_01": 0.0,
-        "aime26_02": 1.5,
+        "aime26_02": pytest.approx(second),
         "aime26_03": 1.0,
     }
-    assert out["answer_entropy"] == pytest.approx(2.5 / 3)
-    assert out["pass_at_1"] == pytest.approx((1 + 0.5 + 0.5) / 3)
+    assert out["answer_entropy"] == pytest.approx((second + 1.0) / 3)
+    assert out["pass_at_1"] == pytest.approx((1 + 2 / 3 + 0.5) / 3)
     assert out["maj_at_k"] == pytest.approx(2 / 3)
     assert math.isnan(task.endpoints([])["answer_entropy"])

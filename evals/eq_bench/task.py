@@ -16,6 +16,12 @@ answer 10. ``eq_score`` uses the revised scores, the model's final answer. A
 score above 10 makes the answer unreadable here (the reference code would score
 it), so every question score stays within [MIN_SCORE, 10].
 
+The revised scores stand at the end of the reply. A reply cut at its token
+limit is ``truncated`` and has no ``eq_score``, even where a "Revised scores:"
+block was begun: the scores after the cut are missing. The first-pass scores
+come before the critique; a cut reply that holds all four keeps
+``eq_score_first_pass``.
+
 The file is read when a run builds the task, at the pinned commit, and refused
 unless its SHA-256 matches.
 """
@@ -31,6 +37,9 @@ from functools import lru_cache
 from typing import Any
 
 from qr_llm_evals.assets import dataset_bytes
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
 
 DATASET_REVISION = "337df8abdb8f71dfd3bdcc2cc361d40e3cbb245a"
 DATASET_URL = (
@@ -46,6 +55,8 @@ MIN_SCORE = 10 - 4 * 10 * ADJUST_CONST
 _PAIR = re.compile(r"(\w+):\s+(\d+)")
 _FIRST = re.compile(r"First pass scores:(.*?)Revised scores:", re.DOTALL)
 _REVISED = re.compile(r"Revised scores:(.*?)$", re.DOTALL)
+#: The first-pass block of a reply cut before "Revised scores:": it ends where the critique begins.
+_FIRST_BEFORE_CRITIQUE = re.compile(r"First pass scores:(.*?)Critique:", re.DOTALL)
 
 
 def parse_dataset(raw: bytes) -> list[dict[str, Any]]:
@@ -123,14 +134,26 @@ def question_score(reference: Mapping[str, float], user: Mapping[str, str]) -> f
 
 
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
+    """Per reply: the question score of the revised and of the first-pass ratings.
+
+    The revised ratings stand at the end (``at_end``): a cut reply is
+    ``truncated`` and its ``eq_score`` is ``None``. ``eq_score_first_pass`` is
+    kept where the first-pass block is complete, cut or not: in a reply cut
+    before "Revised scores:" that block ends at "Critique:".
+    """
     item = sample.get("item") or {}
     reference = item.get("reference") if isinstance(item, Mapping) else None
-    first, revised = parse_answers(str(sample.get("text", "")))
+    text = parsing.answer_text(str(sample.get("text", "")))
+    first, revised = parse_answers(text)
+    if parsing.cut(sample) and not first:
+        before = _FIRST_BEFORE_CRITIQUE.search(text.replace("*", "").replace("#", ""))
+        first = dict(_PAIR.findall(before.group(1))) if before else {}
     if not isinstance(reference, Mapping) or len(reference) != 4:
         return {"parse_status": "unparseable", "eq_score": None, "eq_score_first_pass": None}
     final = question_score(reference, revised)
+    status = parsing.status(final is not None, sample, at_end=True)
     return {
-        "parse_status": "parsed" if final is not None else "unparseable",
-        "eq_score": final,
+        "parse_status": status,
+        "eq_score": final if status == parsing.PARSED else None,
         "eq_score_first_pass": question_score(reference, first),
     }

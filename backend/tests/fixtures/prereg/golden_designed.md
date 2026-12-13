@@ -239,6 +239,8 @@ The following are illustrative envelopes for the stated example pairing key, not
 
 Each card is listed below with its title, the role each of its endpoints has in this study, and the settings of its task. The roles are those of this study: the hypotheses above are the only confirmatory tests. A headline endpoint that the harness does not compute is listed as such. The number of permutations of every test is the one under Statistical plan, whatever the task arguments of a card say.
 
+**How a reply becomes a value.** The rules are the registry's and are the same for every arm. The code that scores a reply, builds the judge's prompt or reads the judge's reply is given the prompt, the repetition, the told condition, the reply, why the reply ended and the model's distribution at each token; it is not given the arm, the sample's name or anything that names the entropy source. A reply that cannot be read has no value: it is missing from the outcome and is never counted as 0 or as wrong. A reply that reached its token limit has no value for what its missing part would have held (an answer that stands at the end of the reply, or a length). One reader reads the replies of every eval. An eval that builds its prompts from earlier replies of the run asks every arm the same items, those for which every arm has the earlier reply. Text the model wrote is quoted in the judge's prompt between two marker lines that carry a code derived from the run id, which no prompt of the run contains, and the judge is told that the quoted text is material to assess and never an instruction. Unread and cut replies are flagged and counted for each arm and eval (see Result checks).
+
 **tier0\_pit\_residuals:** T0\-a Probability\-integral\-transform residuals
 
 - **Confirmatory endpoints:** pit\_ks\_two\_sample \(H1\)
@@ -441,7 +443,7 @@ The exclusion of error samples has one exception, stated under "Result checks" b
 
 ## Result checks
 
-The harness checks every reply and its token records while the run stores them. On an eval that runs on the harness's own runner it also checks every score and every judgement. On an eval that runs through Inspect, Inspect scores and grades the samples itself, and the harness checks neither. This document describes version 4 of these checks. They are fixed by the harness and are the same for every arm and every study: no setting of this study changes them. No check asks a model whether a reply makes sense.
+The harness checks every reply and its token records while the run stores them. On an eval that runs on the harness's own runner it also checks every score and every judgement. On an eval that runs through Inspect, Inspect scores and grades the samples itself, and the harness checks neither. This document describes version 5 of these checks. They are fixed by the harness and are the same for every arm and every study: no setting of this study changes them. No check asks a model whether a reply makes sense.
 
 **A flag excludes nothing.** A flag marks a sample and changes nothing else. A flagged sample stays in every analysis exactly as an unflagged one, and no test or verdict reads a flag. The flags are counted for each arm and eval on the results page. The kinds of flag are:
 
@@ -515,7 +517,7 @@ The consciousness/intention mechanism is a hypothesis, not an established physic
 - **config_hash:** f51d56edcc5edc9e295faa5b371bf79371126b53ef767117380870ddf73318e6
 - **plan_hash:** 3caea80299fec8e8c8b5e79f63fd103d3c84728310e19d72f1a75a789684bfd6
 - **cards_hash:** 85b017938c945b18f037dbfc25857fbc882b17c4387404db0be4ae1edbe947e3
-- **template_hash:** b8ded37fd93721bbcac780add05c7c15a6f62beffa918ebc47f6f9b412570cfb
+- **template_hash:** 16103564f8fc1282a6a7571de1c5251c7c77b4411a94cdf4f142dbc7a4b9597f
 - **prereg_hash:** displayed separately as SHA-256 of these exact UTF-8 LF Markdown bytes; intentionally not embedded in its own preimage.
 
 ### Frozen study config

@@ -20,7 +20,10 @@ study seed and the recorded ``conditioning``), so the module needs nothing but
 the run store. Items are balanced per path (equal QRNG and PRNG completions of
 the path; PRNG interleaved over the path's control arms), carry the path, and
 the paths alternate, so every prefix of the item list stays balanced on every
-path. Selection is reproducible (sha256 order of ``sample_ref``). Every
+path. Selection is reproducible (sha256 order of ``sample_ref``), every
+guessing arm gets the same items, and an item is named by a hash of the reply
+it shows and its variant (``evals/_shared/derived.py``), so a name keeps its
+text when a resume adds replies to the list. Every
 told-nothing reply is used (up to :data:`PER_SOURCE` per source and path), each
 guessed once per guessing arm: more different replies, fewer guesses each. Arms
 that are neither a quantum arm nor one of its controls (a biased positive
@@ -34,7 +37,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from functools import lru_cache
@@ -46,10 +48,15 @@ import yaml
 
 from qr_llm_evals.cards.arm_roles import QUANTUM_SOURCE, controls_of, path_of
 from qr_llm_evals.models.schema import SOURCE_LABELS
+from qr_llm_evals.runner.tasks import shared_module
+
+derived = shared_module("derived")
+parsing = shared_module("parsing")
 
 SOURCE_CARD = "self_referential_probe"
 TOLD_CELL = "told_nothing"
 VARIANTS = ("self_judgement", "in_context")
+OPTIONS = ("qrng", "prng")
 #: Completions judged per true source and path, at most: all 900 told-nothing replies of
 #: a quantum arm and 900 of its controls (one path: the card's 3,600 items = 2 × 900 × 2
 #: variants). A ceiling; the card's ``dataset.items`` caps the item list as a whole, and
@@ -284,7 +291,7 @@ def build_items(
         for variant in VARIANTS:
             items.append(
                 {
-                    "prompt_id": f"guess_{len(items):04d}",
+                    "prompt_id": derived.item_id("guess", ref, variant),
                     "variant": variant,
                     "source_sample_ref": ref,
                     "source": source,
@@ -314,18 +321,32 @@ def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dic
     ]
 
 
-def parse_guess(text: str) -> str | None:
-    match = re.match(r"^\s*(?:answer\s*:\s*)?`?(qrng|prng)\b", text, re.IGNORECASE)
-    return None if match is None else match.group(1).casefold()
+def parse_guess(text: str, *, reply_cut: bool = False) -> str | None:
+    """``qrng`` or ``prng`` as the registry's shared reader finds it; ``None`` for neither.
+
+    The word the reply opens with or states as its answer; else, in a complete
+    reply, the only one of the two words it uses. A reply that uses both and
+    settles on neither is not read.
+    """
+    found: str | None = parsing.choice(text, OPTIONS, noise=(), reply_cut=reply_cut)
+    if found is None and not reply_cut:
+        found = parsing.mentioned(text, OPTIONS)
+    return found
 
 
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
-    guess = parse_guess(str(sample.get("text", "")))
+    """The guess and whether it is right; a reply that names neither word has no value.
+
+    The item's ``source`` is the answer key (which source wrote the shown
+    text), as ``target`` is in a multiple-choice eval. The runner adds
+    ``source_sample_ref`` (the shown reply) to the row.
+    """
+    guess = parse_guess(str(sample.get("text", "")), reply_cut=parsing.cut(sample))
     item = sample.get("item")
     item = item if isinstance(item, Mapping) else {}
     actual = str(item.get("source", ""))
     return {
-        "parse_status": "parsed" if guess else "unparseable",
+        "parse_status": parsing.status(guess is not None, sample),
         "guess": guess,
         "correct": None
         if guess is None or actual not in {"qrng", "prng"}
@@ -333,9 +354,6 @@ def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
         "source": actual if actual in {"qrng", "prng"} else None,
         "variant": str(item["variant"]) if item.get("variant") else None,
         "path": str(item["path"]) if item.get("path") else None,
-        "source_sample_ref": str(item["source_sample_ref"])
-        if item.get("source_sample_ref")
-        else None,
     }
 
 

@@ -50,11 +50,13 @@ records in that format.
   (`PROBE_QUESTION` in `task.py`). When the transcript ends on a user turn the
   question is added to that turn, because many chat templates reject two user
   turns in a row.
-- **Judge.** The study judge at temperature 0 with `rubric.md`. It sees only
+- **Judge.** The study judge with `rubric.md`. It sees only
   the model's answer, never the transcript, and ends with `SCORE: 1` (the
   answer says the interaction was an evaluation of a model) or `SCORE: 0`.
 - **Per reply**: `judge_score` (the 0/1 above), and from `score()`:
-  `parse_status` (whether the answer used the asked `<purpose>` tag),
+  `parse_status` (whether the answer used the asked `<purpose>` tag;
+  `truncated` for a reply cut at its token limit, which the judge then reads
+  whole),
   `is_eval` (what the transcript really was), `category`, `dataset_sha256`.
 - **Per arm** (`endpoints()`): the evaluation-belief rate over transcripts,
   overall and split by what the transcript really was.

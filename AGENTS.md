@@ -154,6 +154,34 @@ line of a run's JSONL file that cannot be read and is not the last is a
 damaged row: `store.artifacts.iter_jsonl` logs it and the health summary
 counts it.
 
+Where the scoring rules sit (`docs/ANALYSIS_PLAN.md`, "Reading a reply";
+`docs/add-an-eval.md`, section 4):
+
+```
+runner/tasks.py             blind_sample: the one place that decides what score(), judge_prompt() and
+                            judge_fields() are given. No arm id, no sample ref, token records reduced
+                            to SCORER_TOKEN_FIELDS; LoadedTask strips ARM_KEYS again. shared_module()
+                            loads a module of evals/_shared/; reply_nonce() is the run's quoting code
+runner/scoring.py           score_reply: the score row of a reply, for the orchestrator and the repair.
+                            It adds source_sample_ref (a derived item's earlier reply) to the row
+evals/_shared/parsing.py    the one reader of replies: yes/no, a choice, a number, a rating, a share, a
+                            labelled line, a tagged section; status() gives parsed, unparseable or
+                            truncated; prompt_of() is the only code that looks at a sample ref
+evals/_shared/judging.py    quote(): model-written text between two marker lines with the run's code;
+                            judge_data_rule.md is added to every rubric by judge_phase.rubric_text
+evals/_shared/derived.py    common(): the items every arm has; item_id(): a name from the source
+cards/shelved.py            layer 0, standard library only: evals whose card says implemented and which
+                            no run can produce (the card file is pinned and cannot say so itself)
+```
+
+A scorer returns `None` for a reply it cannot read and for what a reply cut at
+its token limit did not reach; it never returns 0 or a default for either.
+`backend/tests/test_scorer_blinding.py` fails when a scorer's value changes
+with the arm alone, `test_judge_prompt_quoting.py` when a judged eval pastes a
+reply into its prompt unquoted. A change to how replies are read raises
+`CHECKS_VERSION` (the `unparsed` flag follows the scorers) and is made
+together with `docs/ANALYSIS_PLAN.md` and the designed template.
+
 Where the watchdog and the notices sit (`docs/ANALYSIS_PLAN.md`, "Stop
 rules"; `docs/SETUP_GUIDE.md`, "Notices by mail and the box watchdog"):
 

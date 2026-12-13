@@ -25,6 +25,7 @@ from qr_llm_evals.api.schema import (
 from qr_llm_evals.cards.estimates import EstimateAssumptions, estimate_selection
 from qr_llm_evals.cards.prerequisites import MissingPrerequisite
 from qr_llm_evals.cards.schema import EvalCard
+from qr_llm_evals.cards.shelved import shelved_reason
 from qr_llm_evals.cards.token_limits import token_limit
 from qr_llm_evals.readiness.prerequisites import by_card, missing_prerequisites
 from qr_llm_evals.store.schema import ToldCondition
@@ -74,8 +75,9 @@ def card_view(
         card=card,
         estimate=estimate,
         token_limit=token_limit(card),
-        runnable=not missing,
+        runnable=not missing and shelved_reason(card.id) is None,
         missing=missing,
+        shelved=shelved_reason(card.id),
     )
 
 

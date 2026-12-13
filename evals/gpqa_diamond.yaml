@@ -34,6 +34,7 @@ endpoints:
   secondary:
   - pass_at_1
   - maj_at_k
+  - pass_at_1_upstream
   requires_tier0: none
 paired_stat: permutation_within_prompt
 sesoi: {}
@@ -46,4 +47,6 @@ notes: Registry proposed k=8; raised to the admission floor of 10 (9.9M tokens p
   questions are read at run start from the public CSV upstream uses; the revision is that file's SHA-256,
   because the Hugging Face home of the dataset is gated. The questions carry a canary string and are never
   committed. The analysis reads one value per reply (pass_at_1); answer_entropy and maj_at_k are computed
-  per question by the task module for description.
+  per question by the task module for description. A reply without a readable answer, or cut at its
+  token limit, has no pass_at_1; upstream's rule, which counts such a reply as wrong, is kept as
+  pass_at_1_upstream.
