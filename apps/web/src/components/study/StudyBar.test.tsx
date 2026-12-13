@@ -325,7 +325,7 @@ describe("file state and saving", () => {
     it("checks before it writes, and asks before a file that loads is overwritten by one that will not", async () => {
       const { picker, good } = await savedOnce();
       fireEvent.click(screen.getByRole("button", { name: "Clear the title" }));
-      const parse = vi.spyOn(api, "parseConfig").mockRejectedValue(refusal);
+      const parse = vi.spyOn(api, "parseConfig").mockClear().mockRejectedValue(refusal);
       fireEvent.click(bar().getByRole("button", { name: "Save study file" }));
       const dialog = within(await screen.findByRole("dialog", { name: "Overwrite picked.study.yaml with a file that will not load?" }));
       // The server was asked about the text, and nothing has been written: the good file is whole.
@@ -369,7 +369,7 @@ describe("file state and saving", () => {
 
     it("asks nothing when the text loads back, and nothing on the first save through the dialog, which is checked after the write", async () => {
       const { picker, good } = await savedOnce();
-      const parse = vi.spyOn(api, "parseConfig").mockResolvedValue({ config: good, config_hash: "c".repeat(64), unknown_cards: [] });
+      const parse = vi.spyOn(api, "parseConfig").mockClear().mockResolvedValue({ config: good, config_hash: "c".repeat(64), unknown_cards: [] });
       fireEvent.click(screen.getByRole("button", { name: "Edit the contact" }));
       fireEvent.click(bar().getByRole("button", { name: "Save study file" }));
       await waitFor(() => expect(file(picker).written).toHaveLength(2));
