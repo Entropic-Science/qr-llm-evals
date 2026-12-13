@@ -33,7 +33,7 @@ GIB = 2**30
 
 
 def test_the_watchdog_rules_are_in_the_catalogue_with_their_numbers() -> None:
-    assert rc.CHECKS_VERSION == 5
+    assert rc.CHECKS_VERSION == 6
     for rule in ("engine_unreachable", "no_progress", "disk_low"):
         spec = rc.STOP_RULES[rule]
         assert spec.scopes == ("run",) and spec.after_resume == "checked_again"
@@ -125,7 +125,7 @@ def test_a_share_of_an_arms_samples_tainted_for_entropy_stops_the_run() -> None:
     assert trip.counts == {"tainted": 4, "of_last": rc.SHARE_WINDOW}
     assert trip.causes == {"engine_fallback": 4}
     assert trip.sample_refs == ("qrng/c/p10/0", "qrng/c/p20/0", "qrng/c/p30/0")
-    assert trip.sentence.startswith("4 of the last 40 completed samples on arm qrng")
+    assert trip.sentence.startswith("4 of the last 40 completed replies on arm qrng")
 
 
 def test_fewer_than_a_tenth_does_not_stop_and_other_arms_are_not_counted() -> None:

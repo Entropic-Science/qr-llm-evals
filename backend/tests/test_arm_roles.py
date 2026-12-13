@@ -345,14 +345,19 @@ def _same_route_study() -> StudyConfig:
 def test_a_fallback_token_row_taints_the_same_route_control_as_the_quantum_arm(
     tmp_path: Path,
 ) -> None:
-    """Acceptance 15: the engine fell back on one token of each arm."""
+    """Acceptance 15: the engine fell back on one token of each arm, in every reply of the sample.
+
+    One token of six is over the share of the fallback rule, so each sample
+    gets its three replies and is tainted for the last: the control exactly
+    as the quantum arm.
+    """
     fell = {f"{arm}/{h.CARD}/p1/1/told_nothing" for arm in ("qrng", "uniform_7")}
     engine = StubEngine()
     log_dir = tmp_path / "token-log"
 
-    def rows_for(ref: str) -> list[dict[str, Any]]:
+    def rows_for(request_id: str) -> list[dict[str, Any]]:
         rows = [h.log_row(i) for i in range(engine.n_tokens)]
-        if ref in fell:
+        if request_id.split("@")[0] in fell:
             rows[2]["entropy_is_fallback"] = True
         return rows
 
@@ -371,6 +376,14 @@ def test_a_fallback_token_row_taints_the_same_route_control_as_the_quantum_arm(
     assert {(t.sample_ref, t.kind) for t in rs.taints()} == {
         (ref, "engine_fallback") for ref in fell
     }
+    for arm_id in ("qrng", "uniform_7"):
+        aside = list(rs.iter_set_aside_rows(arm_id, h.CARD))
+        assert [(row["sample_ref"] in fell, row["attempt"]) for row in aside] == [
+            (True, 1),
+            (True, 2),
+        ]
+        (stored,) = [r for r in rs.generations(arm_id, h.CARD) if r.sample_ref in fell]
+        assert stored.attempt == 3 and stored.provenance.quantum is False
     control = {r.sample_ref: r for r in rs.generations("uniform_7", h.CARD)}
     assert control and all(not r.provenance.quantum for r in control.values())
     assert all(r.provenance.source_label == "server_uniform_prng" for r in control.values())

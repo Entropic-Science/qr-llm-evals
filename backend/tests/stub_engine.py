@@ -29,6 +29,15 @@ status, a fixed text, another finish reason or none, a frame that is not JSON,
 tokens without a log-probability, reasoning text), or ``None`` for the normal
 deterministic reply.
 
+``fallback_tokens`` makes chosen tokens of a request fall back: it maps a
+``qr_request_id`` to the token positions whose log row carries
+``entropy_is_fallback: true``, as qr-sampler marks a token it drew from its
+fallback source. The id of a sample's first reply is its join key and that of
+a reply generated in its place ends in ``@2`` or ``@3``
+(``models.envelope.attempt_request_id``), so a test says which reply of a
+sample falls back and how much. The engine-wide ``fallback_count`` rises by
+the same number.
+
 With ``token_log_dir`` set, a request that asks for its token log
 (``qr_token_log``) gets one written under its ``qr_request_id``, as qr-sampler
 writes it, with the fields the entropy server reports (spec 5.6): the serving
@@ -246,6 +255,7 @@ class StubEngine:
         sampler_version: str | None = "0.9.0+stub",
         entropy_server: Mapping[str, Any] | None = DEFAULT_ENTROPY_SERVER,
         routed_source: str | None = None,
+        fallback_tokens: Mapping[str, Iterable[int]] | None = None,
     ) -> None:
         self.n_tokens = n_tokens
         self.chunk_delay_s = chunk_delay_s
@@ -278,6 +288,10 @@ class StubEngine:
         self.entropy_server = dict(entropy_server) if entropy_server is not None else None
         #: A lane the engine routes every request to, whatever it asked for.
         self.routed_source = routed_source
+        #: ``qr_request_id`` -> token positions the engine drew from its fallback source.
+        self.fallback_tokens = {
+            ref: frozenset(positions) for ref, positions in (fallback_tokens or {}).items()
+        }
         self.frozen_now = 0
         self.requests: list[dict[str, Any]] = []
         self.closed_early: set[str] = set()
@@ -456,6 +470,13 @@ class StubEngine:
             return
         n = self._token_count(body, reply)
         rows = [self.token_row(xargs, i) for i in range(n)]
+        fell_back = self.fallback_tokens.get(str(xargs.get("qr_request_id")), frozenset())
+        for row in rows:
+            if row["token_index"] in fell_back:
+                row["entropy_is_fallback"] = True
+        if fell_back:
+            with self._lock:
+                self.fallback_count += sum(1 for row in rows if row["entropy_is_fallback"])
         freeze = self.freezes.get(str(body.get("request_id")))
         if freeze is not None:
             k, seconds = freeze

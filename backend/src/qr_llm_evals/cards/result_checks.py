@@ -43,11 +43,16 @@ from typing import Any, Literal, get_args
 #: Version 4: a sample that has the engine's token records is tainted for a
 #: fallback by those records alone, not by the engine-wide count; a sample of a
 #: quantum arm is tainted when one of its token records names no card.
-#: Version 5: the scorers report a reply cut at its token limit as ``truncated``
+#: Version 5: the fallback rule. A reply with more than
+#: ``FALLBACK_SHARE_PERCENT`` percent of its tokens off its source is set aside and
+#: generated again, and only the last of ``REPLY_ATTEMPTS`` replies is tainted for
+#: it; a reply at or below the share is kept and no longer tainted. A reply that
+#: was set aside feeds ``entropy_degraded``.
+#: Version 6: the scorers report a reply cut at its token limit as ``truncated``
 #: and give an unread reply no value, so ``unparsed`` is raised for replies it
 #: was not raised for before, and it reads the ``parse_status`` of eight more
 #: evals (``PARSE_STATUS_CARDS``). No rule, threshold or kind changed.
-CHECKS_VERSION = 5
+CHECKS_VERSION = 6
 #: Stored on every judge row. The reader is part of the checks, so one number covers both.
 JUDGE_READER_VERSION = CHECKS_VERSION
 
@@ -128,6 +133,67 @@ SHARE_WINDOW_FRACTION = 0.5
 ENTROPY_DEGRADED_STREAK = 10
 #: ``entropy_degraded``: samples in a row whose probe before the request already reported trouble.
 ENTROPY_PROBE_STREAK = 3
+
+# The fallback rule: what becomes of a reply whose own token records say that
+# tokens were not drawn from the arm's entropy source. It reads those marks and
+# nothing else of the reply, and it is the same for every arm and every study.
+
+#: A reply is set aside when more than this many of every hundred of its tokens were
+#: not drawn from the arm's source. Exactly this share is not more.
+FALLBACK_SHARE_PERCENT = 1
+#: The same threshold as a fraction, for a sentence or a table.
+FALLBACK_SHARE_MAX = FALLBACK_SHARE_PERCENT / 100
+#: Completed replies a sample may get under the rule: the first, and one in place
+#: of each reply that was set aside. The last one is not set aside but tainted.
+REPLY_ATTEMPTS = 3
+#: The first version of the checks with the rule. A run that started under an
+#: earlier one keeps the rule it was registered with: any token off its source
+#: taints the sample, and nothing is generated again.
+FALLBACK_RULE_FROM_VERSION = 5
+#: Where a run keeps the replies the rule set aside, under an arm's eval folder.
+FALLBACK_SET_ASIDE_DIR = "set_aside"
+#: The two tables an analysis adds for the rule (``analysis/fallback_report.py``).
+FALLBACK_TABLE = "fallback_replies"
+FALLBACK_SENSITIVITY_TABLE = "headline_without_fallback_replies"
+
+#: The rule in the words of the documents: the pre-registration prints these
+#: paragraphs and the analysis plan repeats them. A study without a ``design``
+#: and without a ``conditioning`` block does not go by the rule
+#: (:func:`fallback_rule_applies`): its pre-registration says that any
+#: fallback taints the sample, and that is what its runs do.
+FALLBACK_RULE_TEXT: tuple[str, ...] = (
+    "The engine marks every token that it did not draw from the arm's entropy source but "
+    "from its fallback source. On a quantum arm, a token whose record names no card of the "
+    "entropy server counts the same. The rule reads these marks in the reply's own token "
+    "records and nothing else of the reply: not its text, not its length and not a score. It "
+    "is the same for every arm, and no setting of a study changes it.",
+    f"A completed reply with more than {FALLBACK_SHARE_PERCENT}% of its tokens marked that "
+    "way is set aside. It is kept in the run's files, apart from the sample's own "
+    f"(`{FALLBACK_SET_ASIDE_DIR}/`), and is in no analysis. The sample is generated again at "
+    "once, on that arm alone: the replies of the other arms of its matched set are not "
+    f"generated again. A sample gets at most {REPLY_ATTEMPTS} completed replies. The last of "
+    f"them is the sample's reply whatever its share, and when that share is above "
+    f"{FALLBACK_SHARE_PERCENT}% the sample carries the engine_fallback taint and is excluded.",
+    "A reply that is generated again on a seeded arm is sent with the same seed, so it is "
+    "the reply the arm would have given without the fallback. A reply that is generated "
+    "again on a quantum arm is a new draw, on the card the first reply held.",
+    f"A reply with fallback tokens at or below {FALLBACK_SHARE_PERCENT}% stays in the "
+    "analysis. It is never labelled quantum, because that label means that not one token "
+    "fell back. Its share is stored with it, and the analysis repeats the primary outcomes "
+    f"without every such reply (table `{FALLBACK_SENSITIVITY_TABLE}`).",
+    "A reply that has no token records of the engine cannot be read this way. It keeps the "
+    "older rule: it is tainted when the engine's count of fallbacks rose while it was "
+    "generated, and it is not generated again.",
+    "The rule selects on the entropy path and not on what a reply says. It can still select "
+    "on length, because a longer reply has more tokens that can fall back, though a share "
+    "depends on the length far less than a single token would. So the analysis counts, for "
+    "each arm and by length of the reply, the replies set aside, the samples generated again, "
+    "the samples excluded and the replies kept with fallback tokens, and estimates with an "
+    "interval how the share of replies set aside and the share of samples excluded differ "
+    f"between each quantum arm and its control arms (table `{FALLBACK_TABLE}`). No verdict "
+    "reads either table.",
+)
+
 #: ``tier0_failed``: samples in a row without usable token records.
 TIER0_FAILED_STREAK = 10
 #: ``scorer_errors``: scorer failures in a row on one card.
@@ -207,6 +273,8 @@ CAUSE_PHRASES: frozenset[str] = frozenset(
 COMPLETED_FINISH_REASONS: frozenset[str] = frozenset({"stop", "length"})
 #: Taints that feed ``entropy_degraded``.
 ENTROPY_TAINTS: frozenset[str] = frozenset({"engine_fallback", "qrng_degraded"})
+#: What a reply that was set aside under the fallback rule is counted as in a halt.
+CAUSE_SET_ASIDE = "set_aside"
 #: Judge stop reasons that are a normal end (Anthropic and OpenAI-compatible names).
 NORMAL_JUDGE_STOP_REASONS: frozenset[str] = frozenset({"end_turn", "stop_sequence", "stop"})
 #: A judge row with one of these statuses got a reply. It is final and is not asked again.
@@ -461,19 +529,24 @@ _RULE_SPECS: tuple[RuleSpec, ...] = (
         ("arm", "run"),
         "the entropy server is degraded",
         "On an arm that draws from the entropy server (a quantum arm or a same-route control), "
-        f"{ENTROPY_DEGRADED_STREAK} samples in a row were tainted for an engine fallback or a "
-        f"degraded entropy server, or {ENTROPY_PROBE_STREAK} samples in a row started while "
+        f"{ENTROPY_DEGRADED_STREAK} completed replies in a row were tainted for an engine "
+        "fallback or a degraded entropy server or were set aside for their fallback tokens, "
+        f"or {ENTROPY_PROBE_STREAK} samples in a row started while "
         "the engine's entropy check already reported the source degraded or could not be "
         f"reached, or at least {_pct(ENTROPY_SHARE_FRACTION)} of the arm's last {SHARE_WINDOW} "
-        f"completed samples were tainted that way (looked at once the arm has {SHARE_WINDOW}). "
+        f"completed replies were tainted or set aside that way (looked at once the arm has "
+        f"{SHARE_WINDOW}; a reply that was set aside and the reply generated in its place "
+        "each count as one). "
         "A run that has such an arm is also stopped when, while it is generating, the "
         "engine's entropy check, which the harness asks every "
         f"{WATCH_INTERVAL_S} seconds, has reported the source degraded for "
         f"{ENTROPY_WATCH_S} seconds without a break.",
         "counts_start_again",
         "The tainted samples are complete. They stay in the run, they are excluded from the "
-        "analysis under the registered rule, and Resume does not generate them again. Resume "
-        f"goes on with the samples that are left. {_COUNTS_AGAIN}",
+        "analysis under the registered rule, and Resume does not generate them again. A reply "
+        "that was set aside stays in the run's files and is in no analysis; a sample that has "
+        "no reply in its place yet is generated by Resume, which goes on with the samples "
+        f"that are left. {_COUNTS_AGAIN}",
     ),
     RuleSpec(
         "tier0_failed",
@@ -653,8 +726,9 @@ _SAW: dict[tuple[str, str], str] = {
         "Inspect cannot go on past a sample without a reply."
     ),
     ("entropy_degraded", "tainted"): (
-        "{in_a_row} samples in a row on arm {scope_id}, which draws from the entropy server, "
-        "were tainted for an engine fallback or a degraded entropy server."
+        "{in_a_row} completed replies in a row on arm {scope_id}, which draws from the "
+        "entropy server, were tainted for an engine fallback or a degraded entropy server or "
+        "were set aside for their fallback tokens."
     ),
     ("entropy_degraded", "probe"): (
         "{in_a_row} samples in a row on arm {scope_id}, which draws from the entropy server, "
@@ -662,8 +736,9 @@ _SAW: dict[tuple[str, str], str] = {
         "could not be reached."
     ),
     ("entropy_degraded", "share"): (
-        "{tainted} of the last {of_last} completed samples on arm {scope_id}, which draws from "
-        "the entropy server, were tainted for an engine fallback or a degraded entropy server."
+        "{tainted} of the last {of_last} completed replies on arm {scope_id}, which draws from "
+        "the entropy server, were tainted for an engine fallback or a degraded entropy server "
+        "or were set aside for their fallback tokens."
     ),
     ("entropy_degraded", "watch"): (
         "The engine's entropy check reported the entropy server degraded for {seconds} seconds "
@@ -932,6 +1007,20 @@ class EntropyTally:
         return self.fallback + self.off_card
 
     @property
+    def share(self) -> float:
+        """``off_source`` as a share of the sample's token rows."""
+        return self.off_source / self.tokens if self.tokens else 0.0
+
+    @property
+    def over_share(self) -> bool:
+        """More than ``FALLBACK_SHARE_PERCENT`` percent of the tokens are off the source.
+
+        Compared in whole numbers, so that a reply at exactly the threshold is
+        on the same side of it on every machine.
+        """
+        return self.off_source * 100 > FALLBACK_SHARE_PERCENT * self.tokens
+
+    @property
     def detail(self) -> str:
         """The taint's detail: counts only, in the harness's own words."""
         parts: list[str] = []
@@ -980,6 +1069,44 @@ def entropy_tally(
     if marked == 0:
         return None
     return EntropyTally(tokens=marked, fallback=fallback, off_card=off_card)
+
+
+#: What the fallback rule makes of a completed reply.
+#:
+#: * ``clean``: every token was drawn from the arm's source.
+#: * ``kept``: some were not, and no more than the threshold. The reply is analysed
+#:   and is never labelled quantum.
+#: * ``set_aside``: more than the threshold. The reply is kept on disk, is in no
+#:   analysis, and the sample is generated again on its arm.
+#: * ``excluded``: more than the threshold on the last reply the sample may get. It
+#:   is the sample's reply and carries the ``engine_fallback`` taint.
+FallbackVerdict = Literal["clean", "kept", "set_aside", "excluded"]
+
+
+def fallback_rule_applies(checks_version: int | None, *, registered: bool = True) -> bool:
+    """Whether a run that started under ``checks_version`` goes by the fallback rule.
+
+    ``registered`` is whether the study's pre-registration states the rule: a
+    study with a ``design`` or a ``conditioning`` block. A study without
+    either is from before the rule, and its document says that any fallback
+    taints the sample.
+    """
+    return (
+        registered and checks_version is not None and checks_version >= FALLBACK_RULE_FROM_VERSION
+    )
+
+
+def fallback_verdict(tally: EntropyTally, attempt: int) -> FallbackVerdict:
+    """The fallback rule for one completed reply; ``attempt`` counts the sample's replies from 1.
+
+    It is given the counts of the reply's own token rows and nothing else: not
+    the text, not a score, not the arm.
+    """
+    if tally.off_source == 0:
+        return "clean"
+    if not tally.over_share:
+        return "kept"
+    return "set_aside" if attempt < REPLY_ATTEMPTS else "excluded"
 
 
 # ── score ─────────────────────────────────────────────────────────────────────
@@ -1193,6 +1320,10 @@ class GenerationOutcome:
     probe_before_bad: bool = False
     #: The harness's own name for what went wrong: an HTTP status or a class name.
     cause: str | None = None
+    #: The reply was set aside under the fallback rule and the sample is generated
+    #: again. It is counted for ``entropy_degraded`` and for no other rule: it is
+    #: not the sample's reply.
+    set_aside: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1471,7 +1602,10 @@ class Breaker:
         ``stream_error`` taint. It counts for ``generation_errors`` only and
         neither extends nor breaks any other streak. A generation that was
         cancelled is not counted at all. One that ended on an upstream reason
-        the harness does not map is a generation that did not fail.
+        the harness does not map is a generation that did not fail. A reply
+        that was set aside under the fallback rule is a generation that did
+        not fail and counts for ``entropy_degraded`` alone, so that the rule
+        sees every reply that fell back and not only those that stayed.
         """
         with self._lock:
             if self._trip is not None:
@@ -1483,6 +1617,8 @@ class Breaker:
             trip = self._generation_errors(outcome, failed)
             if trip is not None or not completed:
                 return trip
+            if outcome.set_aside:
+                return self._entropy_degraded(outcome)
             return (
                 self._entropy_degraded(outcome)
                 or self._tier0_failed(outcome)
@@ -1551,7 +1687,7 @@ class Breaker:
             return None
         arm = outcome.arm_id
         tainted = self._entropy_tainted.setdefault(arm, _Streak())
-        kinds = sorted(outcome.taints & ENTROPY_TAINTS)
+        kinds = [CAUSE_SET_ASIDE] if outcome.set_aside else sorted(outcome.taints & ENTROPY_TAINTS)
         if kinds:
             tainted.extend(outcome.sample_ref)
             tainted.causes.update(kinds)
@@ -1989,6 +2125,7 @@ __all__ = [
     "CAUSE_PHRASES",
     "CAUSE_UNMAPPED_FINISH",
     "CAUSE_UNWRITABLE_SCORE",
+    "CAUSE_SET_ASIDE",
     "CAUTION_SHARE",
     "CHECKS_VERSION",
     "COMPLETED_FINISH_REASONS",
@@ -2003,6 +2140,13 @@ __all__ = [
     "ENTROPY_SHARE_FRACTION",
     "ENTROPY_TAINTS",
     "ENTROPY_WATCH_S",
+    "FALLBACK_RULE_FROM_VERSION",
+    "FALLBACK_RULE_TEXT",
+    "FALLBACK_SENSITIVITY_TABLE",
+    "FALLBACK_SET_ASIDE_DIR",
+    "FALLBACK_SHARE_MAX",
+    "FALLBACK_SHARE_PERCENT",
+    "FALLBACK_TABLE",
     "FINAL_JUDGE_STATUSES",
     "FLAG_KINDS",
     "FLAG_PHASE",
@@ -2032,6 +2176,7 @@ __all__ = [
     "REPETITION_MAX_UNIT",
     "REPETITION_MIN_CHARS",
     "REPETITION_MIN_COPIES",
+    "REPLY_ATTEMPTS",
     "SCORER_ERRORS_STREAK",
     "SHARE_WINDOW",
     "SHARE_WINDOW_FRACTION",
@@ -2044,6 +2189,7 @@ __all__ = [
     "AfterResume",
     "Breaker",
     "EntropyTally",
+    "FallbackVerdict",
     "Finding",
     "FlagKind",
     "FlagPhase",
@@ -2063,6 +2209,8 @@ __all__ = [
     "count_u_outside",
     "empty_output",
     "entropy_tally",
+    "fallback_rule_applies",
+    "fallback_verdict",
     "garbled",
     "generation_findings",
     "judge_cut",

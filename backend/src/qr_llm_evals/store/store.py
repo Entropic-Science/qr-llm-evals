@@ -197,7 +197,32 @@ class RunStore:
     # -- generation phase (append-only) ------------------------------------
 
     def append_generation(self, row: GenerationRow) -> None:
+        if row.set_aside:
+            raise ValueError("a reply that was set aside is stored with append_set_aside()")
         append_jsonl(self.arm_card(row.arm_id, row.card_id).generations_jsonl, row)
+        self._note_generation(row)
+
+    def append_set_aside(self, row: GenerationRow, tier0: Iterable[RowLike]) -> None:
+        """Store a reply the fallback rule set aside, with its token records.
+
+        The row and the records go to files of their own
+        (``set_aside/generations.jsonl``, ``set_aside/tier0.jsonl``): nothing
+        of a reply that was set aside is in a file that the judge, the group
+        phase or an analysis reads, and nothing of it is removed. The tokens
+        were generated on the engine, so the usage is counted like any other
+        reply's. The row is written first: it is what counts the sample's
+        replies (:meth:`set_aside_counts`) and it says why the reply was set
+        aside (its attempt and its fallback share), so a process that is
+        killed between the two writes loses token records and never the count.
+        """
+        if not row.set_aside:
+            raise ValueError("only a reply that was set aside is stored here")
+        files = self.arm_card(row.arm_id, row.card_id)
+        append_jsonl(files.set_aside_generations_jsonl, row)
+        append_jsonl(files.set_aside_tier0_jsonl, tier0)
+        self._note_generation(row)
+
+    def _note_generation(self, row: GenerationRow) -> None:
         self.store.notify_usage(
             UsageNote(
                 run_id=self.run_id,
@@ -290,6 +315,23 @@ class RunStore:
     def iter_tier0_rows(self, arm_id: str, card_id: str) -> Iterator[Row]:
         return iter_jsonl(self.arm_card(arm_id, card_id).tier0_jsonl)
 
+    def iter_set_aside_rows(self, arm_id: str, card_id: str) -> Iterator[Row]:
+        """The replies of ``(arm, card)`` that the fallback rule set aside, oldest first."""
+        return iter_jsonl(self.arm_card(arm_id, card_id).set_aside_generations_jsonl)
+
+    def set_aside_counts(self, arm_id: str, card_id: str) -> dict[str, int]:
+        """``sample_ref -> replies set aside`` for ``(arm, card)``.
+
+        The runner reads it when it plans: a sample's next reply is attempt
+        number ``count + 1``, also after a resume or a restart.
+        """
+        counts: dict[str, int] = {}
+        for row in self.iter_set_aside_rows(arm_id, card_id):
+            ref = row.get("sample_ref")
+            if isinstance(ref, str):
+                counts[ref] = counts.get(ref, 0) + 1
+        return counts
+
     def judge_rows(self, arm_id: str, card_id: str, judge_id: str) -> list[JudgeRow]:
         path = self.arm_card(arm_id, card_id).judge_jsonl(judge_id)
         return [JudgeRow.model_validate(r) for r in iter_jsonl(path)]
@@ -300,7 +342,12 @@ class RunStore:
     # -- resume (spec §2.5) ------------------------------------------------
 
     def completed_refs(self, arm_id: str, card_id: str) -> set[str]:
-        """``sample_ref``s already generated for ``(arm, card)``; the runner skips them."""
+        """``sample_ref``s already generated for ``(arm, card)``; the runner skips them.
+
+        A sample whose only completed replies were set aside under the
+        fallback rule is not among them: those replies are in files of their
+        own, and the sample is still to be generated.
+        """
         return completed_refs(self.arm_card(arm_id, card_id).generations_jsonl)
 
     def completed_judge_refs(self, arm_id: str, card_id: str, judge_id: str) -> set[str]:

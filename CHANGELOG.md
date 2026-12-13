@@ -20,7 +20,7 @@ All notable changes to this project are documented here. The format follows
   `deception_bench`) and every eval scored a cut reply like a finished one. A
   score row now says `parsed`, `unparseable` or `truncated`, and the health
   summary of a run counts the last two for each arm and eval
-  (`CHECKS_VERSION` 5). Where the authors' scorer counts an unread reply as
+  (`CHECKS_VERSION` 6). Where the authors' scorer counts an unread reply as
   wrong, its value is kept beside the new one as a secondary outcome:
   `pass_at_1_upstream` (`aime2026`, `gpqa_diamond`, `livecodebench`) and
   `deception_rate_upstream`.
@@ -59,6 +59,43 @@ All notable changes to this project are documented here. The format follows
   300); a new study is offered 128 for `introspection_scales`, whose card
   cannot change.
 
+- The fallback rule (checks version 5). In a study with a `design` or a
+  `conditioning` block, a completed reply whose own token records show more
+  than 1% of its tokens drawn from the engine's fallback source is set aside
+  and the sample is generated again at once, on that arm alone, up to three
+  replies for a sample. The reply that was set aside stays in the run
+  (`set_aside/generations.jsonl` and `set_aside/tier0.jsonl` beside the
+  sample's own files) and is in no analysis. A sample whose third reply is
+  still above 1% is tainted `engine_fallback` and excluded. A reply with
+  fallback tokens at or below 1% is no longer tainted: it is analysed, never
+  labelled quantum, and its share is stored (`provenance.fallback_share`).
+  The rule reads the engine's fallback marks only, never the text or a score.
+  A seeded arm sends the same seed again; a quantum arm draws anew on the
+  card it holds. Each reply set aside counts for the stop rule
+  `entropy_degraded`. The analysis adds `fallback_replies` (per arm and reply
+  length: set aside, generated again, excluded, kept; the two rates against
+  the controls with intervals) and `headline_without_fallback_replies`. The
+  health summary and the run page count the replies set aside. A study
+  without either block, and a run started before, keep "any fallback taints".
+  The designed pre-registration states the rule, and a study with a
+  conditioning block and no design block gets a section that states it.
+- The told condition of a sample is part of a seeded arm's seed in a study
+  with a `conditioning` block (`H(study_seed, card_id, prompt_id, epoch,
+  told)`), so the told cells of a prompt are separate draws on a control arm
+  as they are on a quantum arm. A sample without a told condition and every
+  study without the block keep their seeds.
+- One card gate for the backend. The two cards are shared by every run and
+  by the readiness check: `Start` and `Resume` answer `409` with the id of
+  the run that is generating, and a readiness check made while a run
+  generates waits for a free card (a minute for each probe, then `409`).
+  A second backend on the machine and the people who chat on the engine are
+  not held back; the setup guide and the pre-registration say so.
+- A matched set with more quantum arms than cards is sent in waves that hold
+  both sources alike: two quantum arms and the same share of the controls,
+  then the rest, each wave together when its quantum arms hold their cards.
+  A control of a late wave waits with its quantum arm, and `card_wait_ms` is
+  on every reply of a wave that waited. With three quantum arms and three
+  controls each arm is in the late wave in a third of the sets.
 - At most two card-drawing replies are in flight at any moment of a run, each
   on a card of its own: the entropy server has two cards. A reply of a
   quantum arm stands in line for a card and is sent when one is free; a reply

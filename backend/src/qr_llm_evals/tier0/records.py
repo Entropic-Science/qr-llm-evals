@@ -119,6 +119,11 @@ def independent_streams(records: Iterable[Tier0Record]) -> list[Tier0Record]:
     independent anti-conservative. Those tests keep records without a told cell
     plus the ``told_nothing`` cell, on every arm alike so arms stay comparable.
     Input order is preserved.
+
+    In a study with a ``conditioning`` block the told cell is part of the seed
+    (``models.envelope.request_seed``), so the cells are separate draws there
+    and the thinning is only cautious: it keeps a third of the told replies
+    where all of them could be read.
     """
     keep: dict[str, bool] = {}
     out: list[Tier0Record] = []
