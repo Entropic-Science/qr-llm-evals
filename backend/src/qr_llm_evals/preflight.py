@@ -26,10 +26,21 @@ the exit code, because the service runs every other eval without them.
 Exit ``0`` when everything passes, ``1`` when only non-fatal checks failed,
 ``2`` when a fatal check failed (the same refusal the service would log).
 The entrypoint reuses :func:`run_checks` so the two can never disagree.
+
+``--warnings-ok`` turns exit ``1`` into ``0``. The unit starts with it: after a
+reboot the engine may need minutes to load, and the API serves the registry
+meanwhile. A deploy runs the checks without it and refuses on a warning.
+
+``--runs`` makes no check. It lists the runs the backend is working on
+(:data:`WORKING_STATES`), which a restart would interrupt, and prints one
+line on standard output: ``qr-llm-evals runs: none``, or the count. Exit
+``0`` for none and ``3`` otherwise. ``scripts/deploy.sh`` and
+``scripts/rollback.sh`` ask it before they restart the service.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
@@ -45,11 +56,19 @@ from qr_llm_evals.keys.verify import FileKeyVerifier, KeyVerifyUnavailable
 from qr_llm_evals.models.catalogue import CatalogueError, load_catalogue
 from qr_llm_evals.models.providers import ProviderProfileError, load_provider_profiles
 from qr_llm_evals.readiness.prerequisites import by_card, missing_prerequisites
+from qr_llm_evals.store.paths import DataRoot
 
 EXIT_OK = 0
 EXIT_WARN = 1
 EXIT_REFUSED = 2
+EXIT_WORKING = 3
 ENGINE_TIMEOUT_S = 3.0
+#: The states in which a thread of the backend works on a run. A restart interrupts it:
+#: replies in flight are cut, and the keys the run was given are gone with the process.
+WORKING_STATES: frozenset[str] = frozenset({"running", "analysing"})
+#: The line of ``--runs`` that says nothing would be interrupted. The deploy scripts look
+#: for it, so that a release from before ``--runs`` is not taken for "no run".
+NO_RUNS_LINE = "qr-llm-evals runs: none"
 
 
 class BootRefused(Exception):
@@ -152,6 +171,49 @@ def card_lines(settings: Settings) -> list[str]:
     return lines
 
 
+@dataclass(frozen=True, slots=True)
+class WorkingRun:
+    study_id: str
+    run_id: str
+    state: str
+
+    @property
+    def line(self) -> str:
+        return f"[RUN ] {self.state}: {self.run_id} (study {self.study_id})"
+
+
+def working_runs(settings: Settings) -> list[WorkingRun]:
+    """The runs a restart of the backend would interrupt, read from every ``run.json``.
+
+    The files are read as plain JSON and only for their state, so the release
+    that is about to be activated can read what another release wrote. A
+    record that cannot be read is not counted: it is written by rename, so
+    it is never half there while a run is going on.
+    """
+    root = DataRoot(Path(settings.data_dir))
+    found: list[WorkingRun] = []
+    for study_id in root.study_ids():
+        study = root.study(study_id)
+        for run_id in study.run_ids():
+            try:
+                record = json.loads(study.run(run_id).run_json.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            state = record.get("state") if isinstance(record, dict) else None
+            if state in WORKING_STATES:
+                found.append(WorkingRun(study_id, run_id, str(state)))
+    return found
+
+
+def report_runs(settings: Settings) -> int:
+    """Print what ``--runs`` promises and return its exit code."""
+    runs = working_runs(settings)
+    for run in runs:
+        print(run.line, file=sys.stderr)
+    print(f"qr-llm-evals runs: {len(runs)} being worked on" if runs else NO_RUNS_LINE)
+    return EXIT_WORKING if runs else EXIT_OK
+
+
 def run_checks(settings: Settings, *, engine: bool = True) -> Iterator[Check]:
     yield check_data_dir(settings)
     yield check_keys(settings)
@@ -168,6 +230,8 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as err:
         print(f"[FAIL] config: {err}", file=sys.stderr)
         return EXIT_REFUSED
+    if "--runs" in args:
+        return report_runs(settings)
     if not quiet:
         print(
             f"[OK ] config: bind {settings.bind_host}:{settings.bind_port}, "
@@ -187,6 +251,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(line, file=sys.stderr)
     verdict = {EXIT_OK: "OK", EXIT_WARN: "OK with warnings", EXIT_REFUSED: "REFUSED"}[worst]
     print(f"qr-llm-evals preflight: {verdict}", file=sys.stderr)
+    if worst == EXIT_WARN and "--warnings-ok" in args:
+        return EXIT_OK
     return worst
 
 
@@ -198,13 +264,19 @@ __all__ = [
     "EXIT_OK",
     "EXIT_REFUSED",
     "EXIT_WARN",
+    "EXIT_WORKING",
+    "NO_RUNS_LINE",
+    "WORKING_STATES",
     "BootRefused",
     "Check",
+    "WorkingRun",
     "check_data_dir",
     "check_engine",
     "check_keys",
     "card_lines",
     "check_registry",
     "main",
+    "report_runs",
     "run_checks",
+    "working_runs",
 ]

@@ -35,9 +35,10 @@ git bundle create evals.bundle main
 scp evals.bundle qr:/tmp/evals.bundle
 # On the box, first time:
 sudo git clone -b main /tmp/evals.bundle /srv/qr-llm-evals
-# On the box, every later update:
-sudo git -C /srv/qr-llm-evals pull --ff-only /tmp/evals.bundle main
 ```
+
+   Every later update is carried the same way by `scripts/release.sh`, which
+   you run on your own machine (section 3, "Later releases").
 
 Use a root-owned, reviewed checkout when executing deployment as root; do not
 allow an untrusted user to replace the scripts between review and execution.
@@ -427,21 +428,64 @@ The script archives a committed ref into a new root-owned release, builds a
 fresh venv using hashed runtime pins, runs `pip check`, and performs preflight
 as `qr-llm-evals` with the real environment and filesystem restrictions **before
 switching or restarting**. `release.env` fixes the commit and Python source
-path; it contains no keys. Systemd repeats preflight at every start. A nonzero
-preflight, including an engine warning, refuses activation. Following the
+path; it contains no keys. In a deploy a nonzero preflight, including an engine
+warning, refuses activation. Following the
 atomic switch, health must report `status=ok`, the **exact target commit**, and
 `engine.reachable=true`; failure restores/restarts the previous release. On
 first-install failure there is no previous service: the failed one is stopped
 and its release retained. Read the journal; do not repeatedly restart blindly.
 
+Systemd repeats the preflight at every start of the unit, with one
+difference: there an engine that does not answer is a warning and the service
+starts. After a reboot the engine loads for minutes, and the API serves the
+registry meanwhile; `GET /api/health` says `degraded` and a run fails its
+readiness check until the engine answers. A fatal check (the environment, the
+data folder, the keys file, the registry) still refuses the start. A start
+that is refused is tried again without a limit, first after 5 seconds and
+then at longer intervals up to 5 minutes, so the service comes up by itself
+once the cause is gone. The box watchdog reports the service while it is down.
+
+**While the backend is working on a run.** A restart cuts the replies that
+are being generated and takes the keys the run was given with it. So
+`scripts/deploy.sh` and `scripts/rollback.sh` refuse while a run is in the
+state `running` or `analysing`, and name the run. The deploy looks twice:
+before it builds the release, and again just before it switches. Pause the
+run on its page, wait until the page says paused (the matched sets in flight
+finish first, which can take as long as the longest reply), and repeat. After
+the deploy the host resumes the run and enters its keys again. To restart
+under a run anyway, add `--force`:
+
+```bash
+sudo bash scripts/deploy.sh --force HEAD
+```
+
+What happens to the run then is in section 6, "When the backend stops during
+a run": the sets in flight get a minute to finish, what is left is cut and
+generated again after the resume.
+To see beforehand whether a deploy would be refused, without changing
+anything:
+
+```bash
+sudo bash scripts/deploy.sh --check
+```
+
+It makes the same refusals (a dirty checkout, a missing unit link, a run that
+is worked on, a failing preflight of the current release), creates no release
+and restarts nothing.
+
 At its end the script prints what the evals of the registry need on the box
 and do not find, one `[WARN] cards:` line per piece: a dataset file that
 `assets fetch` has not stored, an optional package, the sandbox service. These
-lines never fail a deploy. Print them again at any time:
+lines never fail a deploy. Print them again at any time, as the service user
+and with the service's environment file, so that the asset store that is
+looked at is the one the service reads:
 
 ```bash
-cd /opt/qr-llm-evals/current
-sudo env PYTHONPATH=backend/src .venv/bin/python -m qr_llm_evals.preflight --cards
+sudo systemd-run --quiet --wait --pipe --collect \
+  -p User=qr-llm-evals -p Group=qr-llm-evals \
+  -p EnvironmentFile=/etc/qr-llm-evals/qr-llm-evals.env \
+  -p EnvironmentFile=/opt/qr-llm-evals/current/release.env \
+  /opt/qr-llm-evals/current/.venv/bin/python -m qr_llm_evals.preflight --cards
 ```
 
 The same list, for the evals of one study, is part of the readiness check, so
@@ -498,25 +542,70 @@ sudo journalctl -u qr-llm-evals.service -n 80 --no-pager
 sudo systemd-analyze verify /etc/systemd/system/qr-llm-evals.service
 ```
 
-Later releases repeat only the update and the deploy. Merge to `main`, bring
-the commit to the box (step 3 of section 1), then:
+### Later releases
+
+The backend and the web app are released together, with one command on your
+own machine. It needs a checkout that can push to GitHub and `ssh qr`:
 
 ```bash
+git fetch origin
+bash scripts/release.sh               # the head of origin/main
+bash scripts/release.sh <commit>      # or any commit that is pushed
+```
+
+`scripts/release.sh` carries the commit to `/srv/qr-llm-evals` as a git
+bundle (the box holds no GitHub credential), checks it out there and runs
+`sudo bash scripts/deploy.sh HEAD` on the box. When the deploy has succeeded
+and the box names the same commit, it pushes that commit to the branch
+`release`, from which Cloudflare builds the web app (section 5). When the
+deploy is refused or fails, the branch stays where it is and the web app
+stays with the backend it was built for. A merge to `main` therefore releases
+nothing by itself.
+
+```bash
+bash scripts/release.sh --dry-run     # print every step, change nothing
+bash scripts/release.sh --force       # restart under a run that is worked on
+bash scripts/release.sh --rollback    # scripts/rollback.sh on the box, then the web app back
+bash scripts/release.sh --web         # only move the web app to the commit the box runs
+```
+
+Use `--web` after a deploy or a rollback that was made by hand on the box.
+Nothing else moves the branch `release`: do not push to it and do not merge
+into it.
+
+By hand, the same release is these steps, the last one on your machine:
+
+```bash
+# On the box, with the commit fetched into /srv/qr-llm-evals:
 cd /srv/qr-llm-evals
+sudo git checkout --detach <commit>
 sudo git log --oneline -1          # the commit you reviewed
 sudo bash scripts/deploy.sh HEAD
+# On your machine:
+bash scripts/release.sh --web
 ```
 
 A few files are copied out of a release when they are set up: the backup
-script and its two units, the two sandbox units and the two key-permission
+script `infra/qr-llm-evals-backup.py` and its two units, the two sandbox units
+and the two key-permission
 units. A copy does not follow the release, so `scripts/deploy.sh` (and
 `scripts/rollback.sh`) refreshes each one that is installed and differs from
 the release it has just activated, reloads systemd, and restarts a changed
 socket, timer or path unit that is running. It prints a `refreshed` line per
 file. A file you never installed is left absent.
 
-A change that touches only the web app, documentation or tests does not need
-a backend deploy; the web app is deployed by Cloudflare from `main` (section 5).
+A release is a folder under `/opt/qr-llm-evals/releases` with its own Python
+environment, about 2 GB. A deploy keeps `current`, `previous` and the newest
+five, and removes the older ones; it prints a `removed old release` line for
+each. A release that a process still runs from is kept, whatever its age, so
+an instance started by hand from a release folder is safe. Start such an
+instance from the folder of a release, never through the link `current`: the
+link moves at the next deploy while the instance goes on importing modules.
+No run data is inside a release, and a rollback removes nothing.
+
+A change that touches only documentation or tests needs no release. A change
+to the web app alone is released like any other, so that the web app always
+is the one of the commit the box runs.
 
 No inbound public firewall rule is needed for 8830 or 8000. Confirm the API
 socket using `ss -ltnp`; do not change the bind address to bypass the tunnel.
@@ -570,9 +659,13 @@ In the dashboard, create the application from the GitHub repository (Workers
 
 - **Project name**: `qr-llm-evals`. It must equal `name` in `.\wrangler.jsonc`,
   or the build refuses to deploy.
+- **Git branch** (the production branch): `release`. See "The production
+  branch" below; a new Worker starts on the repository's default branch,
+  `main`, and must be changed.
 - **Build command**: `pnpm install --frozen-lockfile && pnpm build`.
 - **Deploy command**: `npx wrangler deploy` (the default).
-- **Preview command** (branches other than `main`): `npx wrangler preview`
+- **Preview command** (every other branch, `main` included):
+  `npx wrangler preview`
   (the default). It needs the `previews` block of `.\wrangler.jsonc`, which
   is empty because a preview uses the top-level settings; without the block
   the build of every pull request fails at this step.
@@ -589,6 +682,46 @@ In the dashboard, create the application from the GitHub repository (Workers
   Settings, Domains & Routes, and add the custom domain
   `evals.entropic.science`. This hostname is served by the Worker, not by the
   tunnel.
+
+### The production branch
+
+Cloudflare deploys the public web app from one branch, its production
+branch, at every push to it. That branch is `release`, not `main`. The web
+app and the backend are two halves of one commit: a web app that is newer
+than the backend calls routes the box does not have yet. The box is deployed
+by hand, so a web app that followed `main` ran ahead of it after every merge.
+`scripts/release.sh` pushes to `release` only after the box runs the commit
+(section 3, "Later releases"), and nothing else pushes there.
+
+To set it, once:
+
+1. Create the branch, on your machine. The dashboard offers only branches
+   that exist on GitHub. This points `release` at the commit the box runs,
+   which is the web app that is live, so nothing changes for a visitor:
+
+   ```bash
+   bash scripts/release.sh --web
+   ```
+
+2. In the Cloudflare dashboard, open **Workers & Pages** and select the
+   Worker `qr-llm-evals`.
+3. Open **Settings**, then **Build**.
+4. Under **Branch control**, choose `release` in the branch list in place of
+   `main`, and save.
+5. Leave **Enable Preview Builds** (the builds of non-production branches) as
+   it is. With it on, a push to `main` or to a pull request branch builds a
+   preview on its own `workers.dev` address and leaves
+   `evals.entropic.science` alone.
+
+Do steps 2 to 5 before the next merge to `main`: until then a merge still
+deploys the web app. Cloudflare's documentation does not say whether
+changing the setting starts a build by itself. It makes no difference here,
+because `release` is at the commit that is already served. Check afterwards,
+in the Worker's **Deployments** tab, which commit the active deployment is of.
+
+In GitHub, protect the branch from a push by mistake if you like (Settings,
+Branches, a rule for `release`), but allow force pushes for the people who
+release: a rollback moves the branch backwards.
 
 There is no output-directory field: the directory comes from
 `assets.directory` in `.\wrangler.jsonc` (`apps/web/dist`). A path that is not
@@ -1367,9 +1500,11 @@ run for good. When mail is on, the host and the operator get the notice
 executing when it stopped.
 
 A set that was cut is completed in a second sitting, which the schedule
-report lists. To keep that from happening, stop a deploy while a run is
-generating, or pause the run first and wait until the run page shows it
-paused. Keep `QR_EVALS_SHUTDOWN_DRAIN_S` at least 10 seconds below
+report lists. To keep that from happening, pause the run first and wait until
+the run page shows it paused. A deploy and a rollback do not restart under a
+run by themselves: they refuse while a run is `running` or `analysing`,
+unless they are given `--force` (section 3). A restart of the service by
+hand and a reboot ask nobody. Keep `QR_EVALS_SHUTDOWN_DRAIN_S` at least 10 seconds below
 `TimeoutStopSec` of `qr-llm-evals.service` (120) for every run that may be
 generating at once: systemd kills a service that takes longer, and the runs
 it interrupts are then made resumable at the next start.
@@ -1564,7 +1699,7 @@ from the artifacts, and losing it loses every account, quota and usage record.
 Install the daily backup once:
 
 ```bash
-sudo install -o root -g root -m 0755 infra/qr-llm-evals-backup.sh /usr/local/sbin/qr-llm-evals-backup
+sudo install -o root -g root -m 0755 infra/qr-llm-evals-backup.py /usr/local/sbin/qr-llm-evals-backup
 sudo install -o root -g root -m 0644 infra/qr-llm-evals-backup.service \
   infra/qr-llm-evals-backup.timer /etc/systemd/system/
 sudo systemctl daemon-reload
@@ -1583,6 +1718,16 @@ Every night at 03:30 it writes two files to `/var/backups/qr-llm-evals`
 
 `accounts-latest.sqlite` and `etc-latest.tgz` point at the newest pair. Like
 the watcher, these files are copied, not linked into the release.
+
+The script needs only the system's Python and nothing of a release, so it
+runs whatever release is current. Its parts are independent: when one fails
+(a database that does not pass its check, a file that cannot be read), the
+others still run, the job ends with exit code 1 and names the part, and the
+box watchdog reports the failed unit. Read what a night did with:
+
+```bash
+sudo journalctl -u qr-llm-evals-backup.service -n 20 --no-pager
+```
 
 A backup on the same disk does not survive losing the box. Pull the newest
 pair to another machine regularly and compare checksums:
@@ -1718,18 +1863,44 @@ itself, the box or its network is down: for that, watch
 ### Backup of run artifacts
 
 The same nightly job copies the run artifacts (samples, token records, judge
-rows; everything under `studies/` and `_quarantine/`) to
-`/var/backups/qr-llm-evals/runs/`. Files only ever arrive in that copy:
-nothing is deleted from it, so a run removed or quarantined in the live data
-by mistake is still there. When a file changed since the last night, the
-copy's previous version is first moved to `runs/changed-<UTC>/`, so a file
-that was damaged or cut short in the live data cannot silently replace a good
-copy. A finished run does not change and adds nothing there; a run that is
-still generating adds its growing files once per night. The job never removes
-these folders. Once a study is finished and pulled off the box, an operator
-may remove old `changed-*` folders by hand.
+rows; everything under `studies/` and `_quarantine/`) of two data folders:
 
-`index.sqlite` is not copied: it is rebuilt from the artifacts.
+| Data folder | Copy |
+|---|---|
+| `/var/lib/qr-llm-evals` (the service) | `/var/backups/qr-llm-evals/runs/` |
+| `/var/lib/qr-llm-evals-pilot/data` (a pilot instance started by hand) | `/var/backups/qr-llm-evals/runs-pilot/` |
+
+A data folder that is not there is skipped. Files only ever arrive in a copy:
+nothing is deleted from it, so a run removed or quarantined in the live data
+by mistake is still there. What happens to a file that changed since the last
+night depends on what it is:
+
+- A file of JSON lines (`*.jsonl`: replies, token records, scores, judge
+  rows) is only ever appended to. The job compares the copy with the start of
+  the live file, byte for byte, and when they are equal it appends the new
+  lines to the copy. A token file that grows for weeks therefore costs its own
+  size once.
+- Any other file, and a file of JSON lines whose copy is **not** the start of
+  the live file (it was rewritten, cut short or damaged), replaces its copy,
+  and the copy's previous version is first moved to
+  `runs/changed-<UTC>/`. A damaged file can therefore not silently replace a
+  good copy. `run.json` of a run that is going on is such a file, and adds one
+  small version per night.
+
+A temporary file (`*.tmp`) is left out, and a file that disappears while it
+is read is skipped; both are normal while a run writes. The job never removes
+a `changed-<UTC>` folder. Once a study is finished and pulled off the box, an
+operator may remove old ones by hand.
+
+The copy never fills the disk: the job writes no file that would leave less
+than 50 GiB free on the disk of `/var/backups/qr-llm-evals`, which is the
+disk the runs write to. It then fails with the numbers in the journal, the
+watchdog reports it, and the runs go on. Free space, or move the copy to
+another disk, and start the job again.
+
+`index.sqlite` is not copied: it is rebuilt from the run folders (see
+"Restoring run artifacts" below). The built bundles under `_cache/` are not
+copied either; a bundle is built again when it is asked for.
 
 This copy sits on the same disk as the data. It guards against a mistake, not
 against losing the disk. Pull it to another machine, together with the
@@ -1752,13 +1923,57 @@ one study. `--slim` leaves out every `tier0.jsonl` and `*.eval`, which are
 most of the bytes, and names the archive `runs-slim-…`. A slim archive is not
 a backup of the study: the outcomes computed from the token records cannot be
 reproduced from it. Use it to work on the scores of a run on another machine,
-and keep a full copy as well.
+and keep a full copy as well. `--pilot` takes the runs of the pilot instance
+(`runs-pilot/` on the box) instead of the service's, in an archive named
+`runs-pilot-…`; it combines with the other two.
 
 The same job copies the files an operator placed by hand in the asset store
 (`/var/lib/qr-llm-evals-assets/operator/`) to
 `/var/backups/qr-llm-evals/assets-operator/`. The rest of the asset store is
 not backed up: `python -m qr_llm_evals.assets fetch` downloads it again from
 the pinned sources.
+
+### Restoring run artifacts
+
+To put a study back from the copy on the box, or from an unpacked
+`runs-<UTC>.tar.gz`, stop the service, copy the study's folder into the data
+folder with the service user as owner, write the index again and start. A
+folder that is in the way is moved aside first, never deleted. With
+`<study_id>` the name of the folder under `studies/`:
+
+```bash
+sudo systemctl stop qr-llm-evals.service
+# Only if the study is still in the live data and is to be replaced:
+sudo install -d -o root -g root -m 0700 /var/backups/qr-llm-evals/replaced-<UTC>
+sudo mv /var/lib/qr-llm-evals/studies/<study_id> /var/backups/qr-llm-evals/replaced-<UTC>/
+# Put the copy in place:
+sudo cp -a /var/backups/qr-llm-evals/runs/studies/<study_id> /var/lib/qr-llm-evals/studies/
+sudo chown -R qr-llm-evals:qr-llm-evals /var/lib/qr-llm-evals/studies/<study_id>
+# Write the index rows of every study and run from the folders:
+sudo systemd-run --quiet --wait --pipe --collect \
+  -p User=qr-llm-evals -p Group=qr-llm-evals \
+  -p EnvironmentFile=/etc/qr-llm-evals/qr-llm-evals.env \
+  -p EnvironmentFile=/opt/qr-llm-evals/current/release.env \
+  /opt/qr-llm-evals/current/.venv/bin/python -m qr_llm_evals.store reindex
+sudo systemctl start qr-llm-evals.service
+```
+
+The run pages list a run from the index, so without the `reindex` step a
+restored run is on the disk and on no page. The command reads the run folders
+and writes only `index.sqlite`; it prints how many runs it indexed, names a
+run whose `run.json` it cannot read, and leaves that folder as it is. Running
+it again changes nothing. After losing the whole data folder, restore
+`accounts.sqlite` (above) and every study the same way; one `reindex` at the
+end covers them all.
+
+A restored run comes back in the state its `run.json` had on the night of the
+copy. If that state is `running`, the backend marks it at its start as
+interrupted, as after any restart, and its host resumes it. What the run
+stored after the copy was taken is not in the restored folder.
+
+A file of JSON lines in the copy can end in the middle of a line when the run
+was writing while the copy was taken. The harness reads such a file up to its
+last complete line.
 
 ### Analysing without a download
 
@@ -1784,14 +1999,20 @@ doubles that.
 
 ### Maintenance
 
-Pause active runs at generation boundaries before maintenance. For the run
+Pause active runs at generation boundaries before maintenance; a deploy and a
+rollback refuse while a run is worked on (section 3). For the run
 artifacts, stop the harness while copying the data tree, or coordinate an
 artifact snapshot with a paused run. Encrypt backups, restrict access, test
 restores offline, and record commit/schema versions. Never delete paid-for artifacts; use quarantine
-or withdrawal labels. Neither deployment nor rollback purges data or old releases.
+or withdrawal labels. Neither deployment nor rollback removes data. A deploy
+removes old releases, which hold code and no data (section 3, "Later
+releases"); a rollback removes none.
 
 ```bash
-# From the reviewed checkout on the box, after checking backup/schema compatibility:
+# On your machine: the box goes back to its previous release, then the web app follows.
+bash scripts/release.sh --rollback
+# Or by hand: on the box, from the reviewed checkout, after checking backup/schema
+# compatibility, and then `bash scripts/release.sh --web` on your machine.
 sudo bash scripts/rollback.sh
 curl --fail --max-time 10 http://127.0.0.1:8830/api/health
 ```
@@ -1799,7 +2020,9 @@ curl --fail --max-time 10 http://127.0.0.1:8830/api/health
 Rollback preflights `previous`, flips it into `current`, restarts, and verifies
 its exact commit. Success makes the old current the new previous, so a second
 rollback toggles back. Failure attempts to restore the original current and
-returns nonzero; inspect the journal even if restoration succeeds. Configuration,
+returns nonzero; inspect the journal even if restoration succeeds. Like a
+deploy it refuses while a run is worked on, unless it is given `--force`.
+Configuration,
 data schema, and Cloudflare dashboard settings are **not** rolled back. Apply
 reviewed environment changes separately and only use compatible code releases.
 
@@ -1809,7 +2032,10 @@ after a stop, `halts`) in its `run.json` and `status` on its judge rows. A
 release from before the checks does not know these fields and refuses to
 load the run. The files are not changed by a rollback, so the run is
 readable again once a release with the checks is current.
-Web app rollback is separate: roll the Worker back to a previously validated
-version in its Deployments tab,
-then recheck browser/API contract compatibility. No deployment script publishes
+The web app follows a rollback when it is made with `scripts/release.sh
+--rollback`, or with `--web` afterwards: the branch `release` moves back to
+the commit the box runs and Cloudflare builds it. To take only the web app
+back, roll the Worker back to a previously validated version in its
+Deployments tab, then recheck browser/API contract compatibility; the next
+release replaces that choice. No deployment script publishes
 DNS changes or spends study tokens beyond preflight/health probes.

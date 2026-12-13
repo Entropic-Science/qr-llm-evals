@@ -33,10 +33,16 @@ docs/                       DESIGN, SETUP_GUIDE, API, ANALYSIS_PLAN, ACCEPTANCE,
                             evals (generated), and the two pre-registration templates:
                             prereg-template.md.j2 (a study without a design block; frozen) and
                             prereg-design-template.md.j2 (a study with one)
-infra/                      systemd units, env templates, ENV_REFERENCE.md
+infra/                      systemd units, env templates, ENV_REFERENCE.md, the nightly backup
+                            (qr-llm-evals-backup.py: one file, standard library only, no import of the harness)
 scripts/                    check.py (the gate), export_schemas.py, gen_design_fixtures.py, gen_checks_fixture.py,
-                            gen_evals_doc.py, gen_registry_canary.py, audit_endpoints.py, smoke.py, deploy.sh
+                            gen_evals_doc.py, gen_registry_canary.py, audit_endpoints.py, smoke.py, deploy.sh and
+                            rollback.sh (on the box), release.sh (on the operator's machine: the box, then the web app)
 ```
+
+The public web app is built by Cloudflare from the branch `release`, which
+only `scripts/release.sh` moves, after the box runs the commit. A merge to
+`main` releases nothing. Never push to `release` and never merge into it.
 
 The web app's setup is `apps/web/src/routes/configure/` (five steps listed as
 data in `steps.ts`, one shared study in `StudyContext.tsx`). Every editable
