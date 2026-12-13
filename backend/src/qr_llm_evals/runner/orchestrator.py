@@ -33,9 +33,15 @@ a reply of a quantum arm is sent only while it holds one
 which every loop and the Inspect bridge pass through). So at most that many
 card-drawing replies are in flight at any moment of a run, each on a card of
 its own. A matched set takes its quantum arms' places in the line in the
-set's arm order before it starts its requests, so where a set has more quantum
-arms than cards, the registered hashes decide which of them wait.
-``card_wait_ms`` of the reply's row records the wait.
+set's arm order before it starts its requests, and is sent in waves
+(``cards/schedule.waves``): at most as many quantum arms as there are cards
+and the same share of the other arms, each wave together when its quantum
+arms hold their cards. So where a set has more quantum arms than cards, the
+registered hashes decide which arms are late, and a control is late as often
+as a quantum arm. ``card_wait_ms`` of the reply's row records the wait. The
+gate is the backend's, not the run's: the API hands every orchestrator the
+same one, so the cards are shared with any other run and with the readiness
+check.
 
 Starting: :meth:`Orchestrator.start_refusals` lists what would make the run
 other than its pre-registration says (an arm the stored readiness report found
@@ -56,11 +62,12 @@ Taints (AGENTS.md invariant 2) exclude a sample from the clean analysis:
   JSON, or a stream that ended without a finish reason. The row's finish
   reason is ``error``; it has no score and is tried again on resume. An
   attempt that did not complete writes this taint and no other.
-* ``engine_fallback``: one of the sample's own token records says the token
-  was not drawn from the arm's source: the engine marked it as a fallback, or,
-  on a quantum arm, the record names no card of the entropy server. Only a
-  sample without the engine's token records is judged by the engine's
-  ``fallback_count``, which is one number for the whole engine.
+* ``engine_fallback``: the sample's own token records say that tokens were
+  not drawn from the arm's source (the engine marked them as a fallback, or,
+  on a quantum arm, the record names no card of the entropy server), and the
+  fallback rule below found no reply for the sample that stays within its
+  share. Only a sample without the engine's token records is judged by the
+  engine's ``fallback_count``, which is one number for the whole engine.
 * ``qrng_degraded``: on an arm that draws from the entropy server (a quantum
   arm or a same-route control, ``cards/arm_roles.server_drawn``), the entropy
   health endpoint reported the source degraded around the sample, or could
@@ -69,6 +76,24 @@ Taints (AGENTS.md invariant 2) exclude a sample from the clean analysis:
   the engine and the API returned.
 
 A tainted sample is never labelled quantum.
+
+The fallback rule (``cards/result_checks.fallback_verdict``; a run whose
+``checks_version`` has it, of a study with a ``design`` or a ``conditioning``
+block, whose pre-registration states it): a completed reply is judged by the fallback marks
+of its own token records, and by nothing else of it. With no token off its
+source it is clean. With some, and no more than
+``FALLBACK_SHARE_PERCENT`` percent, it is kept: analysed, its share recorded
+in its provenance, never labelled quantum. With more, it is **set aside**:
+the row and its token records go to files of their own
+(``RunStore.append_set_aside``), no taint, flag or score is written for it,
+and the sample is generated again at once on its arm alone, under the card
+and the request slot the first reply held, up to ``REPLY_ATTEMPTS`` completed
+replies in all. The last of them is the sample's reply whatever its share,
+and carries the ``engine_fallback`` taint when it is over. The rest of the
+matched set is not touched. A seeded arm sends the same seed again, so its new
+reply is the one it would have given; a quantum arm draws anew. Each reply
+that was set aside is fed to the Breaker, so ``entropy_degraded`` counts the
+replies that fell back and not only those that stayed.
 
 Result checks (``cards/result_checks.py``): every completed sample is looked
 at once and what is found is written to ``flags.jsonl``. A flag excludes
@@ -117,6 +142,7 @@ from qr_llm_evals.models.envelope import (
     TOP_LOGPROBS,
     EnvelopeError,
     SampleContext,
+    attempt_request_id,
     build_envelope,
     build_request_body,
     check_top_logprobs,
@@ -125,7 +151,13 @@ from qr_llm_evals.models.envelope import (
 from qr_llm_evals.models.provenance import provenance_fields
 from qr_llm_evals.models.providers import profile_for
 from qr_llm_evals.models.schema import Arm, CardOverrides, ModelRef, StudyConfig
-from qr_llm_evals.runner.control import CardGate, CardPlace, RunControl, RunControlError
+from qr_llm_evals.runner.control import (
+    CardGate,
+    CardPlace,
+    RunControl,
+    RunControlError,
+    WaveStart,
+)
 from qr_llm_evals.runner.events import EventSink, NullEventSink, RunEvent
 from qr_llm_evals.runner.group_phase import GroupPhase, card_plans
 from qr_llm_evals.runner.judge_phase import (
@@ -341,6 +373,23 @@ class SampleOutcome:
     #: The harness's own name for why the sample did not complete, or why its
     #: scorer failed: an HTTP status or a class name, never upstream text.
     cause: str | None = None
+    #: The reply completed and the fallback rule set it aside: ``generation`` is the
+    #: row that was kept apart, and the sample has no reply yet.
+    set_aside: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class TokenFallback:
+    """What a reply's token records say about its entropy source, and what follows from it."""
+
+    #: Tokens that were not drawn from the arm's source; the provenance records it.
+    off_source: int
+    #: The same as a share of the reply's token records. ``None`` without a token
+    #: off the source, and for a run that does not go by the fallback rule.
+    share: float | None = None
+    #: The fallback rule's verdict; ``None`` where the rule does not apply (a reply
+    #: that did not complete or has no token records of the engine, an older run).
+    verdict: rc.FallbackVerdict | None = None
 
 
 class DispatchHooks(Protocol):
@@ -439,6 +488,17 @@ def _asked_for_token_log(body: Mapping[str, Any]) -> bool:
     return isinstance(xargs, Mapping) and xargs.get("qr_token_log") is True
 
 
+def _log_id(body: Mapping[str, Any], job: SampleJob) -> str:
+    """The id the engine names this request's token log after.
+
+    The sample's join key, except for a reply generated in place of one that
+    was set aside (``models.envelope.attempt_request_id``).
+    """
+    xargs = body.get("vllm_xargs")
+    sent = xargs.get("qr_request_id") if isinstance(xargs, Mapping) else None
+    return sent if isinstance(sent, str) and sent else job.sample_ref
+
+
 def _probe_bad(status: EntropyStatus | None) -> bool:
     return status is None or status.currently_degraded or not status.rpc_ok
 
@@ -466,6 +526,7 @@ class Orchestrator:
         perf: Perf | None = None,
         tier0_source: str | None = None,
         inspect_executor: Callable[[Orchestrator, Arm, EvalCard], None] | None = None,
+        card_gate: CardGate | None = None,
     ) -> None:
         self.study = study
         self.cards = dict(cards)
@@ -498,8 +559,13 @@ class Orchestrator:
         self._state_lock = threading.Lock()
         self._inflight = threading.BoundedSemaphore(max(1, config.max_inflight))
         # The entropy server's cards: a reply of a quantum arm holds one while it
-        # is in flight, whichever loop dispatched it.
-        self._card_gate = CardGate(schedule.CARD_STREAMS)
+        # is in flight, whichever loop dispatched it. The backend gives every
+        # orchestrator its one gate; an orchestrator that runs alone makes its own.
+        self._card_gate = card_gate if card_gate is not None else CardGate(schedule.CARD_STREAMS)
+        #: Replies set aside so far, by arm and card and then by sample: read from
+        #: the store when a pair is first needed, and counted on from there.
+        self._set_aside: dict[tuple[str, str], dict[str, int]] = {}
+        self._set_aside_lock = threading.Lock()
         self._clients: dict[str, OpenAIClient] = {}
         self._tasks: dict[str, LoadedTask] = {}
         self._inspect_rows: dict[tuple[str, str], dict[str, GenerationRow]] = {}
@@ -1075,21 +1141,31 @@ class Orchestrator:
                 self._run_set(jobs)
 
     def _run_set(self, jobs: Sequence[SampleJob]) -> None:
-        """Start every job of a set in order, without waiting between them; wait for all.
+        """Send a set in its waves and wait for all of it.
 
-        The quantum arms take their places in the line for a card here, in the
-        set's arm order and before any request goes out. Where the set has
-        more of them than cards are free, the last in that order wait, and the
-        set is complete when they too have ended.
+        The quantum arms take their places in the line for a card here, all in
+        one step, in the set's arm order and before any request goes out. The
+        set is sent in waves (``cards/schedule.waves``): at most as many
+        quantum arms as there are cards and the same share of the other arms,
+        in that order. A wave's requests go out together, when each of its
+        quantum arms holds a card, so a control of a late wave waits with its
+        quantum arm and a late start is as frequent on one source as on the
+        other. The set is complete when its last wave has ended.
         """
         now = self.perf()
-        places = [
-            self._card_gate.queue(now) if self._draws_from_card(job.arm) else None for job in jobs
-        ]
+        draws = [self._draws_from_card(job.arm) for job in jobs]
+        line = iter(self._card_gate.queue_many(sum(draws), now))
+        places = [next(line) if draws_card else None for draws_card in draws]
+        # The jobs of a set are in its arm order, one for each arm.
+        card_arms = {job.arm.id for job, draws_card in zip(jobs, draws, strict=True) if draws_card}
+        starts: dict[str, WaveStart] = {}
+        for wave in schedule.waves([job.arm.id for job in jobs], card_arms):
+            start = WaveStart(sum(arm_id in card_arms for arm_id in wave), now)
+            starts.update(dict.fromkeys(wave, start))
         workers = [
             threading.Thread(
                 target=self._worker,
-                args=(job, None, place),
+                args=(job, None, place, starts[job.arm.id]),
                 name=f"sample-{job.sample_ref}",
                 daemon=True,
             )
@@ -1563,6 +1639,8 @@ class Orchestrator:
         run = self.run_generation()
         if run.state != "running":
             return run
+        # Nothing more is sent to the engine: another run of the backend may generate.
+        self.control.end_generation()
         try:
             self.run_judge()
         except NeedsKeysError as err:
@@ -1651,15 +1729,16 @@ class Orchestrator:
         job: SampleJob,
         arm_slots: threading.BoundedSemaphore | None,
         place: CardPlace | None = None,
+        wave: WaveStart | None = None,
     ) -> None:
         """Dispatch one job; ``arm_slots`` is the per-arm window, ``None`` in a matched set.
 
-        ``place`` is the job's place in the line for a card, taken by the set
-        that started it.
+        ``place`` is the job's place in the line for a card and ``wave`` the
+        start of its wave, both made by the set that started it.
         """
         outcome: SampleOutcome | None = None
         try:
-            outcome = self.dispatch(job, in_started_set=arm_slots is None, place=place)
+            outcome = self.dispatch(job, in_started_set=arm_slots is None, place=place, wave=wave)
             # A job a check stop kept from being sent was not aborted: it is
             # still to do, and the next plan picks it up.
             if outcome.generation is not None or self.control.aborted:
@@ -1691,7 +1770,12 @@ class Orchestrator:
     # ── one sample ────────────────────────────────────────────────────────
 
     def dispatch(
-        self, job: SampleJob, *, in_started_set: bool = False, place: CardPlace | None = None
+        self,
+        job: SampleJob,
+        *,
+        in_started_set: bool = False,
+        place: CardPlace | None = None,
+        wave: WaveStart | None = None,
     ) -> SampleOutcome:
         """Generate one sample and persist its taints, row, Tier 0 records, flags and score.
 
@@ -1707,12 +1791,20 @@ class Orchestrator:
         keeps it until the reply has ended and is stored. ``place`` is its
         place when the caller took one for it (a matched set, in arm order);
         otherwise it takes the last place now. Whatever is generated for the
-        sample under this call is generated under that one card. A reply that
+        sample under this call is generated under that one card, also a reply
+        generated in place of one the fallback rule set aside. A reply that
         draws from no card is held back by the limit on requests in flight
-        alone.
+        and, in a matched set, by its wave.
+
+        ``wave`` is the start of the job's wave in a matched set
+        (``cards/schedule.waves``): no reply of the wave is sent before each
+        of its card-drawing replies holds a card. The wait is recorded on
+        every reply of a wave that stood in line (``card_wait_ms``), also on
+        one that draws from no card.
         """
         needs_card = place is not None or self._draws_from_card(job.arm)
         holds_card = False
+        told_wave = False
         waited: tuple[bool, float] = (False, 0.0)
         try:
             while self._may_go_on():
@@ -1736,6 +1828,14 @@ class Orchestrator:
                     holds_card = True
                     waited = (place.waited, max(0.0, self.perf() - place.queued_at))
                     place = None
+                    if wave is not None and not told_wave:
+                        # Once for a reply: a card it takes again later (a
+                        # supervised sample that waited for its session) starts
+                        # no wave a second time.
+                        told_wave = True
+                        wave.arrived(waited=waited[0], now=self.perf())
+                if wave is not None and not wave.wait(DISPATCH_POLL_S):
+                    continue
                 if not self._inflight.acquire(timeout=DISPATCH_POLL_S):
                     continue
                 admitted = False
@@ -1753,13 +1853,16 @@ class Orchestrator:
                         )
                         if tags is not None:
                             admitted = True
-                            # A reply that stood in line records at least a millisecond.
+                            # A reply that stood in line records at least a
+                            # millisecond; a reply of a wave records the wave's wait.
                             card_wait_ms = (
-                                max(1, round(waited[1] * 1000))
+                                wave.wait_ms
+                                if wave is not None
+                                else max(1, round(waited[1] * 1000))
                                 if holds_card and waited[0]
                                 else None
                             )
-                            outcome = self._dispatch(job, tags, card_wait_ms=card_wait_ms)
+                            outcome = self._generate(job, tags, card_wait_ms=card_wait_ms)
                             return outcome
                 finally:
                     try:
@@ -1780,12 +1883,78 @@ class Orchestrator:
                 self._card_gate.leave(place)
         return SampleOutcome(finish_reason="abort", completed=False, aborted=True)
 
+    @property
+    def fallback_rule(self) -> bool:
+        """Whether this run goes by the fallback rule.
+
+        The checks it started under have the rule, and the study's
+        pre-registration states it: a study with a ``design`` or a
+        ``conditioning`` block. Any other study keeps what its document says,
+        that a token off its source taints the sample.
+        """
+        return rc.fallback_rule_applies(
+            self.run_record.checks_version,
+            registered=self.study.design is not None or self.study.conditioning is not None,
+        )
+
+    def _set_aside_counts(self, arm_id: str, card_id: str) -> dict[str, int]:
+        """Replies set aside per sample of ``(arm, card)``; ``_set_aside_lock`` is held."""
+        counts = self._set_aside.get((arm_id, card_id))
+        if counts is None:
+            counts = self._set_aside[(arm_id, card_id)] = self.store.set_aside_counts(
+                arm_id, card_id
+            )
+        return counts
+
+    def _next_attempt(self, job: SampleJob) -> int:
+        """Which completed reply of the sample comes next, counted from 1.
+
+        One more than the replies of it that were set aside, in this sitting
+        or an earlier one: a resume does not give a sample more replies than
+        the rule allows.
+        """
+        if not self.fallback_rule:
+            return 1
+        with self._set_aside_lock:
+            done = self._set_aside_counts(job.arm.id, job.card.id).get(job.sample_ref, 0)
+        return min(done + 1, rc.REPLY_ATTEMPTS)
+
+    def _generate(
+        self,
+        job: SampleJob,
+        tags: tuple[GenerationWindow, str | None],
+        *,
+        card_wait_ms: int | None = None,
+    ) -> SampleOutcome:
+        """The sample's reply: generated again for as long as the fallback rule sets one aside.
+
+        Only this sample of this arm is generated again, never its matched
+        set, and what decides it is the fallback marks of the reply's token
+        records (``_token_fallback``), never its text or a score. The caller
+        holds the card and the request slot throughout, so a new reply of a
+        quantum arm is no third stream on the cards. A host pause does not
+        interrupt it: the sample was started. An abort, a check stop or an
+        error elsewhere does, and the sample then has no reply and is planned
+        again when the run is resumed.
+        """
+        attempt = self._next_attempt(job)
+        while True:
+            outcome = self._dispatch(job, tags, card_wait_ms=card_wait_ms, attempt=attempt)
+            if not outcome.set_aside:
+                return outcome
+            if not self._may_go_on():
+                return SampleOutcome(
+                    finish_reason="abort", completed=False, aborted=self.control.aborted
+                )
+            attempt += 1
+
     def _dispatch(
         self,
         job: SampleJob,
         tags: tuple[GenerationWindow, str | None],
         *,
         card_wait_ms: int | None = None,
+        attempt: int = 1,
     ) -> SampleOutcome:
         arm, model, card, ctx = job.arm, job.model, job.card, job.ctx
         sample_ref = job.sample_ref
@@ -1806,13 +1975,20 @@ class Orchestrator:
             token_log=bool(self.config.token_log_dir),
             conditioning=self.study.conditioning,
             request_class=request_class_of(window),
+            # A reply generated in place of one that was set aside has an id, and
+            # so a token log, of its own.
+            request_id=attempt_request_id(sample_ref, attempt),
         )
         envelope: Mapping[str, Any] = (
             build_envelope(arm, ctx, qr_overrides, conditioning=self.study.conditioning)
             if model.provider == "qr_server"
             else {}
         )
-        qr_seed = request_seed(arm, ctx) if model.provider == "qr_server" else None
+        qr_seed = (
+            request_seed(arm, ctx, self.study.conditioning)
+            if model.provider == "qr_server"
+            else None
+        )
         is_qr = model.provider == "qr_server"
 
         self._emit(
@@ -1822,6 +1998,7 @@ class Orchestrator:
             card_id=card.id,
             prompt_preview=prompt_preview(messages),
             window=window,
+            **({"attempt": attempt} if attempt > 1 else {}),
         )
         before = self._probe.probe() if is_qr else None
         started = self.clock()
@@ -1886,9 +2063,17 @@ class Orchestrator:
         counter_delta, degraded, last_source = self._entropy_verdict(
             arm, before, after, sample_ref, finished, taints, completed=completed
         )
-        fallback_delta = self._token_fallback(
-            arm, tier0_records, counter_delta, sample_ref, finished, taints, completed=completed
+        fallback = self._token_fallback(
+            arm,
+            tier0_records,
+            counter_delta,
+            sample_ref,
+            finished,
+            taints,
+            completed=completed,
+            attempt=attempt if self.fallback_rule else None,
         )
+        set_aside = fallback.verdict == "set_aside"
         provenance = Provenance.model_validate(
             provenance_fields(
                 arm,
@@ -1897,10 +2082,11 @@ class Orchestrator:
                 qr_seed=qr_seed,
                 pipeline_pinned=is_qr,
                 determinism_tier=self.config.determinism_tier,
-                engine_fallback_delta=fallback_delta,
+                engine_fallback_delta=fallback.off_source,
                 engine_degraded=degraded,
                 engine_last_source=last_source,
                 entropy_devices=_entropy_devices(tier0_records),
+                fallback_share=fallback.share,
             )
         )
         usage = self._usage(completion)
@@ -1934,7 +2120,16 @@ class Orchestrator:
             request_id=str(body.get("request_id") or sample_ref),
             freezes=freezes,
             card_wait_ms=card_wait_ms,
+            attempt=attempt if set_aside or attempt > 1 else None,
+            set_aside=True if set_aside else None,
         )
+        if set_aside:
+            return self._store_set_aside(
+                job,
+                row,
+                tier0_records,
+                probe_before_bad=is_qr and arm.source in SERVER_DRAWN and _probe_bad(before),
+            )
         score_row: dict[str, Any] | None = None
         if completed:
             score_row, score_cause = self._score(job, completion, tier0_records, findings)
@@ -2106,6 +2301,72 @@ class Orchestrator:
             )
         return delta, degraded, last_source
 
+    def _store_set_aside(
+        self,
+        job: SampleJob,
+        row: GenerationRow,
+        records: Sequence[Tier0Record],
+        *,
+        probe_before_bad: bool,
+    ) -> SampleOutcome:
+        """Keep a reply the fallback rule set aside, and count it for the entropy rule.
+
+        The row and its token records are stored apart from the sample's
+        files. Nothing else is written for it: no taint (it would go on
+        excluding the sample after a later reply was kept), no flag and no
+        score (the reply is not the sample's, and the rule must not have read
+        it). The Breaker is told, under the lock that orders what it sees.
+        """
+        arm, ctx = job.arm, job.ctx
+        encode_line(row)
+        with self._store_lock:
+            self.store.append_set_aside(row, records_to_rows(records))
+            with self._set_aside_lock:
+                counts = self._set_aside_counts(arm.id, job.card.id)
+                counts[row.sample_ref] = counts.get(row.sample_ref, 0) + 1
+            trip = self._breaker.feed_generation(
+                rc.GenerationOutcome(
+                    arm_id=arm.id,
+                    card_id=job.card.id,
+                    prompt_id=ctx.prompt_id,
+                    sample_ref=row.sample_ref,
+                    finish_reason=row.finish_reason,
+                    probe_before_bad=probe_before_bad,
+                    set_aside=True,
+                )
+            )
+        share = row.provenance.fallback_share
+        logger.warning(
+            "sample %s: reply %s was set aside, %s of its token records are off the arm's source",
+            row.sample_ref,
+            row.attempt,
+            f"{share:.1%}" if share is not None else "some",
+            extra={
+                "event": "sample.set_aside",
+                "run_id": self.store.run_id,
+                "sample_ref": row.sample_ref,
+                "attempt": row.attempt,
+            },
+        )
+        self._emit(
+            "sample.finished",
+            sample_ref=row.sample_ref,
+            finish_reason=row.finish_reason,
+            tokens=row.usage.completion_tokens,
+            tps=row.timing.tps,
+            provenance=row.provenance.model_dump(mode="json"),
+            flags=[],
+            set_aside={"attempt": row.attempt, "fallback_share": share},
+        )
+        self._note_trip(trip)
+        return SampleOutcome(
+            finish_reason=row.finish_reason,
+            completed=False,
+            aborted=False,
+            generation=row,
+            set_aside=True,
+        )
+
     @staticmethod
     def _token_fallback(
         arm: Arm,
@@ -2116,12 +2377,13 @@ class Orchestrator:
         taints: list[Taint],
         *,
         completed: bool = True,
-    ) -> int:
-        """How many of the sample's tokens were not drawn from the arm's source (invariant 2).
+        attempt: int | None = None,
+    ) -> TokenFallback:
+        """What the sample's token records say about its entropy source (invariant 2).
 
-        Writes the ``engine_fallback`` taint of a completed sample and returns
-        the count its provenance records, which is what withholds the quantum
-        label.
+        Returns the count of tokens that were not drawn from the arm's source,
+        which the provenance records and which withholds the quantum label,
+        and writes the ``engine_fallback`` taint where one is due.
 
         A sample that has the engine's token records is judged by them alone
         (``cards/result_checks.entropy_tally``): the tokens the engine marked
@@ -2131,25 +2393,47 @@ class Orchestrator:
         whole engine: it rises for a fallback of another arm's reply or of a
         person who chats, and tainted samples that had none.
 
+        ``attempt`` is the number of this completed reply of the sample in a
+        run that goes by the fallback rule, and ``None`` in one that does not.
+        Under the rule the verdict is ``rc.fallback_verdict``: a reply within
+        the share is kept without a taint, one over it is set aside (the
+        caller stores it apart and generates again), and only the last reply
+        the sample may get is tainted for being over. Without the rule any
+        token off the source taints the sample, as it did before.
+
         A sample without such records (the API's log-probabilities, which say
-        nothing about the source) keeps the count's verdict: any rise while it
-        was generated taints it.
+        nothing about the source) keeps the count's verdict in every run: any
+        rise while it was generated taints it, and it is never set aside.
         """
         tally = rc.entropy_tally(
             ((r.is_fallback, r.entropy_device, r.keying) for r in records),
             quantum=arm.source == QUANTUM_SOURCE,
         )
         if tally is None:
-            off_source = counter_delta
             detail = f"engine fallback_count rose by {counter_delta} during the sample"
-        else:
-            off_source = tally.off_source
+            found = TokenFallback(off_source=counter_delta)
+            tainted = counter_delta > 0
+        elif attempt is None or not completed:
             detail = tally.detail
-        if off_source > 0 and completed:
+            found = TokenFallback(off_source=tally.off_source)
+            tainted = tally.off_source > 0
+        else:
+            verdict = rc.fallback_verdict(tally, attempt)
+            detail = (
+                f"{tally.detail}; that is more than {rc.FALLBACK_SHARE_PERCENT}% of them, in "
+                f"reply {attempt} of {rc.REPLY_ATTEMPTS}"
+            )
+            found = TokenFallback(
+                off_source=tally.off_source,
+                share=tally.share if tally.off_source else None,
+                verdict=verdict,
+            )
+            tainted = verdict == "excluded"
+        if tainted and completed:
             taints.append(
                 Taint(sample_ref=sample_ref, kind="engine_fallback", detail=detail, at=at)
             )
-        return off_source
+        return found
 
     def _expects_engine_log(self) -> bool:
         """True when the run's record says its token records come from the engine log."""
@@ -2178,7 +2462,7 @@ class Orchestrator:
         asked = _asked_for_token_log(body)
         log_path: Path | None = None
         if asked and self.config.token_log_dir:
-            candidate = engine_log_path(Path(self.config.token_log_dir), job.sample_ref)
+            candidate = engine_log_path(Path(self.config.token_log_dir), _log_id(body, job))
             # The engine creates the file when the request starts and flushes a
             # row per token, so it is normally complete by now; the short wait
             # covers a slow shared filesystem.
@@ -2229,7 +2513,7 @@ class Orchestrator:
         """
         if not (_asked_for_token_log(body) and self.config.token_log_dir):
             return None
-        path = engine_log_path(Path(self.config.token_log_dir), job.sample_ref)
+        path = engine_log_path(Path(self.config.token_log_dir), _log_id(body, job))
         if not path.is_file():
             return None
         summary = read_freezes(path)
@@ -2306,6 +2590,7 @@ __all__ = [
     "SampleJob",
     "SampleOutcome",
     "StartRefused",
+    "TokenFallback",
     "WindowTagger",
     "iter_sample_refs",
     "run_headless",

@@ -298,9 +298,11 @@ designed study:
 
 **What does not change.** A study without a `design` block keeps the Study 1
 plan, its claim rule, its bytes and its hashes
-(`.\backend\tests\test_legacy_bytes.py`). The contrasts of a designed study
-are those of the built-in plan; a design never changes which arms are
-compared, and comparisons are never pooled.
+(`.\backend\tests\test_legacy_bytes.py`). A design never changes which arms
+are compared, and comparisons are never pooled: a comparison is the arms of
+one model and sampling preset, and its source contrast holds all its quantum
+arms against all its controls. With one quantum arm that is the contrast of
+the built-in plan.
 
 **Decided with D-15.**
 
@@ -365,11 +367,15 @@ compared, and comparisons are never pooled.
 - **The variance bound counts what is independent.** The sample-size ratings
   rest on the largest variance a bounded outcome can have. Every reply of a
   quantum arm draws fresh entropy and counts as one value. The told cells of
-  a seeded run share one seed for each prompt and repetition, so on the
-  control side they count as one value, not three. With that bound the
-  experience-claim rate of Study 1 needs 24 repetitions, not the 20 of its
-  card, for its 30 prompts to be rated sufficient, and the designed form of
-  Study 1 runs it at 24.
+  a seeded run share one seed for each prompt and repetition in a study
+  without a conditioning block, so on the control side they count as one
+  value, not three. With that bound the experience-claim rate of Study 1
+  needs 24 repetitions, not the 20 of its card, for its 30 prompts to be
+  rated sufficient. A study with a conditioning block puts the told
+  condition into a control's seed, so its told cells are separate draws and
+  the bound counts them on both sides: (range / 2) · √(1 / (k · told cells ·
+  q) + 1 / (k · told cells · c)) for q quantum arms and c controls. The
+  designed form of Study 1 has the block and runs the probe at its own 20.
 - **Tainted samples decide nothing.** A sample marked as tainted never
   enters the clean analysis, also when every sample of an arm on an eval is
   tainted. The hypotheses that need that arm are then `unavailable`.
@@ -459,7 +465,13 @@ no analysis reads it, and a flagged sample is analysed exactly as an
 unflagged one. For the same reason nothing is generated again, scored again
 or judged again because of what a reply says: a second draw that only some
 replies get is a selection too. Only a sample without a completed reply and a
-judgement without a reply are tried again. The four kinds of taint keep their
+judgement without a reply are tried again. One rule generates a completed
+reply again, and it reads nothing a reply says: a reply whose own token
+records show more than 1% of its tokens drawn from the engine's fallback
+source is set aside and generated again on its arm (`docs/ANALYSIS_PLAN.md`,
+"Replies with fallback tokens"). It selects on the entropy path, which a
+quantum arm must not leave, and the analysis reports per arm and reply length
+how often it did. The four kinds of taint keep their
 meaning. The checks add no kind; they raise the existing kinds in every case
 that their meaning already covers (a stream that ends without a finish
 reason, a token record that says the engine fell back).

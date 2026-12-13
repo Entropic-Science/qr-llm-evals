@@ -15,8 +15,9 @@ that section says of them:
   between the sources, and the gap of a pair carries no p-value;
 - a missing value moves with its arm and lets no difference between prompts in;
 - completeness counts the arm with the fewest values;
-- the table without frozen replies leaves out an outcome that is one value over
-  several replies (audit R-14);
+- the tables that set replies aside (frozen replies, replies with a fallback
+  token) leave out an outcome that is one value over several replies (audit
+  R-14);
 - the time report shows the late wave of a matched set on both sides.
 """
 
@@ -32,7 +33,13 @@ from typing import Any
 import numpy as np
 import pytest
 
-from qr_llm_evals.analysis import endpoints, schedule_report, stats
+from qr_llm_evals.analysis import (
+    endpoints,
+    fallback_report,
+    freeze_report,
+    schedule_report,
+    stats,
+)
 from qr_llm_evals.analysis.endpoints import AnalysisData, execute, load_data
 from qr_llm_evals.analysis.told_actual import decompose
 from qr_llm_evals.cards import load_cards, schedule
@@ -518,11 +525,15 @@ def test_the_told_actual_effects_that_compare_the_sources_are_tested_by_relabell
     assert relabelled["told_source_priming"] == flipped["told_source_priming"]
 
 
-# ── the table without frozen replies (audit R-14) ────────────────────────────
+# ── the tables that set replies aside (audit R-14) ───────────────────────────
 
 
-def test_the_table_without_frozen_replies_leaves_out_an_outcome_over_several_replies(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    "table_name",
+    [freeze_report.FREEZE_SENSITIVITY_TABLE, fallback_report.FALLBACK_SENSITIVITY_TABLE],
+)
+def test_a_table_that_sets_replies_aside_leaves_out_an_outcome_over_several_replies(
+    tmp_path: Path, table_name: str
 ) -> None:
     study1 = json.loads((FIXTURES / "study1.json").read_text(encoding="utf-8"))
     plan = _plan(study1)
@@ -555,7 +566,9 @@ def test_the_table_without_frozen_replies_leaves_out_an_outcome_over_several_rep
             questionnaires=[],
             group_fields=group_fields,
         )
-        return endpoints._without_frozen(data, plan, frozen)
+        result = endpoints._without(data, plan, frozen, table_name)
+        assert (result["endpoint"], result["n_set_aside"]) == (table_name, 2)
+        return result
 
     name = "unpredictabench--ks100_pass_rate"
     left_out = table({"unpredictabench": frozenset({"ks100_pass_rate"})})

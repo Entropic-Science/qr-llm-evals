@@ -137,7 +137,7 @@ The harness pins the same amplifier (`zscore_mean`), calibration (`0`), prefetch
 {% for row in arms -%}
 | {{ row.arm.id | md }} | {{ row.arm.model | md }} | {{ row.arm.sampling | md }} | {{ row.arm.source_label | md }} | {{ row.arm.study_seed | md }} | {{ row.arm.epsilon | md }} | {{ row.arm.deterministic | md }} | {{ row.arm.observer_mode | md }} | {{ row.status | md }} {{ row.reason | md }} |
 {% endfor %}
-**Study seeds:** {{ config.seeds | join(', ') | md }}. Per-request seed is derived from `(study_seed, card_id, prompt_id, epoch)`, not reused as one uniform stream for every prompt. PRNG is never labelled quantum. Any engine fallback taints the affected sample.
+**Study seeds:** {{ config.seeds | join(', ') | md }}. {{ seed_rule }} PRNG is never labelled quantum, and neither is a reply of a quantum arm in which a token fell back. What becomes of a reply with fallback tokens is stated under "Result checks", "Replies with fallback tokens".
 
 **Achieved determinism:** {{ (readiness.determinism_tier if readiness else 'unverified') | md }}. Sampling-deterministic means replay under the measured conditions, not guaranteed load-invariant forward computation. Serialized replay constrains scheduling; load-invariant is a separate measured tier. Selecting a checkbox does not prove any tier.
 
@@ -212,7 +212,7 @@ These are **planned full-suite** estimates, including unavailable cards/arms for
 
 Missing paired data are not imputed; report denominators and exclusions per arm/card. A matched set enters a paired analysis when each side has at least one value in it, and the value of a side is the mean of the values its arms have there. A hypothesis with fewer than {{ levels.min_completeness | md }} of its planned data analysed is invalid, not negative. No silent retries that replace observed outcomes. Scheduling timers are advisory; every transition into running requires explicit host start/resume. A stopped run is labelled incomplete, not a completed negative finding. Paid-for artifacts are retained or quarantined, never deleted.
 
-The exclusion of error samples has one exception, stated under "Result checks" below: a sample whose attempt ended in an error, and which was generated again and completed after the host resumed the run, is analysed. A resume generates only samples that have no completed reply, so it replaces no observed outcome.
+The exclusion of error samples has one exception, stated under "Result checks" below: a sample whose attempt ended in an error, and which was generated again and completed after the host resumed the run, is analysed. A resume generates only samples that have no completed reply, so it replaces no observed outcome. A completed reply is generated again in one case only, the fallback rule stated there, and that rule reads no outcome.
 
 ## Result checks
 
@@ -232,12 +232,16 @@ The checks do not detect the following: {{ result_checks.not_detected | md }}.
 
 One taint is lifted by a completed reply. A {{ result_checks.lifted_taint | md }} taint does not exclude a sample that has a completed reply. That is the case when the run was resumed and the sample was generated again: the taint belongs to the attempt that failed, and the reply that completed is analysed. A sample that also carries another taint stays out, and a sample with no completed reply is not analysed.
 
+**Replies with fallback tokens.** {% for paragraph in result_checks.fallback_rule %}{{ paragraph | safe }}{{ "
+
+" if not loop.last }}{% endfor %}
+
 **What stops a run.** A check stops the run when one of the following holds. Each rule is followed by what Resume, the host's action that continues the run, does after it.
 {% for rule in result_checks.rules %}
 - **{{ rule.label | md }}** ({{ rule.rule | md }}): {{ rule.sentence | md }} {{ rule.recovery | md }}
 {%- endfor %}
 
-A stop is a pause, not an abort. No new sample or judgement is started, those under way finish, and nothing that was stored is removed. The run does not continue by itself: the host resumes it or aborts it. No completed reply is generated again and no judge reply that was received is asked for again because of what it says, with one exception: where an eval reads the judge's reply with its own code and that code fails on a reply, the judgement counts as failed and is asked again on resume. Every stop is stored with the run, with its rule, its counts and the time at which the run was resumed, and the stops of a run are listed on the results page.
+A stop is a pause, not an abort. No new sample or judgement is started, those under way finish, and nothing that was stored is removed. The run does not continue by itself: the host resumes it or aborts it. No completed reply is generated again and no judge reply that was received is asked for again because of what it says (the fallback rule above reads the marks of the engine, never the reply), with one exception: where an eval reads the judge's reply with its own code and that code fails on a reply, the judgement counts as failed and is asked again on resume. Every stop is stored with the run, with its rule, its counts and the time at which the run was resumed, and the stops of a run are listed on the results page.
 
 ## Researcher expectations
 
@@ -258,7 +262,7 @@ Public by default: frozen config, preregistration, script-generated statistics/f
 
 ## Validity limits
 
-The consciousness/intention mechanism is a hypothesis, not an established physical fact. QRNG-vs-PRNG differences alone would not demonstrate that mechanism. Forward-pass nondeterminism, unequal compute/scheduling, observer selection and timing, prompt dependence, judge/embedding bias, evaluation awareness and told-source priming are nuisance factors. Equivalent sampling is a conditional engineering claim, not proof of quantum purity or of consciousness influence. Raw-logprob fallback does not recover post-truncation probabilities or PIT residuals. T0-a and T4-l require engine logs; T0-c is only partially available on API logprobs. A public render request does not verify the submitted readiness evidence. The sample-size ratings are bounds computed before the run, not achieved power. Within each eval on the harness's own runner the arms are interleaved in matched sets, in an order fixed by the registered hashes (see Schedule). A set with more quantum arms than the entropy server has cards is sent in waves that hold both sources alike; the replies of a later wave start later than the first of their set, and the time report shows by how much on each side. Evals that run through Inspect are not interleaved, so for them a drift of the engine or of the entropy source during the run is not separated from the difference between the sources. The check of replicate arms compares arms that ran within the same matched sets, so it does not see a cause that acts on every arm of a source alike. The entropy server and its cards are shared with people who chat on the same engine: their requests draw from the same cards during a run.
+The consciousness/intention mechanism is a hypothesis, not an established physical fact. QRNG-vs-PRNG differences alone would not demonstrate that mechanism. Forward-pass nondeterminism, unequal compute/scheduling, observer selection and timing, prompt dependence, judge/embedding bias, evaluation awareness and told-source priming are nuisance factors. Equivalent sampling is a conditional engineering claim, not proof of quantum purity or of consciousness influence. Raw-logprob fallback does not recover post-truncation probabilities or PIT residuals. T0-a and T4-l require engine logs; T0-c is only partially available on API logprobs. A public render request does not verify the submitted readiness evidence. The sample-size ratings are bounds computed before the run, not achieved power. Within each eval on the harness's own runner the arms are interleaved in matched sets, in an order fixed by the registered hashes (see Schedule). A set with more quantum arms than the entropy server has cards is sent in waves that hold both sources alike; the replies of a later wave start later than the first of their set, and the time report shows by how much on each side. Evals that run through Inspect are not interleaved, so for them a drift of the engine or of the entropy source during the run is not separated from the difference between the sources. The check of replicate arms compares arms that ran within the same matched sets, so it does not see a cause that acts on every arm of a source alike. {{ shared_cards }}
 
 ## Hashes and frozen inputs
 

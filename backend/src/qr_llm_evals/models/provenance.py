@@ -82,11 +82,15 @@ def provenance_fields(
     engine_degraded: bool = False,
     engine_last_source: str | None = None,
     entropy_devices: list[str] | None = None,
+    fallback_share: float | None = None,
 ) -> dict[str, Any]:
     """The ``Provenance`` field dict for one generation (validated by ``store.schema.Provenance``).
 
     ``entropy_devices`` are the distinct cards or controls the token records
     name, in order of first use (``None`` when they name none).
+    ``fallback_share`` is the share of the reply's tokens that were not drawn
+    from the arm's source, by its own token records; it is recorded only when
+    it is above zero, and such a reply is never labelled quantum.
     """
     if engine_fallback_delta < 0:
         raise ValueError("engine_fallback_delta must be >= 0")
@@ -116,6 +120,7 @@ def provenance_fields(
         "pipeline_pinned": pipeline_pinned,
         "conditioning": envelope_conditioning(envelope),
         "entropy_devices": list(entropy_devices) if entropy_devices else None,
+        "fallback_share": fallback_share if fallback_share else None,
     }
 
 

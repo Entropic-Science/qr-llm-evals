@@ -297,10 +297,23 @@ def new_run(store: Store, run_id: str, **fields: Any) -> RunStore:
     return store.create_run(run)
 
 
-def generate(rs: RunStore, arm: str, n: int, finish: str = "stop", card: str = JUDGED) -> str:
+def generate(
+    rs: RunStore,
+    arm: str,
+    n: int,
+    finish: str = "stop",
+    card: str = JUDGED,
+    *,
+    attempt: int | None = None,
+    share: float | None = None,
+    set_aside: bool = False,
+) -> str:
+    """Store one reply. ``share`` is its fallback share; ``set_aside`` stores it apart,
+    as the fallback rule does with a reply over its share."""
     sample = ref(arm, n, card)
-    quantum = arm == "qrng"
-    rs.append_generation(
+    quantum = arm == "qrng" and share is None
+    store_row = (lambda row: rs.append_set_aside(row, [])) if set_aside else rs.append_generation
+    store_row(
         GenerationRow(
             sample_ref=sample,
             arm_id=arm,
@@ -315,13 +328,17 @@ def generate(rs: RunStore, arm: str, n: int, finish: str = "stop", card: str = J
                 served_name="qr-llm",
                 sampling="creative",
                 envelope_hash=H,
-                source_label="quantum" if quantum else "seeded_prng",
+                source_label="quantum" if arm == "qrng" else "seeded_prng",
                 quantum=quantum,
                 determinism_tier="none",
                 pipeline_pinned=True,
+                engine_fallback_delta=0 if share is None else 1,
+                fallback_share=share,
             ),
             timing=Timing(started=NOW),
-            request_id=sample,
+            request_id=sample if attempt in (None, 1) else f"{sample}@{attempt}",
+            attempt=attempt,
+            set_aside=True if set_aside else None,
         )
     )
     return sample
@@ -401,6 +418,14 @@ def summaries(all_trips: dict[str, rc.Trip]) -> dict[str, Any]:
                     if arm == "qrng" and card == JUDGED and n >= 38:
                         bad = generate(rs, arm, n, "error", card)
                         rs.append_taint(Taint(sample_ref=bad, kind="stream_error", at=NOW))
+                    elif arm == "qrng" and card == PLAIN and n == 5:
+                        # The fallback rule: two replies set aside, the third is the sample's.
+                        generate(rs, arm, n, "stop", card, attempt=1, share=0.25, set_aside=True)
+                        generate(rs, arm, n, "stop", card, attempt=2, share=0.04, set_aside=True)
+                        generate(rs, arm, n, "stop", card, attempt=3)
+                    elif arm == "qrng" and card == PLAIN and n in (6, 7):
+                        # Kept with fallback tokens at or below the rule's share.
+                        generate(rs, arm, n, "stop", card, share=0.01 if n == 6 else 0.0034)
                     else:
                         generate(rs, arm, n, "stop", card)
         rs.append_taint(Taint(sample_ref=ref("qrng", 0), kind="engine_fallback", at=NOW))

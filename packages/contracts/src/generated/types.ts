@@ -944,9 +944,17 @@ export interface GenerationRow {
    */
   freezes?: Freezes | null;
   /**
-   * Milliseconds a card-drawing reply stood in line for a free card of the entropy server (cards/schedule.CARD_STREAMS), from the moment it asked for one (its matched set was started) to the moment it had one; at least 1. `timing.started` is the moment after the wait. Absent when a card was free for the reply at once, and on every reply that draws from no card.
+   * Milliseconds the reply stood in line for a free card of the entropy server (cards/schedule.CARD_STREAMS); at least 1. In a matched set it is the wait of the reply's wave (cards/schedule.waves), from the moment the set was started to the moment the wave was sent, and every reply of a wave that waited carries it, also one that draws from no card: a control of a late wave starts with its quantum arm. Outside a matched set it is a card-drawing reply's own wait. `timing.started` is the moment after the wait. Absent when the reply, or its wave, did not wait.
    */
   card_wait_ms?: number | null;
+  /**
+   * Which of the sample's completed replies this is, counted from 1, under the fallback rule (cards/result_checks.py). Written on every reply that was set aside and on a reply generated in place of one; absent on a sample's first reply that was kept, and on every row written before the rule.
+   */
+  attempt?: number | null;
+  /**
+   * True on a reply the fallback rule set aside: more than the rule's share of its tokens were not drawn from the arm's source, and the sample was generated again on its arm. Such a row is a line of set_aside/generations.jsonl, never of generations.jsonl, and is in no analysis. Absent on every other row.
+   */
+  set_aside?: boolean | null;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -999,6 +1007,10 @@ export interface Provenance {
    * The distinct cards or controls that served the sample's tokens, in order of first use, from the engine's token log. Absent when the log names none.
    */
   entropy_devices?: string[] | null;
+  /**
+   * The share of the reply's tokens that were not drawn from the arm's entropy source, from the reply's own token records: `engine_fallback_delta` over the number of those records. Absent when every token was drawn from the source, when the reply has no token records of the engine, and on rows written before the fallback rule.
+   */
+  fallback_share?: number | null;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -2678,6 +2690,22 @@ export interface CellHealth {
   judgements: {
     [k: string]: number | undefined;
   };
+  /**
+   * Completed replies the fallback rule set aside: more than its share of their tokens were not drawn from the arm's entropy source. They are kept in files of their own and are in no analysis.
+   */
+  set_aside?: number;
+  /**
+   * Samples whose reply was generated in place of one that was set aside (the reply's `attempt` is above 1).
+   */
+  generated_again?: number;
+  /**
+   * Completed samples whose reply has fallback tokens at or below the rule's share. They stay in the analysis, are never labelled quantum, and the analysis has a table without them.
+   */
+  fallback_kept?: number;
+  /**
+   * The largest fallback share among the replies counted in `fallback_kept`; empty when there is none.
+   */
+  max_fallback_share?: number | null;
 }
 /**
  * One thing a reader should know before trusting a comparison. Never a verdict.

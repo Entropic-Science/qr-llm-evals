@@ -218,6 +218,11 @@ def test_the_summary_counts_what_each_arm_and_card_pair_holds(store: Store) -> N
         "taints": {"engine_fallback": 1, "stream_error": 3},
         "flags": {"truncated": 8, "repetition": 1},
         "judgements": {"failed": 1, "ok": 8, "out_of_range": 1, "unreadable": 1},
+        # The fallback rule set nothing aside in this run and kept no reply with a share.
+        "set_aside": 0,
+        "generated_again": 0,
+        "fallback_kept": 0,
+        "max_fallback_share": None,
     }
     seeded = _cells(summary)[("prng7", CARD)]
     assert (seeded.role, seeded.planned, seeded.completed, seeded.errored) == (

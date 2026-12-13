@@ -484,9 +484,12 @@ mind.
 - **What the test pools.** The replies of every eval of the run that left
   token records, including an eval derived from the replies of another eval.
   Of an eval with told cells only the told-nothing cell is used, on every arm
-  alike: the three told cells of a seeded run share one seed for each prompt
-  and repetition, so their token streams repeat one another and are not
-  independent (`tier0.records.independent_streams`).
+  alike: in a study without a conditioning block the three told cells of a
+  seeded run share one seed for each prompt and repetition, so their token
+  streams repeat one another and are not independent
+  (`tier0.records.independent_streams`). In a study with the block the told
+  condition is part of the seed and the cells are separate draws; the test
+  keeps the one cell all the same, which is only cautious.
 - **What completeness counts.** The planned data are counted on the evals
   with a prompt list fixed at registration, on every told cell, and the
   generations present are counted the same way. The share therefore says
@@ -982,8 +985,8 @@ order. The arms of a set are started together, without waiting between them,
 and share the engine's batch, the entropy server's load and the moment, with
 one exception that the two cards of the entropy server make.
 
-**At most two card-drawing replies are in flight at any moment of a run, each
-on a card of its own** (`CARD_STREAMS` in
+**At most two card-drawing replies are in flight at any moment, each on a card
+of its own, over every run of a backend** (`CARD_STREAMS` in
 `.\backend\src\qr_llm_evals\cards\schedule.py`, a constant of the harness that
 no study, eval or environment setting changes). A reply of a quantum arm
 holds a card from the moment it is sent to the moment it has finished; a
@@ -1010,12 +1013,14 @@ records the wait in its row (`card_wait_ms`, in milliseconds, one value for
 the wave; absent when the wave did not wait), and `timing.started` is the
 moment after the wait.
 
-A matched set needs, at its start, one request in flight for each arm of its
-first wave. A run is not started under a limit on requests in flight
-(`QR_EVALS_MAX_INFLIGHT`) below that. Within the limit, as many sets of an
-observer mode run at once as it carries, and no more than the cards serve: a
-study with one quantum arm runs two sets at once, each on its own card, and
-a study with two or more runs one.
+A matched set needs, at its busiest moment, one request in flight
+for each arm that draws from no card and one for each quantum arm up to two. A run is
+not started under a limit on requests in flight (`QR_EVALS_MAX_INFLIGHT`)
+below that, because its arms could not start together. Within the limit, as
+many sets of an observer mode run at once as it carries, and no more than the
+cards serve: a study with one quantum arm runs two sets at once, each on its
+own card, and a study with two or more runs one, so that no set is started
+while all its quantum arms would wait.
 
 The order is a function of two registered hashes
 (`.\backend\src\qr_llm_evals\cards\schedule.py`):
@@ -1278,7 +1283,7 @@ token records; see "Which evals the checks cover"). What it finds has one of
 three consequences. A **flag** marks a
 sample and changes nothing else. A **taint** leaves the sample out of the
 clean analysis. A **stop** pauses the run until the host, the holder of the
-run's host token, resumes it. This section describes version 4 of the checks
+run's host token, resumes it. This section describes version 5 of the checks
 (`CHECKS_VERSION`). Version 2 differs from version 1 in one rule: the entropy
 rule and the `qrng_degraded` taint watch every arm that draws from the entropy
 server, the quantum arm and its same-route controls alike, so an outage of the
@@ -1291,7 +1296,11 @@ taint is written (see "Taints: what is excluded"): a sample that has the
 engine's token records is judged by those records alone and no longer by the
 engine's count of fallbacks, and a sample of a quantum arm is tainted when one
 of its token records names no card of the entropy server. No kind of taint
-was added.
+was added. Version 5 adds the fallback rule ("Replies with fallback tokens"):
+a reply with more than 1% of its tokens off its entropy source is set aside
+and generated again, a reply at or below that share is kept and no longer
+tainted, and each reply that was set aside counts for the entropy rule. A run
+that started under an earlier version keeps the rule it started under.
 
 The checks are fixed by the harness and are the same for every arm and every
 study, with or without a design block. No setting of a study, no eval card and
@@ -1317,6 +1326,9 @@ every analysis exactly as an unflagged one: flags are written to `flags.jsonl`
 in the run folder, and no test, table, figure, verdict or narrative reads that
 file. A flag is raised only on a sample that has a completed reply. Nothing is
 generated again, scored again or judged again because of what a reply says.
+(A reply may be generated again for the marks the engine wrote about its
+entropy source, which no reply's words change: "Replies with fallback
+tokens".)
 
 A line of `flags.jsonl` holds the sample, the kind, the step at which the flag
 was raised, the eval, the arm, a detail, a count where one applies and the
@@ -1486,14 +1498,18 @@ covers:
   attempt that did not complete writes this taint and no other: an entropy
   taint left behind by a failed attempt would go on excluding the sample after
   it was generated again.
-- `engine_fallback`: one of the sample's own token records says that the token
-  was not drawn from the arm's entropy source. Either the engine marked the
-  token as drawn from its fallback source, or, on a quantum arm, the record
-  does not name a card of the entropy server as the source that served the
-  draw (it names one of the server's pseudo-random controls, names nothing, or
-  says that the bytes were keyed, which only a control's are). The taint
-  withholds the quantum label, and the reply's provenance records how many
-  tokens it was. The engine's own count of fallbacks is not read for such a
+- `engine_fallback`: the sample's own token records say that tokens were not
+  drawn from the arm's entropy source. Either the engine marked a token as
+  drawn from its fallback source, or, on a quantum arm, the record does not
+  name a card of the entropy server as the source that served the draw (it
+  names one of the server's pseudo-random controls, names nothing, or says
+  that the bytes were keyed, which only a control's are). In a study that
+  goes by the fallback rule ("Replies with fallback tokens" below) the taint
+  is written only for the last reply the rule allows a sample, when more than
+  1% of that reply's tokens are such tokens. In any other study, and in a run
+  that started before version 5 of the checks, one such token taints the
+  sample. A reply with any such token is never labelled quantum, tainted or
+  not, and its provenance records how many tokens it was. The engine's own count of fallbacks is not read for such a
   sample: it is one number for the whole engine, so it also rises for a
   fallback of another arm's reply or of a person who chats with the engine,
   and it tainted replies that had none. Only a sample without token records
@@ -1557,6 +1573,118 @@ later attempt had completed. An existing run that holds an error row, its
 gains that sample when it is analysed again. The analysis with nothing left
 out (`include_tainted`) is unchanged.
 
+### Replies with fallback tokens
+
+A quantum arm is compared as quantum only where its tokens were drawn from the
+entropy server's cards. When the engine cannot get its bytes in time it draws
+a token from a fallback source and marks the token. This rule says what
+becomes of a reply with such tokens. Its numbers are constants of the harness
+(`FALLBACK_SHARE_PERCENT`, `REPLY_ATTEMPTS` in
+`.\backend\src\qr_llm_evals\cards\result_checks.py`), and the paragraphs
+that follow are that module's own (`FALLBACK_RULE_TEXT`); the pre-registration
+of a study prints the same paragraphs.
+
+The engine marks every token that it did not draw from the arm's entropy
+source but from its fallback source. On a quantum arm, a token whose record
+names no card of the entropy server counts the same. The rule reads these
+marks in the reply's own token records and nothing else of the reply: not its
+text, not its length and not a score. It is the same for every arm, and no
+setting of a study changes it.
+
+A completed reply with more than 1% of its tokens marked that way is set
+aside. It is kept in the run's files, apart from the sample's own
+(`set_aside/`), and is in no analysis. The sample is generated again at once,
+on that arm alone: the replies of the other arms of its matched set are not
+generated again. A sample gets at most 3 completed replies. The last of them
+is the sample's reply whatever its share, and when that share is above 1% the
+sample carries the engine_fallback taint and is excluded.
+
+A reply that is generated again on a seeded arm is sent with the same seed, so
+it is the reply the arm would have given without the fallback. A reply that is
+generated again on a quantum arm is a new draw, on the card the first reply
+held.
+
+A reply with fallback tokens at or below 1% stays in the analysis. It is never
+labelled quantum, because that label means that not one token fell back. Its
+share is stored with it, and the analysis repeats the primary outcomes without
+every such reply (table `headline_without_fallback_replies`).
+
+A reply that has no token records of the engine cannot be read this way. It
+keeps the older rule: it is tainted when the engine's count of fallbacks rose
+while it was generated, and it is not generated again.
+
+The rule selects on the entropy path and not on what a reply says. It can
+still select on length, because a longer reply has more tokens that can fall
+back, though a share depends on the length far less than a single token would.
+So the analysis counts, for each arm and by length of the reply, the replies
+set aside, the samples generated again, the samples excluded and the replies
+kept with fallback tokens, and estimates with an interval how the share of
+replies set aside and the share of samples excluded differ between each
+quantum arm and its control arms (table `fallback_replies`). No verdict reads
+either table.
+
+**Which studies go by the rule.** Every study with a `design` block or a
+`conditioning` block, in a run that started under version 5 of the checks or
+a later one. The pre-registration of such a study states the rule: a designed
+study under "Result checks", and a study with a conditioning block and no
+design block in a section the renderer adds before the hashes ("Rules of a
+study that registers its entropy"), because its template is the frozen one. A
+study without either block does not go by the rule. Its pre-registration says
+that any engine fallback taints the affected sample, and that is what its
+runs do.
+
+**Why a completed reply may be generated again here and nowhere else.**
+Nothing is generated again because of what a reply says ("Flags" above): a
+second draw that only some replies get is a selection on the outcome. This
+rule reads no outcome. It reads the marks the engine wrote while it drew, and
+it would set the same reply aside whatever its words were. What it selects on
+is the entropy path, which is the thing a quantum arm must not leave. Two
+things keep that selection visible. A seeded arm repeats its seed, so its new
+reply is the reply the arm would have given, and nothing was drawn a second
+time. A quantum arm cannot repeat a draw, so its new reply is a second draw,
+and the table `fallback_replies` shows for each arm and length how often that
+happened.
+
+**What is stored.** A reply that was set aside is a line of
+`set_aside/generations.jsonl` in the folder of its arm and eval, with
+`set_aside: true`, its `attempt` (1 or 2) and `provenance.fallback_share`; its
+token records are in `set_aside/tier0.jsonl` beside it. Nothing is removed. No
+taint, flag, score or judgement is written for it, so the files every other
+reader uses (`generations.jsonl`, `tier0.jsonl`, the scores and the
+judgements) hold one reply for a sample. The reply that takes its place
+carries `attempt` 2 or 3, and its request has an id of its own (the sample's
+reference with `@2` or `@3`), so the engine writes its token log to another
+file. A sample's first reply that was kept has no `attempt`. A kept reply with
+fallback tokens has `provenance.fallback_share` and `quantum: false`.
+
+**When it happens.** At once, inside the run: the sample is generated again
+under the card and the request slot its first reply held, so a reply
+generated again on a quantum arm is never a third stream on the two cards.
+The other arms' replies of the matched set are complete and stay. A host
+pause does not interrupt it. An abort, a check stop or a backend that stops
+does: the sample then has no reply and is generated when the run is resumed,
+and the replies that were set aside before still count, so a sample never
+gets more than three completed replies.
+
+**What the stop rule counts.** Every reply that was set aside is counted by
+`entropy_degraded` like a tainted sample, so the rule sees every reply that
+fell back and not only those that stayed.
+
+**The two tables.** `fallback_replies` counts, for each arm and for each arm
+and bin of reply length (completion tokens: 0 to 100, 101 to 300, 301 to
+1,000, 1,001 to 3,000, more), the completed replies, the replies set aside,
+the samples generated again, the samples excluded, and the samples kept with
+fallback tokens with the largest share among them. For each quantum arm and
+its control arms it gives two rates on both sides, the share of replies set
+aside and the share of samples excluded, and their difference: the mean over
+prompts of the quantum arm's rate minus the controls' rate, with a 95%
+interval from the standard error clustered by prompt. It has no p-value and
+no verdict reads it. `headline_without_fallback_replies` repeats the contrasts
+of the primary outcomes without every sample whose stored reply has a fallback
+token; it is a sensitivity result like `headline_without_frozen`, its p-values
+are uncorrected and no verdict reads it. Both tables are in the analysis of
+every study that goes by the rule, also when no token fell back.
+
 ### Stop rules
 
 A check stops a run when one of the fourteen rules below holds. Each entry gives
@@ -1572,19 +1700,24 @@ host's Resume does after it.
   sample without a reply. *After Resume:* Nothing that was generated is lost.
   Resume tries every sample that has no completed reply again, with the keys
   the run holds at that time. This check then counts again from zero.
-- **the entropy server is degraded** (`entropy_degraded`; scope: one arm that
-  draws from the entropy server, or the run). On an arm that draws from the entropy server
-  (a quantum arm or a same-route control), 10 samples in a row were tainted for
-  an engine fallback or a degraded entropy server, or 3 samples in a row
+- **the entropy server is degraded** (`entropy_degraded`; scope: one arm
+  that draws from the entropy server, or the run). On an arm that draws from
+  the entropy server (a quantum arm or a same-route control), 10 completed
+  replies in a row were tainted for an engine fallback or a degraded entropy
+  server or were set aside for their fallback tokens, or 3 samples in a row
   started while the engine's entropy check already reported the source
   degraded or could not be reached, or at least 10% of the arm's last 40
-  completed samples were tainted that way (looked at once the arm has 40). A
-  run that has such an arm is also stopped when, while it is generating, the
-  engine's entropy check, which the harness asks every 15 seconds, has
-  reported the source degraded for 120 seconds without a break. *After Resume:* The tainted samples are complete. They stay in
-  the run, they are excluded from the analysis under the registered rule, and
-  Resume does not generate them again. Resume goes on with the samples that
-  are left. This check then counts again from zero.
+  completed replies were tainted or set aside that way (looked at once the arm
+  has 40; a reply that was set aside and the reply generated in its place each
+  count as one). A run that has such an arm is also stopped when, while it is
+  generating, the engine's entropy check, which the harness asks every 15
+  seconds, has reported the source degraded for 120 seconds without a break.
+  *After Resume:* The tainted samples are complete. They stay in the run, they
+  are excluded from the analysis under the registered rule, and Resume does
+  not generate them again. A reply that was set aside stays in the run's files
+  and is in no analysis; a sample that has no reply in its place yet is
+  generated by Resume, which goes on with the samples that are left. This
+  check then counts again from zero.
 - **token records are missing** (`tier0_failed`; scope: one arm). 10 samples
   in a row on one arm have no usable token records: each was tainted for its
   token records or flagged for a missing token log. *After Resume:* Those
@@ -1814,7 +1947,7 @@ A run can be stopped more than once, and `halts` keeps every stop in order.
 ### The judge reader
 
 The judge's score is read from its reply by one reader (`parse_score`, reader
-version 4; versions 1 to 3 read replies the same way), for every eval that
+version 5; versions 1 to 4 read replies the same way), for every eval that
 does not read its own judge replies:
 
 1. The last line of the reply that is `SCORE: n` or `SCORE = n`, in any letter
@@ -1888,6 +2021,17 @@ And the following is not built:
   judge rows are not read again with the current reader.
 - The harness does not score a stored reply again. A sample whose scorer
   failed stays without a score.
+- A reply is generated again for one reason only, the fallback rule, and that
+  rule reads the engine's marks and nothing of the reply. A reply without
+  token records of the engine is never generated again. A reply that was set
+  aside is not scored, judged or flagged, and no analysis reads it. A study
+  without a `design` and without a `conditioning` block does not go by the
+  rule. The rule does not look for a reason: it does not ask why the engine
+  fell back.
+- The harness holds back only what it sends. Every run of one backend and its
+  readiness check share one gate for the two cards, and one run generates at
+  a time. A second backend on the same machine and the people who chat on the
+  shared engine draw from the same cards and are not held back by it.
 - The name of the entropy source in the engine's token log is not compared
   with the source of the arm. A token record is read for whether it says the
   engine fell back and for whether its draw lies in its bracket, and for

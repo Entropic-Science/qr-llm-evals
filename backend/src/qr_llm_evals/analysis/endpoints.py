@@ -12,7 +12,7 @@ from typing import Any
 
 import numpy as np
 
-from qr_llm_evals.analysis import decisions, freeze_report, schedule_report
+from qr_llm_evals.analysis import decisions, fallback_report, freeze_report, schedule_report
 from qr_llm_evals.analysis.mmd import mmd_hamming_permutation_test
 from qr_llm_evals.analysis.source_detection import (
     chance_test,
@@ -1353,8 +1353,23 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
     freezes = freeze_report.build(data.run_dir)
     if freezes is not None:
         tables[freeze_report.FREEZE_TABLE] = freezes
-        tables[freeze_report.FREEZE_SENSITIVITY_TABLE] = _without_frozen(
-            data, plan, freeze_report.frozen_refs(data.run_dir)
+        tables[freeze_report.FREEZE_SENSITIVITY_TABLE] = _without(
+            data,
+            plan,
+            freeze_report.frozen_refs(data.run_dir),
+            freeze_report.FREEZE_SENSITIVITY_TABLE,
+        )
+    # The fallback rule (audit D-06): what it did per arm and by reply length,
+    # and the headline results again without every reply that holds a fallback
+    # token. Only a study whose pre-registration states the rule has them, so
+    # the tables of a study without a design and a conditioning block are unchanged.
+    if plan.design is not None or data.conditioning is not None:
+        tables[fallback_report.FALLBACK_TABLE] = fallback_report.build(data.run_dir)
+        tables[fallback_report.FALLBACK_SENSITIVITY_TABLE] = _without(
+            data,
+            plan,
+            fallback_report.kept_refs(data.run_dir),
+            fallback_report.FALLBACK_SENSITIVITY_TABLE,
         )
 
     if data.questionnaires:
@@ -1389,52 +1404,54 @@ def _set_aside(data: AnalysisData, refs: AbstractSet[str]) -> AnalysisData:
     )
 
 
-#: Why an outcome over several replies has no row in the table without frozen replies.
+#: Why an outcome over several replies has no row in a table that sets replies aside.
 GROUP_VALUE_REASON = (
     "the outcome is one value computed over several replies of a prompt when the run was "
-    "made; it cannot be computed again without the frozen replies among them"
+    "made; it cannot be computed again without the replies that are set aside among them"
 )
 
 
-def _without_frozen(data: AnalysisData, plan: StatisticalPlan, frozen: set[str]) -> Table:
-    """The primary endpoints' contrasts again, without the samples that were frozen.
+def _without(data: AnalysisData, plan: StatisticalPlan, refs: set[str], name: str) -> Table:
+    """The primary endpoints' contrasts again, without the samples in ``refs``.
 
-    A sensitivity result (R51): it sets the frozen samples aside here only and
-    excludes nothing from the main analysis. Its p-values are each contrast's
-    own, before any correction, and no verdict is read from them.
+    A sensitivity result, named ``name``: without the samples that were
+    frozen (R51), or without the replies that hold a fallback token (audit
+    D-06). It sets the samples aside here only and excludes nothing from the
+    main analysis. Its p-values are each contrast's own, before any
+    correction, and no verdict is read from them.
 
     An outcome that the group phase computed over several replies
-    (``AnalysisData.group_fields``) is left out. Its value sits on the row of
-    the group's first reply and was computed with every reply of the group,
-    frozen or not: dropping rows by reference would keep a value that includes
-    a frozen reply, and would drop a whole group whose first reply happened to
-    be the frozen one. The analysis never scores again, so such an outcome is
-    listed as unavailable with the reason, and ``group_outcomes_left_out``
-    names it.
+    (``AnalysisData.group_fields``) is left out (audit R-14). Its value sits on
+    the row of the group's first reply and was computed with every reply of
+    the group, set aside or not: dropping rows by reference would keep a value
+    that includes a reply that is set aside, and would drop a whole group
+    whose first reply happened to be one. The analysis never scores again, so
+    such an outcome is listed as unavailable with the reason, and
+    ``group_outcomes_left_out`` names it.
     """
     table: Table = {
         "schema_version": 1,
-        "endpoint": freeze_report.FREEZE_SENSITIVITY_TABLE,
+        "endpoint": name,
         "precision": 6,
         "available": True,
-        "n_set_aside": len(frozen),
+        "n_set_aside": len(refs),
         "corrected": False,
         "group_outcomes_left_out": [],
         "endpoints": [],
     }
-    if not frozen:
+    if not refs:
         return table
-    kept = _set_aside(data, frozen)
+    kept = _set_aside(data, refs)
     rows: list[dict[str, Any]] = []
     for endpoint in plan.endpoints:
         if endpoint.role != "primary":
             continue
-        name = f"{endpoint.card_id}--{endpoint.endpoint}"
+        outcome = f"{endpoint.card_id}--{endpoint.endpoint}"
         over_replies = _field(endpoint.card_id, endpoint.endpoint) in data.group_fields.get(
             endpoint.card_id, frozenset()
         )
         if over_replies:
-            table["group_outcomes_left_out"].append(name)
+            table["group_outcomes_left_out"].append(outcome)
         comparisons: list[dict[str, Any]] = []
         for index, contrast in enumerate(plan.contrasts):
             if over_replies:
@@ -1455,7 +1472,7 @@ def _without_frozen(data: AnalysisData, plan: StatisticalPlan, frozen: set[str])
             )
         rows.append(
             {
-                "name": name,
+                "name": outcome,
                 "card_id": endpoint.card_id,
                 "endpoint": endpoint.endpoint,
                 "comparisons": comparisons,

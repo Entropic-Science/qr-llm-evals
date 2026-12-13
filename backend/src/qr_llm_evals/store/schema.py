@@ -11,7 +11,9 @@ violate them by accident:
 
 * **Never label PRNG output as quantum** — :class:`Provenance` rejects
   ``quantum=true`` unless ``source_label == "quantum"`` **and** the engine
-  reported zero fallbacks and no degradation for the sample.
+  reported zero fallbacks and no degradation for the sample. A reply the
+  fallback rule keeps although some of its tokens fell back
+  (``Provenance.fallback_share``) is therefore never labelled quantum.
 * **Never persist keys** — :class:`Run` carries ``keys_present`` booleans only;
   there is no field a secret could be written into.
 
@@ -40,6 +42,7 @@ from qr_llm_evals.cards.result_checks import (
     CAUSE_PHRASES,
     FLAG_PHASE,
     HALT_SAMPLE_REFS,
+    REPLY_ATTEMPTS,
     FlagKind,
     FlagPhase,
     HaltPhase,
@@ -379,7 +382,9 @@ class ReadinessReport(_Record):
 class Provenance(_Record):
     """Where a sample's randomness came from (spec §4.4, AGENTS.md invariant 2)."""
 
-    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset({"conditioning", "entropy_devices"})
+    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset(
+        {"conditioning", "entropy_devices", "fallback_share"}
+    )
 
     model_id: ModelId
     served_name: str
@@ -412,6 +417,18 @@ class Provenance(_Record):
             "first use, from the engine's token log. Absent when the log names none."
         ),
     )
+    fallback_share: float | None = Field(
+        default=None,
+        gt=0,
+        le=1,
+        description=(
+            "The share of the reply's tokens that were not drawn from the arm's entropy "
+            "source, from the reply's own token records: `engine_fallback_delta` over the "
+            "number of those records. Absent when every token was drawn from the source, "
+            "when the reply has no token records of the engine, and on rows written before "
+            "the fallback rule."
+        ),
+    )
 
     @model_validator(mode="after")
     def _never_label_prng_as_quantum(self) -> Provenance:
@@ -420,7 +437,7 @@ class Provenance(_Record):
                 raise ValueError(
                     f"quantum=true is impossible for source_label {self.source_label!r}"
                 )
-            if self.engine_fallback_delta > 0 or self.engine_degraded:
+            if self.engine_fallback_delta > 0 or self.engine_degraded or self.fallback_share:
                 raise ValueError("quantum=true requires zero engine fallbacks and no degradation")
         return self
 
@@ -454,7 +471,9 @@ class Freezes(_Record):
 class GenerationRow(_Record):
     """One line of ``generations.jsonl``."""
 
-    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset({"freezes", "card_wait_ms"})
+    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset(
+        {"freezes", "card_wait_ms", "attempt", "set_aside"}
+    )
 
     sample_ref: SampleRef
     arm_id: ArmId
@@ -484,13 +503,44 @@ class GenerationRow(_Record):
         default=None,
         ge=1,
         description=(
-            "Milliseconds a card-drawing reply stood in line for a free card of the entropy "
-            "server (cards/schedule.CARD_STREAMS), from the moment it asked for one (its "
-            "matched set was started) to the moment it had one; at least 1. `timing.started` "
-            "is the moment after the wait. Absent when a card was free for the reply at once, "
-            "and on every reply that draws from no card."
+            "Milliseconds the reply stood in line for a free card of the entropy server "
+            "(cards/schedule.CARD_STREAMS); at least 1. In a matched set it is the wait of "
+            "the reply's wave (cards/schedule.waves), from the moment the set was started to "
+            "the moment the wave was sent, and every reply of a wave that waited carries it, "
+            "also one that draws from no card: a control of a late wave starts with its "
+            "quantum arm. Outside a matched set it is a card-drawing reply's own wait. "
+            "`timing.started` is the moment after the wait. Absent when the reply, or its "
+            "wave, did not wait."
         ),
     )
+    attempt: int | None = Field(
+        default=None,
+        ge=1,
+        le=REPLY_ATTEMPTS,
+        description=(
+            "Which of the sample's completed replies this is, counted from 1, under the "
+            "fallback rule (cards/result_checks.py). Written on every reply that was set "
+            "aside and on a reply generated in place of one; absent on a sample's first "
+            "reply that was kept, and on every row written before the rule."
+        ),
+    )
+    set_aside: bool | None = Field(
+        default=None,
+        description=(
+            "True on a reply the fallback rule set aside: more than the rule's share of its "
+            "tokens were not drawn from the arm's source, and the sample was generated again "
+            "on its arm. Such a row is a line of set_aside/generations.jsonl, never of "
+            "generations.jsonl, and is in no analysis. Absent on every other row."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _check_set_aside(self) -> GenerationRow:
+        if self.set_aside is False:
+            raise ValueError("set_aside is true or absent")
+        if self.set_aside and (self.attempt is None or self.provenance.fallback_share is None):
+            raise ValueError("a reply that was set aside names its attempt and its fallback share")
+        return self
 
 
 class JudgeRow(_Record):

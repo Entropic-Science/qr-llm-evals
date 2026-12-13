@@ -4,12 +4,20 @@ One rule, read by the analysis (``analysis.endpoints.load_data`` and
 ``exclude_tainted``) and by the group phase of a run
 (``runner.group_phase``), so that a value computed over the replies of a
 prompt is computed over the replies the analysis keeps.
+
+A reply the fallback rule set aside needs no rule here: it is not in the
+files the analysis reads (``store/paths.SET_ASIDE_DIR``). A reply the rule
+kept although some of its tokens fell back is in them, with its share in its
+provenance (:func:`fallback_share_of`); it is analysed, and the analysis
+repeats its primary table without every such reply.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
 from pathlib import Path
+from typing import Any
 
 from qr_llm_evals.store.artifacts import iter_jsonl
 
@@ -42,3 +50,19 @@ def excluded_refs(run_dir: Path, completed: AbstractSet[str]) -> set[str]:
             continue
         excluded.add(ref)
     return excluded
+
+
+def fallback_share_of(row: Mapping[str, Any]) -> float | None:
+    """The fallback share a stored generation row records, or ``None`` when it records none.
+
+    ``provenance.fallback_share``: the share of the reply's tokens that were
+    not drawn from the arm's entropy source. It is written only when it is
+    above zero, so ``None`` means that every token was drawn from the source,
+    that the reply has no token records of the engine, or that the row is
+    older than the fallback rule.
+    """
+    provenance = row.get("provenance")
+    share = provenance.get("fallback_share") if isinstance(provenance, Mapping) else None
+    if isinstance(share, bool) or not isinstance(share, int | float):
+        return None
+    return float(share) if 0 < share <= 1 else None
