@@ -6,6 +6,35 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- The backend and the web app are released together. `scripts/release.sh`,
+  on the operator's machine, carries a pushed commit to the server, deploys
+  it there and then moves the branch `release` to it; Cloudflare builds the
+  public web app from that branch and no longer from `main`, so a merge
+  releases nothing by itself. `--rollback` takes both back and `--web` moves
+  only the web app to the commit the server runs.
+- A deploy and a rollback refuse while the backend is working on a run (a
+  run that is `running` or `analysing`), and name it; `--force` restarts
+  anyway. `scripts/deploy.sh --check` says whether a deploy would be refused
+  and changes nothing. `python -m qr_llm_evals.preflight --runs` is the
+  question the scripts ask.
+- The service starts while the engine is still loading. After a reboot the
+  unit refused three starts in fifteen seconds on the engine warning and
+  stayed down. Its own start now lets a warning pass
+  (`preflight --warnings-ok`), a fatal check still refuses, and a refused
+  start is tried again without a limit at intervals up to 5 minutes. A deploy
+  stays strict.
+- The nightly backup is one Python file, `infra/qr-llm-evals-backup.py`. It
+  copies the pilot instance's runs too (`runs-pilot/`), finishes every part
+  when one fails, skips a file that vanishes while a run writes, appends to
+  the copy of a file of JSON lines instead of keeping its whole previous
+  version every night, and writes nothing that would leave less than 50 GiB
+  free. `scripts/pull-backup.sh --pilot` pulls the pilot's runs.
+- `python -m qr_llm_evals.store reindex` writes the index again from the run
+  folders, so a study restored from the backup is listed; the setup guide
+  says how to restore one.
+- A deploy asks what the evals lack as the service user with the service's
+  environment file, and removes releases older than `current`, `previous`
+  and the newest five, never one a process still runs from.
 - A run starts only under a readiness report that the server made itself and
   that lets its study start. `POST /readiness` answers with the report and an
   id (`ReadinessResponse`), and `POST /runs` names the id (`readiness_id`) or
