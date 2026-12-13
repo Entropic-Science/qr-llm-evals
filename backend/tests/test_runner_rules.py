@@ -13,15 +13,18 @@
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 import run_check_helpers as h
+from qr_llm_evals.api.registry import LiveRun
 from qr_llm_evals.cards import arm_roles
 from qr_llm_evals.cards import result_checks as rc
-from qr_llm_evals.runner import EntropyStatus, StartRefused
+from qr_llm_evals.keys.secrets import SecretBag
+from qr_llm_evals.runner import EntropyStatus, RunControlError, RunnerConfig, StartRefused
 from qr_llm_evals.runner.repair import LOST_RECORDS, PARTIAL_RECORDS
 from qr_llm_evals.runner.scoring import TASK_SCORER
 from qr_llm_evals.store import RunStore
@@ -381,3 +384,64 @@ def test_a_reply_whose_token_records_were_cut_is_tainted_and_scored(tmp_path: Pa
     # A resume after that does not taint it a second time.
     _resume(tmp_path, config, cards, rs, log_dir)
     assert len(rs.taints()) == 1
+
+
+# ── the registry asks the runner before it starts a thread ───────────────────
+
+
+def test_the_registry_answers_the_runners_refusal_and_starts_no_thread(tmp_path: Path) -> None:
+    """A limit below the set is answered to the host; no thread finds it out alone."""
+    config, cards = designed_study(), {h.CARD: h.card(judged=False)}
+    rs = h.run_store(tmp_path / "data", config)
+    engine = StubEngine(token_log_dir=tmp_path / "logs")
+    live = LiveRun(rs, SecretBag({"anthropic": h.JUDGE_KEY}), queue_size=2000)
+
+    def factory(store: RunStore, secrets: Any, control: Any, sink: Any, limit: int = 4) -> Any:
+        return h.orchestrator(
+            store,
+            config,
+            cards,
+            engine,
+            control=control,
+            sink=sink,
+            started=False,
+            runner_config=RunnerConfig(
+                vllm_origin="http://stub",
+                max_inflight=limit,
+                repo_root=h.FIXTURES,
+                token_log_dir=str(tmp_path / "logs"),
+                token_log_wait_s=0.0,
+            ),
+            tier0_source="engine_log",
+        )
+
+    with pytest.raises(RunControlError, match="the run was not started: .*needs 5 in flight"):
+        live._launch(factory)
+    assert not live.thread_alive and not live.control.started
+    assert rs.read_run().state == "created" and engine.requests == []
+
+    # With the limit a set needs, the same call starts the run.
+    live._launch(lambda *args: factory(*args, limit=5))
+    live.join(120)
+    assert rs.read_run().state == "complete"
+
+
+def test_a_run_is_not_at_rest_while_a_reply_waits_for_a_card(tmp_path: Path) -> None:
+    """The readiness check before a resume draws from the cards: it waits for these too."""
+    config = h.study()
+    live = LiveRun(h.run_store(tmp_path, config), SecretBag(), queue_size=10)
+    assert live.at_rest
+    release = threading.Event()
+    live._thread = threading.Thread(target=release.wait, daemon=True)
+    live._thread.start()
+    try:
+        assert live.at_rest, "a thread that has nothing under way is at rest"
+        with live.control.starting():
+            # No stream is open, and a reply is on its way all the same.
+            assert live.control.in_flight_count == 0 and not live.at_rest
+            with pytest.raises(RunControlError, match="wait for a card"):
+                live.check_at_rest()
+        assert live.at_rest
+    finally:
+        release.set()
+        live._thread.join(10)

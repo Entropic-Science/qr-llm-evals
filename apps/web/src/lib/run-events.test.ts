@@ -10,8 +10,6 @@ const snapshot: RunView = {
     kind: "full",
     state: "created",
     created_at: "2026-01-01T00:00:00Z",
-    key_name: "fixture",
-    host_token_hash: "0".repeat(64),
     config_hash: "1".repeat(64),
   },
 };

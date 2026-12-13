@@ -260,6 +260,7 @@ describe("run-time records", () => {
       "ConfigParseRequest",
       "ConfigParseResponse",
       "ReadinessRequest",
+      "ReadinessResponse",
       "LaunchRequest",
       "LaunchResponse",
       "RunView",

@@ -52,7 +52,10 @@ ZSTD_LEVEL = 10
 
 #: Keys stripped (recursively) from exported JSON/JSONL, after normalising the
 #: key to lower-case with ``-`` -> ``_``. Provider header dumps, provider
-#: request ids and the launching account id; nothing the analysis needs.
+#: request ids and the server-only fields of ``run.json`` (the launching
+#: account and key, the hash of the host token, which keys the run held;
+#: ``schema.SERVER_ONLY_RUN_FIELDS``, and a test compares the two); nothing
+#: the analysis needs.
 STRIPPED_KEYS: frozenset[str] = frozenset(
     {
         "headers",
@@ -71,6 +74,9 @@ STRIPPED_KEYS: frozenset[str] = frozenset(
         "anthropic_request_id",
         "request_id_header",
         "owner_id",
+        "key_name",
+        "host_token_hash",
+        "keys_present",
     }
 )
 #: Header-shaped keys (``x-…``) are stripped wherever they appear.

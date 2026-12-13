@@ -620,8 +620,7 @@ def run_fields(report: ReadinessReport) -> dict[str, Any]:
 
 def persist(report: ReadinessReport, run_store: RunStore) -> None:
     """Write ``readiness.json`` and mirror the summary fields into ``run.json``."""
-    run_store.write_readiness(report)
-    run_store.write_run(run_store.read_run().model_copy(update=run_fields(report)))
+    run_store.record_readiness(report)
 
 
 __all__ = [

@@ -3,6 +3,8 @@
 set -euo pipefail
 ROOT=/opt/qr-llm-evals
 SERVICE=qr-llm-evals.service
+FORCE=${FORCE:-0} # 1: restart even while the backend is working on a run (--force)
+KEEP_RELEASES=5   # besides current and previous; see prune_releases
 
 fail() { echo "refusing: $*" >&2; exit 1; }
 lock_deployment() {
@@ -24,19 +26,69 @@ flip() {
   ln -s -- "$target" "$link.next" || return 1
   mv -Tf -- "$link.next" "$link"
 }
-preflight() {
+as_service() {
+  # Python of a release, as the service user under the unit's environment and limits:
+  # as_service <release> <arguments of python>. Its exit status is the command's.
   local target=$1
+  shift
   systemd-run --quiet --wait --pipe --collect \
     -p User=qr-llm-evals -p Group=qr-llm-evals \
     -p "WorkingDirectory=$target" \
     -p EnvironmentFile=/etc/qr-llm-evals/qr-llm-evals.env \
     -p "EnvironmentFile=$target/release.env" \
+    -p Environment=PYTHONUTF8=1 \
     -p Environment=PYTHONDONTWRITEBYTECODE=1 \
     -p Environment=HOME=/var/lib/qr-llm-evals \
     -p ProtectSystem=strict -p ProtectHome=true -p PrivateTmp=true \
     -p PrivateDevices=true -p NoNewPrivileges=true \
     -p ReadWritePaths=/var/lib/qr-llm-evals \
-    "$target/.venv/bin/python" -m qr_llm_evals.preflight
+    "$target/.venv/bin/python" "$@"
+}
+# Strict: a warning (the engine does not answer) refuses too. The unit's own start is
+# the one place that lets a warning pass (infra/qr-llm-evals.service).
+preflight() { as_service "$1" -m qr_llm_evals.preflight; }
+working_runs() {
+  # Prints "none", "working" or "unknown": whether a restart of the service would
+  # interrupt a run. Each release named is asked in turn until one can answer; a release
+  # from before `preflight --runs` cannot, and says nothing on standard output.
+  local release out status
+  if ! systemctl is-active --quiet "$SERVICE"; then
+    echo none # no backend, so no run that a restart could interrupt
+    return 0
+  fi
+  for release in "$@"; do
+    [[ -n $release ]] || continue
+    status=0
+    out=$(as_service "$release" -m qr_llm_evals.preflight --runs) || status=$?
+    if [[ $status == 0 && $out == *"qr-llm-evals runs: none"* ]]; then
+      echo none
+      return 0
+    fi
+    if [[ $status == 3 ]]; then
+      echo working
+      return 0
+    fi
+  done
+  echo unknown
+}
+guard_runs() {
+  # A restart cuts the replies in flight and takes the keys a run was given with it.
+  # Refuse it while the backend is working on a run, unless the operator forced it.
+  local found
+  found=$(working_runs "$@")
+  [[ $found != none ]] || return 0
+  if [[ $found == working ]]; then
+    echo "The backend is working on the runs listed above." >&2
+  else
+    echo "Cannot tell whether the backend is working on a run: no release answered." >&2
+  fi
+  if [[ $FORCE == 1 ]]; then
+    echo "--force: restarting anyway. A run that is interrupted waits for its host." >&2
+    return 0
+  fi
+  echo "refusing: pause each run on its page, wait until it says paused, and repeat;" \
+    "or repeat with --force (docs/SETUP_GUIDE.md, section 3)" >&2
+  return 1
 }
 health() {
   local target=$1 expected out
@@ -57,7 +109,7 @@ health() {
 # "mode, path in the release, installed path".
 INSTALL_ROOT=${INSTALL_ROOT:-} # a prefix for the installed paths; only the tests set it
 INSTALLED_COPIES=(
-  "0755 infra/qr-llm-evals-backup.sh /usr/local/sbin/qr-llm-evals-backup"
+  "0755 infra/qr-llm-evals-backup.py /usr/local/sbin/qr-llm-evals-backup"
   "0644 infra/qr-llm-evals-backup.service /etc/systemd/system/qr-llm-evals-backup.service"
   "0644 infra/qr-llm-evals-backup.timer /etc/systemd/system/qr-llm-evals-backup.timer"
   "0644 infra/qr-llm-evals-sandbox.socket /etc/systemd/system/qr-llm-evals-sandbox.socket"
@@ -93,9 +145,43 @@ refresh_installed() {
     esac
   done
 }
+release_in_use() {
+  # Whether a process still runs from a release: its working directory is there, or it
+  # has a file of the release mapped (the compiled modules of its environment).
+  local release=$1 entry cwd
+  for entry in /proc/[0-9]*/cwd; do
+    cwd=$(readlink -- "$entry" 2>/dev/null) || continue # the process has ended
+    [[ $cwd != "$release" && $cwd != "$release"/* ]] || return 0
+  done
+  # grep fails on a process that ended meanwhile; only a match counts.
+  if grep -q -s -F -- "$release/" /proc/[0-9]*/maps; then return 0; fi
+  return 1
+}
+prune_releases() {
+  # A release is code and an environment that a deploy builds again from its commit; no
+  # run data is inside one (the data root is elsewhere). Keep current, previous and the
+  # newest $KEEP_RELEASES, and never remove a release a process still runs from.
+  local current previous name path
+  current=$(readlink -f -- "$ROOT/current") || return 0
+  previous=$(readlink -f -- "$ROOT/previous" 2>/dev/null) || previous=
+  while IFS= read -r name; do
+    # Resolved like the two links, so that the comparison holds on any path to $ROOT.
+    path=$(readlink -f -- "$ROOT/releases/$name") || continue
+    [[ $path != "$current" && $path != "$previous" ]] || continue
+    if release_in_use "$path"; then
+      echo "kept old release $name: a process still runs from it"
+      continue
+    fi
+    rm -rf --one-file-system -- "$path" || return 1
+    echo "removed old release $name"
+  done < <(find "$ROOT/releases" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' |
+    grep -E '^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$' | sort -r | tail -n +$((KEEP_RELEASES + 1)))
+}
 activate() {
   local target=$1 old=$2
   preflight "$target" || return 1
+  # Asked last, just before the switch: a run may have been started since the first look.
+  guard_runs "$target" "$old" || return 1
   flip "$target" "$ROOT/current" || return 1
   if systemctl daemon-reload && systemctl restart "$SERVICE" && health "$target"; then
     if [[ -n $old ]]; then flip "$old" "$ROOT/previous" || return 1; fi
@@ -123,7 +209,11 @@ activate() {
   return 1
 }
 main() {
-  [[ $# == 0 ]] || fail "usage: sudo bash scripts/rollback.sh"
+  if [[ ${1:-} == --force ]]; then
+    FORCE=1
+    shift
+  fi
+  [[ $# == 0 ]] || fail "usage: sudo bash scripts/rollback.sh [--force]"
   lock_deployment
   local old target
   old=$(release_path "$ROOT/current") || fail "current release invalid"

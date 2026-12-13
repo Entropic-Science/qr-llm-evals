@@ -33,10 +33,16 @@ docs/                       DESIGN, SETUP_GUIDE, API, ANALYSIS_PLAN, ACCEPTANCE,
                             evals (generated), and the two pre-registration templates:
                             prereg-template.md.j2 (a study without a design block; frozen) and
                             prereg-design-template.md.j2 (a study with one)
-infra/                      systemd units, env templates, ENV_REFERENCE.md
+infra/                      systemd units, env templates, ENV_REFERENCE.md, the nightly backup
+                            (qr-llm-evals-backup.py: one file, standard library only, no import of the harness)
 scripts/                    check.py (the gate), export_schemas.py, gen_design_fixtures.py, gen_checks_fixture.py,
-                            gen_evals_doc.py, gen_registry_canary.py, audit_endpoints.py, smoke.py, deploy.sh
+                            gen_evals_doc.py, gen_registry_canary.py, audit_endpoints.py, smoke.py, deploy.sh and
+                            rollback.sh (on the box), release.sh (on the operator's machine: the box, then the web app)
 ```
+
+The public web app is built by Cloudflare from the branch `release`, which
+only `scripts/release.sh` moves, after the box runs the commit. A merge to
+`main` releases nothing. Never push to `release` and never merge into it.
 
 The web app's setup is `apps/web/src/routes/configure/` (five steps listed as
 data in `steps.ts`, one shared study in `StudyContext.tsx`). Every editable
@@ -199,9 +205,13 @@ class name, a lower-case name such as `in_a_row`, `arm/eval`, or one of the
 phrases in `CAUSE_PHRASES` of the catalogue) is stored as `other`: add a new
 phrase to `CAUSE_PHRASES`, or widen `_HALT_NAME` in `store/schema.py` for a
 new kind of name. The other text of a halt is only passed through the log
-redaction (registered keys and known key shapes). The
-orchestrator writes the `Run` record it holds, so code that changes
-`run.json` from elsewhere starts from a fresh `read_run()`.
+redaction (registered keys and known key shapes). Every
+change of `run.json` goes through `RunStore.update_run`, which reads the
+record, changes it and writes it under one lock per run: the orchestrator
+and every other writer change only their own fields, so neither undoes the
+other. `write_run` is for a new run. A field of the run belongs to
+`PublicRun` in `store/schema.py` unless it must stay on the server (the four
+of `SERVER_ONLY_RUN_FIELDS`, which no open route serves and no bundle holds).
 
 `apps/web/src/lib/power.ts` and `apps/web/src/lib/design.ts` mirror
 `cards/power.py` and `cards/design.py` so the setup rates a study in the

@@ -6,27 +6,28 @@ live in their own ``schema.py`` modules. ``scripts/export_schemas.py``
 registers the response models here so ``@qr-evals/contracts`` has typed
 clients for every route.
 
-Secrets: :class:`LaunchRequest.provider_keys` is the only place a key enters
-the process. The model never leaves a handler; ``LaunchResponse`` carries the
-host token exactly once, and :class:`RunView` carries ``keys_present``
-booleans only (spec D-14).
+Secrets: ``provider_keys`` of :class:`LaunchRequest` and :class:`RunKeysRequest`
+are the only places a key enters the process. The model never leaves a
+handler; ``LaunchResponse`` carries the host token exactly once, and
+:class:`RunView` carries the run without its server-only fields (spec D-14).
 """
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
 from qr_llm_evals.cards.estimates import SelectionEstimate
 from qr_llm_evals.cards.prerequisites import MissingPrerequisite
 from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.cards.token_limits import TokenLimit
+from qr_llm_evals.keys.secrets import MAX_SECRET_LENGTH
 from qr_llm_evals.models.schema import JudgeSpec, StudyConfig
 from qr_llm_evals.runner.preview import CONTENT_LIMIT, ItemSource
 from qr_llm_evals.store.health import TaintKey
-from qr_llm_evals.store.schema import ReadinessReport, Run, RunKind, ToldCondition
+from qr_llm_evals.store.schema import PublicRun, ReadinessReport, RunKind, ToldCondition
 from qr_llm_evals.supervised.schema import (
     AnswerValue,
     Observer,
@@ -35,6 +36,12 @@ from qr_llm_evals.supervised.schema import (
 )
 
 ControlAction = Literal["start", "pause", "resume", "abort"]
+#: The provider key slots (``keys.secrets.KNOWN_PROVIDERS``; a test compares the two).
+ProviderSlot = Literal["openai", "anthropic", "custom"]
+#: Keys a request hands over: known slots only, each value bounded. ``null`` leaves a slot empty.
+ProviderKeys = dict[
+    ProviderSlot, Annotated[str, StringConstraints(max_length=MAX_SECRET_LENGTH)] | None
+]
 
 
 class _Strict(BaseModel):
@@ -204,8 +211,28 @@ class EstimatesResponse(_Strict):
 
 class ReadinessRequest(_Strict):
     config: StudyConfig
-    run_id: str | None = Field(default=None, description="Persist the report on this run.")
     throughput_probe: bool = False
+
+
+class ReadinessResponse(_Strict):
+    """A readiness report the server made, and the id a launch names it by."""
+
+    report_id: str = Field(
+        description=(
+            "Names this report in POST /runs (readiness_id). The server keeps the report "
+            "under this id, for this study and this account, until expires_at."
+        )
+    )
+    expires_at: AwareDatetime = Field(
+        description="A launch that names the report after this time is refused."
+    )
+    report: ReadinessReport
+    blocking: list[str] = Field(
+        description=(
+            "Why a run of this study would be refused with this report, one sentence each. "
+            "Empty when the study may be launched."
+        )
+    )
 
 
 # ── POST /runs ────────────────────────────────────────────────────────────────
@@ -227,14 +254,22 @@ class PreregRenderResponse(_Strict):
 
 class LaunchRequest(_Strict):
     config: StudyConfig
-    readiness: ReadinessReport | None = None
+    readiness_id: str | None = Field(
+        default=None,
+        pattern=r"^rdy_[0-9a-f]{32}$",
+        description=(
+            "The report of POST /readiness to launch with: the one the host read and whose "
+            "pre-registration the host exported. Left out, the server makes a readiness "
+            "check of its own for this launch. A report is never taken from the request."
+        ),
+    )
     kind: RunKind = "full"
     prereg_hash: str | None = Field(
         default=None,
         pattern=r"^[0-9a-f]{64}$",
         description="Hash of the prereg the host exported; mismatch ⇒ prereg_stale.",
     )
-    provider_keys: dict[str, str | None] = Field(
+    provider_keys: ProviderKeys = Field(
         default_factory=dict,
         description="BYO keys (openai, anthropic, custom); memory only.",
     )
@@ -291,7 +326,7 @@ class JudgeCheckResponse(_Strict):
 
 
 class RunKeysRequest(_Strict):
-    provider_keys: dict[str, str | None]
+    provider_keys: ProviderKeys
 
 
 class RunKeysResponse(_Strict):
@@ -325,9 +360,13 @@ class NoticeView(_Strict):
 
 
 class RunView(_Strict):
-    """``GET /runs/{id}``: the stored record plus live facts the record does not hold."""
+    """``GET /runs/{id}``: the stored record plus live facts the record does not hold.
 
-    run: Run
+    The route is open, so ``run`` is the record without its server-only
+    fields: who launched it, the hash of its host token and which keys it holds.
+    """
+
+    run: PublicRun
     live: bool = Field(description="An orchestrator for this run exists in this process.")
     control_state: str | None = None
     subscribers: int = Field(default=0, ge=0)
@@ -343,10 +382,6 @@ class RunView(_Strict):
             "Empty when the server sends no mail."
         ),
     )
-
-
-class RunListResponse(_Strict):
-    runs: list[Run]
 
 
 # â”€â”€ analysis and public study results (Â§4.7) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -699,7 +734,10 @@ __all__ = [
     "ModelEntryView",
     "ModelsResponse",
     "ProviderProfileView",
+    "ProviderKeys",
+    "ProviderSlot",
     "ReadinessRequest",
+    "ReadinessResponse",
     "RunControlRequest",
     "RunControlResponse",
     "RunHealthCounts",
@@ -709,7 +747,6 @@ __all__ = [
     "JudgeCheckResponse",
     "RunKeysRequest",
     "RunKeysResponse",
-    "RunListResponse",
     "RunView",
     "SessionControlRequest",
     "SessionControlResponse",

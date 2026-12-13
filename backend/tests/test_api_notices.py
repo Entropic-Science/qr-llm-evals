@@ -339,6 +339,8 @@ async def test_a_restart_reports_every_run_it_interrupted_and_the_run_page_shows
 ) -> None:
     world.run_store("run_keys", state="running", keys_present={"anthropic": True})
     world.run_store("run_plain", state="running")
+    # A backend that stopped in order stored this run as paused and marked it interrupted.
+    world.run_store("run_stopped", state="paused", interrupted_at=NOW)
     # A restart interrupted nothing here: no notice, on this start or any later one.
     world.run_store("run_paused", state="paused", keys_present={"anthropic": True})
     world.run_store("run_ready", state="ready")
@@ -353,6 +355,7 @@ async def test_a_restart_reports_every_run_it_interrupted_and_the_run_page_shows
         assert set(by_run) == {
             "[qr-llm-evals] Run run_keys was interrupted by a restart",
             "[qr-llm-evals] Run run_plain was interrupted by a restart",
+            "[qr-llm-evals] Run run_stopped was interrupted by a restart",
         }
         keys = by_run["[qr-llm-evals] Run run_keys was interrupted by a restart"]
         assert keys.to == (ADMIN, OWNER_MAIL) and "enter the run's keys again" in keys.body

@@ -1306,7 +1306,8 @@ def test_a_run_without_keys_is_resumed_after_a_restart_with_nothing_to_supply(
 
     after = h.reopen(rs)
     assert not any(after.read_run().keys_present.values())
-    assert mark_orphans([after.read_run()], after.write_run) == [rs.run_id]
+    # Paused and without a key: the restart took nothing from it, and nothing is changed.
+    assert mark_orphans([after.read_run()], after.write_run) == []
     live = RunRegistry().adopt(after)
     parked = live.read()
     assert parked.state == "paused" and not parked.needs_keys

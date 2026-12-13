@@ -584,10 +584,10 @@ class Orchestrator:
         without this the file said nothing was planned or done until the run
         paused or ended. Written when ``force`` is set (the plan of a phase is
         known, a card of an arm is through) and otherwise at most every
-        :data:`PROGRESS_SAVE_INTERVAL_S` seconds. Only ``progress`` is changed,
-        on the record as it is on disk now, so a field another writer set (a
-        key supplied, a halt) is kept. A failed write is logged and the run
-        goes on: the index still has the counters.
+        :data:`PROGRESS_SAVE_INTERVAL_S` seconds. Only ``progress`` is changed
+        (``RunStore.update_run``), so a field another writer set (a key
+        supplied, a halt) is kept. A failed write is logged and the run goes
+        on: the index still has the counters.
         """
         now = self.perf()
         with self._state_lock:
@@ -598,18 +598,25 @@ class Orchestrator:
             snapshot = self.progress.snapshot()
             try:
                 with self._store_lock:
-                    stored = self.store.read_run()
-                    self.store.write_run(stored.model_copy(update={"progress": snapshot}))
+                    self.store.update_run(
+                        lambda stored: stored.model_copy(update={"progress": snapshot})
+                    )
             except (OSError, ValueError):
                 logger.warning("progress of run %s was not written", self.store.run_id)
 
     def _set_state(self, state: RunState, **extra: Any) -> None:
+        """Store a state of the run, with the fields that change with it.
+
+        Only these fields are changed, on the record as it is on disk now: a
+        field somebody else wrote since this orchestrator read the record (a
+        withdrawal, a key supplied) is kept.
+        """
         with self._state_lock:
-            self.run_record = self.run_record.model_copy(
-                update={"state": state, "progress": self.progress.snapshot(), **extra}
-            )
+            fields = {"state": state, "progress": self.progress.snapshot(), **extra}
             with self._store_lock:
-                self.store.write_run(self.run_record)
+                self.run_record = self.store.update_run(
+                    lambda stored: stored.model_copy(update=fields)
+                )
         self._emit(
             "run.state", run_id=self.run_record.run_id, state=state, at=self.clock().isoformat()
         )
@@ -640,12 +647,8 @@ class Orchestrator:
                 return
             halt = Halt(at=self.clock(), **trip.halt_fields())
             self._halt = halt
-        with self._state_lock:
-            # The record this orchestrator holds is the one it writes: a halt
-            # appended to a fresh read would be lost at the next state change.
-            self.run_record = self.run_record.with_halt(halt)
-            with self._store_lock:
-                self.store.write_run(self.run_record)
+        with self._state_lock, self._store_lock:
+            self.run_record = self.store.update_run(lambda stored: stored.with_halt(halt))
         logger.warning(
             "run %s stopped by a result check: %s",
             self.store.run_id,
@@ -1456,18 +1459,30 @@ class Orchestrator:
     def _finish_generation(self) -> Run:
         self.progress.flush()
         if self._first_error is not None:
-            self._set_state("aborted")
+            # An error that came while the work was being ended from outside is that
+            # ending's (an Inspect eval answers an abort with an exception): a
+            # shutdown is stored as a pause here too. Any other error ends the run.
+            self._set_state(self._ended_state() if self.control.aborted else "aborted")
             raise self._first_error
         if self._needs_keys is not None:
             self._set_state("needs_keys", needs_keys=True)
             return self.run_record
         if self.control.aborted:
-            self._set_state("aborted")
+            self._set_state(self._ended_state())
         elif self.stopped:
             # A stop is a pause with a stored reason: the halt is in run.json
             # already, and only a host resume goes on from here.
             self._set_state("paused")
         return self.run_record
+
+    def _ended_state(self) -> RunState:
+        """What a run whose work was ended from outside is stored as.
+
+        ``aborted`` when the host aborted it, which is final. ``paused`` when
+        the backend is shutting down (``RunControl.shutdown``): the host did
+        not give the run up, and resumes it on the next backend.
+        """
+        return "paused" if self.control.interrupted else "aborted"
 
     def run_judge(self) -> dict[str, int]:
         """Judge phase for every judged thin card (resumable by ``sample_ref``)."""
@@ -1540,8 +1555,9 @@ class Orchestrator:
     def run(self) -> Run:
         """Generation, then the judge phase, then ``complete``.
 
-        Ends ``paused`` when a result check stopped the run, ``needs_keys``
-        when a key is missing and ``aborted`` when the host aborted.
+        Ends ``paused`` when a result check stopped the run or the backend is
+        shutting down, ``needs_keys`` when a key is missing and ``aborted``
+        when the host aborted.
         """
         run = self.run_generation()
         if run.state != "running":
@@ -1564,7 +1580,7 @@ class Orchestrator:
                 # the group values, and a resume of it computes what is missing.
                 logger.exception("group phase failed for run %s", self.store.run_id)
         if self.control.aborted:
-            self._set_state("aborted")
+            self._set_state(self._ended_state())
         elif self.stopped:
             self._set_state("paused")
         else:

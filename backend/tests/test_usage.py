@@ -306,6 +306,9 @@ def _settings(tmp_path: Path, **extra: str) -> Settings:
             "QR_EVALS_MAX_ACTIVE_RUNS_PER_KEY": "5",
             "QR_EVALS_MAX_INFLIGHT": "2",
             "QR_EVALS_VLLM_ORIGIN": "http://stub",
+            # Where the stub engine writes its token logs (test_api.Harness).
+            "QR_EVALS_TOKEN_LOG_DIR": str(tmp_path / "token-log"),
+            "QR_EVALS_SHUTDOWN_DRAIN_S": "0",
             **extra,
         }
     )
@@ -646,7 +649,7 @@ async def test_spent_quota_does_not_block_a_study_that_costs_nothing(tmp_path: P
         free = await site.launch(alice, config=external)
         assert free.status_code == 201, free.text
         view = (await site.c.get(f"{API}/runs/{free.json()['run_id']}")).json()
-        assert view["owner_quota_exhausted"] is True and view["run"]["owner_id"] is None
+        assert view["owner_quota_exhausted"] is True and "owner_id" not in view["run"]
 
 
 async def test_disabled_account_cannot_start_and_its_running_run_is_paused(

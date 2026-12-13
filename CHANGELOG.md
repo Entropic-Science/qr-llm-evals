@@ -49,6 +49,75 @@ All notable changes to this project are documented here. The format follows
 - Readiness opens no more quantum probe streams at once than the entropy
   server has cards (it opened four), and asks every quantum arm for the card
   that served it (`quantum_card`).
+- The backend and the web app are released together. `scripts/release.sh`,
+  on the operator's machine, carries a pushed commit to the server, deploys
+  it there and then moves the branch `release` to it; Cloudflare builds the
+  public web app from that branch and no longer from `main`, so a merge
+  releases nothing by itself. `--rollback` takes both back and `--web` moves
+  only the web app to the commit the server runs.
+- A deploy and a rollback refuse while the backend is working on a run (a
+  run that is `running` or `analysing`), and name it; `--force` restarts
+  anyway. `scripts/deploy.sh --check` says whether a deploy would be refused
+  and changes nothing. `python -m qr_llm_evals.preflight --runs` is the
+  question the scripts ask.
+- The service starts while the engine is still loading. After a reboot the
+  unit refused three starts in fifteen seconds on the engine warning and
+  stayed down. Its own start now lets a warning pass
+  (`preflight --warnings-ok`), a fatal check still refuses, and a refused
+  start is tried again without a limit at intervals up to 5 minutes. A deploy
+  stays strict.
+- The nightly backup is one Python file, `infra/qr-llm-evals-backup.py`. It
+  copies the pilot instance's runs too (`runs-pilot/`), finishes every part
+  when one fails, skips a file that vanishes while a run writes, appends to
+  the copy of a file of JSON lines instead of keeping its whole previous
+  version every night, and writes nothing that would leave less than 50 GiB
+  free. `scripts/pull-backup.sh --pilot` pulls the pilot's runs.
+- `python -m qr_llm_evals.store reindex` writes the index again from the run
+  folders, so a study restored from the backup is listed; the setup guide
+  says how to restore one.
+- A deploy asks what the evals lack as the service user with the service's
+  environment file, and removes releases older than `current`, `previous`
+  and the newest five, never one a process still runs from.
+- A run starts only under a readiness report that the server made itself and
+  that lets its study start. `POST /readiness` answers with the report and an
+  id (`ReadinessResponse`), and `POST /runs` names the id (`readiness_id`) or
+  names none, in which case the server makes the check itself; a report sent in
+  a request is refused. A report is good for 30 minutes: a start makes a new
+  check when the run's report is older, and every resume makes one. A study is
+  refused, at launch, start and resume, when its arms do not share one
+  pipeline, when an arm it runs is not available (before, such an arm ran all
+  the same), when an arm draws from the entropy server and the engine's token
+  log is not there, or when it has a quantum arm and the entropy source is not
+  healthy. Every check made for a run is a line of `readiness_log.jsonl` in its
+  folder. The launch dialog shows why a study is refused. The readiness route
+  no longer takes a `run_id`: any account could replace the readiness record of
+  any run with it.
+- A backend that stops (a deploy, a reboot) no longer aborts a run. It pauses
+  every run, lets the matched sets in flight finish for
+  `QR_EVALS_SHUTDOWN_DRAIN_S` seconds (default 60), and stores the run as
+  `paused` or `needs_keys`; a judge call or a group computation that outlasts
+  the shutdown no longer leaves the run `aborted` for good. A run that was
+  launched and not yet started keeps its state `created` through a restart, so
+  its first start records the schedule it starts under; it asks for its keys
+  again first. A run that was executing when the backend stopped carries
+  `interrupted_at` until it goes on, and the notice about a restart is sent
+  for it at the next start of the backend.
+- What a host does while a run is executing is kept: a withdrawal or a key
+  supplied during a run was undone at the run's next state change.
+- A study without a design block takes runs only from the account that
+  launched its first run, like a study with one.
+- `GET /runs/{id}` and the bundle no longer carry the name of the launch key,
+  the hash of the host token and which keys the run holds. Provider keys are
+  taken for the slots `openai`, `anthropic` and `custom` only, 8 to 512
+  characters each; a launch that is refused keeps none, and an aborted run
+  drops its keys.
+- The target of a supervised sitting is drawn from the engine's token log
+  again: the draw did not ask for its token log and did not know the engine's
+  name for the quantum source, so it could not succeed on a run that goes by
+  the token log, which every run with a quantum arm now does.
+- `thesis_launch.py` follows the new launch: it locks the pre-registration
+  without a readiness report, launches with a check made at the launch, and
+  saves the document the server froze beside the lock.
 - A watchdog stops a run that no single sample shows to be broken. Beside
   every running run a thread looks each 15 seconds at the engine's health
   route, the engine's entropy check, the time since any reply received a
@@ -75,7 +144,6 @@ All notable changes to this project are documented here. The format follows
   the systemd units and the disk from outside the backend, and mails the
   operator once when a problem begins and once when it is over.
   `scripts/deploy.sh` installs it.
-
 - The judge phase judges an eval matched set by matched set, in the order of
   the schedule, and no longer arm by arm, so a change at the judge's provider
   during the hours of judging reaches every arm alike. Several judge calls run

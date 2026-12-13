@@ -45,6 +45,7 @@ from qr_llm_evals.store.schema import (
     Timing,
 )
 from qr_llm_evals.store.store import RunStore
+from readiness_helpers import StubReadiness
 
 NOW = datetime(2026, 11, 22, 12, 0, tzinfo=UTC)
 LATER = datetime(2026, 11, 22, 13, 0, tzinfo=UTC)
@@ -125,6 +126,8 @@ class Service:
             verifier=FileKeyVerifier(settings.keys_file),
             cards=load_cards(),
             orchestrator_factory=self._factory,
+            # No engine behind this app; a resume makes a readiness check, which passes.
+            readiness_checker=StubReadiness(),
         )
 
     def _factory(
@@ -717,7 +720,7 @@ async def test_supplying_a_key_after_a_judge_stop_keeps_the_halt_and_the_pause(
         assert supplied.json()["state"] == "paused" and SECRET not in supplied.text
         view = (await client.get("/api/runs/run1")).json()
     assert service.built == []
-    assert view["run"]["keys_present"]["anthropic"] is True
+    assert service.rs.read_run().keys_present["anthropic"] is True
     assert [halt["rule"] for halt in view["run"]["halts"]] == ["judge_rejected"]
     assert view["run"]["halts"][0]["resumed_at"] is None
     assert SECRET not in service.rs.run_dir.run_json.read_text(encoding="utf-8")

@@ -48,6 +48,7 @@ from qr_llm_evals.api.guards import AddressResolver, KnownClients, resolve_addre
 from qr_llm_evals.api.notices import Notices
 from qr_llm_evals.api.ratelimit import TokenBucketLimiter
 from qr_llm_evals.api.registry import LiveRun, OrchestratorFactory, RunRegistry
+from qr_llm_evals.api.reports import IssuedReports, LauncherId
 from qr_llm_evals.api.session_runtime import restore_sessions
 from qr_llm_evals.api.sse import EventStreams
 from qr_llm_evals.api.storage import StorageMeter
@@ -65,6 +66,7 @@ from qr_llm_evals.keys.verify import (
 from qr_llm_evals.models.catalogue import ModelCatalogue
 from qr_llm_evals.models.providers import ProviderProfile
 from qr_llm_evals.models.schema import StudyConfig
+from qr_llm_evals.readiness.check import ReadinessConfig
 from qr_llm_evals.runner.preview import PreviewCache
 from qr_llm_evals.store.schema import ReadinessReport
 from qr_llm_evals.store.store import RunStore, Store
@@ -90,6 +92,9 @@ class PreregRenderer(Protocol):
 
 Clock = Callable[[], datetime]
 TargetUniformDrawer = Callable[[str, str], float]
+#: Makes the readiness check of a study on the engine. The app's own is
+#: ``readiness.check.run_readiness``; a test that is not about the engine gives another.
+ReadinessChecker = Callable[[StudyConfig, ReadinessConfig], ReadinessReport]
 
 
 def sha256_hex(value: str) -> str:
@@ -100,7 +105,10 @@ def new_host_token() -> str:
     return "host_" + _secrets.token_urlsafe(HOST_TOKEN_BYTES)
 
 
-def host_token_matches(presented: str, stored_hash: str) -> bool:
+def host_token_matches(presented: str, stored_hash: str | None) -> bool:
+    """Whether ``presented`` is the host token of a run; no token is, for a run without a host."""
+    if stored_hash is None:
+        return False
     return hmac.compare_digest(sha256_hex(presented), stored_hash)
 
 
@@ -129,6 +137,10 @@ class AppState:
     )
     #: The open event streams and their limits.
     streams: EventStreams = field(default_factory=EventStreams)
+    #: The readiness reports this server made, which a launch names by id.
+    reports: IssuedReports = field(default_factory=IssuedReports)
+    #: Replaces the readiness check on the engine; ``None`` is the real one.
+    readiness_checker: ReadinessChecker | None = None
     #: Addresses an account has signed in from, which a full login bucket does not hold back.
     logins: KnownClients = field(default_factory=KnownClients)
     #: Looks a custom model's hostname up; tests replace it.
@@ -259,6 +271,15 @@ class Launcher:
     owner_id: str | None
 
 
+def launched_by(owner_id: str | None, key_name: str) -> LauncherId:
+    """Who launched: the account, or the launch key of a run launched without one."""
+    return ("account", owner_id) if owner_id is not None else ("key", key_name)
+
+
+def launcher_id(launcher: Launcher) -> LauncherId:
+    return launched_by(launcher.owner_id, launcher.quota_id)
+
+
 def recheck_linked_key(state: AppState, user: User) -> str:
     """The quota bucket for ``user``; raises 403 if their linked key stopped being valid.
 
@@ -371,10 +392,13 @@ __all__ = [
     "Launcher",
     "ObserverId",
     "PreregRenderer",
+    "ReadinessChecker",
     "State",
     "TargetUniformDrawer",
     "get_state",
     "host_token_matches",
+    "launched_by",
+    "launcher_id",
     "new_host_token",
     "observer_token",
     "recheck_linked_key",
