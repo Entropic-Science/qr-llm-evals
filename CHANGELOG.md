@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- The token records of a run are stored compressed, and an analysis holds
+  them as columns. A run writes `tier0.jsonl.zst` in place of `tier0.jsonl`:
+  the same JSON lines in zstd frames, one frame for each reply, so
+  `zstd -dc tier0.jsonl.zst` prints them. On the canary of December 2026 that
+  is 68 bytes a token in place of 435 (27 MB in place of 210 MB for its
+  400,000 tokens). A frame carries a checksum and is read whole or not at all: a
+  reply whose write was cut has no token records and is flagged
+  `tier0_missing`, where a plain file could leave it half of them. A run made
+  before this keeps its `tier0.jsonl` and is read as it was; a run begun
+  before and resumed after has both files. The complete bundle carries the
+  new file as it is, the slim bundle and `pull-backup.sh --slim` leave out
+  both, and the nightly backup appends to its copy of the new file as it does
+  for a file of lines.
+- An analysis no longer keeps an object for each token. The token records of
+  an arm are loaded into one table of columns, an eval's records are a slice
+  of it, and the stream of an arm that several outcomes read is that table
+  again and not a copy. On the canary the analysis held 144 bytes a token in
+  place of 1,277 and took 0.6 s in place of 4.4 s; its 98 tables are the same
+  bytes. The tables of a study without a `design` block keep their bytes.
 - A comparison may hold any number of quantum arms and of control seeds, and
   three tests decide a hypothesis of a study with a `design` or a
   `conditioning` block (decision matrix version 2, `comparison_version: 2`

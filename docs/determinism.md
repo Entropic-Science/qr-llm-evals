@@ -79,7 +79,7 @@ What the harness does about it:
 
 ## The token log is a contract of two programs
 
-The token records of a run (`tier0.jsonl`) are built from files qr-sampler
+The token records of a run (`tier0.jsonl.zst`) are built from files qr-sampler
 writes, one per reply. The harness reads them in `tier0/acquire.py` and
 qr-sampler writes them in `logging/token_log.py`; the two change in different
 repositories. Three rules keep a change on one side from becoming wrong data

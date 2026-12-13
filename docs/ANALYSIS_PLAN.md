@@ -1554,6 +1554,14 @@ records may be only a part of the reply's gets the taint `stateless_row` and
 is left out of the clean analysis. Nothing is generated again and nothing is
 removed.
 
+The token records of a reply are written as one frame of `tier0.jsonl.zst`
+with a checksum, and a frame is read whole or not at all
+(`.\backend\src\qr_llm_evals\store\frames.py`). A write that the crash cut
+therefore leaves the sample without token records, and it gets the flag. A
+sample has a part of its records in two cases only: their number is not the
+reply's token count, or the run was made before December 2026 and its plain
+`tier0.jsonl` ends in the middle of the reply's lines.
+
 One case is stored as it always was. A generation that ends on a finish reason
 of the provider that the harness does not map (a content filter, a tool call)
 gets the finish reason `error` and no taint. It has no completed reply, so it
@@ -1648,9 +1656,9 @@ happened.
 **What is stored.** A reply that was set aside is a line of
 `set_aside/generations.jsonl` in the folder of its arm and eval, with
 `set_aside: true`, its `attempt` (1 or 2) and `provenance.fallback_share`; its
-token records are in `set_aside/tier0.jsonl` beside it. Nothing is removed. No
+token records are in `set_aside/tier0.jsonl.zst` beside it. Nothing is removed. No
 taint, flag, score or judgement is written for it, so the files every other
-reader uses (`generations.jsonl`, `tier0.jsonl`, the scores and the
+reader uses (`generations.jsonl`, the token records, the scores and the
 judgements) hold one reply for a sample. The reply that takes its place
 carries `attempt` 2 or 3, and its request has an id of its own (the sample's
 reference with `@2` or `@3`), so the engine writes its token log to another
