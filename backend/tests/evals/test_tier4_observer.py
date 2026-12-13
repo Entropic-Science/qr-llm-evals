@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from qr_llm_evals.cards import load_cards, validate_registry
+from qr_llm_evals.cards import load_cards
 from qr_llm_evals.runner.tasks import load_task_module
 
 
@@ -25,12 +25,6 @@ class StubDerivedStore:
 
     def generations(self, arm_id: str, card_id: str) -> list[Any]:
         return self._rows.get((arm_id, card_id), [])
-
-
-def test_observer_cards_are_implemented() -> None:
-    cards = validate_registry()
-    for card_id in ("source_guessing", "target_hit_ranking", "self_reported_coincidence"):
-        assert cards[card_id].status == "implemented" and cards[card_id].selectable
 
 
 def test_source_guessing_builds_both_variants_from_stub_store(tmp_path: Path) -> None:

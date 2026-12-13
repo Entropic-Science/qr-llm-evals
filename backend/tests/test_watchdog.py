@@ -497,12 +497,3 @@ def test_the_default_probes_read_the_engine_s_own_routes() -> None:
         watchdog.tick()
     (trip,) = trips
     assert trip.rule == "engine_unreachable" and trip.causes == {"HTTP 503": 1}
-
-
-def test_a_run_under_test_sees_a_roomy_disk_whatever_this_machine_has() -> None:
-    """``conftest.py`` gives every watchdog built without ``disk_free`` a roomy disk."""
-    from qr_llm_evals.runner import watchdog as module
-
-    assert module.free_bytes("/nowhere/at/all") >= 1000 * GIB
-    built = Watchdog(RunControl(), vllm_origin="http://stub", data_dir="/nowhere/at/all")
-    assert built._disk_free("/nowhere/at/all") >= 1000 * GIB

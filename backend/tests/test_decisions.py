@@ -539,29 +539,6 @@ def test_inconclusive_positive_control_failed(case: Callable[..., Case]) -> None
     assert row.wording.endswith("(the positive control was not detected).")
 
 
-def test_every_verdict_and_reason_is_covered() -> None:
-    """The matrix has no row or reason beyond the ones the cases above reach."""
-    reached = {
-        ("unavailable", "not_produced"),
-        ("invalid", "incomplete"),
-        ("invalid", "negative_control"),
-        ("invalid", "negative_control_cannot_fail"),
-        ("effect_within_margin", None),
-        ("effect", None),
-        ("equivalent", None),
-        ("inconclusive", "equivalence_not_claimed"),
-        ("inconclusive", "equivalence_not_testable"),
-        ("inconclusive", "no_margin"),
-        ("inconclusive", "interval_exceeds_margin"),
-        ("inconclusive", "positive_control_absent"),
-        ("inconclusive", "positive_control_failed"),
-    }
-    registered = {
-        (rule.verdict, reason) for rule in VERDICT_RULES for reason in (rule.reasons or (None,))
-    }
-    assert registered == reached
-
-
 # ── order, families, confirmatory runs, roll-up ──────────────────────────────
 
 

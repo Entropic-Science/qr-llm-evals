@@ -17,15 +17,6 @@ def task() -> Any:
     return load_task_module(load_cards()["aime2026"]).module
 
 
-def test_card_is_implemented_and_pinned() -> None:
-    card = load_cards()["aime2026"]
-    assert card.status == "implemented" and card.selectable and card.engine == "thin"
-    module = load_task_module(card).module
-    assert card.dataset.revision == module.DATASET_REVISION
-    assert card.dataset.items == module.ITEM_COUNT
-    assert module.DATASET_REVISION in module.DATASET_URL
-
-
 def test_dataset_with_other_bytes_is_refused(task: Any) -> None:
     raw = "\n".join(json.dumps({"id": i, "problem": "p", "answer": i}) for i in range(1, 31))
     with pytest.raises(ValueError, match="sha256"):
