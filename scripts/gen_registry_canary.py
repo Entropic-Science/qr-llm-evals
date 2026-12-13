@@ -29,7 +29,8 @@ Usage::
     python scripts/gen_registry_canary.py --check  # fail when a file is out of date
 
 An eval that reads the replies of another is listed after it, in the same file.
-An eval a headless run on the server cannot make is left out (``LEFT_OUT`` says why).
+An eval a headless run on the server cannot make is left out (``LEFT_OUT`` says why), and so
+is an eval no run can make (``cards/shelved.py``).
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ import yaml
 from qr_llm_evals.cards import load_cards
 from qr_llm_evals.cards.endpoint_meta import meta_for
 from qr_llm_evals.cards.schema import EvalCard
+from qr_llm_evals.cards.shelved import SHELVED
 from qr_llm_evals.cards.token_limits import recommended_max_tokens
 from qr_llm_evals.models.schema import Conditioning
 
@@ -129,7 +131,7 @@ def study(long: bool = False) -> dict[str, Any]:
     cards = {
         card.id: card
         for card in load_cards().values()
-        if card.status == "implemented" and card.id not in LEFT_OUT
+        if card.status == "implemented" and card.id not in LEFT_OUT and card.id not in SHELVED
     }
     chosen = [card for card in _order(cards) if _long(card, cards) == long]
     model = {

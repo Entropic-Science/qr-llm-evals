@@ -169,9 +169,11 @@ def test_score_asks_the_sandbox_and_never_runs_the_program(
     assert task.score({"item": item, "text": reply}) == {
         "verifier_status": "available",
         "answer_valid": 1,
+        "parse_status": "parsed",
         "difficulty": "easy",
         "platform": "leetcode",
         "pass_at_1": 1,
+        "pass_at_1_upstream": 1,
         "tests_run": 3,
         "failure": None,
     }
@@ -188,10 +190,20 @@ def test_score_asks_the_sandbox_and_never_runs_the_program(
     )
     failed = task.score({"item": item, "text": reply})
     assert (failed["pass_at_1"], failed["failure"]) == (0, "timeout")
-    # No fenced block: no program, so the reply fails, and the sandbox is not asked.
+    # Cut at the token limit: the program is the last thing a reply writes, so what is there
+    # is run for upstream's value only.
+    cut = task.score({"item": item, "text": reply, "finish_reason": "length"})
+    assert (cut["parse_status"], cut["pass_at_1"], cut["pass_at_1_upstream"]) == (
+        "truncated",
+        None,
+        0,
+    )
+    # No fenced block: no program. That is not a wrong program (audit D-10); upstream fails
+    # it, and the sandbox is not asked.
     monkeypatch.setattr(task, "ask_sandbox", lambda job: pytest.fail("asked"))
     empty = task.score({"item": item, "text": "I cannot solve this."})
-    assert (empty["pass_at_1"], empty["answer_valid"]) == (0, 0)
+    assert (empty["pass_at_1"], empty["pass_at_1_upstream"], empty["answer_valid"]) == (None, 0, 0)
+    assert empty["parse_status"] == "unparseable"
     assert rc.unparsed(CARD, empty) is not None
 
 
@@ -201,9 +213,11 @@ def test_without_the_sandbox_a_reply_is_not_scored(
     item = _items(task, monkeypatch)[0]
     monkeypatch.setattr(task, "SANDBOX_SOCKET", str(tmp_path / "absent.sock"))
     row = task.score({"item": item, "text": "```python\nprint(2)\n```"})
-    assert row["pass_at_1"] is None
+    assert row["pass_at_1"] is None and row["pass_at_1_upstream"] is None
     assert str(row["verifier_status"]).startswith("unavailable: ")
     assert rc.unparsed(CARD, row) is not None
+    # Such a row is not a score: the reply is scored when the run is next resumed (R-10).
+    assert rc.verifier_unavailable(row)
     assert task.score({"item": {}, "text": "x"})["verifier_status"] == "unavailable: no item"
 
 
@@ -258,9 +272,9 @@ def test_a_job_travels_over_the_socket(
 
 
 def test_descriptive_endpoints(task: Any) -> None:
-    rows = [{"sample_ref": f"a/{CARD}/p1/{e}", "pass_at_1": int(e < 2)} for e in range(4)]
-    rows += [{"sample_ref": f"a/{CARD}/p2/{e}", "pass_at_1": 0} for e in range(4)]
-    rows.append({"sample_ref": f"a/{CARD}/p3/0", "pass_at_1": None})  # not scored
+    rows = [{"prompt_id": "p1", "epoch": e, "pass_at_1": int(e < 2)} for e in range(4)]
+    rows += [{"prompt_id": "p2", "epoch": e, "pass_at_1": 0} for e in range(4)]
+    rows.append({"prompt_id": "p3", "epoch": 0, "pass_at_1": None})  # not scored
     out = task.endpoints(rows)
     assert out == {"n_prompts": 2, "pass_at_1": 0.25, "pass_at_k": 0.5, "pass_rate_entropy": 0.5}
     assert math.isnan(task.endpoints([])["pass_at_1"])
@@ -300,6 +314,46 @@ def test_worker_runs_stdin_programs(worker: Any) -> None:
     slow = {"code": "while True:\n    pass", "fn_name": None, "timeout_s": 1, "tests": tests}
     assert worker.run_job(slow) == {"passed": False, "tests_run": 1, "failure": "timeout"}
     assert worker.run_job({"code": doubles, "fn_name": None, "tests": []})["passed"] is False
+
+
+def test_a_test_is_limited_in_processor_time_not_on_the_clock(
+    worker: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Audit R-10: a verdict must not depend on how busy the machine is."""
+    runs: list[tuple[float, float]] = []
+
+    def fake_run(path: str, stdin: str, cpu_s: float, wall_s: float, cwd: str) -> Any:
+        runs.append((cpu_s, wall_s))
+        return "2", None
+
+    monkeypatch.setattr(worker, "_run", fake_run)
+    job = {"code": "print(2)", "fn_name": None, "timeout_s": 6, "tests": [["1", "2"]]}
+    assert worker.run_job(job)["passed"] is True
+    # Six seconds of processor time; the clock only stops a program that waits.
+    assert runs == [(6.0, 6.0 * worker.WALL_FACTOR)] and worker.WALL_FACTOR > 1
+    # A child the kernel ended at its processor-time limit timed out; any other signal did not.
+    assert -int(worker.signal.SIGTERM) not in worker._CPU_LIMIT_SIGNALS
+    if hasattr(worker.signal, "SIGXCPU"):
+        assert -int(worker.signal.SIGXCPU) in worker._CPU_LIMIT_SIGNALS
+
+
+def test_the_same_program_gets_the_same_verdict_in_every_run(worker: Any) -> None:
+    """The order of a set and a call of ``random`` do not change between two runs."""
+    code = "print(sorted({'a', 'b', 'c'}, key=hash)[0], random.randint(1, 10**9))"
+    seen = set()
+
+    def fake_same(printed: str, expected: str) -> bool:
+        seen.add(printed.strip())
+        return True
+
+    job = {"code": code, "fn_name": None, "tests": [["", ""], ["", ""], ["", ""]]}
+    original = worker.same_output
+    worker.same_output = fake_same
+    try:
+        assert worker.run_job(job)["passed"] is True
+    finally:
+        worker.same_output = original
+    assert len(seen) == 1, seen
 
 
 def test_worker_calls_functions(worker: Any) -> None:

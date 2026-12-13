@@ -11,17 +11,24 @@ Each item carries its own ``qr_overrides`` (fixed temperature strategy and the
 temperature); the runner merges them with the card's and the envelope builder
 validates them, so nothing but the temperature differs between the two halves.
 Items alternate low/high so any ``items`` override keeps both temperatures.
+
+``score()`` extracts nothing; it measures the reply's length. A reply cut at
+its token limit is ``truncated`` and an empty reply ``unparseable``; neither has
+a word count.
 """
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
 
 SOURCE_CARD = "self_referential_probe"
 TOLD_CELL = "told_nothing"
@@ -76,11 +83,13 @@ def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dic
 
 
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
+    """Per reply: its temperature half and its length in words (``None`` when cut or empty)."""
     text = str(sample.get("text", ""))
     item = sample.get("item")
     label = str(item.get("temperature_label", "")) if isinstance(item, Mapping) else ""
+    status = parsing.status(bool(text.strip()), sample, at_end=True)
     return {
-        "parse_status": "parsed",
+        "parse_status": status,
         "temperature_label": label or None,
-        "report_word_count": len(re.findall(r"\b\w+\b", text)),
+        "report_word_count": parsing.word_count(text) if status == parsing.PARSED else None,
     }

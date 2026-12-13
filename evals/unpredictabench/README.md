@@ -28,5 +28,17 @@ those rows contain parsed per-generation answers but are not KS@100 results.
 
 `score({"item": item, "text": response})` parses one runner generation.
 `score({"item": item, "texts": responses})` computes the per-prompt endpoint
-row after all k generations are collected. Invalid answers lower `parse_rate`;
-a KS@100 pass requires exactly 100 valid parsed values.
+row after all k generations are collected.
+
+A number is read by the shared reader (`evals/_shared/parsing.py`): the number
+the reply opens with, else the number of its last "answer is" statement, else
+its last number ("a number between 1 and 100: 47" gives 47); a Unicode minus
+sign is a minus. A mapping or a permutation is the whole reply without a leading
+reasoning block and without code-fence lines. A reply cut at its token limit has
+no mapping or permutation, and a number only when it opens with one.
+
+A reply that gives no value is left out of its prompt's distribution: the KS
+test and the two distances are computed from the values that were read, and
+`n_unread` reports how many replies were left out (they also lower `parse_rate`).
+`ks100_pass_rate` needs 100 replies to the prompt; with fewer, or with fewer than
+two values read, it has no value.

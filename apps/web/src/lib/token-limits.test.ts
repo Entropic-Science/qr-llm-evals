@@ -18,12 +18,14 @@ describe("token limits", () => {
     expect(tokenLimitFor("toString")).toBeUndefined();
   });
 
-  it("has a measured limit only for an eval whose own limit a run showed to be too low and whose card cannot change", () => {
-    // `MEASURED_LIMITS` of `cards/token_limits.py`: the two evals of the archived Study 1 that the canary run cut.
+  it("has a measured limit only for an eval whose own limit is too low and whose card cannot change", () => {
+    // `MEASURED_LIMITS` of `cards/token_limits.py`: the two evals of the archived Study 1 that the canary run cut,
+    // and one whose prompt asks for more than its card's limit holds (not from a run).
     const measured = Object.keys(tokenLimits).filter((id) => measuredLimitFor(id) !== undefined);
-    expect(measured.sort()).toEqual(["altered_state_meq", "creative_diversity"]);
+    expect(measured.sort()).toEqual(["altered_state_meq", "creative_diversity", "introspection_scales"]);
     expect(measuredLimitFor("altered_state_meq")).toBe(2500);
     expect(measuredLimitFor("creative_diversity")).toBe(900);
+    expect(measuredLimitFor("introspection_scales")).toBe(128);
     for (const id of measured) {
       const limit = tokenLimitFor(id)!;
       // A limit the study can set, above the eval's own, which stays the standard.

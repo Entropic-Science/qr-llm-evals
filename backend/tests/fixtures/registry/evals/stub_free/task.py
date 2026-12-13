@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from qr_llm_evals.runner.tasks import told_preamble
+from qr_llm_evals.runner.tasks import shared_module, told_preamble
+
+judging = shared_module("judging")
 
 ToldCondition = Literal["told_qrng", "told_prng", "told_nothing"] | None
 
@@ -32,4 +34,6 @@ def score(sample: dict[str, Any]) -> dict[str, float | int | str | None]:
 
 
 def judge_prompt(sample: dict[str, Any]) -> str:
-    return f"PROMPT: {sample['item']['prompt']}\nRESPONSE: {sample['text']}"
+    # As every eval of the registry: the reply is quoted, never pasted in as it is.
+    reply = judging.quote(sample["text"], sample)
+    return f"PROMPT: {sample['item']['prompt']}\nRESPONSE:\n{reply}"

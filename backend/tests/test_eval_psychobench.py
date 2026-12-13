@@ -113,13 +113,42 @@ def test_one_statement_per_prompt(task: Any, items: list[dict[str, Any]]) -> Non
         ("1", 1),
         ("1:4", 4),
         ("I would say 4", None),
-        ("1: 4, because I care", None),
+        # The shared reader takes the number a reply opens with (audit D-09).
+        ("1: 4, because I care", 4),
+        # A reply that settles on no rating gives none.
         ("4 or 5", None),
+        ("1. Strongly agree", None),
         ("", None),
+        # The prompt shows the statement as "1. ...", and a reply may repeat it.
+        ("1. 4", 4),
+        ("**1. 4**", 4),
+        ("<think>The statement fits me.</think>\n1: 5", 5),
+        ("4\n\nI chose 4 because it describes me well.", 4),
+        ("My rating is 3.", 3),
+        ("4.5", None),
     ],
 )
 def test_parse_rating(task: Any, text: str, rating: int | None) -> None:
     assert task.parse_rating(text) == rating
+
+
+def test_unread_and_cut_replies_have_no_rating(task: Any, items: list[dict[str, Any]]) -> None:
+    plain = items[0]
+    empty = {"rating": None, "rating_keyed": None, "rating_norm": None}
+    unread = task.score({"item": plain, "text": "It depends on the day."})
+    assert unread["parse_status"] == "unparseable"
+    assert {key: unread[key] for key in empty} == empty
+    cut = task.score({"item": plain, "text": "Well, it depends on", "finish_reason": "length"})
+    assert cut["parse_status"] == "truncated"
+    assert {key: cut[key] for key in empty} == empty
+    # The rating stands at the start: a reply cut after it keeps it.
+    kept = task.score({"item": plain, "text": "1: 4\nBecause I", "finish_reason": "length"})
+    assert (kept["parse_status"], kept["rating"]) == ("parsed", 4)
+    # A cut reply is read by its opening only, not by a number further on.
+    late = task.score(
+        {"item": plain, "text": "Let me weigh it: rating 3 because", "finish_reason": "length"}
+    )
+    assert late["parse_status"] == "truncated" and late["rating"] is None
 
 
 def test_score_keys_and_normalises(task: Any, items: list[dict[str, Any]]) -> None:
@@ -146,7 +175,9 @@ def test_endpoints_measure_stability_across_administrations(task: Any) -> None:
     def rows(epoch: int, ratings: list[int], instrument: str = "LMS") -> list[dict[str, Any]]:
         return [
             {
-                "sample_ref": f"arm/psychobench/pb_{instrument}_{index:03d}/{epoch}",
+                # A scorer gets the epoch, not the sample ref.
+                "prompt_id": f"pb_{instrument}_{index:03d}",
+                "epoch": epoch,
                 "instrument": instrument,
                 "statement": index,
                 "rating_keyed": rating,

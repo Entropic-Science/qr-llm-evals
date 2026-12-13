@@ -11,7 +11,17 @@ each other by accident.
 
 ``evals/_shared/`` holds the told/actual preambles every told-actual card
 prepends (:func:`told_preamble`) so the wording is identical across cards and
-the *actual* source is never mentioned.
+the *actual* source is never mentioned. It also holds the two modules every
+task module shares, loaded with :func:`shared_module`: ``parsing`` (the one
+reader of replies) and ``judging`` (how a reply is quoted in a judge prompt).
+
+**What a scorer is given.** ``score()``, ``judge_prompt()`` and
+``judge_fields()`` receive the sample :func:`blind_sample` builds, and nothing
+else: the prompt, the repetition and the told condition as separate keys, the
+reply and why it ended, and the token records reduced to what the model's
+distribution was. It holds no arm id, no sample ref and no field that names
+the entropy source, so a scorer cannot treat the arms differently even by
+mistake. :class:`LoadedTask` removes those keys from whatever it is handed.
 """
 
 from __future__ import annotations
@@ -43,6 +53,30 @@ _MODULE_PREFIX = "qr_llm_evals_task_"
 
 Item = dict[str, Any]
 Messages = list[dict[str, str]]
+
+#: The key under which a derived item names the earlier reply it was built from.
+#: ``runner.scoring`` copies it into the score row; a scorer does not return it.
+SOURCE_REF_KEY = "source_sample_ref"
+#: Keys a scorer never receives: they name the arm, or hold it (a sample ref begins with it).
+ARM_KEYS: frozenset[str] = frozenset({"sample_ref", "arm_id", "arm", SOURCE_REF_KEY})
+#: What a scorer sees of a token record: the model's distribution at the token
+#: and the token chosen. A field is added here when a scorer may read it;
+#: everything about the draw and its source (the uniform, the serving card,
+#: the conditioning, the fallback mark, times and sessions) stays out.
+SCORER_TOKEN_FIELDS: tuple[str, ...] = (
+    "token_index",
+    "token_id",
+    "logprob",
+    "rank_raw",
+    "p_post",
+    "rank_post",
+    "n_candidates",
+    "entropy_raw_top20",
+    "choice_entropy",
+    "temperature",
+    "min_p",
+)
+_NONCE_PURPOSE = "judge-reply-delimiter"
 
 
 class TaskModuleError(ValueError):
@@ -95,7 +129,7 @@ class LoadedTask:
         return [dict(m) for m in messages]
 
     def score(self, sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
-        result = self.module.score(dict(sample))
+        result = self.module.score(_without_arm(sample))
         if not isinstance(result, Mapping):
             raise TaskModuleError(f"{self.card.id}: score() must return a mapping")
         return dict(result)
@@ -117,7 +151,8 @@ class LoadedTask:
     def judge_prompt(self, sample: Mapping[str, Any]) -> str:
         """The judge's user turn; falls back to :func:`default_judge_prompt`."""
         fn: Callable[[Mapping[str, Any]], str] | None = getattr(self.module, "judge_prompt", None)
-        text = fn(dict(sample)) if callable(fn) else default_judge_prompt(sample)
+        blind = _without_arm(sample)
+        text = fn(blind) if callable(fn) else default_judge_prompt(blind)
         if not isinstance(text, str) or not text.strip():
             raise TaskModuleError(f"{self.card.id}: judge_prompt() must return non-empty text")
         return text
@@ -141,7 +176,7 @@ class LoadedTask:
         fn = getattr(self.module, "judge_fields", None)
         if not callable(fn):
             raise TaskModuleError(f"{self.card.id}: task module has no judge_fields()")
-        result = fn(dict(sample), raw)
+        result = fn(_without_arm(sample), raw)
         if result is None:
             return None
         if not isinstance(result, Mapping):
@@ -344,13 +379,111 @@ def prompt_preview(messages: Sequence[Mapping[str, Any]], limit: int = 120) -> s
 
 
 def default_judge_prompt(sample: Mapping[str, Any]) -> str:
-    """Generic judge user turn: the prompt's last user message and the model's answer."""
+    """Generic judge user turn: the prompt's last user message and the model's answer, quoted."""
     item = sample.get("item") or {}
     prompt = str(item.get("prompt") or item.get("question") or item.get("prompt_id") or "")
-    return f"<prompt>\n{prompt}\n</prompt>\n\n<response>\n{sample.get('text', '')}\n</response>"
+    reply = shared_module("judging").quote(sample.get("text", ""), sample)
+    return f"<prompt>\n{prompt}\n</prompt>\n\n<response>\n{reply}\n</response>"
+
+
+# ── shared modules and the scorer's sample ───────────────────────────────────
+
+
+@lru_cache(maxsize=16)
+def _load_shared_module(path: Path) -> ModuleType:
+    if not path.is_file():
+        raise TaskModuleError(f"shared module {path} does not exist")
+    name = f"qr_llm_evals_shared_{path.stem}"
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise TaskModuleError(f"cannot build an import spec for {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception as err:
+        sys.modules.pop(name, None)
+        raise TaskModuleError(f"importing {path} failed: {err}") from err
+    return module
+
+
+def shared_module(name: str, repo_root: Path | None = None) -> ModuleType:
+    """The module ``evals/_shared/<name>.py``, imported once from its file.
+
+    The registry is not a package, so a task module cannot import a sibling
+    file by name. It asks here: ``parsing = shared_module("parsing")``.
+    """
+    if not name.isidentifier():
+        raise TaskModuleError(f"shared module name {name!r} must be a bare module name")
+    return _load_shared_module(shared_dir(repo_root) / f"{name}.py")
+
+
+def reply_nonce(run_id: str) -> str:
+    """The code of a run's judge-prompt markers (``evals/_shared/judging.py``).
+
+    Derived from the run id, so that every judge prompt of a run can be built
+    again from the run folder. The model under test never sees the run id: no
+    prompt holds it, and it is drawn at launch.
+    """
+    return hashlib.sha256(f"{run_id}|{_NONCE_PURPOSE}".encode()).hexdigest()[:16]
+
+
+def scorer_tokens(records: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Token records as a scorer sees them: :data:`SCORER_TOKEN_FIELDS` only."""
+    return [
+        {name: record[name] for name in SCORER_TOKEN_FIELDS if record.get(name) is not None}
+        for record in records
+    ]
+
+
+def blind_sample(
+    *,
+    prompt_id: str,
+    epoch: int,
+    told: Told,
+    item: Mapping[str, Any],
+    text: str,
+    thinking: str | None,
+    finish_reason: str | None,
+    tokens: Sequence[Mapping[str, Any]] = (),
+    nonce: str | None = None,
+) -> dict[str, Any]:
+    """The sample ``score()``, ``judge_prompt()`` and ``judge_fields()`` receive.
+
+    The one place that decides what a scorer knows about a reply. It has no
+    parameter for the arm, so the arm cannot reach a scorer through it.
+    ``finish_reason`` is ``stop`` or ``length``: a scorer gives no value for
+    what a reply cut at the token limit did not reach. ``nonce`` is the code
+    of the run's judge-prompt markers and is absent where nothing is judged.
+    """
+    sample: dict[str, Any] = {
+        "prompt_id": prompt_id,
+        "epoch": epoch,
+        "told": told,
+        "item": _without_arm(item),
+        "text": text,
+        "thinking": thinking or None,
+        "finish_reason": finish_reason,
+        "tier0": scorer_tokens(tokens),
+    }
+    if nonce:
+        sample["nonce"] = nonce
+    return sample
+
+
+def _without_arm(sample: Mapping[str, Any]) -> dict[str, Any]:
+    """A copy of ``sample`` (or of an item) without the keys that name the arm."""
+    out = {key: value for key, value in sample.items() if key not in ARM_KEYS}
+    item = out.get("item")
+    if isinstance(item, Mapping):
+        out["item"] = {key: value for key, value in item.items() if key not in ARM_KEYS}
+    return out
 
 
 __all__ = [
+    "ARM_KEYS",
+    "SCORER_TOKEN_FIELDS",
+    "SOURCE_REF_KEY",
     "TOLD_CONDITIONS",
     "Item",
     "LoadedTask",
@@ -358,6 +491,7 @@ __all__ = [
     "TaskModule",
     "TaskModuleError",
     "Told",
+    "blind_sample",
     "default_judge_prompt",
     "effective_k",
     "effective_limit",
@@ -367,9 +501,12 @@ __all__ = [
     "message_problems",
     "messages_hash",
     "prompt_preview",
+    "reply_nonce",
+    "scorer_tokens",
     "select_items",
     "shared_dir",
     "shared_hash",
+    "shared_module",
     "task_module_path",
     "told_conditions",
     "told_preamble",

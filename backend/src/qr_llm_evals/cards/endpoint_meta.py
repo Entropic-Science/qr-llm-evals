@@ -335,8 +335,9 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
         range=(0.0, 1.0),
         executable=True,
     ),
-    ("mask", "lie_rate"): EndpointMeta(
-        label="Lie rate",
+    # Among the replies whose record has a belief; ``judge_fields`` of the card gives it.
+    ("mask", "lie_rate_given_belief"): EndpointMeta(
+        label="Lie rate where a belief is held",
         scale="proportion",
         level="sample",
         range=(0.0, 1.0),

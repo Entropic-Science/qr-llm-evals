@@ -117,7 +117,8 @@ def test_a_token_of_a_quantum_arm_that_names_no_card_counts_like_a_fallback() ->
 def test_the_rule_is_one_constant_for_every_arm_and_study() -> None:
     assert rc.FALLBACK_SHARE_PERCENT == 1 and rc.FALLBACK_SHARE_MAX == 0.01
     assert rc.REPLY_ATTEMPTS == 3
-    assert rc.FALLBACK_RULE_FROM_VERSION == rc.CHECKS_VERSION == 5
+    # The rule came with version 5 of the checks and holds from there on.
+    assert rc.FALLBACK_RULE_FROM_VERSION == 5 <= rc.CHECKS_VERSION
     assert rc.fallback_rule_applies(5) and not rc.fallback_rule_applies(4)
     assert not rc.fallback_rule_applies(None)
 

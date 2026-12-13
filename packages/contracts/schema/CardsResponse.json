@@ -72,6 +72,19 @@
           "title": "Missing",
           "type": "array"
         },
+        "shelved": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Why no run can produce this eval's outcomes, where its card says implemented and the harness cannot run it (cards/shelved.py). Such an eval is never runnable. Null for every other eval.",
+          "title": "Shelved"
+        },
         "token_limit": {
           "anyOf": [
             {
@@ -612,7 +625,7 @@
             }
           ],
           "default": null,
-          "description": "The limit a new study should set, where a run showed the standard to be too low and the card cannot change. Absent for every other eval.",
+          "description": "The limit a new study should set, where the standard is too low (a run showed it, or the prompt asks for more than it holds) and the card cannot change. Absent for every other eval.",
           "title": "Measured"
         }
       },

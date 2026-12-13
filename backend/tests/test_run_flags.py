@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -186,6 +187,11 @@ def test_a_draw_outside_its_bracket_is_flagged_and_the_records_are_kept(tmp_path
     assert odd in _tier0_refs(rs, "qrng") and rs.taints() == []
 
 
+def _where(sample: Mapping[str, Any]) -> str:
+    """``prompt/epoch/told`` of a scorer's sample: all it is told about which reply this is."""
+    return f"{sample['prompt_id']}/{sample['epoch']}/{sample['told']}"
+
+
 # ── score flags ──────────────────────────────────────────────────────────────
 
 
@@ -197,15 +203,16 @@ def test_a_scorer_that_raises_or_returns_nan_leaves_an_error_row_and_a_flag(tmp_
     )
 
     def score(sample: dict[str, Any]) -> dict[str, Any]:
-        if sample["sample_ref"] == raises:
+        # A scorer is not told the arm, so the study has one.
+        if raises.endswith(_where(sample)):
             raise KeyError(MARK)
-        if sample["sample_ref"] == nan:
+        if nan.endswith(_where(sample)):
             return {"n_words": 3, "mean": math.nan, "spread": math.inf}
-        if sample["sample_ref"] == unwritable:
+        if unwritable.endswith(_where(sample)):
             return {"n_words": 3, "seen": {1, 2}}
         return {"n_words": 3}
 
-    config, cards = h.study(), {h.CARD: h.card()}
+    config, cards = h.study(seeded=0), {h.CARD: h.card()}
     rs = h.run_store(tmp_path, config)
     orch = h.orchestrator(rs, config, cards, StubEngine())
     h.with_task(orch, cards[h.CARD], score=score)
@@ -249,7 +256,7 @@ def test_a_failed_extraction_the_card_reports_is_flagged_unparsed(
     h.with_task(
         orch,
         cards[card_id],
-        score=lambda sample: score_row if sample["sample_ref"] == one else {"n_words": 1},
+        score=lambda sample: score_row if one.endswith(_where(sample)) else {"n_words": 1},
     )
     assert orch.run().state == "complete"
     found = [(f.sample_ref, f.kind, f.phase, f.detail) for f in rs.flags()]
@@ -449,7 +456,7 @@ def test_artifacts_with_flags_and_a_stop_are_byte_identical_with_and_without_a_s
     }
 
     def score(sample: dict[str, Any]) -> dict[str, Any]:
-        if "/p1/" in sample["sample_ref"]:
+        if sample["prompt_id"] == "p1":
             return {"n_words": 1}
         raise RuntimeError("scorer is broken from the second prompt on")
 

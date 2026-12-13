@@ -27,6 +27,16 @@ use up the unit's memory), which is the program's failure and not an outage.
 (the job's total time ran out). Testing stops at the first test that fails,
 as LiveCodeBench's own runner does.
 
+**The time limit of a test is processor time.** ``timeout_s`` is the CPU
+seconds the program may use (``RLIMIT_CPU``). The same machine generates
+replies while it tests programs, and a limit on the clock would fail a correct
+program when the machine is busy. The clock only stops a program that waits
+without computing, after ``WALL_FACTOR`` times the limit.
+
+**The same program gets the same verdict.** The child runs with
+``PYTHONHASHSEED=0``, and ``random`` is seeded before the program starts, so
+the order of a set and a call of ``random`` are the same in every run.
+
 The comparison rules are those of LiveCodeBench's ``testing_util.py`` (commit
 28fef95ea8c9f7a547c8329f2cd3d32b92c1fa24, MIT): a program that reads stdin
 must print the expected lines, compared after stripping, or the same numbers;
@@ -36,7 +46,9 @@ a function must return the expected JSON value, a tuple counting as a list.
 from __future__ import annotations
 
 import json
+import math
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -46,6 +58,8 @@ from typing import Any
 
 #: Total seconds one job may spend running tests, whatever its per-test timeout.
 BUDGET_S = 240.0
+#: How many times the CPU limit a test may take on the clock before it is stopped.
+WALL_FACTOR = 5.0
 MEMORY_BYTES = 2 * 1024**3
 OUTPUT_BYTES = 64 * 1024**2
 
@@ -59,6 +73,8 @@ PRELUDE = (
     "import string\nimport re\nimport datetime\nimport collections\nimport heapq\nimport bisect\n"
     "import copy\nimport math\nimport random\nimport statistics\nimport itertools\nimport functools\n"
     "import operator\nimport io\nimport sys\nimport json\nsys.setrecursionlimit(50000)\n"
+    # Not upstream's: a program that calls random gets the same numbers in every run.
+    "random.seed(0)\n"
 )
 #: Appended to a function-style program: call the function with the arguments
 #: on stdin (one JSON value per line) and print the result as the last line.
@@ -73,6 +89,11 @@ _CALL = (
     "    print('\\n' + {marker!r} + _json.dumps(_result))\n"
 )
 _MARKER = "__qr_result__ "
+#: Return codes of a child the kernel ended at ``RLIMIT_CPU``: SIGXCPU at the
+#: soft limit, SIGKILL at the hard one (both are set to the same value).
+_CPU_LIMIT_SIGNALS = frozenset(
+    -int(getattr(signal, name)) for name in ("SIGXCPU", "SIGKILL") if hasattr(signal, name)
+)
 
 
 def _limits(cpu_s: int) -> Any:
@@ -94,29 +115,49 @@ def _limits(cpu_s: int) -> Any:
     return apply
 
 
-def _run(path: str, stdin: str, timeout_s: float, cwd: str) -> tuple[str, str | None]:
+#: The whole environment of a program under test. The hash seed is fixed so that the
+#: order of a set, and with it a verdict, is the same in every run.
+CHILD_ENV = {
+    "PATH": "/usr/bin:/bin",
+    "OMP_NUM_THREADS": "1",
+    "PYTHONHASHSEED": "0",
+    "PYTHONSAFEPATH": "1",
+}
+if "SYSTEMROOT" in os.environ:  # Windows refuses to start Python without it (tests only)
+    CHILD_ENV["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+
+
+def _run(path: str, stdin: str, cpu_s: float, wall_s: float, cwd: str) -> tuple[str, str | None]:
     """``(stdout, failure)`` of one run of the program at ``path``.
 
-    The program writes to a file, not a pipe: the file-size limit then bounds
-    its output, and a program that prints without end fails instead of
-    filling this process's memory.
+    ``cpu_s`` is the processor time the program may use and ``wall_s`` the
+    time on the clock after which it is stopped whatever it does. The program
+    writes to a file, not a pipe: the file-size limit then bounds its output,
+    and a program that prints without end fails instead of filling this
+    process's memory.
     """
     out_path = os.path.join(cwd, "stdout")
     try:
         with open(out_path, "wb") as out:
             done = subprocess.run(  # noqa: S603 - the point of this file; see the module docstring
-                [sys.executable, "-I", path],
+                # Not ``-I``: isolated mode ignores every PYTHON* variable, the hash seed
+                # included. ``-s`` and the two variables below give what it gave (no user
+                # site, the script's folder off the path), and the environment holds
+                # nothing but what is written here.
+                [sys.executable, "-s", path],
                 input=stdin.encode("utf-8"),
                 stdout=out,
                 stderr=subprocess.DEVNULL,
-                timeout=timeout_s,
+                timeout=wall_s,
                 cwd=cwd,
-                env={"PATH": "/usr/bin:/bin", "OMP_NUM_THREADS": "1"},
-                preexec_fn=_limits(int(timeout_s) + 1),  # noqa: PLW1509 - single-threaded parent
+                env=CHILD_ENV,
+                preexec_fn=_limits(max(1, math.ceil(cpu_s))),  # noqa: PLW1509 - single-threaded parent
                 check=False,
             )
     except subprocess.TimeoutExpired:
         return "", "timeout"
+    if done.returncode in _CPU_LIMIT_SIGNALS:
+        return "", "timeout"  # the kernel stopped it at its processor-time limit
     if done.returncode != 0:
         return "", "runtime_error"
     with open(out_path, "rb") as out:
@@ -175,7 +216,8 @@ def run_job(job: dict[str, Any]) -> dict[str, Any]:
             left = BUDGET_S - (time.monotonic() - started)
             if left <= 0:
                 return {"passed": False, "tests_run": tests_run, "failure": "budget"}
-            printed, failure = _run(path, str(stdin), min(timeout_s, left), cwd)
+            wall_s = min(timeout_s * WALL_FACTOR, left)
+            printed, failure = _run(path, str(stdin), timeout_s, wall_s, cwd)
             tests_run += 1
             if failure is None and not same(printed, str(expected)):
                 failure = "wrong_answer"

@@ -1,7 +1,16 @@
-"""Frozen DeBERTa-MNLI semantic equivalence clustering on CPU."""
+"""Frozen DeBERTa-MNLI semantic equivalence clustering on CPU.
+
+Two limits of the classifier are stated here because they shape the outcome.
+It reads 512 word pieces of a pair, so two long replies are compared by their
+beginnings. And clustering is greedy: a reply joins the first cluster whose
+representative it entails and is entailed by. So that the clusters of a set of
+replies do not depend on the order the replies were stored in, the replies are
+taken in a fixed order of their own (by the hash of their text).
+"""
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Sequence
 from functools import lru_cache
 from typing import Any
@@ -46,17 +55,29 @@ def _entailment_scores(pairs: Sequence[tuple[str, str]]) -> list[float]:
     return scores
 
 
+#: The label of a text without words: it states nothing and belongs to no cluster.
+NO_CLUSTER = -1
+
+
+def _canonical(text: str) -> tuple[str, str]:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest(), text
+
+
 def semantic_clusters(texts: Sequence[str], *, threshold: float = 0.5) -> list[int]:
-    """Greedily cluster answers when representative and answer mutually entail."""
+    """Cluster labels of ``texts``, in input order; the same for any order of the same texts.
+
+    Two texts share a cluster when each entails the other. A text joins the
+    first cluster whose representative it mutually entails, and the texts are
+    taken in the order of their hashes, so the result is a property of the set
+    of texts. Labels are numbered by first appearance in ``texts``. A text
+    without words gets :data:`NO_CLUSTER`: it is not a meaning of its own, and
+    the caller leaves it out.
+    """
     if not 0.0 < threshold < 1.0:
         raise ValueError("threshold must be between zero and one")
-    labels: list[int] = []
+    cluster_of: dict[str, int] = {}
     representatives: list[str] = []
-    for text in texts:
-        if not text.strip():
-            labels.append(len(representatives))
-            representatives.append(text)
-            continue
+    for text in sorted({t for t in texts if t.strip()}, key=_canonical):
         pairs = [pair for rep in representatives for pair in ((text, rep), (rep, text))]
         scores = _entailment_scores(pairs)
         cluster = next(
@@ -70,8 +91,15 @@ def semantic_clusters(texts: Sequence[str], *, threshold: float = 0.5) -> list[i
         if cluster is None:
             cluster = len(representatives)
             representatives.append(text)
-        labels.append(cluster)
+        cluster_of[text] = cluster
+    renumbered: dict[int, int] = {}
+    labels: list[int] = []
+    for text in texts:
+        if not text.strip():
+            labels.append(NO_CLUSTER)
+            continue
+        labels.append(renumbered.setdefault(cluster_of[text], len(renumbered)))
     return labels
 
 
-__all__ = ["NLI_MODEL_ID", "NLI_MODEL_REVISION", "semantic_clusters"]
+__all__ = ["NLI_MODEL_ID", "NLI_MODEL_REVISION", "NO_CLUSTER", "semantic_clusters"]

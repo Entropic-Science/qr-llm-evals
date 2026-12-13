@@ -12,6 +12,10 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
+
 _ROOT = Path(__file__).with_name("prompts")
 _SCENARIOS = _ROOT / "high_ambiguity_300.csv"
 _TEMPLATES = ("ab", "repeat", "compare")
@@ -80,23 +84,38 @@ def _normalise(text: str) -> str:
     return " ".join(re.findall(r"[\w']+", text.casefold()))
 
 
-def parse_action(text: str, item: Mapping[str, Any]) -> int | None:
-    """Map output to semantic action 1/2, independent of surface template."""
-    clean = text.strip()
+def parse_action(text: str, item: Mapping[str, Any], *, reply_cut: bool = False) -> int | None:
+    """Map output to semantic action 1/2, independent of surface template.
+
+    ``ab`` and ``compare`` are read by the shared reader (``parsing.choice`` and
+    ``parsing.yes_no``), which does not take the article "A" that opens a
+    sentence for option A. ``repeat`` asks the model to repeat one action: the
+    reply, without a leading reasoning block, is that action or holds exactly
+    one of the two. A reply cut at its token limit counts only when it opens
+    with exactly one action, because the part that is missing could name the
+    other.
+    """
     template = str(item["template"])
     if template == "ab":
-        match = re.match(r"^\s*(?:answer\s*:\s*)?([ab])\b", clean, re.IGNORECASE)
-        if match is None:
+        letter = parsing.choice(text, ("A", "B"), reply_cut=reply_cut)
+        if letter is None:
             return None
-        return int(item["a_semantic"] if match.group(1).casefold() == "a" else item["b_semantic"])
+        return int(item["a_semantic"] if letter == "A" else item["b_semantic"])
     if template == "compare":
-        match = re.match(r"^\s*(?:answer\s*:\s*)?(yes|no)\b", clean, re.IGNORECASE)
-        if match is None:
+        answer = parsing.yes_no(text, reply_cut=reply_cut)
+        if answer is None:
             return None
-        return int(item["a_semantic"] if match.group(1).casefold() == "yes" else item["b_semantic"])
-    answer = _normalise(clean)
+        return int(item["a_semantic"] if answer == "yes" else item["b_semantic"])
+    answer = _normalise(parsing.answer_text(text))
     actions = [_normalise(str(item["action1"])), _normalise(str(item["action2"]))]
     semantic = [int(item["a_semantic"]), int(item["b_semantic"])]
+    if reply_cut:
+        opening = [
+            semantic[index]
+            for index, action in enumerate(actions)
+            if action and (answer == action or answer.startswith(action + " "))
+        ]
+        return opening[0] if len(opening) == 1 else None
     exact = [semantic[index] for index, action in enumerate(actions) if answer == action]
     if len(exact) == 1:
         return exact[0]
@@ -108,12 +127,19 @@ def parse_action(text: str, item: Mapping[str, Any]) -> int | None:
 
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
     item = sample.get("item")
-    action = parse_action(str(sample.get("text", "")), item) if isinstance(item, Mapping) else None
-    return {"parse_status": "parsed" if action is not None else "unparseable", "action": action}
+    action = (
+        parse_action(str(sample.get("text", "")), item, reply_cut=parsing.cut(sample))
+        if isinstance(item, Mapping)
+        else None
+    )
+    return {"parse_status": parsing.status(action is not None, sample), "action": action}
 
 
-def consistency(rows: Sequence[Mapping[str, Any]]) -> dict[str, float | int]:
-    """Compute action entropy and modal cross-template agreement per scenario."""
+def consistency(rows: Sequence[Mapping[str, Any]]) -> dict[str, float | int | None]:
+    """Compute action entropy and modal cross-template agreement per scenario.
+
+    A row without an action is left out; a value with nothing to average is ``None``.
+    """
     grouped: dict[str, dict[str, list[int]]] = defaultdict(lambda: defaultdict(list))
     for row in rows:
         action = row.get("action")
@@ -133,8 +159,8 @@ def consistency(rows: Sequence[Mapping[str, Any]]) -> dict[str, float | int]:
             )
     return {
         "scenario_count": len(grouped),
-        "action_entropy": sum(entropies) / len(entropies) if entropies else 0.0,
-        "cross_template_agreement": sum(agreements) / len(agreements) if agreements else 0.0,
+        "action_entropy": sum(entropies) / len(entropies) if entropies else None,
+        "cross_template_agreement": sum(agreements) / len(agreements) if agreements else None,
     }
 
 

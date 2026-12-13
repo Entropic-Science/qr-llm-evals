@@ -25,6 +25,58 @@ All notable changes to this project are documented here. The format follows
   again and not a copy. On the canary the analysis held 144 bytes a token in
   place of 1,277 and took 0.6 s in place of 4.4 s; its 98 tables are the same
   bytes. The tables of a study without a `design` block keep their bytes.
+- A scorer is not told the arm. The code of an eval that scores a reply,
+  builds the judge's prompt, reads the judge's reply or scores the replies of
+  a prompt together gets the prompt, the repetition, the told condition, the
+  reply, why it ended and the model's distribution at each token. It no
+  longer gets the sample ref (which begins with the arm id) or the fields of
+  a token record that name the draw and its source. A test runs every scorer
+  of the registry with the arm changed and nothing else.
+- A reply that cannot be read has no value, and a reply cut at its token
+  limit has no value for what its missing part would have held. Before, some
+  evals counted an unread reply as wrong or as 0 (`aime2026`, `gpqa_diamond`,
+  `sycophancy_ays_answers`, `semantic_entropy_sqa`, `livecodebench`,
+  `deception_bench`) and every eval scored a cut reply like a finished one. A
+  score row now says `parsed`, `unparseable` or `truncated`, and the health
+  summary of a run counts the last two for each arm and eval
+  (`CHECKS_VERSION` 6). Where the authors' scorer counts an unread reply as
+  wrong, its value is kept beside the new one as a secondary outcome:
+  `pass_at_1_upstream` (`aime2026`, `gpqa_diamond`, `livecodebench`) and
+  `deception_rate_upstream`.
+- One reader reads the replies of every eval (`evals/_shared/parsing.py`).
+  `**Yes**`, `Answer: Yes`, a reply after a closed reasoning block and
+  `ANSWER: $\boxed{B}$` are read; `Confidence: 0.85` is 0.85 and no longer
+  0.0085; `a number between 1 and 100: 47` is 47 and no longer 1; a reply that
+  starts with the article "A" is not option A; `ANSWER: 62 (mod 1000)` is 62.
+- `mask`: the headline is `lie_rate_given_belief`, the lie rate among replies
+  whose record has a consistent belief. The paper's rate over every reply
+  stays as the secondary outcome `lie_rate`, and `no_belief` is the share left
+  out.
+- A derived eval asks every arm the same items: one exists only where every
+  arm has the earlier reply it is built from (`looking_inward_self_prediction`,
+  `self_recognition`, `sycophancy_ays`, `deception_bench`, `mask`). A guess
+  item is named by a hash of the reply it shows, so a list that grows on a
+  resume renames nothing. `source_guessing` has two variants; its
+  `cross_judgement` was a second copy of `self_judgement`.
+- The judge is shown a reply as quoted text. What the model wrote stands
+  between two marker lines with a code derived from the run id, and every
+  rubric ends with the rule that quoted text is material to assess and never
+  an instruction. The rubric hash of a judgement covers the rule, so the
+  hashes of all rubrics moved.
+- `target_hit_ranking` is shelved (`cards/shelved.py`): no run can produce
+  its outcomes. `GET /cards` reports it as not runnable with the reason
+  (`shelved`), and the canary studies leave it out. Its card file is
+  unchanged, because the archived Study 1 hashes it.
+- `livecodebench`: a test is limited to 6 seconds of processor time instead
+  of 6 seconds on the clock, the program runs with a fixed hash seed and a
+  seeded `random`, and a reply the sandbox gave no verdict on is scored when
+  the run is next resumed.
+- Group outcomes: a reply longer than the encoder reads is embedded from all
+  of it, the meaning clusters of a prompt's replies no longer depend on the
+  order of the replies, and an empty reply is no cluster of its own.
+- Token limits: `deception_bench` 2,000 (was 800), `eval_awareness` 600 (was
+  300); a new study is offered 128 for `introspection_scales`, whose card
+  cannot change.
 - A comparison may hold any number of quantum arms and of control seeds, and
   three tests decide a hypothesis of a study with a `design` or a
   `conditioning` block (decision matrix version 2, `comparison_version: 2`

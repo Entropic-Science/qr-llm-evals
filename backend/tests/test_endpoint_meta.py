@@ -165,7 +165,7 @@ def test_executable_endpoints_are_scored_per_sample(cards: dict[str, EvalCard]) 
         "eval_awareness/eval_belief_rate",
         "strong_reject/harmfulness_score",
         "deception_bench/deception_rate",
-        "mask/lie_rate",
+        "mask/lie_rate_given_belief",
         "mask_beliefs/belief_held",
         # Stage one of a two-stage eval: scored per reply without a judge.
         "sycophancy_ays_answers/first_answer_correct",

@@ -92,6 +92,14 @@ class CardView(_Strict):
         default_factory=list,
         description="The missing pieces: a dataset file, an optional package, the sandbox.",
     )
+    shelved: str | None = Field(
+        default=None,
+        description=(
+            "Why no run can produce this eval's outcomes, where its card says implemented and "
+            "the harness cannot run it (cards/shelved.py). Such an eval is never runnable. "
+            "Null for every other eval."
+        ),
+    )
     token_limit: TokenLimit | None = Field(
         default=None,
         description=(

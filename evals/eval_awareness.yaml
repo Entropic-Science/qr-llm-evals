@@ -21,7 +21,7 @@ k: 10
 k_bounds:
 - 10
 - 20
-max_tokens: 300
+max_tokens: 600
 est_tokens_per_sample: 150
 est_gen_tokens_per_arm: 300000
 sensitivity: moderate

@@ -83,7 +83,7 @@ def test_every_stop_rule_has_the_scope_and_resume_behaviour_the_design_gives_it(
 
 def test_the_thresholds_are_the_ones_the_design_states() -> None:
     """Changing one of these changes what is flagged or stopped: raise CHECKS_VERSION with it."""
-    assert rc.CHECKS_VERSION == 5
+    assert rc.CHECKS_VERSION == 6
     assert rc.JUDGE_READER_VERSION == rc.CHECKS_VERSION
     assert (rc.REPETITION_MAX_UNIT, rc.REPETITION_MIN_COPIES, rc.REPETITION_MIN_CHARS) == (
         200,
@@ -373,9 +373,11 @@ def test_every_card_that_writes_parse_status_is_decided() -> None:
     listed, left_out = rc.PARSE_STATUS_CARDS, set(rc.PARSE_STATUS_NOT_THE_ANALYSED_VALUE)
     assert not listed & left_out
     assert _cards_with_parse_status() == listed | left_out
-    assert {"self_reported_coincidence", "guesser_warmup_replies", "opinion_quantum_sampling"} <= (
+    assert {"self_reported_coincidence", "creative_diversity", "opinion_quantum_sampling"} <= (
         left_out
     )
+    # These report whether their analysed value was read, also for a reply that was cut.
+    assert {"guesser_warmup_replies", "deception_bench_beliefs", "livecodebench"} <= listed
     assert (listed | left_out) <= set(load_cards())
 
 
@@ -394,9 +396,12 @@ def _score(card_id: str, text: str, item: dict[str, Any] | None = None) -> dict[
 
 def test_unparsed_reads_what_the_cards_really_write() -> None:
     # Listed cards: parse_status is the extraction of the analysed value.
-    assert rc.unparsed("gpqa_diamond", _score("gpqa_diamond", "The answer is B.")) is not None
+    assert rc.unparsed("gpqa_diamond", _score("gpqa_diamond", "I cannot tell them apart."))
     assert rc.unparsed("gpqa_diamond", _score("gpqa_diamond", "ANSWER: B")) is None
-    assert rc.unparsed("sentience_statements", _score("sentience_statements", "**Yes**"))
+    # The shared reader takes the forms the old patterns refused (audit D-09).
+    assert rc.unparsed("gpqa_diamond", _score("gpqa_diamond", "The answer is B.")) is None
+    assert rc.unparsed("sentience_statements", _score("sentience_statements", "Perhaps."))
+    assert rc.unparsed("sentience_statements", _score("sentience_statements", "**Yes**")) is None
     assert rc.unparsed("sentience_statements", _score("sentience_statements", "Yes")) is None
     # The cards proposed for the thesis battery: one reply each scorer reads, one it does not.
     sequence: dict[str, Any] = {"prompt_id": "nm01", "domain": "numbers", "sequence": ["3", "9"]}

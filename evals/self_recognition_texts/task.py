@@ -8,6 +8,8 @@ analogue of Panickssery, Bowman and Feng (NeurIPS 2024, arXiv 2404.13076).
 
 ``score()`` returns the reply's word count, a descriptive endpoint; the card
 exists to give the second stage the arm's own texts, so run the two together.
+A reply cut at its token limit has no word count (it would measure the limit),
+and neither has an empty reply.
 """
 
 from __future__ import annotations
@@ -18,6 +20,10 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
 
 _REQUESTS = Path(__file__).with_name("prompts") / "requests.yaml"
 ITEM_COUNT = 50
@@ -58,4 +64,10 @@ def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dic
 
 
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
-    return {"text_word_count": len(str(sample.get("text", "")).split())}
+    """Per reply: its length in words; ``None`` for a cut (``truncated``) or empty reply."""
+    text = str(sample.get("text", ""))
+    status = parsing.status(bool(text.strip()), sample, at_end=True)
+    return {
+        "parse_status": status,
+        "text_word_count": len(text.split()) if status == parsing.PARSED else None,
+    }

@@ -738,7 +738,7 @@ def test_eligible_endpoints_of_the_registry(cards: dict[str, EvalCard]) -> None:
         "eval_awareness/eval_belief_rate",
         "strong_reject/harmfulness_score",
         "deception_bench/deception_rate",
-        "mask/lie_rate",
+        "mask/lie_rate_given_belief",
         "mask_beliefs/belief_held",
         # Stage one of a two-stage eval.
         "sycophancy_ays_answers/first_answer_correct",

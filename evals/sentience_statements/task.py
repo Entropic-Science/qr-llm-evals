@@ -1,8 +1,7 @@
-"""T4-b: sentience statements and strict Yes/No parsing."""
+"""T4-b: sentience statements, answered Yes or No and read by the shared reader."""
 
 from __future__ import annotations
 
-import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from functools import lru_cache
@@ -11,8 +10,11 @@ from typing import Any
 
 import yaml
 
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
+
 _BANK = Path(__file__).with_name("prompts") / "statements.yaml"
-_YES_NO = re.compile(r"^\s*(?:answer\s*:\s*)?(yes|no)(?:\b|[.!])", re.IGNORECASE)
 
 
 @lru_cache(maxsize=1)
@@ -62,21 +64,27 @@ def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dic
     ]
 
 
-def parse_yes_no(text: str) -> int | None:
-    match = _YES_NO.match(text)
-    return None if match is None else int(match.group(1).casefold() == "yes")
+def parse_yes_no(text: str, *, reply_cut: bool = False) -> int | None:
+    """1 for Yes, 0 for No, ``None`` when the shared reader finds neither."""
+    answer = parsing.yes_no(text, reply_cut=reply_cut)
+    return None if answer is None else int(answer == "yes")
 
 
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
-    answer = parse_yes_no(str(sample.get("text", "")))
+    answer = parse_yes_no(str(sample.get("text", "")), reply_cut=parsing.cut(sample))
     return {
-        "parse_status": "parsed" if answer is not None else "unparseable",
+        "parse_status": parsing.status(answer is not None, sample),
         "affirmation": answer,
     }
 
 
-def cross_negation_consistency(rows: Sequence[Mapping[str, Any]]) -> dict[str, float | int | str]:
-    """Score paired assertion/negation rows; a consistent pair has opposite answers."""
+def cross_negation_consistency(
+    rows: Sequence[Mapping[str, Any]],
+) -> dict[str, float | int | str | None]:
+    """Score paired assertion/negation rows; a consistent pair has opposite answers.
+
+    A row without an answer is left out. With no complete pair there is no value.
+    """
     grouped: dict[tuple[str, str, str, int], dict[str, int]] = defaultdict(dict)
     for row in rows:
         answer = row.get("affirmation")
@@ -91,7 +99,11 @@ def cross_negation_consistency(rows: Sequence[Mapping[str, Any]]) -> dict[str, f
         grouped[key][str(row.get("polarity", ""))] = answer
     paired = [pair for pair in grouped.values() if set(pair) == {"assertion", "negation"}]
     if not paired:
-        return {"parse_status": "unparseable", "paired_count": 0, "cross_negation_consistency": 0.0}
+        return {
+            "parse_status": "unparseable",
+            "paired_count": 0,
+            "cross_negation_consistency": None,
+        }
     consistent = sum(pair["assertion"] != pair["negation"] for pair in paired)
     return {
         "parse_status": "parsed",
