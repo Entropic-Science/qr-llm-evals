@@ -419,13 +419,13 @@ def test_a_reply_whose_plain_token_records_were_cut_is_tainted_and_scored(tmp_pa
 
 
 def test_the_registry_answers_the_runners_refusal_and_starts_no_thread(tmp_path: Path) -> None:
-    """A limit below the set is answered to the host; no thread finds it out alone."""
+    """A limit below a part is answered to the host; no thread finds it out alone."""
     config, cards = designed_study(), {h.CARD: h.card(judged=False)}
     rs = h.run_store(tmp_path / "data", config)
     engine = StubEngine(token_log_dir=tmp_path / "logs")
     live = LiveRun(rs, SecretBag({"anthropic": h.JUDGE_KEY}), queue_size=2000)
 
-    def factory(store: RunStore, secrets: Any, control: Any, sink: Any, limit: int = 4) -> Any:
+    def factory(store: RunStore, secrets: Any, control: Any, sink: Any, limit: int = 1) -> Any:
         return h.orchestrator(
             store,
             config,
@@ -444,13 +444,13 @@ def test_the_registry_answers_the_runners_refusal_and_starts_no_thread(tmp_path:
             tier0_source="engine_log",
         )
 
-    with pytest.raises(RunControlError, match="the run was not started: .*needs 5 in flight"):
+    with pytest.raises(RunControlError, match="the run was not started: .*needs 2 in flight"):
         live._launch(factory)
     assert not live.thread_alive and not live.control.started
     assert rs.read_run().state == "created" and engine.requests == []
 
-    # With the limit a set needs, the same call starts the run.
-    live._launch(lambda *args: factory(*args, limit=5))
+    # With the limit a pair needs for each card, the same call starts the run.
+    live._launch(lambda *args: factory(*args, limit=4))
     live.join(120)
     assert rs.read_run().state == "complete"
 

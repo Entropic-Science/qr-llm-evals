@@ -344,16 +344,28 @@ def test_another_window_makes_the_raw_arm_unavailable(tmp_path: Path) -> None:
 
 
 def test_max_inflight_below_what_a_matched_set_needs_is_said_in_the_report(tmp_path: Path) -> None:
+    """One quantum arm and two controls under the pair rule: a set is one part of three."""
     engine = StubEngine(n_tokens=8, token_log_dir=tmp_path)
     report = _run(_aes_study(), engine, tmp_path, max_inflight=2)
     assert len(report.warnings) == 1
+    assert report.warnings[0].startswith("a run of this study will not start: the limit on")
     assert "(QR_EVALS_MAX_INFLIGHT) is 2" in report.warnings[0]
-    assert "a matched set of this study's 3 arms needs 3 in flight" in report.warnings[0]
+    assert (
+        "the largest part of a matched set of this study's 3 arms needs 3 in flight"
+        in report.warnings[0]
+    )
     assert all(a.available for a in report.arms.values())
 
+    # One part at a time: the run starts, and the report says that a card stands idle.
     engine = StubEngine(n_tokens=8, token_log_dir=tmp_path)
     report = _run(_aes_study(), engine, tmp_path, max_inflight=3)
-    assert report.warnings == []
+    (advice,) = report.warnings
+    assert "will not start" not in advice and "the run is valid and slower" in advice
+    assert "1 of the entropy server's 2 cards stands idle" in advice and "to 6 or more" in advice
+
+    # A part for each card: nothing to say.
+    engine = StubEngine(n_tokens=8, token_log_dir=tmp_path)
+    assert _run(_aes_study(), engine, tmp_path, max_inflight=6).warnings == []
 
 
 # ── the report on disk ───────────────────────────────────────────────────────
@@ -438,13 +450,17 @@ def test_the_report_says_when_the_limit_does_not_carry_a_matched_set(tmp_path: P
     quantum = [{**QRNG, "id": f"qrng_{name}"} for name in "abc"]
     study = _study([*quantum, _uniform(1), _uniform(7), _uniform(42)], {"mode": "aes128"})
     engine = StubEngine(n_tokens=8, token_log_dir=tmp_path)
-    # Three controls and two of the three quantum arms, one for each card: five.
-    below = _run(study, engine, tmp_path, max_inflight=4)
+    # The pair rule: a quantum arm and a control start together, so a part needs two.
+    below = _run(study, engine, tmp_path, max_inflight=1)
     (warning,) = below.warnings
     assert warning.startswith("a run of this study will not start: the limit on requests")
-    assert "is 4" in warning and "needs 5 in flight" in warning and "to 5 or more" in warning
-    assert _run(study, engine, tmp_path, max_inflight=5).warnings == []
-    # Six arms are not asked for: the third quantum arm of a set waits for a card.
+    assert "is 1" in warning and "needs 2 in flight" in warning and "to 4 or more" in warning
+    # Two or three carry one pair: the run starts, and one card stands idle.
+    (advice,) = _run(study, engine, tmp_path, max_inflight=3).warnings
+    assert "will not start" not in advice and "valid and slower" in advice
+    assert "to 4 or more" in advice
+    # A pair for each card, and nothing is said. Six arms are never asked for.
+    assert _run(study, engine, tmp_path, max_inflight=4).warnings == []
     assert _run(study, engine, tmp_path, max_inflight=None).warnings == []
 
 

@@ -362,7 +362,7 @@ def test_thousands_of_sets_with_uneven_replies_keep_every_limit(
 
 @pytest.mark.parametrize(
     ("quantum", "controls", "sets", "floor"),
-    [(3, 3, 80, 0.9), (1, 1, 240, 0.9)],
+    [(3, 3, 30, 0.85), (1, 1, 90, 0.85)],
     ids=["three-and-three", "one-and-one"],
 )
 def test_the_cards_are_kept_busy_whatever_the_reply_lengths(
@@ -371,13 +371,15 @@ def test_the_cards_are_kept_busy_whatever_the_reply_lengths(
     """Replies of lognormal length, standard deviation equal to the mean, at a limit of six.
 
     The simulation of the rule gives 98% of the two cards' time in use
-    (``pair-rule-design.md``). Here the replies are threads, so starting one
-    costs a part of a millisecond of a card's time; the floor leaves room for
-    a busy machine. The same lengths under sets and waves, worked out below
-    from the lengths alone, leave the cards idle far more.
+    (``docs/ANALYSIS_PLAN.md``, "The interleaved schedule"). Here the replies
+    are threads, so starting one costs a part of a millisecond of a card's
+    time, and more on a busy machine; the replies are long (40 ms on average)
+    and the floor low so that this cannot decide the test. The same lengths
+    under sets and waves, worked out below from the lengths alone, leave the
+    cards idle far more.
     """
     line = _line(quantum, controls, sets)
-    lengths = _lengths(11, 0.012, 1.0)
+    lengths = _lengths(11, 0.04, 1.0)
     flight = Flight(lengths)
     feeder, _, _, _ = _feeder(flight, 6)
     feeder.run(line)
