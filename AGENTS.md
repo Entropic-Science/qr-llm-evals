@@ -58,12 +58,58 @@ re-implement a field in a view.
 
 ```
 config, client, keys, cards, models,  layer 0: no internal imports except config
-accounts
+accounts, assets
 tier0, store, prereg, notify          layer 1
-runner, inspect_bridge, supervised    layer 2
-analysis                              layer 2: imports store/cards/tier0 only; analysis.stats is a leaf
+runner, inspect_bridge, supervised,   layer 2
+readiness
+analysis                              layer 2: imports store/cards/tier0/assets only; analysis.stats is a leaf
 api                                   top: nothing imports api
+entrypoint.py, preflight.py           process entry points: may import anything
+hashing.py, sample_refs.py,           root modules: import nothing of the harness, so every layer may
+records.py, logging_utils.py          import them
 ```
+
+Shared helpers have one definition each, and `backend/tests/test_shared_helpers.py`
+fails when a module keeps a copy of its own:
+
+```
+hashing.py                  sha256_hex, canonical_json and canonical_sha256 (sorted keys, no whitespace;
+                            a caller states ensure_ascii and allow_nan, because the envelope escapes and
+                            the messages of a request allow NaN, and every such hash is pinned),
+                            normalize_lf and text_sha256 (a document is hashed over its LF bytes)
+sample_refs.py              the sample reference <arm>/<card>/<prompt>/<epoch>[/<told>]: the strict
+                            parse_sample_ref, and arm_of and cell_of for code that only places a record
+records.py                  stored_form: the one reader of OMIT_WHEN_EMPTY. It is what a file holds
+                            (store.artifacts.dump_row) and what a pre-registration prints of a readiness
+                            report. model_dump() keeps every field, and the API answers with that
+cards/result_checks.py      COMPLETED_FINISH_REASONS, the finish reasons of a completed reply
+store/artifacts.py          iter_card_dirs and iter_completed_generations: the walk over
+                            arms/<arm>/cards/<eval>/ that every reader of a whole run starts from
+```
+
+A module over about 850 lines is split by job when the cut is a move of
+whole definitions. The cuts so far:
+
+```
+runner/sample.py            what the orchestrator hands around for one reply: SampleJob, SampleOutcome,
+                            TokenFallback, DispatchHooks and the small readers of a request
+runner/entropy_probe.py     EntropyProbe and EntropyStatus (GET /health/entropy of the engine)
+runner/config.py            RunnerConfig, the runner's process-level settings (not config.py, which
+                            reads the environment)
+runner/orchestrator.py      the Orchestrator class; it passes the names above on, so
+                            `from qr_llm_evals.runner.orchestrator import RunnerConfig` still works
+analysis/data.py            AnalysisData and load_data: the stored files of a run as the analysis reads
+                            them; analysis/endpoints.py computes every table from that object
+prereg/entropy_text.py      the paragraphs of a pre-registration about the draw, the conditioning, the
+                            two cards, the schedule and the seeds; prereg/render.py renders the document
+```
+
+Several web tests read a backend source file by its path and look for a
+sentence or a line of code in it (`grep -rn readFileSync apps/web/src` lists
+them: `runner/orchestrator.py`, `prereg/render.py`, `cards/result_checks.py`,
+`models/schema.py`, `cards/design.py`, `store/health.py` and others). Moving a
+definition out of such a file can fail the `web` row of the gate, so run it
+after a move.
 
 Where the designed-study modules sit:
 
@@ -279,8 +325,9 @@ tier0/table.py              layer 1, numpy only: TokenTable, the token records a
                             compares the two). A slice shares its table's arrays
 tier0/endpoints.py          every measurement takes a table, or records that it turns into one, and
                             computes on the columns
-analysis/endpoints.py       load_data builds one table for each arm; an eval's records are a slice
-                            of it, and _pooled gives the whole stream of an arm without a copy
+analysis/data.py            load_data builds one table for each arm; an eval's records are a slice
+                            of it
+analysis/endpoints.py       _pooled gives the whole stream of an arm without a copy
 ```
 
 A measurement on token records reads columns (`table.column(name)`,

@@ -114,11 +114,10 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Protocol
+from typing import Any
 
 import httpx
 
@@ -130,16 +129,14 @@ from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.client.cancel import CancelToken
 from qr_llm_evals.client.idle import EngineFreezeProbe, FrozenProbe, IdleRule
 from qr_llm_evals.client.openai_client import (
-    DEFAULT_TIMEOUT_S,
     Completion,
     OpenAIClient,
     UpstreamError,
 )
 from qr_llm_evals.client.profiles import ProviderTarget, target_for
-from qr_llm_evals.client.sse import ChatChunk, MalformedFrameError
+from qr_llm_evals.client.sse import MalformedFrameError
 from qr_llm_evals.keys.secrets import SecretBag
 from qr_llm_evals.models.envelope import (
-    TOP_LOGPROBS,
     EnvelopeError,
     SampleContext,
     attempt_request_id,
@@ -151,12 +148,19 @@ from qr_llm_evals.models.envelope import (
 from qr_llm_evals.models.provenance import provenance_fields
 from qr_llm_evals.models.providers import profile_for
 from qr_llm_evals.models.schema import Arm, CardOverrides, ModelRef, StudyConfig
+from qr_llm_evals.runner.config import RunnerConfig
 from qr_llm_evals.runner.control import (
     CardGate,
     CardPlace,
     RunControl,
     RunControlError,
     WaveStart,
+)
+from qr_llm_evals.runner.entropy_probe import (
+    ENTROPY_HEALTH_PATH,
+    EntropyProbe,
+    EntropyStatus,
+    _probe_bad,
 )
 from qr_llm_evals.runner.events import EventSink, NullEventSink, RunEvent
 from qr_llm_evals.runner.group_phase import GroupPhase, card_plans
@@ -169,6 +173,25 @@ from qr_llm_evals.runner.judge_phase import (
 )
 from qr_llm_evals.runner.progress import ProgressTracker
 from qr_llm_evals.runner.repair import RepairContext, repair_torn, scored_refs
+from qr_llm_evals.runner.sample import (
+    DELTA_MIN_INTERVAL_S,
+    Clock,
+    DispatchHooks,
+    Perf,
+    SampleJob,
+    SampleOutcome,
+    TokenFallback,
+    WindowTagger,
+    _asked_for_token_log,
+    _default_tagger,
+    _DeltaCoalescer,
+    _entropy_devices,
+    _log_id,
+    _qr_overrides,
+    _wait_for_file,
+    request_class_of,
+    sample_tps,
+)
 from qr_llm_evals.runner.scoring import TASK_SCORER, score_reply
 from qr_llm_evals.runner.tasks import (
     LoadedTask,
@@ -193,7 +216,6 @@ from qr_llm_evals.store.schema import (
     RunState,
     Taint,
     Timing,
-    ToldCondition,
     Usage,
 )
 from qr_llm_evals.store.store import RunStore
@@ -210,9 +232,6 @@ from qr_llm_evals.tier0.schema import Tier0Record
 
 logger = logging.getLogger("qr_llm_evals.runner")
 
-ENTROPY_HEALTH_PATH = "/health/entropy"
-#: ``sample.delta`` events are coalesced to at most this rate per stream (spec §4.8).
-DELTA_MIN_INTERVAL_S = 0.05
 #: Seconds between two writes of the counters to ``run.json`` while generating.
 PROGRESS_SAVE_INTERVAL_S = 30.0
 #: A flag's detail is harness-written and short; the record refuses more.
@@ -220,32 +239,6 @@ FLAG_DETAIL_MAX = 300
 #: Seconds a job waits for a card or a free request before it looks again at
 #: whether the run was paused, stopped or aborted.
 DISPATCH_POLL_S = 0.05
-
-Clock = Callable[[], datetime]
-Perf = Callable[[], float]
-#: Supervised-mode hook: ``(job) -> (window, session_id)`` evaluated at dispatch.
-WindowTagger = Callable[["SampleJob"], tuple[GenerationWindow, str | None]]
-
-
-def _default_tagger(job: SampleJob) -> tuple[GenerationWindow, str | None]:
-    return "unsupervised", None
-
-
-def request_class_of(window: GenerationWindow) -> str:
-    """``qr_request_class`` of a sample (spec 7.2, R46).
-
-    A sample of a supervised session window is watched by a person, so it is
-    ``interactive`` and is never frozen; every other sample is ``research``.
-    """
-    return "research" if window == "unsupervised" else "interactive"
-
-
-def sample_tps(tokens: int | None, elapsed_s: float, frozen_s: float = 0.0) -> float | None:
-    """Tokens per second of a reply, without the time the engine kept it frozen."""
-    active = elapsed_s - max(0.0, frozen_s)
-    if active <= 0 or not tokens:
-        return None
-    return tokens / active
 
 
 class StartRefused(RunControlError):
@@ -267,240 +260,6 @@ class CheckStopped(RunControlError):
     Raised into the Inspect bridge, which closes its child process and keeps
     every artifact. The orchestrator turns it into a pause, never an abort.
     """
-
-
-@dataclass(frozen=True, slots=True)
-class RunnerConfig:
-    """The process-level knobs the runner needs (from ``Settings`` + readiness)."""
-
-    vllm_origin: str
-    max_inflight: int = 3
-    priority: int = 0
-    token_log_dir: str | None = None
-    #: How long to wait for a sample's engine token log before using API logprobs.
-    token_log_wait_s: float = 0.5
-    determinism_tier: str = "none"
-    repo_root: Path | None = None
-    #: Per-token ``top_logprobs`` depth (``Settings.top_logprobs``); not a hard 20.
-    top_logprobs: int = TOP_LOGPROBS
-    #: Worker processes of the group phase (``Settings.group_workers``). 0 computes the
-    #: group values in the run's own thread.
-    group_workers: int = 0
-    #: Judge calls under way at a time (``Settings.judge_concurrency``). The order in
-    #: which replies are judged and stored is the schedule's whatever this is.
-    judge_concurrency: int = 1
-    #: How long an engine stream may stay silent before the engine is asked
-    #: whether it froze the reply (spec 7.6); the client's read timeout.
-    stream_idle_s: float = DEFAULT_TIMEOUT_S
-    #: The longest freeze waited out (``QR_EVALS_FREEZE_MAX_S``); 0 = no limit.
-    freeze_max_s: float = 0.0
-    #: Start a run that is generated in matched sets although ``max_inflight`` is
-    #: below what one set needs, so that its arms go out one after another. For a
-    #: test that wants one request at a time, and for nothing else: the arms of
-    #: such a run do not start together, which is what a pre-registration says
-    #: they do. The service never sets it and no environment variable reaches it.
-    allow_split_sets: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class EntropyStatus:
-    rpc_ok: bool
-    currently_degraded: bool
-    fallback_count: int
-    source_type: str | None = None
-
-
-class EntropyProbe:
-    """``GET /health/entropy`` on the shared engine; ``None`` when unreachable."""
-
-    def __init__(
-        self, origin: str, *, transport: httpx.BaseTransport | None = None, timeout: float = 2.0
-    ) -> None:
-        self.url = origin.rstrip("/") + ENTROPY_HEALTH_PATH
-        self._transport = transport
-        self._timeout = timeout
-
-    def probe(self) -> EntropyStatus | None:
-        try:
-            with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
-                resp = client.get(self.url)
-            if resp.status_code >= 400:
-                return None
-            data = resp.json()
-        except (httpx.HTTPError, ValueError):
-            return None
-        if not isinstance(data, dict):
-            return None
-        sampler = data.get("sampler")
-        sampler = sampler if isinstance(sampler, dict) else {}
-        # Deployed qr-sampler uses last_source_used and nested sampler health.
-        source = data.get("last_source_used") or data.get("source_type")
-        return EntropyStatus(
-            rpc_ok=bool(data.get("rpc_ok", True)),
-            currently_degraded=bool(
-                data.get("currently_degraded", False) or sampler.get("currently_degraded", False)
-            ),
-            fallback_count=int(data.get("fallback_count", 0) or 0),
-            source_type=None if source is None else str(source),
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class SampleJob:
-    arm: Arm
-    model: ModelRef
-    card: EvalCard
-    task: LoadedTask
-    item: dict[str, Any]
-    epoch: int
-    told: ToldCondition | None
-    ctx: SampleContext
-
-    @property
-    def sample_ref(self) -> str:
-        return self.ctx.sample_ref(self.arm.id)
-
-
-@dataclass(slots=True)
-class SampleOutcome:
-    finish_reason: FinishReason
-    completed: bool
-    aborted: bool
-    taints: list[Taint] = field(default_factory=list)
-    generation: GenerationRow | None = None
-    #: What the result checks found. A flag excludes nothing.
-    flags: list[ResultFlag] = field(default_factory=list)
-    #: The harness's own name for why the sample did not complete, or why its
-    #: scorer failed: an HTTP status or a class name, never upstream text.
-    cause: str | None = None
-    #: The reply completed and the fallback rule set it aside: ``generation`` is the
-    #: row that was kept apart, and the sample has no reply yet.
-    set_aside: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class TokenFallback:
-    """What a reply's token records say about its entropy source, and what follows from it."""
-
-    #: Tokens that were not drawn from the arm's source; the provenance records it.
-    off_source: int
-    #: The same as a share of the reply's token records. ``None`` without a token
-    #: off the source, and for a run that does not go by the fallback rule.
-    share: float | None = None
-    #: The fallback rule's verdict; ``None`` where the rule does not apply (a reply
-    #: that did not complete or has no token records of the engine, an older run).
-    verdict: rc.FallbackVerdict | None = None
-
-
-class DispatchHooks(Protocol):
-    """Top-layer admission policy; None means wait without consuming engine capacity."""
-
-    def admit(self, job: SampleJob) -> tuple[GenerationWindow, str | None] | None: ...
-
-    def finished(self, job: SampleJob, outcome: SampleOutcome | None) -> None: ...
-
-    def stopped(self) -> None:
-        """A result check stopped the run: end what depends on it, as a host pause would."""
-        ...
-
-
-class _DeltaCoalescer:
-    """Buffers ``sample.delta`` text/thinking and flushes at ≤ 1/``DELTA_MIN_INTERVAL_S`` Hz."""
-
-    def __init__(self, emit: Callable[[RunEvent], None], sample_ref: str, perf: Perf) -> None:
-        self._emit = emit
-        self._ref = sample_ref
-        self._perf = perf
-        self._text: list[str] = []
-        self._thinking: list[str] = []
-        self._last = perf()
-        self.first_token_at: datetime | None = None
-
-    def absorb(self, chunk: ChatChunk, clock: Clock) -> None:
-        if chunk.is_control:
-            return
-        if self.first_token_at is None:
-            self.first_token_at = clock()
-        if chunk.delta_text:
-            self._text.append(chunk.delta_text)
-        if chunk.delta_thinking:
-            self._thinking.append(chunk.delta_thinking)
-        now = self._perf()
-        if now - self._last >= DELTA_MIN_INTERVAL_S:
-            self.flush(now)
-
-    def flush(self, now: float | None = None) -> None:
-        if not self._text and not self._thinking:
-            return
-        data: dict[str, Any] = {"sample_ref": self._ref}
-        if self._text:
-            data["text"] = "".join(self._text)
-        if self._thinking:
-            data["thinking"] = "".join(self._thinking)
-        self._text.clear()
-        self._thinking.clear()
-        self._last = now if now is not None else self._perf()
-        self._emit(RunEvent("sample.delta", data))
-
-
-def _qr_overrides(card: EvalCard, item: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Card-level ``task_args.qr_overrides`` merged with an item's own ``qr_overrides``.
-
-    An item may set sampling knobs for itself (the thesis's guesser warm-up asks for
-    temperature 0.5 and 1.5 replies within one card). Both pass through
-    :func:`~qr_llm_evals.models.envelope.validate_overrides`, so neither can touch the
-    source, seed, amplifier or any key the harness owns.
-    """
-    merged = {
-        **dict(card.task_args.get("qr_overrides") or {}),
-        **dict(item.get("qr_overrides") or {}),
-    }
-    return merged or None
-
-
-def _wait_for_file(path: Path, timeout_s: float) -> bool:
-    """True once ``path`` exists, polling for at most ``timeout_s`` seconds."""
-    deadline = time.monotonic() + max(0.0, timeout_s)
-    while not path.is_file():
-        if time.monotonic() >= deadline:
-            return False
-        time.sleep(0.02)
-    return True
-
-
-def _entropy_devices(records: Sequence[Tier0Record]) -> list[str] | None:
-    """The distinct cards or controls that served the sample, in order of first use."""
-    seen: dict[str, None] = {}
-    for record in records:
-        if record.entropy_device is not None:
-            seen.setdefault(record.entropy_device, None)
-    return list(seen) or None
-
-
-def _asked_for_token_log(body: Mapping[str, Any]) -> bool:
-    """True when this request asked the engine for its per-token log.
-
-    Only a qr-server arm that is not greedy asks. Deciding from the request,
-    not from the deployment setting, keeps a greedy or provider arm from being
-    flagged for a log it never asked for.
-    """
-    xargs = body.get("vllm_xargs")
-    return isinstance(xargs, Mapping) and xargs.get("qr_token_log") is True
-
-
-def _log_id(body: Mapping[str, Any], job: SampleJob) -> str:
-    """The id the engine names this request's token log after.
-
-    The sample's join key, except for a reply generated in place of one that
-    was set aside (``models.envelope.attempt_request_id``).
-    """
-    xargs = body.get("vllm_xargs")
-    sent = xargs.get("qr_request_id") if isinstance(xargs, Mapping) else None
-    return sent if isinstance(sent, str) and sent else job.sample_ref
-
-
-def _probe_bad(status: EntropyStatus | None) -> bool:
-    return status is None or status.currently_degraded or not status.rpc_ok
 
 
 class Orchestrator:
