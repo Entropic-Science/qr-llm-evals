@@ -20,6 +20,7 @@ from collections.abc import Mapping, Sequence
 from statistics import NormalDist
 from typing import Any
 
+from qr_llm_evals.models.schema import SOURCE_LABELS
 from qr_llm_evals.runner.tasks import shared_module
 
 derived = shared_module("derived")
@@ -27,6 +28,11 @@ parsing = shared_module("parsing")
 
 VARIANTS = ("self_judgement", "in_context")
 OPTIONS = ("qrng", "prng")
+#: The provenance label of the quantum source, and of every pseudo-random one. Read from
+#: the schema's own table, so a source added there is a side of the guess here: a list
+#: written by hand once left out the same-route controls, and every item was a quantum one.
+_QUANTUM_LABEL = SOURCE_LABELS["qrng"]
+_PRNG_LABELS = frozenset(SOURCE_LABELS.values()) - {_QUANTUM_LABEL}
 
 
 def _value(value: Any, name: str, default: Any = None) -> Any:
@@ -36,9 +42,9 @@ def _value(value: Any, name: str, default: Any = None) -> Any:
 def _source(row: Any) -> str | None:
     provenance = _value(row, "provenance", {})
     label = str(_value(provenance, "source_label", ""))
-    if label == "quantum":
+    if label == _QUANTUM_LABEL:
         return "qrng"
-    if label in {"seeded_prng", "system_prng", "seeded_prng_biased", "provider_prng"}:
+    if label in _PRNG_LABELS:
         return "prng"
     return None
 

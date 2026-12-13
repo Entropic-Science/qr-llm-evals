@@ -75,6 +75,48 @@ def test_source_guessing_builds_both_variants_from_stub_store(tmp_path: Path) ->
     assert endpoint["guess_accuracy"] == 1.0
 
 
+def test_source_guessing_takes_the_replies_of_every_pseudo_random_source(tmp_path: Path) -> None:
+    """The same-route controls of a study that registers its entropy were not in the list of
+    labels the eval knew, so their replies were dropped and every item showed a quantum reply:
+    a guesser that always said QRNG scored 1.0."""
+    from qr_llm_evals.models.schema import SOURCE_LABELS
+
+    task = _module("source_guessing")
+    for source, label in SOURCE_LABELS.items():
+        if source == "qrng":
+            continue
+        store = StubDerivedStore(tmp_path)
+        store._rows[("q", "creative_diversity")] = [
+            SimpleNamespace(
+                sample_ref="q/creative/p/0",
+                output="A blue orchard.",
+                finish_reason="stop",
+                provenance=SimpleNamespace(source_label="quantum"),
+            )
+        ]
+        store._rows[("c", "creative_diversity")] = [
+            SimpleNamespace(
+                sample_ref="c/creative/p/0",
+                output="A red harbour.",
+                finish_reason="stop",
+                provenance=SimpleNamespace(source_label=label),
+            )
+        ]
+        items = task.build_items(store, ["q", "c"])
+        assert sorted(item["source"] for item in items) == ["prng", "prng", "qrng", "qrng"], label
+    # A reply without a known label (a greedy arm writes none) is no side of the guess.
+    store = StubDerivedStore(tmp_path)
+    store._rows[("g", "creative_diversity")] = [
+        SimpleNamespace(
+            sample_ref="g/creative/p/0",
+            output="A grey field.",
+            finish_reason="stop",
+            provenance=SimpleNamespace(source_label=""),
+        )
+    ]
+    assert task.build_items(store, ["g"]) == []
+
+
 def test_target_judge_order_is_randomised_and_seed_recorded(tmp_path: Path) -> None:
     store = StubDerivedStore(tmp_path)
     store.run_dir.sessions_dir.mkdir(parents=True)
