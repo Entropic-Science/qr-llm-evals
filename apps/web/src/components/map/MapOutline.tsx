@@ -188,7 +188,7 @@ export function MapOutline({ heading, ...tools }: MapOutlineProps) {
         {shared.length > 0 ? <ul className="map-outline__list">
           {shared.map((node) => <Entry key={node.id} tools={tools} node={node} />)}
         </ul> : null}
-        {/* A study on the fixed Study 1 plan has tests the map does not draw: nothing is said of their verdicts. */}
+        {/* A study without a design has tests the map does not draw: nothing is said of their verdicts. */}
         {aside.length > 0 ? <Fold summary={graph.legacy ? `${aside.length} more` : `${aside.length} more, reported without a verdict`} nodes={aside} opened={openedIn(aside, tools)}>
           {aside.map((node) => <Entry key={node.id} tools={tools} node={node} />)}
         </Fold> : null}

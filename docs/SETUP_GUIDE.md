@@ -844,9 +844,18 @@ the launch; a warning does not.
    starts at its recommended value. Below the choices the step shows what
    they add up to: one card per generated hypothesis with the verdicts it can
    end with, a sample-size table, and, folded, the rules the harness fixes.
-   A study file without a `design` block shows the built-in Study 1 plan
-   here with a "Declare a design" button; until it is pressed the study
-   keeps that plan. Declaring a design adds the design block and changes
+   A study file without a `design` block shows here which plan it is
+   analysed on, with a "Declare a design" button; until it is pressed the
+   study keeps that plan. There are two such plans. A file with neither a
+   `design` nor a `conditioning` block is on the fixed Study 1 plan. A file
+   with a `conditioning` block and no `design` block (the thesis template
+   `studies/thesis_prompt_or_physics/study.yaml` is one) is on the built-in
+   plan: the outcomes and corrections of the Study 1 plan, with all the
+   quantum arms of a comparison tested together against all its controls.
+   For such a file the step, the study map and the load report name the
+   built-in plan and say how many quantum arms and controls it found; it
+   resolves no hypothesis to a verdict and makes no check of replicate arms
+   until a design is declared. Declaring a design adds the design block and changes
    nothing else: prompts, repetitions and arms stay as they are. Where an
    eval's repetitions are then too few for an outcome that decides the
    study, the mark beside them says so and "Use recommended" sets the k that

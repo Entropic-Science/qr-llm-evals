@@ -12,6 +12,7 @@ import { REFERENCE_EFFECT } from "./power";
 import { DEFAULT_SEEDS, EPSILON_LEVELS, controlsOf, hasSameRouteControls, pathOf, rosterFromArms, serverDrawn } from "./roster";
 import { itemsCeiling, itemsWithin } from "./estimates";
 import { shelvedReason } from "./shelved";
+import { builtInPlanText } from "./study-plan";
 import { TOKEN_LIMIT_PATH, tokenLimitFor } from "./token-limits";
 
 // What stops a draft from being registered, and what weakens it.
@@ -519,7 +520,8 @@ function design(
   // What the study would be given by default. A problem offers it only where it differs from what is there.
   const alternative = recommendDesign(config, cards);
   if (block === null || block === undefined) {
-    add("design.legacy_plan", "warning", "This draft uses the fixed Study 1 plan.", "family",
+    // Which plan that is depends on the conditioning block.
+    add("design.legacy_plan", "warning", builtInPlanText(config)!.uses, "family",
       alternative === null ? undefined : { label: "Declare a design", apply: declareDesign });
     return;
   }

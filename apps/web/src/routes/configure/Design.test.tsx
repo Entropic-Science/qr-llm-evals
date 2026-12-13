@@ -3,6 +3,7 @@ import { afterEach, vi } from "vitest";
 import studyOneJson from "../../../../../packages/contracts/fixtures/study1.json";
 import { api } from "../../lib/api";
 import { CONFIG_STORAGE_KEY, parseStudyConfig, type WizardStudyConfig } from "../../lib/config-store";
+import { fixtureCase } from "../../lib/map/test-fixtures";
 import { clearSession } from "../../lib/session";
 import { Configure } from "./index";
 
@@ -233,6 +234,12 @@ describe("a study without a design block", () => {
     open("Design");
     expect(panels(container)).toEqual(["claim", "expectations"]);
     expect(screen.getByText(/^Until a design is declared, the built-in Study 1 plan applies\./)).toBeInTheDocument();
+    // Study 1 has no conditioning block: every word of the note is what it always was.
+    expect(container.querySelector(".design-note")).toHaveAttribute("data-plan", "fixed");
+    expect(container.querySelector(".design-note")!.textContent!.replace(/\s+/g, " ").trim()).toBe(
+      "Until a design is declared, the built-in Study 1 plan applies. Its hypotheses, outcomes and tests are fixed by the harness and cannot be edited here; "
+      + "it resolves no hypothesis to a verdict, and no sample size is rated for it. Declaring a design starts every choice at its recommended value.",
+    );
     expect(container.querySelector(".hypothesis-card")).toBeNull();
     expect(container.querySelector(".sample-size")).toBeNull();
     expect(container.querySelector(".fixed-rules")).toBeNull();
@@ -247,5 +254,32 @@ describe("a study without a design block", () => {
     expect(container.querySelectorAll(".hypothesis-card")).toHaveLength(3);
     expect(container.querySelector(".fixed-rules")).not.toBeNull();
     await waitFor(() => expect(saved().design).toMatchObject({ claim: "difference", alpha: 0.05 }));
+  });
+
+  it("says which plan a study with a conditioning block is on, and what that plan does with its arms", () => {
+    // The shape of the thesis template: three quantum arms, three same-route controls, AES-conditioned, no design.
+    const study = fixtureCase("three_quantum_arms_no_design").config;
+    window.localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(study));
+    const { container } = render(<Configure />);
+    open("Design");
+    expect(panels(container)).toEqual(["claim", "expectations"]);
+    const note = container.querySelector(".design-note")!;
+    expect(note).toHaveAttribute("data-plan", "symmetric");
+    expect(note.textContent!.replace(/\s+/g, " ").trim()).toBe(
+      "Until a design is declared, the built-in plan applies: the outcomes and corrections of the Study 1 plan, with all the quantum arms of a comparison tested together against all its controls. "
+      + "Its hypotheses, outcomes and tests are fixed by the harness and cannot be edited here; it resolves no hypothesis to a verdict, and no sample size is rated for it. "
+      + "Here that is 3 quantum arms against 3 controls. "
+      + "3 pairs of control seeds and 3 pairs of quantum arms are reported beside that test; the check of replicate arms belongs to a design and is not made. "
+      + "Declaring a design starts every choice at its recommended value.",
+    );
+    expect(within(screen.getByRole("list", { name: "Problems on this step" })).getByText("This draft uses the built-in plan, which resolves no hypothesis to a verdict.")).toBeInTheDocument();
+    expect(within(screen.getByLabelText("Evidence preview")).getByText("This draft uses the built-in plan, which resolves no hypothesis to a verdict, so no sample size is rated here.")).toBeInTheDocument();
+    // Nowhere on the step is the study said to be on the plan of a study without a conditioning block.
+    expect(container.textContent).not.toMatch(/(fixed|built-in) Study 1 plan/);
+
+    open("Review & launch");
+    const row = screen.getByText("Hypotheses", { selector: "dt" }).closest("div")!;
+    expect(row).toHaveTextContent("None of its own: the built-in plan applies.");
+    expect(container.textContent).not.toMatch(/(fixed|built-in) Study 1 plan/);
   });
 });

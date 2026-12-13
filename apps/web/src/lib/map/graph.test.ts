@@ -77,7 +77,13 @@ function expectWellFormed(graph: StudyGraph, name: string) {
     expect(graph.edges.filter((edge) => edge.from === test.id && !edge.implied).map((edge) => edge.to), `${name}: ${test.id} thread`).toEqual([`gate:neg:${test.lane}`]);
     expect(graph.edges.some((edge) => edge.id === `gate:neg:${test.lane}>${verdict}` && !edge.implied), `${name}: ${verdict} thread`).toBe(true);
     const up = lineage(graph, test.id).upstream.nodes.map((id) => node(graph, id));
-    expect(up.filter((entry) => entry.kind === "quantum_arm").map((entry) => entry.lane), `${name}: ${test.id} quantum side`).toEqual([test.lane]);
+    // Every quantum arm of its comparison, and none of another lane (the arms themselves: "several quantum arms" below).
+    const quantumSide = up.filter((entry) => entry.kind === "quantum_arm");
+    expect(quantumSide.length, `${name}: ${test.id} has a quantum side`).toBeGreaterThan(0);
+    for (const arm of quantumSide) {
+      expect(arm.lane, `${name}: ${test.id} quantum side`).toBe(test.lane);
+      expect(arm.hypotheses, `${name}: ${arm.id} is tested in ${test.id}`).toContain(test.id.replace("test:", ""));
+    }
     expect(up.filter((entry) => entry.kind === "control_deck").map((entry) => entry.id), `${name}: ${test.id} control side`).toEqual([`deck:${test.lane}`]);
     expect(nodeById(graph, test.id.replace("test:", "verdict:")), `${name}: ${test.id} has a verdict`).toBeDefined();
   }
@@ -293,6 +299,95 @@ describe("study graph: a study without a design block", () => {
     // With no outcome pinned, every eval folds: the token band and one node per tier.
     expect(ids(visible(graph, NONE, "design").nodes.filter((item) => item.station === "prompts")))
       .toEqual(["tier0", "group:tier1", "group:tier4", "ghost:evals"]);
+  });
+});
+
+describe("study graph: a study with a conditioning block and no design block", () => {
+  // The shape of the thesis template: three quantum arms, three same-route controls, AES-conditioned, no design.
+  const item = fixtureCase("three_quantum_arms_no_design");
+  const { graph, problems } = build(item.config);
+
+  it("is well formed, and is the case it is meant to be", () => {
+    expectWellFormed(graph, item.name);
+    expect(item.config.design ?? null).toBeNull();
+    expect(item.config.conditioning ?? null).not.toBeNull();
+    expect(graph.legacy).toBe(true);
+    expect(graph.plan.kind).toBe("symmetric");
+  });
+
+  it("names the built-in plan and never the fixed Study 1 plan", () => {
+    const family = node(graph, "family");
+    expect(family).toMatchObject({ kind: "family", station: "tests", label: "Built-in plan", sub: "no design is declared", severity: "warning" });
+    expect(family.ghost).toBe(
+      "This draft uses the built-in plan, which resolves no hypothesis to a verdict. For each outcome it tests the sources once in a comparison: "
+      + "all the quantum arms together against all the controls. Here that is 3 quantum arms against 3 controls. Tests, gates and verdicts are not drawn.",
+    );
+    expect(graph.plan.banner).toBe(family.ghost);
+    expect(node(graph, "study")).toMatchObject({ sub: "built-in plan" });
+    expect(node(graph, "study").facts.story).toBe("Quantum sampling is compared with seeded pseudo-random sampling on the built-in plan.");
+    expect(node(graph, "study").facts.design).toContain("Here that is 3 quantum arms against 3 controls.");
+    // No node, in any of its texts, speaks of the plan of a study without a conditioning block.
+    for (const entry of graph.nodes) {
+      const said = [entry.label, entry.sub, entry.ghost ?? "", entry.describes, entry.facts.story, ...entry.facts.design, ...entry.facts.detail].join(" ");
+      expect(said, entry.id).not.toMatch(/Study 1 plan/);
+    }
+    expect(problems.find((problem) => problem.code === "design.legacy_plan")?.message).toBe("This draft uses the built-in plan, which resolves no hypothesis to a verdict.");
+  });
+
+  it("says what the plan reports of the replicate arms, and promises no check of them", () => {
+    expect(node(graph, "family").facts.design).toEqual([
+      "3 pairs of control seeds and 3 pairs of quantum arms are reported beside that test; the check of replicate arms belongs to a design and is not made.",
+      "Declare a design to state what would count as a finding.",
+    ]);
+    expect(node(graph, "family").facts.detail[0]).toBe(
+      "A paired outcome is tested by permuting the arm labels within a prompt, a yes-or-no outcome included. The token tests (KS, MMD) pool the tokens of each side.",
+    );
+    const deck = node(graph, `deck:${LANE}`);
+    expect(deck.facts.story).toContain("pairs of them are replicate arms, which are reported beside the test of the sources.");
+    expect(deck.facts.design[1]).toBe("3 seed pairs, reported without a check of replicate arms: that check belongs to a design.");
+    expect([deck.facts.story, ...deck.facts.design].join(" ")).not.toMatch(/negative control|in the check of replicate arms/);
+    // A study on the fixed Study 1 plan and a designed one keep the words they had.
+    expect(node(build(fixtureCase("study1_legacy").config).graph, `deck:${LANE}`).facts.design[1]).toBe("3 seed pairs in the check of replicate arms.");
+    expect(node(build(fixtureCase("three_quantum_arms").config).graph, `deck:${LANE}`).facts.design[1]).toBe("3 seed pairs in the check of replicate arms.");
+  });
+
+  it("draws no test, gate or verdict, and sends every quantum arm's answers to the evals", () => {
+    expect(graph.nodes.filter((entry) => entry.kind === "test" || entry.kind === "verdict" || entry.kind === "gate")).toEqual([]);
+    const quantum = ids(graph.nodes.filter((entry) => entry.kind === "quantum_arm"));
+    expect(quantum).toEqual(["arm:qrng_unsupervised", "arm:qrng_unsupervised_2", "arm:qrng_unsupervised_3"]);
+    const evals = graph.nodes.filter((entry) => entry.kind === "card" && entry.ghost === null);
+    expect(evals.length).toBeGreaterThan(0);
+    for (const arm of quantum) {
+      expect(graph.edges.filter((edge) => edge.from === arm && edge.kind === "flow").map((edge) => edge.to).sort(), arm).toEqual(ids(evals).sort());
+    }
+  });
+});
+
+describe("study graph: several quantum arms", () => {
+  it("runs the thread of a test through every quantum arm of its comparison", () => {
+    const { graph } = build(fixtureCase("three_quantum_arms").config);
+    const up = lineage(graph, "test:H1").upstream.nodes;
+    expect(up.filter((id) => node(graph, id).kind === "quantum_arm")).toEqual(["arm:qrng_unsupervised", "arm:qrng_unsupervised_2", "arm:qrng_unsupervised_3"]);
+    for (const id of ["arm:qrng_unsupervised_2", "arm:qrng_unsupervised_3"]) {
+      expect(node(graph, id).hypotheses).toEqual(node(graph, "arm:qrng_unsupervised").hypotheses);
+      expect(graph.edges.some((edge) => edge.from === id && edge.kind === "flow" && edge.hypotheses.includes("H1") && !edge.dashed), id).toBe(true);
+    }
+  });
+
+  it("leaves a quantum arm of another path out of the tests it is not in", () => {
+    // `mixed_paths`: one arm on AES-conditioned bytes and one on raw bytes; the hypotheses hold the first comparison that has controls.
+    const item = fixtureCase("mixed_paths");
+    const { graph } = build(item.config);
+    const contrast = (fixture.cases.find((entry) => entry.name === "mixed_paths")!.hypotheses[0] as { contrast: number }).contrast;
+    const side = (fixture.cases.find((entry) => entry.name === "mixed_paths")!.contrasts as { a: string[] }[])[contrast]!.a;
+    const up = lineage(graph, "test:H1").upstream.nodes.filter((id) => node(graph, id).kind === "quantum_arm");
+    expect(up).toEqual(side.map((id) => `arm:${id}`));
+    const others = graph.nodes.filter((entry) => entry.kind === "quantum_arm" && !up.includes(entry.id));
+    expect(others.length).toBeGreaterThan(0);
+    for (const other of others) {
+      expect(other.hypotheses, other.id).toEqual([]);
+      expect(graph.edges.filter((edge) => edge.from === other.id && edge.kind === "flow"), other.id).toEqual([]);
+    }
   });
 });
 

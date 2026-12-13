@@ -21,10 +21,8 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from qr_llm_evals.store.artifacts import iter_jsonl, read_json
+from qr_llm_evals.store.artifacts import iter_completed_generations, read_json
 
-#: A completed sample's finish reasons, as everywhere in the analysis.
-COMPLETED_FINISH_REASONS = frozenset({"stop", "length"})
 #: The table's name in an analysis.
 FREEZE_TABLE = "freezes_by_arm"
 #: The sensitivity result's name in an analysis.
@@ -50,21 +48,7 @@ def _freezes(row: dict[str, Any]) -> tuple[int, int] | None:
 
 
 def _rows(run_dir: Path) -> list[tuple[str, str, dict[str, Any]]]:
-    out: list[tuple[str, str, dict[str, Any]]] = []
-    for arm_dir in sorted((run_dir / "arms").glob("*")):
-        cards_dir = arm_dir / "cards"
-        for card_dir in sorted(cards_dir.glob("*")) if cards_dir.is_dir() else []:
-            for row in iter_jsonl(card_dir / "generations.jsonl"):
-                if row.get("finish_reason") not in COMPLETED_FINISH_REASONS:
-                    continue
-                out.append(
-                    (
-                        str(row.get("arm_id") or arm_dir.name),
-                        str(row.get("card_id") or card_dir.name),
-                        row,
-                    )
-                )
-    return out
+    return list(iter_completed_generations(run_dir))
 
 
 def frozen_refs(run_dir: Path) -> set[str]:

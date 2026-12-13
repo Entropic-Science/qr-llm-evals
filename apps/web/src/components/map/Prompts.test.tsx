@@ -279,6 +279,16 @@ describe("prompt list", () => {
     expect(steps[2]!.textContent).not.toMatch(/No hypothesis/);
   });
 
+  it("names the built-in plan to a study with a conditioning block and no design block", async () => {
+    listing(30);
+    const { node } = renderDeck("self_referential_probe", fixtureCase("three_quantum_arms_no_design").config);
+    await list(node);
+    const steps = within(screen.getByRole("list", { name: "What happens to this prompt" })).getAllByRole("listitem");
+    expect(steps[0]!.textContent).toContain("3 quantum arms and 3 seeded controls");
+    expect(steps[2]!.textContent).toMatch(/^FeedsAll \d+ outcomes are reported as exploratory by the built-in plan, with no significance threshold\. The map does not draw that plan\.$/);
+    expect(steps.map((step) => step.textContent).join(" ")).not.toMatch(/Study 1 plan|No hypothesis/);
+  });
+
   it("promises no test of the fixed Study 1 plan to a Tier 4 eval that plan only reports", async () => {
     const legacy = fixtureCase("study1_legacy").config;
     const feeds = () => within(screen.getByRole("list", { name: "What happens to this prompt" })).getAllByRole("listitem")[2]!.textContent ?? "";

@@ -203,15 +203,6 @@ class HiddenTargetDraw:
         return self._draw
 
 
-def draw_unsupervised_twin(
-    pool: TargetPool,
-    *,
-    tier0_source: str | None,
-    qrng_uniform: Callable[[], float] | None = None,
-) -> HiddenTargetDraw:
-    return HiddenTargetDraw(draw_target(pool, tier0_source=tier0_source, qrng_uniform=qrng_uniform))
-
-
 __all__ = [
     "HiddenTargetDraw",
     "EngineTier0UniformDrawer",
@@ -219,6 +210,5 @@ __all__ = [
     "TargetDrawUnavailable",
     "TargetPool",
     "draw_target",
-    "draw_unsupervised_twin",
     "load_target_pool",
 ]

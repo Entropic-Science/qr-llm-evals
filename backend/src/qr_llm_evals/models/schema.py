@@ -30,7 +30,6 @@ keep field names stable and add a CHANGELOG entry when they change.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from collections.abc import Mapping
@@ -47,6 +46,8 @@ from pydantic import (
     model_serializer,
     model_validator,
 )
+
+from qr_llm_evals import hashing
 
 # ── shared identifiers and enums ─────────────────────────────────────────────
 
@@ -615,7 +616,9 @@ class MarginDecl(EndpointRef):
 class StudyDesign(_Strict):
     """What the study claims and tests, declared by the researcher before launch.
 
-    Without this block the analysis plan is the built-in Study 1 plan. With it,
+    Without this block the analysis plan is the built-in one: the Study 1 plan,
+    and in a study with a ``conditioning`` block that plan with all the quantum
+    arms of a comparison held against all its controls. With this block,
     the plan is projected from these declarations: the confirmatory endpoints,
     the significance level, whether the absence of an effect may be claimed, and
     the biased-sampler level that has to be detected for that claim to stand.
@@ -937,14 +940,12 @@ def canonical_json(obj: BaseModel | Mapping[str, Any]) -> str:
     :func:`config_hash` hashes and what ``study.json`` stores.
     """
     data = obj.model_dump(mode="json") if isinstance(obj, BaseModel) else dict(obj)
-    return json.dumps(
-        data, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
-    )
+    return hashing.canonical_json(data)
 
 
 def config_hash(obj: BaseModel | Mapping[str, Any]) -> str:
     """``sha256(canonical_json(obj))`` as lowercase hex."""
-    return hashlib.sha256(canonical_json(obj).encode("utf-8")).hexdigest()
+    return hashing.sha256_hex(canonical_json(obj))
 
 
 #: The mark of a study whose content somebody still has to confirm. A template

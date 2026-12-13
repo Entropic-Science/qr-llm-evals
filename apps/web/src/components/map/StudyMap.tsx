@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type Ref } from "react";
-import { LEGACY_BANNER, buildStudyGraph, shownByExpansion, visible as visibleNodes, type MapNode, type StudyGraph } from "../../lib/map/graph";
+import { buildStudyGraph, shownByExpansion, visible as visibleNodes, type MapNode, type StudyGraph } from "../../lib/map/graph";
 import { layoutGraph } from "../../lib/map/layout";
 import { boundsWithNotes, buildNotes, isNoteId, layoutNotes } from "../../lib/map/notes";
 import type { PopoverSide } from "../../lib/map/popover";
@@ -404,7 +404,7 @@ function StudyMapView({ memory: given, onOpenNode, onHoverNode, inspector }: Stu
       <span>{story.verdicts}</span>
     </p>
     {graph.legacy ? <p className="map-banner" role="note">
-      {LEGACY_BANNER}{" "}
+      {graph.plan.banner}{" "}
       {legacy?.fix ? <button type="button" className="text-button" onClick={() => fix(legacy)}>{legacy.fix.label}</button> : null}
     </p> : null}
     {/* The legend is a strip over the diagram, not a box on it: it never covers a node, and it serves the outline too. */}

@@ -51,7 +51,6 @@ and fed to the run's ``Breaker``, which decides whether the judge phase stops.
 
 from __future__ import annotations
 
-import hashlib
 import math
 import re
 import threading
@@ -80,6 +79,7 @@ from qr_llm_evals.client.anthropic_judge import (
 from qr_llm_evals.client.openai_client import OpenAIClient
 from qr_llm_evals.client.profiles import target_for
 from qr_llm_evals.config import MAX_JUDGE_CONCURRENCY
+from qr_llm_evals.hashing import sha256_hex
 from qr_llm_evals.keys.secrets import SecretBag
 from qr_llm_evals.models.schema import JudgeSpec, ModelRef, StudyConfig
 from qr_llm_evals.runner.events import EventSink, NullEventSink, RunEvent
@@ -205,7 +205,7 @@ def rubric_text(card: EvalCard, repo_root: Path | None = None) -> str:
 
 
 def rubric_hash(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return sha256_hex(text)
 
 
 def judge_id_for(card: EvalCard, spec: JudgeSpec) -> str:
@@ -594,7 +594,7 @@ class JudgePhase:
                 }
             done = self._store.completed_judge_refs(arm_id, card.id, judge_id)
             for row in self._store.generations(arm_id, card.id):
-                if row.finish_reason not in ("stop", "length"):
+                if row.finish_reason not in rc.COMPLETED_FINISH_REASONS:
                     continue
                 if row.sample_ref in done:
                     skipped += 1

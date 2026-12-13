@@ -7,6 +7,7 @@ import { SampleSizeTable } from "../../components/study/design/SampleSizeTable";
 import { VerdictStamp } from "../../components/study/design/VerdictStamp";
 import { VERDICT_MEANING, VERDICT_ORDER } from "../../components/study/design/verdicts";
 import { draftHypotheses, familySizes } from "../../lib/design";
+import { studyPlan } from "../../lib/study-plan";
 import { ProblemList } from "./ProblemList";
 import { StepFrame } from "./StepFrame";
 import type { StepProps } from "./steps";
@@ -44,8 +45,8 @@ function Evidence({ hypotheses, claim }: { hypotheses: readonly HypothesisPlan[]
  * what they add up to (the generated hypotheses, the verdicts each can reach, the sample-size table), what
  * the researcher expects, and what the harness fixes.
  *
- * A study without a design block gets the claim panel alone, which offers to declare one, and a sentence
- * that says what applies until then.
+ * A study without a design block gets the claim panel alone, which offers to declare one, and a note that
+ * says which plan applies until then.
  */
 export function Design({ step }: StepProps) {
   const { config, cards, recs, problemsByStep } = useStudy();
@@ -54,12 +55,15 @@ export function Design({ step }: StepProps) {
   const listed = <ProblemList problems={problemsByStep[step.id]} label="Problems on this step" />;
 
   if (design === null) {
+    // Which plan applies until then, and what it does with this study's arms (`lib/study-plan`).
+    const plan = studyPlan(config);
     return <StepFrame step={step} lead={<>
       {listed}
-      <p className="design-note">
-        Until a design is declared, the built-in Study 1 plan applies. Its hypotheses, outcomes and tests are fixed by the harness and
-        cannot be edited here; it resolves no hypothesis to a verdict, and no sample size is rated for it. Declaring a design starts
-        every choice at its recommended value.
+      <p className="design-note" data-plan={plan.kind}>
+        {plan.text?.untilDeclared}{" "}
+        {/* The note has stated the rule of the built-in plan; here are the arms that plan found, and its replicate arms. */}
+        {[plan.found, plan.replicates].flatMap((sentence) => (sentence === null ? [] : [`${sentence} `]))}
+        Declaring a design starts every choice at its recommended value.
       </p>
     </>} />;
   }
