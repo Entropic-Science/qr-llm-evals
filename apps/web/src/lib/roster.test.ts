@@ -86,34 +86,32 @@ describe("rosterFromArms then applyRoster", () => {
     expect(rosterFromArms(served.arms, served.seeds)).toBeNull();
   });
 
-  it("reads the thesis study's AES trio as one comparison with two same-route controls", () => {
+  it("reads the thesis study as one comparison of three quantum arms and three same-route controls", () => {
     const { served } = studiesWith("thesis_prompt_or_physics/study.yaml");
-    const trio = { ...served, arms: served.arms.filter((arm) => !arm.entropy) };
-    expect(trio.arms).toHaveLength(3);
-    const roster = rosterOf(trio);
+    expect(served.arms.map((arm) => arm.id)).toEqual(["qrng_a", "qrng_b", "qrng_c", "ctrl_1", "ctrl_7", "ctrl_42"]);
+    const roster = rosterOf(served);
     expect(roster).toEqual({
       cells: [{ model: "qr-llm", sampling: "creative" }],
-      seeds: [7, 42],
+      quantum: 3,
+      seeds: [1, 7, 42],
       control: "prng_uniform",
       epsilons: [],
       supervised: false,
       deterministic: true,
     });
-    const result = applyRoster(trio, roster);
-    expect(result).toBe(trio);
+    // The roster says what the file says: applying it changes nothing.
+    expect(applyRoster(served, roster)).toBe(served);
   });
 
   it("keeps the arms an edit does not touch, with their own ids", () => {
     const { served } = studiesWith("thesis_prompt_or_physics/study.yaml");
-    const trio = { ...served, arms: served.arms.filter((arm) => !arm.entropy) };
-    const result = applyRoster(trio, withSeedCount(rosterOf(trio), 3));
-    // The thesis names its arms `qrng_aes` and `ctrl_aes_…`; those names are the study's.
-    expect(result.arms.map((arm) => arm.id).slice(0, 3)).toEqual(["qrng_aes", "ctrl_aes_a", "ctrl_aes_b"]);
-    expect(result.arms).toHaveLength(4);
-    for (const id of ["qrng_aes", "ctrl_aes_a", "ctrl_aes_b"]) {
-      expect(result.arms.find((arm) => arm.id === id)).toBe(trio.arms.find((arm) => arm.id === id));
-    }
-    expect(rosterOf(result).seeds.slice(0, 2)).toEqual([7, 42]);
+    const result = applyRoster(served, withSeedCount(rosterOf(served), 4));
+    // The thesis names its arms `qrng_a` and `ctrl_1`; those names are the study's.
+    const own = ["qrng_a", "qrng_b", "qrng_c", "ctrl_1", "ctrl_7", "ctrl_42"];
+    expect(result.arms.map((arm) => arm.id).slice(0, 6)).toEqual(own);
+    expect(result.arms).toHaveLength(7);
+    for (const id of own) expect(result.arms.find((arm) => arm.id === id)).toBe(served.arms.find((arm) => arm.id === id));
+    expect(rosterOf(result).seeds.slice(0, 3)).toEqual([1, 7, 42]);
   });
 
   it("rebuilds the template's own arms from its roster alone", () => {
