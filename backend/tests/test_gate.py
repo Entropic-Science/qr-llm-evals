@@ -80,6 +80,10 @@ def test_the_gate_checks_every_generated_fixture() -> None:
         "scripts/gen_design_fixtures.py --check",
         "scripts/gen_checks_fixture.py --check",
     }
+    # The registry document is the other generated file with a row of its own (invariant 7).
+    assert [" ".join(cmd[1:]) for cmd in CHECK.BY_NAME["evals-doc"].commands] == [
+        "scripts/gen_evals_doc.py --check"
+    ]
 
 
 def test_the_checks_fixture_is_up_to_date_and_a_stale_one_is_found(

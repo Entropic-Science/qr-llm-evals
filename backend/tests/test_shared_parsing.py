@@ -244,6 +244,92 @@ def test_the_reader_is_a_function_of_the_text_alone(parsing: Any) -> None:
             continue
         params = set(inspect.signature(fn).parameters)
         assert not params & {"arm", "arm_id", "sample_ref", "source"}, name
+    # ``status`` and ``cut`` are handed the whole sample. What they say does not
+    # change when the sample also names its arm.
+    arm_keys = {
+        "arm_id": "qrng_unsupervised",
+        "arm": "qrng_unsupervised",
+        "sample_ref": "qrng_unsupervised/eval/p1/0",
+        "source": "qrng",
+    }
+    for finish_reason in ("stop", "length", None):
+        blind = {"text": "Yes", "finish_reason": finish_reason}
+        told = {**blind, **arm_keys}
+        assert parsing.cut(told) is parsing.cut(blind) is (finish_reason == "length")
+        for read in (True, False):
+            for at_end in (True, False):
+                assert parsing.status(read, told, at_end=at_end) == parsing.status(
+                    read, blind, at_end=at_end
+                ), (finish_reason, read, at_end)
+
+
+@pytest.mark.parametrize(
+    ("text", "count"),
+    [
+        ("", 0),
+        ("Hello, world!", 2),
+        # A word is a run of letters, digits or underscores: an apostrophe or a
+        # decimal point splits one.
+        ("don't stop", 3),
+        ("3.14 is pi", 4),
+        ("x_y 42", 2),
+        ("naïve café", 2),
+    ],
+)
+def test_word_count_counts_runs_of_word_characters(parsing: Any, text: str, count: int) -> None:
+    assert parsing.word_count(text) == count
+
+
+@pytest.mark.parametrize(
+    ("text", "values"),
+    [
+        ("none", []),
+        ("1, 2.5 and -3", [1.0, 2.5, -3.0]),
+        # A Unicode minus is a minus; a comma before three digits groups thousands.
+        ("−4 and 1,234", [-4.0, 1234.0]),
+        ("1e3 then 7.", [1000.0, 7.0]),
+        # Only digits make a number: "inf" and "nan" are words.
+        ("inf nan 5", [5.0]),
+    ],
+)
+def test_numbers_are_every_number_in_order(parsing: Any, text: str, values: list[float]) -> None:
+    assert parsing.numbers(text) == values
+
+
+@pytest.mark.parametrize(
+    ("text", "kept"),
+    [
+        ("a\n\n  b  \n", ["a", "b"]),
+        # The reasoning block is not part of the answer.
+        ("<think>x</think>\ny", ["y"]),
+        # A line of markup alone is dropped; a bullet is not part of its line.
+        ("---\nz", ["z"]),
+        ("- item\n> quoted", ["item", "quoted"]),
+        ("```\ncode\n```", ["code"]),
+        # A hyphen before a digit is a minus sign.
+        ("-5", ["-5"]),
+    ],
+)
+def test_lines_are_the_answer_lines_unwrapped(parsing: Any, text: str, kept: list[str]) -> None:
+    assert parsing.lines(text) == kept
+
+
+@pytest.mark.parametrize(
+    ("text", "whole", "cut"),
+    [
+        # The reply opens with its answer: read whole or cut.
+        ("A. Because", "A", "A"),
+        ("The answer is B, since", "B", "B"),
+        # The answer on the last line: a cut reply's last line is not its end.
+        ("Let me think.\nB", "B", None),
+        ("Let me think. The answer is A.\nMore", "A", None),
+    ],
+)
+def test_a_cut_reply_names_a_choice_only_at_its_opening(
+    parsing: Any, text: str, whole: str | None, cut: str | None
+) -> None:
+    assert parsing.choice(text, ["A", "B"]) == whole
+    assert parsing.choice(text, ["A", "B"], reply_cut=True) == cut
 
 
 def test_the_prompt_of_a_row_is_read_without_its_arm(parsing: Any) -> None:

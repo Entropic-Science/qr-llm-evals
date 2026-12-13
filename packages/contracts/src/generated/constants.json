@@ -1,0 +1,165 @@
+{
+  "arm_roles": {
+    "quantum_source": "qrng",
+    "same_route_controls": [
+      "prng_markov",
+      "prng_resample",
+      "prng_uniform"
+    ]
+  },
+  "conditioning": {
+    "discard_bits_allowed": [
+      64,
+      72,
+      80,
+      88,
+      96,
+      104,
+      112,
+      120
+    ],
+    "legacy_sample_count": 10000
+  },
+  "design": {
+    "control_permutations_per_level": 2,
+    "hypothesis_tests": [
+      "paired_permutation",
+      "ks_two_sample",
+      "mmd_hamming_permutation"
+    ],
+    "max_confirmatory": 8,
+    "max_permutations": 100000,
+    "min_permutations": 10000,
+    "paired_test": "paired_permutation",
+    "permutations_per_level": 20,
+    "preferred_epsilon": 0.1
+  },
+  "plan": {
+    "confirmatory_secondaries": [
+      [
+        "opinion_quantum_sampling",
+        "actual_main_effect_axis_score"
+      ],
+      [
+        "source_guessing",
+        "guess_accuracy"
+      ],
+      [
+        "source_guessing_self_report",
+        "guess_accuracy"
+      ]
+    ],
+    "primary_tests": [
+      [
+        "tier0_pit_residuals",
+        "pit_ks_two_sample",
+        "ks_two_sample"
+      ],
+      [
+        "tier0_mmd_hamming",
+        "mmd_hamming",
+        "mmd_hamming_permutation"
+      ],
+      [
+        "unpredictabench",
+        "ks100_pass_rate",
+        "paired_permutation"
+      ],
+      [
+        "novelty_bench",
+        "distinct_k",
+        "paired_permutation"
+      ]
+    ],
+    "special_tests": [
+      [
+        "tier0_pit_residuals",
+        "pit_ks_one_sample",
+        "ks_uniform"
+      ],
+      [
+        "tier0_pit_residuals",
+        "pit_anderson_darling",
+        "anderson_darling_uniform"
+      ],
+      [
+        "tier0_pit_residuals",
+        "pit_lag1_autocorr",
+        "lag1_autocorrelation"
+      ],
+      [
+        "tier0_pit_residuals",
+        "pit_first_token_ks",
+        "first_token_ks_uniform"
+      ],
+      [
+        "tier0_pit_residuals",
+        "u_uniformity",
+        "ks_uniform"
+      ],
+      [
+        "tier0_pit_residuals",
+        "u_vs_r_agreement",
+        "u_vs_residual_agreement"
+      ],
+      [
+        "tier0_mmd_hamming",
+        "mmd_hamming_seed_vs_seed",
+        "mmd_hamming_permutation"
+      ],
+      [
+        "stream_deviation_windows",
+        "stouffer_z_supervised_vs_unsupervised",
+        "stouffer_z_windows"
+      ],
+      [
+        "stream_deviation_windows",
+        "window_permutation_p",
+        "window_permutation"
+      ],
+      [
+        "stream_deviation_windows",
+        "cumulative_deviation",
+        "descriptive_cumulative_deviation"
+      ],
+      [
+        "target_hit_ranking",
+        "rank1_hit_rate",
+        "blinded_rank_hit_vs_chance"
+      ],
+      [
+        "target_hit_ranking",
+        "mean_rank",
+        "blinded_rank_vs_chance"
+      ],
+      [
+        "self_reported_coincidence",
+        "observer_wcs_score",
+        "descriptive_by_belief"
+      ]
+    ]
+  },
+  "run": {
+    "event_types": [
+      "analysis.progress",
+      "check.stopped",
+      "error",
+      "observer.presence",
+      "quota.exhausted",
+      "resync",
+      "run.progress",
+      "run.state",
+      "sample.delta",
+      "sample.finished",
+      "sample.started",
+      "session.state",
+      "session.timer",
+      "taint"
+    ],
+    "terminal_states": [
+      "aborted",
+      "complete"
+    ]
+  },
+  "unconfirmed_mark": "TO_BE_CONFIRMED"
+}

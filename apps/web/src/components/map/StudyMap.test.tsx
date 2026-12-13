@@ -12,7 +12,7 @@ import { REC_STATES, type RecState } from "../../lib/recommendations";
 import { Configure } from "../../routes/configure";
 import { STEPS } from "../../routes/configure/steps";
 import { StudyProvider, useStudy } from "../../routes/configure/StudyContext";
-import { captureDownloads, resetBrowser, storeDraft, storedDraft } from "../study/study-test-kit";
+import { resetBrowser, storeDraft, storedDraft } from "../study/study-test-kit";
 import { newMapMemory, problemWords } from "./model";
 import { StudyMap, type StudyMapProps } from "./StudyMap";
 
@@ -545,22 +545,12 @@ describe("study map: what it keeps", () => {
     expect(title("arm:prng_uniform_42").tabIndex).toBe(0);
   });
 
-  it("stays under the study bar in the setup, with Save and the gear, across both views", async () => {
-    const downloads = captureDownloads();
+  it("in the setup, opens a node's settings over the map and leaves the map for Review", async () => {
+    // The bar, the estimate, Save and the camera across the views are configure.test.tsx's and the test above.
     storeDraft(studyTemplate());
     const { container } = render(<Configure />);
-    const bar = () => within(screen.getByRole("region", { name: "Study" }));
-    fireEvent.click(bar().getByRole("radio", { name: "Map" }));
-    expect(window.location.search).toBe("?view=map");
-    const slot = container.querySelector("#study-map-slot")!;
-    expect(slot.querySelector(".study-map")).toBeInTheDocument();
-    expect(container.querySelectorAll(".map-station")).toHaveLength(7);
-    // The estimate stays beside the map, and the bar above it.
-    expect(screen.getByLabelText("Live study estimates")).toBeInTheDocument();
-    expect(bar().getByRole("button", { name: "Save study file" })).toBeEnabled();
-    expect(bar().getByRole("button", { name: "All settings" })).toBeEnabled();
-    fireEvent.click(bar().getByRole("button", { name: "Save study file" }));
-    expect(downloads.names).toHaveLength(1);
+    fireEvent.click(within(screen.getByRole("region", { name: "Study" })).getByRole("radio", { name: "Map" }));
+    expect(container.querySelector("#study-map-slot .study-map")).toBeInTheDocument();
 
     // A node's own settings button opens the settings dialog on its setting, over the map.
     fireEvent.click(nodeEl(DECK)!.querySelector<HTMLButtonElement>(".map-node__tool[data-setting='roster.seeds']")!);
@@ -569,17 +559,6 @@ describe("study map: what it keeps", () => {
     expect(container.querySelector(".study-map")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Everything in this study" })).not.toBeInTheDocument());
-    // The validity pill is the bar's own button over the map as over the steps.
-    expect(container.querySelector("button.validity-pill")).toBeInTheDocument();
-
-    fireEvent.click(toolbar().getByRole("button", { name: "Zoom in" }));
-    fireEvent.click(title(DECK));
-    const before = camera();
-    fireEvent.click(bar().getByRole("radio", { name: "Steps" }));
-    expect(container.querySelector(".study-map")).toBeNull();
-    fireEvent.click(bar().getByRole("radio", { name: "Map" }));
-    expect(camera()).toEqual(before);
-    expect(title(DECK)).toHaveAttribute("aria-expanded", "true");
 
     // "Review & launch" leaves the map for the last step.
     fireEvent.click(toolbar().getByRole("button", { name: "Review & launch" }));
@@ -914,7 +893,7 @@ describe("study map: legend, and studies that are not Study 1", () => {
     fireEvent.click(within(banner as HTMLElement).getByRole("button", { name: "Declare a design" }));
     expect(document.querySelector(".map-banner")).toBeNull();
     expect(nodeEl("test:H1")).toBeInTheDocument();
-    expect(storedDraft().design).toBeTruthy();
+    expect(storedDraft().design).toMatchObject({ claim: "difference", alpha: 0.05 });
   });
 
   it("draws one lane per comparison, and leads the positive control to its gate around the evals", () => {

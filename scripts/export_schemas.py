@@ -9,6 +9,7 @@ Pipeline (one command, deterministic bytes)::
     ENDPOINT_META   ──► packages/contracts/src/generated/endpoint-meta.json (keys ``card/endpoint``)
     token limits    ──► packages/contracts/src/generated/token-limits.json  (keys card id)
     shelved evals   ──► packages/contracts/src/generated/shelved.json       (card id → why)
+    constants       ──► packages/contracts/src/generated/constants.json     (values the web app repeats)
     _bundle.json    ──► packages/contracts/src/generated/types.ts   (json-schema-to-typescript)
     <Model>.json    ──► packages/contracts/src/generated/zod.ts     (z.fromJSONSchema wrappers)
 
@@ -32,11 +33,12 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 from pydantic import BaseModel
 from pydantic.json_schema import GenerateJsonSchema, models_json_schema
 
+from qr_llm_evals.api.registry import TERMINAL_STATES
 from qr_llm_evals.api.schema import (
     AdminUsersResponse,
     AdminUserUpdate,
@@ -84,12 +86,21 @@ from qr_llm_evals.api.schema import (
     WithdrawRequest,
     WithdrawResponse,
 )
-from qr_llm_evals.cards import EvalCard, SelectionEstimate, load_cards
-from qr_llm_evals.cards.design_schema import DecisionsTable
+from qr_llm_evals.cards import (
+    EvalCard,
+    SelectionEstimate,
+    arm_roles,
+    design,
+    load_cards,
+    statistical_plan,
+)
+from qr_llm_evals.cards.design_schema import DecisionsTable, HypothesisTest
 from qr_llm_evals.cards.endpoint_meta import EndpointMeta, endpoint_meta_export
 from qr_llm_evals.cards.shelved import SHELVED
 from qr_llm_evals.cards.token_limits import TokenLimit, token_limits_export
-from qr_llm_evals.models.schema import StudyConfig
+from qr_llm_evals.models.envelope import LEGACY_SAMPLE_COUNT
+from qr_llm_evals.models.schema import DISCARD_BITS_ALLOWED, UNCONFIRMED_MARK, StudyConfig
+from qr_llm_evals.runner.events import EVENT_TYPES
 from qr_llm_evals.store.health import HealthSummary
 from qr_llm_evals.store.schema import (
     GenerationRow,
@@ -113,6 +124,7 @@ CARDS_NAME = "cards.json"
 ENDPOINT_META_NAME = "endpoint-meta.json"
 TOKEN_LIMITS_NAME = "token-limits.json"
 SHELVED_NAME = "shelved.json"
+CONSTANTS_NAME = "constants.json"
 JSON_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
 
 #: The contracts, in the order they appear in ``_bundle.json`` / ``types.ts`` / ``zod.ts``.
@@ -238,6 +250,51 @@ def cards_export() -> list[dict[str, Any]]:
     return [card.model_dump(mode="json") for _, card in sorted(load_cards().items())]
 
 
+def constants_export() -> dict[str, Any]:
+    """Values the web app repeats by hand, each read from the module that owns it.
+
+    The web tests compare their copies with this file (``apps/web/src/lib/backend-parity.test.ts``
+    and others), so no web test has to find a constant in Python source by its spelling. A table
+    keeps the order of its module; a set is sorted.
+    """
+
+    def rows(table: Any) -> list[list[str]]:
+        return [[card, endpoint, test] for (card, endpoint), test in table.items()]
+
+    return {
+        "arm_roles": {
+            "quantum_source": arm_roles.QUANTUM_SOURCE,
+            "same_route_controls": sorted(arm_roles.SAME_ROUTE_CONTROLS),
+        },
+        "conditioning": {
+            "discard_bits_allowed": list(DISCARD_BITS_ALLOWED),
+            "legacy_sample_count": LEGACY_SAMPLE_COUNT,
+        },
+        "design": {
+            "control_permutations_per_level": design.CONTROL_PERMUTATIONS_PER_LEVEL,
+            "hypothesis_tests": list(get_args(HypothesisTest)),
+            "max_confirmatory": design.MAX_CONFIRMATORY,
+            "max_permutations": design.MAX_PERMUTATIONS,
+            "min_permutations": design.MIN_PERMUTATIONS,
+            "paired_test": design.PAIRED_TEST,
+            "permutations_per_level": design.PERMUTATIONS_PER_LEVEL,
+            "preferred_epsilon": design.PREFERRED_EPSILON,
+        },
+        "plan": {
+            "confirmatory_secondaries": sorted(
+                map(list, statistical_plan.CONFIRMATORY_SECONDARIES)
+            ),
+            "primary_tests": rows(statistical_plan.PRIMARY_TESTS),
+            "special_tests": rows(statistical_plan.SPECIAL_TESTS),
+        },
+        "run": {
+            "event_types": sorted(EVENT_TYPES),
+            "terminal_states": sorted(TERMINAL_STATES),
+        },
+        "unconfirmed_mark": UNCONFIRMED_MARK,
+    }
+
+
 def render_python_outputs() -> dict[Path, str]:
     """Relative path → file text for everything Python produces."""
     out: dict[Path, str] = {}
@@ -249,6 +306,7 @@ def render_python_outputs() -> dict[Path, str]:
     out[GENERATED_SUBDIR / TOKEN_LIMITS_NAME] = _dump(token_limits_export(load_cards()))
     # The evals no run can make, with the reason (cards/shelved.py), sorted by id.
     out[GENERATED_SUBDIR / SHELVED_NAME] = _dump(dict(sorted(SHELVED.items())))
+    out[GENERATED_SUBDIR / CONSTANTS_NAME] = _dump(constants_export())
     return out
 
 

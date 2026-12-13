@@ -67,8 +67,14 @@ def payload() -> dict[str, Any]:
     return json.loads((FIXTURES / "design.json").read_text(encoding="utf-8"))  # type: ignore[no-any-return]
 
 
-def test_design_fixture_matches_backend(payload: dict[str, Any]) -> None:
-    fresh = json.loads(json.dumps(_generator().design_fixture()))
+@pytest.fixture(scope="module")
+def rendered() -> dict[Path, str]:
+    """One fresh render of every file the generator owns. It takes about ten seconds."""
+    return dict(_generator().render())
+
+
+def test_design_fixture_matches_backend(payload: dict[str, Any], rendered: dict[Path, str]) -> None:
+    fresh = json.loads(rendered[FIXTURES / "design.json"])
     assert [case["name"] for case in fresh["cases"]] == [case["name"] for case in payload["cases"]]
     for actual, expected in zip(fresh["cases"], payload["cases"], strict=True):
         _same(actual, expected, expected["name"])
@@ -284,9 +290,8 @@ def test_design_fixture_covers_the_contract(payload: dict[str, Any]) -> None:
     assert len(eligible) > design.MAX_CONFIRMATORY
 
 
-def test_committed_design_fixtures_are_current() -> None:
+def test_committed_design_fixtures_are_current(rendered: dict[Path, str]) -> None:
     """Every file equals a fresh render, to the byte (the check of the gate's ``schemas`` row)."""
-    rendered = _generator().render()
     assert sorted(path.relative_to(REPO_ROOT).as_posix() for path in rendered) == [
         "backend/tests/fixtures/prereg/golden_designed.md",
         "packages/contracts/fixtures/design.json",
@@ -300,10 +305,24 @@ def test_committed_design_fixtures_are_current() -> None:
 
 
 def test_generator_check_catches_a_stale_designed_prereg(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    rendered: dict[Path, str],
 ) -> None:
     """The pinned pre-registration of the designed Study 1 is under ``--check`` too."""
     generator = _generator()
+    golden = generator.GOLDEN_DESIGNED
+    # The test is about the comparison, not the render: ``render`` gives the module's
+    # render, with the golden document under whatever path GOLDEN_DESIGNED names now.
+    monkeypatch.setattr(
+        generator,
+        "render",
+        lambda: {
+            (generator.GOLDEN_DESIGNED if path == golden else path): text
+            for path, text in rendered.items()
+        },
+    )
     assert generator.check_all() == 0
     capsys.readouterr()
 
@@ -322,4 +341,4 @@ def test_generator_check_catches_a_stale_designed_prereg(
         assert generator.check_all() == 1
         assert "differs: " in capsys.readouterr().out
     # The legacy golden beside it is not one of the generator's files.
-    assert not any(path.name == "golden.md" for path in generator.render())
+    assert not any(path.name == "golden.md" for path in rendered)

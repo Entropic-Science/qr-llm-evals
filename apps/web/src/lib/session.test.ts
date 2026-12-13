@@ -1,9 +1,11 @@
+import { memoryStorage } from "../components/study/study-test-kit";
 import { authResponse } from "./session-fixture";
 import { clearSession, getSession, nextPath, SESSION_STORAGE_KEY, setSession, updateSessionUser } from "./session";
 
-function memoryStorage(): Storage {
-  const values = new Map<string, string>();
-  return { get length() { return values.size; }, clear: () => values.clear(), getItem: (key) => values.get(key) ?? null, key: (index) => [...values.keys()][index] ?? null, removeItem: (key) => { values.delete(key); }, setItem: (key, value) => { values.set(key, value); } };
+/** A session as the store writes it, with the given expiry. */
+function stored(expiresAt: string): string {
+  const auth = authResponse();
+  return JSON.stringify({ token: auth.session_token, expiresAt, user: auth.user });
 }
 
 beforeEach(() => { Object.defineProperty(window, "localStorage", { configurable: true, value: memoryStorage() }); clearSession(); });
@@ -19,21 +21,17 @@ describe("session store", () => {
     expect(window.localStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
   });
 
-  it("treats an expired or malformed session as signed out", () => {
-    setSession(authResponse({}, new Date(Date.now() - 1000).toISOString()));
-    expect(getSession()).toBeNull();
-    window.localStorage.setItem(SESSION_STORAGE_KEY, "{not json");
-    expect(getSession()).toBeNull();
-    window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({ token: 5 }));
-    expect(getSession()).toBeNull();
-  });
-
-  it("removes an expired session from storage and rejects an unreadable expiry", () => {
-    setSession(authResponse({}, new Date(Date.now() - 1000).toISOString()));
+  it.each([
+    ["expired", stored(new Date(Date.now() - 1000).toISOString())],
+    ["not JSON", "{not json"],
+    ["of the wrong shape", JSON.stringify({ token: 5 })],
+    ["with an unreadable expiry", stored("not a date")],
+  ])("treats a session %s as signed out and removes it from storage", (_name, raw) => {
+    // Written straight to storage: setSession would already drop an expired session itself.
+    window.localStorage.setItem(SESSION_STORAGE_KEY, raw);
+    expect(window.localStorage.getItem(SESSION_STORAGE_KEY)).not.toBeNull();
     expect(getSession()).toBeNull();
     expect(window.localStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
-    setSession(authResponse({}, "not a date"));
-    expect(getSession()).toBeNull();
   });
 
   it("stays signed in for the page when localStorage refuses writes", () => {

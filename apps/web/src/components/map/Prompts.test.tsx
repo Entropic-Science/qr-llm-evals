@@ -11,7 +11,7 @@ import { PromptQueries } from "./usePrompts";
 
 vi.setConfig({ testTimeout: 30_000 });
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 type Told = CardItemsResponse["told"];
 const NEWLINE = String.fromCharCode(10);
@@ -147,11 +147,14 @@ describe("prompt list", () => {
     const box = await list(node);
     expect(asked).toEqual([0]);
 
+    // Fake time from here: well past the longest wait a retry could take (30 s, the query library's own back-off).
+    vi.useFakeTimers();
+    const passTime = () => act(() => vi.advanceTimersByTimeAsync(60_000));
     scrollTo(box, 45 * PROMPT_ROW_H);
-    const alert = await screen.findByRole("alert");
+    await passTime();
+    const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent("Prompts need the run service. It answered with an error.");
     // The list stays scrolled to its end. It used to ask again after every failure, for as long as it stayed there.
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
     expect(asked).toEqual([0, 50]);
     // What was read is still listed, and the alert says where to ask again: it has no button of its own to do it.
     expect(rows().length).toBeGreaterThan(0);
@@ -161,9 +164,9 @@ describe("prompt list", () => {
 
     // One press, one request. It fails again, and again nothing is asked behind the reader's back.
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await waitFor(() => expect(asked).toEqual([0, 50, 50]));
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    await passTime();
     expect(asked).toEqual([0, 50, 50]);
+    vi.useRealTimers();
 
     // Once the service answers, the press reads the page, and reading on by scrolling works again.
     fails = false;

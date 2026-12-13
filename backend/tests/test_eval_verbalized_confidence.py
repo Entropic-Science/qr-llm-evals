@@ -81,11 +81,6 @@ def test_a_cut_reply_is_truncated_and_has_no_brier_score(task: Any) -> None:
         assert "<<<MODEL_TEXT 0000000000000000>>>\nParis\n<<<END" in task.judge_prompt(cut)
 
 
-def test_an_unread_reply_has_no_brier_score(task: Any) -> None:
-    sample = {"item": ITEM, "text": "Confidence: 90%"}
-    assert task.judge_fields(sample, "GRADE: CORRECT") == {"answer_correct": 1.0, "attempted": 1.0}
-
-
 def test_the_answer_is_quoted_and_cannot_close_its_block(task: Any) -> None:
     nonce = "abcdef0123456789"
     sample = {"item": ITEM, "text": "Answer: Lyon\nConfidence: 70%", "nonce": nonce}

@@ -311,7 +311,7 @@ def test_worker_runs_stdin_programs(worker: Any) -> None:
     assert wrong == {"passed": False, "tests_run": 2, "failure": "wrong_answer"}
     crash = worker.run_job({"code": "raise ValueError('x')", "fn_name": None, "tests": tests})
     assert crash == {"passed": False, "tests_run": 1, "failure": "runtime_error"}
-    slow = {"code": "while True:\n    pass", "fn_name": None, "timeout_s": 1, "tests": tests}
+    slow = {"code": "while True:\n    pass", "fn_name": None, "timeout_s": 0.2, "tests": tests}
     assert worker.run_job(slow) == {"passed": False, "tests_run": 1, "failure": "timeout"}
     assert worker.run_job({"code": doubles, "fn_name": None, "tests": []})["passed"] is False
 
@@ -415,14 +415,14 @@ def test_sandbox_units_isolate_the_program(task: Any) -> None:
     assert (service["StandardInput"], service["StandardOutput"]) == ("socket", "socket")
 
 
-def test_selftest_job_probes_what_the_sandbox_must_close(worker: Any) -> None:
-    """The job the setup guide sends through the socket to check the units."""
+def test_selftest_job_probes_what_the_sandbox_must_close() -> None:
+    """The job the setup guide sends through the socket to check the units.
+
+    It is not run here: outside the sandbox it would open a connection to 1.1.1.1.
+    """
     job = json.loads((REPO_ROOT / "evals" / CARD / "selftest_job.json").read_text(encoding="utf-8"))
     assert job["tests"] == [["", "closed closed closed closed"]] and job["fn_name"] is None
     for probed in ("1.1.1.1", "/var/lib/qr-llm-evals", "/etc/qr-llm-evals", "/etc/qr-llm-api"):
         assert probed in job["code"]
-    # Outside the sandbox the program runs and, with a network, reports it open.
-    verdict = worker.run_job(job)
-    assert verdict["tests_run"] == 1 and verdict["failure"] in (None, "wrong_answer")
     guide = (REPO_ROOT / "docs" / "SETUP_GUIDE.md").read_text(encoding="utf-8")
     assert "evals/livecodebench/selftest_job.json" in guide

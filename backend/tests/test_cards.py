@@ -121,6 +121,52 @@ def test_registry_card_is_admitted(path: Path) -> None:
     assert not problems, f"{card.id}:\n  " + "\n  ".join(problems)
 
 
+def _thin_cards_with_a_module() -> list[str]:
+    return sorted(
+        card_id
+        for card_id, card in load_cards().items()
+        if card.status == "implemented" and card.engine == "thin"
+    )
+
+
+def _pin_of(module: ModuleType) -> str | None:
+    """The revision a task module pins its dataset to: a commit, else the SHA-256 of the file."""
+    for name in ("DATASET_REVISION", "VERIFIER_COMMIT"):
+        if hasattr(module, name):
+            return str(getattr(module, name))
+    if hasattr(module, "DATASET_SHA256"):
+        return f"sha256:{module.DATASET_SHA256}"
+    return None
+
+
+def test_a_task_module_agrees_with_its_card(registry: dict[str, EvalCard]) -> None:
+    """The item count and the dataset revision are written twice: in the card and in the module.
+
+    The card is what a study registers and the module is what a run reads, so one that moves
+    without the other registers a dataset the run does not use. Every module that states a count
+    or a pin is held to its card here, in one place.
+    """
+    from qr_llm_evals.runner.tasks import load_task_module
+
+    counted: list[str] = []
+    pinned: list[str] = []
+    for card_id in _thin_cards_with_a_module():
+        card = registry[card_id]
+        module = load_task_module(card).module
+        if hasattr(module, "ITEM_COUNT"):
+            assert card.dataset.items == module.ITEM_COUNT, card_id
+            counted.append(card_id)
+        pin = _pin_of(module)
+        if pin is not None:
+            assert card.dataset.revision == pin, card_id
+            pinned.append(card_id)
+            commit = pin.removeprefix("sha256:")
+            if pin == commit and hasattr(module, "DATASET_URL"):
+                assert commit in module.DATASET_URL, card_id
+    # A rule that silently applies to nothing would pass: these are the modules of today.
+    assert len(counted) >= 23 and len(pinned) >= 15, (counted, pinned)
+
+
 def test_v1_set_and_planned_set_present(registry: dict[str, EvalCard]) -> None:
     missing = (V1_IDS | PLANNED_ONLY_IDS) - set(registry)
     assert not missing, f"registry is missing PRD §7.2 cards: {sorted(missing)}"

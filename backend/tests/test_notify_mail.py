@@ -405,7 +405,7 @@ def test_a_halt_notice_says_what_stopped_the_run_and_how_to_resume() -> None:
         RUN.link,
         "s_1",
         "(engine_unreachable)",
-        "seconds: 135",
+        f"seconds: {rc.ENGINE_UNREACHABLE_S + 15}",
         "HTTP 503: 1",
         "12 of 40 samples",
         "press Resume",

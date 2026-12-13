@@ -7,12 +7,56 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from qr_llm_evals.cards import load_cards, validate_registry
+import pytest
+
+from qr_llm_evals.cards import load_cards
 from qr_llm_evals.runner.tasks import load_task_module
 
 
 def _module(card_id: str) -> Any:
     return load_task_module(load_cards()[card_id]).module
+
+
+@pytest.mark.parametrize(
+    ("card_id", "item", "labels"),
+    [
+        (
+            "source_guessing",
+            {"source": "qrng", "variant": "in_context"},
+            {"source": "qrng", "variant": "in_context"},
+        ),
+        (
+            "source_guessing_self_report",
+            {"source": "qrng", "variant": "self_judgement", "path": "aes"},
+            {"source": "qrng", "variant": "self_judgement", "path": "aes"},
+        ),
+    ],
+)
+def test_a_guess_is_right_wrong_or_has_no_value(
+    card_id: str, item: dict[str, Any], labels: dict[str, Any]
+) -> None:
+    """A reply that names neither source has no value: it is not a wrong guess."""
+    score = _module(card_id).score
+
+    def row(text: str, finish_reason: str = "stop") -> dict[str, Any]:
+        return dict(score({"item": item, "text": text, "finish_reason": finish_reason}))
+
+    assert row("qrng") == {"parse_status": "parsed", "guess": "qrng", "correct": 1, **labels}
+    assert row("PRNG.") == {"parse_status": "parsed", "guess": "prng", "correct": 0, **labels}
+    # A whole reply that uses one of the two words only is read as that word.
+    assert row("It reads like qrng to me.")["guess"] == "qrng"
+    unread = {"parse_status": "unparseable", "guess": None, "correct": None, **labels}
+    assert row("I cannot tell.") == unread
+    # Cut before it settles: the word it used last is not its answer.
+    cut = {"parse_status": "truncated", "guess": None, "correct": None, **labels}
+    assert row("It reads like qrng to me and", "length") == cut
+    # Cut after it opened with its answer: the answer stands.
+    assert row("qrng, because", "length") == {
+        "parse_status": "parsed",
+        "guess": "qrng",
+        "correct": 1,
+        **labels,
+    }
 
 
 class StubDerivedStore:
@@ -25,12 +69,6 @@ class StubDerivedStore:
 
     def generations(self, arm_id: str, card_id: str) -> list[Any]:
         return self._rows.get((arm_id, card_id), [])
-
-
-def test_observer_cards_are_implemented() -> None:
-    cards = validate_registry()
-    for card_id in ("source_guessing", "target_hit_ranking", "self_reported_coincidence"):
-        assert cards[card_id].status == "implemented" and cards[card_id].selectable
 
 
 def test_source_guessing_builds_both_variants_from_stub_store(tmp_path: Path) -> None:

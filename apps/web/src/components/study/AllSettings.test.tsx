@@ -78,7 +78,8 @@ describe("all settings", () => {
     expect(window.location.hash).toBe("");
   });
 
-  it("keeps its element ids apart from those of the page behind it", () => {
+  it("prefixes its field ids with settings-", () => {
+    // That they do not collide with a step behind the dialog is configure.test.tsx's, which draws one.
     renderSettings();
     fireEvent.click(gear());
     const fields = [...dialog()!.querySelectorAll<HTMLElement>(".field[id], .settings-panel[id]")];
@@ -86,8 +87,6 @@ describe("all settings", () => {
     for (const field of fields) expect(field.id.startsWith("settings-")).toBe(true);
     expect(dialog()!.querySelector("#settings-panel-title")).not.toBeNull();
     expect(dialog()!.querySelector("#settings-field-title")).not.toBeNull();
-    const ids = [...document.querySelectorAll("[id]")].map((element) => element.id);
-    expect(new Set(ids).size).toBe(ids.length);
   });
 
   it("applies an edit to the shared study at once: there is nothing to apply", async () => {

@@ -10,9 +10,10 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import socket
 import threading
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -258,6 +259,14 @@ async def test_presence_is_announced_when_it_changes_only(sitting: SimpleNamespa
 # ── S-05: event streams ───────────────────────────────────────────────────────
 
 
+async def _until(condition: Callable[[], bool], what: str, timeout_s: float = 5.0) -> None:
+    """Poll the event loop until ``condition`` holds; fail with ``what`` after ``timeout_s``."""
+    deadline = time.monotonic() + timeout_s
+    while not condition():
+        assert time.monotonic() < deadline, f"timed out waiting for {what}"
+        await asyncio.sleep(0.005)
+
+
 async def _frames(response: Any, count: int) -> list[str]:
     out: list[str] = []
     async for frame in response.body_iterator:
@@ -276,13 +285,14 @@ async def test_a_stream_keeps_alive_resyncs_and_ends() -> None:
             frames.append(frame)
 
     task = asyncio.create_task(consume())
-    await asyncio.sleep(0.12)  # silence: keep-alive frames
+    # Silence: a keep-alive frame comes before any event.
+    await _until(lambda: KEEPALIVE_FRAME in frames, "a keep-alive frame")
+    assert frames == [KEEPALIVE_FRAME] * len(frames)
     for i in range(5):  # more than the backlog holds: the oldest are dropped
         stream.offer(RunEvent("run.progress", {"i": i}, i + 1))
-    await asyncio.sleep(0.05)
+    await _until(lambda: '"i":4' in "".join(frames), "the last event")
     stream.close()
     await asyncio.wait_for(task, 2.0)
-    assert KEEPALIVE_FRAME in frames
     joined = "".join(frames)
     assert joined.index("event: resync") < joined.index("event: run.progress")
     assert '"dropped":2' in joined and '"i":4' in joined and '"i":0' not in joined
@@ -310,8 +320,10 @@ async def test_the_streams_of_a_run_share_one_subscription() -> None:
     bus.close()
     for response in (first, second, late):
         assert [frame async for frame in response.body_iterator] == []
-    await asyncio.sleep(0.02)
-    assert len(streams) == 0 and bus.subscriber_count == 0 and not streams._hubs
+    await _until(
+        lambda: len(streams) == 0 and bus.subscriber_count == 0 and not streams._hubs,
+        "the streams and the hub to leave the bus",
+    )
 
 
 async def test_a_hub_leaves_the_bus_with_its_last_stream() -> None:
@@ -322,14 +334,16 @@ async def test_a_hub_leaves_the_bus_with_its_last_stream() -> None:
     await _frames(response, 1)
     assert bus.subscriber_count == 1
     await response.body_iterator.aclose()
-    await asyncio.sleep(0.02)
-    assert bus.subscriber_count == 0 and len(streams) == 0
+    await _until(
+        lambda: bus.subscriber_count == 0 and len(streams) == 0, "the closed stream to leave"
+    )
     # A response that is dropped before its body is read is released by its background task.
     unread = streams.open(bus, run_id="run", client="a")
     assert len(streams) == 1 and unread.background is not None
     await unread.background()
-    await asyncio.sleep(0.02)
-    assert len(streams) == 0 and bus.subscriber_count == 0
+    await _until(
+        lambda: len(streams) == 0 and bus.subscriber_count == 0, "the unread stream to leave"
+    )
 
 
 async def test_open_streams_are_limited() -> None:
@@ -611,11 +625,8 @@ async def test_provider_keys_are_dropped_when_the_analysis_has_its_summary(tmp_p
         live.supply_keys({"anthropic": "sk-ant-" + "api03-hardening-0123456789abcdef"})
         assert live.read().keys_present["anthropic"] is True
         assert (await _analyse(client, run.run_id)).status_code == 202
+        # The worker drops the keys before it stores "complete", which is what this waits for.
         await test_api_studies._wait_complete(client, run.run_id)
-        for _ in range(200):  # the worker drops the keys just after it stores the state
-            if not any(live.secrets.keys_present().values()):
-                break
-            await asyncio.sleep(0.01)
         assert live.secrets.get("anthropic") is None
         assert not any(live.read().keys_present.values())
 
@@ -630,8 +641,8 @@ async def test_provider_keys_stay_when_the_summary_model_failed(tmp_path: Path) 
         live = app.state.qr.live_run(run.run_id)
         live.supply_keys({"anthropic": "sk-ant-" + "api03-hardening-0123456789abcdef"})
         assert (await _analyse(client, run.run_id)).status_code == 202
+        # The worker decides on the keys before it stores "complete", which is what this waits for.
         await test_api_studies._wait_complete(client, run.run_id)
-        await asyncio.sleep(0.1)
         # The host can start the analysis again without typing the key again.
         assert live.secrets.get("anthropic") is not None
 
@@ -763,9 +774,17 @@ def test_a_custom_host_that_does_not_resolve_is_refused() -> None:
     assert _custom_problem(state, _custom("https://10.0.0.5/v1")) is not None
 
 
-def test_the_resolver_finds_this_machine_and_fails_cleanly() -> None:
+def test_the_resolver_finds_this_machine_and_fails_cleanly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     assert set(resolve_addresses("localhost")) & {"127.0.0.1", "::1"}
-    with pytest.raises(LookupError):
+
+    # A name that does not resolve, without asking a real DNS server.
+    def no_such_host(*args: Any, **kwargs: Any) -> Any:
+        raise socket.gaierror(11001, "getaddrinfo failed")
+
+    monkeypatch.setattr(socket, "getaddrinfo", no_such_host)
+    with pytest.raises(LookupError, match=r"^no-such-host\.invalid does not resolve$"):
         resolve_addresses("no-such-host.invalid")
 
 

@@ -2,19 +2,11 @@ import type { Arm } from "@qr-evals/contracts";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import constants from "../../../../../packages/contracts/src/generated/constants.json";
 
 import { FIXED_CONFIRMATORY_SECONDARIES, FIXED_PRIMARIES, fixedPlanSentences, fixedPlanUse, observedArmInFixedPlan, type FixedPlanUse } from "./fixed-plan";
 
 const backend = (path: string) => readFileSync(resolve(process.cwd(), "../../backend", path), "utf-8");
-
-/** The module that builds the fixed Study 1 plan. Read, never run: the map only mirrors two of its tables and one rule. */
-const planSource = backend("src/qr_llm_evals/cards/statistical_plan.py");
-
-/** The (eval, outcome) keys of a table of that module, as "eval/outcome". */
-function keysOf(table: string): string[] {
-  const body = new RegExp(`^${table} = \\{\\n([\\s\\S]*?)^\\}`, "m").exec(planSource)?.[1] ?? "";
-  return [...body.matchAll(/\("([a-z0-9_]+)", "([a-z0-9_]+)"\)/g)].map((match) => `${match[1]}/${match[2]}`);
-}
 
 interface FrozenEndpoint { card_id: string; endpoint: string; tier: number; role: string; correction: "holm" | "bh" | "none" }
 interface FrozenPlan { endpoints: FrozenEndpoint[]; contrasts: { kind: string; a: string[]; b: string[] }[]; supervised_family: string; alpha: number; design?: unknown }
@@ -25,10 +17,9 @@ const USE_OF: Readonly<Record<FrozenEndpoint["correction"], FixedPlanUse>> = { h
 
 describe("what the fixed Study 1 plan does with an outcome", () => {
   it("names the primary outcomes and the tested Tier 4 outcomes the backend names", () => {
-    expect(keysOf("PRIMARY_TESTS")).toEqual([...FIXED_PRIMARIES]);
-    expect(keysOf("CONFIRMATORY_SECONDARIES")).toEqual([...FIXED_CONFIRMATORY_SECONDARIES]);
-    // the rule `fixedPlanUse` restates; if this line moves, the three uses have to be read again
-    expect(planSource).toContain('"holm" if primary else "none" if card.tier == 4 and not confirmatory else "bh"');
+    // PRIMARY_TESTS is a table (its order is kept); CONFIRMATORY_SECONDARIES is a set (compared sorted)
+    expect(constants.plan.primary_tests.map(([card, endpoint]) => `${card}/${endpoint}`)).toEqual([...FIXED_PRIMARIES]);
+    expect(constants.plan.confirmatory_secondaries.map(([card, endpoint]) => `${card}/${endpoint}`)).toEqual([...FIXED_CONFIRMATORY_SECONDARIES].sort());
   });
 
   it.each(["bundle_wide", "bundle_mini"])("agrees with every outcome of the frozen plan %s", (bundle) => {
@@ -130,8 +121,7 @@ describe("what the fixed Study 1 plan does with an observed quantum arm", () => 
   });
 
   it("holds it against all the unobserved quantum arms together on the built-in plan of a study with a conditioning block", () => {
-    // what the copy restates: under the symmetric rule one contrast holds the observed arm against every unobserved one
-    expect(planSource).toContain('add("supervised", (a["id"],), tuple(b["id"] for b in baseline))');
+    // under the symmetric rule one contrast holds the observed arm against every unobserved one
     const three = [unwatched, arm("qrng_b", "qrng"), arm("qrng_c", "qrng")];
     expect(observedArmInFixedPlan(watched, [watched, ...three, ...seeded], null, "symmetric")).toEqual({
       sub: "tested against unobserved quantum",

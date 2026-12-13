@@ -1,6 +1,5 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import constants from "../../../../packages/contracts/src/generated/constants.json";
 import { SUMMARIES } from "../components/run/checks-fixture";
 import { api, ApiError, openEvents, RECONNECT_MAX_MS, RECONNECT_MIN_MS, RUN_EVENT_TYPES, TERMINAL_RUN_STATES, type RunEvent } from "./api";
 
@@ -13,19 +12,12 @@ describe("the run event vocabulary", () => {
 
   it("listens for every event the backend can send", () => {
     // The browser only hears the names it subscribes to; one the backend adds and this list lacks is lost.
-    const source = readFileSync(resolve(process.cwd(), "../../backend/src/qr_llm_evals/runner/events.py"), "utf-8");
-    const block = /EVENT_TYPES: Final\[frozenset\[str\]\] = frozenset\(\s*\{([^}]*)\}/.exec(source)?.[1] ?? "";
-    const backend = [...block.matchAll(/"([^"]+)"/g)].map((match) => match[1]!);
-    expect(backend).toContain("run.state");
-    expect(backend.filter((type) => !(RUN_EVENT_TYPES as readonly string[]).includes(type))).toEqual([]);
+    expect(constants.run.event_types).toContain("run.state");
+    expect(constants.run.event_types.filter((type) => !(RUN_EVENT_TYPES as readonly string[]).includes(type))).toEqual([]);
   });
 
   it("ends a stream on the states the backend ends it on", () => {
-    const source = readFileSync(resolve(process.cwd(), "../../backend/src/qr_llm_evals/api/registry.py"), "utf-8");
-    const block = /TERMINAL_STATES: frozenset\[str\] = frozenset\(\{([^}]*)\}\)/.exec(source)?.[1] ?? "";
-    const backend = [...block.matchAll(/"([^"]+)"/g)].map((match) => match[1]!);
-    expect(backend.length).toBeGreaterThan(0);
-    expect([...TERMINAL_RUN_STATES].sort()).toEqual(backend.sort());
+    expect([...TERMINAL_RUN_STATES].sort()).toEqual(constants.run.terminal_states);
   });
 });
 

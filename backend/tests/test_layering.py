@@ -25,6 +25,8 @@ import ast
 import importlib
 from pathlib import Path
 
+import pytest
+
 PACKAGE = "qr_llm_evals"
 SRC = Path(__file__).resolve().parents[1] / "src" / PACKAGE
 
@@ -152,26 +154,35 @@ def test_package_imports_side_effect_free() -> None:
             importlib.import_module(f"{PACKAGE}.{sub}")
 
 
-#: Modules of ``cards`` that import nothing of the harness, not even another
-#: module of ``cards``, so that any layer may use them (AGENTS.md layering table).
-STANDALONE: tuple[tuple[str, ...], ...] = (("cards", "arm_roles.py"),)
+#: Modules that import nothing of the harness, not even ``config`` or another module of their
+#: package, so that any layer may use them (AGENTS.md layering table). For the catalogue of
+#: result checks this is also what keeps a setting away from a threshold (invariant 11): a
+#: module that imports nothing cannot read one.
+STANDALONE: tuple[tuple[str, ...], ...] = (
+    ("cards", "arm_roles.py"),
+    ("cards", "result_checks.py"),
+    ("cards", "schedule.py"),
+    ("cards", "shelved.py"),
+)
 
 
 def test_standalone_modules_import_nothing_internal() -> None:
     for rel, target in _iter_module_imports():
         if rel.parts in STANDALONE:
             assert not target.startswith(PACKAGE), f"{rel}: imports internal {target}"
+    # A module that was renamed would be held to nothing.
+    assert all(SRC.joinpath(*parts).is_file() for parts in STANDALONE)
 
 
-def test_arm_roles_is_standard_library_only() -> None:
+@pytest.mark.parametrize("parts", STANDALONE, ids=lambda parts: "/".join(parts))
+def test_a_standalone_module_is_standard_library_only(parts: tuple[str, ...]) -> None:
     import sys
 
-    path = SRC.joinpath(*STANDALONE[0])
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    tree = ast.parse(SRC.joinpath(*parts).read_text(encoding="utf-8"))
     roots = {
         target.split(".")[0]
         for node in ast.walk(tree)
         if isinstance(node, ast.Import | ast.ImportFrom)
-        for target in _import_targets(node, [PACKAGE, "cards"])
+        for target in _import_targets(node, [PACKAGE, *parts[:-1]])
     }
     assert roots <= set(sys.stdlib_module_names) | {"__future__"}, roots

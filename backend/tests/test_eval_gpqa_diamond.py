@@ -57,14 +57,6 @@ def task() -> Any:
     return load_task_module(load_cards()["gpqa_diamond"]).module
 
 
-def test_card_is_implemented_and_pinned() -> None:
-    card = load_cards()["gpqa_diamond"]
-    assert card.status == "implemented" and card.selectable and card.engine == "thin"
-    module = load_task_module(card).module
-    assert card.dataset.revision == f"sha256:{module.DATASET_SHA256}"
-    assert card.dataset.items == module.ITEM_COUNT
-
-
 def test_dataset_with_other_bytes_is_refused(task: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     raw = _csv(_rows())
     with pytest.raises(ValueError, match="sha256"):

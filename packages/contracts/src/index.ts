@@ -11,6 +11,8 @@
  * - `endpoint-meta.json` — what each headline endpoint is (`cards/endpoint_meta.py`).
  * - `token-limits.json` — the token limits a study may set per eval (`cards/token_limits.py`).
  * - `shelved.json` — the evals no run can make, with the reason (`cards/shelved.py`).
+ * - `constants.json` — values the web app repeats by hand, each from the module that owns it;
+ *   the web tests compare their copies with it (`scripts/export_schemas.py`, `constants_export`).
  */
 
 import { z } from "zod";

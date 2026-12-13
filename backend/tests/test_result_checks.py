@@ -213,6 +213,11 @@ def test_legitimate_replies_stay_quiet_except_the_ones_on_record() -> None:
     assert len(texts.LEGIT_FLAGGED) == 9
 
 
+def test_the_legitimate_replies_are_filed_under_cards_of_the_registry() -> None:
+    """A renamed card would leave its replies under a name no reply of a run carries."""
+    assert set(texts.LEGIT) <= set(load_cards())
+
+
 def test_degenerate_texts_raise_what_the_wording_says() -> None:
     assert len(texts.ADVERSARIAL) == 49
     assert {label for label, _ in texts.ADVERSARIAL} == set(texts.ADVERSARIAL_FLAGS)
@@ -304,10 +309,38 @@ def test_repetition_at_the_edges_of_its_wording() -> None:
     assert shortest is not None and "a unit of 2 characters" in shortest.detail
 
 
+class _CountedText(str):
+    """A reply that counts the characters the detector reads from it by index or slice."""
+
+    read = 0
+
+    def rstrip(self, chars: str | None = None) -> _CountedText:
+        return _CountedText(super().rstrip(chars))
+
+    def __getitem__(self, key: Any) -> str:
+        part = super().__getitem__(key)
+        _CountedText.read += len(part)
+        return part
+
+    def __iter__(self) -> Any:
+        _CountedText.read += len(self)
+        return super().__iter__()
+
+
 def test_repetition_is_fast_on_a_long_reply_without_a_loop() -> None:
-    # 64,000 characters with no period: every unit length is rejected by one comparison.
-    text = "".join(chr(0x4E00 + (i * i) % 5000) for i in range(64_000))
-    assert rc.repetition(text) is None
+    """Every unit length is rejected by one comparison of two slices of the reply's tail.
+
+    For units of 1 to 200 characters the tail holds 8 copies and at least 240
+    characters, so the detector reads 2 x (max(240, 7 x unit + 1) - unit)
+    characters for each: 249,522 in all, however long the reply. A detector that
+    compared the whole reply would read more from a longer one.
+    """
+    for length in (64_000, 128_000):
+        # No period: no unit length is a loop.
+        text = _CountedText("".join(chr(0x4E00 + (i * i) % 5000) for i in range(length)))
+        _CountedText.read = 0
+        assert rc.repetition(text) is None
+        assert _CountedText.read == 249_522, length
 
 
 def test_garbled_needs_twenty_characters_five_percent_and_three() -> None:

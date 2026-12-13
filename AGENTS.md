@@ -104,12 +104,12 @@ prereg/entropy_text.py      the paragraphs of a pre-registration about the draw,
                             two cards, the schedule and the seeds; prereg/render.py renders the document
 ```
 
-Several web tests read a backend source file by its path and look for a
-sentence or a line of code in it (`grep -rn readFileSync apps/web/src` lists
-them: `runner/orchestrator.py`, `prereg/render.py`, `cards/result_checks.py`,
-`models/schema.py`, `cards/design.py`, `store/health.py` and others). Moving a
-definition out of such a file can fail the `web` row of the gate, so run it
-after a move.
+A web test that needs a value of the backend reads a generated contract
+(`packages/contracts/src/generated/constants.json`, the schemas, the
+fixtures), never a `.py` file. One test still reads a sentence of a backend
+source file by its path (`design-components.test.tsx` reads
+`prereg/render.py`), so a move of that sentence can fail the `web` row of the
+gate. Do not add another such read: see "Tests" below.
 
 Where the designed-study modules sit:
 
@@ -390,7 +390,7 @@ refuses it before anything else is asked, because a launch freezes the study
 and its pre-registration; parsing, rendering and estimating stay possible.
 The web app shows the same as a problem that blocks a launch
 (`review.unconfirmed` in `apps/web/src/lib/problems.ts`, which repeats the
-word; a test reads it from the Python file). The thesis study's template
+word; a test compares it with the generated `constants.json`). The thesis study's template
 carries the mark until the owner has confirmed its evals and sizes.
 
 A new study discards 88 bits of every AES block (`DEFAULT_DISCARD_BITS`, 40
@@ -501,7 +501,7 @@ package must be side-effect free (no network, no writes, no downloads).
    | Generated | Source | Regenerate with |
    |---|---|---|
    | `docs/evals.md` | `evals/*.yaml` | `python scripts/gen_evals_doc.py` |
-   | `packages/contracts/src/generated/` (types, zod, `endpoint-meta.json`, `token-limits.json`, `shelved.json`) and `packages/contracts/schema/` | pydantic schemas, `cards/endpoint_meta.py`, `cards/token_limits.py`, `cards/shelved.py`, the registry | `python scripts/export_schemas.py` |
+   | `packages/contracts/src/generated/` (types, zod, `endpoint-meta.json`, `token-limits.json`, `shelved.json`, `constants.json`) and `packages/contracts/schema/` | pydantic schemas, `cards/endpoint_meta.py`, `cards/token_limits.py`, `cards/shelved.py`, the registry, and for `constants.json` the modules named in `constants_export()` of the script | `python scripts/export_schemas.py` |
    | `packages/contracts/fixtures/study1.designed.json`, `power.json`, `design.json` and `backend/tests/fixtures/prereg/golden_designed.md` | `cards/power.py`, `cards/design.py`, `cards/endpoint_meta.py`, `cards/result_checks.py` (the "Result checks" section of the designed pre-registration is printed from it), `prereg/render.py`, `docs/prereg-design-template.md.j2`, the registry | `python scripts/gen_design_fixtures.py` |
    | `apps/web/src/components/run/checks-fixture.json` (the stops and health summaries the web tests read) | `cards/result_checks.py`, `store/health.py`, `store/schema.py` | `python scripts/gen_checks_fixture.py` |
    | `studies/registry_canary.yaml` and `studies/registry_canary_long.yaml` (the acceptance run in two studies: every eval at its smallest size, the three with long reasoning in the second) | `evals/*.yaml`, `cards/token_limits.py` (the measured limits), `scripts/gen_registry_canary.py` | `python scripts/gen_registry_canary.py` |
@@ -569,6 +569,76 @@ package must be side-effect free (no network, no writes, no downloads).
     arm and study: no study, plan, card or env setting may change one. A check that stops a run stores a `Halt`
     and pauses; it never aborts, removes nothing and never resumes by
     itself (invariants 4 and 6).
+
+## Tests
+
+A new test must prove one thing that no other test proves. These rules bind
+every change; `backend/tests/test_invariants.py` is where a rule of the whole
+package gets its test.
+
+1. **It fails when the code is wrong.** Before you commit a test, break the
+   code it is about, see the test fail, and restore the code. A test you have
+   never seen fail is not finished. Say in the pull request what you broke.
+2. **It asserts the value, not that something came back.** The exact number,
+   row, list or sentence. Not `is not None`, not `assert result`, not
+   `len(x) > 0`, not `toBeTruthy()`, not a range where the value is known. A
+   bound is for a statistic, and then it has two sides. `pytest.raises`
+   carries a `match`.
+3. **It tests a rule at the lowest layer that holds it, once.** A function's
+   rule in a unit test; the route or the page only for what the route or the
+   page adds (the wiring, the status code, the words). Do not repeat a table
+   of cases one layer up: one case there is enough.
+4. **The cases of a table take different branches.** If two rows run the same
+   lines, keep one.
+5. **It does not wait on the clock.** No `sleep` to let something happen and
+   none to show that nothing happened. Hold a reply on an `Event`, inject the
+   clock, use fake timers, or ask the object (`control.paused and
+   control.quiet`). A wait for another thread is a bounded poll with a
+   message.
+6. **It needs no network, no real DNS and no port of the machine**, unless it
+   is marked `live`.
+7. **It reads source only to scan for a forbidden thing** (an import, a call
+   that deletes, the shape of a key). It never looks for a sentence or a line
+   of code to learn a value. A value another language needs is exported by a
+   generator into `packages/contracts` and compared there (invariant 7).
+8. **A pin says where its value comes from**: a comment with the derivation,
+   or the generator that writes it. A legacy pin (invariant 9) never moves;
+   any other pin moves only with its reason in the pull request.
+9. **Shared set-up is shared.** A fixture every test of a module builds the
+   same way has module scope (return a copy if a test changes it). A helper
+   two test files need lives in a helper module (`run_check_helpers.py`,
+   `readiness_helpers.py`, `study-test-kit.tsx`), not in another test file.
+
+Do not write: a test of the test set-up, of a mock, or of a constant against
+its own literal; a second test of a rule because the first is in another file
+(search for the rule's words and extend that test); a test of code that only
+a test calls (remove the code); a whole run, app or page where the rule is a
+function's; a test that is skipped in every environment.
+
+Never remove or weaken: the legacy pins (`test_legacy_bytes.py`, `golden.md`
+and their fixtures), `test_layering.py`, `test_hygiene.py`,
+`test_run_secrets.py`, `test_scorer_blinding.py`,
+`test_judge_prompt_quoting.py`, the exact references of
+`test_token_table.py`, `test_env_reference.py`,
+`test_docs_result_checks.py`, `test_shared_helpers.py`,
+`test_invariants.py`, the drift checks of generated files, or the only test
+of a rule.
+
+Which test fails when an invariant is broken:
+
+| # | Tests |
+|---|---|
+| 1 | `test_envelope.py` (the bytes of every arm's envelope); `test_invariants.py` (no arm but the ε arm carries `qr_population_mean`; a `qr_*` key in a launch is refused; every request of a run carries the envelope the harness built); web `panels.test.tsx`, `file-only-studies.test.tsx` (no way to raw) |
+| 2 | `test_schemas.py::test_provenance_quantum_only_for_clean_qrng`, `test_provenance.py`, `test_fallback_rule.py`; web `ProvenanceBadge.test.tsx` |
+| 3 | `test_run_secrets.py` (every error path); `test_invariants.py` (a whole run: no file, index, event or bundle member holds a key); `test_accounts.py::test_database_holds_no_plaintext_secret`; `test_notify_mail.py`, `test_api_notices.py` (the relay password) |
+| 4 | `test_store.py::test_store_package_never_deletes`, `::test_quarantine_moves_never_deletes`; `test_invariants.py` (no module deletes but `api/bundles.py` and `assets/fetch.py`); `test_backup.py` |
+| 5 | `test_narrative.py` (the checker); `test_invariants.py` (the route withholds a narrative with a number of its own) |
+| 6 | `test_supervised.py`, `test_session_integration.py` (timers); `test_invariants.py` (who may start or resume a run); web `ControlBar.test.tsx`, `supervised.test.tsx` |
+| 7 | the gate rows `schemas` and `evals-doc`; `test_gate.py`, `test_design_parity.py`, `test_study_files.py`, `test_audit_endpoints.py`; web `study-file.test.ts` |
+| 8 | `test_env_reference.py`; `test_invariants.py` (an import of `environ`; a call split over lines) |
+| 9 | `test_legacy_bytes.py`, `test_prereg.py::test_deterministic_and_golden_bytes`, `test_token_table.py` |
+| 10 | no general test: `test_prereg.py::test_designed_document_promises_no_outcome_the_harness_does_not_compute`, `test_docs_result_checks.py` and `test_docs_eval_requirements.py` hold named sentences; the rest is the reviewer's |
+| 11 | `test_docs_result_checks.py::test_no_analysis_module_reads_a_flag_a_caution_or_a_stop`; `test_run_stops.py`, `test_watchdog.py` (a stop is a pause); `test_fallback_rule.py`, `test_invariants.py` (four taint kinds; the fallback rule's two arguments); `test_layering.py` (the catalogue imports nothing, so no setting reaches a constant) |
 
 ## The gate
 

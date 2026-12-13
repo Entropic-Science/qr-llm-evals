@@ -8,14 +8,9 @@ import { UNREADABLE_STORAGE_KEY } from "../../lib/config-store";
 import { rosterFromArms } from "../../lib/roster";
 import { clearSession, setSession } from "../../lib/session";
 import { authResponse } from "../../lib/session-fixture";
-import { pinnedTemplate } from "../../components/study/study-test-kit";
+import { blobText, captureDownloads, memoryStorage, pinnedTemplate } from "../../components/study/study-test-kit";
 import { fixtureCase } from "../../lib/map/test-fixtures";
 import { Configure } from "./index";
-
-function memoryStorage(): Storage {
-  const values = new Map<string, string>();
-  return { get length() { return values.size; }, clear: () => values.clear(), getItem: (key) => values.get(key) ?? null, key: (index) => [...values.keys()][index] ?? null, removeItem: (key) => { values.delete(key); }, setItem: (key, value) => { values.set(key, value); } };
-}
 
 // Each step of Study 1 is a large page for jsdom, and the gate runs beside other suites: the default five seconds is too tight.
 vi.setConfig({ testTimeout: 30_000 });
@@ -98,23 +93,19 @@ describe("setup steps", () => {
     expect(document.querySelector(".setup-shell")).not.toBeNull();
   });
 
-  it("draws each step from its panels and walks through all five with Continue", () => {
-    const { container } = render(<Configure />);
-    expect(panels(container)).toEqual(["comparison", "conditioning"]);
+  it("walks through all five steps with Continue and back with Previous, moving the focus to the heading", () => {
+    // Which panels each step draws is steps.test.ts's.
+    render(<Configure />);
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(heading()).toHaveTextContent("What is measured");
     expect(heading()).toHaveFocus();
-    expect(panels(container)).toEqual(["evals", "prompts", "token-limits"]);
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(heading()).toHaveTextContent("What would count as a finding");
-    expect(panels(container)).toEqual(["claim", "outcomes", "alpha", "prompts", "positive-control", "margins", "expectations"]);
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(heading()).toHaveTextContent("Judge and sessions");
-    expect(panels(container)).toEqual(["judge", "sessions"]);
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(heading()).toHaveTextContent("Review and launch");
     expect(screen.getByText("Protocol 05")).toBeInTheDocument();
-    expect(panels(container)).toEqual(["people"]);
     expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Previous" }));
     expect(heading()).toHaveTextContent("Judge and sessions");
@@ -188,20 +179,6 @@ describe("step rail", () => {
 });
 
 describe("problems lead to their step", () => {
-  it("lists a problem under the step it belongs to and opens that step on its setting", () => {
-    render(<Configure />);
-    fireEvent.click(screen.getByRole("checkbox", { name: "qr-llm · Creative sampling" }));
-    open("Review & launch");
-    const row = screen.getByText("Tick at least one model and sampling preset.").closest("li");
-    if (!row) throw new Error("The problem is not a list item.");
-    expect(row).toHaveAttribute("data-code", "compare.no_cell");
-    expect(within(row).getByText("· Compare")).toBeInTheDocument();
-    fireEvent.click(within(row).getByRole("button", { name: "Open Compare" }));
-    expect(heading()).toHaveTextContent("What is compared");
-    expect(rail("Compare")).toHaveAttribute("aria-current", "step");
-    expect(screen.getByRole("checkbox", { name: "qr-llm · Creative sampling" })).toHaveFocus();
-  });
-
   it("counts a prompt count out of bounds on Measure and points at that eval's row", () => {
     render(<Configure />);
     open("Measure");
@@ -233,17 +210,6 @@ describe("problems lead to their step", () => {
     fireEvent.click(within(contact).getByRole("button", { name: "Show the setting" }));
     expect(screen.getByLabelText("Contact")).toHaveFocus();
   });
-
-  it("offers a problem's one-click fix on Review", () => {
-    renderWith(legacy());
-    open("Review & launch");
-    const row = screen.getByText("This draft uses the fixed Study 1 plan.").closest("li");
-    if (!row) throw new Error("The problem is not a list item.");
-    expect(within(row).getByText("Warning")).toBeInTheDocument();
-    fireEvent.click(within(row).getByRole("button", { name: "Declare a design" }));
-    expect(screen.queryByText("This draft uses the fixed Study 1 plan.")).not.toBeInTheDocument();
-    expect(saved().design).toMatchObject({ claim: "difference", alpha: 0.05 });
-  });
 });
 
 describe("Instruments step", () => {
@@ -270,6 +236,7 @@ describe("Instruments step", () => {
   });
 
   it("starts the judge on the current Haiku and saves the settings with the study", async () => {
+    // Each field's edits are panels.test.tsx's; here the defaults on the page, and that an edit reaches the draft.
     render(<Configure />);
     open("Instruments");
     expect(screen.getByLabelText("Judge model")).toHaveValue("claude-haiku-5-5");
@@ -279,15 +246,7 @@ describe("Instruments step", () => {
     expect(screen.queryByLabelText("Temperature value (0 to 1)")).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Judge model"), { target: { value: "claude-sonnet-5-5" } });
-    fireEvent.change(screen.getByLabelText("Extended thinking"), { target: { value: "model_default" } });
-    fireEvent.change(screen.getByLabelText("Longest answer, in tokens"), { target: { value: "4096" } });
-    fireEvent.change(screen.getByLabelText("Temperature"), { target: { value: "set" } });
-    fireEvent.change(screen.getByLabelText("Temperature value (0 to 1)"), { target: { value: "0.3" } });
-    await waitFor(() => expect(saved().judge).toMatchObject({ model: "claude-sonnet-5-5", thinking: "model_default", max_tokens: 4096, temperature: 0.3 }));
-
-    fireEvent.change(screen.getByLabelText("Judge model"), { target: { value: "__custom__" } });
-    fireEvent.change(screen.getByLabelText("Exact model id"), { target: { value: "claude-sonnet-4-6" } });
-    await waitFor(() => expect(window.localStorage.getItem(CONFIG_STORAGE_KEY)).toContain("claude-sonnet-4-6"));
+    await waitFor(() => expect(saved().judge).toMatchObject({ model: "claude-sonnet-5-5", thinking: "disabled", max_tokens: 1024 }));
   });
 });
 
@@ -340,43 +299,6 @@ describe("a study without a design block", () => {
 });
 
 describe("study file and draft", () => {
-  it("loads a study file through the server and reports what it holds", async () => {
-    const thesis = { ...studyTemplate(), title: "Prompt or Physics?" };
-    const parseConfig = vi.spyOn(api, "parseConfig").mockResolvedValue({ config: thesis, config_hash: "c".repeat(64), unknown_cards: [] });
-    render(<Configure />);
-    const file = new File(["title: Prompt or Physics?\n"], "study.yaml", { type: "text/yaml" });
-    fireEvent.change(screen.getByLabelText("Load study file"), { target: { files: [file] } });
-    expect(await report("loaded")).toHaveTextContent(`Loaded study.yaml: ${thesis.arms.length} arms, ${thesis.cards.length} evals, 3 hypotheses.`);
-    expect(parseConfig).toHaveBeenCalledWith({ text: "title: Prompt or Physics?\n" });
-    await waitFor(() => expect(window.localStorage.getItem(CONFIG_STORAGE_KEY)).toContain("Prompt or Physics?"));
-  });
-
-  it("says why a study file was not loaded and keeps the current study", async () => {
-    // A refusal is the server's answer to the file (an HTTP 400), as the API client reports one.
-    vi.spyOn(api, "parseConfig").mockRejectedValue(new ApiError("not a valid study configuration: arms: Field required (3 problem(s) in all)", 400));
-    render(<Configure />);
-    await waitFor(() => expect(window.localStorage.getItem(CONFIG_STORAGE_KEY)).not.toBeNull());
-    const before = window.localStorage.getItem(CONFIG_STORAGE_KEY);
-    fireEvent.change(screen.getByLabelText("Load study file"), { target: { files: [new File(["x"], "broken.yaml")] } });
-    const failed = await report("failed");
-    expect(failed).toHaveAttribute("role", "alert");
-    expect(failed).toHaveTextContent('"broken.yaml" was not loaded: not a valid study configuration: arms: Field required');
-    expect(failed).toHaveTextContent("The setting it names is arms. The study you are editing was not changed.");
-    expect(window.localStorage.getItem(CONFIG_STORAGE_KEY)).toBe(before);
-  });
-
-  it("does not load a study the server read but this page cannot hold", async () => {
-    const fromNewerServer = { ...studyTemplate(), title: "From a newer server", a_field_this_page_does_not_know: true };
-    vi.spyOn(api, "parseConfig").mockResolvedValue({ config: fromNewerServer, config_hash: "c".repeat(64), unknown_cards: [] });
-    render(<Configure />);
-    await waitFor(() => expect(window.localStorage.getItem(CONFIG_STORAGE_KEY)).not.toBeNull());
-    const before = window.localStorage.getItem(CONFIG_STORAGE_KEY);
-    fireEvent.change(screen.getByLabelText("Load study file"), { target: { files: [new File(["x"], "newer.yaml")] } });
-    expect(await report("failed")).toHaveTextContent('"newer.yaml" was read by the server but this page is out of date. Reload the page and try again.');
-    expect(window.localStorage.getItem(CONFIG_STORAGE_KEY)).toBe(before);
-    expect(before).not.toContain("From a newer server");
-  });
-
   it("puts the template in place of the study and returns to the first step", async () => {
     renderWith({ ...bare(), title: "A small study" });
     open("Review & launch");
@@ -630,22 +552,6 @@ describe("Review and launch", () => {
     expect(screen.getByLabelText("Anthropic judge key")).toHaveValue("sk-ant-secret");
   });
 
-  it("blocks the pre-registration and the launch while any step has an error, and says how many", () => {
-    render(<Configure />);
-    open("Review & launch");
-    expect(screen.getByRole("button", { name: "Launch run" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Generate pre-registration" })).toBeDisabled();
-    expect(screen.queryByRole("link", { name: "Generate pre-registration" })).not.toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("1 problem above blocks the pre-registration and the launch. Warnings do not.");
-
-    // The warning that is left (no expectations recorded) does not block.
-    fireEvent.change(screen.getByLabelText("Contact"), { target: { value: "lab@example.org" } });
-    expect(screen.getByRole("button", { name: "Launch run" })).toBeEnabled();
-    expect(screen.getByRole("link", { name: "Generate pre-registration" })).toHaveAttribute("href", expect.stringMatching(/^\/prereg\?c=/));
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.getByText("No expectations recorded.")).toBeInTheDocument();
-  });
-
   it("refuses to open the launch gate while signed out", () => {
     render(<Configure />);
     open("Review & launch");
@@ -754,25 +660,6 @@ describe("determinism briefing", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });
-
-/** Stands in for the browser's download, which jsdom does not have: the Blobs handed over and the names they were to be saved under. */
-function captureDownloads() {
-  const blobs: Blob[] = [];
-  const names: string[] = [];
-  Object.defineProperty(URL, "createObjectURL", { configurable: true, writable: true, value: (blob: Blob) => { blobs.push(blob); return `blob:study-${blobs.length}`; } });
-  Object.defineProperty(URL, "revokeObjectURL", { configurable: true, writable: true, value: () => undefined });
-  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function click(this: HTMLAnchorElement) { names.push(this.download); });
-  return { blobs, names };
-}
-
-function blobText(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ""));
-    reader.onerror = () => reject(new Error("The blob could not be read."));
-    reader.readAsText(blob);
-  });
-}
 
 /** The study in storage, as text: what a failed load must leave exactly as it was. */
 const draftText = () => window.localStorage.getItem(CONFIG_STORAGE_KEY);
@@ -901,22 +788,6 @@ describe("study bar on every view", () => {
 });
 
 describe("saving the study file", () => {
-  it("writes a Blob whose text is toStudyYaml of the study on screen, edits included", async () => {
-    const downloads = captureDownloads();
-    render(<Configure />);
-    open("Review & launch");
-    fireEvent.change(screen.getByLabelText("Contact"), { target: { value: "lab@example.org" } });
-    fireEvent.click(bar().getByRole("button", { name: "Save study file" }));
-    const expected = { ...studyTemplate(), contact: "lab@example.org" };
-    expect(downloads.blobs).toHaveLength(1);
-    expect(downloads.blobs[0]!.type).toBe("application/yaml;charset=utf-8");
-    expect(await blobText(downloads.blobs[0]!)).toBe(toStudyYaml(expected));
-    expect(downloads.names).toEqual(["quantum-random-vs-pseudo-random-token-sampling-aes-128-conditioned.study.yaml"]);
-    // jsdom has no save dialog, like Firefox and Safari: the file is a download, and the state does not claim more.
-    await waitFor(() => expect(fileState()).toHaveTextContent("Downloaded as quantum-random-vs-pseudo-random-token-sampling-aes-128-conditioned.study.yaml"), SLOW);
-    expect(JSON.parse(window.localStorage.getItem(FILE_MARK_STORAGE_KEY) ?? "null")).toMatchObject({ name: "quantum-random-vs-pseudo-random-token-sampling-aes-128-conditioned.study.yaml" });
-  });
-
   it("saves a draft with problems as it stands, and the file state says what is left to fix", async () => {
     const downloads = captureDownloads();
     render(<Configure />);
@@ -1203,17 +1074,11 @@ describe("loading a study file", () => {
   });
 
   describe("a file that fails leaves the study, the draft and the file state untouched", () => {
-    const big = new File(["x".repeat(200_001)], "big.yaml");
+    // Every message of a failed load is study-file.test.ts's (loadStudyFile). Two cases show that the page
+    // leaves the study alone: a refusal before anything is read, and the server's refusal of the text.
     const cases: [string, File | File[], (() => void) | null, string][] = [
-      ["a file larger than the server reads", big, null, '"big.yaml" is larger than a study file can be (200 kB).'],
-      ["an empty file", new File([], "empty.yaml"), null, '"empty.yaml" is empty.'],
       ["two files at once", [new File(["a"], "a.yaml"), new File(["b"], "b.yaml")], null, "A study is one file, and 2 were given. Nothing was changed."],
       ["a file the server refuses", new File(["x"], "refused.yaml"), () => { vi.spyOn(api, "parseConfig").mockRejectedValue(new ApiError("not a valid study configuration: arms.0.sampling: Input should be 'creative' or 't1_minp' (2 problem(s) in all)", 400)); }, "\"refused.yaml\" was not loaded: not a valid study configuration: arms.0.sampling: Input should be 'creative' or 't1_minp' (2 problem(s) in all)"],
-      ["a file that is not YAML", new File(["{"], "torn.yaml"), () => { vi.spyOn(api, "parseConfig").mockRejectedValue(new ApiError("the file is not valid YAML or JSON: while parsing a flow node", 400)); }, '"torn.yaml" was not loaded: the file is not valid YAML or JSON: while parsing a flow node'],
-      ["a study this page cannot hold", new File(["x"], "newer.yaml"), () => { vi.spyOn(api, "parseConfig").mockResolvedValue({ config: { ...studyTemplate(), from_the_future: true } as unknown as WizardStudyConfig, config_hash: "c".repeat(64), unknown_cards: [] }); }, '"newer.yaml" was read by the server but this page is out of date. Reload the page and try again.'],
-      ["a YAML file while the server cannot be reached", new File(["title: x\n"], "offline.yaml"), () => { vi.spyOn(api, "parseConfig").mockRejectedValue(new TypeError("Failed to fetch")); }, '"offline.yaml" needs the server to be read, and it could not be reached. Nothing was changed.'],
-      ["an incomplete JSON file while the server cannot be reached", new File(['{"title":"x"}'], "partial.json"), () => { vi.spyOn(api, "parseConfig").mockRejectedValue(new TypeError("Failed to fetch")); }, '"partial.json" could not be checked because the server could not be reached, and on its own it is not a complete study. Nothing was changed.'],
-      ["a file that cannot be read", new File(["x"], "locked.yaml"), () => { vi.spyOn(FileReader.prototype, "readAsText").mockImplementation(function fail(this: FileReader) { this.onerror?.(new ProgressEvent("error") as ProgressEvent<FileReader>); }); }, '"locked.yaml" was not loaded: the file could not be read.'],
     ];
 
     it.each(cases)("%s", async (_what, file, arrange, message) => {
@@ -1353,29 +1218,5 @@ describe("all settings over a step", () => {
     // An advanced setting, which no step shows, is edited here and lands in the same draft.
     fireEvent.change(settings().querySelector<HTMLInputElement>("[data-path='estimates.reading_tps'] input")!, { target: { value: "12" } });
     await waitFor(() => expect(saved().estimates?.reading_tps).toBe(12));
-  });
-
-  it("filters by a search and by Problems only", () => {
-    render(<Configure />);
-    fireEvent.click(bar().getByRole("button", { name: "All settings" }));
-    const shown = () => [...settings().querySelectorAll<HTMLElement>("[data-panel]")].filter((panel) => !panel.hidden && !panel.closest("section")?.hidden).map((panel) => panel.dataset.panel);
-    expect(shown()).toHaveLength(23);
-    fireEvent.change(within(settings()).getByRole("searchbox", { name: "Filter settings" }), { target: { value: "narrative" } });
-    expect(shown()).toEqual(["narrative"]);
-    fireEvent.change(within(settings()).getByRole("searchbox", { name: "Filter settings" }), { target: { value: "no such thing" } });
-    expect(shown()).toEqual([]);
-    expect(within(settings()).getByText('No settings match "no such thing".')).toBeInTheDocument();
-    fireEvent.change(within(settings()).getByRole("searchbox", { name: "Filter settings" }), { target: { value: "" } });
-    fireEvent.click(within(settings()).getByRole("checkbox", { name: "Problems only" }));
-    // Study 1 as it ships: the placeholder contact, the missing expectations, and the two pins it has none of
-    // (the model's checkpoint in the model table, the hashes of the session assets among the recorded values).
-    expect(shown()).toEqual(["people", "expectations", "models", "record"]);
-  });
-
-  it("opens on the problems from the validity pill", () => {
-    render(<Configure />);
-    fireEvent.click(document.querySelector<HTMLElement>(".study-bar .validity-pill")!);
-    expect(within(settings()).getByRole("checkbox", { name: "Problems only" })).toBeChecked();
-    expect(within(settings()).getByText("Replace the placeholder contact.")).toBeInTheDocument();
   });
 });

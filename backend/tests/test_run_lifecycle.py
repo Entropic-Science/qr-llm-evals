@@ -9,6 +9,7 @@ themselves are tested in ``test_api.py``.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -20,7 +21,7 @@ import pytest
 
 import run_check_helpers as h
 from qr_llm_evals.api.deps import host_token_matches
-from qr_llm_evals.api.registry import LiveRun, RunRegistry, orphaned
+from qr_llm_evals.api.registry import NEEDS_KEYS_FIRST, LiveRun, RunRegistry, orphaned
 from qr_llm_evals.api.reports import IssuedReports, UnknownReport
 from qr_llm_evals.api.schema import ProviderSlot
 from qr_llm_evals.keys.secrets import (
@@ -561,7 +562,7 @@ def test_a_run_that_waits_for_its_key_cannot_be_started(tmp_path: Path) -> None:
     live = RunRegistry().adopt(rs)
     assert (live.read().state, live.read().needs_keys) == ("created", True)
     for action in ("start", "resume"):
-        with pytest.raises(RunControlError):
+        with pytest.raises(RunControlError, match=re.escape(NEEDS_KEYS_FIRST)):
             live.check(action)  # type: ignore[arg-type]
     supplied = live.supply_keys({"anthropic": h.JUDGE_KEY})
     assert (supplied.state, supplied.needs_keys) == ("created", False)

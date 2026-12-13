@@ -379,6 +379,44 @@ async def test_a_restart_reports_every_run_it_interrupted_and_the_run_page_shows
         assert (await c.get(f"{API}/runs/run_done")).json()["notices"] == []
 
 
+async def test_a_restart_resumes_no_run_that_waits_for_its_host(world: World) -> None:
+    """Invariants 6 and 11 at boot: a stop, a host's pause and a run that waits for keys stay.
+
+    Each of these runs goes on only when its host presses Resume or enters the
+    keys. Starting the app resumes none of them and sends nothing to the engine.
+    """
+    trip = rc.Breaker(server_arms=["qrng"]).watch_engine(rc.ENGINE_UNREACHABLE_S + 15, "HTTP 503")
+    assert trip is not None
+    halt = {**trip.halt_fields(), "at": NOW}
+    waiting = {
+        "run_halted": world.run_store("run_halted", state="paused", halts=[halt]),
+        "run_host_paused": world.run_store("run_host_paused", state="paused"),
+        "run_needs_keys": world.run_store(
+            "run_needs_keys",
+            state="needs_keys",
+            needs_keys=True,
+            keys_present={"anthropic": True},
+        ),
+    }
+    before = {run_id: rs.read_run() for run_id, rs in waiting.items()}
+    assert before["run_halted"].open_halts() and before["run_needs_keys"].needs_keys
+    app = world.app()
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c,
+    ):
+        for run_id, rs in waiting.items():
+            assert rs.read_run() == before[run_id], run_id
+            assert app.state.qr.live_run(run_id).thread_alive is False, run_id
+            view = (await c.get(f"{API}/runs/{run_id}")).json()
+            assert view["run"]["state"] == before[run_id].state, run_id
+            assert view["notices"] == [], run_id
+        assert [halt.resumed_at for halt in waiting["run_halted"].read_run().halts] == [None]
+    assert world.engine.requests == []
+    world.outbox.pump()
+    assert world.relay.sent == []
+
+
 def test_a_quota_pause_sends_a_notice_through_the_recorder_hook(world: World) -> None:
     rs = world.run_store()
     app = world.app()

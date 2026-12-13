@@ -160,11 +160,19 @@ def test_subprocess_crash_does_not_kill_parent(tmp_path: Path, monkeypatch) -> N
 
 def test_adapter_rejects_budget_and_revision_drift() -> None:
     card = _card()
-    for changed in (
-        card.model_copy(update={"task_args": {"num_generations": 20}}),
-        card.model_copy(update={"dataset": card.dataset.model_copy(update={"revision": "main"})}),
+    for changed, refusal in (
+        (
+            card.model_copy(update={"task_args": {"num_generations": 20}}),
+            "num_generations must match k",
+        ),
+        (
+            card.model_copy(
+                update={"dataset": card.dataset.model_copy(update={"revision": "main"})}
+            ),
+            "NoveltyBench dataset differs from the pinned upstream revision",
+        ),
     ):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match=refusal):
             inspect_task(changed, dataset=MemoryDataset([Sample(id="p1", input="hi")]))
 
 

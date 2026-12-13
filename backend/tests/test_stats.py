@@ -109,11 +109,17 @@ def test_paired_permutation_recovers_planted_shift_and_null() -> None:
 
 
 def test_paired_permutation_null_calibration() -> None:
-    """Under H0 (with strong within-prompt correlation) the rejection rate stays near alpha."""
+    """Under H0 (with strong within-prompt correlation) the test is neither liberal nor conservative.
+
+    Seeded, so the counts are fixed. The bounds are what a calibrated test gives
+    with 99.9 % probability: rejections Binomial(1000, 0.05), 50 +- 3.3 x 6.9, and
+    the mean of 1000 uniform p-values, 0.5 +- 3.3 x 0.009. A test with p doubled
+    rejects about 13 times and has a mean p near 0.75.
+    """
     rng = np.random.default_rng(2024)
     prompts = np.repeat(np.arange(15), 4)
-    rejections = 0
-    n_rep = 60
+    p_values = []
+    n_rep = 1000
     for _ in range(n_rep):
         shared = rng.normal(scale=2.0, size=15)[prompts]
         a = shared + rng.normal(size=prompts.size)
@@ -121,8 +127,10 @@ def test_paired_permutation_null_calibration() -> None:
         r = stats.paired_permutation_test(
             a, b, prompts, n_permutations=300, seed=int(rng.integers(1 << 30))
         )
-        rejections += r["p_value"] < 0.05
-    assert rejections <= 9  # ≈ 5 % ± binomial noise; 9/60 is the 99.9 % tail
+        p_values.append(r["p_value"])
+    rejections = sum(p < 0.05 for p in p_values)
+    assert 27 <= rejections <= 73, rejections
+    assert 0.47 <= float(np.mean(p_values)) <= 0.53, np.mean(p_values)
 
 
 def test_tost_known_answer_matches_scipy_ttests() -> None:
@@ -349,15 +357,24 @@ def test_mmd_recovers_planted_shift_and_null_on_seed_vs_seed() -> None:
 
 
 def test_mmd_null_calibration_seed_vs_seed() -> None:
-    """Across replicated seed-vs-seed contrasts the rejection rate stays near alpha."""
-    rejections = 0
-    n_rep = 30
+    """Across replicated seed-vs-seed contrasts the test is neither liberal nor conservative.
+
+    Seeded, so the counts are fixed. The bounds are what a calibrated test gives
+    with 99.9 % probability: rejections Binomial(400, 0.05), 20 +- 3.3 x 4.4, and
+    the mean of 400 uniform p-values, 0.5 +- 3.3 x 0.014. On six prompts the
+    rejection count alone cannot tell 5 % from 2.5 %; the mean p can: with p
+    doubled it is near 0.77.
+    """
+    p_values = []
+    n_rep = 400
     for rep in range(n_rep):
         a, pa = _sample_arm(np.random.default_rng(100 + rep), 6, 6, 12, 0.0)
         b, pb = _sample_arm(np.random.default_rng(500 + rep), 6, 6, 12, 0.0)
         r = mmd.mmd_hamming_permutation_test(a, b, pa, pb, n_permutations=200, seed=rep)
-        rejections += r["p_value"] < 0.05
-    assert rejections <= 6
+        p_values.append(r["p_value"])
+    rejections = sum(p < 0.05 for p in p_values)
+    assert 6 <= rejections <= 34, rejections
+    assert 0.45 <= float(np.mean(p_values)) <= 0.55, np.mean(p_values)
 
 
 def test_mmd_permutation_keeps_within_prompt_counts() -> None:

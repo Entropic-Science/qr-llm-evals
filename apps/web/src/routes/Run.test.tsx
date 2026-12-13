@@ -2,7 +2,8 @@ import type { HealthSummary, RunView } from "@qr-evals/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HALTS, SUMMARIES, halt, runView } from "../components/run/checks-fixture";
+import { SUMMARIES, halt, runView } from "../components/run/checks-fixture";
+import { RECONNECT_MAX_MS } from "../lib/api";
 import { setHostToken } from "../lib/host-token";
 import { eventSummary, freezeText, Run } from "./Run";
 
@@ -50,6 +51,14 @@ function renderRun() {
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Run params={{ runId: RUN_ID }} /></QueryClientProvider>);
 }
 const source = () => FakeEventSource.instances.at(-1)!;
+/**
+ * Lets fake time pass well beyond the longest wait the page could schedule after an event: the back-off of a
+ * reconnect, at most RECONNECT_MAX_MS. Fake timers are installed after the first read, so the page's poll of the
+ * record (every 30 s, on a timer set before) stays on real time and cannot fire within a test.
+ */
+async function passTime() {
+  await act(() => vi.advanceTimersByTimeAsync(RECONNECT_MAX_MS * 2));
+}
 const notices = () => screen.queryAllByRole("alert", { name: "Stopped by a check" });
 
 beforeEach(() => {
@@ -60,7 +69,7 @@ beforeEach(() => {
   vi.stubGlobal("EventSource", FakeEventSource);
   mockApi();
 });
-afterEach(() => { cleanup(); window.sessionStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { vi.useRealTimers(); cleanup(); window.sessionStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("Run page: stopped by a check", () => {
   it("shows the notice of an open stop beside the run controls", async () => {
@@ -108,7 +117,9 @@ describe("Run page: stopped by a check", () => {
     expect(within(notice).queryByText("What Resume recovers")).not.toBeInTheDocument();
   });
 
-  it.each(Object.entries(HALTS))("shows a %s stop as soon as its event arrives, without reading the run again", async (_key, stop) => {
+  // The words of every halt are StopNotice.test.tsx's; here one stop with a tally of causes and one without.
+  it.each(["generation_errors/arm", "empty_outputs/card"])("shows a %s stop as soon as its event arrives, without reading the run again", async (key) => {
+    const stop = halt(key);
     served.holdRunAfterFirst = true;
     renderRun();
     expect(await screen.findByText("running")).toBeInTheDocument();
@@ -118,6 +129,11 @@ describe("Run page: stopped by a check", () => {
     const notice = await screen.findByRole("alert", { name: "Stopped by a check" });
     expect(notice).toHaveAttribute("data-rule", stop.rule);
     expect(within(notice).getByText(stop.sentence)).toBeInTheDocument();
+    const causes = [...notice.querySelectorAll(".stop-notice__tally li")].map((item) => item.textContent);
+    // The tally of causes, most frequent first; the second row has none and draws no list.
+    const tally = Object.entries(stop.causes ?? {}).map(([cause, count]) => [cause, count ?? 0] as const);
+    expect(causes).toEqual(tally.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([cause, count]) => `${cause} × ${count}`));
+    expect(causes.length > 0).toBe(key === "generation_errors/arm");
     // The same event sent twice is one stop.
     act(() => source().emit("check.stopped", { run_id: RUN_ID, ...stop }));
     expect(notices()).toHaveLength(1);
@@ -229,12 +245,14 @@ describe("Run page: the event stream", () => {
     expect(await screen.findByText("running")).toBeInTheDocument();
     act(() => source().open());
     const before = runReads(fetchMock);
+    vi.useFakeTimers();
     for (let attempt = 0; attempt < 5; attempt += 1) act(() => source().fail());
     expect(status()).toHaveTextContent("reconnecting");
     // A lost connection is not an event of the runner, so the list has nothing for it.
     expect(screen.queryByText("runner error")).not.toBeInTheDocument();
-    await new Promise((done) => setTimeout(done, 20));
+    await passTime();
     expect(runReads(fetchMock)).toBe(before);
+    vi.useRealTimers();
     act(() => source().open());
     expect(status()).toHaveTextContent("live");
     await waitFor(() => expect(runReads(fetchMock)).toBe(before + 1));
@@ -249,10 +267,12 @@ describe("Run page: the event stream", () => {
     expect(cell()).toBe("3 / 8");
     const before = runReads(fetchMock);
     // A state event has the record read again, and the record still has no counts.
+    vi.useFakeTimers();
     act(() => source().emit("run.state", { run_id: RUN_ID, state: "running", at: "2026-11-22T13:00:00Z" }));
-    await waitFor(() => expect(runReads(fetchMock)).toBeGreaterThan(before));
-    await new Promise((done) => setTimeout(done, 20));
+    await passTime();
+    expect(runReads(fetchMock)).toBeGreaterThan(before);
     expect(cell()).toBe("3 / 8");
+    vi.useRealTimers();
     // A record that is further along is taken.
     served.view = runView({ state: "paused", progress: counts(5) });
     act(() => source().emit("run.state", { run_id: RUN_ID, state: "paused", at: "2026-11-22T13:05:00Z" }));
@@ -266,9 +286,10 @@ describe("Run page: the event stream", () => {
     act(() => source().emit("taint", { kind: "engine_fallback", sample_ref: "qrng/poetry/p1/0", detail: "2 of 300 tokens fell back", at: "2026-11-22T13:00:00Z" }));
     expect(await screen.findByText("1 taint recorded")).toBeInTheDocument();
     const before = runReads(fetchMock);
+    vi.useFakeTimers();
     act(() => source().emit("run.state", { run_id: RUN_ID, state: "running", at: "2026-11-22T13:00:01Z" }));
-    await waitFor(() => expect(runReads(fetchMock)).toBeGreaterThan(before));
-    await new Promise((done) => setTimeout(done, 20));
+    await passTime();
+    expect(runReads(fetchMock)).toBeGreaterThan(before);
     expect(screen.getByText("1 taint recorded")).toBeInTheDocument();
     expect(screen.getByText("2 of 300 tokens fell back")).toBeInTheDocument();
   });

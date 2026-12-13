@@ -30,7 +30,7 @@ from qr_llm_evals.assets import __main__ as command
 from qr_llm_evals.assets import fetch as fetching
 from qr_llm_evals.assets import store
 from qr_llm_evals.assets.catalogue import Catalogue, DatasetAsset, load_catalogue
-from qr_llm_evals.cards import load_cards
+from qr_llm_evals.cards import EvalCard, load_cards
 from qr_llm_evals.cards.loader import REPO_ROOT
 from qr_llm_evals.config import load_settings
 from qr_llm_evals.runner.tasks import load_task_module
@@ -87,12 +87,17 @@ def _catalogue(*datasets: DatasetAsset) -> Catalogue:
     return Catalogue(datasets=datasets, models=(), nltk=(), operator=())
 
 
+@pytest.fixture(scope="module")
+def cards() -> dict[str, EvalCard]:
+    """The real registry, read once. Cards are frozen, so the tests can share them."""
+    return load_cards()
+
+
 # ── the catalogue ────────────────────────────────────────────────────────────
 
 
-def test_the_catalogue_holds_the_pins_of_the_code() -> None:
+def test_the_catalogue_holds_the_pins_of_the_code(cards: dict[str, EvalCard]) -> None:
     catalogue = load_catalogue()
-    cards = load_cards()
     by_card: dict[str, set[str]] = {}
     for asset in catalogue.datasets:
         for card_id in asset.cards:
@@ -213,14 +218,14 @@ def test_only_the_fetch_command_can_reach_the_network() -> None:
 
 @pytest.mark.parametrize("card_id", sorted(READS_FROM_STORE))
 def test_an_eval_without_its_file_names_the_asset(
-    card_id: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    card_id: str, cards: dict[str, EvalCard], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An empty store is an error that names the asset, and never a download."""
     monkeypatch.setenv("QR_EVALS_ASSETS_DIR", str(tmp_path))
     monkeypatch.setattr(socket, "create_connection", _refuse)
     monkeypatch.setattr(socket, "getaddrinfo", _refuse)
     monkeypatch.setattr(urllib.request, "urlopen", _refuse)
-    task = load_task_module(load_cards()[card_id])
+    task = load_task_module(cards[card_id])
     with pytest.raises(store.AssetMissing) as missing:
         task.build_items()
     named = re.search(r"asset (\w+) is not installed", str(missing.value))

@@ -955,6 +955,13 @@ def test_store_package_never_deletes() -> None:
     for path in sorted(STORE_SRC.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
+            # ``from os import remove`` deletes without a dotted call, so the import is refused.
+            if isinstance(node, ast.ImportFrom) and node.module in {"os", "shutil"}:
+                offenders += [
+                    f"{path.name}:{node.lineno}: from {node.module} import {alias.name}"
+                    for alias in node.names
+                    if f"{node.module}.{alias.name}" in DELETE_CALLS
+                ]
             if not isinstance(node, ast.Call):
                 continue
             func = node.func
