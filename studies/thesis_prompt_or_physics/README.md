@@ -187,7 +187,8 @@ What the smoke is for:
 1. Every step of a real study is taken once, in the web app, before the study
    that counts.
 2. Every eval is seen on the real engine. Before the smoke only six evals had
-   been (`docs/EVAL_REQUIREMENTS.md`).
+   been, in the canary run of 12 December 2026, which was paused before the
+   others started.
 3. It measures what the cost plan guesses: tokens per reply and the speed of a
    stream.
 
