@@ -4,8 +4,11 @@ import { ExactJson } from "./ExactJson";
  * The `schedule_times` table of a run started under the interleaved schedule
  * (backend `analysis/schedule_report.py`): when each arm's samples started, how
  * far apart the arms of a set started, how many sets had their arms in flight
- * together, and which sets were completed in more than one sitting. It tests
- * nothing; a run started before the schedule has no such table.
+ * together, which sets were completed in more than one sitting, and the late
+ * starts: a set with more quantum arms than the entropy server has cards is
+ * sent in waves that hold both sources alike, and the table shows the share of
+ * late replies and their wait on each side. It tests nothing; a run started
+ * before the schedule has no such table.
  */
 export const SCHEDULE_TABLE = "schedule_times";
 
@@ -28,6 +31,35 @@ interface SplitSet {
   card_id: string;
   set_id: string;
   sittings: number[];
+}
+interface Waits {
+  median_s: number | null;
+  p90_s: number | null;
+  max_s: number | null;
+}
+interface LateRow {
+  arm_id?: string;
+  side: string;
+  n_arms?: number;
+  n_replies: number;
+  n_late: number;
+  share_late: number | null;
+  start_after_first: Waits;
+  late_start_after_first: Waits;
+}
+
+const SIDE_LABEL: Readonly<Record<string, string>> = {
+  quantum: "Quantum arms",
+  control: "Arms that draw from no card",
+};
+
+function waits(value: Waits | undefined) {
+  if (!value || value.median_s === null || value.p90_s === null || value.max_s === null) return "none";
+  return `${seconds(value.median_s)} / ${seconds(value.p90_s)} / ${seconds(value.max_s)}`;
+}
+
+function share(value: number | null) {
+  return value === null ? "none" : `${Math.round(value * 1000) / 10}%`;
 }
 
 function list<T>(value: unknown): T[] {
@@ -58,6 +90,12 @@ export function ScheduleReport({ table }: { table: Record<string, unknown> }) {
         })
       : {};
   const sittings = typeof table.sittings === "number" ? table.sittings : null;
+  const late =
+    typeof table.late === "object" && table.late !== null
+      ? (table.late as { available?: boolean; by_arm?: unknown; by_side?: unknown })
+      : {};
+  const lateRows = [...list<LateRow>(late.by_side), ...list<LateRow>(late.by_arm)];
+  const anyLate = lateRows.some((row) => row.n_late > 0);
   return (
     <section aria-labelledby="schedule-report">
       <h2 id="schedule-report">When the samples were generated</h2>
@@ -138,6 +176,48 @@ export function ScheduleReport({ table }: { table: Record<string, unknown> }) {
                 </tbody>
               </table>
             </div>
+          )}
+          {late.available === true && !anyLate && (
+            <p>No matched set of this run was sent in more than one wave: no reply started late by design.</p>
+          )}
+          {late.available === true && anyLate && (
+            <>
+              <p>
+                The entropy server has two quantum cards, so a matched set with more quantum arms is sent in
+                waves that hold both sources alike. A reply of a later wave starts later than the first replies
+                of its set. The shares below are equal on both sides by construction; the times are measured,
+                and they show whether the run kept to it. No result is corrected for a late start.
+              </p>
+              <div className="results-table" tabIndex={0}>
+                <table>
+                  <caption>Replies sent in a later wave, by side and by arm</caption>
+                  <thead>
+                    <tr>
+                      <th>Side or arm</th>
+                      <th>Replies</th>
+                      <th>In a later wave</th>
+                      <th>Share</th>
+                      <th>Start after the first reply of the set, all replies (median / 90th percentile / largest)</th>
+                      <th>The same, replies of a later wave</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lateRows.map((row) => (
+                      <tr key={row.arm_id ?? `side:${row.side}`}>
+                        <th scope="row">
+                          {row.arm_id === undefined ? (SIDE_LABEL[row.side] ?? row.side) : <code>{row.arm_id}</code>}
+                        </th>
+                        <td>{row.n_replies}</td>
+                        <td>{row.n_late}</td>
+                        <td>{share(row.share_late)}</td>
+                        <td>{waits(row.start_after_first)}</td>
+                        <td>{waits(row.late_start_after_first)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
           {split.length > 0 && (
             <details>
