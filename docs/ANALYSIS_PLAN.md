@@ -955,14 +955,18 @@ server has two quantum cards and a reply that draws from a card has one of
 its own, so a matched set with three quantum arms cannot start all its
 replies at once. If only quantum replies waited, a difference that comes
 from starting later would be counted as a difference between the sources.
-So a set is sent in waves that hold both sources alike ("The interleaved
-schedule"): a late start is as frequent among the controls as among the
-quantum arms, and which arms are late follows the registered order. The
-analysis therefore has no table of results without the late replies and no
-test of the wait. `schedule_times` shows, for each arm and each side, the
-share of replies in a later wave and how long after the first reply of
-their set the replies started, so that a reader can see that the run kept
-to it.
+So the arms of a set are sent in groups that hold both sources alike ("The
+interleaved schedule"). Under the pair rule each quantum arm starts together
+with its share of the controls, one control where the two sides are of equal
+size; under sets and waves a wave holds two quantum arms and the same share
+of the controls. A late start is then as frequent among the controls as
+among the quantum arms, and which arms are late follows the registered
+order. The analysis therefore has no table of results without the late
+replies and no test of the wait. `schedule_times` shows, for each arm and
+each side, the share of replies that did not start with the first of their
+set and how long after the first reply of their set the replies started,
+and, for the groups, how far apart their replies started, so that a reader
+can see that the run kept to it.
 
 **The entropy a study registers.** The pre-registration prints the
 conditioning from the study's own block: with `discard_bits: 88` it states
@@ -972,8 +976,8 @@ into the template.
 
 ### The interleaved schedule
 
-Every run started since the schedule was built (its `run.json` has
-`schedule_version: 1`) generates each eval on the harness's own runner in
+Every run started since the schedule was built (its `run.json` has a
+`schedule_version`) generates each eval on the harness's own runner in
 matched sets, in every study, with or without a design block. A matched set
 is one prompt, one repetition and one told condition of an eval, on every
 arm that has it and shares its observer mode: `set_id =
@@ -981,19 +985,70 @@ prompt_id/epoch[/told]`. Supervised and unsupervised arms form separate sets,
 because a supervised sample waits for an observer's session and an
 unsupervised arm in its set would wait with it; every contrast is formed
 within one observer mode, so each mode is interleaved on its own, in the same
-order. The arms of a set are started together, without waiting between them,
-and share the engine's batch, the entropy server's load and the moment, with
-one exception that the two cards of the entropy server make.
+order.
+
+**Two rules say when the arms of a set are sent, and `schedule_version` names
+the one a run goes by.** The pair rule (version 2) is what a run of a study
+with a `conditioning` block starts under. Sets and waves (version 1) is what
+a run of any other study starts under, so that its dispatch and its document
+stay as they were, and it is what a run that started before the pair rule
+keeps: a run is resumed under the rule it started under, because the rule is
+part of what its pre-registration states. The order of the sets and of the
+arms of a set is the same under both (below), and so is the limit of the
+cards.
 
 **At most two card-drawing replies are in flight at any moment, each on a card
 of its own, over every run of a backend** (`CARD_STREAMS` in
 `.\backend\src\qr_llm_evals\cards\schedule.py`, a constant of the harness that
 no study, eval or environment setting changes). A reply of a quantum arm
-holds a card from the moment it is sent to the moment it has finished; a
-reply that draws from no card is limited only by what the engine carries.
+holds a card from the moment it is sent to the moment it has finished and is
+stored; a reply that draws from no card is limited only by the limit on
+requests in flight.
 
-**A set with more quantum arms than cards is sent in waves** (`waves` in the
-same module, which the runner and the time report both call). A wave holds
+**The pair rule.** A set is cut into parts (`parts` in the same module, which
+the runner and the time report both call). A part holds one quantum arm,
+taken in the set's arm order, and the same share of the set's other arms,
+also in that order: after part i the number of other arms sent is the
+nearest whole number to others × i / quantum arms. Three quantum arms and
+three controls are three pairs of one quantum arm and one control. One
+quantum arm takes every other arm of its set with it, so a set of one and
+one is one part. Three quantum arms and one control are a quantum arm alone,
+a quantum arm with the control, and a quantum arm alone. The parts of an
+eval form one line for each observer mode, set after set, and the next part
+is sent as soon as a card is free for its quantum arm and the limit on
+requests in flight has room for every reply of the part, whether or not the
+parts sent before it, of this set or of an earlier one, have ended. The
+runner takes the card, then all the request slots of the part in one step,
+and only then sends the part, so its replies go out together and a control
+never starts without its quantum arm. The arm order is the schedule's own
+and differs from set to set, so which control starts with which quantum arm,
+and which part is first, is fixed by the registered hashes. Where a set has
+as many controls as quantum arms, every part holds one of each: in every set
+as many control replies as quantum replies start after the first part, each
+arm is in the first part of about one set in as many as there are quantum
+arms, and at every start one reply of each side goes out. Where the other
+arms cannot be divided evenly over the quantum arms, the shares differ and
+the pre-registration states them. The cut is made from every arm that has
+the set, also the arms whose reply is already stored, so a resumed run pairs
+the arms as its first sitting did. What the rule does not hold equal is what
+is in flight beside a reply after it has started: the next part starts when
+a quantum reply has ended, not when a control has.
+
+A run under the pair rule is not started under a limit on requests in flight
+(`QR_EVALS_MAX_INFLIGHT`) below its largest part: 2 for three and three and
+for one and one, 4 for one and three. Its arms could not start together.
+Below a part for each card (4 for three and three) the run is valid and one
+card stands idle, and the readiness report says so in a warning. Every
+request above that lets a control that outlasts its quantum arm run on
+without holding the next part back. In a simulation of the rule for pairs,
+with replies of lognormal length whose standard deviation equals their mean,
+the two cards are in use 82% of the time at a limit of 4, 93% at 5, 98% at 6
+and all the time at 8; under sets and waves the same replies leave them in
+use 58% of the time.
+
+**Sets and waves.** A set is sent whole, and the next set starts when every
+reply of it has ended. A set with more quantum arms than cards is sent in
+waves (`waves` in the same module). A wave holds
 two quantum arms, taken in the set's arm order, and the same share of the
 set's other arms, also in that order: after each wave the number of other
 arms sent is the nearest whole number to others × quantum arms sent / quantum
@@ -1008,12 +1063,9 @@ sets. A set with one or two quantum arms is one wave. Where the other arms
 are too few to split alike (three quantum arms and one control), the split
 is the nearest one, a late start is then more frequent on the quantum side,
 and the pre-registration says so. The first wave waits as a whole too when a
-card is busy at the start of a set. Each reply of a wave that waited
-records the wait in its row (`card_wait_ms`, in milliseconds, one value for
-the wave; absent when the wave did not wait), and `timing.started` is the
-moment after the wait.
+card is busy at the start of a set.
 
-A matched set needs, at its busiest moment, one request in flight
+A matched set under this rule needs, at its busiest moment, one request in flight
 for each arm that draws from no card and one for each quantum arm up to two. A run is
 not started under a limit on requests in flight (`QR_EVALS_MAX_INFLIGHT`)
 below that, because its arms could not start together. Within the limit, as
@@ -1021,6 +1073,16 @@ many sets of an observer mode run at once as it carries, and no more than the
 cards serve: a study with one quantum arm runs two sets at once, each on its
 own card, and a study with two or more runs one, so that no set is started
 while all its quantum arms would wait.
+
+**The wait is recorded under both rules.** Each reply of a part or of a wave
+that stood in line records the wait in its row (`card_wait_ms`, in
+milliseconds, one value for the part or the wave, on a control as on a
+quantum arm; absent when it did not wait), and `timing.started` is the moment
+after the wait. Under sets and waves the wait marks the late wave. Under the
+pair rule the line asks for the next part as soon as it has sent one, so
+nearly every part has a wait: it is the time the line waited for a card and
+for request slots, and it is the same on both sides because a part's replies
+carry one value.
 
 The order is a function of two registered hashes
 (`.\backend\src\qr_llm_evals\cards\schedule.py`):
@@ -1037,9 +1099,13 @@ generator is used, and nothing is added to the study or its plan, so no hash
 of any study moves. The evals run in study order; an eval whose prompts are
 built from other arms' replies runs in its own phase after the evals it
 reads and is interleaved the same way there. Pause, abort and a check stop
-are tested before a set is started; sets in flight finish. A resumed run
-plans again from the store, follows the same order and starts the missing
-arms of a set it left half done. A run started before the schedule has no
+are tested before a part is sent under the pair rule and before a set is
+started under sets and waves; what was sent finishes. Under the pair rule a
+pause can therefore fall between two parts of a set, and the set is completed
+in the next sitting. A resumed run plans again from the store, follows the
+same order and starts the missing arms of a set it left half done: a
+completed reply is never generated again, and a reply without a completed row
+always is. A run started before the schedule has no
 `schedule_version` and keeps the per-arm loops when it is resumed. Evals that
 run through Inspect are dispatched by Inspect, one arm after another, and are
 not interleaved.
@@ -1089,17 +1155,29 @@ from the completed generation rows: per arm and eval the first, median and
 last start; per pair of arms the mean and the largest difference of start
 times within a set; the share of sets whose arms were all in flight at one
 moment; the sets completed in more than one sitting (`run.json` records
-when each sitting began); and the late starts (`late`). For each arm and for
-each side (the quantum arms, and the arms that draw from no card) that block
-gives the share of replies the registered order put in a later wave, and
+when each sitting began); the late starts (`late`); and the groups that were
+sent together (`parts`). The report reads the run's `schedule_version` and
+cuts a set as that rule does, into parts or into waves, from the arms that
+have a completed reply for it. For each arm and for each side (the quantum
+arms, and the arms that draw from no card) `late` gives the share of replies
+the registered order put outside the first part or wave of their set, and
 the median, the 90th percentile and the largest time between the first
-reply of a set and the start of a reply: of all replies, and of those of a
-later wave. The shares are equal by construction; the times are measured,
-and they show whether the run kept to it. A set completed in more than one
-sitting is left out of the times. `card_waits` lists per arm the replies
-whose wave waited and for how long. The results page shows the table. It
-tests nothing, excludes nothing and corrects no result, and a run without a
-`schedule_version` has no such table.
+reply of a set and the start of a reply: of all replies, and of the late
+ones. The shares follow from the registered hashes (two thirds of every arm
+for three and three under the pair rule, one third under sets and waves,
+none for one and one); the times are measured, and they show whether the run
+kept to it. A set completed in more than one sitting is left out of the
+times. `parts` gives the time between the first and the last start within a
+part or wave (median, 90th percentile, largest), which is what shows that a
+control started with its quantum arm, and counts the groups with one reply
+and those whose replies are of more than one sitting, which are left out.
+`card_waits` lists per arm the replies that stood in line and for how long.
+Two columns read differently under the pair rule: the share of sets whose
+arms were all in flight at one moment is near zero for a set of several
+parts, by design, and a pause adds to the sets completed in more than one
+sitting. The results page shows the table. It tests nothing, excludes
+nothing and corrects no result, and a run without a `schedule_version` has
+no such table.
 
 ### Freezes
 
@@ -1268,9 +1346,17 @@ them.
   the quantum arms of a comparison with all its controls, and the negative
   control is one check over all the pairs of replicate arms. The gap of a
   pair is an estimate with its interval.
-- **No correction for a late start.** A reply of a later wave starts later
-  than the first replies of its set. The waves balance that over the sources;
-  the analysis reports the times and has no result without the late replies.
+- **No correction for a late start.** A reply outside the first part of its
+  set (or, under sets and waves, of a later wave) starts later than the
+  first replies of its set. The parts and the waves balance that over the
+  sources; the analysis reports the times and has no result without the late
+  replies.
+- **What is in flight beside a reply is not held equal.** The replies of a
+  part start together and end when they end. Under the pair rule the next
+  part starts when a quantum reply has ended, so a control and a quantum
+  reply do not have the same replies beside them from start to end. Nothing
+  measures what that does; a reply of a seeded control is a function of its
+  seed, and the engine's own nondeterminism is among the validity limits.
 - **The check of replicate arms does not see a common cause.** It compares
   arms that ran within the same matched sets, so something that acts on
   every arm of a source alike passes it.

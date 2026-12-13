@@ -896,8 +896,11 @@ def test_designed_document_says_what_the_design_cannot_conclude() -> None:
     limits = _section(render(designed()), "Validity limits")
     assert "the arms are interleaved in matched sets" in limits
     assert "Evals that run through Inspect are not interleaved, so for them a drift" in limits
-    # What the waves do and what the check of replicate arms cannot see.
-    assert "is sent in waves that hold both sources alike" in limits
+    # What the parts do and what the check of replicate arms cannot see.
+    assert "A set is sent in parts, each one quantum arm and its share of the other arms" in limits
+    assert "replies of different sets are in flight together" in limits
+    assert "is not held equal between the sources" in limits
+    assert "waves" not in limits
     assert "it does not see a cause that acts on every arm of a source alike" in limits
     # A study without a positive control says what that leaves unproven.
     assert (
@@ -993,7 +996,7 @@ def test_designed_document_states_the_control_floor_and_the_way_out() -> None:
 
 
 def test_designed_document_of_three_quantum_arms_and_three_controls() -> None:
-    """The shape of the full study: one comparison of six arms, one check, two waves."""
+    """The shape of the full study: one comparison of six arms, one check, three pairs."""
     config = design_case("three_quantum_arms")
     document = render(config)
     hypotheses = _section(document, "Hypotheses")
@@ -1020,22 +1023,39 @@ def test_designed_document_of_three_quantum_arms_and_three_controls() -> None:
     # The told cell is part of a control's seed, and the bound says so with both sides alike.
     assert "the variance bound counts them alike on both sides" in sizes
     assert "(range / 2) · √(1 / (k · told cells · q) + 1 / (k · told cells · c))" in sizes
-    # The schedule: two cards, three quantum arms, two waves that hold both sources alike.
+    # The schedule: two cards, three quantum arms, three pairs that are sent as a card is free.
     schedule_text = _section(document, "Schedule")
     assert (
         "At most 2 replies of quantum arms are therefore in flight at any moment" in schedule_text
     )
+    assert "A set is not sent whole. It is cut into parts" in schedule_text
+    assert "whether or not the replies sent before it have ended" in schedule_text
     assert (
-        "A matched set of the unsupervised arms of this study has 3 quantum arms, more than "
-        "there are cards, so it is sent in waves."
+        "A matched set of the unsupervised arms of this study is cut into 3 parts: each part "
+        "is one quantum arm and 1 other arm."
     ) in schedule_text
-    assert "2 quantum arms and 2 other arms, then 1 quantum arm and 1 other arm." in schedule_text
     assert (
-        "A late start is as frequent among the other arms as among the quantum arms (1 of 3 "
-        "and 1 of 3 in every set)"
+        "which other arm starts with which quantum arm follows the registered hashes and "
+        "differs from set to set"
     ) in schedule_text
-    assert "a control arm of a later wave starts with the quantum arm of its wave" in schedule_text
-    assert "the share of replies that were sent in a later wave" in schedule_text
+    assert (
+        "the next part is sent when a card is free for its quantum arm and the limit on "
+        "requests in flight has room for all its replies; the arms of a part are started together"
+    ) in schedule_text
+    assert (
+        "A reply is late when it is not in the first part of its set: 2 of the 3 quantum arms "
+        "and 2 of the 3 other arms in every set, each arm in turn."
+    ) in schedule_text
+    assert (
+        "a late start is as frequent among the other arms as among the quantum arms"
+        in schedule_text
+    )
+    assert "the next part is sent when a quantum reply has ended" in schedule_text
+    assert "the share of replies that were not in the first part of their set" in schedule_text
+    assert "the time between the first and the last start within a part" in schedule_text
+    # No sentence of the earlier rule is left: no wave, and no set that waits for a set.
+    assert "wave" not in schedule_text
+    assert "has finished before the next set is taken in its place" not in document
     # The plan in the document is the plan that is executed.
     plan = StatisticalPlan.from_config(config, load_cards())
     assert plan.comparison_version == 2 and '"comparison_version":2' in document
@@ -1068,11 +1088,18 @@ def test_designed_document_of_one_quantum_arm_and_one_control_says_it_confirms_n
         == 3
     )
     assert "Empty: no comparison of this study has two arms of one source" in document
-    # No check, so no floor for one is stated; and no wave, with one quantum arm in a set.
+    # No check, so no floor for one is stated; and a set of one quantum arm is one part.
     assert "The check of replicate arms has a floor of its own" not in document
     schedule_text = _section(document, "Schedule")
-    assert "No matched set of this study has more than 2 quantum arms" in schedule_text
-    assert "is sent in waves. A wave" not in schedule_text
+    assert (
+        "A matched set of the unsupervised arms of this study is one part: its quantum arm and "
+        "its 1 other arm, started together, so no reply of a set starts later than another."
+    ) in schedule_text
+    assert (
+        "A set does not wait for the replies of the set before it, and up to 2 sets are in "
+        "flight at a time, one on each card"
+    ) in schedule_text
+    assert "wave" not in schedule_text
     # A study with replicate arms says none of this.
     assert "can confirm nothing" not in render(designed())
 
@@ -1087,13 +1114,44 @@ def test_designed_document_of_three_quantum_arms_and_one_control() -> None:
         "a difference that comes from the seed of its one control is not separated from the "
         "difference between the sources.\n"
     ) in rules
-    # One control cannot be split like three quantum arms, and the document says what follows.
+    # One control cannot be divided over three quantum arms, and the document says what follows.
     schedule_text = _section(document, "Schedule")
-    assert "2 quantum arms and 1 other arm, then 1 quantum arm." in schedule_text
-    assert "In every set 1 of the 3 quantum arms and 0 of the 1 other arm start late." in (
+    assert (
+        "is cut into 3 parts: in this order, one quantum arm alone, then one quantum arm and "
+        "1 other arm, then one quantum arm alone."
+    ) in schedule_text
+    assert (
+        "A reply is late when it is not in the first part of its set: 2 of the 3 quantum arms "
+        "and 1 of the 1 other arm in every set. The shares are not equal"
+    ) in schedule_text
+    assert "is not separated from the difference between the sources" in schedule_text
+
+
+def test_a_designed_study_without_a_conditioning_block_keeps_the_sentences_of_sets_and_waves() -> (
+    None
+):
+    """Such a study starts under schedule version 1, and its document says what that run does."""
+    data = design_case("three_quantum_arms").model_dump(mode="json")
+    data.pop("conditioning")
+    document = render(StudyConfig.model_validate(data))
+    schedule_text = _section(document, "Schedule")
+    assert "every arm of a set has finished before the next set is taken in its place." in (
         schedule_text
     )
-    assert "is not separated from the difference between the sources" in schedule_text
+    assert (
+        "A matched set of the unsupervised arms of this study has 3 quantum arms, more than "
+        "there are cards, so it is sent in waves."
+    ) in schedule_text
+    assert "2 quantum arms and 2 other arms, then 1 quantum arm and 1 other arm." in schedule_text
+    assert (
+        "A late start is as frequent among the other arms as among the quantum arms (1 of 3 "
+        "and 1 of 3 in every set)"
+    ) in schedule_text
+    assert "a control arm of a later wave starts with the quantum arm of its wave" in schedule_text
+    assert "the share of replies that were sent in a later wave" in schedule_text
+    assert "is cut into" not in schedule_text
+    limits = _section(document, "Validity limits")
+    assert "is sent in waves that hold both sources alike" in limits
 
 
 def test_designed_document_prints_the_discard_of_the_study_s_own_block() -> None:

@@ -71,13 +71,17 @@ choices.
 **The two cards.** The entropy server has two cards, and a reply that draws
 from a card has one to itself. The arms are interleaved: one prompt runs on
 every arm as a matched set, in an order fixed by the registered hashes. A set
-of this study is sent in two waves: two quantum arms and two controls, then
-one of each when a card is free. Which arms are in the late wave follows the
-registered order and differs from set to set, so a late start is as frequent
-on one side as on the other (`docs/ANALYSIS_PLAN.md`, "The interleaved
-schedule"). The backend must allow five requests in flight for it
-(`QR_EVALS_MAX_INFLIGHT`); the runner refuses the study below that, and
-readiness says so.
+of this study is sent in three pairs: each quantum arm starts together with
+one control, and the next pair starts as soon as a card is free, whether or
+not the pairs before it have ended, so the cards do not wait for the longest
+reply of a set. Which control starts with which quantum arm, and which pair
+is first, follows the registered order and differs from set to set, so a late
+start is as frequent on one side as on the other (`docs/ANALYSIS_PLAN.md`,
+"The interleaved schedule"). The backend must allow two requests in flight
+for a pair (`QR_EVALS_MAX_INFLIGHT`); the runner refuses the study below
+that. Four keep both cards busy, and six let a control that outlasts its
+quantum arm run on without holding the next pair back; below four, readiness
+warns that a card stands idle.
 
 ## Sizes of the template
 

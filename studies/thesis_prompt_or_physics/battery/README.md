@@ -86,15 +86,20 @@ rules, which the planner reads from `cards/schedule.py`:
 
 - The entropy server has two cards, and a reply that draws from a card has one to itself.
   At most two quantum replies are in flight, whatever else is allowed.
-- **One quantum arm and one control (the smoke):** two matched sets run side by side, each
-  on its own card, so four streams, when the limit on requests in flight is 4 or more.
-- **Three quantum arms and three controls (the full study):** one matched set at a time, in
-  two waves: two quantum arms and two controls, then one of each when a card is free. That
-  is three streams on average, and the set needs a limit of 5 or more.
+- A study with a conditioning block is sent under the pair rule: a matched set is cut into
+  parts, each one quantum arm and its share of the other arms, and the next part starts as
+  soon as a card is free, whether or not the parts before it have ended.
+- **One quantum arm and one control (the smoke):** a set is one pair, and two pairs are in
+  flight, one on each card, so four streams, when the limit on requests in flight is 4 or
+  more.
+- **Three quantum arms and three controls (the full study):** a set is three pairs, each one
+  quantum arm and one control, and two pairs are in flight, one on each card, so four
+  streams, when the limit is 4 or more. A pair needs 2.
 
 The limit is `max_inflight` in `priorities.yaml` (`QR_EVALS_MAX_INFLIGHT` on the box;
-`--max-inflight` on the command line). A study whose matched set does not fit under it is
-refused by the planner with the sentence the runner uses. The speed of a stream at four
+`--max-inflight` on the command line). A study whose largest part does not fit under it is
+refused by the planner with the sentence the runner uses. The planner counts whole parts:
+a control that is still running when its quantum arm has ended is not added. The speed of a stream at four
 and at six streams is not measured yet; the throughput measurement on the box gives it.
 
 ### The numbers today

@@ -124,9 +124,10 @@ narrative_model:
   provider: qr_server
   served_name: qr-llm
 estimates:
-  # Measured on the box with three streams side by side: 13.4 tokens a second each. A matched
-  # set of this study has four replies in flight, then two, so three on average.
-  tps_by_model: {qr-llm: 40}
+  # Measured on the box with three streams side by side: 13.4 tokens a second each. Two pairs
+  # of this study are in flight at a time, a quantum arm and a control on each card: four
+  # replies.
+  tps_by_model: {qr-llm: 53.6}
   reading_tps: 45
   tiled_streams: 4
   session_min: 30
@@ -155,10 +156,11 @@ expectations: >-
   entropy server's keyed pseudorandom bytes by the same call, with the same conditioning and
   draw. The arms are interleaved: one prompt runs on every arm as a matched set, in an order
   fixed by the registered hashes. The server has two cards and a reply that draws from a card
-  has one to itself, so a set is sent in two waves: two quantum arms and two controls, then
-  one of each when a card is free. Which arms are in the late wave follows the registered
-  order and differs from set to set, so a late start is as frequent on one side as on the
-  other. H0 (check, per quantum arm): every logged u lies in its token's bracket and the KS
+  has one to itself, so a set is sent in three pairs: each quantum arm starts together with
+  one control, and the next pair starts as soon as a card is free, whether or not the pairs
+  before it have ended. Which control starts with which quantum arm, and which pair is
+  first, follows the registered order and differs from set to set, so a late start is as
+  frequent on one side as on the other. H0 (check, per quantum arm): every logged u lies in its token's bracket and the KS
   distance of the u values from uniform is below 0.005 with at least 95% confidence (DKW
   bound); the device's output is also characterised alone before the study. H1 (manipulation
   check): telling the model it is sampled by a quantum vs a seeded pseudorandom generator

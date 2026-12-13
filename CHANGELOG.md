@@ -6,6 +6,60 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **The pair rule: a study with a `conditioning` block no longer waits for
+  the longest reply of a matched set** (audit E-03). A set is cut into parts,
+  each one quantum arm and its share of the set's other arms (a pair, where a
+  set has as many controls as quantum arms), and the next part is sent as
+  soon as a card of the entropy server and the limit on requests in flight
+  allow, whether or not the parts sent before it have ended. The replies of a
+  part are sent together, each with its request slot and the quantum arm with
+  its card already held, so a control never starts without its quantum arm.
+  Which control starts with which quantum arm, and which part is first,
+  follows the registered arm order and differs from set to set. Before, the
+  next set started when every reply of the set had ended and a set of three
+  and three went out in two waves, which left the two cards idle 25 to 45% of
+  the time on evals with uneven replies. On the stub engine, with the same
+  replies of 1 to 40 tokens, the cards were in use 65% of the time under the
+  earlier rule and 99% under this one. What stays: at most two card-drawing
+  replies in flight, each on its own card; one card gate for the backend; at
+  most `QR_EVALS_MAX_INFLIGHT` requests in flight; a late start as frequent
+  among the controls as among the quantum arms; the order of the sets and of
+  the arms, the seeds, the statistics and the fallback rule.
+  - `run.json` names the rule in `schedule_version`: 2 is the pair rule, 1 is
+    sets and waves. **A run keeps the rule it started under**, so a run from
+    before this release is resumed set by set, and a study without a
+    `conditioning` block starts under version 1 as before: its dispatch and
+    its pre-registration do not change. A run of a version the backend does
+    not know is not started.
+  - The limit a run needs changed with the rule. A run under the pair rule is
+    refused below its largest part (2 for three and three and for one and
+    one; it was 5 for three and three). Below a part for each card (4)
+    readiness warns that a card stands idle. `QR_EVALS_MAX_INFLIGHT` of 6
+    keeps the cards in use about 98% of the time in a simulation of the rule.
+  - A pause now takes effect between two parts: the parts that were sent
+    finish, and a set can be completed in the next sitting. A resumed run
+    cuts a set from every arm that has it and leaves out what is stored, so it
+    pairs the arms as the first sitting did.
+  - `schedule_times` reads the version. `late` counts the replies outside the
+    first part of their set (two thirds of every arm for three and three,
+    none for one and one); the new block `parts` gives the time between the
+    first and the last start within a part or wave, which is what shows that
+    the replies of a pair started together. `card_wait_ms` keeps its
+    definition; under the pair rule nearly every reply has one, because the
+    line asks for the next part as soon as it has sent one. The results page
+    says parts where the run was sent in parts.
+  - The pre-registration of a designed study states the parts of its own
+    arms, the share of late replies on each side and what the rule does not
+    hold equal (what is in flight beside a reply after its start). A study
+    with a `conditioning` block and no `design` block gets the same
+    sentences in its added section, under "The schedule": the frozen
+    template says nothing about how sets are sent. This moves the
+    pre-registration of the thesis study and of the canaries.
+  - The cost planner (`battery/plan_costs.py`) plans a study with the block
+    under the pair rule: the six-arm study keeps four streams in flight, not
+    three, and its template comes to 53.0 hours of generation where it was
+    70.7. `tps_by_model` of the thesis template follows (53.6).
+
 - **Three large modules are cut by job** (moves of whole definitions; nothing
   a run stores or an analysis prints changes). `runner/orchestrator.py` keeps
   the `Orchestrator` class and gives its types to `runner/sample.py`,

@@ -495,18 +495,28 @@ key.
   any quantum arm where the server reads the engine's token log). A failed
   check makes its arm unavailable with the same text as reason.
   `ReadinessReport.warnings` holds findings that leave the arms available,
-  for now a limit on requests in flight (`QR_EVALS_MAX_INFLIGHT`) below what
-  one matched set of the study needs. Such a run is not started (see `error`
-  with `code: start_refused` under the events). Both keys are left out when
-  empty.
+  for now what the limit on requests in flight (`QR_EVALS_MAX_INFLIGHT`)
+  does to a run of the study: below what the arms that start together need,
+  the run is not started (see `error` with `code: start_refused` under the
+  events); above that and below a part of a matched set for each card, the
+  run is valid and a card stands idle. Both keys are left out when empty.
 - `card_wait_ms` of a generation row is the time in milliseconds (at least
   1) that the reply stood in line for a free card of the entropy server
   before its request was sent; `timing.started` is the moment after the wait.
   At most two card-drawing replies are in flight at any moment, over every
-  run of the backend. A matched set with more quantum arms than cards is sent
-  in waves (two quantum arms and the same share of the controls, then the
-  rest), and every reply of a wave that waited carries the wave's wait, also
-  a control. The key is left out when the reply, or its wave, did not wait.
+  run of the backend. The arms of a matched set that start together carry one
+  wait, a control as well. Under the pair rule (`Run.schedule_version` 2)
+  they are a part, one quantum arm and its share of the other arms, and
+  nearly every part has a wait, because the next part asks for a card as soon
+  as one is sent. Under sets and waves (version 1) they are a wave (two
+  quantum arms and the same share of the controls, then the rest), and only a
+  wave that found the cards busy has one. The key is left out when the reply,
+  or the arms it started with, did not wait.
+- `Run.schedule_version` names the rule a run's matched sets are sent under,
+  which the run keeps when it is resumed: 2 is the pair rule (a study with a
+  `conditioning` block), 1 is sets and waves (a run from before the pair
+  rule, and every study without the block). A run of a version the backend
+  does not know is not started.
 - An analysis of a run whose tokens asked for the `frozen` or `sliding`
   reference writes the descriptive table `tier0_raw_reference`: per arm the
   referenced tokens, those served another reference than they asked (the

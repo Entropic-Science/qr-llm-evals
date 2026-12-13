@@ -34,12 +34,15 @@ Running time. A reply is a stream, and the box measured 13.4 generated tokens a 
 each of three streams side by side. How many streams a study has in flight follows from the
 runner's own rules (``cards/schedule.py``, loaded here by its path): the entropy server has
 two cards and a reply that draws from a card has one to itself, so at most two quantum
-replies are in flight. A study with one quantum arm runs two matched sets at a time, each on
-its own card; a study with three quantum arms and three controls runs one set at a time in
-two waves (two quantum arms and two controls, then one of each when a card is free), which
-is three streams on average. The limit on requests in flight is ``max_inflight`` of
-priorities.yaml (``QR_EVALS_MAX_INFLIGHT`` on the box; ``--max-inflight`` here), and a study
-whose matched set does not fit under it is refused here with the runner's own sentence.
+replies are in flight. A study with a conditioning block is sent under the pair rule: a
+matched set is cut into parts, each one quantum arm and its share of the other arms, and the
+next part starts as soon as a card is free. Two parts are then in flight, one on each card:
+four streams for one quantum arm and one control, and four for three and three, where a
+part is a pair. (A study without the block is sent set by set, a set of three and three in
+two waves, which is three streams on average.) The limit on requests in flight is
+``max_inflight`` of priorities.yaml (``QR_EVALS_MAX_INFLIGHT`` on the box; ``--max-inflight``
+here), and a study whose largest part does not fit under it is refused here with the
+runner's own sentence.
 
 The arms are never written here. The core is the arms of ``study.yaml``, and the battery is
 priced on the same arms unless another file is given with ``--battery``. Which arm is
@@ -102,7 +105,7 @@ def _load_by_path(name: str, path: Path) -> ModuleType:
 
 
 arm_roles = _load_by_path("thesis_arm_roles", ARM_ROLES_FILE)
-#: The interleaved schedule: the cards, the waves of a matched set, the sets in flight.
+#: The interleaved schedule: the cards, the parts of a matched set, the streams in flight.
 schedule = _load_by_path("thesis_schedule", SCHEDULE_FILE)
 
 
@@ -160,26 +163,32 @@ def guessing_paths(
 # ── how fast a study runs ───────────────────────────────────────────────────
 
 
-def streams_in_flight(arms: list[dict[str, Any]], max_inflight: int) -> float:
+def schedule_rule(study: Mapping[str, Any]) -> int:
+    """The rule a run of ``study`` starts under: the pair rule with a conditioning block."""
+    return int(schedule.version_for(study.get("conditioning") is not None))
+
+
+def streams_in_flight(
+    arms: list[dict[str, Any]], max_inflight: int, rule: int = schedule.PAIR_RULE
+) -> float:
     """Replies in flight, on average, while the matched sets of these arms run.
 
-    The runner's rules, asked of ``cards/schedule.py``. With no more quantum arms than
-    cards, as many sets run side by side as the cards and the limit on requests in flight
-    carry, and every arm of a set is in flight together. With more quantum arms than cards
-    one set runs at a time in waves, and a wave lasts about one reply, so the average is the
-    arms of a set over its waves (three and three: six arms in two waves, three streams).
-    A set that does not fit under the limit is refused, as the runner refuses it.
+    The runner's rules, asked of ``cards/schedule.py`` (``streams_in_flight``). Under the
+    pair rule, which every study with a conditioning block starts under, a set is cut into
+    parts of one quantum arm and its share of the other arms, and as many parts are in
+    flight as there are cards, where the limit on requests in flight carries them (three
+    and three: two pairs, four streams). Under sets and waves (``rule`` 1) one set of three
+    and three runs at a time in two waves, three streams on average. Arms that cannot start
+    together under the limit are refused, as the runner refuses them.
     """
     if not arms:
         return 0.0
-    card = [arm["id"] for arm in arms if is_quantum(arm)]
-    other = len(arms) - len(card)
-    problem = schedule.inflight_problem(len(card), other, max_inflight)
+    card = sum(1 for arm in arms if is_quantum(arm))
+    other = len(arms) - card
+    problem = schedule.inflight_problem(card, other, max_inflight, rule)
     if problem is not None:
         raise SystemExit(f"this study cannot run as planned: {problem}")
-    if len(card) > schedule.CARD_STREAMS:
-        return len(arms) / len(schedule.waves([arm["id"] for arm in arms], card))
-    return float(schedule.sets_in_flight(len(card), other, max_inflight) * len(arms))
+    return float(schedule.streams_in_flight(card, other, max_inflight, rule))
 
 
 def stream_rate(planning: Mapping[str, Any], calibration: Mapping[str, Any] | None) -> float:
@@ -192,9 +201,10 @@ def tokens_per_hour(
     arms: list[dict[str, Any]],
     planning: Mapping[str, Any],
     calibration: Mapping[str, Any] | None = None,
+    rule: int = schedule.PAIR_RULE,
 ) -> float:
-    """Generated tokens an hour of a study on ``arms``, all arms together."""
-    streams = streams_in_flight(arms, int(planning["max_inflight"]))
+    """Generated tokens an hour of a study on ``arms``, all arms together, under ``rule``."""
+    streams = streams_in_flight(arms, int(planning["max_inflight"]), rule)
     return stream_rate(planning, calibration) * streams * 3600
 
 
@@ -348,6 +358,8 @@ class Plan:
     cells: list[Cell] = field(default_factory=list)
     #: The arms that run, as the study file writes them: what the running time is read from.
     arms: list[dict[str, Any]] = field(default_factory=list)
+    #: The schedule rule a run of the study starts under (``cards/schedule.version_for``).
+    rule: int = schedule.PAIR_RULE
 
 
 def _k(card: dict[str, Any], overrides: dict[str, Any]) -> int:
@@ -443,7 +455,7 @@ def size_study(
     name: str,
 ) -> Plan:
     arms = available_arms(study)
-    plan = Plan(name, arms=arms)
+    plan = Plan(name, arms=arms, rule=schedule_rule(study))
     conditioning = study.get("conditioning")
     base: dict[str, tuple[int, int]] = {}
     selections = [(s["card_id"], s.get("overrides") or {}) for s in study["cards"]]
@@ -544,7 +556,7 @@ def totals(
     for plan in plans:
         generated = sum(c.output_tokens for c in plan.cells)
         if generated:
-            t.run_hours += generated / tokens_per_hour(plan.arms, planning, calibration)
+            t.run_hours += generated / tokens_per_hour(plan.arms, planning, calibration, plan.rule)
         for c in plan.cells:
             if c.quantum:
                 t.out_q += c.output_tokens
@@ -843,10 +855,11 @@ def priority_rows(
 ) -> list[dict[str, Any]]:
     """Every eval at the registry's size on the battery file's arms."""
     planning = priorities["planning"]
-    arms = available_arms(battery or battery_base())
+    battery = battery or battery_base()
+    arms = available_arms(battery)
     n_quantum = sum(is_quantum(a) for a in arms)
     n_pseudo = len(arms) - n_quantum
-    per_hour = tokens_per_hour(arms, planning)
+    per_hour = tokens_per_hour(arms, planning, rule=schedule_rule(battery))
     by_id = priorities["by_id"]
     rows = []
     for entry in priorities["cards"]:
@@ -1115,7 +1128,9 @@ def benchmark_table(
     """Every benchmark: priority, status, its load in the smoke and in the final options."""
     battery = battery or battery_base()
     planning = priorities["planning"]
-    throughput = tokens_per_hour(available_arms(battery), planning, calibration)
+    throughput = tokens_per_hour(
+        available_arms(battery), planning, calibration, schedule_rule(battery)
+    )
     rows = {r["id"]: r for r in priority_rows(cards, priorities, battery)}
 
     smoke: dict[str, tuple[str, Load]] = {}
@@ -1126,7 +1141,7 @@ def benchmark_table(
         load.add_cells(cells, planning)
         smoke_total.add_cells(cells, planning)
         smoke[card_id] = (IN_SMOKE, load)
-    smoke_throughput = tokens_per_hour(smoke_plan.arms, planning, calibration)
+    smoke_throughput = tokens_per_hour(smoke_plan.arms, planning, calibration, smoke_plan.rule)
 
     core_plan = size_study(
         load_study(repo / "studies" / "thesis_prompt_or_physics" / "study.yaml"),
@@ -1675,6 +1690,7 @@ __all__ = [
     "priority_class",
     "score",
     "size_study",
+    "schedule_rule",
     "streams_in_flight",
     "tokens_per_hour",
 ]

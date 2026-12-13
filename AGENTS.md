@@ -123,26 +123,39 @@ cards/arm_roles.py          layer 0, standard library only, no internal import: 
                             apps/web/src/lib/roster.ts mirrors it
 cards/schedule.py           layer 0, standard library only: the interleaved schedule. schedule_key of
                             the config and plan hashes, set_id (prompt_id/epoch[/told]), the set and
-                            arm order by ascending SHA-256, SCHEDULE_VERSION (Run.schedule_version);
-                            no random number generator. CARD_STREAMS (the entropy server's cards) and
-                            waves(): a set with more quantum arms than cards is sent in waves that
-                            hold both sources alike. The runner and the time report use it.
-                            CARD_STREAMS (2): at most that many card-drawing replies (source qrng) are
-                            in flight in a run, each on its own card; set_demand, sets_in_flight and
-                            inflight_problem follow from it. A constant: no study, eval or env
-                            setting changes it
+                            arm order by ascending SHA-256; no random number generator. The order is
+                            one rule; Run.schedule_version names how a set is SENT, which a run keeps
+                            when it is resumed. PAIR_RULE (2; version_for: a study with a conditioning
+                            block): parts() cuts a set into parts of one quantum arm and its share of
+                            the other arms, and the next part goes out as soon as a card and the
+                            request slots are free, whatever became of the parts before it. SET_RULE
+                            (1; a run that started under it, and every study without the block):
+                            waves(), a set whole, the next set when it has ended. split() is the cut
+                            of a version; the runner, the time report and the pre-registration all
+                            call these, never a copy. CARD_STREAMS (2): at most that many card-drawing
+                            replies (source qrng) are in flight in a run, each on its own card;
+                            start_demand, inflight_problem (what the runner refuses), inflight_advice
+                            (what readiness warns of) and streams_in_flight (the cost planner) follow
+                            from it. A constant: no study, eval or env setting changes it
 client/card_gate.py         layer 0, standard library only: CardGate, the line for a card, and
                             WaveStart, the moment a wave of a matched set goes out. ONE gate for a
                             backend: api/app.py builds it (AppState.card_gate) and hands it to every
                             orchestrator and to the readiness check (readiness/probe.EngineProbe
                             holds a card for each probe of a quantum arm, bounded wait, CardsBusy)
+runner/pair_rule.py         layer 2, imports the gate and RunControl only: the pair rule's dispatch.
+                            PartFeeder is the line of one observer mode: it takes the card of the
+                            next part, then all its request slots in one step (RequestSlots, all or
+                            none), looks at the pause a last time and only then starts the part's
+                            replies with slot and card in hand (Sent). So a control never starts
+                            without its quantum arm. It is told what the run does through callables
+                            and can be driven without an engine (test_pair_rule.py)
 runner/control.py           layer 2: RunControl (and the gate's names, for the code that imports
-                            them from here). The orchestrator takes a card in dispatch(), so every
-                            loop and the Inspect bridge pass it; a matched set takes its places in
-                            one step, in arm order, and is sent in waves (schedule.waves): a wave's
-                            requests go out together when its quantum arms hold their cards, so a
-                            control of a late wave waits with its quantum arm. Generation row:
-                            card_wait_ms, on every reply of a wave that waited. RunControl.quiet:
+                            them from here). A reply of a part gets its card from the feeder; every
+                            other reply takes one in Orchestrator.dispatch(), which the set workers
+                            of version 1, the per-arm loops and the Inspect bridge pass. Under
+                            version 1 a matched set takes its places in one step, in arm order, and
+                            is sent in waves. Generation row: card_wait_ms, one value for the arms
+                            that start together, on a control as on a quantum arm. RunControl.quiet:
                             nothing in flight and nothing on its way, also no reply that waits for
                             a card. RunControl.end_generation(): the runner sends no more replies
 api/registry.py             top: one run generates at a time. RunRegistry.entering() refuses a
@@ -150,9 +163,11 @@ api/registry.py             top: one run generates at a time. RunRegistry.enteri
                             generating (LiveRun.generating: its thread runs, its generation is
                             not over, and it is not paused with nothing in flight)
 analysis/schedule_report.py imports store and cards only: the schedule_times table of a run with a
-                            schedule_version (starts per arm, start differences within a set,
-                            overlap, sets completed in more than one sitting, and for each arm and
-                            side the share of replies in a later wave with their measured wait)
+                            schedule_version, cut as that version cuts a set (starts per arm, start
+                            differences within a set, overlap, sets completed in more than one
+                            sitting, for each arm and side the share of replies outside the first
+                            part or wave with their measured wait, and how far apart the replies of
+                            one part or wave started)
 cards/endpoint_meta.py      layer 0, pydantic only: what each headline endpoint is; outside the card
                             snapshot, so it never moves a cards_hash
 cards/prerequisites.py      layer 0, pydantic only: the optional packages and the sandbox an eval needs,

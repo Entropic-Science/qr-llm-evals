@@ -285,6 +285,15 @@ def test_a_study_with_a_conditioning_block_and_no_design_block_states_its_rules(
     assert "`(study_seed, card_id, prompt_id, epoch, told)`" in added
     assert "Entropy conditioning: AES-128." in added
     assert "people who chat on the shared engine draw from the same cards" in added
+    # How its matched sets are sent (the pair rule), which the frozen template does not say.
+    assert "**The schedule.** Each eval that runs on the harness's own runner" in added
+    assert "A set is not sent whole. It is cut into parts" in added
+    assert "A matched set of the unsupervised arms of this study is" in added
+    assert "the next part is sent when a card is free for its quantum arm" in added
+    assert "`qr-evals-schedule/1:<config_hash>:<plan_hash>`" in added
+    assert "for this study it is" not in added, "the section cannot print the key: it has no plan"
+    assert "wave" not in added
+    assert "A set is not sent whole" not in document[:start]
     # The frozen sentences are still above it, and the section says that it replaces them.
     assert "Any engine fallback taints the affected sample." in document[:start]
     assert "What follows replaces them." in added

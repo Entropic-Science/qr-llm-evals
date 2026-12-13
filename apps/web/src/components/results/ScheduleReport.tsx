@@ -4,11 +4,15 @@ import { ExactJson } from "./ExactJson";
  * The `schedule_times` table of a run started under the interleaved schedule
  * (backend `analysis/schedule_report.py`): when each arm's samples started, how
  * far apart the arms of a set started, how many sets had their arms in flight
- * together, which sets were completed in more than one sitting, and the late
- * starts: a set with more quantum arms than the entropy server has cards is
- * sent in waves that hold both sources alike, and the table shows the share of
- * late replies and their wait on each side. It tests nothing; a run started
- * before the schedule has no such table.
+ * together, which sets were completed in more than one sitting, the late
+ * starts and how far apart the replies that were sent together started. The
+ * run's `schedule_version` says how a set was sent: 2 is the pair rule (a set
+ * in parts, each one quantum arm and its share of the other arms, the next
+ * part as soon as a card is free), 1 is sets and waves (a set with more
+ * quantum arms than the entropy server has cards in waves, the next set when
+ * the set has ended). Both hold the sources alike, and the table shows the
+ * share of late replies and their wait on each side. It tests nothing; a run
+ * started before the schedule has no such table.
  */
 export const SCHEDULE_TABLE = "schedule_times";
 
@@ -47,6 +51,17 @@ interface LateRow {
   start_after_first: Waits;
   late_start_after_first: Waits;
 }
+
+interface Parts {
+  available?: boolean;
+  n_groups?: number;
+  n_measured?: number;
+  n_split_over_sittings?: number;
+  start_spread?: Waits;
+}
+
+/** `Run.schedule_version` of a run sent under the pair rule (`cards/schedule.PAIR_RULE`). */
+const PAIR_RULE = 2;
 
 const SIDE_LABEL: Readonly<Record<string, string>> = {
   quantum: "Quantum arms",
@@ -96,13 +111,21 @@ export function ScheduleReport({ table }: { table: Record<string, unknown> }) {
       : {};
   const lateRows = [...list<LateRow>(late.by_side), ...list<LateRow>(late.by_arm)];
   const anyLate = lateRows.some((row) => row.n_late > 0);
+  const pairRule = table.schedule_version === PAIR_RULE;
+  const group = pairRule ? "part" : "wave";
+  const parts = typeof table.parts === "object" && table.parts !== null ? (table.parts as Parts) : {};
+  const measured = parts.n_measured ?? 0;
+  const cut = parts.n_split_over_sittings ?? 0;
   return (
     <section aria-labelledby="schedule-report">
       <h2 id="schedule-report">When the samples were generated</h2>
       <p>
         This run generated each eval in matched sets: one prompt, one
-        repetition and one told condition on every arm of one observer mode,
-        started together, in the order its registered hashes fix. The tables below come from the
+        repetition and one told condition on every arm of one observer mode,{" "}
+        {pairRule
+          ? "in the order its registered hashes fix. A set was sent in parts, each one quantum arm and its share of the other arms, started together, and the next part was sent as soon as a card of the entropy server and the limit on requests in flight allowed."
+          : "started together, in the order its registered hashes fix."}{" "}
+        The tables below come from the
         times stored with each completed sample. They describe the run and test
         nothing. Evals that ran through Inspect were not interleaved.
       </p>
@@ -177,28 +200,53 @@ export function ScheduleReport({ table }: { table: Record<string, unknown> }) {
               </table>
             </div>
           )}
+          {parts.available === true && measured > 0 && (
+            <p>
+              {`The replies of a ${group} are sent together. In the ${measured} ${group}${measured === 1 ? "" : "s"} with more than one reply, the first and the last reply started ${waits(parts.start_spread)} apart (median / 90th percentile / largest).`}{" "}
+              {cut > 0 &&
+                `${cut} ${group}${cut === 1 ? " was" : "s were"} completed in more than one sitting and ${cut === 1 ? "is" : "are"} left out.`}
+            </p>
+          )}
           {late.available === true && !anyLate && (
-            <p>No matched set of this run was sent in more than one wave: no reply started late by design.</p>
+            <p>
+              {pairRule
+                ? "Every matched set of this run was sent as one part: no reply started late by design."
+                : "No matched set of this run was sent in more than one wave: no reply started late by design."}
+            </p>
           )}
           {late.available === true && anyLate && (
             <>
-              <p>
-                The entropy server has two quantum cards, so a matched set with more quantum arms is sent in
-                waves that hold both sources alike. A reply of a later wave starts later than the first replies
-                of its set. The shares below are equal on both sides by construction; the times are measured,
-                and they show whether the run kept to it. No result is corrected for a late start.
-              </p>
+              {pairRule ? (
+                <p>
+                  A matched set with more than one quantum arm is sent in parts, each one quantum arm and its
+                  share of the other arms. A reply that is not in the first part of its set starts later than
+                  the first replies of its set. The shares below follow from the registered order and are
+                  equal on both sides where a set has as many other arms as quantum arms; the times are
+                  measured, and they show whether the run kept to it. No result is corrected for a late start.
+                </p>
+              ) : (
+                <p>
+                  The entropy server has two quantum cards, so a matched set with more quantum arms is sent in
+                  waves that hold both sources alike. A reply of a later wave starts later than the first replies
+                  of its set. The shares below are equal on both sides by construction; the times are measured,
+                  and they show whether the run kept to it. No result is corrected for a late start.
+                </p>
+              )}
               <div className="results-table" tabIndex={0}>
                 <table>
-                  <caption>Replies sent in a later wave, by side and by arm</caption>
+                  <caption>
+                    {pairRule
+                      ? "Replies outside the first part of their set, by side and by arm"
+                      : "Replies sent in a later wave, by side and by arm"}
+                  </caption>
                   <thead>
                     <tr>
                       <th>Side or arm</th>
                       <th>Replies</th>
-                      <th>In a later wave</th>
+                      <th>{pairRule ? "Outside the first part" : "In a later wave"}</th>
                       <th>Share</th>
                       <th>Start after the first reply of the set, all replies (median / 90th percentile / largest)</th>
-                      <th>The same, replies of a later wave</th>
+                      <th>{pairRule ? "The same, replies outside the first part" : "The same, replies of a later wave"}</th>
                     </tr>
                   </thead>
                   <tbody>

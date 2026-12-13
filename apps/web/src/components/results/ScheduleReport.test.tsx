@@ -102,6 +102,39 @@ describe("ScheduleReport", () => {
     expect(screen.queryByText(/later wave|started late by design/)).not.toBeInTheDocument();
   });
 
+  it("says parts, not waves, for a run sent under the pair rule", () => {
+    const waited = { median_s: 20, p90_s: 21.5, max_s: 30 };
+    const all = { median_s: 12, p90_s: 20, max_s: 30 };
+    const row = (extra: Record<string, unknown>) => ({ n_replies: 180, n_late: 120, share_late: 0.667, start_after_first: all, late_start_after_first: waited, ...extra });
+    const late = { available: true, by_side: [row({ side: "quantum", n_arms: 3 }), row({ side: "control", n_arms: 3 })], by_arm: [] };
+    const parts = { available: true, kind: "part", n_groups: 180, n_single_reply: 0, n_split_over_sittings: 2, n_measured: 178, start_spread: { median_s: 0.002, p90_s: 0.005, max_s: 0.011 } };
+    render(<ScheduleReport table={{ ...TABLE, schedule_version: 2, late, parts }} />);
+    const section = screen.getByRole("region", { name: "When the samples were generated" });
+    expect(section).toHaveTextContent("A set was sent in parts, each one quantum arm and its share of the other arms, started together");
+    expect(section).toHaveTextContent("In the 178 parts with more than one reply, the first and the last reply started 0.002 s / 0.005 s / 0.011 s apart (median / 90th percentile / largest).");
+    expect(section).toHaveTextContent("2 parts were completed in more than one sitting and are left out.");
+    const table = screen.getByRole("table", { name: "Replies outside the first part of their set, by side and by arm" });
+    expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent).slice(2, 3)).toEqual(["Outside the first part"]);
+    expect(within(table).getAllByRole("row")[1]).toHaveTextContent("66.7%");
+    expect(screen.queryByText(/wave/)).not.toBeInTheDocument();
+    cleanup();
+    // One quantum arm: a set is one part, and the page says so in the pair rule's words.
+    const none = { median_s: null, p90_s: null, max_s: null };
+    const smoke = { available: true, by_side: [{ side: "quantum", n_arms: 1, n_replies: 12, n_late: 0, share_late: 0, start_after_first: none, late_start_after_first: none }], by_arm: [] };
+    render(<ScheduleReport table={{ ...TABLE, schedule_version: 2, late: smoke }} />);
+    expect(screen.getByText("Every matched set of this run was sent as one part: no reply started late by design.")).toBeVisible();
+    expect(screen.queryByText(/wave/)).not.toBeInTheDocument();
+  });
+
+  it("shows how far apart the replies of a wave started in a run sent set by set", () => {
+    const parts = { available: true, kind: "wave", n_groups: 24, n_single_reply: 0, n_split_over_sittings: 0, n_measured: 1, start_spread: { median_s: 0.004, p90_s: 0.004, max_s: 0.004 } };
+    render(<ScheduleReport table={{ ...TABLE, parts }} />);
+    const section = screen.getByRole("region", { name: "When the samples were generated" });
+    expect(section).toHaveTextContent("In the 1 wave with more than one reply, the first and the last reply started 0.004 s / 0.004 s / 0.004 s apart");
+    expect(section).not.toHaveTextContent("left out");
+    expect(section).toHaveTextContent("started together, in the order its registered hashes fix.");
+  });
+
   it("says so when the run has no completed sample", () => {
     render(
       <ScheduleReport

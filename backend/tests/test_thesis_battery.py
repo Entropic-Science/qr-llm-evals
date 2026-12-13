@@ -133,38 +133,53 @@ def _arms(quantum: int, controls: int) -> list[dict[str, object]]:
     ]
 
 
-def test_the_running_time_follows_the_cards_and_the_waves(priorities: dict[str, object]) -> None:
-    """At most two quantum replies are in flight, one on each card. One quantum arm runs two
-    matched sets at a time; three run one set in two waves, three streams on average."""
+def test_the_running_time_follows_the_cards_and_the_pair_rule(
+    priorities: dict[str, object],
+) -> None:
+    """At most two quantum replies are in flight, one on each card. A study with a
+    conditioning block is sent in parts, a quantum arm and its share of the other arms, and
+    two parts are in flight: four streams for one and one, and four for three and three."""
     streams = plan_costs.streams_in_flight
-    # The smoke: one quantum arm and one control, two sets side by side when the limit allows.
+    # The smoke: one quantum arm and one control, a pair on each card when the limit allows.
     assert streams(_arms(1, 1), 6) == 4 and streams(_arms(1, 1), 4) == 4
     assert streams(_arms(1, 1), 3) == 2
-    # The full study: one set at a time, [q, q, c, c] then [q, c].
-    assert streams(_arms(3, 3), 6) == streams(_arms(3, 3), 5) == 3
-    # The canary: one quantum arm and two controls.
+    # The full study: three pairs to a set, two of them in flight, whatever set they are of.
+    assert streams(_arms(3, 3), 6) == streams(_arms(3, 3), 4) == 4
+    assert streams(_arms(3, 3), 3) == 2
+    # The canary: one quantum arm and two controls, a part of three.
     assert streams(_arms(1, 2), 6) == 6 and streams(_arms(1, 2), 3) == 3
     assert streams(_arms(2, 2), 6) == 4
     assert streams([], 6) == 0
-    # The runner refuses a set that cannot start together, and so does the planner.
+    # The runner refuses a part that cannot start together, and so does the planner.
+    with pytest.raises(SystemExit, match="QR_EVALS_MAX_INFLIGHT.*needs 2 in flight"):
+        streams(_arms(3, 3), 1)
+    # A study without a conditioning block is sent set by set: three and three in two waves.
+    sets = plan_costs.schedule.SET_RULE
+    assert streams(_arms(3, 3), 6, sets) == streams(_arms(3, 3), 5, sets) == 3
+    assert streams(_arms(1, 1), 6, sets) == 4
     with pytest.raises(SystemExit, match="QR_EVALS_MAX_INFLIGHT.*needs 5 in flight"):
-        streams(_arms(3, 3), 4)
+        streams(_arms(3, 3), 4, sets)
+    assert plan_costs.schedule_rule({"conditioning": {"mode": "aes128"}}) == 2
+    assert plan_costs.schedule_rule({"arms": []}) == sets
 
     planning = dict(priorities["planning"])  # type: ignore[call-overload]
-    assert planning["max_inflight"] >= 5  # what the six-arm study needs
+    assert planning["max_inflight"] >= 4  # two pairs of the six-arm study, one on each card
     cards = plan_costs.load_cards(REPO_ROOT)
     hours = {}
     for path in (SMOKE, STUDY):
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
         plan = plan_costs.size_study(raw, cards, priorities, None, path.name)
+        assert plan.rule == plan_costs.schedule.PAIR_RULE, "both files register their entropy"
         total = plan_costs.totals([plan], planning)
         in_flight = streams(plan.arms, planning["max_inflight"])
+        assert in_flight == 4
         assert total.run_hours == pytest.approx(total.output / (13.4 * in_flight * 3600))
         assert plan_costs.hours(total) == f"{total.run_hours:.1f} h"
         # One draw at the entropy server for every generated token: every arm draws there.
         assert total.server_draws == pytest.approx(total.output)
         hours[path.name] = total.run_hours
-    assert plan_costs.tokens_per_hour(_arms(3, 3), planning) == pytest.approx(144_720)
+    assert plan_costs.tokens_per_hour(_arms(3, 3), planning) == pytest.approx(192_960)
+    assert plan_costs.tokens_per_hour(_arms(3, 3), planning, rule=sets) == pytest.approx(144_720)
     assert plan_costs.tokens_per_hour(_arms(1, 1), planning) == pytest.approx(192_960)
     # A run's own stream speed replaces the box's, and two files add their own hours.
     smoke = plan_costs.size_study(

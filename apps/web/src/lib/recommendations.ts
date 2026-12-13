@@ -341,7 +341,7 @@ function armRecs(arms: readonly Arm[]): Rec[] {
       have: quantum === 1
         ? "One arm per comparison draws fresh quantum randomness for every token."
         : `${quantum} arms per comparison draw fresh quantum randomness for every token. They are replicates of one another.`,
-      need: `The entropy server has ${CARD_STREAMS} cards, and a reply that draws from a card has one of its own. A matched set with more than ${CARD_STREAMS} quantum arms is sent in waves that hold both sources alike.`,
+      need: `The entropy server has ${CARD_STREAMS} cards, and a reply that draws from a card has one of its own. So at most ${CARD_STREAMS} quantum replies are in flight, and the quantum arms of a matched set start as cards come free, each with its share of the other arms: a late start is as frequent on one side as on the other.`,
       basis: "The mean of the quantum arms is the quantum side of a comparison; pairs of them are replicate arms, which the negative control checks.",
       stepId: "compare", nodeId: "study",
     },

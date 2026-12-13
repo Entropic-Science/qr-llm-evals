@@ -47,18 +47,92 @@ def schedule_paragraphs(
         if inspect
         else "This study selects none."
     )
+    pairs = pair_rule(config)
+    reported = (
+        "the share of replies that were not in the first part of their set and how long after "
+        "the first reply of their set the replies started, and, for the parts, the time "
+        "between the first and the last start within a part"
+        if pairs
+        else "the share of replies that were sent in a later wave and how long after "
+        "the first reply of their set the replies started"
+    )
     return [
+        sets_paragraph(config),
+        pair_paragraph(config) if pairs else card_paragraph(config),
+        order_paragraph(key),
+        "The analysis reports when the samples were generated: per arm and eval the first, "
+        "median and last start, per pair of arms the mean and the largest difference of "
+        "their start times within a set, the share of sets whose arms were all in flight at "
+        "one moment, the sets completed in more than one sitting, and, for each arm and for "
+        f"each side, {reported}. The report describes the run; it "
+        "tests nothing, excludes nothing and corrects no result.",
+        "Evals that run through Inspect are dispatched by Inspect, one arm after another, and "
+        f"are not interleaved. {inspect_text}",
+    ]
+
+
+def pair_rule(config: StudyConfig) -> bool:
+    """Whether a run of this study is sent under the pair rule (``cards/schedule.version_for``).
+
+    The document states the rule a run of the study starts under: the pair
+    rule for a study with a conditioning block, sets and waves for any other.
+    """
+    return schedule.version_for(config.conditioning is not None) == schedule.PAIR_RULE
+
+
+def sets_paragraph(config: StudyConfig) -> str:
+    """What a matched set is, and whether it is sent whole or in parts."""
+    opening = (
         "Each eval that runs on the harness's own runner is generated in matched sets. A "
         "matched set is one prompt, one repetition and one told condition of the eval, on "
         "every arm that has it and shares its observer mode: supervised and unsupervised "
         "arms form separate sets, because a supervised sample waits for an observer's "
-        "session. The arms of a set share the engine's batch, the entropy server's load and "
-        "the moment, as far as the cards of the entropy server allow, and every arm of a set "
-        "has finished before the next set is taken in its place.",
-        card_paragraph(config),
+        "session."
+    )
+    if not pair_rule(config):
+        return (
+            f"{opening} The arms of a set share the engine's batch, the entropy server's load "
+            "and the moment, as far as the cards of the entropy server allow, and every arm of "
+            "a set has finished before the next set is taken in its place."
+        )
+    return (
+        f"{opening} A set is not sent whole. It is cut into parts, the arms of a part are sent "
+        "at one moment and share the engine's batch and the entropy server's load from there, "
+        "and the next part is sent as soon as a card of the entropy server and the harness's "
+        "limit on requests in flight allow, whether or not the replies sent before it have "
+        "ended (next paragraph)."
+    )
+
+
+def schedule_limit(config: StudyConfig) -> str:
+    """What the validity limits of a designed study say about how its sets are sent."""
+    if not pair_rule(config):
+        return (
+            "A set with more quantum arms than the entropy server has cards is sent in waves "
+            "that hold both sources alike; the replies of a later wave start later than the "
+            "first of their set, and the time report shows by how much on each side."
+        )
+    return (
+        "A set is sent in parts, each one quantum arm and its share of the other arms, and a "
+        "part is sent as soon as a card of the entropy server is free: the replies of a set "
+        "do not all start together, and replies of different sets are in flight together. The "
+        "time report shows for each side how much later than the first reply of their set the "
+        "replies started, and how far apart the replies of one part started. What is in flight "
+        "beside a reply after it has started is not held equal between the sources."
+    )
+
+
+def order_paragraph(key: str | None) -> str:
+    """How the order of the sets and of the arms follows from the two registered hashes.
+
+    ``key`` is the study's schedule key; ``None`` where the document cannot
+    print it (the section added to a study without a design block).
+    """
+    this_study = f"; for this study it is `{key}`" if key else ""
+    return (
         "The order is fixed by this document and by nothing else. The schedule key is the "
         f"SHA-256 of `{schedule.SCHEDULE_PREFIX}<config_hash>:<plan_hash>`, the two hashes "
-        f"printed under Hashes and frozen inputs; for this study it is `{key}`. The evals run "
+        f"printed under Hashes and frozen inputs{this_study}. The evals run "
         "in the order of the study. Within an eval the sets run in ascending order of the "
         "SHA-256 of `<schedule key>:<eval id>:<set id>`, where the set id is "
         "`<prompt id>/<repetition>`, followed by `/<told condition>` when the eval has one, "
@@ -69,17 +143,8 @@ def schedule_paragraphs(
         "from other arms' replies runs after the evals it reads and is interleaved in the "
         "same way within its own phase; a set of it holds the arms that have its item. A run "
         "that is paused, stopped by a check or restarted goes on in the same order and starts "
-        "the missing arms of a set it left half done.",
-        "The analysis reports when the samples were generated: per arm and eval the first, "
-        "median and last start, per pair of arms the mean and the largest difference of "
-        "their start times within a set, the share of sets whose arms were all in flight at "
-        "one moment, the sets completed in more than one sitting, and, for each arm and for "
-        "each side, the share of replies that were sent in a later wave and how long after "
-        "the first reply of their set the replies started. The report describes the run; it "
-        "tests nothing, excludes nothing and corrects no result.",
-        "Evals that run through Inspect are dispatched by Inspect, one arm after another, and "
-        f"are not interleaved. {inspect_text}",
-    ]
+        "the missing arms of a set it left half done."
+    )
 
 
 def _arm_count(count: int, noun: str) -> str:
@@ -87,11 +152,12 @@ def _arm_count(count: int, noun: str) -> str:
 
 
 def card_paragraph(config: StudyConfig) -> str:
-    """What the two cards of the entropy server do to a matched set of this study.
+    """What the two cards of the entropy server do to a matched set under sets and waves.
 
-    The split of a set into waves is the runner's (``cards.schedule.waves``),
-    so the document states the waves the run will send, with this study's
-    arms.
+    For a study that starts under schedule version 1 (no conditioning block);
+    :func:`pair_paragraph` is the same for the pair rule. The split of a set
+    into waves is the runner's (``cards.schedule.waves``), so the document
+    states the waves the run will send, with this study's arms.
     """
     cards = schedule.CARD_STREAMS
     opening = (
@@ -159,6 +225,99 @@ def card_paragraph(config: StudyConfig) -> str:
     return " ".join([opening, *texts])
 
 
+def pair_paragraph(config: StudyConfig) -> str:
+    """How the pair rule sends a matched set of this study (``cards.schedule.parts``).
+
+    The cut of a set into parts is the runner's, so the document states the
+    parts the run will send, with this study's arms, and the share of late
+    starts on each side that follows from them.
+    """
+    cards = schedule.CARD_STREAMS
+    opening = (
+        f"The entropy server has {cards} quantum cards, and a reply that draws from a card "
+        f"has one of its own. At most {cards} replies of quantum arms are therefore in "
+        "flight at any moment of the run, in every study; a reply that draws from no card "
+        "is limited only by the harness's limit on requests in flight."
+    )
+    line = (
+        "The parts of an eval form one line, set after set, and the next part is sent when a "
+        "card is free for its quantum arm and the limit on requests in flight has room for "
+        "all its replies; the arms of a part are started together."
+    )
+    texts = []
+    for mode in ("unsupervised", "supervised"):
+        lane = [a for a in config.arms if a.observer_mode == mode and a.availability == "available"]
+        quantum = [a.id for a in lane if a.source == "qrng"]
+        others = [a.id for a in lane if a.source != "qrng"]
+        if not quantum:
+            continue
+        sizes = [len(part) - 1 for part in schedule.parts([*quantum, *others], set(quantum))]
+        n_q, n_c = len(quantum), len(others)
+        if n_q == 1:
+            company = f" and its {_arm_count(n_c, 'other arm')}" if n_c else ""
+            texts.append(
+                f"A matched set of the {mode} arms of this study is one part: its quantum arm"
+                f"{company}, started together, so no reply of a set starts later than another. "
+                f"{line} A set does not wait for the replies of the set before it, and up to "
+                f"{cards} sets are in flight at a time, one on each card, where the limit on "
+                "requests in flight carries them."
+            )
+            continue
+        if len(set(sizes)) == 1:
+            each = f" and {_arm_count(sizes[0], 'other arm')}" if sizes[0] else ""
+            cut = f"each part is one quantum arm{each}"
+        else:
+            cut = "in this order, " + ", then ".join(
+                "one quantum arm" + (f" and {_arm_count(size, 'other arm')}" if size else " alone")
+                for size in sizes
+            )
+        paired = (
+            "The quantum arms and the other arms are both taken in the set's arm order (next "
+            "paragraph), so which other arm starts with which quantum arm follows the "
+            "registered hashes and differs from set to set."
+            if n_c
+            else "The quantum arms are taken in the set's arm order (next paragraph)."
+        )
+        late_q, late_c = n_q - 1, n_c - sizes[0]
+        if late_q * n_c == late_c * n_q:
+            others_late = f" and {late_c} of the {_arm_count(n_c, 'other arm')}" if n_c else ""
+            balance = (
+                f"A reply is late when it is not in the first part of its set: {late_q} of the "
+                f"{n_q} quantum arms{others_late} in every set, each arm in turn. "
+                + (
+                    "Every part holds the two sides in the same proportion, so a late start is "
+                    "as frequent among the other arms as among the quantum arms, and a "
+                    "difference that comes from when a reply started cannot stand in for the "
+                    "difference between the sources."
+                    if n_c
+                    else ""
+                )
+            ).rstrip()
+        else:
+            balance = (
+                f"A reply is late when it is not in the first part of its set: {late_q} of the "
+                f"{n_q} quantum arms and {late_c} of the {_arm_count(n_c, 'other arm')} in "
+                "every set. The shares are not equal, because the other arms cannot be divided "
+                "evenly over the quantum arms, so a late start is more frequent on one side, "
+                "and a difference that comes from starting later is not separated from the "
+                "difference between the sources."
+            )
+        texts.append(
+            f"A matched set of the {mode} arms of this study is cut into {n_q} parts: {cut}. "
+            f"{paired} {line} The replies of a set therefore do not all overlap in time, and "
+            f"parts of different sets are in flight together. {balance} What is in flight "
+            "beside a reply after it has started is not held equal: the next part is sent when "
+            "a quantum reply has ended, not when another arm's has."
+        )
+    if not texts:
+        texts.append(
+            "No arm of this study draws from a card: a matched set is one part, its arms are "
+            "started together, and as many sets are in flight as the limit on requests in "
+            "flight carries."
+        )
+    return " ".join([opening, *texts])
+
+
 def creative_sentence(config: StudyConfig) -> str:
     """What a designed study says about its ``creative`` arms: they run without a top-p cut.
 
@@ -220,10 +379,11 @@ def registered_rules_section(config: StudyConfig) -> str:
     Such a study is rendered from the template of studies without either
     block, which is frozen and says of the seed and of a fallback what held
     before the block existed. This section, placed before the hashes, says
-    what holds for the study: its entropy, its seed rule, the fallback rule
-    and that the cards are shared. Empty for every other study: a designed
-    study's template says all of it, and a study without a conditioning
-    block goes by what the frozen template says.
+    what holds for the study: its entropy, its seed rule, the fallback rule,
+    how its matched sets are sent (the frozen template says nothing about
+    the schedule) and that the cards are shared. Empty for every other
+    study: a designed study's template says all of it, and a study without a
+    conditioning block goes by what the frozen template says.
     """
     if config.conditioning is None or config.design is not None:
         return ""
@@ -239,6 +399,9 @@ def registered_rules_section(config: StudyConfig) -> str:
         f"**Seeds.** {seed_sentence(config)}",
         "**Replies with fallback tokens.** " + result_checks.FALLBACK_RULE_TEXT[0],
         *result_checks.FALLBACK_RULE_TEXT[1:],
+        f"**The schedule.** {sets_paragraph(config)}",
+        pair_paragraph(config),
+        order_paragraph(None),
         f"**The cards are shared.** {SHARED_CARDS_LIMIT}",
     ]
     return "\n\n".join(lines) + "\n\n"
@@ -362,7 +525,12 @@ __all__ = [
     "card_paragraph",
     "creative_sentence",
     "entropy_paragraphs",
+    "order_paragraph",
+    "pair_paragraph",
+    "pair_rule",
     "registered_rules_section",
+    "schedule_limit",
     "schedule_paragraphs",
     "seed_sentence",
+    "sets_paragraph",
 ]

@@ -271,15 +271,21 @@ default data root; custom state paths also require sandbox/drop-in changes.
 Keep `QR_EVALS_MAX_INFLIGHT=3` with the shared engine's four-sequence capacity
 (one slot reserved for other users), unless its operator explicitly revises the
 allocation. A replay profile with one sequence needs the harness cap reduced
-to one. The cap must carry one matched set of the study that is run: one
-request for each arm that draws from no card and one for each quantum arm up
-to two, because at most two card-drawing replies are in flight at a time, one
-for each card of the entropy server. That is 2 for a study of one quantum arm
-and one control, 3 for one quantum arm and two controls, and 5 for three
-quantum arms and three controls. A run is not started under a cap below it,
-and the engine's own limit (`--max-num-seqs`) has to carry the cap. A study
-with one quantum arm runs two sets at once when the cap is twice what a set
-needs; no study runs more sets at once than the two cards serve.
+to one. The cap must carry the arms of a study that start together. A study
+with a `conditioning` block is sent under the pair rule: a matched set is cut
+into parts, each one quantum arm and its share of the other arms, and a part
+goes out whole. Its largest part is 2 for one quantum arm and one control and
+for three quantum arms and three controls, and 3 for one quantum arm and two
+controls; a run is not started under a cap below it. Twice that keeps both
+cards of the entropy server busy (4 for the smoke and for the six-arm
+study), and readiness warns below it that a card stands idle. Every request
+above lets a control that outlasts its quantum arm run on without holding
+the next part back: 6 is what the six-arm study and the smoke are planned
+with. A study without the block is sent set by set and needs one request for
+each arm that draws from no card and one for each quantum arm up to two (5
+for three and three). At most two card-drawing replies are in flight at a
+time under either rule, one for each card, and the engine's own limit
+(`--max-num-seqs`) has to carry the cap.
 `QR_EVALS_TIER2_REPLAY_ACTIVE=1` is an operator declaration, not a switch
 that configures the engine; readiness must still verify replay.
 
@@ -522,9 +528,9 @@ file names them with the reason.
 Run both as pilots after a deploy that changed an eval, a scorer, the asset
 store or an optional package. The planner puts each part at about half a
 million generated tokens over the three arms. That is a little under four
-hours of GPU time for each part when one matched set runs at a time (three
-streams, as measured: 13.4 tokens a second per stream), and about half of it
-when the limit on requests in flight lets two sets run side by side, each on
+hours of GPU time for each part when one part of a set is in flight at a
+time (three streams, as measured: 13.4 tokens a second per stream), and about
+half of it when the limit on requests in flight carries two parts, each on
 its own card (`QR_EVALS_MAX_INFLIGHT` of 6 or more; the speed of a stream
 at six streams is not measured yet). Size them first:
 
@@ -1548,11 +1554,23 @@ it interrupts are then made resumable at the next start.
 ### One generating run at a time, and the two cards
 
 The entropy server has two cards. A run is planned for both: at most two
-replies that draw from a card are in flight, each on a card of its own, and a
-matched set with three quantum arms is sent in two waves. The limit is the
+replies that draw from a card are in flight, each on a card of its own. A
+study with a `conditioning` block keeps both cards busy: each quantum arm of
+a matched set goes out together with its share of the controls as soon as a
+card is free, whether or not the replies sent before it have ended (the pair
+rule, `docs/ANALYSIS_PLAN.md`, "The interleaved schedule"). The limit is the
 backend's, not a run's. Every run and every readiness check of one backend
 draw through one gate, so nothing the backend sends puts a third stream on
 the cards.
+
+A run keeps the rule it started under. `run.json` names it in
+`schedule_version`: 2 is the pair rule, 1 is the earlier rule (a set is sent
+whole, three quantum arms in two waves, and the next set starts when the set
+has ended), which a run from before this release goes on under when it is
+resumed, and which every run of a study without the block starts under. The
+results page says under "When the samples were generated" how far apart the
+two replies of a pair started and how long after the first reply of its set
+each arm's replies started.
 
 **One run generates at a time.** `Start` and `Resume` answer `409` while
 another run of the backend is generating, and the message names that run. A
@@ -1738,10 +1756,13 @@ scheduled run adds `freezes_by_arm` and the sensitivity table
   (`dragonfly-0`, `dragonfly-1`) as the source that served the draw and carry
   no keying. A quantum lane of the engine whose key is bound to a
   pseudo-random source fails this check (`quantum_card`) and the arm is
-  unavailable. Set `QR_EVALS_MAX_INFLIGHT` to at least what one matched set
-  needs (every arm that draws from no card, and the quantum arms up to two),
-  or readiness says that a run of the study will not start, and the run is
-  refused when the host starts it.
+  unavailable. Set `QR_EVALS_MAX_INFLIGHT` to at least what the arms that
+  start together need (a quantum arm and its share of the other arms for a
+  study with a `conditioning` block; every arm that draws from no card and
+  the quantum arms up to two for any other), or readiness says that a run of
+  the study will not start, and the run is refused when the host starts it.
+  Where the value lets the run start and leaves a card idle, readiness says
+  that in a warning.
 - **Stop/go**: absent primary measurements or required dependencies require a
   documented protocol decision before preregistration. Never silently count
   missing tests as evidence for a null effect. Do not claim consciousness

@@ -61,6 +61,7 @@ from qr_llm_evals.prereg.entropy_text import (
     creative_sentence,
     entropy_paragraphs,
     registered_rules_section,
+    schedule_limit,
     schedule_paragraphs,
     seed_sentence,
 )
@@ -881,6 +882,7 @@ class Renderer:
             # Harness text, like the entropy paragraphs: printed as it is written.
             seed_rule=Markup(seed_sentence(config)),  # nosec B704
             shared_cards=Markup(SHARED_CARDS_LIMIT),  # nosec B704
+            schedule_limit=Markup(schedule_limit(config)),  # nosec B704
             schedule=(
                 [Markup(p) for p in schedule_paragraphs(config, plan, self.cards)]  # nosec B704
                 if designed
