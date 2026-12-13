@@ -2,6 +2,7 @@ import { cards, tokenLimits, type Arm, type StudyDesign } from "@qr-evals/contra
 import fixture from "../../../../packages/contracts/fixtures/design.json";
 import studyOneJson from "../../../../packages/contracts/fixtures/study1.json";
 import { parseStudyConfig, studyTemplate, type WizardStudyConfig } from "./config-store";
+import { shelvedReason, shelvedText } from "./shelved";
 import { REGISTRY_CODES, UNCONFIRMED_MARK, armContradictions, hasErrors, loadRefusals, problems, problemsFor, unconfirmedFields, type Problem, type StepId } from "./problems";
 import { applyRoster, rosterFromArms, withEpsilon, withQuantumCount, type Roster } from "./roster";
 
@@ -690,6 +691,22 @@ describe("evals the study cannot be planned with", () => {
     expect(problem).toMatchObject({ severity: "error", stepId: "measure", message: "The eval made_up_eval is not in this server's registry, so the study cannot be planned with it." });
     expect(problem.fix?.label).toBe("Remove this eval");
     expect(codes(problem.fix!.apply(config, cards))).toEqual([]);
+  });
+
+  it("measure.shelved_eval: warns of an eval no run can make, and removes it on request", () => {
+    // The archived Study 1 names one; the template does not.
+    expect(codes(study())).not.toContain("measure.shelved_eval");
+    const config = study((base) => ({ ...base, cards: [...base.cards, { card_id: "target_hit_ranking" }] }));
+    const problem = find(config, "measure.shelved_eval");
+    expect(problem).toMatchObject({ severity: "warning", stepId: "measure", nodeId: "card:target_hit_ranking", path: "cards[].card_id" });
+    const name = (cards.find((card) => card.id === "target_hit_ranking") as { title?: string }).title;
+    expect(problem.message).toBe(`${name} is shelved: no run can produce its outcomes, because ${shelvedReason("target_hit_ranking")}. The study runs without it.`);
+    // A warning: such a study still launches.
+    expect(hasErrors(problems(config, cards))).toBe(false);
+    expect(problem.fix?.label).toBe("Remove this eval");
+    expect(codes(problem.fix!.apply(config, cards))).not.toContain("measure.shelved_eval");
+    expect(shelvedReason("novelty_bench")).toBeUndefined();
+    expect(shelvedText("target_hit_ranking")).toMatch(/^Shelved: no run can produce its outcomes, because .+\.$/);
   });
 
   it("names a k on an eval that takes no repetitions and a prompt count on an eval that reads every token, each with the way back", () => {

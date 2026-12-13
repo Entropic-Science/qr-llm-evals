@@ -464,6 +464,29 @@ describe("the other advanced panels", () => {
 });
 
 describe("the measure panels", () => {
+  it("says of a shelved eval that no run can make it, does not offer it, and lets a study that names it take it out", () => {
+    // The template does not name it: nothing to untick, and the box cannot be ticked.
+    const first = mount(["evals"]);
+    const box = () => screen.getByRole("checkbox", { name: /^target_hit_ranking/ });
+    expect(box()).not.toBeChecked();
+    expect(box()).toBeDisabled();
+    const entry = box().closest("label")!;
+    expect(within(entry).getByText("shelved")).toBeInTheDocument();
+    expect(within(entry).getByRole("note")).toHaveTextContent(/^Shelved: no run can produce its outcomes, because it has no generation of its own/);
+    expect(within(entry).queryByText("Can decide a study")).toBeNull();
+    // An eval that runs has no such note.
+    expect(within(screen.getByRole("checkbox", { name: /^novelty_bench/ }).closest("label")!).queryByRole("note")).toBeNull();
+    first.unmount();
+    // A study file may still name it (the archived Study 1 does): it is shown ticked and can be removed.
+    const template = studyTemplate();
+    const { state } = mount(["evals"], { ...template, cards: [...template.cards, { card_id: "target_hit_ranking" }] });
+    expect(box()).toBeChecked();
+    expect(box()).toBeEnabled();
+    fireEvent.click(box());
+    expect(state.latest.cards.some((selection) => selection.card_id === "target_hit_ranking")).toBe(false);
+    expect(box()).toBeDisabled();
+  });
+
   it("select and deselect an eval, and badge what can decide a study", () => {
     const { state } = mount(["evals"]);
     const novelty = screen.getByRole("checkbox", { name: /^novelty_bench/ });

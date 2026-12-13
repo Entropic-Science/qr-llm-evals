@@ -1,0 +1,3 @@
+{
+  "target_hit_ranking": "it has no generation of its own and the judge phase walks generations, so nothing ever asks the judge for a ranking; the target draws of a supervised session, the judge-only phase and the test against chance are not built"
+}

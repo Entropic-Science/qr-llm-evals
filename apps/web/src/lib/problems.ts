@@ -11,6 +11,7 @@ import { needsStudyJudge } from "./judge";
 import { REFERENCE_EFFECT } from "./power";
 import { DEFAULT_SEEDS, EPSILON_LEVELS, controlsOf, hasSameRouteControls, pathOf, rosterFromArms, serverDrawn } from "./roster";
 import { itemsCeiling, itemsWithin } from "./estimates";
+import { shelvedReason } from "./shelved";
 import { TOKEN_LIMIT_PATH, tokenLimitFor } from "./token-limits";
 
 // What stops a draft from being registered, and what weakens it.
@@ -298,6 +299,15 @@ export function problems(config: WizardStudyConfig, cards: readonly EvalCard[], 
     if (badItems) { const ceiling = itemsCeiling(card); add("measure.out_of_bounds", "error", ceiling === null ? `${cardTitle(card)}: prompts must be at least 1.` : `${cardTitle(card)}: prompts must be between 1 and ${ceiling}.`, `card:${card.id}`, own); }
     if (badLimit) add("measure.out_of_bounds", "error", `${cardTitle(card)}: the token limit must be between ${limit.min} and ${limit.max}.`, `card:${card.id}`, own, undefined, TOKEN_LIMIT_PATH);
     if (noLimit) add("measure.limit_not_taken", "error", `${cardTitle(card)}: this eval generates nothing, so it cannot be given a token limit.`, `card:${card.id}`, own, undefined, TOKEN_LIMIT_PATH);
+  }
+  for (const selection of config.cards) {
+    const card = registry.get(selection.card_id);
+    const shelved = shelvedReason(selection.card_id);
+    if (card !== undefined && shelved !== undefined) {
+      // The study still loads and runs, as the archived Study 1 does; the eval adds nothing to it.
+      add("measure.shelved_eval", "warning", `${cardTitle(card)} is shelved: no run can produce its outcomes, because ${shelved}. The study runs without it.`, `card:${card.id}`,
+        { label: "Remove this eval", apply: (study) => toggleCard(study, selection.card_id) }, "measure", "cards[].card_id");
+    }
   }
   for (const selection of config.cards) {
     if (registry.has(selection.card_id)) continue;
