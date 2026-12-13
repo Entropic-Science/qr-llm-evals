@@ -56,9 +56,12 @@ from typing import Any
 import numpy as np
 from scipy import stats
 
-#: qr-sampler's amplifier defaults (models/envelope.py mirrors them).
+#: The amplifier's reference of a study with the conditioning block: the mean and
+#: the standard deviation of one uniform byte, sqrt((256**2 - 1) / 12). The
+#: harness pins the deviation on every arm (models/envelope.py, UNIFORM_BYTE_STD;
+#: a test compares the two). Until December 2026 this was 255 / sqrt(12) = 73.612.
 POPULATION_MEAN = 127.5
-POPULATION_STD = 73.61215932167728
+POPULATION_STD = 73.90027063549903
 #: The standard draw of a study with the conditioning block (thesis_device_dump.REQUEST_BYTES).
 SAMPLE_COUNT = 4_800
 TOLERANCE = 0.005

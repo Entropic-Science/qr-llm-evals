@@ -41,6 +41,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
 
 from qr_llm_evals.keys.secrets import SecretBag
+from qr_llm_evals.readiness.components import note_change
 from qr_llm_evals.runner.control import RunControl, RunControlError
 from qr_llm_evals.runner.events import EventSink, RunEvent, RunEventBus
 from qr_llm_evals.store.schema import ReadinessReport, Run, RunState
@@ -220,8 +221,12 @@ class LiveRun:
         Every check is a line of ``readiness_log.jsonl``. Only a report that
         lets the study start becomes the report the run goes by
         (``readiness.json`` and ``run.json``); one that refused changes
-        nothing of the run.
+        nothing of the run. A check that finds another sampler or entropy
+        server than the run's last report names gets a warning that says so
+        (``readiness.components.note_change``): the run may go on, and its
+        record shows that it was not sampled by one software throughout.
         """
+        report = note_change(report, self.run_store.read_run().readiness)
         dumped = report.model_dump(mode="json")
         self.run_store.append_readiness_log(
             {

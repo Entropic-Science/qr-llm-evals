@@ -291,7 +291,7 @@ power, the reference effect and the completeness threshold:
 | Reference effect | 0.30 standard deviations, for an outcome without a margin in its own units. |
 | Limits on a declared margin | At most 10% and at least 0.1% of the outcome's range. |
 | Completeness threshold | 90% of the planned data. |
-| Sampling envelope | The pinned envelope of every arm (AGENTS.md invariant 1). |
+| Sampling envelope | The pinned envelope of every arm (AGENTS.md invariant 1). In a study with a conditioning block it includes the standard deviation of a byte the amplifier compares with: 73.90027063549903, the value for one uniform byte. |
 
 Outcomes that are not confirmatory are exploratory: where the harness
 computes one it is reported with an effect size and an interval, without
@@ -1200,7 +1200,15 @@ covers:
 - `stateless_row`: the sample's token records could not be built from what the
   engine and the API returned, or held a value that cannot be stored. No token
   records are written for the sample. Its reply, score and judgement are
-  stored, and the sample is excluded like any tainted sample.
+  stored, and the sample is excluded like any tainted sample. Three things
+  about the engine's token log count as "could not be built", because each
+  means the sample was not sampled as the study registers it: the log has a
+  layout this harness does not read (its first line names the layout); the
+  log's first line names another entropy source than the one the request
+  asked for, so the engine routed the reply elsewhere; or a token of the
+  reply was drawn from another number of bytes than the study's draw size.
+  The rule reads the log's own account of the request and never the reply's
+  text, and is the same for every arm.
 
 A sample's taints are written before its reply, so a crash between the two
 cannot leave a completed reply whose taint is missing. A token that comes back

@@ -3,7 +3,7 @@
 The record is the union of what the two acquisition paths can provide. From
 the engine's token log (``tier0_source == "engine_log"``) every field the
 log carries is present, including the uniform ``u`` and the CDF interval it
-fell in (``tier0/acquire.py`` names the two it does not carry on every row); from vLLM
+fell in (``tier0/acquire.py`` says what a reader of the log has to know); from vLLM
 ``logprobs``/``top_logprobs`` (``api_logprobs``) only the ``*_raw`` /
 ``top_entries`` fields are, and the endpoints that need ``u`` (T0-a) are
 reported *unavailable* rather than approximated. Optional fields are therefore
@@ -55,14 +55,25 @@ class Tier0Record(BaseModel):
     cdf_lo: float | None = Field(default=None, ge=0, le=1)
     cdf_hi: float | None = Field(default=None, ge=0, le=1)
     top_entries: list[TopEntry] | None = None
+    # From the engine's token log: the wall-clock time the token's sampling
+    # began, in nanoseconds since the epoch. On the API path: the time the
+    # reply finished, the same on all its records. (A token log of layout 1
+    # held a monotonic counter here; such a log is no longer read.)
     timestamp_ns: int = Field(ge=0)
     session_id: str | None = None
     window: Window = "unsupervised"
-    # The engine names the source once per request, on its first token's row, so
-    # only the record of token 0 has it. ``is_fallback`` is on every record.
+    # Nothing writes this field any more. A token log of layout 1 named the
+    # source on its first token's row only, so records built from one have it on
+    # token 0 and nowhere else. The source is a fact of the request: the reader
+    # compares the log's header with what the request asked for
+    # (``tier0.acquire.LogExpectation``), and ``is_fallback`` is on every record.
+    # The field stays because stored records hold it and must still load.
     entropy_source_used: str | None = Field(
         default=None,
-        description="The engine's name of the entropy source; on the first token only.",
+        description=(
+            "On records written before December 2026 only, and there on a sample's first "
+            "token only: the engine's name of the entropy source."
+        ),
     )
     is_fallback: bool | None = None
     # What the entropy server reported for the token's draw (spec 5.6, 9.5). All

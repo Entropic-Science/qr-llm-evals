@@ -1242,6 +1242,9 @@ the verdicts, with one lane per comparison.
    when it does not pass. The run page shows the refusal; nothing of the run
    changes, and the same button works once the engine is in order. Every
    check made for a run is a line of `runs/<run_id>/readiness_log.jsonl`.
+   The report also names the qr-sampler and the entropy server it ran against
+   (`components`); see "The engine's components" below for what makes
+   readiness refuse an arm because of them.
 2. **Pilot**: launch a run of the kind `pilot` with approximately
    **200 prompts** across QRNG supervised, QRNG unsupervised, and PRNG seeds
    **1, 7, 42**; include the epsilon arm only if supported. A pilot runs the
@@ -1625,6 +1628,36 @@ scheduled run adds `freezes_by_arm` and the sensitivity table
   missing tests as evidence for a null effect. Do not claim consciousness
   influence, quantum purity percentages, or metaphysical conclusions from
   source labels, model self-report, or a feasibility pilot.
+
+### The engine's components
+
+Three programs have to agree: this harness, qr-sampler inside the engine, and
+Qbert0G behind it. Readiness asks the engine what it runs (`GET
+/health/entropy`: `sampler_version`, `token_log_version`, `entropy_server`)
+after its probes have drawn, and stores the answer in the report as
+`components`, so every run's `run.json` says which sampler and which entropy
+server it was checked against. Versions are recorded. Two capabilities are
+required, and an arm that lacks one is unavailable with the reason:
+
+| The arm's reason says | What is wrong | What to do |
+|---|---|---|
+| "the engine does not say which token-log layout its qr-sampler writes" | The engine runs a qr-sampler from before December 2026. Its token logs have no header row and a `timestamp_ns` that is not a time of day; the harness refuses to read them. | Deploy the current qr-sampler to the engine (`deployments/qr-server` in its repository) and restart `qr-sampler-vllm`. |
+| "writes token logs of layout N; this harness reads 2" | qr-sampler and the harness are not of the same generation. | Deploy the one that is behind. The harness's reader is `tier0/acquire.py` (`SUPPORTED_LOG_VERSIONS`), the sampler's writer `logging/token_log.py` (`TOKEN_LOG_VERSION`). |
+| "the engine has not reported its entropy server" | No answer of Qbert0G has reached the engine's quantum lane since the engine started, or Qbert0G is down. | Check `systemctl status qbert0g` and `curl -s http://127.0.0.1:8000/health/entropy`; run readiness again. |
+| "the entropy server reports contract level N" | Qbert0G is older than the draw context (a reply's identity, its seed, its card). | Deploy the current Qbert0G. |
+
+Deploy the three in this order: Qbert0G, qr-sampler (restart the engine), the
+harness. A harness that is newer than the engine refuses the engine's arms at
+readiness; an engine newer than the harness is refused the same way when the
+log layout moved. Install qr-sampler with `pip install` at every deploy, also
+when it is an editable install: its version string is fixed when it is
+installed, and a stale one would be recorded.
+
+When readiness is run again for a run that already has a report (a resume
+after a pause), and the components differ from the ones recorded, the new
+report carries a warning that names the change: the replies before and after
+were not sampled by the same software. The run may go on; the warning stays
+in its record.
 
 ## 7. Supervised sessions over days
 

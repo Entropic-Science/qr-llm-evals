@@ -1319,6 +1319,70 @@
       "title": "CellHealth",
       "type": "object"
     },
+    "Components": {
+      "additionalProperties": false,
+      "description": "What the harness ran against: the sampler in the engine and its entropy server.\n\nRead from the engine's ``GET /health/entropy`` at readiness, after the\nprobes have drawn. A value the engine did not report is ``None``; an older\nqr-sampler reports none of them.",
+      "properties": {
+        "sampler_version": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The qr-sampler installed in the engine.",
+          "title": "Sampler Version"
+        },
+        "token_log_version": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Layout version of the token logs that sampler writes.",
+          "title": "Token Log Version"
+        },
+        "entropy_server_version": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The entropy server (Qbert0G) as it named itself in its latest answer.",
+          "title": "Entropy Server Version"
+        },
+        "entropy_api_level": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The entropy server's contract level; 2 is the draw context of a reply.",
+          "title": "Entropy Api Level"
+        }
+      },
+      "title": "Components",
+      "type": "object"
+    },
     "Conditioning": {
       "additionalProperties": false,
       "description": "How entropy-server bytes reach every arm that draws them (spec 2.1, 3.6).\n\n``aes128`` (the default of a new study): the server reads fresh raw bytes,\ncuts them into 16-byte blocks, encrypts every block on its own with\nAES-128 under ``key`` and serves the first ``16 - discard_bits / 8`` bytes\nof each result. No chaining, no key renewal, no secret: the key is public.\n``raw`` serves the measured bytes untouched; the AES parameters are then\nunused and keep their defaults.\n\n``draw_bytes`` is what the amplifier draws per token, on both paths.\n``reference``, ``window_draws``, ``fingerprints`` and ``card`` describe the\nraw path (spec 5) and are allowed only in a study that has a raw arm;\nthey are never serialized as null, so a study without them keeps its bytes.",
@@ -5289,6 +5353,18 @@
           },
           "title": "Prerequisites",
           "type": "array"
+        },
+        "components": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Components"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The versions of the sampler and of the entropy server the check ran against. Absent on a report made before the harness read them."
         }
       },
       "required": [
@@ -7572,7 +7648,7 @@
             }
           ],
           "default": null,
-          "description": "The engine's name of the entropy source; on the first token only.",
+          "description": "On records written before December 2026 only, and there on a sample's first token only: the engine's name of the entropy source.",
           "title": "Entropy Source Used"
         },
         "is_fallback": {

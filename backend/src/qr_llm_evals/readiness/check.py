@@ -55,22 +55,22 @@ from qr_llm_evals.cards.prerequisites import MissingPrerequisite
 from qr_llm_evals.client.openai_client import OpenAIClient
 from qr_llm_evals.config import Settings
 from qr_llm_evals.models.envelope import (
-    LEGACY_SAMPLE_COUNT,
     TOP_LOGPROBS,
     EnvelopeError,
     bent_population_mean,
     build_envelope,
     equivalence_violations,
-    sample_count,
 )
 from qr_llm_evals.models.schema import (
     EPSILON_LEVELS,
     Arm,
+    Conditioning,
     DeterminismTier,
     ModelRef,
     StudyConfig,
     Tier0Source,
 )
+from qr_llm_evals.readiness import components as engine_components
 from qr_llm_evals.readiness.determinism import (
     DEFAULT_LOAD_STREAMS,
     DEFAULT_LOAD_TOKENS,
@@ -98,7 +98,13 @@ from qr_llm_evals.readiness.server_route import (
 from qr_llm_evals.readiness.throughput import DEFAULT_STREAMS, DEFAULT_TOKENS, measure_throughput
 from qr_llm_evals.store.schema import ArmReadiness, EntropyHealth, ReadinessReport
 from qr_llm_evals.store.store import RunStore
-from qr_llm_evals.tier0.acquire import AcquisitionError, engine_log_path, parse_engine_log
+from qr_llm_evals.tier0.acquire import (
+    AcquisitionError,
+    engine_log_path,
+    log_version_problem,
+    parse_engine_log,
+    read_engine_log,
+)
 
 logger = logging.getLogger("qr_llm_evals.readiness")
 
@@ -381,7 +387,7 @@ def run_readiness(
         logger.info("readiness: tier0_source=%s (%s)", tier0_source, tier0_detail)
         if seeded is not None:
             epsilon_supported, eps_detail = detect_epsilon_support(
-                probe, seeded, sample_count(study.conditioning)
+                probe, seeded, study.conditioning
             )
             logger.info("readiness: epsilon_supported=%s (%s)", epsilon_supported, eps_detail)
 
@@ -423,7 +429,21 @@ def run_readiness(
         for piece in prerequisites:
             logger.warning("readiness: %s", piece.line)
 
+    # 9. which sampler and which entropy server this was (audit R-09). Asked now,
+    # after the probes have drawn: the engine knows its entropy server only from
+    # the server's answers.
+    found = engine_components.fetch_components(
+        config.vllm_origin, transport=transport, timeout=config.health_timeout_s
+    )
+    logger.info(
+        "readiness: qr-sampler %s (token log layout %s), entropy server %s (api level %s)",
+        found.sampler_version,
+        found.token_log_version,
+        found.entropy_server_version,
+        found.entropy_api_level,
+    )
     arms = route.apply(_annotate(arms, study, outcome.tier, epsilon_supported))
+    arms = engine_components.apply(arms, found, study)
     report = ReadinessReport(
         at=now(),
         entropy=entropy,
@@ -436,8 +456,12 @@ def run_readiness(
         checks=route.checks,
         warnings=[] if warning is None else [warning],
         prerequisites=prerequisites,
+        components=found,
     )
     if run_store is not None:
+        # A run is sampled by one sampler and one entropy server; when this
+        # check finds others than the run's last one, the report says so.
+        report = engine_components.note_change(report, run_store.read_run().readiness)
         persist(report, run_store)
     if violations:
         raise EquivalenceError(violations, report)
@@ -532,7 +556,8 @@ def detect_tier0_source(
     sleep: Sleep = time.sleep,
     perf: Callable[[], float] = time.perf_counter,
 ) -> tuple[Tier0Source, str]:
-    """DEP-1: ``qr_token_log`` accepted **and** its file lands in ``token_log_dir`` ⇒ ``engine_log``."""
+    """DEP-1: ``engine_log`` when ``qr_token_log`` is accepted, its file lands in
+    ``token_log_dir`` and the file has a layout this harness reads."""
     rid = request_id(arm.id, "token_log")
     result = probe.generate(
         arm,
@@ -545,22 +570,31 @@ def detect_tier0_source(
     if config.token_log_dir is None:
         return "api_logprobs", "qr_token_log accepted but QR_EVALS_TOKEN_LOG_DIR is unset"
     path = engine_log_path(Path(config.token_log_dir), result.request_id)
-    if _wait_for(path, timeout_s=config.token_log_wait_s, sleep=sleep, perf=perf):
-        return "engine_log", f"qr_token_log accepted; log file present at {path}"
-    return "api_logprobs", f"qr_token_log accepted but no log file appeared at {path}"
+    if not _wait_for(path, timeout_s=config.token_log_wait_s, sleep=sleep, perf=perf):
+        return "api_logprobs", f"qr_token_log accepted but no log file appeared at {path}"
+    # A log this harness cannot read is no token log: every sample's records
+    # would be refused one by one. Say so once, here.
+    try:
+        unreadable = log_version_problem(read_engine_log(path).header)
+    except (AcquisitionError, OSError) as err:
+        unreadable = f"the token log could not be read ({type(err).__name__})"
+    if unreadable is not None:
+        return "api_logprobs", f"qr_token_log accepted but {unreadable}"
+    return "engine_log", f"qr_token_log accepted; log file present at {path}"
 
 
 def detect_epsilon_support(
-    probe: EngineProbe, seeded_arm: Arm, count: int = LEGACY_SAMPLE_COUNT
+    probe: EngineProbe, seeded_arm: Arm, conditioning: Conditioning | None = None
 ) -> tuple[bool, str]:
     """Can ε arms run: is a bent ``qr_population_mean`` accepted on the seeded source?
 
     The engine has no ``qr_bias_epsilon`` hook (DEP-2); ε arms bend ``u`` by
     shifting the amplifier's reference mean (``models/envelope.bent_population_mean``)
-    by the standard error of the study's draw of ``count`` bytes.
+    by the standard error of the study's own draw (its size and, in a study
+    with ``conditioning``, the pinned standard deviation of a byte).
     """
     eps = EPSILON_LEVELS[0]
-    mean = bent_population_mean(eps, count)
+    mean = bent_population_mean(eps, conditioning)
     result = probe.generate(
         seeded_arm,
         probe_context("epsilon"),

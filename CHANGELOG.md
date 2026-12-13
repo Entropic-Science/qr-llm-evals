@@ -6,6 +6,44 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- The token-log contract between the harness, qr-sampler and Qbert0G (audit
+  D-02, D-08, D-15, R-09). It needs qr-sampler and Qbert0G of December 2026 on
+  the engine; readiness refuses an older engine and says what to deploy.
+  - **The amplifier's constant.** A study with a conditioning block pins the
+    standard deviation of a byte that the amplifier compares with:
+    `qr_population_std: 73.90027063549903`, the value for one uniform byte,
+    on every arm. The engine's default was `255/sqrt(12)` = 73.612, 0.39% too
+    small, so every `z` was 0.39% too large in every arm alike (the standard
+    deviation of `z` on AES-conditioned bytes measured 1.004). An epsilon arm
+    is bent with the pinned value. The envelope of such a study, the envelope
+    lines of its pre-registration and one sentence of the designed template
+    change; no config hash and no plan hash does. A study without the block
+    sends no such key and keeps its bytes.
+  - **Token logs have a layout version, and the harness requires it.** The
+    first line of a log is a header (layout, sampler version, the entropy
+    source the engine routed the request to). A log without one, or of a
+    layout the harness does not read, is refused. The harness also compares
+    the log with the request: a reply the engine routed to another source
+    than the arm's, or a token drawn from another number of bytes than the
+    study's draw size, taints the sample (`stateless_row`).
+  - **`entropy_source_used` is no longer written to a token record.** The
+    engine named the source on a reply's first token only, so the field was
+    empty from the second token on. The source is read from the log's header
+    and checked there. The field stays in the schema for stored records.
+    `timestamp_ns` of a record is wall-clock time; the engine wrote a counter
+    of its machine under that name before.
+  - **Supervised target draws work on the real engine.** The dedicated
+    one-token quantum draw was refused every time: the request did not ask
+    the engine for its token log, and the check compared the source with
+    `qrng` where the engine names the lane `quantum_grpc`.
+  - **Readiness records and checks what it ran against.**
+    `ReadinessReport.components` (and with it `run.json` and the readiness
+    snapshot of a pre-registration) names the qr-sampler version, the
+    token-log layout, the entropy server's version and its contract level. An
+    arm is unavailable when the engine writes a layout the harness does not
+    read or, for an arm that draws from the entropy server, when the server
+    is below level 2. A later check of the same run that finds other
+    components says so in the report's warnings.
 - The backend and the web app are released together. `scripts/release.sh`,
   on the operator's machine, carries a pushed commit to the server, deploys
   it there and then moves the branch `release` to it; Cloudflare builds the

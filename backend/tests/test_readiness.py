@@ -41,6 +41,8 @@ from qr_llm_evals.tier0.acquire import engine_log_path
 from stub_engine import ALLOWED_QR_KEYS, StubEngine
 
 NOW = datetime(2026, 9, 14, 12, 0, tzinfo=UTC)
+#: A token log the harness can read: the header line qr-sampler writes first.
+LOG = '{"event": "header", "log_version": 2, "sampler_version": "t", "entropy_source": "x"}\n'
 H = "b" * 64
 MODEL = {"id": "qr-llm", "family": "qr_llm", "provider": "qr_server", "served_name": "qr-llm"}
 EXTERNAL = {
@@ -164,7 +166,7 @@ def test_study1_report_all_green(tmp_path: Path) -> None:
 
     def write_log(body: dict[str, Any]) -> None:
         if body["vllm_xargs"].get("qr_token_log"):
-            engine_log_path(log_dir, body["request_id"]).write_text("{}\n", encoding="utf-8")
+            engine_log_path(log_dir, body["request_id"]).write_text(LOG, encoding="utf-8")
 
     engine.on_request = write_log
 
@@ -509,7 +511,7 @@ def test_tier0_source_engine_log_when_file_appears_late(tmp_path: Path) -> None:
     def sleep(_: float) -> None:
         if ticks["n"] >= 3:
             rid = next(r for r in engine.request_ids if "/token_log/" in r)
-            engine_log_path(tmp_path, rid).write_text("{}\n", encoding="utf-8")
+            engine_log_path(tmp_path, rid).write_text(LOG, encoding="utf-8")
 
     report = _run(
         _study1(),
@@ -700,6 +702,21 @@ def test_incomplete_probe_is_not_replay_evidence(finish_reason: str | None) -> N
 
 
 def test_stale_token_log_cannot_pass_new_probe(tmp_path: Path) -> None:
-    engine_log_path(tmp_path, request_id("qrng", "token_log")).write_text("{}\n", encoding="utf-8")
+    engine_log_path(tmp_path, request_id("qrng", "token_log")).write_text(LOG, encoding="utf-8")
     report = _run(_study1(), StubEngine(), _config(token_log_dir=str(tmp_path)))
+    assert report.tier0_source == "api_logprobs"
+
+
+def test_a_token_log_of_a_layout_the_harness_does_not_read_is_no_engine_log(tmp_path: Path) -> None:
+    """The file appears, but every sample's records would be refused: readiness
+    reports the degraded path once, where the run would taint every sample."""
+    engine = StubEngine(n_tokens=8)
+
+    def write_old_log(body: dict[str, Any]) -> None:
+        if body["vllm_xargs"].get("qr_token_log"):
+            row = '{"token_index": 0, "token_id": 5, "timestamp_ns": 1}'
+            engine_log_path(tmp_path, body["request_id"]).write_text(row, encoding="utf-8")
+
+    engine.on_request = write_old_log
+    report = _run(_study1(), engine, _config(token_log_dir=str(tmp_path)))
     assert report.tier0_source == "api_logprobs"
