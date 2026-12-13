@@ -2084,6 +2084,20 @@ Disk space: the admin page shows the free space on the data volume and the
 space each account's runs use. A full thesis run is a few gigabytes; the copy
 doubles that.
 
+Nearly all the bytes of a run are its token records (`tier0.jsonl.zst`): about
+70 bytes for each generated token (68 measured on the canary of December 2026;
+the plain lines of a run made before that took 435).
+
+Memory of an analysis: an analysis loads the token records of its run and
+holds about 150 bytes a token (115 to 144 measured). While the test on token
+sequences runs it also holds the padded sequences twice: four bytes for each
+reply times the tokens of the longest reply. Measured on a run of 40 million
+tokens in six arms (29,400 replies, the longest of 16,000 tokens): 2.7 GB of
+token records on disk, 12 minutes to load them, 4.5 GB held and 8.6 GB at the
+peak. The server has about 14 GB free while the engine runs. Analyse a run
+that needs more while the engine is stopped, or on another machine from the
+complete bundle.
+
 ### Maintenance
 
 Pause active runs at generation boundaries before maintenance; a deploy and a
