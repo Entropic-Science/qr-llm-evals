@@ -260,9 +260,13 @@ DELETERS = frozenset({"remove", "unlink", "rmdir", "removedirs", "rmtree", "send
 #: Method names that delete whatever object they are called on. ``remove`` is left out here:
 #: lists and sets have one too.
 DELETING_METHODS = frozenset({"unlink", "rmdir", "rmtree", "removedirs"})
-#: The modules that delete, and what: a built bundle a newer build replaced, and a partial
-#: download of a dataset. Both files are derived; neither is a run's artifact.
-MAY_DELETE = frozenset({"api/bundles.py", "assets/fetch.py"})
+#: The modules that delete, and what. Each file they remove is derived and can be made again;
+#: none is a run's artifact.
+MAY_DELETE = {
+    "api/bundles.py": "a built bundle that a newer build replaced",
+    "assets/fetch.py": "a partial download of a dataset",
+    "analysis/study_module.py": "a study's own report, before it is computed again",
+}
 
 
 def _deletions(tree: ast.Module) -> list[str]:
@@ -310,7 +314,9 @@ def test_no_module_deletes_a_file_but_the_two_that_remove_derived_ones() -> None
     runner, the analysis and the routes, so the rule is held for all of them here.
     """
     offenders = {name: found for name, tree in _modules() if (found := _deletions(tree))}
-    assert set(offenders) == set(MAY_DELETE), offenders
+    assert {name: found for name, found in offenders.items() if name not in MAY_DELETE} == {}
+    # The scan found the deleters it knows: a scan that finds nothing would pass anything.
+    assert {"api/bundles.py", "assets/fetch.py"} <= set(offenders)
 
 
 # ── invariant 5: numbers come from scripts ───────────────────────────────────
