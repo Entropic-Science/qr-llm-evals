@@ -37,6 +37,7 @@ import {
   CHOICE_ENTROPY_TABLE,
   ChoiceEntropy,
 } from "../../components/results/ChoiceEntropy";
+import { StudyReport } from "../../components/results/StudyReport";
 import { SvgFigure } from "../../components/results/SvgFigure";
 import { TaintBanner } from "../../components/results/TaintBanner";
 import { Verdicts } from "../../components/results/Verdicts";
@@ -380,6 +381,19 @@ export function StudyPage({
                     )}
                   </section>
                 )}
+                {analysis.study_report && (
+                  <StudyReport
+                    key={`${selected.key}-study-report`}
+                    report={analysis.study_report}
+                    summary={analysis.studyReportSummary}
+                    fileUrl={(name) =>
+                      `${API_BASE}${artifactPath(studyId, selected.analysisId, selected.run.run_id, `study-report/${encodeURIComponent(name)}`)}`
+                    }
+                    figureUrl={(name) =>
+                      `${API_BASE}${artifactPath(studyId, selected.analysisId, selected.run.run_id, `study-report/figures/${encodeURIComponent(name)}.svg`)}`
+                    }
+                  />
+                )}
                 {tiers.map((tier) => (
                   <section key={tier}>
                     <h2>Tier {tier} | secondary & exploratory endpoints</h2>
@@ -464,7 +478,7 @@ export function StudyPage({
           )}
         </>
       )}
-      <Downloads studyId={studyId} />
+      <Downloads studyId={studyId} registration={study.registration === true} />
     </div>
   );
 }

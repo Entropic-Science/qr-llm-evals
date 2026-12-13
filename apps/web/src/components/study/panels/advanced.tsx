@@ -52,7 +52,7 @@ export const recordPanel = definePanel(
     id: "record", section: "advanced", label: "Recorded with the study", advanced: true,
     paths: [
       "schema_version", "template", "created_at", "data_licence", "design.version", "judge.rubric_hash",
-      "supervised.target_pool_hash", "supervised.questionnaires_hash",
+      "supervised.target_pool_hash", "supervised.questionnaires_hash", "decision.module", "decision.settings",
     ],
   },
   (props) => <><CreatedAtField {...props} /><RecordFields {...props} /></>,

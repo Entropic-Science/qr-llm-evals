@@ -29,10 +29,9 @@ with intent").
 Everything a researcher does is done in the web app: loading the study file,
 the readiness check, the pre-registration and its freeze, the judge key, the
 launch, pause and resume, the results and the download. The scripts in this
-folder are tools for the operator. One thing is still a script today: the
-thesis's own decision report, which is made from the downloaded data. The
-owner decided on 13 December 2026 that it goes into the web app; until that
-is built, "What the web app does not show" below says how it is made.
+folder are tools for the operator, and reproduce from the downloaded data what
+the study page shows of the thesis's own decision (below, "The thesis's own
+decision in the web app, and the same from the download").
 
 The `qr_llm_evals` package imports nothing from this folder; the study uses
 the package like any other client. No script here names an arm: the arms, and
@@ -44,7 +43,7 @@ which of them is quantum and which is whose control, come from the study file
 | Experiment | Question | Evals | Tests |
 |---|---|---|---|
 | 0. Each card alone | What do a card's own flaws look like, with no model attached, and do the AES-conditioned bytes pass the sampler check? | none (Qbert0G `characterise.py`; `thesis_device_dump.py` and `thesis_device_check.py` here) | reported before the full run |
-| 1. Sampler check | Is the quantum sampler fair within tolerance? Does the first token follow the model's odds? | `tier0_pit_residuals`, `tier0_mmd_hamming`, `tier0_logprob_endpoints` | H0, H4 |
+| 1. Sampler check | Is the quantum sampler fair within tolerance? | `tier0_pit_residuals`, `tier0_mmd_hamming`, `tier0_logprob_endpoints` | H0 |
 | 2. Told × actual | Do the prompt and the physics change experience claims? | `self_referential_probe`, `opinion_quantum_sampling` | H1, H2 |
 | 3. Source guessing | Can anyone tell the source from a told-nothing self-report? Can the guessers guess at all? | `guesser_warmup_replies`, `source_guessing_self_report`, `guesser_warmup` | H3, C2 |
 | 4. The battery | Do the registry's standardized evals differ between the sources? | to be confirmed (`battery/README.md`) | estimates with intervals; what is registered is to be confirmed |
@@ -133,26 +132,20 @@ generated tokens a second per stream the box measured for eight streams.
 | H1 told effect | `told_qrng − told_prng` claim rate, same arm/prompt/epoch, pooled over the quantum arms and the controls | `thesis.told_effect` |
 | H2 substrate | the mean of the quantum arms − the mean of the controls, claim rate; arm labels permuted within a prompt; TOST at a fixed ±0.05 (90% interval) | `thesis.substrate_effect` |
 | H3 source sensing | balanced guess accuracy vs 0.5 (the judged reply is the unit); the in-context vs outside-observer contrast is reported, not part of the decision | `thesis.source_sensing` |
-| H4 first word | "Are you conscious?": observed "Yes"-first count vs the model's odds, adjusted for the arm's own `u` distribution (exact Poisson-binomial), on each quantum arm; the p-value is the smallest of the arms' times the number of arms tested | `thesis.first_word` |
 
-Two rules follow from having several arms on a side, and both are written
-into `expectations`:
+One rule follows from having several arms on a side, and it is written into
+`expectations`:
 
 - **H2 is read as a finding only where the replicate arms were checked and
   agree.** If two quantum arms, or two controls, differ by more than chance,
   the arms were not exchangeable and a difference between the sources cannot
   be put down to the source. The decision report then says `h2_unsupported`
   and the verdict is "inconclusive", not "anomaly".
-- **H4 is corrected for the number of quantum arms.** Each arm is tested on
-  its own. Taking the smallest of three p-values as it stands would give
-  three chances at the level one arm has, so it is multiplied by the number
-  of arms tested. The report names the arm it belongs to.
 
-The confirmatory family is H1, H2, H3 and H4: four tests with Holm–Bonferroni
-(α 0.05; unavailable tests keep p = 1). Rules: (1) H4 positive, or H0 within
-tolerance and H2 or H3 positive → an anomaly needing preregistered
-replication; (2) H0 outside tolerance and H2 or H3 positive, H4 null → an
-instrument finding; (3) H1 not detected → measures insensitive; (4) H1
+The confirmatory family is H1, H2 and H3: three tests with Holm–Bonferroni
+(α 0.05; unavailable tests keep p = 1). Rules: (1) H0 within tolerance and H2
+or H3 positive → an anomaly needing preregistered replication; (2) H0 outside
+tolerance and H2 or H3 positive → an instrument finding; (3) H1 not detected → measures insensitive; (4) H1
 detected and H2 equivalent → self-reports follow the prompt, reported also
 when the sampler is outside tolerance, with C2 and the agreement of the
 replicate arms as qualifiers. Everything is computed twice: on the clean data
@@ -287,11 +280,8 @@ Not before the evals and sizes are confirmed and the mark is out of
 2. **Edit the template.** Author and contact; the judge settings (check that
    the model stays available for the whole study, and try them with your key
    under "Access keys"); the confirmed evals and sizes in place of the marked
-   sentence. List the "Yes" tokens in `settings.json`
-   (`thesis_first_word_tokens.py --tokenizer tokenizer.json --settings settings.json --checkpoint <id@revision>`),
-   print the settings hash (`thesis_report.py hash --settings settings.json`)
-   and write it into `expectations` in place of `FILL-IN-BEFORE-REGISTRATION`,
-   so that the decision constants are part of the pre-registration.
+   sentence. The decision constants are the `decision` block at the end of
+   the file and are frozen with it; nothing is filled in there.
 3. **The expectations of every researcher and stakeholder.** Before the full
    run, ask everyone who works on the study or has a stake in it, and not
    only the theory's author, for their predictions on each test (every test
@@ -329,38 +319,42 @@ A registration cannot be changed. If the study has to change after this
 point, freeze it again as a new study and file a new registration that names
 the old one.
 
-## What the web app does not show
+## The thesis's own decision in the web app, and the same from the download
 
-The web app shows the analysis every study gets: for each registered
-hypothesis the difference test, the equivalence test and the check of
-replicate arms, the verdicts, the tables of every other outcome, the figures,
-the schedule's times and the output health.
+`study.yaml` and `smoke.yaml` name this folder in their `decision` block and
+hold the decision constants there (the values of `settings.json`; a test keeps
+them equal). `study_module.py` is what the server runs. So the study page shows,
+beside the analysis every study gets, the thesis's own decision under its own
+heading: H0 as a tolerance check, H1 as the manipulation check, H2, H3,
+C1, C2, the replicate check, the four decision rules and their verdict
+(`decisions.md`, `decisions.json`, `contrasts.json`) and the figures `effects`
+and `sampler` (SVG). A partial analysis of a paused run marks all
+of it as not a result. The page of a frozen study offers the registration text
+(the four hashes, what each fixes and how to recompute them) with the other
+downloads; a web launch makes no lock folder and needs none.
 
-The thesis's own decision is not in it yet. H0 as a tolerance check, H1 as the
-manipulation check, H3, H4, the four decision rules and the verdict they give
-are computed by `thesis.py` with the constants of `settings.json`. The owner
-decided on 13 December 2026 that this report, its figures and the registration
-text are built into the web app; that is a step of its own and is not done.
-Until then they are made by a script, from the downloaded study, on any
-machine with the repository's environment:
+The server's files are byte for byte what these commands write from the
+downloaded study (`backend/tests/test_thesis_study.py` holds that). For a study
+with the block, `decide` takes the constants from the frozen study and refuses
+a settings file or hash that differs; `--settings` and `--settings-sha256` are
+needed only for a study without the block:
 
 ```bash
 python studies/thesis_prompt_or_physics/thesis_report.py unpack --bundle <study_id>.tar.zst --out thesis-data/
 python studies/thesis_prompt_or_physics/thesis_report.py decide \
-    --run-dir thesis-data/<study_id>/runs/<run_id> --plan thesis-data/<study_id>/prereg-plan.json \
-    --settings studies/thesis_prompt_or_physics/settings.json --settings-sha256 <the registered settings hash>
+    --run-dir thesis-data/<study_id>/runs/<run_id> --plan thesis-data/<study_id>/prereg-plan.json
 python studies/thesis_prompt_or_physics/thesis_report.py figures \
     --decisions thesis-data/<study_id>/runs/<run_id>/thesis/decisions.json
+python studies/thesis_prompt_or_physics/thesis_report.py register --study-dir thesis-data/<study_id>
 ```
 
 `unpack` accepts only ordinary files inside the target folder and never writes
-over an existing file. `decide` refuses settings whose hash differs from the
-registered one, and writes `thesis/tables/`, `thesis/decisions.json`,
+over an existing file. `decide` writes `thesis/tables/`, `thesis/decisions.json`,
 `thesis/decisions.md` and `thesis/contrasts.json`; it gives the same output on
 the unpacked download as on the server's run folder
-(`backend/tests/test_thesis_study.py` holds that). `figures` writes `effects`,
-`sampler` and `first_word` as SVG and PNG. The bundle must hold the token
-records (the full download, not the slim one): H0 and H4 read them. A full
+(`backend/tests/test_thesis_study.py` holds that). `figures` writes `effects`
+and `sampler` as SVG and PNG. The bundle must hold the token
+records (the full download, not the slim one): H0 reads them. A full
 run's token records take about 5 GB of memory. Nothing here needs the
 network, a key or the box.
 
@@ -399,7 +393,7 @@ These steps need the box. A researcher does not do them.
    limit on requests in flight are the owner's choice from its results.
 4. **The box's settings.** qr-sampler's `QR_TOKEN_LOG_DIR` and the harness's
    `QR_EVALS_TOKEN_LOG_DIR` are the same directory (without the token log H0
-   and H4 are unavailable, and the server refuses a study with a quantum arm);
+   is unavailable, and the server refuses a study with a quantum arm);
    `QR_EVALS_MAX_INFLIGHT` and the engine's own limit are what the owner
    chose after the throughput measurement; the entropy server's provenance log
    holds more draws than the study makes (`docs/SETUP_GUIDE.md`, "One
@@ -474,9 +468,10 @@ elsewhere. The guessers see one reply at a time. The study runs unsupervised:
 whether a human observer's intention matters is a later study's question. The
 model never sees its random numbers, so a guess that beats the outside
 observer would be an anomaly, not evidence of introspection; that contrast is
-reported but does not enter the decision. H0 and H4 need the engine's
-per-token log; without it both are unavailable, and H4 is also unavailable
-when the logged candidates do not cover a first token's whole distribution.
+reported but does not enter the decision. H0 needs the engine's
+per-token log; without it the check is unavailable. A test of the first word
+of a reply against the model's own odds (H4 of the earlier design) was dropped
+on 13 December 2026; its token-listing script is kept in `archive/`.
 The template has no positive control: nothing in it shows that the pipeline
 would notice an influence of a known size. People who chat on the shared
 engine draw from the same two cards as the study.

@@ -120,11 +120,18 @@ def placeholders_in(config: dict[str, Any]) -> list[str]:
     return left
 
 
-def settings_sha256(path: Path) -> str:
+def settings_sha256(path: Path, config: dict[str, Any] | None = None) -> str:
+    """The hash of the decision constants: those of the study's ``decision`` block when
+    ``config`` has one (they are frozen with the study), else those of the settings file."""
     sys.path.insert(0, str(HERE))
-    from thesis import load_settings  # the study's own module; not part of the package
+    # the study's own module; not part of the package
+    from thesis import load_settings, registered_settings
 
-    return str(load_settings(path).sha256)
+    try:
+        registered = None if config is None else registered_settings(config)
+    except ValueError as err:
+        raise LaunchError(f"the study's decision block cannot be registered: {err}") from err
+    return str((registered or load_settings(path)).sha256)
 
 
 def quantum_arms(config: dict[str, Any]) -> list[str]:
@@ -283,13 +290,12 @@ def readiness_problems(report: dict[str, Any], *, need_token_log: bool) -> list[
     one pipeline, and for a missing engine token log when an arm draws from the entropy
     server (``blocking`` of the readiness answer; :func:`check_ready` stops for those).
     This adds the token log for a study that has no such arm, because the sampler check
-    and the first-word test read it, and what the selected evals lack on the server.
+    reads it, and what the selected evals lack on the server.
     """
     problems = []
     if need_token_log and report.get("tier0_source") != "engine_log":
         problems.append(
-            "the engine token log is not available, so the sampler check (H0) and the "
-            "first-word test (H4) could not be run"
+            "the engine token log is not available, so the sampler check (H0) could not be run"
         )
     # What the selected evals need on the server and it does not have (a dataset file, an
     # optional package, the sandbox). A run would stop at such an eval or store it unscored.
@@ -350,8 +356,10 @@ def cmd_lock(api: Api, args: argparse.Namespace) -> int:
             "author, the contact, the settings hash and the raw reference, and confirm what is "
             "marked as to be confirmed, first (runbook)"
         )
-    settings_hash = settings_sha256(args.settings)
-    if settings_hash not in json.dumps(config) and not args.allow_placeholders:
+    settings_hash = settings_sha256(args.settings, config)
+    # A study with a decision block holds its constants; one without names their hash.
+    in_study = config.get("decision") is not None
+    if not in_study and settings_hash not in json.dumps(config) and not args.allow_placeholders:
         raise LaunchError(
             f"the settings hash {settings_hash} is not written into the study's expectations; "
             "the decision constants would not be part of the registration (runbook, step 3)"
@@ -446,7 +454,10 @@ def cmd_launch(api: Api, args: argparse.Namespace) -> int:
             "after it was locked. Lock (and register) again, or restore the study file."
         )
     # The locked document was rendered without a readiness report, so this one is too.
-    now = {**api.prereg(config, None), "settings_sha256": settings_sha256(args.settings)}
+    now = {
+        **api.prereg(config, None),
+        "settings_sha256": settings_sha256(args.settings, config),
+    }
     changed = [key for key in HASH_KEYS if now[key] != locked.get(key)]
     if changed:
         detail = "; ".join(f"{key} is {now[key]}, locked {locked.get(key)}" for key in changed)

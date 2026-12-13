@@ -217,6 +217,11 @@ class StudyDir:
         return self.path / "LICENSE-data"
 
     @property
+    def registration_md(self) -> Path:
+        """The registration text of a study with a decision module, written at its freeze."""
+        return self.path / "registration.md"
+
+    @property
     def readme_md(self) -> Path:
         return self.path / "README.md"
 

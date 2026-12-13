@@ -38,7 +38,9 @@ import sqlite3
 from collections.abc import Mapping
 
 from fastapi import APIRouter
+from starlette.concurrency import run_in_threadpool
 
+from qr_llm_evals.analysis import study_module
 from qr_llm_evals.api.deps import (
     AppState,
     HostRun,
@@ -82,7 +84,7 @@ from qr_llm_evals.readiness import gate
 from qr_llm_evals.readiness.check import run_fields
 from qr_llm_evals.runner.control import RunControlError
 from qr_llm_evals.runner.judge_phase import needs_study_judge
-from qr_llm_evals.store.artifacts import read_json
+from qr_llm_evals.store.artifacts import read_json, write_text
 from qr_llm_evals.store.bundle import derive_study_id, prereg_sha256
 from qr_llm_evals.store.health import HealthSummary
 from qr_llm_evals.store.paths import StudyDir
@@ -128,6 +130,65 @@ def _check_confirmed(config: StudyConfig) -> None:
             "freezes the study and its pre-registration, so it is refused while the mark is "
             "there. Replace the marked text with what was decided and launch again",
             param="config",
+        )
+
+
+def _check_decision(state: AppState, config: StudyConfig) -> None:
+    """Refuse a study whose decision module is not deployed or does not accept it.
+
+    The module's constants are frozen with the study, and its report is
+    computed only after the run. So the module is asked now, before anything
+    is frozen: a study that names a module this server does not have, or
+    constants the module cannot read, would otherwise be found out when its
+    replies are paid for. Runs the module in a process of its own
+    (:mod:`qr_llm_evals.analysis.study_module`).
+    """
+    if config.decision is None:
+        return
+    try:
+        module = study_module.find(config.decision.module, state.repo_root)
+    except study_module.StudyModuleError as err:
+        raise ApiError(400, str(err), param="config.decision.module") from err
+    try:
+        problems = study_module.check(module, config.model_dump(mode="json"))
+    except study_module.StudyModuleError as err:
+        log.error("decision module check failed: %s", err, extra={"module": module.name})
+        raise ApiError(500, f"the study's decision module could not be asked: {err}") from err
+    if problems:
+        raise ApiError(
+            400,
+            f"the decision module {module.name!r} does not accept this study: "
+            + "; ".join(problems),
+            param="config.decision.settings",
+        )
+
+
+def _write_registration(
+    state: AppState, study_dir: StudyDir, config: StudyConfig, plan_hash: str, prereg_hash: str
+) -> None:
+    """Write the registration text of a study that was just frozen, beside the study.
+
+    The text is the decision module's: the hashes of the frozen study, what
+    each one fixes and how anyone recomputes it. It is derived from the frozen
+    files, so a failure here refuses nothing: the study is frozen either way,
+    and the study's own script writes the same text from the downloaded study.
+    """
+    if config.decision is None or study_dir.registration_md.is_file():
+        return
+    hashes = {
+        "config_hash": config_hash(config),
+        "plan_hash": plan_hash,
+        "prereg_hash": prereg_hash,
+    }
+    try:
+        module = study_module.find(config.decision.module, state.repo_root)
+        text = study_module.registration(
+            module, config.model_dump(mode="json"), hashes, state.commit
+        )
+        write_text(study_dir.registration_md, text)
+    except (study_module.StudyModuleError, OSError) as err:
+        log.error(
+            "registration text was not written: %s", err, extra={"study_id": study_dir.study_id}
         )
 
 
@@ -311,6 +372,7 @@ async def _launch_report(state: AppState, body: LaunchRequest, key: Launcher) ->
 async def launch_run(body: LaunchRequest, state: State, key: LaunchAuth) -> LaunchResponse:
     _check_confirmed(body.config)
     _check_cards(state, body.config)
+    await run_in_threadpool(_check_decision, state, body.config)
     keys = _provider_keys(body.provider_keys)
     check_external_models(state, body.config)
     _check_quota(state, key.quota_id)
@@ -345,17 +407,28 @@ async def launch_run(body: LaunchRequest, state: State, key: LaunchAuth) -> Laun
         # would never equal it.
         frozen_hash = study_dir.prereg_sha256.read_text(encoding="utf-8").split()[0]
         prereg_stale = _document_is_stale(state, body, report, frozen_hash)
+        if body.config.decision is not None and not study_dir.registration_md.is_file():
+            # Frozen before its registration text could be written: write it now.
+            try:
+                registered = frozen_plan(state, study_dir.study_id).plan_hash
+            except (OSError, ValueError):
+                registered = None
+            if registered is not None:
+                await run_in_threadpool(
+                    _write_registration, state, study_dir, body.config, registered, frozen_hash
+                )
     else:
         try:
             prereg_md = state.prereg_renderer(body.config, report)
             # A designed study's verdicts are read off its plan. The plan is built
             # before anything is frozen, so a design the plan refuses leaves no
             # study behind, and it is archived with the study instead of at the
-            # first analysis, so code deployed in between cannot change it. A
-            # study without a design block keeps the lazy write.
+            # first analysis, so code deployed in between cannot change it. So is
+            # the plan of a study with a decision module: its registration text
+            # states the plan's hash. A study with neither keeps the lazy write.
             plan = (
                 StatisticalPlan.from_config(body.config, state.cards)
-                if body.config.design is not None
+                if body.config.design is not None or body.config.decision is not None
                 else None
             )
         except ValueError as err:
@@ -371,6 +444,10 @@ async def launch_run(body: LaunchRequest, state: State, key: LaunchAuth) -> Laun
         # prereg was rendered.
         frozen_hash = study_dir.prereg_sha256.read_text(encoding="utf-8").split()[0]
         prereg_stale = _document_is_stale(state, body, report, frozen_hash)
+        if plan is not None:
+            await run_in_threadpool(
+                _write_registration, state, study_dir, body.config, plan.plan_hash, frozen_hash
+            )
 
     host_token = new_host_token()
     # The keys are registered for redaction only now, when nothing can refuse

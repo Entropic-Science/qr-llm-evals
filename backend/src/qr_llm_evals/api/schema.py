@@ -458,6 +458,13 @@ class StudyView(_Strict):
             "with the retired hash conditioning). Its files and runs are listed as they are."
         ),
     )
+    registration: bool = Field(
+        default=False,
+        description=(
+            "True when the study has a registration text (GET /studies/{id}/registration.md): "
+            "a study with a decision module, written when it was frozen."
+        ),
+    )
 
 
 class WithdrawRequest(_Strict):

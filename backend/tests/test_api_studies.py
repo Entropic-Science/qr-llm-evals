@@ -53,7 +53,13 @@ def _narrative(request: httpx.Request) -> httpx.Response:
     )
 
 
-def _setup(tmp_path: Path, state: str = "complete") -> tuple[Store, Run, object]:
+#: The repository of the fake decision module (``fixtures/registry/studies/fake_decision``).
+MODULE_ROOT = Path(__file__).parent / "fixtures" / "registry"
+
+
+def _setup(
+    tmp_path: Path, state: str = "complete", decision: dict[str, object] | None = None
+) -> tuple[Store, Run, object]:
     settings = load_settings(
         {
             "QR_EVALS_ALLOW_KEY_LAUNCH": "1",
@@ -66,9 +72,10 @@ def _setup(tmp_path: Path, state: str = "complete") -> tuple[Store, Run, object]
     Path(settings.keys_file).write_text(
         json.dumps([{"name": "owner", "key_sha256": "a" * 64}]), encoding="utf-8"
     )
-    study = StudyConfig.model_validate(
-        yaml.safe_load((REPO_ROOT / "studies" / "study1.yaml").read_text(encoding="utf-8"))
-    )
+    config = yaml.safe_load((REPO_ROOT / "studies" / "study1.yaml").read_text(encoding="utf-8"))
+    if decision is not None:
+        config["decision"] = {"module": "fake_decision", "settings": decision}
+    study = StudyConfig.model_validate(config)
     store = Store(settings.data_dir)
     # The analysis asks whether the run's owner may still use the engine.
     accounts = Accounts(Path(settings.data_dir) / "accounts.sqlite", scrypt_n=2**4)
@@ -103,6 +110,7 @@ def _setup(tmp_path: Path, state: str = "complete") -> tuple[Store, Run, object]
         accounts=accounts,
         cards=load_cards(),
         analysis_transport=httpx.MockTransport(_narrative),
+        repo_root=MODULE_ROOT if decision is not None else None,
     )
     return store, run, app
 
@@ -449,3 +457,143 @@ def test_a_run_row_that_cannot_be_read_is_left_out_of_the_list(
     bad = {**rows[0], "run_id": "run_unreadable", "kind": "retired"}
     monkeypatch.setattr(store.index, "list_runs", lambda **_kw: [*rows, bad])
     assert [r.run_id for r in store.list_runs()] == [run.run_id]
+
+
+# ── the report of a study's decision module ──────────────────────────────────
+
+
+async def test_the_analysis_of_a_study_with_a_decision_module_holds_its_report(
+    tmp_path: Path,
+) -> None:
+    """After the statistics the module's report is computed, stored beside the tables, listed
+    in the index and served; the bundle holds it."""
+    store, run, app = _setup(tmp_path, decision={"threshold": 0.05})
+    async with app.router.lifespan_context(app):
+        live = app.state.qr.live_run(run.run_id)
+        progress = live.bus.subscribe()
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            started = await client.post(
+                f"/api/runs/{run.run_id}/analyse", headers={"X-Host-Token": HOST_TOKEN}
+            )
+            assert started.status_code == 202, started.text
+            analysis_id = started.json()["analysis_id"]
+            await _wait_complete(client, run.run_id)
+            stages = [
+                (event.data["stage"], event.data["status"])
+                for event in progress.drain()
+                if event.type == "analysis.progress"
+            ]
+            assert ("study_report", "running") in stages
+            assert ("study_report", "complete") in stages
+            # After the statistics and before the summary.
+            assert stages.index(("statistics", "complete")) < stages.index(
+                ("study_report", "running")
+            )
+            assert stages.index(("study_report", "complete")) < stages.index(
+                ("narrative", "running")
+            )
+
+            base = f"/api/studies/{run.study_id}/analysis/{analysis_id}"
+            index = (await client.get(f"{base}/index", params={"run_id": run.run_id})).json()
+            report = index["study_report"]
+            assert report["status"] == "complete" and report["module"] == "fake_decision"
+            assert report["title"] == "A fake decision" and report["summary"] == "summary.md"
+            assert report["files"] == ["numbers.json", "summary.md"]
+            assert report["figures"] == ["one"] and report["partial"] is None
+            # The module's files are not the harness's tables or figures.
+            assert "numbers" not in index["tables"] and "one" not in index["figures"]
+
+            summary = await client.get(f"{base}/study-report/summary.md")
+            assert summary.status_code == 200 and "# A fake decision" in summary.text
+            assert summary.headers["content-type"].startswith("text/markdown")
+            numbers = (await client.get(f"{base}/study-report/numbers.json")).json()
+            assert numbers["threshold"] == 0.05 and numbers["tables"] == index["tables"]
+            figure = await client.get(f"{base}/study-report/figures/one.svg")
+            assert figure.status_code == 200
+            assert figure.headers["content-type"].startswith("image/svg+xml")
+            # Only what the record lists is served: not the record, no other file, no path.
+            for name in ("report.json", "plan.json", "ghost.md", "summary.txt", "..%2Fplan.json"):
+                assert (await client.get(f"{base}/study-report/{name}")).status_code == 404, name
+            assert (await client.get(f"{base}/study-report/figures/two.svg")).status_code == 404
+
+            archive = await client.get(f"/api/studies/{run.study_id}/bundle.tar.zst")
+            assert archive.status_code == 200
+    raw = zstandard.ZstdDecompressor().decompressobj().decompress(archive.content)
+    with tarfile.open(fileobj=io.BytesIO(raw)) as tar:
+        members = tar.getnames()
+    stored = f"{run.study_id}/runs/{run.run_id}/analysis/{analysis_id}/study_report"
+    for name in ("report.json", "summary.md", "numbers.json", "figures/one.svg"):
+        assert f"{stored}/{name}" in members, name
+    del store
+
+
+async def test_a_decision_report_that_fails_leaves_the_analysis_standing(tmp_path: Path) -> None:
+    store, run, app = _setup(tmp_path, decision={"fail": "the constants do not fit"})
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        started = await client.post(
+            f"/api/runs/{run.run_id}/analyse", headers={"X-Host-Token": HOST_TOKEN}
+        )
+        analysis_id = started.json()["analysis_id"]
+        await _wait_complete(client, run.run_id)
+        base = f"/api/studies/{run.study_id}/analysis/{analysis_id}"
+        index = (await client.get(f"{base}/index", params={"run_id": run.run_id})).json()
+        assert index["tables"] and index["manifest"]["narrative"]["published"] is True
+        report = index["study_report"]
+        assert report["status"] == "failed" and "the constants do not fit" in report["reason"]
+        assert report["files"] == [] and report["figures"] == []
+        assert (await client.get(f"{base}/study-report/summary.md")).status_code == 404
+    del store
+
+
+async def test_the_decision_report_of_a_partial_analysis_is_marked(tmp_path: Path) -> None:
+    store, run, app = _setup(tmp_path, state="paused", decision={"threshold": 0.05})
+    async with app.router.lifespan_context(app):
+        live = app.state.qr.live_run(run.run_id)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            started = await client.post(
+                f"/api/runs/{run.run_id}/analyse", headers={"X-Host-Token": HOST_TOKEN}
+            )
+            analysis_id = started.json()["analysis_id"]
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and live.partial_analysis_running:
+                await asyncio.sleep(0.02)
+            assert not live.partial_analysis_running
+            base = f"/api/studies/{run.study_id}/analysis/{analysis_id}"
+            index = (await client.get(f"{base}/index", params={"run_id": run.run_id})).json()
+            report = index["study_report"]
+            assert report["status"] == "complete"
+            assert report["partial"]["run_state"] == "paused"
+            assert "Not a result of the study" in report["partial"]["note"]
+            summary = await client.get(f"{base}/study-report/summary.md")
+            assert summary.text.startswith("Not a result: the run is paused.")
+            # Computed again when the run has more replies: never cached for good.
+            assert "immutable" not in summary.headers["cache-control"]
+    del store
+
+
+async def test_a_study_without_a_decision_module_has_no_report(tmp_path: Path) -> None:
+    store, run, app = _setup(tmp_path)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        started = await client.post(
+            f"/api/runs/{run.run_id}/analyse", headers={"X-Host-Token": HOST_TOKEN}
+        )
+        analysis_id = started.json()["analysis_id"]
+        await _wait_complete(client, run.run_id)
+        base = f"/api/studies/{run.study_id}/analysis/{analysis_id}"
+        index = (await client.get(f"{base}/index", params={"run_id": run.run_id})).json()
+        assert index["study_report"] is None
+        assert (await client.get(f"{base}/study-report/summary.md")).status_code == 404
+        study = (await client.get(f"/api/studies/{run.study_id}")).json()
+        assert study["registration"] is False
+        assert (await client.get(f"/api/studies/{run.study_id}/registration.md")).status_code == 404
+    del store

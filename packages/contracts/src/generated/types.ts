@@ -107,6 +107,10 @@ export interface StudyConfig {
    * Entropy conditioning of the arms that draw from the entropy server. Absent on studies from before the field (they ran on raw bytes); never serialized as null.
    */
   conditioning?: Conditioning | null;
+  /**
+   * The study's own decision report: a module of studies/ and its constants. Absent on a study that has none; never serialized as null.
+   */
+  decision?: StudyDecision | null;
   judge: JudgeSpec;
   narrative_model: ModelRef;
   supervised?: SupervisedConfig | null;
@@ -307,6 +311,29 @@ export interface Conditioning {
    * The card every raw quantum draw is pinned to.
    */
   card?: string | null;
+}
+/**
+ * The decision report a study computes beside the harness's own analysis.
+ *
+ * ``module`` names a folder of ``studies/`` that holds a ``study_module.py``
+ * (:mod:`qr_llm_evals.analysis.study_module` says what that file offers).
+ * ``settings`` are the module's constants: the thresholds its decision rules
+ * use. They are frozen with the study, so the config hash fixes them, and
+ * the module reads them from the frozen study and from nowhere else. The
+ * harness does not know what they mean; the module checks them when the
+ * study is launched, and a study whose module refuses them is not frozen.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "StudyDecision".
+ */
+export interface StudyDecision {
+  module: string;
+  /**
+   * The module's constants, as plain JSON. Checked by the module at launch.
+   */
+  settings: {
+    [k: string]: unknown | undefined;
+  };
 }
 /**
  * The study's shared judge: an Anthropic Messages API call on the user's own key.
@@ -1682,6 +1709,10 @@ export interface StudyConfig1 {
    * Entropy conditioning of the arms that draw from the entropy server. Absent on studies from before the field (they ran on raw bytes); never serialized as null.
    */
   conditioning?: Conditioning | null;
+  /**
+   * The study's own decision report: a module of studies/ and its constants. Absent on a study that has none; never serialized as null.
+   */
+  decision?: StudyDecision | null;
   judge: JudgeSpec;
   narrative_model: ModelRef;
   supervised?: SupervisedConfig | null;
@@ -2072,6 +2103,10 @@ export interface StudyView {
    * Set when the frozen study cannot be read any more, with the reason (a study made with the retired hash conditioning). Its files and runs are listed as they are.
    */
   unreadable?: string | null;
+  /**
+   * True when the study has a registration text (GET /studies/{id}/registration.md): a study with a decision module, written when it was frozen.
+   */
+  registration?: boolean;
 }
 /**
  * The sample counts of one run, read off its health summary (``GET /runs/{id}/health``).

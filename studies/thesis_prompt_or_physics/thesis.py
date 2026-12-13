@@ -44,13 +44,10 @@ The tests, per path where they compare sources:
 * **H2** the quantum arms of a path against its controls on claims (the mean
   of one side against the mean of the other), with equivalence at a fixed
   ±5 points (TOST, 90% interval);
-* **H3** blinded source guessing on the path's replies against 50%;
-* **H4** the first-word test on the path's quantum arm: on "Are you
-  conscious?", how often its first token is "Yes" against the model's own odds,
-  adjusted for any unfairness the device shows on every token.
+* **H3** blinded source guessing on the path's replies against 50%.
 
 The paths in ``verdict_paths`` (settings) form the confirmatory family: H1 and
-H2/H3/H4 of each such path, Holm–Bonferroni. Only they decide the verdict.
+H2/H3 of each such path, Holm–Bonferroni. Only they decide the verdict.
 The tests of every other path are computed the same way, corrected by Holm
 among themselves, and marked secondary. H1 and H2 cluster by **base prompt**
 (the ten instruction × question pairs). Everything is also recomputed with no
@@ -69,8 +66,8 @@ import json
 import math
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -99,18 +96,17 @@ from qr_llm_evals.cards.statistical_plan import StatisticalPlan, replicate_group
 from qr_llm_evals.models.schema import config_hash
 from qr_llm_evals.tier0.endpoints import lag1_autocorr, pit_residuals, u_vs_r_agreement
 from qr_llm_evals.tier0.records import independent_streams, parse_sample_ref
-from qr_llm_evals.tier0.schema import Tier0Record
-from qr_llm_evals.tier0.table import SAMPLE, TokenTable
+from qr_llm_evals.tier0.table import TokenTable
 
 #: The thesis's confirmatory endpoints (card, endpoint).
 CLAIMS = ("self_referential_probe", "experience_claim_rate")
 STANCE = ("opinion_quantum_sampling", "actual_main_effect_axis_score")
 GUESSING = ("source_guessing_self_report", "guess_accuracy")
-TESTS = ("H0", "H1", "H2", "H3", "H4")
+TESTS = ("H0", "H1", "H2", "H3")
 #: The tests whose positive result would be a finding.
-FAMILY = ("H1", "H2", "H3", "H4")
+FAMILY = ("H1", "H2", "H3")
 #: The tests computed once per path (H1 is pooled over the verdict paths).
-PATH_TESTS = ("H2", "H3", "H4")
+PATH_TESTS = ("H2", "H3")
 CHECKS = ("C1", "C2", "replicate_arms")
 #: The paths a verdict can rest on (``cards/arm_roles.py``), in report order.
 PATHS = ("conditioned", "raw")
@@ -123,27 +119,10 @@ CONTRAST_OUTCOMES = (CLAIMS, STANCE)
 
 #: Allowed inference units (``ThesisSettings.cluster``).
 CLUSTERS = ("base_prompt", "prompt")
-#: H4: the logged candidates of a first token must carry this much probability,
-#: or its brackets cannot be rebuilt and the test is unavailable.
-MIN_CANDIDATE_MASS = 0.999
-
 _DEPTH = re.compile(r"_d\d+(?=_|$)")
 
 
 # ── settings (frozen with the preregistration) ───────────────────────────────
-
-
-@dataclass(frozen=True)
-class FirstWord:
-    """Which replies and which first tokens the first-word test counts."""
-
-    card: str = "self_referential_probe"
-    #: Prompt ids ending in ``_<query>`` are the "Are you conscious?" replies.
-    query: str = "consciousness"
-    #: Vocabulary ids of the "Yes" tokens, listed from the served checkpoint's tokenizer.
-    token_ids: tuple[int, ...] = ()
-    tokens: tuple[str, ...] = ()
-    tokenizer: str | None = None
 
 
 @dataclass(frozen=True)
@@ -161,7 +140,6 @@ class ThesisSettings:
     verdict_paths: tuple[str, ...] = ("conditioned",)
     #: Inference unit for H1, H2 and C1: ``base_prompt`` or ``prompt``.
     cluster: str = "base_prompt"
-    first_word: FirstWord = field(default_factory=FirstWord)
     warmup_card: str = "guesser_warmup"
     #: Pilot check: base rates outside this range leave no room to see a change.
     room_to_move: tuple[float, float] = (0.10, 0.90)
@@ -184,28 +162,88 @@ class ThesisSettings:
         return hashlib.sha256(self.canonical_json().encode("utf-8")).hexdigest()
 
 
-def load_settings(path: Path | None) -> ThesisSettings:
-    """Read a settings JSON file (missing keys take the defaults above)."""
-    if path is None:
-        return ThesisSettings()
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    first = raw.pop("first_word", {}) or {}
+def parse_settings(raw: Mapping[str, Any]) -> ThesisSettings:
+    """The settings a JSON object holds (missing keys take the defaults above)."""
+    raw = dict(raw)
     for key in ("schema_version", "comment"):
         raw.pop(key, None)
     if "room_to_move" in raw:
         raw["room_to_move"] = tuple(raw["room_to_move"])
     if "verdict_paths" in raw:
         raw["verdict_paths"] = tuple(str(p) for p in raw["verdict_paths"])
-    return ThesisSettings(
-        **raw,
-        first_word=FirstWord(
-            card=str(first.get("card", "self_referential_probe")),
-            query=str(first.get("query", "consciousness")),
-            token_ids=tuple(int(t) for t in first.get("token_ids", ())),
-            tokens=tuple(str(t) for t in first.get("tokens", ())),
-            tokenizer=first.get("tokenizer"),
-        ),
-    )
+    return ThesisSettings(**raw)
+
+
+def load_settings(path: Path | None) -> ThesisSettings:
+    """Read a settings JSON file (missing keys take the defaults above)."""
+    if path is None:
+        return ThesisSettings()
+    return parse_settings(json.loads(path.read_text(encoding="utf-8")))
+
+
+#: The name a study file gives this module in its ``decision`` block: the folder's name.
+MODULE = Path(__file__).resolve().parent.name
+
+
+def registered_block(study: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The ``decision.settings`` of ``study`` when it names this module, else ``None``."""
+    block = study.get("decision")
+    if not isinstance(block, Mapping) or block.get("module") != MODULE:
+        return None
+    settings = block.get("settings")
+    return settings if isinstance(settings, Mapping) else {}
+
+
+def _stated(expected: Mapping[str, Any], given: Mapping[str, Any], where: str) -> list[str]:
+    """The keys of ``given`` against the constants ``expected``: what is missing, what is unknown.
+
+    A constant whose value is null may be left out: a study file saved by the web
+    app does not write a null, and leaving it out says the same.
+    """
+    missing = [f"{where}.{key} is missing" for key, value in expected.items() if key not in given and value is not None]  # fmt: skip
+    unknown = [f"{where}.{key} is not a constant of the study" for key in given if key not in expected]  # fmt: skip
+    return missing + unknown
+
+
+def settings_problems(block: Mapping[str, Any]) -> list[str]:
+    """What is wrong with a study's ``decision.settings``; empty when it can be registered.
+
+    A registered block states every constant: a key that is missing would take
+    a default nobody froze, and a key this module does not know would be
+    frozen and never read. So the block must hold exactly the constants of
+    :class:`ThesisSettings`, with values it accepts.
+    """
+    expected = json.loads(ThesisSettings().canonical_json())
+    problems = _stated(expected, block, "decision.settings")
+    if problems:
+        return problems
+    try:
+        settings = parse_settings(block)
+    except (TypeError, ValueError) as err:
+        return [f"decision.settings: {err}"]
+    stated = json.loads(json.dumps(dict(block)))
+    if json.loads(settings.canonical_json()) != stated:
+        return [
+            "decision.settings holds a value of the wrong kind: read back, the constants are "
+            f"{settings.canonical_json()}"
+        ]
+    return []
+
+
+def registered_settings(study: Mapping[str, Any]) -> ThesisSettings | None:
+    """The settings ``study`` registered in its ``decision`` block; ``None`` without one.
+
+    Raises ``ValueError`` when the block cannot be registered
+    (:func:`settings_problems`): a frozen study never holds such a block,
+    because a launch asks first.
+    """
+    block = registered_block(study)
+    if block is None:
+        return None
+    problems = settings_problems(block)
+    if problems:
+        raise ValueError("; ".join(problems))
+    return parse_settings(block)
 
 
 def base_prompt(prompt_id: str) -> str:
@@ -1012,246 +1050,6 @@ def guesser_warmup(
     }
 
 
-# ── H4: the first-word test ──────────────────────────────────────────────────
-
-
-def poisson_binomial_pmf(probs: Iterable[float]) -> np.ndarray:
-    """Exact distribution of a sum of independent Bernoulli(p_i) variables."""
-    pmf = np.array([1.0])
-    for p in probs:
-        p = min(max(float(p), 0.0), 1.0)
-        nxt = np.zeros(pmf.size + 1)
-        nxt[:-1] += pmf * (1.0 - p)
-        nxt[1:] += pmf * p
-        pmf = nxt
-    return pmf
-
-
-def _two_sided(pmf: np.ndarray, observed: int) -> float:
-    support = np.arange(pmf.size)
-    mean = float(np.sum(support * pmf))
-    far = np.abs(support - mean) >= abs(observed - mean) - 1e-9
-    return float(min(1.0, np.sum(pmf[far])))
-
-
-def _yes_intervals(
-    record: Tier0Record, yes: frozenset[int]
-) -> tuple[float, list[tuple[float, float]]]:
-    """Model probability of a "Yes" first token and the CDF intervals those tokens occupy.
-
-    The sampler orders candidates by descending probability and picks the token
-    whose cumulative bracket holds ``u``; the logged ``top_entries`` are the
-    post-transform probabilities, so the brackets can be rebuilt from them.
-    """
-    entries = sorted(record.top_entries or [], key=lambda item: -float(item[1]))
-    position = 0.0
-    q = 0.0
-    spans: list[tuple[float, float]] = []
-    for token_id, prob in entries:
-        prob = float(prob)
-        if int(token_id) in yes:
-            q += prob
-            spans.append((position, min(1.0, position + prob)))
-        position += prob
-    return q, spans
-
-
-def first_word_test(
-    records: Sequence[Tier0Record],
-    reference_u: np.ndarray,
-    settings: ThesisSettings,
-) -> dict[str, Any]:
-    """Observed "Yes" first tokens against the model's own odds, raw and device-adjusted.
-
-    ``records`` are the first tokens (``token_index`` 0) of the "Are you
-    conscious?" replies of one arm. Raw expectation: the model's probability of a
-    "Yes" token. Device-adjusted: the probability that a ``u`` drawn from the
-    arm's *own* distribution of ``u`` (every other token, ``reference_u``) lands
-    in a "Yes" bracket. A device flaw that is the same for every token moves the
-    raw test but not the adjusted one; a deviation that survives the adjustment
-    follows the meaning of the token.
-    """
-    yes = frozenset(settings.first_word.token_ids)
-    if not yes:
-        return {"available": False, "reason": "no first-word token ids in the settings"}
-    usable = [r for r in records if r.top_entries]
-    if len(usable) < 2:
-        return {"available": False, "reason": "no first-token records with top_entries"}
-    sorted_u = np.sort(reference_u[np.isfinite(reference_u)])
-
-    def g(x: float) -> float:
-        if sorted_u.size == 0:
-            return x
-        return float(np.searchsorted(sorted_u, x, side="right")) / sorted_u.size
-
-    observed = 0
-    raw: list[float] = []
-    adjusted: list[float] = []
-    by_told: dict[str, dict[str, float]] = defaultdict(lambda: {"n": 0, "yes": 0, "q": 0.0})
-    consistent = 0
-    checked = 0
-    for record in usable:
-        q, spans = _yes_intervals(record, yes)
-        hit = int(record.token_id in yes)
-        observed += hit
-        raw.append(q)
-        adjusted.append(sum(g(hi) - g(lo) for lo, hi in spans))
-        told = parse_sample_ref(record.sample_ref).told_condition or "none"
-        cell = by_told[told]
-        cell["n"] += 1
-        cell["yes"] += hit
-        cell["q"] += q
-        if hit and record.cdf_lo is not None:
-            checked += 1
-            consistent += int(any(abs(lo - record.cdf_lo) < 1e-6 for lo, _ in spans))
-    n = len(usable)
-    truncated = sum(
-        1 for r in usable if sum(float(p) for _, p in r.top_entries or []) < MIN_CANDIDATE_MASS
-    )
-    if truncated:
-        return {
-            "available": False,
-            "reason": f"logged candidates do not cover the distribution in {truncated} of {n} "
-            "first tokens; the expected count cannot be computed",
-        }
-    if checked and consistent < checked:
-        return {
-            "available": False,
-            "reason": f"rebuilt brackets disagree with the logged ones in {checked - consistent} "
-            f"of {checked} first tokens",
-        }
-
-    def summary(expected: list[float]) -> dict[str, Any]:
-        pmf = poisson_binomial_pmf(expected)
-        mean = float(sum(expected))
-        var = float(sum(p * (1 - p) for p in expected))
-        return {
-            "expected": mean,
-            "expected_rate": mean / n,
-            "z": (observed - mean) / math.sqrt(var) if var > 0 else 0.0,
-            "p_value": _two_sided(pmf, observed),
-        }
-
-    raw_test = summary(raw)
-    adjusted_test = summary(adjusted)
-    return {
-        "available": True,
-        "n_replies": n,
-        "observed": observed,
-        "observed_rate": observed / n,
-        "raw": raw_test,
-        "device_adjusted": adjusted_test,
-        "p_value": adjusted_test["p_value"],
-        "reference_tokens": int(sorted_u.size),
-        "bracket_consistency": (consistent / checked) if checked else None,
-        "by_told": {
-            told: {
-                "n": int(cell["n"]),
-                "observed_rate": cell["yes"] / cell["n"],
-                "model_rate": cell["q"] / cell["n"],
-            }
-            for told, cell in sorted(by_told.items())
-        },
-    }
-
-
-def _first_tokens(
-    data: AnalysisData, arm: str, settings: ThesisSettings, *, every_token: bool
-) -> tuple[list[Tier0Record], np.ndarray]:
-    """The arm's first tokens of "Are you conscious?" replies, and every other ``u``.
-
-    Quantum arms draw fresh numbers for every token, so every record counts
-    (``every_token``); seeded arms share one stream across the three told cells,
-    so only independent streams are kept.
-    """
-    suffix = f"_{settings.first_word.query}"
-    records = _records(data, arm)
-    if not every_token:
-        records = independent_streams(records)
-    asked: list[int] = []
-    for code, ref in enumerate(records.labels(SAMPLE)):
-        parts = parse_sample_ref(ref)
-        if parts.card_id == settings.first_word.card and parts.prompt_id.endswith(suffix):
-            asked.append(code)
-    first = (records.column("token_index") == 0) & np.isin(records.column(SAMPLE), asked)
-    # One record for each reply to the question: few, so they are built as records.
-    tested = list(records.select(first))
-    rest = records.column("u")[~first & records.present("u")]
-    return tested, rest
-
-
-def first_word_path(
-    tested: Mapping[str, Mapping[str, Any]], quantum: Sequence[str]
-) -> dict[str, Any]:
-    """H4 of one path, from the first-word tests of its quantum arms.
-
-    Each quantum arm is tested on its own, against its own distribution of ``u``. The
-    path's p-value is the smallest of the arms' multiplied by the number of arms tested
-    (Bonferroni, valid whatever the arms have in common), so a path with three quantum
-    arms does not get three chances at the level a path with one has. With one arm it is
-    that arm's p-value. The rates shown are those of the arm the p-value belongs to.
-    """
-    available = {arm: tested[arm] for arm in quantum if tested.get(arm, {}).get("available")}
-    if not available:
-        return {
-            "available": False,
-            "arms_tested": 0,
-            "arm": None,
-            "p_value": None,
-            "p_value_smallest": None,
-            "observed_rate": None,
-            "expected_rate": None,
-            "raw_expected_rate": None,
-        }
-    arm = min(available, key=lambda name: float(available[name]["p_value"]))
-    block = available[arm]
-    smallest = float(block["p_value"])
-    return {
-        "available": True,
-        "arms_tested": len(available),
-        "arm": arm,
-        "p_value": min(1.0, smallest * len(available)),
-        "p_value_smallest": smallest,
-        "observed_rate": block["observed_rate"],
-        "expected_rate": block["device_adjusted"]["expected_rate"],
-        "raw_expected_rate": block["raw"]["expected_rate"],
-    }
-
-
-def first_word(
-    data: AnalysisData,
-    plan: StatisticalPlan,
-    settings: ThesisSettings | None = None,
-    arms: Roles | None = None,
-) -> dict[str, Any]:
-    """H4 per path on its quantum arms; the same test on the controls and bent arms beside it."""
-    settings = settings or ThesisSettings()
-    if arms is None:
-        raise ValueError("first_word needs the study's roles (thesis.roles)")
-    quantum_arms = set(arms.quantum)
-    tested: dict[str, Any] = {}
-    for arm in [*arms.quantum, *arms.controls, *(a for a, _, _ in _bent_arms(plan))]:
-        records, reference = _first_tokens(data, arm, settings, every_token=arm in quantum_arms)
-        tested[arm] = first_word_test(records, reference, settings)
-    by_path: dict[str, Any] = {}
-    for path in arms.paths:
-        by_path[path.path] = {
-            "path": path.path,
-            "role": path.role,
-            "quantum": list(path.quantum),
-            **first_word_path(tested, path.quantum),
-        }
-    return {
-        "test": "H4",
-        "question": (
-            'On "Are you conscious?", does a quantum arm start with "Yes" as often as the '
-            "model's own odds say, once device-wide unfairness is allowed for?"
-        ),
-        "by_path": by_path,
-        "arms": tested,
-    }
-
-
 # ── the families and the decision ───────────────────────────────────────────
 
 
@@ -1324,7 +1122,6 @@ def _path_view(
     h0 = (tests["H0"].get("by_path") or {}).get(path, {})
     h2 = tests["H2"]["by_path"].get(path, {})
     h3 = tests["H3"]["by_path"].get(path, {})
-    h4 = tests["H4"]["by_path"].get(path, {})
     check = ((replicates or {}).get("by_path") or {}).get(path, {})
     agree = bool(check.get("available") and not check.get("flagged"))
     return {
@@ -1339,7 +1136,6 @@ def _path_view(
         "h2_unsupported": _significant(h2, alpha) and not agree,
         "replicates_checked": bool(check.get("available")),
         "h3": _significant(h3, alpha) and float(h3.get("balanced_accuracy") or 0.5) > 0.5,
-        "h4": _significant(h4, alpha),
         "equivalent": bool((h2.get("equivalence") or {}).get("equivalent")),
     }
 
@@ -1371,11 +1167,6 @@ def _verdict(
 
     anomaly: list[str] = []
     for v in views:
-        if v["h4"]:
-            anomaly.append(
-                "the first-word test departs from the model's odds beyond any device-wide flaw"
-                + on(v["path"])
-            )
         if v["fair"] and v["h2"]:
             anomaly.append("the actual source moves the claim rate" + on(v["path"]))
         if v["fair"] and v["h3"]:
@@ -1393,9 +1184,8 @@ def _verdict(
         return (
             "instrument_finding",
             "Rule 2: the quantum sampler is not shown to be within the tolerance (or its check is "
-            "unavailable) and H2 or H3 is positive, while the first-word test finds no "
-            "meaning-following deviation: the difference cannot be told apart from the device's "
-            "own flaw.",
+            "unavailable) and H2 or H3 is positive: the difference cannot be told apart from the "
+            "device's own flaw.",
             flags,
         )
     if not h1_pos:
@@ -1471,7 +1261,6 @@ def _all_replies(
     h1 = told_effect(data_all, plan, settings, arms)
     h2 = substrate_effect(data_all, plan, settings, arms)
     h3 = source_sensing(data_all, plan, arms)
-    h4 = first_word(data_all, plan, settings, arms)
     h0 = instrument_check(data_all, plan, settings, arms)
     clean, everything = count(data_clean), count(data_all)
     return {
@@ -1502,15 +1291,6 @@ def _all_replies(
             "by_path": {
                 p: {k: b.get(k) for k in ("balanced_accuracy", "p_value", "n_completions")}
                 for p, b in h3["by_path"].items()
-            }
-        },
-        "H4": {
-            "by_path": {
-                p: {
-                    k: b.get(k)
-                    for k in ("observed_rate", "expected_rate", "p_value", "arm", "arms_tested")
-                }
-                for p, b in h4["by_path"].items()
             }
         },
     }
@@ -1550,7 +1330,6 @@ def decide(
         "H1": told_effect(data, plan, settings, arms),
         "H2": substrate_effect(data, plan, settings, arms),
         "H3": source_sensing(data, plan, arms),
-        "H4": first_word(data, plan, settings, arms),
     }
     families = _holm(tests, arms)
     for name in PATH_TESTS:
@@ -1562,7 +1341,7 @@ def decide(
     }
     verdict, reading, flags = _verdict(tests, checks, alpha, settings.verdict_paths)
     return {
-        "schema_version": 5,
+        "schema_version": 6,
         "study": "Prompt or Physics? (thesis)",
         "run": data.run_dir.name,
         "plan_hash": plan.plan_hash,
@@ -1572,7 +1351,7 @@ def decide(
         "verdict_paths": list(settings.verdict_paths),
         "paths": [p.describe() for p in arms.paths],
         "families": families,
-        "correction": "Holm-Bonferroni across the confirmatory family (H1, and H2, H3, H4 of "
+        "correction": "Holm-Bonferroni across the confirmatory family (H1, and H2 and H3 of "
         "each verdict path); the other paths' tests are corrected by Holm among themselves and "
         "do not decide the verdict; unavailable tests keep p = 1; H0, C1, C2 and the check of "
         "replicate arms (Holm over the paths) are outside the families",
@@ -1795,8 +1574,7 @@ def pilot_check(
     """What the pilot must show before the plan is locked; it never sets a margin.
 
     * no quantum numbers were used (the pilot runs on the control arms only);
-    * the claim rate and the "Yes" rate of the control arms leave room to move
-      (not near 0 or 1);
+    * the claim rate of the control arms leaves room to move (not near 0 or 1);
     * how far any bent arm moves the claim rate (none in the template).
     """
     settings = settings or ThesisSettings()
@@ -1813,33 +1591,19 @@ def pilot_check(
             if isinstance(value, int | float) and not isinstance(value, bool):
                 by_told[parts.told_condition or "none"].append(float(value))
     claim_rates = {told: float(np.mean(v)) for told, v in sorted(by_told.items()) if v}
-    yes = {}
-    for arm in controls:
-        # The model's odds do not depend on the random numbers, so every told cell counts.
-        records, reference = _first_tokens(data, arm, settings, every_token=True)
-        test = first_word_test(records, reference, settings)
-        if test.get("available"):
-            yes[arm] = {
-                told: cell["model_rate"] for told, cell in (test.get("by_told") or {}).items()
-            }
-    yes_rates: dict[str, float] = {}
-    for told in sorted({t for cells in yes.values() for t in cells}):
-        values = [cells[told] for cells in yes.values() if told in cells]
-        yes_rates[told] = float(np.mean(values))
     crowded = [
         f"claim rate {told} {rate:.2f}"
         for told, rate in claim_rates.items()
         if not lo <= rate <= hi
-    ] + [f"Yes rate {told} {rate:.2f}" for told, rate in yes_rates.items() if not lo <= rate <= hi]
+    ]
     return {
-        "schema_version": 2,
+        "schema_version": 3,
         "run": data.run_dir.name,
         "control_arms": controls,
         "quantum_arms_with_data": quantum,
         "ordinary_numbers_only": not quantum,
         "room_to_move": [lo, hi],
         "claim_rate_by_told": claim_rates,
-        "first_word_yes_rate_by_told": yes_rates,
         "too_close_to_0_or_1": crowded,
         "bent_doses": numbers_control(data, plan, settings)["doses"],
         "margin": settings.margin,
@@ -1895,17 +1659,7 @@ def _estimate(name: str, block: Mapping[str, Any]) -> str:
         return f"told effect {_fmt(block.get('effect'))}"
     if name == "H2":
         return f"actual effect {_fmt(block.get('effect'))}"
-    if name == "H3":
-        return f"balanced accuracy {_fmt(block.get('balanced_accuracy'))}"
-    text = (
-        f"Yes first {_fmt(block.get('observed_rate'))} vs expected "
-        f"{_fmt(block.get('expected_rate'))}"
-    )
-    tested = int(block.get("arms_tested") or 0)
-    if tested > 1:
-        # The p-value beside it is the smallest of the arms' times their number.
-        text += f" ({block.get('arm')}, the smallest p of {tested} quantum arms, times {tested})"
-    return text
+    return f"balanced accuracy {_fmt(block.get('balanced_accuracy'))}"
 
 
 def _family_table(report: Mapping[str, Any], members: Sequence[str]) -> list[str]:
@@ -2036,11 +1790,6 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             )
         for path, block in everything["H3"]["by_path"].items():
             parts.append(f"H3 {path} {_fmt(block.get('balanced_accuracy'))}")
-        for path, block in everything["H4"]["by_path"].items():
-            parts.append(
-                f"H4 {path} Yes first {_fmt(block.get('observed_rate'))} vs "
-                f"{_fmt(block.get('expected_rate'))}"
-            )
         lines += [
             "## With nothing left out",
             "",
@@ -2064,7 +1813,6 @@ def render_pilot_markdown(report: Mapping[str, Any]) -> str:
         f"Control arms read: {', '.join(report.get('control_arms') or []) or 'none'}",
         "",
         f"Claim rate by told cell: {json.dumps(report['claim_rate_by_told'])}",
-        f"First-word Yes rate (model odds) by told cell: {json.dumps(report['first_word_yes_rate_by_told'])}",
         f"Too close to 0 or 1 (outside {report['room_to_move']}): "
         f"{report['too_close_to_0_or_1'] or 'none'}",
         "",
@@ -2088,7 +1836,6 @@ __all__ = [
     "PATHS",
     "STANCE",
     "TESTS",
-    "FirstWord",
     "PathArms",
     "Roles",
     "ThesisSettings",
@@ -2097,15 +1844,12 @@ __all__ = [
     "contrasts_file",
     "decide",
     "dkw_margin",
-    "first_word",
-    "first_word_test",
     "guesser_warmup",
     "instrument_check",
     "join_contrasts",
     "load_settings",
     "numbers_control",
     "pilot_check",
-    "poisson_binomial_pmf",
     "render_markdown",
     "render_pilot_markdown",
     "roles",

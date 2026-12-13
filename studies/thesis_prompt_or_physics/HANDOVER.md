@@ -28,10 +28,10 @@ The 2 GB dump below therefore happens per card and on AES bytes, and two new ste
 
 #### What was missing, and what happened to it
 
-1. The engine now writes the token log, which means qr-sampler records, for every generated token, the draw `u`, the low and high edge of the chosen token's bracket, the token id, rank, probability, temperature and min-p – and for the *first* token of a reply also the full candidate list, which is what H4 needs. The file is named after the request id, so the harness matches a log to a reply by name.
+1. The engine now writes the token log, which means qr-sampler records, for every generated token, the draw `u`, the low and high edge of the chosen token's bracket, the token id, rank, probability, temperature and min-p – and for the *first* token of a reply also the full candidate list. The file is named after the request id, so the harness matches a log to a reply by name.
 2. The study can be launched, which sounds like a low bar until you learn that neither the thesis nor Study 1 could be launched at all – the server refused any study that lists a Tier 0 card, and nobody had ever tried (classic). That is fixed, and there is a launch script on top.
 3. There is a raw-byte dump tool for the device check.
-4. matplotlib is on the box, and the decision table now comes with three figures.
+4. matplotlib is on the box, and the decision table now comes with two figures.
 5. Run artifacts are in the nightly backup, and there is a script to pull them off the box.
 6. The analysis fits in memory, although your "tens of GB" estimate was right for the old code – I measured 2.9 KB per token record, so about 26 GB for the full run. It is now about 0.55 KB per record and roughly 5 GB in total, which a laptop has.
 7. The analysis no longer needs the box at all. You download the study from your account page, unpack it and run `decide` on your own machine. I ran `decide` on the dry run's folder and on the downloaded copy of the same run, and the decision file and every table came out byte for byte the same (the pilot check too).
@@ -81,7 +81,7 @@ The pilot's data is on the box in `/var/lib/qr-llm-evals-pilot` (its own folder 
 3. Dump each card's AES bytes and check them, one card at a time. On the box, while nothing else is generating:
    `sudo /opt/vllm-venv/bin/python studies/thesis_prompt_or_physics/thesis_device_dump.py --card dragonfly-0 --out /var/lib/qr-llm-evals/device/dragonfly-0-aes.bin --bytes 2000000000`
    It asks the entropy server for bytes the same way the sampler does, 4,800 at a time, and you can interrupt and continue it. Then `thesis_device_check.py --card dragonfly-0 --bytes <file> --fingerprint <the card's fingerprint>`, and the same for `dragonfly-1`. Both cards must pass H0 on their AES bytes, and if half a card's block min-entropy is below 48 bits the report tells you how far to raise the discard.
-4. Fill in the template (`study.yaml`): authors, contact, the raw reference's W and fingerprints, the first-word tokens in `settings.json`, and the settings hash in `expectations`. The script refuses to lock a study that still has placeholders in it.
+4. Fill in the template (`study.yaml`): authors, contact, the raw reference's W and fingerprints, and the settings hash in `expectations`. The script refuses to lock a study that still has placeholders in it.
 5. The smoke run, on the control arms only, to read whether `creative` without its top-p cut still writes sense: `thesis_launch.py --study battery/smoke_core.yaml smoke`. Readiness runs first and includes the route test.
 6. Run the pilot, on the control arms only:
    `python studies/thesis_prompt_or_physics/thesis_launch.py --username <you> pilot --start`
@@ -99,7 +99,7 @@ The pilot's data is on the box in `/var/lib/qr-llm-evals-pilot` (its own folder 
    It prints the run folder, and it refuses to write over a folder that already has files in it. The server is working storage, not an archive, so this download is also your copy of the data.
 12. Analyse on your own machine:
    `python studies/thesis_prompt_or_physics/thesis_report.py decide --run-dir <the run folder from step 11> --plan registration/plan.json --settings studies/thesis_prompt_or_physics/settings.json --settings-sha256 <settings_sha256 from registration/hashes.json>`
-   and then `thesis_report.py figures --decisions <run folder>/thesis/decisions.json` for the effects, sampler and first-word figures. The full run needs about 5 GB of free memory, and no key, network or box.
+   and then `thesis_report.py figures --decisions <run folder>/thesis/decisions.json` for the effects and sampler figures. The full run needs about 5 GB of free memory, and no key, network or box.
 
 I keep a second copy of every run on the box and pull it to my laptop (`scripts/pull-backup.sh --runs`), so a lost download is not a lost study.
 
@@ -113,7 +113,6 @@ Your account page shows tokens as four numbers – QRNG in and out, PRNG in and 
 
 - The pilot and the full run share seeds, so the AES controls of the full run repeat the pilot's replies. The raw controls do not, because under the sliding reference a control's `u` also depends on the draws before it in the window. That is by design, so don't be surprised by identical text on one path and new text on the other.
 - If the engine restarts mid-run, your keys are gone from memory (they are never stored). The run shows `needs_keys`; re-enter the key on the run page and resume. Nothing is regenerated.
-- The first token's candidate list is cut at 99.95% of the probability mass. H4 wants at least 99.9%, so we are inside the margin, but not by a mile.
 - A check can pause the run while you sleep. The run page then shows "Stopped by a check" with the reason and the run sits in `paused` – nothing is lost, and nothing happens until you press Resume. I don't expect the quantum-source rule to fire (it counts fallbacks and failed entropy checks, not unfair bytes), but an engine restart or a dead judge will trip one.
 - The dry run (`thesis_dry_run.py`) still passes on the new log format, and it is the fastest way to see every output file before spending real entropy. Its verdict on fake data means nothing, of course.
 
