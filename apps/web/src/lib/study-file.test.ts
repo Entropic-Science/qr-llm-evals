@@ -504,7 +504,7 @@ describe("toStudyYaml: the token limit of an eval", () => {
   it("writes a limit under its eval and reads it back as the study it was written from", () => {
     const set = setCardMaxTokens(template, PROBE, 3200);
     const text = toStudyYaml(set);
-    expect(text).toContain(`  - card_id: "${PROBE}"\n    overrides:\n      k: 24\n      max_tokens: 3200\n`);
+    expect(text).toContain(`  - card_id: "${PROBE}"\n    overrides:\n      k: 20\n      max_tokens: 3200\n`);
     expect(parseStudyConfig(readStudyYaml(text))).toEqual(set);
     // An eval the study gave no override before gets a block for it.
     const guessing = setCardMaxTokens(template, "source_guessing", 256);

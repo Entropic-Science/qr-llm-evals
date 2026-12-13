@@ -686,7 +686,7 @@ describe("estimate sidebar", () => {
     expect(within(outcomes[2]!).getByRole("button")).toHaveClass("rec--sufficient");
     expect(within(outcomes[2]!).getByRole("button")).toHaveTextContent("30 prompts");
     expect(evidence.getByText("Tests for a difference").nextElementSibling).toHaveTextContent("m = 3");
-    expect(evidence.getByText("Negative-control tests").nextElementSibling).toHaveTextContent("m = 9");
+    expect(evidence.getByText("Checks of replicate arms").nextElementSibling).toHaveTextContent("m = 3");
     expect(evidence.getByText("Computed in this browser as a preview. The registered numbers are the server's.")).toBeInTheDocument();
     // The cost readout is still there.
     expect(within(screen.getByLabelText("Live study estimates")).getByText("Per arm")).toBeInTheDocument();

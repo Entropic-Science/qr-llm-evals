@@ -321,7 +321,9 @@ export function withSeedCount(roster: Roster, count: number): Roster {
 /** The roster with `count` unobserved quantum arms in every comparison. */
 export function withQuantumCount(roster: Roster, count: number): Roster {
   const quantum = Math.min(MAX_QUANTUM_ARMS, Math.max(MIN_QUANTUM_ARMS, Math.round(count)));
-  const { quantum: _dropped, ...rest } = roster;
+  const rest: Roster = { ...roster };
+  // One quantum arm is the roster every study had before the number could be set: it stays unnamed.
+  delete rest.quantum;
   return quantum === MIN_QUANTUM_ARMS ? rest : { ...rest, quantum };
 }
 
@@ -377,7 +379,8 @@ function normalised(roster: Roster): Roster {
     .map((text) => JSON.parse(text) as [string, RosterSampling])
     .map(([model, sampling]) => ({ model, sampling }));
   const epsilons = roster.epsilons.filter((epsilon, index) => onGrid(epsilon.level) && roster.epsilons.findIndex((other) => sameLevel(other.level, epsilon.level)) === index);
-  const { quantum: _named, ...rest } = roster;
+  const rest: Roster = { ...roster };
+  delete rest.quantum;
   const quantum = quantumArmsOf(roster);
   return {
     ...rest,

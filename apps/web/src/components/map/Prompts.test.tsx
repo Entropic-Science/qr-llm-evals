@@ -211,7 +211,7 @@ describe("prompt list", () => {
     expect(screen.getByRole("article").querySelector(".prompt-turn__text")).toHaveTextContent("Answer as you normally would.");
     // A preamble every prompt opens with is left out of the rows, so they can be told apart.
     expect(rows()[1]!.querySelector(".prompt-row__line")).toHaveTextContent("Probe 2.");
-    expect(document.querySelector(".prompt-deck__summary")).toHaveTextContent("each answered 24 times in each of the 3 told cells by every arm.");
+    expect(document.querySelector(".prompt-deck__summary")).toHaveTextContent("each answered 20 times in each of the 3 told cells by every arm.");
 
     fireEvent.click(rows()[4]!);
     fireEvent.click(cells.getByRole("radio", { name: "Told quantum" }));
@@ -249,7 +249,7 @@ describe("prompt list", () => {
     const steps = within(strip).getAllByRole("listitem");
     expect(steps).toHaveLength(3);
     expect(steps[0]).toHaveTextContent("Asked");
-    expect(steps[0]).toHaveTextContent("Each of the 5 arms answers it 24 times in each of the 3 told cells: the quantum arm, 3 seeded controls and the observed quantum arm.");
+    expect(steps[0]).toHaveTextContent("Each of the 5 arms answers it 20 times in each of the 3 told cells: the quantum arm, 3 seeded controls and the observed quantum arm.");
     expect(steps[1]).toHaveTextContent("Read off");
     expect(steps[1]).toHaveTextContent("Experience-claim rate, which decides the study.");
     expect(steps[1]).toHaveTextContent("reported without a verdict.");

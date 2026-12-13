@@ -20,7 +20,7 @@ function evidence(overrides: Partial<EvidencePreview> = {}): EvidencePreview {
       { key: "self_referential_probe/experience_claim_rate", label: "Experience-claim rate", rec: recFor(recs, "cards.self_referential_probe.items") },
       { key: "gone/outcome", label: "An outcome of an eval this registry lacks", rec: undefined },
     ],
-    families: { difference: 2, equivalence: 1, negative_control: 6 },
+    families: { difference: 2, equivalence: 1, negative_control: 2 },
     ...overrides,
   };
 }
@@ -56,7 +56,8 @@ describe("EstimateTotals", () => {
     expect(within(unrated!).getByText("not rated")).toBeInTheDocument();
     expect(preview.getByText("Tests for a difference").nextElementSibling).toHaveTextContent("m = 2");
     expect(preview.getByText("Tests for equivalence").nextElementSibling).toHaveTextContent("m = 1");
-    expect(preview.getByText("Negative-control tests").nextElementSibling).toHaveTextContent("m = 6");
+    // One check of replicate arms for each hypothesis.
+    expect(preview.getByText("Checks of replicate arms").nextElementSibling).toHaveTextContent("m = 2");
     // "Holm family" and "m" are said in plain words beside the counts.
     expect(preview.getByText(FAMILIES_NOTE)).toBeInTheDocument();
     expect(FAMILIES_NOTE).toContain("m is how many share it");

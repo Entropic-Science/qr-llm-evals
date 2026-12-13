@@ -174,7 +174,7 @@ export const LEGACY_BANNER = "This draft uses the fixed Study 1 plan. Tests, gat
 export const VERDICT_RULES: readonly { number: number; verdict: Verdict; condition: string }[] = [
   { number: 1, verdict: "unavailable", condition: "The comparison could not be computed." },
   { number: 2, verdict: "invalid", condition: "Fewer than 90% of the planned pairs were analysed." },
-  { number: 3, verdict: "invalid", condition: "A seed-vs-seed control of the cell is missing, differs after Holm correction, or could not have failed." },
+  { number: 3, verdict: "invalid", condition: "The check of replicate arms is missing, finds a difference after Holm correction, or could not have failed." },
   { number: 4, verdict: "effect_within_margin", condition: "pD < alpha, a margin is registered, and pE < alpha." },
   { number: 5, verdict: "effect", condition: "pD < alpha." },
   { number: 6, verdict: "equivalent", condition: "The claim includes equivalence, a margin is registered, pE < alpha, and the positive control was detected." },

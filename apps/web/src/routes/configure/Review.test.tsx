@@ -236,7 +236,7 @@ describe("problems of the study", () => {
   it("offers a problem's one-click fix where it has one", async () => {
     render(<Configure />);
     open("Design");
-    fireEvent.change(within(screen.getByRole("table", { name: "Prompts and repetitions of the outcomes that decide the study" })).getByLabelText("Prompts for self_referential_probe"), { target: { value: "6" } });
+    fireEvent.change(within(screen.getByRole("table", { name: "Prompts and repetitions of the outcomes that decide the study" })).getByLabelText("Prompts for self_referential_probe"), { target: { value: "3" } });
     open("Review & launch");
     const row = problem("design.below_floor")!;
     expect(within(row).getByText("Blocks launch")).toBeInTheDocument();

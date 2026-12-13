@@ -166,14 +166,14 @@ describe("Design step of Study 1 as it ships", () => {
 });
 
 describe("design.below_floor", () => {
-  it("is raised when the probe is cut to 6 prompts, and 'Use recommended' clears it", async () => {
+  it("is raised when the probe is cut to 3 prompts, and 'Use recommended' clears it", async () => {
     render(<Configure />);
     open("Design");
-    fireEvent.change(deciding().getByLabelText("Prompts for self_referential_probe"), { target: { value: "6" } });
+    fireEvent.change(deciding().getByLabelText("Prompts for self_referential_probe"), { target: { value: "3" } });
 
-    // Two things to fix: six prompts cannot reach significance, and no seed pair could fail its control.
+    // Two things to fix: three prompts cannot reach significance, and the check of replicate arms could not fail.
     expect(rail("Design")).toHaveAccessibleName("Design: 2 to fix, 1 to check");
-    const message = "Experience-claim rate: 6 prompts cannot reach significance at any effect size. At least 7 are needed.";
+    const message = "Experience-claim rate: 3 prompts cannot reach significance at any effect size. At least 4 are needed.";
     const row = within(screen.getByRole("list", { name: "Problems on this step" })).getByText(message).closest("li")!;
     expect(row).toHaveAttribute("data-code", "design.below_floor");
     expect(within(row).getByText("Blocks launch")).toBeInTheDocument();
@@ -183,8 +183,8 @@ describe("design.below_floor", () => {
     // With a control that cannot fail the hypothesis could only come out invalid.
     expect(stamp("H3", "inconclusive")).toHaveClass("is-unreachable");
     expect(within(card("H3")).getByRole("list", { name: "Verdicts H3 cannot reach" })).toHaveTextContent("Effect: unreachable. Too few prompts to reach significance at any effect size.");
-    expect(within(card("H3")).getByText("6 prompts cannot reach significance at any effect size. At least 7 are needed.")).toBeInTheDocument();
-    await waitFor(() => expect(saved().cards?.find((selection) => selection.card_id === "self_referential_probe")?.overrides?.items).toBe(6));
+    expect(within(card("H3")).getByText("3 prompts cannot reach significance at any effect size. At least 4 are needed.")).toBeInTheDocument();
+    await waitFor(() => expect(saved().cards?.find((selection) => selection.card_id === "self_referential_probe")?.overrides?.items).toBe(3));
 
     fireEvent.click(deciding().getByRole("button", { name: "Use recommended" }));
     expect(screen.queryByText(message)).not.toBeInTheDocument();
