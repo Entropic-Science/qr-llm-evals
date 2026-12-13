@@ -66,7 +66,7 @@ validation, has the OpenAI-style shape:
 | Analyses of one run: 3 at once, then one every ten minutes; one analysis computes at a time on the server and the others wait as `queued` | `POST /runs/{id}/analyse` | `429` + `Retry-After` |
 | Request body: 2 MiB | every route | `413` |
 | `QR_EVALS_DEFAULT_TOKEN_QUOTA` (default 2 000 000; `0` = unlimited), or the per-account value an admin set | per account, lifetime, counting input + output tokens of calls on the qr-server engine only | `403` on `POST /runs` and `POST /readiness` when the budget is spent, or when a `full` run's estimate exceeds what is left; `403` on `start` / `resume`; a running run is paused when the budget reaches zero (`quota.exhausted` event). A study with no qr-server arm is never held back. Judge and narrative calls count too when the judge or narrative model is itself on the qr-server engine |
-| `QR_EVALS_MAX_INFLIGHT` (default 3) | global in-flight generations | enforced by the runner, not by HTTP |
+| `QR_EVALS_MAX_INFLIGHT` (default 3) | global in-flight generations; a run gives every arm the same number of streams, this value divided by its arms | enforced by the runner, not by HTTP |
 
 ## Routes
 
@@ -409,9 +409,10 @@ complete sentence and is all a page needs to print. The kinds:
 | `run_not_complete` | The run's state is not `complete`. |
 | `open_halt` | A stop of the run has not been resumed; one caution for each. |
 | `reader_versions` | The judge replies of the run were read by more than one version of the judge reader. |
+| `schedule_versions` | The run started under one version of the schedule and was resumed under another (`schedule_version`, `resumed_under`): its replies were not all sent by one rule. The order of the matched sets is the same under both. |
 | `unreadable_lines` | A file of the run holds a line that cannot be read and is not its last. The sentence gives the number of such lines for each file the summary reads (replies, scores, judgements, taints, flags). The rows those lines held are missing from the counts and from every analysis. A last line that is still being written is not counted. |
 
-For the other four kinds `card_id` and `flag` are `null` and `arms` is
+For the other five kinds `card_id` and `flag` are `null` and `arms` is
 empty. No analysis reads the summary, and no verdict depends on it.
 
 ### Counts on the study routes
@@ -494,19 +495,35 @@ key.
   asked of every quantum arm of a study with a `conditioning` block, and of
   any quantum arm where the server reads the engine's token log). A failed
   check makes its arm unavailable with the same text as reason.
-  `ReadinessReport.warnings` holds findings that leave the arms available,
-  for now a limit on requests in flight (`QR_EVALS_MAX_INFLIGHT`) below what
-  one matched set of the study needs. Such a run is not started (see `error`
-  with `code: start_refused` under the events). Both keys are left out when
-  empty.
-- `card_wait_ms` of a generation row is the time in milliseconds (at least
-  1) that the reply stood in line for a free card of the entropy server
-  before its request was sent; `timing.started` is the moment after the wait.
-  At most two card-drawing replies are in flight at any moment, over every
-  run of the backend. A matched set with more quantum arms than cards is sent
-  in waves (two quantum arms and the same share of the controls, then the
-  rest), and every reply of a wave that waited carries the wave's wait, also
-  a control. The key is left out when the reply, or its wave, did not wait.
+  `ReadinessReport.warnings` holds findings that leave the arms available:
+  a limit on requests in flight (`QR_EVALS_MAX_INFLIGHT`) below one stream
+  for each arm of the study (such a run is not started, see `error` with
+  `code: start_refused` under the events), and a quantum load that did not
+  hold (next item). Both keys are left out when empty.
+- `ReadinessReport.quantum_load` is `{streams, completed, cards, tokens,
+  fallback_tokens}`: the quantum replies the check generated at once, as
+  many as a run of the study has in flight on its quantum arms (the quantum
+  arms times the streams of an arm) at the study's draw size; how many
+  completed; per card of the entropy server how many of them it served; and
+  how many of their tokens the engine drew from its fallback source. `cards`
+  is empty and the two token counts are 0 when the engine's token log was
+  not read. The key is left out for a study without a quantum arm on the
+  engine and where the load was not measured.
+- `POST /readiness`, and a launch that makes the check, answer `409` with
+  `param: engine` while a run of the backend generates or is being started
+  or resumed; the message names the run and nothing is sent to the engine.
+  A `start` or `resume` answers `409` while a readiness check of another
+  study generates.
+- A run's `schedule_version` is the rule its replies were sent by: 2 since
+  the arms run side by side (every arm through the registered order of sets
+  on its own streams, no reply waiting for another arm), 1 for a run from
+  before (the arms of a matched set started together, at most two replies
+  of quantum arms in flight). `resumed_under` is set when a run was resumed
+  under another version than it started under.
+- `card_wait_ms` of a generation row is no longer written. A row of a run
+  under schedule version 1 may carry it: the milliseconds the reply, or its
+  wave of a matched set, stood in line for a free card of the entropy
+  server.
 - An analysis of a run whose tokens asked for the `frozen` or `sliding`
   reference writes the descriptive table `tier0_raw_reference`: per arm the
   referenced tokens, those served another reference than they asked (the
@@ -618,4 +635,4 @@ shown only when `manifest.narrative.published` is exactly `true`.
 - `python -m qr_llm_evals.entrypoint` (or `uvicorn qr_llm_evals.entrypoint:build_asgi_app --factory`) binds `QR_EVALS_BIND_HOST:QR_EVALS_BIND_PORT` (default `127.0.0.1:8830`). Boot refuses (exit 2, one JSON line + one plain line) on a malformed environment, an unreadable keys file or an unwritable data dir.
 - `python -m qr_llm_evals.preflight` runs the same checks without binding: config, data dir, keys file (or edge probe), registry, engine reachability (non-fatal). Exit 0 / 1 (warnings) / 2 (refused).
 - On boot every run that a restart interrupted is flipped to `needs_keys`: a restart lost the in-memory secret bags (spec D-14); the host re-enters keys and resumes, and completed `sample_ref`s are not regenerated. A run that held no provider key (`keys_present` all false) has none to re-enter and is flipped to `paused` instead; the host resumes it. A run that was never started keeps its state `created`, so that its first start still records the schedule and the checks it starts under; if it held a key it gets `needs_keys: true`, and `start` is refused until the key is supplied. A run that a result check had stopped keeps its open stop in `run.halts` across the restart.
-- On shutdown (a deploy, a reboot) every run is paused first, so no new matched set starts. The sets in flight get `QR_EVALS_SHUTDOWN_DRAIN_S` (default 60) to finish; the streams that are left then are cut, and those replies are generated again after the resume. The run is stored as `paused`, or `needs_keys` when it held a key, never as `aborted`. A phase that does not end in time (a judge call, a group computation) is left to end by itself and its run is made resumable at the next boot. A run that was executing when the backend stopped gets `run.interrupted_at`, as does a run the boot finds `running` because the last process ended without stopping; the boot sends the notice about a restart for every run that carries it, and a start or a resume clears it.
+- On shutdown (a deploy, a reboot) every run is paused first, so no new reply starts. The replies in flight get `QR_EVALS_SHUTDOWN_DRAIN_S` (default 60) to finish; the streams that are left then are cut, and those replies are generated again after the resume. The run is stored as `paused`, or `needs_keys` when it held a key, never as `aborted`. A phase that does not end in time (a judge call, a group computation) is left to end by itself and its run is made resumable at the next boot. A run that was executing when the backend stopped gets `run.interrupted_at`, as does a run the boot finds `running` because the last process ended without stopping; the boot sends the notice about a restart for every run that carries it, and a start or a resume clears it.

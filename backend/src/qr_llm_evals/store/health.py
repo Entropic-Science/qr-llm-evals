@@ -100,7 +100,12 @@ def _taint_key(kind: str) -> str:
 
 
 CautionKind = Literal[
-    "flag_share", "run_not_complete", "open_halt", "reader_versions", "unreadable_lines"
+    "flag_share",
+    "run_not_complete",
+    "open_halt",
+    "reader_versions",
+    "unreadable_lines",
+    "schedule_versions",
 ]
 
 
@@ -485,6 +490,23 @@ def _reader_caution(readers: Mapping[int | None, int]) -> Caution | None:
     )
 
 
+def _schedule_caution(run: Run) -> Caution | None:
+    """A run that started under one version of the schedule and went on under another."""
+    started, resumed = run.schedule_version, run.resumed_under
+    if started is None or resumed is None or resumed == started:
+        return None
+    return _plain_caution(
+        "schedule_versions",
+        f"This run started under version {started} of the schedule and was resumed under "
+        f"version {resumed}, so its replies were not all sent by one rule. The order of the "
+        "matched sets is the same under both. Under version 1 the arms of a set were started "
+        "together; under version 2 the quantum arms share one line and the other arms another, "
+        "each line goes through that order on its own streams, and no reply waits for the "
+        "other line. The time report of an analysis shows when the replies of each set were "
+        "generated.",
+    )
+
+
 # ── the summary ───────────────────────────────────────────────────────────────
 
 
@@ -577,6 +599,9 @@ def summarise_run_dir(
     damage_caution = _damage_caution(damaged)
     if damage_caution is not None:
         cautions.append(damage_caution)
+    schedule_caution = _schedule_caution(run)
+    if schedule_caution is not None:
+        cautions.append(schedule_caution)
 
     taints, tainted_samples = _run_taints(run_dir)
     return HealthSummary.model_validate(

@@ -474,7 +474,7 @@
         }
       ],
       "default": null,
-      "description": "Milliseconds the reply stood in line for a free card of the entropy server (cards/schedule.CARD_STREAMS); at least 1. In a matched set it is the wait of the reply's wave (cards/schedule.waves), from the moment the set was started to the moment the wave was sent, and every reply of a wave that waited carries it, also one that draws from no card: a control of a late wave starts with its quantum arm. Outside a matched set it is a card-drawing reply's own wait. `timing.started` is the moment after the wait. Absent when the reply, or its wave, did not wait.",
+      "description": "No longer written. On a row of a run under schedule version 1: milliseconds the reply, or its wave of a matched set, stood in line for a free card of the entropy server, when at most two replies of quantum arms were in flight. Since version 2 no reply waits for a card and no row carries the field.",
       "title": "Card Wait Ms"
     },
     "attempt": {

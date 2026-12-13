@@ -104,7 +104,7 @@ def _config(max_inflight: int = 2) -> RunnerConfig:
         vllm_origin="http://stub",
         max_inflight=max_inflight,
         repo_root=FIXTURES,
-        allow_split_sets=True,
+        allow_shared_streams=True,
     )
 
 
@@ -626,7 +626,7 @@ def test_generations_ask_for_the_token_log_and_read_it_back(tmp_path: Path) -> N
     config = RunnerConfig(
         vllm_origin="http://stub",
         max_inflight=1,
-        allow_split_sets=True,
+        allow_shared_streams=True,
         repo_root=FIXTURES,
         token_log_dir=str(log_dir),
         token_log_wait_s=0.0,
@@ -688,7 +688,7 @@ def test_run_json_has_the_counters_while_the_run_generates(tmp_path: Path) -> No
         _cards(),
         rs,
         RunnerConfig(
-            vllm_origin="http://stub", max_inflight=1, repo_root=FIXTURES, allow_split_sets=True
+            vllm_origin="http://stub", max_inflight=1, repo_root=FIXTURES, allow_shared_streams=True
         ),
         secrets=_secrets(),
         sink=NullEventSink(),
@@ -723,7 +723,7 @@ def test_a_progress_write_keeps_what_another_writer_put_in_run_json(tmp_path: Pa
         _cards(),
         rs,
         RunnerConfig(
-            vllm_origin="http://stub", max_inflight=1, repo_root=FIXTURES, allow_split_sets=True
+            vllm_origin="http://stub", max_inflight=1, repo_root=FIXTURES, allow_shared_streams=True
         ),
         secrets=_secrets(),
         sink=NullEventSink(),

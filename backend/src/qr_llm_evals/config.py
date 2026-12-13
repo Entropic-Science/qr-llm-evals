@@ -169,8 +169,8 @@ class Settings(BaseModel):
         default=0.0,
         ge=0,
         description=(
-            "How long a backend that is stopping lets the matched sets in flight finish "
-            "before it cuts their streams. No new set starts meanwhile. 0 cuts at once; "
+            "How long a backend that is stopping lets the replies in flight finish "
+            "before it cuts their streams. No new reply starts meanwhile. 0 cuts at once; "
             "the environment default (QR_EVALS_SHUTDOWN_DRAIN_S) is 60."
         ),
     )

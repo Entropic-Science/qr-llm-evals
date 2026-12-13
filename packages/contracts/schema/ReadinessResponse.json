@@ -193,6 +193,52 @@
       "title": "MissingPrerequisite",
       "type": "object"
     },
+    "QuantumLoad": {
+      "additionalProperties": false,
+      "description": "The quantum replies a readiness check generated at once, and how they were served.\n\nAs many as a run of the study has in flight on its quantum arms: the\nstudy's quantum arms times the streams of an arm under the limit on\nrequests in flight (``cards/schedule.arm_streams``), at the study's draw\nsize. They run beside the seeded replays of the determinism step.",
+      "properties": {
+        "streams": {
+          "description": "Quantum replies generated at the same time.",
+          "minimum": 1,
+          "title": "Streams",
+          "type": "integer"
+        },
+        "completed": {
+          "description": "How many of them completed.",
+          "minimum": 0,
+          "title": "Completed",
+          "type": "integer"
+        },
+        "cards": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "Per card of the entropy server, how many of the replies it served, read from their token logs. Empty when the engine's token log was not read.",
+          "title": "Cards",
+          "type": "object"
+        },
+        "tokens": {
+          "default": 0,
+          "description": "Token rows of those logs that say where they were drawn.",
+          "minimum": 0,
+          "title": "Tokens",
+          "type": "integer"
+        },
+        "fallback_tokens": {
+          "default": 0,
+          "description": "How many of those tokens the engine drew from its fallback source.",
+          "minimum": 0,
+          "title": "Fallback Tokens",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "streams",
+        "completed"
+      ],
+      "title": "QuantumLoad",
+      "type": "object"
+    },
     "ReadinessCheck": {
       "additionalProperties": false,
       "description": "One check of the entropy server's route, for one arm (spec 9.3).\n\nA check that fails makes its arm unavailable with the same text as reason.",
@@ -335,6 +381,18 @@
           ],
           "default": null,
           "description": "The versions of the sampler and of the entropy server the check ran against. Absent on a report made before the harness read them."
+        },
+        "quantum_load": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuantumLoad"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The quantum replies the check generated at once, as many as a run of the study has in flight, and the cards that served them. Absent for a study without a quantum arm on the engine, where the load was not measured, and on a report made before the harness recorded it."
         }
       },
       "required": [

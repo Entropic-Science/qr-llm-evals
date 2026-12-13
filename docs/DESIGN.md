@@ -402,9 +402,10 @@ the built-in plan.
   `cards_hash` of every registered study.
 
 **Not built.** A confirmatory test on an outcome over several replies,
-pilot subsampling, pilot-derived margins, interleaving of the arms of an
-eval that runs through Inspect, a replay control arm, a lock or
-registration step in the UI, and a session-level supervised test. The
+pilot subsampling, pilot-derived margins, arms that are interleaved or
+matched in time (they run side by side through one registered order; the
+matched set is the unit of the analysis only), a replay control arm, a lock
+or registration step in the UI, and a session-level supervised test. The
 outcomes this excludes are listed in `.\docs\ANALYSIS_PLAN.md`.
 
 ## Token limits (D-17)

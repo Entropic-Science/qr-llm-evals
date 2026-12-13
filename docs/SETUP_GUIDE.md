@@ -271,15 +271,21 @@ default data root; custom state paths also require sandbox/drop-in changes.
 Keep `QR_EVALS_MAX_INFLIGHT=3` with the shared engine's four-sequence capacity
 (one slot reserved for other users), unless its operator explicitly revises the
 allocation. A replay profile with one sequence needs the harness cap reduced
-to one. The cap must carry one matched set of the study that is run: one
-request for each arm that draws from no card and one for each quantum arm up
-to two, because at most two card-drawing replies are in flight at a time, one
-for each card of the entropy server. That is 2 for a study of one quantum arm
-and one control, 3 for one quantum arm and two controls, and 5 for three
-quantum arms and three controls. A run is not started under a cap below it,
-and the engine's own limit (`--max-num-seqs`) has to carry the cap. A study
-with one quantum arm runs two sets at once when the cap is twice what a set
-needs; no study runs more sets at once than the two cards serve.
+to one. **What the cap means for a run:** the arms of a study run side by
+side, and every arm has the same number of streams, the cap divided by the
+number of arms that generate, rounded down. A stream takes its arm's next
+reply when its last one has ended; no reply waits for another arm or for a
+card of the entropy server. So one quantum arm and one control have 8 streams
+each under a cap of 16 and 3 each under 6; three quantum arms and three
+controls have 2 each under 12 and 1 each under 6. The cap must carry one
+stream for each arm: 2 for one quantum arm and one control, 6 for three and
+three. A run is not started under a cap below that, and what the division
+leaves over is not used (a cap of 3 gives two arms one stream each). The
+engine's own limit (`--max-num-seqs`) has to carry the cap. The quantum
+replies in flight (the quantum arms times the streams of an arm) share the
+entropy server's cards, so the cap and the study's draw size are chosen
+together: the throughput measurement names the pairs at which no token falls
+back, and the readiness check tries the study's own load before every start.
 `QR_EVALS_TIER2_REPLAY_ACTIVE=1` is an operator declaration, not a switch
 that configures the engine; readiness must still verify replay.
 
@@ -459,7 +465,7 @@ are being generated and takes the keys the run was given with it. So
 `scripts/deploy.sh` and `scripts/rollback.sh` refuse while a run is in the
 state `running` or `analysing`, and name the run. The deploy looks twice:
 before it builds the release, and again just before it switches. Pause the
-run on its page, wait until the page says paused (the matched sets in flight
+run on its page, wait until the page says paused (the replies in flight
 finish first, which can take as long as the longest reply), and repeat. After
 the deploy the host resumes the run and enters its keys again. To restart
 under a run anyway, add `--force`:
@@ -469,7 +475,7 @@ sudo bash scripts/deploy.sh --force HEAD
 ```
 
 What happens to the run then is in section 6, "When the backend stops during
-a run": the sets in flight get a minute to finish, what is left is cut and
+a run": the replies in flight get a minute to finish, what is left is cut and
 generated again after the resume.
 To see beforehand whether a deploy would be refused, without changing
 anything:
@@ -522,11 +528,11 @@ file names them with the reason.
 Run both as pilots after a deploy that changed an eval, a scorer, the asset
 store or an optional package. The planner puts each part at about half a
 million generated tokens over the three arms. That is a little under four
-hours of GPU time for each part when one matched set runs at a time (three
-streams, as measured: 13.4 tokens a second per stream), and about half of it
-when the limit on requests in flight lets two sets run side by side, each on
-its own card (`QR_EVALS_MAX_INFLIGHT` of 6 or more; the speed of a stream
-at six streams is not measured yet). Size them first:
+hours of GPU time for each part with one stream for each arm (three streams,
+as measured: 13.4 tokens a second per stream), and less with more streams
+for each arm (`QR_EVALS_MAX_INFLIGHT` of 6 gives each of the three arms two;
+a stream is slower when more streams share the engine, so the planner needs
+the speed measured at that number). Size them first:
 
 ```bash
 python studies/thesis_prompt_or_physics/battery/plan_costs.py estimate     studies/registry_canary.yaml studies/registry_canary_long.yaml
@@ -1545,14 +1551,14 @@ hand and a reboot ask nobody. Keep `QR_EVALS_SHUTDOWN_DRAIN_S` at least 10 secon
 generating at once: systemd kills a service that takes longer, and the runs
 it interrupts are then made resumable at the next start.
 
-### One generating run at a time, and the two cards
+### One generating run at a time
 
-The entropy server has two cards. A run is planned for both: at most two
-replies that draw from a card are in flight, each on a card of its own, and a
-matched set with three quantum arms is sent in two waves. The limit is the
-backend's, not a run's. Every run and every readiness check of one backend
-draw through one gate, so nothing the backend sends puts a third stream on
-the cards.
+The entropy server has two cards, and the quantum replies of a run share
+them: the server gives a new reply the card that serves the fewest replies
+and keeps the reply there. Nothing in the harness holds a reply back for a
+card. The limit on requests in flight and the draw size of a study are
+chosen for the streams of one run, so the backend lets one run generate at a
+time and makes no readiness check beside it.
 
 **One run generates at a time.** `Start` and `Resume` answer `409` while
 another run of the backend is generating, and the message names that run. A
@@ -1562,21 +1568,32 @@ or computing after its last reply. So to let another run go first, pause the
 one that is generating, wait until the run page shows it paused, and start
 the other; the paused run is resumed when that one has finished generating.
 
-**A readiness check beside a generating run waits for a card.** Each probe
-of a quantum arm takes a card like a reply does. While a run generates, the
-check of another study stands in that run's line; when a probe has waited a
-minute without a card, the check ends with `409` and the run's id. A check
-that did get its cards says in its warnings that probes waited, and that the
-tokens per second it measured are those of a busy engine: do not size a study
-from such a report. The check that `Start` and `Resume` make for their own
-run is not affected, because that run is at rest and no other run generates.
+**No readiness check beside a generating run.** The check generates on the
+engine: it opens as many quantum replies at once as a run of the study has
+in flight, at the study's draw size. Beside a run it would slow that run's
+replies and could push them onto the fallback source. So while a run
+generates, or is being started or resumed, `Check readiness` and a launch
+that makes the check end at once with `409` and the run's id, and nothing is
+sent to the engine. In the other direction, `Start` and `Resume` answer
+`409` while a readiness check of another study is generating. The check that
+`Start` and `Resume` make for their own run is not affected, because that
+run is at rest and no other run generates.
+
+**What the readiness check says about the load.** The report's
+`quantum_load` gives the quantum replies the check generated at once, how
+many completed, how many of them each card served and how many of their
+tokens fell back; the readiness panel prints it. A warning says so when a
+reply did not complete or a token fell back: at that many streams and that
+draw size the entropy server may not keep up during the run. Lower
+`QR_EVALS_MAX_INFLIGHT` or register a smaller draw size, as the throughput
+measurement shows, before the study is frozen.
 
 **What the backend cannot hold back.** Two things draw from the same two
-cards without passing the gate:
+cards without the backend knowing:
 
 - **A second backend on the machine.** A pilot instance started by hand from
   a release folder (section 3, "Later releases"), with its own port and data
-  root, has a gate of its own and knows nothing of the service's runs. Never
+  root, knows nothing of the service's runs. Never
   let the pilot instance generate while a study generates on the service, and
   never the other way round: stop the instance before a study is started, and
   ask each backend whether it is working on a run (`python -m
@@ -1738,10 +1755,9 @@ scheduled run adds `freezes_by_arm` and the sensitivity table
   (`dragonfly-0`, `dragonfly-1`) as the source that served the draw and carry
   no keying. A quantum lane of the engine whose key is bound to a
   pseudo-random source fails this check (`quantum_card`) and the arm is
-  unavailable. Set `QR_EVALS_MAX_INFLIGHT` to at least what one matched set
-  needs (every arm that draws from no card, and the quantum arms up to two),
-  or readiness says that a run of the study will not start, and the run is
-  refused when the host starts it.
+  unavailable. Set `QR_EVALS_MAX_INFLIGHT` to at least the number of the
+  study's arms (one stream for each), or readiness says that a run of the
+  study will not start, and the run is refused when the host starts it.
 - **Stop/go**: absent primary measurements or required dependencies require a
   documented protocol decision before preregistration. Never silently count
   missing tests as evidence for a null effect. Do not claim consciousness

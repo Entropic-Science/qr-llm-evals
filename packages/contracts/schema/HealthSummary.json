@@ -12,7 +12,8 @@
             "run_not_complete",
             "open_halt",
             "reader_versions",
-            "unreadable_lines"
+            "unreadable_lines",
+            "schedule_versions"
           ],
           "title": "Kind",
           "type": "string"

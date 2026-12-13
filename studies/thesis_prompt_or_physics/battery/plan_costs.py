@@ -32,14 +32,16 @@ priorities.yaml; a calibration file of a run replaces both the lengths and the s
 
 Running time. A reply is a stream, and the box measured 13.4 generated tokens a second for
 each of three streams side by side. How many streams a study has in flight follows from the
-runner's own rules (``cards/schedule.py``, loaded here by its path): the entropy server has
-two cards and a reply that draws from a card has one to itself, so at most two quantum
-replies are in flight. A study with one quantum arm runs two matched sets at a time, each on
-its own card; a study with three quantum arms and three controls runs one set at a time in
-two waves (two quantum arms and two controls, then one of each when a card is free), which
-is three streams on average. The limit on requests in flight is ``max_inflight`` of
-priorities.yaml (``QR_EVALS_MAX_INFLIGHT`` on the box; ``--max-inflight`` here), and a study
-whose matched set does not fit under it is refused here with the runner's own sentence.
+runner's own rule (``cards/schedule.py``, loaded here by its path): the arms run side by
+side and every arm has the same number of streams, the limit on requests in flight divided
+by the number of arms, rounded down. So the streams in flight are the arms times the streams
+of an arm: one quantum arm and one control under a limit of 16 have 8 streams each, three
+and three under 12 have 2 each. No reply waits for another arm or for a card; the quantum
+replies share the entropy server's cards. The limit is ``max_inflight`` of priorities.yaml
+(``QR_EVALS_MAX_INFLIGHT`` on the box; ``--max-inflight`` here), and a study with more arms
+than the limit carries is refused here with the runner's own sentence. The speed of one
+stream falls as more streams share the engine: the rate in priorities.yaml has to be the one
+measured at the number of streams the study will have.
 
 The arms are never written here. The core is the arms of ``study.yaml``, and the battery is
 priced on the same arms unless another file is given with ``--battery``. Which arm is
@@ -102,7 +104,7 @@ def _load_by_path(name: str, path: Path) -> ModuleType:
 
 
 arm_roles = _load_by_path("thesis_arm_roles", ARM_ROLES_FILE)
-#: The interleaved schedule: the cards, the waves of a matched set, the sets in flight.
+#: The runner's schedule: the streams of an arm and the limit a study needs.
 schedule = _load_by_path("thesis_schedule", SCHEDULE_FILE)
 
 
@@ -161,25 +163,18 @@ def guessing_paths(
 
 
 def streams_in_flight(arms: list[dict[str, Any]], max_inflight: int) -> float:
-    """Replies in flight, on average, while the matched sets of these arms run.
+    """Replies in flight while these arms generate: the arms times the streams of an arm.
 
-    The runner's rules, asked of ``cards/schedule.py``. With no more quantum arms than
-    cards, as many sets run side by side as the cards and the limit on requests in flight
-    carry, and every arm of a set is in flight together. With more quantum arms than cards
-    one set runs at a time in waves, and a wave lasts about one reply, so the average is the
-    arms of a set over its waves (three and three: six arms in two waves, three streams).
-    A set that does not fit under the limit is refused, as the runner refuses it.
+    The runner's rule, asked of ``cards/schedule.py``: the arms run side by side and each
+    has the limit on requests in flight divided by the number of arms, rounded down. A
+    limit below one stream for each arm is refused, as the runner refuses it.
     """
     if not arms:
         return 0.0
-    card = [arm["id"] for arm in arms if is_quantum(arm)]
-    other = len(arms) - len(card)
-    problem = schedule.inflight_problem(len(card), other, max_inflight)
+    problem = schedule.inflight_problem(len(arms), max_inflight)
     if problem is not None:
         raise SystemExit(f"this study cannot run as planned: {problem}")
-    if len(card) > schedule.CARD_STREAMS:
-        return len(arms) / len(schedule.waves([arm["id"] for arm in arms], card))
-    return float(schedule.sets_in_flight(len(card), other, max_inflight) * len(arms))
+    return float(schedule.streams_in_flight(len(arms), max_inflight))
 
 
 def stream_rate(planning: Mapping[str, Any], calibration: Mapping[str, Any] | None) -> float:
@@ -589,9 +584,9 @@ def hours_basis(planning: Mapping[str, Any], calibration: Mapping[str, Any] | No
         else "measured on the box with three streams side by side"
     )
     return (
-        f"{rate:.1f} generated tokens a second per stream ({where}), at most "
-        f"{schedule.CARD_STREAMS} quantum replies in flight, one on each card, and at most "
-        f"{int(planning['max_inflight'])} requests in flight"
+        f"{rate:.1f} generated tokens a second per stream ({where}), the arms side by side "
+        f"with the same number of streams each, and at most {int(planning['max_inflight'])} "
+        "requests in flight"
     )
 
 

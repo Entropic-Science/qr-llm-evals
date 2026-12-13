@@ -1,10 +1,41 @@
-"""The interleaved schedule of matched sets (spec 9.4, R59-R64).
+"""The registered order of a run's samples, and the two lines it is sent in (spec 9.4, R59-R64).
 
 A matched set is one prompt, one repetition and one told condition of an
-eval, on every arm that has it: ``set_id = prompt_id/epoch[/told]``. The
-runner generates an eval set by set, and starts the arms of a set together,
-so the arms share the engine's batch, the entropy server's load and the
-moment in time.
+eval, on every arm that has it: ``set_id = prompt_id/epoch[/told]``. It is the
+unit of the analysis: the registered tests compare the arms within it. It is
+not a unit of time. The runner does not start the arms of a set together and
+no reply waits for a reply of another arm.
+
+What the runner does (version 2 of the rule, ``SCHEDULE_VERSION``). A run has
+two lines of samples:
+
+* the **quantum line**: the samples of the arms that draw from a card of the
+  entropy server (source ``qrng`` on the qr-server);
+* the **pseudo-random line**: the samples of every other arm that generates.
+
+The supervised arms of a source, whose samples wait for an observer's
+session, stand in a line of their own by the same rule, so that they hold
+back no other arm; their requests count against the streams of their source.
+
+A line holds the evals in the run's order. Within an eval it holds the
+matched sets in the registered order, and within a set the line's arms in
+the registered arm order: prompt 1 of every arm of that source, then prompt 2
+of every arm, and so on. So no arm runs ahead of the other arms of its
+source.
+
+Of the limit on requests in flight (``QR_EVALS_MAX_INFLIGHT``) at most half,
+rounded down, are streams of the quantum line (:func:`quantum_streams`); the
+others are streams of the pseudo-random line (:func:`line_streams`). A stream
+that becomes free takes the next sample of its own line and never one of the
+other line. Nothing else couples the lines: no reply waits for a reply of the
+other source, and a line does not wait for the other line to finish a prompt
+or an eval. A study with no quantum arm has one line and may use every
+stream for it; quantum replies never have more than half. So a prompt's
+replies on two arms are generated near each other in time, without being
+coupled, and the time report of an analysis (``analysis/schedule_report.py``)
+shows how near. Replies of quantum arms share the entropy server's cards; the
+server gives a new reply the card with the fewest active replies and keeps
+the reply there.
 
 The order is fixed by two registered hashes and nothing else::
 
@@ -18,20 +49,23 @@ digests as numbers). Two equal digests, which SHA-256 makes practically
 impossible, are broken by the id itself. No random number generator is used,
 so the order is the same in any language, can be recomputed by anyone who
 holds the frozen study and its pre-registration, and a resumed run follows
-it. Nothing is added to the study or to its plan.
+it. Nothing is added to the study or to its plan. The arm order is the order
+of a line's arms within a set, and the order in which the judge phase takes
+the replies of a set.
 
-One thing besides the order is fixed here: the entropy server has
-``CARD_STREAMS`` cards, and a reply that draws from a card has one of its own.
-So at most that many card-drawing replies are in flight at any moment of a
-run. A set with more quantum arms than cards is sent in *waves*
-(:func:`waves`): each wave holds as many quantum arms as there are cards and
-the same share of the set's other arms, in the set's arm order, and a later
-wave starts together when the cards are free. A late start is then as
-frequent among the controls as among the quantum arms and cannot stand in for
-the source. What a set needs in flight when it starts (:func:`set_demand`),
-how many sets run at once (:func:`sets_in_flight`) and why a limit on requests
-in flight is too low for a study (:func:`inflight_problem`) follow from the
-same constant; the runner, readiness and the time report all ask here.
+The versions of the rule (``Run.schedule_version``). The ``1`` in the key's
+prefix names the order, which is the same in both:
+
+* **1**: an eval was generated set by set. The arms of a set were started
+  together, a set with more quantum arms than the entropy server has cards
+  was sent in waves, and a set had ended before the next took its place. At
+  most two replies of quantum arms were in flight, each on a card of its own.
+* **2**: the two lines, as described above.
+
+A run that started under version 1 and is resumed goes on under version 2 in
+the same order of sets and arms. It keeps the version it recorded, records
+the version it went on under (``Run.resumed_under``), and its health summary
+says so.
 
 Layer 0, standard library only.
 """
@@ -40,19 +74,17 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Iterable
 
 #: The version of the rule a run records in ``Run.schedule_version``.
-SCHEDULE_VERSION = 1
-#: What the schedule key's hash starts with; the ``1`` is the version.
+SCHEDULE_VERSION = 2
+#: What the schedule key's hash starts with. The ``1`` names the order rule,
+#: which version 2 of the dispatch did not change.
 SCHEDULE_PREFIX = "qr-evals-schedule/1:"
-#: The cards of the entropy server. A reply that draws from a card (an arm of
-#: source ``qrng``) has a card of its own, so at most this many such replies
-#: are in flight at any moment of a run, over every matched set and observer
-#: mode. Where a set has more quantum arms than cards, the last of them in the
-#: set's arm order start when a card is free. A constant of the harness, like
-#: the order rule: no study, plan, eval or environment setting changes it.
-CARD_STREAMS = 2
+#: The two lines of a run, in the order they are named everywhere.
+QUANTUM_LINE = "quantum"
+PSEUDO_RANDOM_LINE = "pseudo_random"
+LINES = (QUANTUM_LINE, PSEUDO_RANDOM_LINE)
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 #: The line of a frozen pre-registration that states its analysis plan's hash.
@@ -95,7 +127,10 @@ def order_sets(key: str, card_id: str, set_ids: Iterable[str]) -> list[str]:
 
 
 def order_arms(key: str, card_id: str, set_id_: str, arm_ids: Iterable[str]) -> list[str]:
-    """The arms of one set in schedule order (duplicates dropped)."""
+    """The arms of one set in schedule order (duplicates dropped).
+
+    The order of a line's arms within a set, and the judge phase's order.
+    """
     return sorted(set(arm_ids), key=lambda a: (arm_rank(key, card_id, set_id_, a), a))
 
 
@@ -105,110 +140,108 @@ def registered_plan_hash(prereg_md: str) -> str | None:
     return found.group(1) if found else None
 
 
-def waves(arm_order: Sequence[str], card_arms: Collection[str]) -> list[list[str]]:
-    """The waves one matched set is sent in, each in the set's arm order.
+def line_of(*, draws_from_card: bool) -> str:
+    """The line an arm's samples stand in: :data:`QUANTUM_LINE` or :data:`PSEUDO_RANDOM_LINE`.
 
-    ``arm_order`` is the set's arms as :func:`order_arms` returns them and
-    ``card_arms`` the ids among them that draw from a card (source ``qrng``).
-    A wave holds at most ``CARD_STREAMS`` card-drawing arms, taken in the set's
-    arm order, and the same share of the other arms, also in that order: after
-    wave ``i`` the number of other arms sent is ``others * sent_card_arms /
-    card_arms``, rounded to the nearest whole arm (a half rounds up). The
-    arms of a wave start together; the next wave starts together when the
-    replies of the wave before it have freed the cards.
-
-    Three quantum arms and three controls give two waves: two quantum arms and
-    two controls, then one of each. Which arms are in the late wave follows
-    the set's arm order, so the registered hashes fix it and it differs from
-    set to set. A set with no more card-drawing arms than cards is one wave,
-    and so is a set without any. Where the other arms are too few to split
-    alike (three quantum arms and one control), the split is the nearest one,
-    and the time report shows the shares that resulted.
+    The caller says whether the arm draws from a card of the entropy server
+    (source ``qrng`` on the qr-server, ``cards/arm_roles.QUANTUM_SOURCE``).
     """
-    drawing = [arm for arm in arm_order if arm in card_arms]
-    others = [arm for arm in arm_order if arm not in card_arms]
-    if len(drawing) <= CARD_STREAMS:
-        return [list(arm_order)] if arm_order else []
-    place = {arm: index for index, arm in enumerate(arm_order)}
-    out: list[list[str]] = []
-    sent_others = 0
-    for start in range(0, len(drawing), CARD_STREAMS):
-        sent_drawing = min(len(drawing), start + CARD_STREAMS)
-        # Nearest whole arm, a half rounding up, in whole numbers.
-        upto = (2 * len(others) * sent_drawing + len(drawing)) // (2 * len(drawing))
-        members = drawing[start:sent_drawing] + others[sent_others:upto]
-        sent_others = upto
-        out.append(sorted(members, key=place.__getitem__))
-    return out
+    return QUANTUM_LINE if draws_from_card else PSEUDO_RANDOM_LINE
 
 
-def late_arms(arm_order: Sequence[str], card_arms: Collection[str]) -> frozenset[str]:
-    """The arms of a matched set that are not in its first wave (:func:`waves`)."""
-    return frozenset(arm for wave in waves(arm_order, card_arms)[1:] for arm in wave)
+def line_key(
+    key: str | None, card_index: int, card_id: str, set_id_: str, arm_id: str, fallback: int = 0
+) -> tuple[int, str, str, str, str]:
+    """What a sample is sorted by within its line.
 
-
-def set_demand(card_arms: int, other_arms: int) -> int:
-    """Requests in flight at the moment a matched set starts.
-
-    Every arm that draws from no card, and as many of the ``card_arms`` as
-    there are cards. The arms are those of every observer mode together: the
-    modes are scheduled side by side and share the cards and the limit on
-    requests in flight.
+    The evals in the run's order (``card_index``), the sets of an eval by
+    :func:`set_rank`, the arms of a set by :func:`arm_rank`. With ``key``
+    ``None`` (a run started before the schedule) the sets keep the order of
+    the plan, given as ``fallback``, and the arms the order of their ids.
     """
-    return max(0, other_arms) + min(max(0, card_arms), CARD_STREAMS)
-
-
-def sets_in_flight(card_arms: int, other_arms: int, max_inflight: int) -> int:
-    """How many matched sets of an observer mode are in flight at once.
-
-    As many as the limit on requests in flight carries, and no more than the
-    cards serve: a set is not started while its card-drawing arms would all
-    wait for a card. One quantum arm gives ``CARD_STREAMS`` sets, each on its
-    own card; two or more give one set. At least one set is always in flight.
-    """
-    by_limit = max_inflight // max(1, set_demand(card_arms, other_arms))
-    by_cards = CARD_STREAMS // min(card_arms, CARD_STREAMS) if card_arms > 0 else by_limit
-    return max(1, min(by_limit, by_cards))
-
-
-def inflight_problem(card_arms: int, other_arms: int, max_inflight: int) -> str | None:
-    """Why the arms of a matched set cannot start together under ``max_inflight``; else ``None``.
-
-    The runner refuses to start a scheduled run for this reason and readiness
-    reports it with the same words.
-    """
-    demand = set_demand(card_arms, other_arms)
-    if max_inflight >= demand:
-        return None
-    arms = card_arms + other_arms
-    waiting = (
-        f" (its {other_arms} arms that draw from no card and {CARD_STREAMS} of its "
-        f"{card_arms} quantum arms, one for each card)"
-        if card_arms > CARD_STREAMS
-        else ""
-    )
+    if key is None:
+        return (card_index, f"{fallback:012d}", set_id_, arm_id, arm_id)
     return (
-        f"the limit on requests in flight (QR_EVALS_MAX_INFLIGHT) is {max_inflight}, and a "
-        f"matched set of this study's {arms} arms needs {demand} in flight when it starts"
-        f"{waiting}: the arms of a set could not start together, as the schedule says they "
-        f"do. Set QR_EVALS_MAX_INFLIGHT to {demand} or more, within what the engine carries"
+        card_index,
+        set_rank(key, card_id, set_id_),
+        set_id_,
+        arm_rank(key, card_id, set_id_, arm_id),
+        arm_id,
+    )
+
+
+def quantum_streams(max_inflight: int) -> int:
+    """The most replies of quantum arms in flight under ``max_inflight``: half, rounded down."""
+    return max(0, max_inflight) // 2
+
+
+def line_streams(quantum_arms: int, other_arms: int, max_inflight: int) -> dict[str, int]:
+    """How many streams each line has under ``max_inflight``.
+
+    The quantum line has :func:`quantum_streams`, whatever else the study
+    has: quantum replies never have more than half of the limit. The
+    pseudo-random line has the others, which is every stream when the study
+    has no quantum arm. A line without an arm has none. Three quantum arms
+    and three controls under a limit of 12 have 6 and 6; one and one under
+    16 have 8 and 8; under 5 the lines have 2 and 3.
+    """
+    limit = max(0, max_inflight)
+    quantum = quantum_streams(limit) if quantum_arms > 0 else 0
+    return {
+        QUANTUM_LINE: quantum,
+        PSEUDO_RANDOM_LINE: limit - quantum if other_arms > 0 else 0,
+    }
+
+
+def replies_per_card(quantum_arms: int, max_inflight: int, cards: int) -> float | None:
+    """Quantum replies in flight for each card of the entropy server; ``None`` without either.
+
+    The entropy server gives a new reply the card with the fewest active
+    replies, so the quantum streams spread evenly over ``cards``.
+    """
+    streams = line_streams(quantum_arms, 0, max_inflight)[QUANTUM_LINE]
+    if streams <= 0 or cards <= 0:
+        return None
+    return streams / cards
+
+
+def inflight_problem(quantum_arms: int, other_arms: int, max_inflight: int) -> str | None:
+    """Why ``max_inflight`` does not carry a run of these arms; else ``None``.
+
+    A line needs at least one stream. The quantum line has half of the
+    limit, rounded down, so a study with a quantum arm needs a limit of 2 or
+    more; then the pseudo-random line has a stream as well. A study without
+    a quantum arm runs under any limit. The runner refuses to start a run
+    for this reason and readiness reports it with the same words.
+    """
+    streams = line_streams(quantum_arms, other_arms, max_inflight)
+    if quantum_arms <= 0 or streams[QUANTUM_LINE] >= 1:
+        return None
+    return (
+        f"the limit on requests in flight (QR_EVALS_MAX_INFLIGHT) is {max_inflight}, and at "
+        "most half of it, rounded down, are streams of the quantum arms: this study has "
+        f"{quantum_arms} quantum arm{'s' if quantum_arms != 1 else ''} and would have no stream "
+        "for them. Set QR_EVALS_MAX_INFLIGHT to 2 or more, within what the engine carries"
     )
 
 
 __all__ = [
-    "CARD_STREAMS",
+    "LINES",
+    "PSEUDO_RANDOM_LINE",
+    "QUANTUM_LINE",
     "SCHEDULE_PREFIX",
     "SCHEDULE_VERSION",
     "arm_rank",
     "inflight_problem",
-    "late_arms",
+    "line_key",
+    "line_of",
+    "line_streams",
     "order_arms",
     "order_sets",
+    "quantum_streams",
     "registered_plan_hash",
+    "replies_per_card",
     "schedule_key",
-    "set_demand",
     "set_id",
     "set_rank",
-    "sets_in_flight",
-    "waves",
 ]

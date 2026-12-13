@@ -67,15 +67,15 @@ planning:
   # Measured on the box in the canary run of 12 December 2026: three arms side by side, one
   # stream each, at 13.4 generated tokens a second per stream (readiness measures 15.6 for one
   # stream alone). plan_costs.py multiplies it by the streams a study keeps in flight, which
-  # it reads from the runner's own schedule rules: three on average for three quantum arms
-  # and three controls (40.2 tokens a second, 144,720 an hour, 6.9 hours per million), four
-  # for one quantum arm and one control when the limit below allows two sets at a time. The
-  # speed at four streams is not measured yet: the throughput measurement on the box gives
-  # it, and a calibration file of a run replaces this number with the run's own.
+  # it reads from the runner's own schedule rule: the arms times the streams of an arm, and
+  # an arm has the limit below divided by the number of arms. A stream is slower when more
+  # streams share the engine, so this number has to be the one measured at that many
+  # streams: the throughput measurement on the box gives it, and a calibration file of a run
+  # replaces it with the run's own.
   tokens_per_second_per_stream: 13.4
-  # The limit on requests in flight (QR_EVALS_MAX_INFLIGHT on the box). The study with three
-  # quantum arms and three controls needs 5 or more; the box is set after the throughput
-  # measurement. Override with --max-inflight.
+  # The limit on requests in flight (QR_EVALS_MAX_INFLIGHT on the box). A study needs one for
+  # each arm, so three quantum arms and three controls need 6 or more; the box is set after
+  # the throughput measurement. Override with --max-inflight.
   max_inflight: 6
   # Mean generated tokens per reply in the same run, where they replace the registry's
   # estimate until a calibration file gives the run's own. Each is a mean over the replies

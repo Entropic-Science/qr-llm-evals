@@ -100,8 +100,8 @@ runner/orchestrator.py      the Orchestrator class; it passes the names above on
                             `from qr_llm_evals.runner.orchestrator import RunnerConfig` still works
 analysis/data.py            AnalysisData and load_data: the stored files of a run as the analysis reads
                             them; analysis/endpoints.py computes every table from that object
-prereg/entropy_text.py      the paragraphs of a pre-registration about the draw, the conditioning, the
-                            two cards, the schedule and the seeds; prereg/render.py renders the document
+prereg/entropy_text.py      the paragraphs of a pre-registration about the draw, the conditioning, how
+                            the arms are sent, the order and the seeds; prereg/render.py renders the document
 ```
 
 Several web tests read a backend source file by its path and look for a
@@ -121,38 +121,46 @@ cards/arm_roles.py          layer 0, standard library only, no internal import: 
                             those controls: any number of either); arms as dumped JSON. The built-in
                             plan, the design rules, the runner's taints and stop rules ask it;
                             apps/web/src/lib/roster.ts mirrors it
-cards/schedule.py           layer 0, standard library only: the interleaved schedule. schedule_key of
-                            the config and plan hashes, set_id (prompt_id/epoch[/told]), the set and
-                            arm order by ascending SHA-256, SCHEDULE_VERSION (Run.schedule_version);
-                            no random number generator. CARD_STREAMS (the entropy server's cards) and
-                            waves(): a set with more quantum arms than cards is sent in waves that
-                            hold both sources alike. The runner and the time report use it.
-                            CARD_STREAMS (2): at most that many card-drawing replies (source qrng) are
-                            in flight in a run, each on its own card; set_demand, sets_in_flight and
-                            inflight_problem follow from it. A constant: no study, eval or env
-                            setting changes it
-client/card_gate.py         layer 0, standard library only: CardGate, the line for a card, and
-                            WaveStart, the moment a wave of a matched set goes out. ONE gate for a
-                            backend: api/app.py builds it (AppState.card_gate) and hands it to every
-                            orchestrator and to the readiness check (readiness/probe.EngineProbe
-                            holds a card for each probe of a quantum arm, bounded wait, CardsBusy)
-runner/control.py           layer 2: RunControl (and the gate's names, for the code that imports
-                            them from here). The orchestrator takes a card in dispatch(), so every
-                            loop and the Inspect bridge pass it; a matched set takes its places in
-                            one step, in arm order, and is sent in waves (schedule.waves): a wave's
-                            requests go out together when its quantum arms hold their cards, so a
-                            control of a late wave waits with its quantum arm. Generation row:
-                            card_wait_ms, on every reply of a wave that waited. RunControl.quiet:
-                            nothing in flight and nothing on its way, also no reply that waits for
-                            a card. RunControl.end_generation(): the runner sends no more replies
+cards/schedule.py           layer 0, standard library only: the registered order and the streams of
+                            the arms. schedule_key of the config and plan hashes, set_id
+                            (prompt_id/epoch[/told]), the set order by ascending SHA-256 (every arm
+                            walks it) and the arm order (the judge phase's), no random number
+                            generator. arm_streams(): every arm has the limit on requests in flight
+                            divided by the arms that generate; inflight_problem(): the limit must
+                            carry one stream for each arm. SCHEDULE_VERSION is 2
+                            (Run.schedule_version): the arms run side by side and NOTHING couples
+                            the replies of a matched set in time. Version 1 sent a set together, in
+                            waves, with two card-drawing replies at most; a run that started under
+                            it is resumed under 2 (Run.resumed_under, a caution in its health
+                            summary). The key's prefix still says 1: it names the order, which did
+                            not change. Do not bring back a wait for another arm or for a card
+runner/orchestrator.py      layer 2: _run_phase gives every arm its line (plan_arm, in the
+                            registered order) and arm_streams() stream threads; a stream takes the
+                            arm's next sample when its last one has ended. dispatch() is the one
+                            way to the engine for thin and Inspect samples: the pause, the limit
+                            on requests in flight, the session of a supervised arm. An Inspect eval
+                            runs every arm at once, one sample at a time on each. No card gate:
+                            quantum replies share the entropy server's cards
+runner/control.py           layer 2: RunControl. RunControl.quiet: nothing in flight and nothing on
+                            its way (a request being built, a reply generated again under the
+                            fallback rule). RunControl.end_generation(): the runner sends no more
+                            replies
 api/registry.py             top: one run generates at a time. RunRegistry.entering() refuses a
                             start or a resume (409, with the run's id) while another run is
                             generating (LiveRun.generating: its thread runs, its generation is
-                            not over, and it is not paused with nothing in flight)
+                            not over, and it is not paused with nothing in flight).
+                            RunRegistry.busy(): what a readiness check is refused beside (a run
+                            that generates or is being started); api/routes/runs.py does not
+                            start a run while a readiness check holds IssuedReports.engine
+readiness/check.py          layer 2: the load streams of the determinism step are as many quantum
+                            replies as a run has in flight (server_route.quantum_streams), and
+                            ReadinessReport.quantum_load says which card served each and how many
+                            tokens fell back
 analysis/schedule_report.py imports store and cards only: the schedule_times table of a run with a
-                            schedule_version (starts per arm, start differences within a set,
-                            overlap, sets completed in more than one sitting, and for each arm and
-                            side the share of replies in a later wave with their measured wait)
+                            schedule_version (starts and ends per arm, each arm's largest number of
+                            replies in flight, start differences within a set, the spread over the
+                            arms and between the two sources, overlap, sets generated in more than
+                            one sitting). Estimates only: no p-value, no verdict
 cards/endpoint_meta.py      layer 0, pydantic only: what each headline endpoint is; outside the card
                             snapshot, so it never moves a cards_hash
 cards/prerequisites.py      layer 0, pydantic only: the optional packages and the sandbox an eval needs,
@@ -231,7 +239,7 @@ A sample's `engine_fallback` taint comes from its own token records
 arm a record that names no card). The engine's count of fallbacks is read
 only for a sample that has no such records. The orchestrator refuses to start
 a run for the reasons `Orchestrator.start_refusals()` lists, before it writes
-anything; `RunnerConfig.allow_split_sets` lifts the in-flight reason for a
+anything; `RunnerConfig.allow_shared_streams` lifts the in-flight reason for a
 test that wants one request at a time, and nothing in the service sets it. A
 line of a run's JSONL file that cannot be read and is not the last is a
 damaged row: `store.artifacts.iter_jsonl` logs it and the health summary
@@ -535,12 +543,13 @@ package must be side-effect free (no network, no writes, no downloads).
     pre-registration text may describe a feature that does not exist. Today
     that means pilot subsampling, pilot-derived margins, a confirmatory
     test on an outcome over several replies, the group outcome of
-    `novelty_bench`, interleaving of the arms of an Inspect eval, a replay
+    `novelty_bench`, arms that are interleaved or matched in time (they run
+    side by side; the matched set is the unit of the analysis only), a replay
     control arm, a registration lock, a rating of the positive control, a
     claim of absence or an effect-size threshold on a token-stream outcome,
     a test of a single quantum arm or of a single pair of replicate arms, a
-    result corrected for a late start, and a narrative that is held to the
-    verdicts. For the result checks it
+    result corrected for when a reply was generated, and a narrative that is
+    held to the verdicts. For the result checks it
     means a check that asks a model
     whether a reply makes sense, a flag that excludes a sample, scoring a
     stored reply again, flags for runs made before the checks, and score or

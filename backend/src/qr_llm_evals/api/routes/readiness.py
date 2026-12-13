@@ -11,12 +11,13 @@ by the run's own start and resume (``POST /runs/{id}/control``).
 An :class:`EquivalenceError` is a ``409``: the arms do not share one pipeline
 and no report is issued.
 
-The check draws from the entropy server's cards, so its probes of a quantum
-arm pass the backend's card gate (``AppState.card_gate``) like the replies of
-a run. While a run generates, a check stands in that run's line for a card;
-when a probe has waited ``AppState.card_wait_s`` seconds
-(``readiness.probe.DEFAULT_CARD_WAIT_S``) without getting one, the check ends with a ``409`` that names the run. The
-check a start or a resume makes for its own run meets a free gate: the run is
+The check generates on the engine and draws from the entropy server's cards,
+as many quantum streams at once as a run of the study has. Beside a run that
+generates it would slow that run's replies, could push them onto the fallback
+source, and would itself measure a busy engine. So a check is refused with a
+``409`` that names the run while a run generates or is being started or
+resumed (``RunRegistry.busy``), and nothing is sent to the engine. The check
+a start or a resume makes for its own run is not in its own way: that run is
 at rest and no other run generates (``RunRegistry.entering``).
 
 :func:`make_report` is the one place the API runs the check; the launch and
@@ -26,15 +27,14 @@ the control route call it as well.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
 
 from fastapi import APIRouter
 
 from qr_llm_evals.api.deps import AppState, LaunchAuth, State, launcher_id
 from qr_llm_evals.api.errors import ApiError
 from qr_llm_evals.api.gates import check_external_models, check_owner_can_generate
+from qr_llm_evals.api.registry import LiveRun
 from qr_llm_evals.api.schema import ReadinessRequest, ReadinessResponse
-from qr_llm_evals.client.card_gate import CardsBusy
 from qr_llm_evals.models.schema import StudyConfig, config_hash
 from qr_llm_evals.readiness import gate
 from qr_llm_evals.readiness.check import (
@@ -48,53 +48,62 @@ from qr_llm_evals.store.schema import ReadinessReport
 router = APIRouter(tags=["readiness"])
 
 
+class EngineBusy(RuntimeError):
+    """A run generates, or is being started: no readiness check generates beside it."""
+
+    def __init__(self, run_ids: list[str]) -> None:
+        self.run_ids = list(run_ids)
+        super().__init__(engine_busy(self.run_ids))
+
+
 async def make_report(
-    state: AppState, study: StudyConfig, *, throughput_probe: bool = False
+    state: AppState,
+    study: StudyConfig,
+    *,
+    throughput_probe: bool = False,
+    for_run: LiveRun | None = None,
 ) -> ReadinessReport:
     """Run the readiness check for ``study`` now and return the report.
 
-    Raises ``ApiError``: 409 when the arms are not equivalent, 502 when the
-    check could not be made.
+    ``for_run`` is the run whose start or resume asks for the check; it is not
+    in its own way. Any other run that generates, or is being started or
+    resumed, refuses the check before anything is sent to the engine.
+
+    Raises ``ApiError``: 409 when a run is in the way or the arms are not
+    equivalent, 502 when the check could not be made.
     """
-    config = replace(
-        ReadinessConfig.from_settings(state.settings, throughput_probe=throughput_probe),
-        card_wait_s=state.card_wait_s,
-    )
+    config = ReadinessConfig.from_settings(state.settings, throughput_probe=throughput_probe)
 
     def check() -> ReadinessReport:
         with state.reports.engine:
+            # Asked under the lock: a run is not started while a check holds it.
+            in_the_way = state.registry.busy(besides=for_run)
+            if in_the_way:
+                raise EngineBusy(in_the_way)
             if state.readiness_checker is not None:
                 return state.readiness_checker(study, config)
             return run_readiness(
-                study,
-                config,
-                transport=state.readiness_transport,
-                clock=state.clock,
-                card_gate=state.card_gate,
+                study, config, transport=state.readiness_transport, clock=state.clock
             )
 
     try:
         return await asyncio.to_thread(check)
-    except CardsBusy as err:
-        raise ApiError(409, cards_busy(state), type_="readiness_error", param="cards") from err
+    except EngineBusy as err:
+        raise ApiError(409, str(err), type_="readiness_error", param="engine") from err
     except EquivalenceError as err:
         raise ApiError(409, str(err), type_="readiness_error", param="arms") from err
     except ReadinessError as err:
         raise ApiError(502, f"readiness check failed: {err}", type_="readiness_error") from err
 
 
-def cards_busy(state: AppState) -> str:
-    """The sentence for a check that got no card in time, with the run that holds them."""
-    generating = state.registry.generating()
-    holder = (
-        f"run {', '.join(generating)} is generating and holds them"
-        if generating
-        else "replies that are still being generated hold them"
-    )
+def engine_busy(run_ids: list[str]) -> str:
+    """The sentence for a check that was refused because a run is in the way."""
     return (
-        "the readiness check draws from the entropy server's cards, and no card became free "
-        f"within {state.card_wait_s:.0f} seconds: {holder}. Make the check when that run is "
-        "paused or has finished generating"
+        f"run {', '.join(run_ids)} is generating on this backend, or is being started. The "
+        "readiness check generates on the engine and draws from the entropy server's cards, "
+        "so it is not made beside a run: its probes would slow that run's replies and would "
+        "measure a busy engine. Make the check when that run is paused or has finished "
+        "generating"
     )
 
 

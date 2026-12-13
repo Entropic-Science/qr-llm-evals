@@ -1157,7 +1157,7 @@ def test_a_run_that_never_started_is_a_first_start_whatever_its_state_says(
     run = h.orchestrator(h.reopen(rs), config, cards, StubEngine()).run()
     assert run.state == "complete"
     assert run.checks_version == rc.CHECKS_VERSION
-    assert run.schedule_version == 1 and len(run.sittings) == 1
+    assert run.schedule_version == 2 and len(run.sittings) == 1
 
 
 # ── the registry: what the host's Resume does ────────────────────────────────

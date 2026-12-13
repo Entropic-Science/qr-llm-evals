@@ -133,7 +133,7 @@ export function StudyPage({
   const tables = loaded.map(([, table]) => table).filter(isEndpointTable);
   // A table without comparison rows or a tier describes the run and tests
   // nothing (the top-k coverage of the token records). It is listed apart.
-  // The schedule report of an interleaved run and the choice entropy per arm
+  // The time report of a scheduled run and the choice entropy per arm
   // have views of their own.
   const descriptive = loaded.filter(
     ([name, table]) =>

@@ -11,42 +11,59 @@ and is finished when the run is resumed (``runner/repair.py``). Events go to
 the injected :class:`~qr_llm_evals.runner.events.EventSink`; the sink is the
 *only* difference between a viewed and a headless run.
 
-Concurrency: a run started under the interleaved schedule
-(``Run.schedule_version``, ``cards/schedule.py``) generates each eval in
-matched sets: one prompt, one repetition and one told condition on every arm
-that has it. The sets run in the order the config and plan hashes fix;
-``cards/schedule.sets_in_flight`` set workers each take the next set, start
-its jobs in the schedule's arm order without waiting between them, and wait
-for all of them, so the arms of a set share the engine's batch, the entropy
-server's load and the moment. A run started before the schedule keeps the old
-loops when resumed: one dispatcher thread per arm runs a sliding window over
-that arm's jobs. Either way a global ``BoundedSemaphore(max_inflight)`` caps
-in-flight requests across arms (``QR_EVALS_MAX_INFLIGHT`` ≤ engine
-``--max-num-seqs`` minus a reserve). Because each ``(arm, card)`` writes its
-own files, the order never changes what a row holds; readers join on
-``sample_ref``, never row order. Evals that run through Inspect are dispatched
-by Inspect, arm by arm, and are not interleaved.
+Concurrency: a run has two lines of samples (``cards/schedule.py``). The
+quantum line holds the samples of the arms that draw from a card of the
+entropy server (source ``qrng`` on the qr-server), the pseudo-random line
+those of every other arm. Of the limit on requests in flight
+(``QR_EVALS_MAX_INFLIGHT``) at most half, rounded down, are streams of the
+quantum line and the others are streams of the pseudo-random line
+(``cards/schedule.line_streams``). A stream takes the next sample of its own
+line when its last one has ended and never a sample of the other line; no
+reply waits for a reply of the other source, and a line does not wait for the
+other line to finish a prompt or an eval. In a run that goes by the schedule
+(``Run.schedule_version``) a line is the evals in study order and, within an
+eval, the matched sets (one prompt, one repetition, one told condition) in
+the order the config and plan hashes fix, each set on the line's arms in the
+registered arm order: prompt 1 of every arm of the source, then prompt 2. So
+no arm runs ahead of the others of its source, and a prompt's replies on two
+arms are generated near each other in time without being coupled; the matched
+set is the unit of the analysis, not of the dispatch. A run started before
+the schedule keeps the order of its plan when resumed. A semaphore for each
+line caps its requests in flight whatever the loops do, so quantum replies
+never have more than half of the limit. The engine has as many slots as the
+limit and its own queue goes by the ``priority`` every client sends
+(``QR_EVALS_PRIORITY``): when a person's request takes a slot, the request of
+one stream waits in that queue with its line's slot held, and the stream goes
+on when the engine has a slot again. Because each ``(arm, card)`` writes
+its own files, the order never changes what a row holds; readers join on
+``sample_ref``, never row order.
 
-The cards: the entropy server has ``cards/schedule.CARD_STREAMS`` of them, and
-a reply of a quantum arm is sent only while it holds one
-(:class:`~qr_llm_evals.runner.control.CardGate`, taken in :meth:`Orchestrator.dispatch`,
-which every loop and the Inspect bridge pass through). So at most that many
-card-drawing replies are in flight at any moment of a run, each on a card of
-its own. A matched set takes its quantum arms' places in the line in the
-set's arm order before it starts its requests, and is sent in waves
-(``cards/schedule.waves``): at most as many quantum arms as there are cards
-and the same share of the other arms, each wave together when its quantum
-arms hold their cards. So where a set has more quantum arms than cards, the
-registered hashes decide which arms are late, and a control is late as often
-as a quantum arm. ``card_wait_ms`` of the reply's row records the wait. The
-gate is the backend's, not the run's: the API hands every orchestrator the
-same one, so the cards are shared with any other run and with the readiness
-check.
+The boundaries of a line. A stream goes on to the line's next eval as soon as
+the samples of the last one are taken, while other streams still finish
+replies of it, and the two lines may be in different evals. Three things need
+every reply of an eval and are told when the eval's last sample has been
+dispatched on every arm, whichever line got there last: the Breaker's
+``end_of_card``, and after the whole of generation the judge phase and the
+group phase. The lines meet at two places only, because of what is read from
+the store there, or of who sends the requests: the evals that run through
+Inspect start when both lines are through every other eval that is not
+derived, and the evals whose prompts are built from stored replies
+(``dataset.scheme: derived``) start when everything else is stored. An eval that runs through Inspect is dispatched by Inspect,
+one sample at a time on each arm, with the arms side by side; its requests
+take a slot of their arm's line, so the half holds there too, but its samples
+are not put in the line's order across arms. The supervised arms of a source
+stand in a line of their own by the same rule and share the slots of their
+source: a sample that waits for an observer's session holds back no other arm.
+
+Replies of quantum arms share the entropy server's cards: the server gives a
+new reply the card with the fewest active replies and keeps the reply there.
+The harness holds no reply back for a card. One run generates at a time on a
+backend (``api/registry.py``), so the streams above are the run's own.
 
 Starting: :meth:`Orchestrator.start_refusals` lists what would make the run
 other than its pre-registration says (an arm the stored readiness report found
 unavailable; a study that registers its entropy without the engine's token
-log; a limit on requests in flight below what a matched set needs).
+log; a limit on requests in flight that leaves the quantum line no stream).
 ``run_generation`` raises :class:`StartRefused` for them before it writes
 anything. Whether a run was started before is read from what it holds, never
 from its state word (``_never_started``).
@@ -86,11 +103,11 @@ source it is clean. With some, and no more than
 in its provenance, never labelled quantum. With more, it is **set aside**:
 the row and its token records go to files of their own
 (``RunStore.append_set_aside``), no taint, flag or score is written for it,
-and the sample is generated again at once on its arm alone, under the card
-and the request slot the first reply held, up to ``REPLY_ATTEMPTS`` completed
-replies in all. The last of them is the sample's reply whatever its share,
-and carries the ``engine_fallback`` taint when it is over. The rest of the
-matched set is not touched. A seeded arm sends the same seed again, so its new
+and the sample is generated again at once on its arm alone, on the stream
+and under the request slot the first reply held, up to ``REPLY_ATTEMPTS``
+completed replies in all. The last of them is the sample's reply whatever its share,
+and carries the ``engine_fallback`` taint when it is over. No other arm's
+reply to the prompt is touched. A seeded arm sends the same seed again, so its new
 reply is the one it would have given; a quantum arm draws anew. Each reply
 that was set aside is fed to the Breaker, so ``entropy_degraded`` counts the
 replies that fell back and not only those that stayed.
@@ -149,13 +166,7 @@ from qr_llm_evals.models.provenance import provenance_fields
 from qr_llm_evals.models.providers import profile_for
 from qr_llm_evals.models.schema import Arm, CardOverrides, ModelRef, StudyConfig
 from qr_llm_evals.runner.config import RunnerConfig
-from qr_llm_evals.runner.control import (
-    CardGate,
-    CardPlace,
-    RunControl,
-    RunControlError,
-    WaveStart,
-)
+from qr_llm_evals.runner.control import RunControl, RunControlError
 from qr_llm_evals.runner.entropy_probe import (
     ENTROPY_HEALTH_PATH,
     EntropyProbe,
@@ -236,8 +247,8 @@ logger = logging.getLogger("qr_llm_evals.runner")
 PROGRESS_SAVE_INTERVAL_S = 30.0
 #: A flag's detail is harness-written and short; the record refuses more.
 FLAG_DETAIL_MAX = 300
-#: Seconds a job waits for a card or a free request before it looks again at
-#: whether the run was paused, stopped or aborted.
+#: Seconds a job waits for a free request, or for its session, before it looks
+#: again at whether the run was paused, stopped or aborted.
 DISPATCH_POLL_S = 0.05
 
 
@@ -285,7 +296,6 @@ class Orchestrator:
         perf: Perf | None = None,
         tier0_source: str | None = None,
         inspect_executor: Callable[[Orchestrator, Arm, EvalCard], None] | None = None,
-        card_gate: CardGate | None = None,
     ) -> None:
         self.study = study
         self.cards = dict(cards)
@@ -316,11 +326,21 @@ class Orchestrator:
         self._inspect_executor = inspect_executor
         self._store_lock = threading.Lock()
         self._state_lock = threading.Lock()
-        self._inflight = threading.BoundedSemaphore(max(1, config.max_inflight))
-        # The entropy server's cards: a reply of a quantum arm holds one while it
-        # is in flight, whichever loop dispatched it. The backend gives every
-        # orchestrator its one gate; an orchestrator that runs alone makes its own.
-        self._card_gate = card_gate if card_gate is not None else CardGate(schedule.CARD_STREAMS)
+        #: Held while a pause or a return from it is written, so that the many
+        #: streams that notice it write one state and one sitting.
+        self._announce_lock = threading.Lock()
+        #: The line of each arm, and the request slots of each line. Where the
+        #: limit leaves the quantum line no stream (a test, or a run from before
+        #: the schedule) the two lines are walked as one and share every slot.
+        self._line_of: dict[str, str] = {
+            arm.id: schedule.line_of(
+                draws_from_card=arm.source == QUANTUM_SOURCE
+                and self._model_for(arm).provider == "qr_server"
+            )
+            for arm in study.arms
+        }
+        self._one_line = self._inflight_problem() is not None
+        self._slots = self._line_slots()
         #: Replies set aside so far, by arm and card and then by sample: read from
         #: the store when a pair is first needed, and counted on from there.
         self._set_aside: dict[tuple[str, str], dict[str, int]] = {}
@@ -338,7 +358,7 @@ class Orchestrator:
         # A run that was never started gets the version of the checks and of the
         # schedule it starts under. A run made before them keeps none, so its
         # summary can say that its earlier samples were never looked at, and it
-        # keeps the per-arm loops.
+        # keeps the order of its plan.
         self._first_start = self._never_started()
         # One Breaker per orchestrator, built from the stored halts: which
         # one-shot rules are spent survives a resume and a restart, every
@@ -356,14 +376,14 @@ class Orchestrator:
         #: does not map, by arm and card. They are not failed generations.
         self._unmapped: dict[tuple[str, str], set[str]] = {}
         self._unmapped_lock = threading.Lock()
-        #: ``(sample_ref, cause)`` of an Inspect sample that did not complete.
-        self._inspect_incomplete: tuple[str, str | None] | None = None
+        #: Per arm, ``(sample_ref, cause)`` of an Inspect sample that did not complete.
+        self._inspect_incomplete: dict[str, tuple[str, str | None]] = {}
         # Jobs left per (arm, card) and arms left per card in the phase that is
         # running: a card's queue has ended when every arm is through it.
         self._cards_lock = threading.Lock()
         self._jobs_left: dict[tuple[str, str], int] = {}
         self._arms_left: dict[str, int] = {}
-        #: The run's schedule key, worked out when a scheduled phase first needs it.
+        #: The run's schedule key, worked out when the order of a plan first needs it.
         self._schedule_key: str | None = None
 
     def _never_started(self) -> bool:
@@ -582,9 +602,9 @@ class Orchestrator:
           not say that its token records come from the engine's log. Without
           the log a reply cannot be checked for fallback tokens or for the
           card that served it, and it would be labelled on trust.
-        * The run is generated in matched sets and the limit on requests in
-          flight is below what one set needs at its start, so the arms of a
-          set could not start together.
+        * The run goes by the schedule, the study has a quantum arm, and the
+          limit on requests in flight is below 2: half of it, which is what
+          the quantum line gets, would be no stream.
 
         Whether there is a report, and how old it may be, is the API's rule.
         The API asks here before it starts the run's thread, and
@@ -610,8 +630,8 @@ class Orchestrator:
                 "engine's token log (tier0_source is not engine_log): without the log, a reply "
                 "cannot be checked for fallback tokens or for the card that served it."
             )
-        if (self._first_start or self.scheduled) and not self.config.allow_split_sets:
-            problem = schedule.inflight_problem(*self._arm_counts(arms), self.config.max_inflight)
+        if self.scheduled and not self.config.allow_shared_streams:
+            problem = self._inflight_problem()
             if problem is not None:
                 reasons.append(problem[0].upper() + problem[1:] + ".")
         return reasons
@@ -630,7 +650,15 @@ class Orchestrator:
     def plan_arm(
         self, arm: Arm, cards: Sequence[EvalCard] | None = None, *, repair: bool = False
     ) -> list[SampleJob]:
-        """Every job of one arm in dispatch order, minus the already completed refs.
+        """The samples of one arm in the order it is sent them, minus the completed refs.
+
+        The evals in study order. Within an eval, in a run that goes by the
+        schedule, the matched sets in the registered order
+        (``cards/schedule.order_sets``), which is the same for every arm; in a
+        run started before the schedule, the order of the plan (item,
+        repetition, told condition). This is the arm's part of its line
+        (:meth:`_lines`). A resumed run plans again from the store, so a
+        line is the same line without the completed samples.
 
         ``repair`` is set where a phase is about to run: a completed reply that
         a crash left without its score is finished first (``runner/repair.py``).
@@ -638,6 +666,7 @@ class Orchestrator:
         model = self._model_for(arm)
         jobs: list[SampleJob] = []
         for card in cards if cards is not None else self.thin_cards():
+            card_jobs: list[SampleJob] = []
             task = self._task_for(card)
             overrides = self._overrides_for(card.id)
             items = select_items(
@@ -660,9 +689,11 @@ class Orchestrator:
                     repair_torn(self._repair_context(arm, model), arm.id, card, task, items, torn)
             self.progress.set_total(arm.id, card.id, total, done=0)
             n_done = 0
+            position = -1
             for item in items:
                 for epoch in range(k):
                     for told in tolds:
+                        position += 1
                         ctx = SampleContext(
                             card_id=card.id,
                             prompt_id=str(item["prompt_id"]),
@@ -674,10 +705,27 @@ class Orchestrator:
                         if ctx.sample_ref(arm.id) in done:
                             n_done += 1
                             continue
-                        jobs.append(SampleJob(arm, model, card, task, dict(item), epoch, told, ctx))
+                        card_jobs.append(
+                            SampleJob(
+                                arm, model, card, task, dict(item), epoch, told, ctx, position
+                            )
+                        )
             if n_done:
                 self.progress.set_total(arm.id, card.id, total, done=n_done)
+            jobs.extend(self._in_registered_order(card, card_jobs))
         return jobs
+
+    def _in_registered_order(self, card: EvalCard, jobs: list[SampleJob]) -> list[SampleJob]:
+        """The jobs of one arm and eval by the rank of their matched set; as planned otherwise."""
+        if not self.scheduled or len(jobs) < 2:
+            return jobs
+        key = self.schedule_key()
+
+        def rank(job: SampleJob) -> tuple[str, str]:
+            sid = schedule.set_id(job.ctx.prompt_id, job.epoch, job.told)
+            return schedule.set_rank(key, card.id, sid), sid
+
+        return sorted(jobs, key=rank)
 
     def _repair_context(self, arm: Arm, model: ModelRef) -> RepairContext:
         return RepairContext(
@@ -695,21 +743,155 @@ class Orchestrator:
 
     @property
     def scheduled(self) -> bool:
-        """True when this run generates in matched sets (``Run.schedule_version``)."""
-        return self.run_record.schedule_version is not None
+        """True when this run goes by the schedule (``cards/schedule.py``).
+
+        A run that records a ``schedule_version``, and a run that was never
+        started: it records one at its first start. A run started before the
+        schedule is the only one that does not.
+        """
+        return self._first_start or self.run_record.schedule_version is not None
+
+    # ── the two lines ─────────────────────────────────────────────────────
+
+    def line_of(self, arm: Arm) -> str:
+        """The line ``arm``'s samples stand in (``cards/schedule.LINES``)."""
+        return self._line_of[arm.id]
+
+    def _line_arms(self) -> tuple[int, int]:
+        """How many of the arms the run generates for stand in each line: quantum, others."""
+        arms = self.runnable_arms()
+        quantum = sum(1 for arm in arms if self.line_of(arm) == schedule.QUANTUM_LINE)
+        return quantum, len(arms) - quantum
+
+    def line_streams(self) -> dict[str, int]:
+        """Streams of each line under the limit on requests in flight.
+
+        ``cards/schedule.line_streams``: at most half of the limit, rounded
+        down, for the quantum line and the others for the pseudo-random line;
+        the same numbers in every phase.
+        """
+        return schedule.line_streams(*self._line_arms(), self.config.max_inflight)
+
+    def _inflight_problem(self) -> str | None:
+        return schedule.inflight_problem(*self._line_arms(), self.config.max_inflight)
+
+    def _line_slots(self) -> dict[str, threading.BoundedSemaphore]:
+        """The request slots of each line: as many as the line has streams.
+
+        A request holds a slot of its arm's line while it is in flight, in a
+        line's own streams and in an eval that runs through Inspect alike.
+        """
+        if self._one_line:
+            shared = threading.BoundedSemaphore(max(1, self.config.max_inflight))
+            return dict.fromkeys(schedule.LINES, shared)
+        streams = self.line_streams()
+        return {line: threading.BoundedSemaphore(max(1, streams[line])) for line in schedule.LINES}
+
+    def _lines(
+        self,
+        arms: Sequence[Arm],
+        cards: Sequence[EvalCard],
+        plans: Mapping[str, Sequence[SampleJob]],
+    ) -> list[tuple[str, int, deque[SampleJob]]]:
+        """The lines of a phase: name, streams, and the samples in the order they are taken.
+
+        The evals in the phase's order, the sets of an eval in the registered
+        order and, within a set, the line's arms in the registered arm order
+        (``cards/schedule.line_key``). A run started before the schedule keeps
+        the order of its plan. Where the limit leaves the quantum line no
+        stream the samples of all arms stand in one line.
+
+        The supervised arms of a source stand in a line of their own, named
+        ``<line>/supervised``, by the same rule: their samples wait for an
+        observer's session, and in the line of the other arms they would hold
+        those back. A waiting sample holds no request slot, and when the
+        session runs its request takes a slot of its source, so the half
+        holds for the two together.
+        """
+        card_index = {card.id: index for index, card in enumerate(cards)}
+        key = self.schedule_key() if self.scheduled else None
+
+        def rank(job: SampleJob) -> tuple[int, str, str, str, str]:
+            sid = schedule.set_id(job.ctx.prompt_id, job.epoch, job.told)
+            return schedule.line_key(
+                key, card_index[job.card.id], job.card.id, sid, job.arm.id, job.position
+            )
+
+        streams = self.line_streams()
+        out: list[tuple[str, int, deque[SampleJob]]] = []
+        for line in ("all",) if self._one_line else schedule.LINES:
+            for mode in ("unsupervised", "supervised"):
+                jobs = [
+                    job
+                    for arm in arms
+                    if arm.observer_mode == mode and (self._one_line or self.line_of(arm) == line)
+                    for job in plans[arm.id]
+                ]
+                if not jobs:
+                    continue
+                name = line if mode == "unsupervised" else f"{line}/{mode}"
+                count = self.config.max_inflight if self._one_line else streams[line]
+                out.append((name, max(1, count), deque(sorted(jobs, key=rank))))
+        return out
+
+    def plan_lines(self, cards: Sequence[EvalCard] | None = None) -> dict[str, list[SampleJob]]:
+        """The pending samples of each line, in the order its streams take them.
+
+        Over the evals the thin runner generates for, or over ``cards``. What
+        a phase runs is this plan made when the phase starts (:meth:`_run_phase`).
+        """
+        arms = self.runnable_arms()
+        chosen = list(cards) if cards is not None else self.thin_cards()
+        plans = {arm.id: self.plan_arm(arm, chosen) for arm in arms}
+        return {name: list(line) for name, _, line in self._lines(arms, chosen, plans)}
 
     def _run_phase(self, arms: Sequence[Arm], cards: Sequence[EvalCard]) -> None:
-        """Plan at phase start, then run it; derived phases therefore see stored prerequisites."""
+        """Plan at phase start, then run it; derived phases therefore see stored prerequisites.
+
+        Each line is walked by its own streams, the two lines side by side.
+        A stream takes the next sample of its line when its last one has
+        ended; nothing here waits for the other line.
+        """
         plans = {arm.id: self.plan_arm(arm, cards, repair=True) for arm in arms}
         # What the phase will run is known now: the file says so before the first reply.
         self._save_progress(force=True)
         if not self._begin_phase(arms, cards, plans):
             return
-        if self.scheduled:
-            lanes = [self.matched_sets(lane, cards, plans) for lane in self.lanes(arms)]
-            self._run_set_phase(lanes, arms)
-        else:
-            self._run_thin_phase(arms, plans)
+        threads: list[threading.Thread] = []
+        for name, streams, line in self._lines(arms, cards, plans):
+            lock = threading.Lock()
+            threads.extend(
+                threading.Thread(
+                    target=self._stream,
+                    args=(line, lock),
+                    name=f"line-{name}-{index}",
+                    daemon=True,
+                )
+                for index in range(min(streams, len(line)))
+            )
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+    def _stream(self, line: deque[SampleJob], lock: threading.Lock) -> None:
+        """One stream of a line: the line's next sample when the last one has ended.
+
+        A host pause is waited out before a sample is taken, so a paused run
+        holds no sample of its lines. An abort, a check stop, a missing key or
+        an error elsewhere ends the stream; what it did not take is planned
+        again when the run is resumed.
+        """
+        while self._may_go_on():
+            if self.control.paused:
+                if not self._hold_while_paused():
+                    return
+                continue
+            with lock:
+                if not line:
+                    return
+                job = line.popleft()
+            self._worker(job)
 
     def _begin_phase(
         self,
@@ -735,26 +917,7 @@ class Orchestrator:
             self._note_trip(self._breaker.end_of_card(card_id))
         return not self.stopped
 
-    def _run_thin_phase(
-        self, arms: Sequence[Arm], plans: Mapping[str, Sequence[SampleJob]]
-    ) -> None:
-        """The per-arm loops of a run started before the interleaved schedule."""
-        window = self.arm_window(len(arms))
-        threads = [
-            threading.Thread(
-                target=self._arm_loop,
-                args=(arm, plans[arm.id], window),
-                name=f"arm-{arm.id}",
-                daemon=True,
-            )
-            for arm in arms
-        ]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
-
-    # ── the interleaved schedule ──────────────────────────────────────────
+    # ── the registered order ──────────────────────────────────────────────
 
     def schedule_key(self) -> str:
         """``cards/schedule.schedule_key`` of the run's config hash and its plan hash.
@@ -775,165 +938,6 @@ class Orchestrator:
                 plan_hash = StatisticalPlan.from_config(self.study, self.cards).plan_hash
             self._schedule_key = schedule.schedule_key(self.run_record.config_hash, plan_hash)
         return self._schedule_key
-
-    @staticmethod
-    def lanes(arms: Sequence[Arm]) -> list[list[Arm]]:
-        """The arms by observer mode, unsupervised first: a matched set never spans two.
-
-        A supervised sample waits for a session; an unsupervised arm in its set
-        would wait with it and stand still between sessions. Every contrast is
-        formed within one observer mode (``cards/arm_roles.controls_of``), so
-        each mode is scheduled on its own, in the same set order.
-        """
-        out: list[list[Arm]] = []
-        for mode in ("unsupervised", "supervised"):
-            lane = [arm for arm in arms if arm.observer_mode == mode]
-            if lane:
-                out.append(lane)
-        return out
-
-    def matched_sets(
-        self,
-        arms: Sequence[Arm],
-        cards: Sequence[EvalCard],
-        plans: Mapping[str, Sequence[SampleJob]],
-    ) -> list[list[SampleJob]]:
-        """The phase's pending jobs as matched sets, in the order they are started.
-
-        The evals in study order; within an eval, the sets in schedule order;
-        within a set, the arms in schedule order. A set holds only the arms
-        of ``arms`` with a pending job for it: the arms a resumed run has not
-        completed, and, in a derived eval, the arms that have the item.
-        """
-        key = self.schedule_key()
-        by_card: dict[str, dict[str, dict[str, SampleJob]]] = {card.id: {} for card in cards}
-        for arm in arms:
-            for job in plans[arm.id]:
-                sid = schedule.set_id(job.ctx.prompt_id, job.epoch, job.told)
-                by_card.setdefault(job.card.id, {}).setdefault(sid, {})[arm.id] = job
-        out: list[list[SampleJob]] = []
-        for card in cards:
-            sets = by_card.get(card.id, {})
-            for sid in schedule.order_sets(key, card.id, sets):
-                members = sets[sid]
-                out.append([members[a] for a in schedule.order_arms(key, card.id, sid, members)])
-        return out
-
-    def schedule_order(self, cards: Sequence[EvalCard] | None = None) -> list[SampleJob]:
-        """Every pending job of ``cards`` (the thin cards) in the order sets start, lane by lane."""
-        arms = self.runnable_arms()
-        chosen = list(cards) if cards is not None else self.thin_cards()
-        plans = {arm.id: self.plan_arm(arm, chosen) for arm in arms}
-        return [
-            job
-            for lane in self.lanes(arms)
-            for jobs in self.matched_sets(lane, chosen, plans)
-            for job in jobs
-        ]
-
-    def _draws_from_card(self, arm: Arm) -> bool:
-        """Whether a reply of ``arm`` draws its entropy from a card of the entropy server."""
-        return arm.source == QUANTUM_SOURCE and self._model_for(arm).provider == "qr_server"
-
-    def _arm_counts(self, arms: Sequence[Arm]) -> tuple[int, int]:
-        """``(card-drawing arms, the other arms)`` of ``arms``."""
-        card_arms = sum(1 for arm in arms if self._draws_from_card(arm))
-        return card_arms, len(arms) - card_arms
-
-    def set_workers(self, arms: Sequence[Arm]) -> int:
-        """How many matched sets of an observer mode are in flight at once.
-
-        ``cards/schedule.sets_in_flight``: what the limit on requests in flight
-        carries, and no more than the cards serve, so that a set is not started
-        while every quantum arm of it would wait for a card.
-        """
-        card_arms, other_arms = self._arm_counts(arms)
-        return schedule.sets_in_flight(card_arms, other_arms, self.config.max_inflight)
-
-    def _run_set_phase(
-        self, lanes: Sequence[Sequence[Sequence[SampleJob]]], arms: Sequence[Arm]
-    ) -> None:
-        """Each lane's sets by ``set_workers`` workers; the lanes run side by side."""
-        workers = self.set_workers(arms)
-        threads: list[threading.Thread] = []
-        for index, sets in enumerate(lanes):
-            queue: deque[Sequence[SampleJob]] = deque(sets)
-            lock = threading.Lock()
-            threads.extend(
-                threading.Thread(
-                    target=self._set_loop,
-                    args=(queue, lock),
-                    name=f"sets-{index}-{i}",
-                    daemon=True,
-                )
-                for i in range(workers)
-            )
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
-
-    def _set_loop(self, queue: deque[Sequence[SampleJob]], lock: threading.Lock) -> None:
-        """One set worker: pause, abort and a check stop are tested before each set."""
-        paused_announced = False
-        while True:
-            if not self._may_go_on():
-                return
-            if self.control.paused:
-                if not paused_announced:
-                    paused_announced = True
-                    self._announce_paused()
-                if not self._wait_while_paused():
-                    return
-                paused_announced = False
-                self._announce_resumed()
-                continue
-            # From the last look at the pause to the end of the set, its replies are
-            # on their way (RunControl.quiet), also the one that waits for a card.
-            with self.control.starting():
-                with lock:
-                    if self.control.aborted or self.control.paused or self.stopped:
-                        continue
-                    if not queue:
-                        return
-                    jobs = queue.popleft()
-                self._run_set(jobs)
-
-    def _run_set(self, jobs: Sequence[SampleJob]) -> None:
-        """Send a set in its waves and wait for all of it.
-
-        The quantum arms take their places in the line for a card here, all in
-        one step, in the set's arm order and before any request goes out. The
-        set is sent in waves (``cards/schedule.waves``): at most as many
-        quantum arms as there are cards and the same share of the other arms,
-        in that order. A wave's requests go out together, when each of its
-        quantum arms holds a card, so a control of a late wave waits with its
-        quantum arm and a late start is as frequent on one source as on the
-        other. The set is complete when its last wave has ended.
-        """
-        now = self.perf()
-        draws = [self._draws_from_card(job.arm) for job in jobs]
-        line = iter(self._card_gate.queue_many(sum(draws), now))
-        places = [next(line) if draws_card else None for draws_card in draws]
-        # The jobs of a set are in its arm order, one for each arm.
-        card_arms = {job.arm.id for job, draws_card in zip(jobs, draws, strict=True) if draws_card}
-        starts: dict[str, WaveStart] = {}
-        for wave in schedule.waves([job.arm.id for job in jobs], card_arms):
-            start = WaveStart(sum(arm_id in card_arms for arm_id in wave), now)
-            starts.update(dict.fromkeys(wave, start))
-        workers = [
-            threading.Thread(
-                target=self._worker,
-                args=(job, None, place, starts[job.arm.id]),
-                name=f"sample-{job.sample_ref}",
-                daemon=True,
-            )
-            for job, place in zip(jobs, places, strict=True)
-        ]
-        for worker in workers:
-            worker.start()
-        for worker in workers:
-            worker.join()
 
     def _job_done(self, job: SampleJob, outcome: SampleOutcome | None) -> None:
         """Count a dispatched job off its arm and card; say so when the card's queue has ended."""
@@ -1100,11 +1104,15 @@ class Orchestrator:
             fields["halts"] = self.run_record.with_halts_resumed(self.clock()).halts
         if self._first_start and self.run_record.checks_version is None:
             fields["checks_version"] = rc.CHECKS_VERSION
-        # The schedule is chosen once, when the run starts: a run started
-        # before it keeps the per-arm loops when it is resumed.
-        if self._first_start and self.run_record.schedule_version is None:
+        # The version is recorded once, when the run starts. A run that started
+        # under an earlier version goes on under this one, in the same order of
+        # sets, and records that: its health summary and its time report say so.
+        recorded = self.run_record.schedule_version
+        if self._first_start and recorded is None:
             fields["schedule_version"] = schedule.SCHEDULE_VERSION
-        if "schedule_version" in fields or self.scheduled:
+        elif recorded is not None and recorded != schedule.SCHEDULE_VERSION:
+            fields["resumed_under"] = schedule.SCHEDULE_VERSION
+        if self.scheduled:
             fields["sittings"] = [*self.run_record.sittings, self.clock()]
         return fields
 
@@ -1179,25 +1187,7 @@ class Orchestrator:
                 if self._inspect_executor is None:
                     self._set_state("aborted")
                     raise RuntimeError("selected Inspect card requires an Inspect executor")
-                for arm in arms:
-                    self._inspect_incomplete = None
-                    try:
-                        self._inspect_executor(self, arm, card)
-                    except NeedsKeysError as err:
-                        self._needs_keys = err
-                        break
-                    except Exception as err:  # noqa: BLE001 - a child failure, or a stop
-                        incomplete = self._inspect_incomplete
-                        if incomplete is not None and not self.control.aborted:
-                            # Inspect cannot go on past a sample without a reply.
-                            # That is a stop the host can resume, not an abort.
-                            ref, cause = incomplete
-                            self._note_trip(self._breaker.inspect_incomplete(arm.id, ref, cause))
-                        if not self.stopped:
-                            self._first_error = err
-                        break
-                    if self.stopped:
-                        break
+                self._run_inspect_card(arms, card)
                 if not self._may_go_on():
                     break
         if self._may_go_on():
@@ -1209,6 +1199,51 @@ class Orchestrator:
                 )
             )
         return self._finish_generation()
+
+    def _run_inspect_card(self, arms: Sequence[Arm], card: EvalCard) -> None:
+        """One eval that runs through Inspect: every arm at once, each in a thread of its own.
+
+        Inspect generates one sample at a time for an arm, in its own order,
+        so each arm has one stream here and the arms run side by side. Its
+        samples are not put in a line across the arms. A request takes a slot
+        of its arm's line (:meth:`dispatch`), so quantum replies have no more
+        than half of the limit here either.
+        """
+        threads = [
+            threading.Thread(
+                target=self._inspect_arm,
+                args=(arm, card),
+                name=f"inspect-{arm.id}-{card.id}",
+                daemon=True,
+            )
+            for arm in arms
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+    def _inspect_arm(self, arm: Arm, card: EvalCard) -> None:
+        """Run ``card`` through Inspect on ``arm`` and record how it ended."""
+        executor = self._inspect_executor
+        if executor is None:  # checked by the caller; kept for the type
+            return
+        self._inspect_incomplete.pop(arm.id, None)
+        try:
+            executor(self, arm, card)
+        except NeedsKeysError as err:
+            self._needs_keys = err
+        except Exception as err:  # noqa: BLE001 - a child failure, or a stop
+            incomplete = self._inspect_incomplete.pop(arm.id, None)
+            if incomplete is not None and not self.control.aborted:
+                # Inspect cannot go on past a sample without a reply.
+                # That is a stop the host can resume, not an abort.
+                ref, cause = incomplete
+                self._note_trip(self._breaker.inspect_incomplete(arm.id, ref, cause))
+            # An arm that was ended because another arm stopped the run, or
+            # because a key is missing, has no error of its own.
+            if not self.stopped and self._needs_keys is None and self._first_error is None:
+                self._first_error = err
 
     def _generation_cells(self) -> list[rc.PhaseCell]:
         """Planned and completed samples of every arm and card this orchestrator planned.
@@ -1242,13 +1277,10 @@ class Orchestrator:
             raise RunControlError("Inspect dispatch needs explicit start")
         if self.stopped:
             raise CheckStopped("a result check stopped the run")
-        if self.control.paused:
-            self._announce_paused()
-        if not self._wait_while_paused():
+        if self.control.paused and not self._hold_while_paused():
             if self.stopped:
                 raise CheckStopped("a result check stopped the run")
             raise RunControlError("Inspect run aborted")
-        self._announce_resumed()
         if ctx.card_id != card.id:
             raise ValueError("Inspect card/context mismatch")
         ref = ctx.sample_ref(arm.id)
@@ -1284,7 +1316,7 @@ class Orchestrator:
             self._inspect_rows[key][ref] = row
             return row
         if row is not None and not outcome.aborted:
-            self._inspect_incomplete = (ref, outcome.cause)
+            self._inspect_incomplete[arm.id] = (ref, outcome.cause)
             raise CheckStopped("an Inspect sample did not complete")
         if self.stopped:
             raise CheckStopped("a result check stopped the run")
@@ -1425,79 +1457,37 @@ class Orchestrator:
             self._set_state("complete")
         return self.run_record
 
-    # ── per-arm sliding window ────────────────────────────────────────────
+    # ── pause ─────────────────────────────────────────────────────────────
 
-    def arm_window(self, n_arms: int) -> int:
-        """Per-arm sliding window: the global budget shared evenly, at least 1."""
-        return max(1, self.config.max_inflight // max(1, n_arms))
-
-    def _arm_loop(self, arm: Arm, jobs: Sequence[SampleJob], window: int = 1) -> None:
-        queue = list(jobs)
-        in_flight: list[threading.Thread] = []
-        arm_slots = threading.BoundedSemaphore(window)
-        paused_announced = False
-        try:
-            while queue:
-                if not self._may_go_on():
-                    break
-                if self.control.paused:
-                    if not paused_announced:
-                        paused_announced = True
-                        self._announce_paused()
-                    if not self._wait_while_paused():
-                        break
-                    paused_announced = False
-                    self._announce_resumed()
-                    continue
-                arm_slots.acquire()
-                if self.control.aborted or self.control.paused or self.stopped:
-                    arm_slots.release()
-                    continue
-                job = queue.pop(0)
-                worker = threading.Thread(
-                    target=self._worker,
-                    args=(job, arm_slots),
-                    name=f"sample-{job.sample_ref}",
-                    daemon=True,
-                )
-                in_flight.append(worker)
-                worker.start()
-                in_flight = [t for t in in_flight if t.is_alive()]
-        finally:
-            for t in in_flight:
-                t.join()
+    def _hold_while_paused(self) -> bool:
+        """Wait out a host pause and say so in the record; False when no more work is taken."""
+        self._announce_paused()
+        if not self._wait_while_paused():
+            return False
+        self._announce_resumed()
+        return True
 
     def _announce_paused(self) -> None:
-        with self._state_lock:
-            already = self.run_record.state == "paused"
-        if not already:
-            self._set_state("paused")
+        # Every stream of both lines comes here on a pause: one of them writes.
+        with self._announce_lock:
+            if self.run_record.state != "paused":
+                self._set_state("paused")
 
     def _announce_resumed(self) -> None:
-        with self._state_lock:
-            already = self.run_record.state == "running"
-        if not already and not self.control.aborted:
+        with self._announce_lock:
+            if self.run_record.state == "running" or self.control.aborted:
+                return
             # A return from a host pause begins a new sitting of a scheduled run.
             extra = (
                 {"sittings": [*self.run_record.sittings, self.clock()]} if self.scheduled else {}
             )
             self._set_state("running", **extra)
 
-    def _worker(
-        self,
-        job: SampleJob,
-        arm_slots: threading.BoundedSemaphore | None,
-        place: CardPlace | None = None,
-        wave: WaveStart | None = None,
-    ) -> None:
-        """Dispatch one job; ``arm_slots`` is the per-arm window, ``None`` in a matched set.
-
-        ``place`` is the job's place in the line for a card and ``wave`` the
-        start of its wave, both made by the set that started it.
-        """
+    def _worker(self, job: SampleJob) -> None:
+        """Dispatch one job of a stream and count it."""
         outcome: SampleOutcome | None = None
         try:
-            outcome = self.dispatch(job, in_started_set=arm_slots is None, place=place, wave=wave)
+            outcome = self.dispatch(job)
             # A job a check stop kept from being sent was not aborted: it is
             # still to do, and the next plan picks it up.
             if outcome.generation is not None or self.control.aborted:
@@ -1522,124 +1512,53 @@ class Orchestrator:
                 message=self.secrets.redact(f"{type(err).__name__}: {err}"),
             )
         finally:
-            if arm_slots is not None:
-                arm_slots.release()
             self._job_done(job, outcome)
 
     # ── one sample ────────────────────────────────────────────────────────
 
-    def dispatch(
-        self,
-        job: SampleJob,
-        *,
-        in_started_set: bool = False,
-        place: CardPlace | None = None,
-        wave: WaveStart | None = None,
-    ) -> SampleOutcome:
+    def dispatch(self, job: SampleJob) -> SampleOutcome:
         """Generate one sample and persist its taints, row, Tier 0 records, flags and score.
 
         Thin and Inspect samples both pass through here, so the result checks
-        and the Breaker see every sample. A host pause holds a job back unless
-        it belongs to a matched set already started (``in_started_set``): the
-        pause is tested before a set starts, and a set in flight finishes. An
-        abort and a check stop hold every job back.
+        and the Breaker see every sample, and the limit on requests in flight
+        holds for both: a request holds a slot of its arm's line. A host
+        pause, an abort and a check stop hold a job back until the moment it
+        is sent; a reply that was sent finishes.
 
-        A reply of a quantum arm is sent only while it holds a card
-        (``cards/schedule.CARD_STREAMS``): it stands in the line of
-        :class:`~qr_llm_evals.runner.control.CardGate` until one is free, and
-        keeps it until the reply has ended and is stored. ``place`` is its
-        place when the caller took one for it (a matched set, in arm order);
-        otherwise it takes the last place now. Whatever is generated for the
-        sample under this call is generated under that one card, also a reply
-        generated in place of one the fallback rule set aside. A reply that
-        draws from no card is held back by the limit on requests in flight
-        and, in a matched set, by its wave.
-
-        ``wave`` is the start of the job's wave in a matched set
-        (``cards/schedule.waves``): no reply of the wave is sent before each
-        of its card-drawing replies holds a card. The wait is recorded on
-        every reply of a wave that stood in line (``card_wait_ms``), also on
-        one that draws from no card.
+        Nothing here waits for another arm or for a card of the entropy
+        server. A sample of a supervised arm waits for its session
+        (``dispatch_hooks.admit``) without a request slot.
         """
-        needs_card = place is not None or self._draws_from_card(job.arm)
-        holds_card = False
-        told_wave = False
-        waited: tuple[bool, float] = (False, 0.0)
-        try:
-            while self._may_go_on():
-                if self.control.paused and not in_started_set:
-                    # A job that is not asking must not keep a card or a place.
-                    if holds_card:
-                        self._card_gate.release()
-                        holds_card = False
-                    if place is not None:
-                        self._card_gate.leave(place)
-                        place = None
-                    self._announce_paused()
-                    if not self._wait_while_paused():
-                        break
-                    self._announce_resumed()
-                if needs_card and not holds_card:
-                    if place is None:
-                        place = self._card_gate.queue(self.perf())
-                    if not self._card_gate.acquire(place, DISPATCH_POLL_S):
+        slots = self._slots[self.line_of(job.arm)]
+        while self._may_go_on():
+            if self.control.paused and not self._hold_while_paused():
+                break
+            if not slots.acquire(timeout=DISPATCH_POLL_S):
+                continue
+            admitted = False
+            outcome = None
+            try:
+                # On its way from the last look at the pause (RunControl.quiet).
+                with self.control.starting():
+                    if self.control.aborted or self.control.paused or self.stopped:
                         continue
-                    holds_card = True
-                    waited = (place.waited, max(0.0, self.perf() - place.queued_at))
-                    place = None
-                    if wave is not None and not told_wave:
-                        # Once for a reply: a card it takes again later (a
-                        # supervised sample that waited for its session) starts
-                        # no wave a second time.
-                        told_wave = True
-                        wave.arrived(waited=waited[0], now=self.perf())
-                if wave is not None and not wave.wait(DISPATCH_POLL_S):
-                    continue
-                if not self._inflight.acquire(timeout=DISPATCH_POLL_S):
-                    continue
-                admitted = False
-                outcome = None
+                    tags = (
+                        self.dispatch_hooks.admit(job)
+                        if self.dispatch_hooks is not None
+                        else self.tagger(job)
+                    )
+                    if tags is not None:
+                        admitted = True
+                        outcome = self._generate(job, tags)
+                        return outcome
+            finally:
                 try:
-                    # On its way from the last look at the pause (RunControl.quiet).
-                    with self.control.starting():
-                        held = self.control.paused and not in_started_set
-                        if self.control.aborted or held or self.stopped:
-                            continue
-                        tags = (
-                            self.dispatch_hooks.admit(job)
-                            if self.dispatch_hooks is not None
-                            else self.tagger(job)
-                        )
-                        if tags is not None:
-                            admitted = True
-                            # A reply that stood in line records at least a
-                            # millisecond; a reply of a wave records the wave's wait.
-                            card_wait_ms = (
-                                wave.wait_ms
-                                if wave is not None
-                                else max(1, round(waited[1] * 1000))
-                                if holds_card and waited[0]
-                                else None
-                            )
-                            outcome = self._generate(job, tags, card_wait_ms=card_wait_ms)
-                            return outcome
+                    if admitted and self.dispatch_hooks is not None:
+                        self.dispatch_hooks.finished(job, outcome)
                 finally:
-                    try:
-                        if admitted and self.dispatch_hooks is not None:
-                            self.dispatch_hooks.finished(job, outcome)
-                    finally:
-                        self._inflight.release()
-                # Not admitted: a supervised sample waits for its session. The
-                # card goes to the next reply in line meanwhile.
-                if holds_card:
-                    self._card_gate.release()
-                    holds_card = False
-                time.sleep(DISPATCH_POLL_S)
-        finally:
-            if holds_card:
-                self._card_gate.release()
-            if place is not None:
-                self._card_gate.leave(place)
+                    slots.release()
+            # Not admitted: a supervised sample waits for its session.
+            time.sleep(DISPATCH_POLL_S)
         return SampleOutcome(finish_reason="abort", completed=False, aborted=True)
 
     @property
@@ -1678,27 +1597,22 @@ class Orchestrator:
             done = self._set_aside_counts(job.arm.id, job.card.id).get(job.sample_ref, 0)
         return min(done + 1, rc.REPLY_ATTEMPTS)
 
-    def _generate(
-        self,
-        job: SampleJob,
-        tags: tuple[GenerationWindow, str | None],
-        *,
-        card_wait_ms: int | None = None,
-    ) -> SampleOutcome:
+    def _generate(self, job: SampleJob, tags: tuple[GenerationWindow, str | None]) -> SampleOutcome:
         """The sample's reply: generated again for as long as the fallback rule sets one aside.
 
-        Only this sample of this arm is generated again, never its matched
-        set, and what decides it is the fallback marks of the reply's token
-        records (``_token_fallback``), never its text or a score. The caller
-        holds the card and the request slot throughout, so a new reply of a
-        quantum arm is no third stream on the cards. A host pause does not
+        Only this sample of this arm is generated again, never another arm's
+        reply to the prompt, and what decides it is the fallback marks of the
+        reply's token records (``_token_fallback``), never its text or a
+        score. The caller holds the request slot throughout and the stream
+        takes no other sample meanwhile, so a new reply adds no stream to the
+        engine or to the cards. A host pause does not
         interrupt it: the sample was started. An abort, a check stop or an
         error elsewhere does, and the sample then has no reply and is planned
         again when the run is resumed.
         """
         attempt = self._next_attempt(job)
         while True:
-            outcome = self._dispatch(job, tags, card_wait_ms=card_wait_ms, attempt=attempt)
+            outcome = self._dispatch(job, tags, attempt=attempt)
             if not outcome.set_aside:
                 return outcome
             if not self._may_go_on():
@@ -1712,7 +1626,6 @@ class Orchestrator:
         job: SampleJob,
         tags: tuple[GenerationWindow, str | None],
         *,
-        card_wait_ms: int | None = None,
         attempt: int = 1,
     ) -> SampleOutcome:
         arm, model, card, ctx = job.arm, job.model, job.card, job.ctx
@@ -1878,7 +1791,6 @@ class Orchestrator:
             qr_seed=qr_seed,
             request_id=str(body.get("request_id") or sample_ref),
             freezes=freezes,
-            card_wait_ms=card_wait_ms,
             attempt=attempt if set_aside or attempt > 1 else None,
             set_aside=True if set_aside else None,
         )

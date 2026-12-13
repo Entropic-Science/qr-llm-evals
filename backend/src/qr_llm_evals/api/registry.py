@@ -19,22 +19,26 @@ Threading: the orchestrator is synchronous and blocks; it runs on a daemon
 thread per run. ``start`` / ``resume`` are the only paths into ``running``
 and both need an explicit host control call (AGENTS.md invariant 6).
 
-One run generates at a time (:meth:`RunRegistry.entering`). The entropy
-server has two cards and a run is planned for both, so a second run that
-generated beside it would wait for its cards and stretch every matched set of
-both. A start or a resume is refused with the id of the run in the way while
-that run sends replies to the engine or may send one without a host action
-(:attr:`LiveRun.generating`). A run that is paused with nothing in flight, or
-that is past its generation (judging, computing), is not in the way. The
-cards themselves are guarded by the backend's one
-:class:`~qr_llm_evals.client.card_gate.CardGate`, whatever this rule lets by.
+One run generates at a time (:meth:`RunRegistry.entering`). A run's streams
+are the limit on requests in flight, half of them for its quantum arms, and
+the draw size of a study is chosen for the quantum streams of one run on the
+entropy server's cards: a second run that generated beside it would slow both
+and could push quantum replies onto the fallback source. A start or a resume is refused with
+the id of the run in the way while that run sends replies to the engine or
+may send one without a host action (:attr:`LiveRun.generating`). A run that
+is paused with nothing in flight, or that is past its generation (judging,
+computing), is not in the way. A readiness check generates on the engine too:
+one made for no run is refused while a run generates or is being started
+(:meth:`RunRegistry.busy`), and a run is not started while such a check
+generates (``api/routes/runs.py``). Nothing else in the harness holds a reply
+back: no reply waits for a card.
 
 ``run.json`` is changed only through ``RunStore.update_run``, here and in the
 orchestrator: each writer changes its own fields on the record as it is on
 disk, so the thread of a run and a host action never undo each other.
 
 Shutdown (:meth:`RunRegistry.close_all`): every run is paused first, so that
-no new matched set starts while the sets in flight finish; after the drain
+no new reply starts while the replies in flight finish; after the drain
 time the work that is left is ended with ``RunControl.shutdown``, which the
 orchestrator stores as ``paused``. A backend that stops never leaves a run
 ``aborted``.
@@ -66,7 +70,7 @@ STARTABLE: frozenset[str] = frozenset({"created", "ready"})
 RESUMABLE: frozenset[str] = frozenset({"paused", "needs_keys", "ready"})
 #: How long a shutdown waits for a run's thread once its work has been ended.
 CLOSE_JOIN_S = 10.0
-#: How often a shutdown looks whether the sets in flight have finished.
+#: How often a shutdown looks whether the replies in flight have finished.
 DRAIN_POLL_S = 0.05
 
 #: The two host actions that lead into ``running``.
@@ -123,9 +127,10 @@ class LiveRun:
     def at_rest(self) -> bool:
         """True when no reply of the run is being generated and none is about to be.
 
-        ``RunControl.quiet``, not the number of streams: a reply of a matched
-        set that waits for a card of the entropy server has no stream yet and
-        is sent a moment later, also while the run is paused.
+        ``RunControl.quiet``, not the number of streams: a reply whose request
+        is being built has no stream yet and is sent a moment later, and so
+        is one generated in place of a reply the fallback rule set aside,
+        also while the run is paused.
         """
         return not self.thread_alive or self.control.quiet
 
@@ -242,8 +247,8 @@ class LiveRun:
         """
         if not self.at_rest:
             raise RunControlError(
-                "replies of this run are still being generated, or wait for a card of the "
-                f"entropy server ({self.control.in_flight_count} in flight); the readiness "
+                "replies of this run are still being generated "
+                f"({self.control.in_flight_count} in flight); the readiness "
                 "check that a resume makes waits for them, so resume when they have finished"
             )
 
@@ -350,7 +355,7 @@ class LiveRun:
                 raise RunControlError("run is already executing")
             orchestrator = factory(self.run_store, self.secrets, self.control, self.bus)
             # What the runner itself would refuse (a limit on requests in flight
-            # below a matched set, for one) is answered here, to the host, and
+            # that leaves the quantum arms no stream, for one) is answered here, to the host, and
             # not found by a thread that nobody waits for.
             refusals: list[str] = getattr(orchestrator, "start_refusals", list)()
             if refusals:
@@ -386,8 +391,8 @@ class LiveRun:
     def begin_close(self) -> None:
         """Shutdown, first step: the run takes no more work; what is in flight goes on.
 
-        A pause is honoured before the next matched set, so a set that has
-        started finishes with all its arms.
+        A pause is honoured before the next reply is sent, so a reply that
+        has started finishes.
         """
         self._closing = True
         if self.thread_alive and not self.control.aborted:
@@ -484,6 +489,20 @@ class RunRegistry:
         """The ids of the runs that generate now (:attr:`LiveRun.generating`), without ``besides``."""
         return [live.run_id for live in self.values() if live is not besides and live.generating]
 
+    def busy(self, *, besides: LiveRun | None = None) -> list[str]:
+        """The runs that generate now or are being started or resumed, without ``besides``.
+
+        What a readiness check must not generate beside: its probes would
+        share the engine and the cards with the run's replies, and the run
+        that is being started is about to send its first.
+        """
+        ids = self.generating(besides=besides)
+        entering = self._entering_id
+        ours = besides is not None and entering == besides.run_id
+        if entering is not None and entering not in ids and not ours:
+            ids.append(entering)
+        return ids
+
     @contextmanager
     def entering(self, live: LiveRun, action: Entry) -> Iterator[None]:
         """Claim the backend for one start or resume of ``live``; refuse beside a generating run.
@@ -510,9 +529,9 @@ class RunRegistry:
             self._entry.release()
 
     def close_all(self, drain_s: float = 0.0) -> None:
-        """Shut every run down: pause them all, wait for the sets in flight, then end them.
+        """Shut every run down: pause them all, wait for the replies in flight, then end them.
 
-        ``drain_s`` is how long the sets that were in flight get to finish
+        ``drain_s`` is how long the replies that were in flight get to finish
         before their streams are cut. All runs share the one wait. A run that
         fails to close is logged and the others are still closed.
         """
@@ -542,9 +561,9 @@ def one_run_at_a_time(run_ids: list[str], action: str) -> str:
     named = ", ".join(run_ids)
     return (
         f"run {named} is generating on this backend, and one run generates at a time: the "
-        "entropy server has two cards and a run is planned for both. Pause that run and wait "
-        f"until its replies in flight have finished, or wait until it has finished generating, "
-        f"then {action} this run"
+        "limit on requests in flight and the draw size are set for the streams of one run. "
+        "Pause that run and wait until its replies in flight have finished, or wait until it "
+        f"has finished generating, then {action} this run"
     )
 
 

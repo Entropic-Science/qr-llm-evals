@@ -31,7 +31,7 @@ from qr_llm_evals.store import RunStore
 from qr_llm_evals.store.frames import append_frame
 from qr_llm_evals.store.schema import ArmReadiness, EntropyHealth, ReadinessReport
 from stub_engine import Reply, StubEngine
-from test_card_gate import designed_study
+from test_lines import designed_study
 
 QRNG, SEEDED = "qrng", "prng_seed_7"
 

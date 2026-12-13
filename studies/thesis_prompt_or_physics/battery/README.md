@@ -82,20 +82,23 @@ a choice costs, not a list anybody registered.
 A reply is a stream. The box measured 13.4 generated tokens a second for each of three
 streams side by side (the canary run of 12 December 2026; readiness measures 15.6 for one
 stream alone). How many streams a study keeps in flight follows from the runner's own
-rules, which the planner reads from `cards/schedule.py`:
+rule, which the planner reads from `cards/schedule.py`:
 
-- The entropy server has two cards, and a reply that draws from a card has one to itself.
-  At most two quantum replies are in flight, whatever else is allowed.
-- **One quantum arm and one control (the smoke):** two matched sets run side by side, each
-  on its own card, so four streams, when the limit on requests in flight is 4 or more.
-- **Three quantum arms and three controls (the full study):** one matched set at a time, in
-  two waves: two quantum arms and two controls, then one of each when a card is free. That
-  is three streams on average, and the set needs a limit of 5 or more.
+- The arms run side by side, and every arm has the same number of streams: the limit on
+  requests in flight divided by the number of arms, rounded down. A stream takes its arm's
+  next reply when its last one has ended. No reply waits for another arm or for a card; the
+  quantum replies share the entropy server's two cards.
+- **One quantum arm and one control (the smoke):** under a limit of 6, three streams each,
+  six in flight; under 16, eight each.
+- **Three quantum arms and three controls (the full study):** under a limit of 6, one
+  stream each; under 12, two each. The study needs a limit of 6 or more.
 
 The limit is `max_inflight` in `priorities.yaml` (`QR_EVALS_MAX_INFLIGHT` on the box;
-`--max-inflight` on the command line). A study whose matched set does not fit under it is
-refused by the planner with the sentence the runner uses. The speed of a stream at four
-and at six streams is not measured yet; the throughput measurement on the box gives it.
+`--max-inflight` on the command line). A study with more arms than the limit carries is
+refused by the planner with the sentence the runner uses. The speed of one stream falls as
+more streams share the engine, so the rate in `priorities.yaml` has to be the one measured
+at the number of streams the study will have; the throughput measurement on the box gives
+it, and until it is entered the running times below are too short.
 
 ### The numbers today
 
@@ -105,10 +108,12 @@ estimate of a reply's length except for the five evals the canary measured):
 
 | File | Arms | Generated | Read | GPU time | Judge calls | Raw bytes read | Draws |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `../smoke.yaml` | 1 + 1 | 4.23 M | 3.56 M | 21.9 h | 4,620 | 65 GB | 4.23 M |
-| `../study.yaml` as the template stands (experiments 1 to 3) | 3 + 3 | 10.24 M | 16.13 M | 70.7 h | 27,000 | 157 GB | 10.24 M |
+| `../smoke.yaml` | 1 + 1 | 4.23 M | 3.56 M | 14.6 h | 4,620 | 65 GB | 4.23 M |
+| `../study.yaml` as the template stands (experiments 1 to 3) | 3 + 3 | 10.24 M | 16.13 M | 35.4 h | 27,000 | 157 GB | 10.24 M |
 
-Every number is an estimate. Three evals with long reasoning (`aime2026`, `gpqa_diamond`,
+Every number is an estimate. The two running times are six streams (three for each arm of
+the smoke, one for each arm of the study) at the speed measured for three streams, so they
+are too short until the speed at six streams is entered. Three evals with long reasoning (`aime2026`, `gpqa_diamond`,
 `livecodebench`) are 0.9 M of the smoke's 2.1 M generated tokens per arm; they run last.
 A draw is one request to the entropy server, one for every generated token of an arm that
 draws there. The entropy server writes a provenance line for every draw and keeps a fixed

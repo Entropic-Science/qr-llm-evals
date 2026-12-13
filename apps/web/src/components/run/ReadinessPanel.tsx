@@ -34,10 +34,27 @@ export function componentLines(components: ReadinessReport["components"]): { sam
   };
 }
 
+/**
+ * The quantum replies the check generated at once (as many as a run of the study has in flight), and how they
+ * were served: by which cards, and whether a token fell back. Nothing for a report without the block.
+ */
+export function quantumLoadLine(load: ReadinessReport["quantum_load"]): string | null {
+  if (load === null || load === undefined) return null;
+  const cards = Object.entries(load.cards ?? {});
+  const served = cards.length > 0
+    ? `; served by ${cards.map(([card, replies]) => `${card} (${replies})`).join(" and ")}`
+    : "; the cards that served them were not read";
+  const tokens = load.tokens ?? 0;
+  const fallen = load.fallback_tokens ?? 0;
+  const fallback = tokens > 0 ? `; ${fallen} of ${tokens} tokens fell back` : "";
+  return `${load.streams} at once, ${load.completed} completed${served}${fallback}`;
+}
+
 export function ReadinessPanel({ readiness, tier0Source, determinismTier }: { readiness: ReadinessReport | null | undefined; tier0Source: string | null | undefined; determinismTier: string | null | undefined }) {
   const arms = Object.entries(readiness?.arms ?? {});
   const missing = readiness?.prerequisites ?? [];
   const components = componentLines(readiness?.components);
+  const quantumLoad = quantumLoadLine(readiness?.quantum_load);
   return <section className="run-panel readiness-panel" aria-labelledby="readiness-title">
     <header className="run-section-heading"><div><p className="eyebrow">Instrument check</p><h2 id="readiness-title">Readiness &amp; provenance</h2></div><Badge tone={readiness?.equivalence_ok ? "positive" : "warning"}>{readiness ? (readiness.equivalence_ok ? "Equivalent" : "Check failed") : "Unavailable"}</Badge></header>
     <dl className="readiness-ledger">
@@ -49,6 +66,7 @@ export function ReadinessPanel({ readiness, tier0Source, determinismTier }: { re
         <div><dt>Sampler (qr-sampler)</dt><dd><code>{components.sampler}</code></dd></div>
         <div><dt>Entropy server (Qbert0G)</dt><dd><code>{components.server}</code></dd></div>
       </> : null}
+      {quantumLoad ? <div><dt>Quantum replies in flight, as in a run</dt><dd>{quantumLoad}</dd></div> : null}
     </dl>
     {(readiness?.warnings ?? []).map((warning) => <p key={warning} className="run-alert run-alert--warning" role="note">{warning}</p>)}
     {(readiness?.checks?.length ?? 0) > 0 && <ul className="readiness-arms readiness-checks" aria-label="Entropy server route checks">{readiness?.checks?.map((check, i) => <li key={`${check.name}-${check.arm_id}-${i}`}><code>{check.arm_id}</code><span>{CHECK_LABELS[check.name] ?? check.name}: {check.ok ? "passed" : "failed"} — {check.detail}</span></li>)}</ul>}

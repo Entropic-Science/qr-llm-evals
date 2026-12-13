@@ -627,11 +627,15 @@ export interface Run {
    */
   checks_version?: number | null;
   /**
-   * Version of the interleaved schedule (cards/schedule.py) the run started under: its samples are generated in matched sets, in the order fixed by the config and plan hashes. Empty for a run started before the schedule; such a run keeps the per-arm loops when resumed.
+   * Version of the schedule (cards/schedule.py) the run started under. Every version generates the matched sets of an eval in the order fixed by the config and plan hashes. Under 2 the arms run side by side, each through that order on its own streams; under 1 the arms of a set were started together and a set had ended before the next began. Empty for a run started before the schedule; such a run keeps the order of its plan when resumed.
    */
   schedule_version?: number | null;
   /**
-   * When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets completed in more than one sitting. Empty for a run without a schedule_version.
+   * The schedule version the run went on under, when it was resumed under another version than it started under (schedule_version). Its replies were then not all sent by one rule; the order of the sets is the same. Empty for a run that was generated under one version.
+   */
+  resumed_under?: number | null;
+  /**
+   * When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets whose replies were generated in more than one sitting. Empty for a run without a schedule_version.
    */
   sittings?: string[];
   /**
@@ -693,6 +697,10 @@ export interface ReadinessReport {
    * The versions of the sampler and of the entropy server the check ran against. Absent on a report made before the harness read them.
    */
   components?: Components | null;
+  /**
+   * The quantum replies the check generated at once, as many as a run of the study has in flight, and the cards that served them. Absent for a study without a quantum arm on the engine, where the load was not measured, and on a report made before the harness recorded it.
+   */
+  quantum_load?: QuantumLoad | null;
 }
 /**
  * Snapshot of ``GET /health/entropy`` (spec §2.7 step 1).
@@ -798,6 +806,41 @@ export interface Components {
    * The entropy server's contract level; 2 is the draw context of a reply.
    */
   entropy_api_level?: number | null;
+}
+/**
+ * The quantum replies a readiness check generated at once, and how they were served.
+ *
+ * As many as a run of the study has in flight on its quantum arms: the
+ * study's quantum arms times the streams of an arm under the limit on
+ * requests in flight (``cards/schedule.arm_streams``), at the study's draw
+ * size. They run beside the seeded replays of the determinism step.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "QuantumLoad".
+ */
+export interface QuantumLoad {
+  /**
+   * Quantum replies generated at the same time.
+   */
+  streams: number;
+  /**
+   * How many of them completed.
+   */
+  completed: number;
+  /**
+   * Per card of the entropy server, how many of the replies it served, read from their token logs. Empty when the engine's token log was not read.
+   */
+  cards?: {
+    [k: string]: number | undefined;
+  };
+  /**
+   * Token rows of those logs that say where they were drawn.
+   */
+  tokens?: number;
+  /**
+   * How many of those tokens the engine drew from its fallback source.
+   */
+  fallback_tokens?: number;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -946,7 +989,7 @@ export interface GenerationRow {
    */
   freezes?: Freezes | null;
   /**
-   * Milliseconds the reply stood in line for a free card of the entropy server (cards/schedule.CARD_STREAMS); at least 1. In a matched set it is the wait of the reply's wave (cards/schedule.waves), from the moment the set was started to the moment the wave was sent, and every reply of a wave that waited carries it, also one that draws from no card: a control of a late wave starts with its quantum arm. Outside a matched set it is a card-drawing reply's own wait. `timing.started` is the moment after the wait. Absent when the reply, or its wave, did not wait.
+   * No longer written. On a row of a run under schedule version 1: milliseconds the reply, or its wave of a matched set, stood in line for a free card of the entropy server, when at most two replies of quantum arms were in flight. Since version 2 no reply waits for a card and no row carries the field.
    */
   card_wait_ms?: number | null;
   /**
@@ -1834,11 +1877,15 @@ export interface PublicRun {
    */
   checks_version?: number | null;
   /**
-   * Version of the interleaved schedule (cards/schedule.py) the run started under: its samples are generated in matched sets, in the order fixed by the config and plan hashes. Empty for a run started before the schedule; such a run keeps the per-arm loops when resumed.
+   * Version of the schedule (cards/schedule.py) the run started under. Every version generates the matched sets of an eval in the order fixed by the config and plan hashes. Under 2 the arms run side by side, each through that order on its own streams; under 1 the arms of a set were started together and a set had ended before the next began. Empty for a run started before the schedule; such a run keeps the order of its plan when resumed.
    */
   schedule_version?: number | null;
   /**
-   * When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets completed in more than one sitting. Empty for a run without a schedule_version.
+   * The schedule version the run went on under, when it was resumed under another version than it started under (schedule_version). Its replies were then not all sent by one rule; the order of the sets is the same. Empty for a run that was generated under one version.
+   */
+  resumed_under?: number | null;
+  /**
+   * When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets whose replies were generated in more than one sitting. Empty for a run without a schedule_version.
    */
   sittings?: string[];
   /**
@@ -2720,7 +2767,13 @@ export interface CellHealth {
  * via the `definition` "Caution".
  */
 export interface Caution {
-  kind: "flag_share" | "run_not_complete" | "open_halt" | "reader_versions" | "unreadable_lines";
+  kind:
+    | "flag_share"
+    | "run_not_complete"
+    | "open_halt"
+    | "reader_versions"
+    | "unreadable_lines"
+    | "schedule_versions";
   /**
    * The caution as one complete sentence.
    */

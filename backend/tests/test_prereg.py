@@ -891,13 +891,19 @@ def test_designed_document_says_what_the_design_cannot_conclude() -> None:
     assert "verdict 4 cannot occur" not in document
     assert "tests on pooled tokens" not in _section(document, "Sample size")
 
-    # The arms are interleaved, except on an Inspect eval, and the document says what that
-    # leaves open.
+    # The arms are not interleaved in time, and the document says what that leaves open.
     limits = _section(render(designed()), "Validity limits")
-    assert "the arms are interleaved in matched sets" in limits
-    assert "Evals that run through Inspect are not interleaved, so for them a drift" in limits
-    # What the waves do and what the check of replicate arms cannot see.
-    assert "is sent in waves that hold both sources alike" in limits
+    assert "The arms are not interleaved in time: they run side by side" in limits
+    assert "generated near each other but not together" in limits
+    assert (
+        "A slow change of the engine or of the entropy source during the run is therefore "
+        "not cancelled within a matched set by design"
+    ) in limits
+    assert "is not separated from the difference between the sources" in limits
+    assert "What limits this is stated under Schedule; it is not tested." in limits
+    for gone in ("interleaved in matched sets", "waves", "card-drawing replies at a time"):
+        assert gone not in limits, gone
+    # What the check of replicate arms cannot see.
     assert "it does not see a cause that acts on every arm of a source alike" in limits
     # A study without a positive control says what that leaves unproven.
     assert (
@@ -992,8 +998,13 @@ def test_designed_document_states_the_control_floor_and_the_way_out() -> None:
     assert "counts the told cells of a seeded run as one value" in sizes
 
 
+def _without_key(schedule_text: str) -> str:
+    """The Schedule section without the study's own schedule key."""
+    return re.sub(r"for this study it is `[0-9a-f]{64}`", "", schedule_text)
+
+
 def test_designed_document_of_three_quantum_arms_and_three_controls() -> None:
-    """The shape of the full study: one comparison of six arms, one check, two waves."""
+    """The shape of the full study: one comparison of six arms, one check, arms side by side."""
     config = design_case("three_quantum_arms")
     document = render(config)
     hypotheses = _section(document, "Hypotheses")
@@ -1020,22 +1031,41 @@ def test_designed_document_of_three_quantum_arms_and_three_controls() -> None:
     # The told cell is part of a control's seed, and the bound says so with both sides alike.
     assert "the variance bound counts them alike on both sides" in sizes
     assert "(range / 2) · √(1 / (k · told cells · q) + 1 / (k · told cells · c))" in sizes
-    # The schedule: two cards, three quantum arms, two waves that hold both sources alike.
+    # The schedule: six arms side by side, the same number of streams each, cards shared.
     schedule_text = _section(document, "Schedule")
-    assert (
-        "At most 2 replies of quantum arms are therefore in flight at any moment" in schedule_text
+    assert schedule_text.startswith(
+        "The arms of this study are not interleaved in time. They run side by side: every arm "
+        "takes the samples of an eval in the same registered order (below), one after the "
+        "other, on its own streams."
     )
     assert (
-        "A matched set of the unsupervised arms of this study has 3 quantum arms, more than "
-        "there are cards, so it is sent in waves."
+        "Every arm has the same number of streams, which is the harness's limit on requests "
+        "in flight divided by the number of arms that generate, rounded down"
     ) in schedule_text
-    assert "2 quantum arms and 2 other arms, then 1 quantum arm and 1 other arm." in schedule_text
+    assert "No reply waits for a reply of another arm." in schedule_text
+    assert "It is the unit of the analysis" in schedule_text
+    assert "and it is not a unit of time" in schedule_text
     assert (
-        "A late start is as frequent among the other arms as among the quantum arms (1 of 3 "
-        "and 1 of 3 in every set)"
+        "Replies of quantum arms share the cards of the entropy server. The harness holds no "
+        "reply back for a card."
     ) in schedule_text
-    assert "a control arm of a later wave starts with the quantum arm of its wave" in schedule_text
-    assert "the share of replies that were sent in a later wave" in schedule_text
+    # The limit of validity of decision point 6, with what limits it.
+    assert (
+        "A slow change of the engine or of a card during the run is therefore not cancelled "
+        "within a set by design, and an arm that generates more slowly falls behind the others"
+    ) in schedule_text
+    assert (
+        "the random draws of a seeded control are fixed by its seed, whatever the load or the "
+        "hour; and every draw of a quantum arm on the conditioned path is AES-conditioned."
+    ) in schedule_text
+    assert "This is a limit of validity. It is not tested" in schedule_text
+    assert "per arm the largest number of its replies in flight at one moment" in schedule_text
+    assert "the difference between the mean start of its quantum arms and of its other arms" in (
+        schedule_text
+    )
+    # Nothing of the set dispatch is left in the document.
+    for gone in ("wave", "started together", "card of its own", "At most 2 replies"):
+        assert gone not in document, gone
     # The plan in the document is the plan that is executed.
     plan = StatisticalPlan.from_config(config, load_cards())
     assert plan.comparison_version == 2 and '"comparison_version":2' in document
@@ -1068,11 +1098,14 @@ def test_designed_document_of_one_quantum_arm_and_one_control_says_it_confirms_n
         == 3
     )
     assert "Empty: no comparison of this study has two arms of one source" in document
-    # No check, so no floor for one is stated; and no wave, with one quantum arm in a set.
+    # No check, so no floor for one is stated. The schedule says the same as for any study:
+    # it depends on no number of arms.
     assert "The check of replicate arms has a floor of its own" not in document
     schedule_text = _section(document, "Schedule")
-    assert "No matched set of this study has more than 2 quantum arms" in schedule_text
-    assert "is sent in waves. A wave" not in schedule_text
+    assert "The arms of this study are not interleaved in time." in schedule_text
+    assert _without_key(schedule_text) == _without_key(
+        _section(render(design_case("three_quantum_arms")), "Schedule")
+    )
     # A study with replicate arms says none of this.
     assert "can confirm nothing" not in render(designed())
 
@@ -1087,13 +1120,27 @@ def test_designed_document_of_three_quantum_arms_and_one_control() -> None:
         "a difference that comes from the seed of its one control is not separated from the "
         "difference between the sources.\n"
     ) in rules
-    # One control cannot be split like three quantum arms, and the document says what follows.
+    # Three quantum arms and one control run side by side like any arms: four lines, the
+    # same number of streams each.
     schedule_text = _section(document, "Schedule")
-    assert "2 quantum arms and 1 other arm, then 1 quantum arm." in schedule_text
-    assert "In every set 1 of the 3 quantum arms and 0 of the 1 other arm start late." in (
-        schedule_text
-    )
-    assert "is not separated from the difference between the sources" in schedule_text
+    assert "Every arm has the same number of streams" in schedule_text
+    assert "start late" not in schedule_text
+
+
+def test_the_schedule_names_the_conditioning_only_where_the_study_has_it() -> None:
+    limit = "; and every draw of a quantum arm on the conditioned path is AES-conditioned."
+    assert limit in _section(render(designed()), "Schedule")
+    data = designed_data()
+    data.pop("conditioning")
+    for arm in data["arms"]:
+        arm.pop("entropy", None)
+    try:
+        without = StudyConfig.model_validate(data)
+    except ValueError:
+        pytest.skip("the designed fixture cannot be read without its conditioning block")
+    plain = _section(render(without), "Schedule")
+    assert limit not in plain
+    assert "are fixed by its seed, whatever the load or the hour. This is a limit" in plain
 
 
 def test_designed_document_prints_the_discard_of_the_study_s_own_block() -> None:

@@ -909,7 +909,7 @@ class Renderer:
             **_design_context(config, plan, self.cards, tier0, report is not None),
         )
         markdown = normalize_lf(markdown)
-        added = registered_rules_section(config)
+        added = registered_rules_section(config, plan, self.cards)
         if added:
             # Before the hashes, so that the document still ends with its frozen inputs.
             head, heading, tail = markdown.rpartition(_HASHES_HEADING)

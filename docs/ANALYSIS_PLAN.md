@@ -129,10 +129,10 @@ included.
 
 Readiness is supplied evidence, not authenticated by a public render request.
 No engine logs means no T0-a or T4-l and only raw-logprob T0-c endpoints.
-Forward-pass nondeterminism, temporal confounding (made smaller, not removed,
-by the interleaved schedule below; on an eval that runs through Inspect not
-made smaller at all), evaluation awareness, priming, judge/embedding bias and
-observer selection remain validity limits. None of
+Forward-pass nondeterminism, temporal confounding (limited, not removed, by
+running the arms side by side through one registered order, see "The
+schedule: arms side by side" below), evaluation awareness, priming,
+judge/embedding bias and observer selection remain validity limits. None of
 these tests by itself establishes consciousness or a causal observer mechanism.
 
 ## Designed studies
@@ -950,19 +950,12 @@ above the fewest that put this below α / F.
 | 1 + 3 | 4 | 4 | 6 | 5 |
 | 3 + 3 | 20 | 2 | 36 | 4 |
 
-**A late start is balanced by design and is not corrected.** The entropy
-server has two quantum cards and a reply that draws from a card has one of
-its own, so a matched set with three quantum arms cannot start all its
-replies at once. If only quantum replies waited, a difference that comes
-from starting later would be counted as a difference between the sources.
-So a set is sent in waves that hold both sources alike ("The interleaved
-schedule"): a late start is as frequent among the controls as among the
-quantum arms, and which arms are late follows the registered order. The
-analysis therefore has no table of results without the late replies and no
-test of the wait. `schedule_times` shows, for each arm and each side, the
-share of replies in a later wave and how long after the first reply of
-their set the replies started, so that a reader can see that the run kept
-to it.
+**When a reply was generated is reported and is not corrected for.** The
+arms run side by side and nothing couples the replies of a matched set in
+time ("The schedule: arms side by side"). The analysis therefore has no
+table of results by the time of a reply and no test of it. `schedule_times`
+shows how far apart the replies of a set were generated, over the arms and
+between the two sources, so that a reader can judge it.
 
 **The entropy a study registers.** The pre-registration prints the
 conditioning from the study's own block: with `discard_bits: 88` it states
@@ -970,57 +963,41 @@ that 40 of every 128 bits (5 bytes of each 16-byte block) are served and 88
 are discarded, and the raw bytes read for one token. No number is written
 into the template.
 
-### The interleaved schedule
+### The schedule: arms side by side
 
-Every run started since the schedule was built (its `run.json` has
-`schedule_version: 1`) generates each eval on the harness's own runner in
-matched sets, in every study, with or without a design block. A matched set
-is one prompt, one repetition and one told condition of an eval, on every
-arm that has it and shares its observer mode: `set_id =
-prompt_id/epoch[/told]`. Supervised and unsupervised arms form separate sets,
-because a supervised sample waits for an observer's session and an
-unsupervised arm in its set would wait with it; every contrast is formed
-within one observer mode, so each mode is interleaved on its own, in the same
-order. The arms of a set are started together, without waiting between them,
-and share the engine's batch, the entropy server's load and the moment, with
-one exception that the two cards of the entropy server make.
+**The arms are not interleaved in time.** Every run started since this rule
+(its `run.json` has `schedule_version: 2`) sends the arms side by side, in
+every study, with or without a design block. Each arm has its own line of
+samples and its own streams. A stream takes its arm's next sample when its
+last one has ended, and no reply waits for a reply of another arm.
 
-**At most two card-drawing replies are in flight at any moment, each on a card
-of its own, over every run of a backend** (`CARD_STREAMS` in
-`.\backend\src\qr_llm_evals\cards\schedule.py`, a constant of the harness that
-no study, eval or environment setting changes). A reply of a quantum arm
-holds a card from the moment it is sent to the moment it has finished; a
-reply that draws from no card is limited only by what the engine carries.
+A matched set is one prompt, one repetition and one told condition of an
+eval, on every arm that has it: `set_id = prompt_id/epoch[/told]`. **It is
+the unit of the analysis and not a unit of time.** The registered tests
+compare the arms within a set; the runner does not start the arms of a set
+together. Every arm walks the sets of an eval in the same registered order
+at the same time, so the replies of a set are generated near each other, and
+the time report below shows how near.
 
-**A set with more quantum arms than cards is sent in waves** (`waves` in the
-same module, which the runner and the time report both call). A wave holds
-two quantum arms, taken in the set's arm order, and the same share of the
-set's other arms, also in that order: after each wave the number of other
-arms sent is the nearest whole number to others × quantum arms sent / quantum
-arms. Three quantum arms and three controls go out as two quantum arms and
-two controls, then one of each. The requests of a wave go out together when
-every card-drawing reply of the wave has its card, so a control of a later
-wave starts with the quantum arm of its wave and not with the first wave.
-The arm order is the schedule's own and differs from set to set, so which
-arms are late is fixed by the registered hashes, and in a set of three and
-three each quantum arm and each control is late in about a third of the
-sets. A set with one or two quantum arms is one wave. Where the other arms
-are too few to split alike (three quantum arms and one control), the split
-is the nearest one, a late start is then more frequent on the quantum side,
-and the pre-registration says so. The first wave waits as a whole too when a
-card is busy at the start of a set. Each reply of a wave that waited
-records the wait in its row (`card_wait_ms`, in milliseconds, one value for
-the wave; absent when the wave did not wait), and `timing.started` is the
-moment after the wait.
+**Every arm has the same number of streams**: the limit on requests in
+flight (`QR_EVALS_MAX_INFLIGHT`) divided by the number of arms that
+generate, rounded down (`arm_streams` in
+`.\backend\src\qr_llm_evals\cards\schedule.py`). One quantum arm and one
+control under a limit of 16 have 8 streams each; three and three under 12
+have 2 each. The two sources therefore put the same number of requests on
+the engine at any moment. A run is not started under a limit below one
+stream for each arm, because its arms could not run side by side. What the
+division leaves over is not used.
 
-A matched set needs, at its busiest moment, one request in flight
-for each arm that draws from no card and one for each quantum arm up to two. A run is
-not started under a limit on requests in flight (`QR_EVALS_MAX_INFLIGHT`)
-below that, because its arms could not start together. Within the limit, as
-many sets of an observer mode run at once as it carries, and no more than the
-cards serve: a study with one quantum arm runs two sets at once, each on its
-own card, and a study with two or more runs one, so that no set is started
-while all its quantum arms would wait.
+**Replies of quantum arms share the cards of the entropy server.** The
+harness holds no reply back for a card. The entropy server gives a new reply
+the card that serves the fewest replies at that moment and serves the whole
+reply from that card; the card is stored with the reply
+(`provenance.entropy_devices`). How many quantum replies the cards carry at
+a draw size without a fallback token is measured before a study
+(`.\docs\SETUP_GUIDE.md`), the readiness check tries that load before every
+start, and a reply with too many fallback tokens is generated again ("The
+fallback rule").
 
 The order is a function of two registered hashes
 (`.\backend\src\qr_llm_evals\cards\schedule.py`):
@@ -1034,15 +1011,47 @@ arm order    = ascending sha256(schedule_key + ":" + card_id + ":" + set_id + ":
 Each hash is the lower-case hexadecimal digest of the UTF-8 text; the plan
 hash is the one the frozen pre-registration states. No random number
 generator is used, and nothing is added to the study or its plan, so no hash
-of any study moves. The evals run in study order; an eval whose prompts are
-built from other arms' replies runs in its own phase after the evals it
-reads and is interleaved the same way there. Pause, abort and a check stop
-are tested before a set is started; sets in flight finish. A resumed run
-plans again from the store, follows the same order and starts the missing
-arms of a set it left half done. A run started before the schedule has no
-`schedule_version` and keeps the per-arm loops when it is resumed. Evals that
-run through Inspect are dispatched by Inspect, one arm after another, and are
-not interleaved.
+of any study moves. The evals run in study order, and an arm begins the next
+eval when it is through the one before, whether or not the other arms are.
+Within an eval every arm takes the sets in the set order. The arm order is
+the order in which the judge takes the replies of a set; generation does not
+use it. An eval whose prompts are built from other arms' replies begins when
+every arm is through the evals it reads, and is generated the same way. A
+sample of a supervised arm waits for an observer's session and holds back no
+other arm. A pause, an abort and a check stop are tested before a reply is
+sent; replies in flight finish (an abort closes them). A resumed run plans
+again from the store and goes on in the same order with the samples that
+have no completed reply. Evals that run through Inspect are dispatched by
+Inspect, one sample at a time on each arm and in Inspect's own order of the
+dataset, with the arms side by side.
+
+**What this does not hold equal, and what limits it.** The replies of a
+matched set do not share a moment, the engine's batch or the load of the
+entropy server. A slow change of the engine or of a card during a run is
+therefore not cancelled within a set by design, and an arm that generates
+more slowly falls behind the others as the run goes on. Three things limit
+it: all arms run at the same time through the same order, each with the same
+number of streams; the random draws of a seeded control are fixed by its
+seed, whatever the load or the hour; and in a study with AES conditioning
+every draw of a quantum arm on the conditioned path is conditioned. This is
+a limit of validity that the pre-registration states. It is not tested, and
+no result is corrected for it.
+
+**Versions.** `schedule_version` of a run names the rule its replies were
+sent by. The order above is the same in both, which is why the key's prefix
+still says `1`.
+
+| Version | How the replies were sent |
+|---|---|
+| 1 | An eval was generated set by set. The arms of a set were started together, a set with more quantum arms than the entropy server has cards was sent in waves, and a set had ended before the next took its place. At most two replies of quantum arms were in flight, each on a card of its own. A row of such a run may carry `card_wait_ms`, the time its wave stood in line for a card. |
+| 2 | The arms run side by side, as described here. No row carries `card_wait_ms`. |
+
+A run that started under version 1 and is resumed goes on under version 2,
+in the same order of sets. It keeps `schedule_version: 1`, records
+`resumed_under: 2`, and its health summary carries a caution that says its
+replies were not all sent by one rule. A run started before the schedule has
+no `schedule_version` and keeps the order of its plan (item, repetition, told
+condition) when it is resumed; its arms run side by side as they always did.
 
 **Judging follows the same order.** After generation, the replies of a judged
 eval on the harness's own runner are judged matched set by matched set: the
@@ -1058,8 +1067,8 @@ every earlier one, so the stored order, the flags and the stop rules are the
 same whatever the number is. A resumed run judges what is missing in the same
 order, and so does a run that was started before the schedule: its judge
 order is computed from its two hashes like any other. An eval that runs
-through Inspect is graded by Inspect while it is generated, one arm after
-another.
+through Inspect is graded by Inspect while it is generated, on every arm at
+once.
 
 The judge is sent the study's `judge` block and nothing else: the model id,
 the output limit, the thinking setting and, only when the study sets one, a
@@ -1085,20 +1094,22 @@ what a reply says.
 
 The analysis of a run with a `schedule_version` writes the descriptive table
 `schedule_times` (`.\backend\src\qr_llm_evals\analysis\schedule_report.py`)
-from the completed generation rows: per arm and eval the first, median and
-last start; per pair of arms the mean and the largest difference of start
-times within a set; the share of sets whose arms were all in flight at one
-moment; the sets completed in more than one sitting (`run.json` records
-when each sitting began); and the late starts (`late`). For each arm and for
-each side (the quantum arms, and the arms that draw from no card) that block
-gives the share of replies the registered order put in a later wave, and
-the median, the 90th percentile and the largest time between the first
-reply of a set and the start of a reply: of all replies, and of those of a
-later wave. The shares are equal by construction; the times are measured,
-and they show whether the run kept to it. A set completed in more than one
-sitting is left out of the times. `card_waits` lists per arm the replies
-whose wave waited and for how long. The results page shows the table. It
-tests nothing, excludes nothing and corrects no result, and a run without a
+from the times stored with the completed generation rows:
+
+| Block | What it gives |
+|---|---|
+| `by_arm` | Per arm and eval: the first, median and last start of a sample, and the end of the last one. |
+| `in_flight` | Per arm: the largest number of its replies in flight at one moment, which is the number of streams it had. |
+| `pairs` | Per pair of arms: the mean and the largest difference of their start times within a set. |
+| `spread.arms` | Over the sets: the time between the earliest and the latest start of a set's arms (median, 90th percentile, largest). |
+| `spread.sources` | Over the sets: the mean start of a set's quantum arms minus the mean start of its other arms. The size of that difference (median, 90th percentile, largest) and its mean with its sign (`mean_quantum_later_s`, positive when the quantum arms started later), overall and for each eval. The rows by eval show whether one source fell behind as the run went. |
+| `overlap` | How many sets had all their arms in flight at one moment, and how many had at least two. |
+| `n_split_sets`, `split_sets` | The sets whose replies were generated in more than one sitting (`run.json` records when each sitting began); the first 100 are listed. Their replies are apart because the run was paused or stopped between them, so they are counted and left out of `pairs` and `spread`. |
+
+`schedule_version` and `resumed_under` say by which rule the replies were
+sent. The results page shows the table. Every number in it is an estimate
+that describes the run: it carries no p-value and no verdict, it tests
+nothing, excludes nothing and corrects no result. A run without a
 `schedule_version` has no such table.
 
 ### Freezes
@@ -1257,10 +1268,12 @@ them.
 - **The result checks have limits of their own.** What they do not detect
   and what was not built is listed under "Result checks" ("What the checks
   do not do").
-- **Evals that run through Inspect are not interleaved.** Inspect
-  dispatches their samples one arm after another, so on those evals a drift
-  of the engine or of the entropy source during the run is not separated
-  from the difference between the sources ("The interleaved schedule").
+- **The arms are not interleaved in time.** They run side by side through
+  one registered order, so a drift of the engine or of the entropy source
+  during a run is not cancelled within a matched set by design, and it is
+  not separated from the difference between the sources ("The schedule: arms
+  side by side"). An eval that runs through Inspect follows Inspect's order
+  of the dataset, not the registered one.
 - **No replay control arm.** The negative control is the check of replicate
   arms (two seeds of a control, two quantum arms), not a replay of the same
   seed.
@@ -1268,12 +1281,12 @@ them.
   the quantum arms of a comparison with all its controls, and the negative
   control is one check over all the pairs of replicate arms. The gap of a
   pair is an estimate with its interval.
-- **No correction for a late start.** A reply of a later wave starts later
-  than the first replies of its set. The waves balance that over the sources;
-  the analysis reports the times and has no result without the late replies.
+- **No correction for when a reply was generated.** The analysis reports the
+  times (`schedule_times`) and has no result that leaves replies out or
+  adjusts a value because of them.
 - **The check of replicate arms does not see a common cause.** It compares
-  arms that ran within the same matched sets, so something that acts on
-  every arm of a source alike passes it.
+  arms of the same source with each other, so something that acts on every
+  arm of a source alike passes it.
 - **No registration lock.** The harness freezes a study at launch and hashes
   its pre-registration, but it has no step that locks or timestamps a
   registration. Publishing the document before the full run is the
@@ -1739,9 +1752,9 @@ file. A sample's first reply that was kept has no `attempt`. A kept reply with
 fallback tokens has `provenance.fallback_share` and `quantum: false`.
 
 **When it happens.** At once, inside the run: the sample is generated again
-under the card and the request slot its first reply held, so a reply
-generated again on a quantum arm is never a third stream on the two cards.
-The other arms' replies of the matched set are complete and stay. A host
+on the stream and under the request slot its first reply held, so a reply
+that is generated again adds no stream to the engine or to the cards. The
+other arms' replies of the matched set are not touched. A host
 pause does not interrupt it. An abort, a check stop or a backend that stops
 does: the sample then has no reply and is generated when the run is resumed,
 and the replies that were set aside before still count, so a sample never
@@ -2109,10 +2122,10 @@ And the following is not built:
   without a `design` and without a `conditioning` block does not go by the
   rule. The rule does not look for a reason: it does not ask why the engine
   fell back.
-- The harness holds back only what it sends. Every run of one backend and its
-  readiness check share one gate for the two cards, and one run generates at
-  a time. A second backend on the same machine and the people who chat on the
-  shared engine draw from the same cards and are not held back by it.
+- The harness holds back only what it sends. One run generates at a time on
+  a backend, and a readiness check is not made beside it. A second backend on
+  the same machine and the people who chat on the shared engine draw from the
+  same cards and are not held back by it.
 - The name of the entropy source in the engine's token log is not compared
   with the source of the arm. A token record is read for whether it says the
   engine fell back and for whether its draw lies in its bracket, and for

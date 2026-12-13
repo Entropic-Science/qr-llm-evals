@@ -68,16 +68,20 @@ min-p, without the top-p cut of Study 1. The cut was added to the chat because
 raw quantum draws were skewed; with uniform numbers it only removed real
 choices.
 
-**The two cards.** The entropy server has two cards, and a reply that draws
-from a card has one to itself. The arms are interleaved: one prompt runs on
-every arm as a matched set, in an order fixed by the registered hashes. A set
-of this study is sent in two waves: two quantum arms and two controls, then
-one of each when a card is free. Which arms are in the late wave follows the
-registered order and differs from set to set, so a late start is as frequent
-on one side as on the other (`docs/ANALYSIS_PLAN.md`, "The interleaved
-schedule"). The backend must allow five requests in flight for it
-(`QR_EVALS_MAX_INFLIGHT`); the runner refuses the study below that, and
-readiness says so.
+**How the arms are sent.** The arms are not interleaved in time. They run side
+by side: every arm takes the prompts of an eval in the same order, which the
+registered hashes fix, on its own streams, and every arm has the same number
+of streams (the limit on requests in flight, `QR_EVALS_MAX_INFLIGHT`, divided
+by the six arms). No reply waits for another arm, and the quantum replies
+share the entropy server's two cards. The replies to a prompt are therefore
+generated near each other but not together, and a slow change of the engine
+or of a card during the run is not cancelled within a prompt by design; the
+time report of the analysis shows how far apart they were
+(`docs/ANALYSIS_PLAN.md`, "The schedule: arms side by side"). The matched set
+(one prompt, one repetition, one told cell on every arm) is the unit of the
+analysis only. The backend must allow six requests in flight for the study,
+one stream for each arm; the runner refuses it below that, and readiness
+says so.
 
 ## Sizes of the template
 
@@ -104,8 +108,8 @@ for six arms. The judge runs on the launching account's own Anthropic key,
 which must be given at launch; a launch without it is refused.
 
 The cost planner prices any study file, with the running time that follows
-from the two cards (`battery/README.md` has the numbers and how they are
-computed):
+from the streams of its arms (`battery/README.md` has the numbers and how
+they are computed):
 
 ```bash
 python studies/thesis_prompt_or_physics/battery/plan_costs.py estimate \
@@ -379,16 +383,16 @@ These steps need the box. A researcher does not do them.
    measured min-entropy is about 89 bits on both cards, which is why the
    discard is 88.
 3. **The throughput measurement.** It measures whether the cards slow the
-   engine at the registered conditioning and draw size, with two replies
-   drawing at once, each from its own card, and names the largest draw size
-   that passes. The draw size registered in `conditioning.draw_bytes` must be
+   engine at the registered conditioning and draw size, with as many quantum
+   replies drawing at once as the study has in flight, sharing the two cards,
+   and names the largest draw size that passes without a fallback token. The draw size registered in `conditioning.draw_bytes` must be
    one that passed.
 4. **The box's settings.** qr-sampler's `QR_TOKEN_LOG_DIR` and the harness's
    `QR_EVALS_TOKEN_LOG_DIR` are the same directory (without the token log H0
    and H4 are unavailable, and the server refuses a study with a quantum arm);
-   `QR_EVALS_MAX_INFLIGHT` is 5 or more; the entropy server's provenance log
-   holds more draws than the study makes (`docs/SETUP_GUIDE.md`, "One
-   generating run at a time, and the two cards").
+   `QR_EVALS_MAX_INFLIGHT` is 6 or more, one stream for each arm; the entropy
+   server's provenance log holds more draws than the study makes
+   (`docs/SETUP_GUIDE.md`, "One generating run at a time").
 5. **No second backend generates beside a study**, and the chat is quiet if
    that can be chosen.
 
@@ -429,8 +433,8 @@ difference: `observer_mode: supervised` on the quantum and same-route control
 arms, and the `supervised:` block those sessions need. Prompts, arms, envelope,
 conditioning, draw size, schedule rule, judge, analysis and decision constants
 stay the same. The arms take the same route, so an observer cannot tell a
-quantum arm from a control by speed, and the interleaved order tells them
-nothing either.
+quantum arm from a control by speed, and every arm walks the prompts in the
+same registered order, which tells them nothing either.
 
 The comparison of the two studies is registered now, in `expectations`, as a
 planned later analysis: for each outcome, the difference between the

@@ -483,7 +483,9 @@ async def _enter(state: AppState, live: LiveRun, action: Entry) -> Run:
 
     One run generates at a time on a backend (``RunRegistry.entering``): a
     start or a resume beside a run that generates is refused before anything
-    else is looked at, with the id of that run.
+    else is looked at, with the id of that run. A readiness check of another
+    study that is generating on the engine refuses it too: the run would send
+    its first replies beside that check's probes.
     """
     with state.registry.entering(live, action):
         record = live.check(action)
@@ -492,16 +494,26 @@ async def _enter(state: AppState, live: LiveRun, action: Entry) -> Run:
         report = record.readiness
         if action == "resume" or report is None or gate.expired(report, state.clock()):
             live.check_at_rest()
-            report = await make_report(state, study)
+            report = await make_report(state, study, for_run=live)
             reasons = gate.blocking(report, study)
             live.note_readiness(report, purpose=action, blocking=reasons)
         else:
             reasons = gate.blocking(report, study)
         if reasons:
             raise refusal(reasons, what=action)
-        if action == "start":
-            return live.start(state.orchestrator_factory)
-        return live.resume(state.orchestrator_factory)
+        # Held until the run's thread is alive: a check that takes the lock
+        # after this finds the run generating and is refused.
+        if not state.reports.engine.acquire(blocking=False):
+            raise RunControlError(
+                "a readiness check is generating on the engine, and a run is not started "
+                f"beside it; {action} this run when the check has ended"
+            )
+        try:
+            if action == "start":
+                return live.start(state.orchestrator_factory)
+            return live.resume(state.orchestrator_factory)
+        finally:
+            state.reports.engine.release()
 
 
 @router.post("/runs/{run_id}/control", response_model=RunControlResponse)

@@ -6,6 +6,46 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **The arms of a study run side by side; nothing is interleaved in time
+  (schedule version 2, the owner's decision of 13 December 2026).** Every arm
+  takes the samples of an eval in the registered order of matched sets, one
+  after the other, on its own streams, and all arms run at the same time. No
+  reply waits for a reply of another arm, there are no waves, and no reply
+  waits for a card of the entropy server: the quantum replies share the
+  cards. The matched set (one prompt, one repetition, one told condition on
+  every arm) stays the unit of the analysis; no test, family or verdict
+  changes.
+  - **What `QR_EVALS_MAX_INFLIGHT` means now.** Every arm has the same number
+    of streams: the limit divided by the number of arms that generate,
+    rounded down (16 gives one quantum arm and one control 8 each, 12 gives
+    three and three 2 each). A run is refused under a limit below one stream
+    for each arm (6 for three and three; it was 5).
+  - **Readiness** opens as many quantum replies at once as a run of the
+    study has in flight, at the study's draw size, and the report's
+    `quantum_load` says which card served each and how many tokens fell
+    back; a warning says so when the load did not hold. A readiness check is
+    refused (`409`) while a run generates or is being started, and a run is
+    not started while a readiness check of another study generates. The card
+    gate of the backend is gone.
+  - **The time report** (`schedule_times`) gives per arm the starts and the
+    end, each arm's largest number of replies in flight, and over the
+    matched sets the spread of the start times over the arms and between the
+    two sources (median, 90th percentile, largest, and for the sources the
+    mean with its sign, overall and by eval), how many sets overlapped in
+    time, and the sets generated in more than one sitting. Estimates only.
+  - **The pre-registration** of a study with a `design` or a `conditioning`
+    block states that the arms are not interleaved, how they are sent, what
+    that does not hold equal (a slow change of the engine or of a card is
+    not cancelled within a set) and what limits it. `golden_designed.md`
+    moved with it.
+  - **A run that started under version 1** (the paused canary is one) goes
+    on under version 2 in the same order of sets. It keeps
+    `schedule_version: 1`, records `resumed_under: 2`, and its health summary
+    carries the caution `schedule_versions`. `card_wait_ms` is no longer
+    written; a stored row that carries it still loads.
+  - An eval that runs through Inspect runs every arm at once, one sample at
+    a time on each. The cost planner counts the arms times the streams of an
+    arm.
 - **Three large modules are cut by job** (moves of whole definitions; nothing
   a run stores or an analysis prints changes). `runner/orchestrator.py` keeps
   the `Orchestrator` class and gives its types to `runner/sample.py`,
