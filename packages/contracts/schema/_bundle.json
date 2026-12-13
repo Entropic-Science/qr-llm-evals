@@ -3062,7 +3062,7 @@
             }
           ],
           "default": null,
-          "description": "Milliseconds the reply stood in line for a free card of the entropy server (cards/schedule.CARD_STREAMS); at least 1. In a matched set it is the wait of the reply's wave (cards/schedule.waves), from the moment the set was started to the moment the wave was sent, and every reply of a wave that waited carries it, also one that draws from no card: a control of a late wave starts with its quantum arm. Outside a matched set it is a card-drawing reply's own wait. `timing.started` is the moment after the wait. Absent when the reply, or its wave, did not wait.",
+          "description": "No longer written. On a row of a run under schedule version 1: milliseconds the reply, or its wave of a matched set, stood in line for a free card of the entropy server, when at most two replies of quantum arms were in flight. Since version 2 no reply waits for a card and no row carries the field.",
           "title": "Card Wait Ms"
         },
         "attempt": {
@@ -5210,11 +5210,11 @@
             }
           ],
           "default": null,
-          "description": "Version of the interleaved schedule (cards/schedule.py) the run started under: its samples are generated in matched sets, in the order fixed by the config and plan hashes. Empty for a run started before the schedule; such a run keeps the per-arm loops when resumed.",
+          "description": "Version of the schedule (cards/schedule.py) the run started under. Every version generates the matched sets of an eval in the order fixed by the config and plan hashes. Under 2 the quantum arms share one line and the other arms another, each line in that order across its arms and on its own streams (at most half of the limit on requests in flight for the quantum line); under 1 the arms of a set were started together and a set had ended before the next began; a run of version 1 is not resumed under 2. Empty for a run started before the schedule; such a run keeps the order of its plan when resumed.",
           "title": "Schedule Version"
         },
         "sittings": {
-          "description": "When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets completed in more than one sitting. Empty for a run without a schedule_version.",
+          "description": "When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets whose replies were generated in more than one sitting. Empty for a run without a schedule_version.",
           "items": {
             "format": "date-time",
             "type": "string"
@@ -5245,6 +5245,52 @@
         "config_hash"
       ],
       "title": "PublicRun",
+      "type": "object"
+    },
+    "QuantumLoad": {
+      "additionalProperties": false,
+      "description": "The quantum replies a readiness check generated at once, and how they were served.\n\nAs many as a run of the study has in flight on its quantum arms: half of\nthe limit on requests in flight, rounded down\n(``cards/schedule.quantum_streams``), at the study's draw size. They run\nbeside the seeded replays of the determinism step. ``cards`` is the\nnumber of those replies each card served, so it says how many quantum\nreplies share a card during a run.",
+      "properties": {
+        "streams": {
+          "description": "Quantum replies generated at the same time: the streams of a run's quantum line, half of the limit on requests in flight.",
+          "minimum": 1,
+          "title": "Streams",
+          "type": "integer"
+        },
+        "completed": {
+          "description": "How many of them completed.",
+          "minimum": 0,
+          "title": "Completed",
+          "type": "integer"
+        },
+        "cards": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "Per card of the entropy server, how many of the replies it served, read from their token logs. Empty when the engine's token log was not read.",
+          "title": "Cards",
+          "type": "object"
+        },
+        "tokens": {
+          "default": 0,
+          "description": "Token rows of those logs that say where they were drawn.",
+          "minimum": 0,
+          "title": "Tokens",
+          "type": "integer"
+        },
+        "fallback_tokens": {
+          "default": 0,
+          "description": "How many of those tokens the engine drew from its fallback source.",
+          "minimum": 0,
+          "title": "Fallback Tokens",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "streams",
+        "completed"
+      ],
+      "title": "QuantumLoad",
       "type": "object"
     },
     "Questionnaire": {
@@ -5506,6 +5552,18 @@
           ],
           "default": null,
           "description": "The versions of the sampler and of the entropy server the check ran against. Absent on a report made before the harness read them."
+        },
+        "quantum_load": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuantumLoad"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The quantum replies the check generated at once, as many as a run of the study has in flight, and the cards that served them. Absent for a study without a quantum arm on the engine, where the load was not measured, and on a report made before the harness recorded it."
         }
       },
       "required": [
@@ -5888,11 +5946,11 @@
             }
           ],
           "default": null,
-          "description": "Version of the interleaved schedule (cards/schedule.py) the run started under: its samples are generated in matched sets, in the order fixed by the config and plan hashes. Empty for a run started before the schedule; such a run keeps the per-arm loops when resumed.",
+          "description": "Version of the schedule (cards/schedule.py) the run started under. Every version generates the matched sets of an eval in the order fixed by the config and plan hashes. Under 2 the quantum arms share one line and the other arms another, each line in that order across its arms and on its own streams (at most half of the limit on requests in flight for the quantum line); under 1 the arms of a set were started together and a set had ended before the next began; a run of version 1 is not resumed under 2. Empty for a run started before the schedule; such a run keeps the order of its plan when resumed.",
           "title": "Schedule Version"
         },
         "sittings": {
-          "description": "When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets completed in more than one sitting. Empty for a run without a schedule_version.",
+          "description": "When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets whose replies were generated in more than one sitting. Empty for a run without a schedule_version.",
           "items": {
             "format": "date-time",
             "type": "string"

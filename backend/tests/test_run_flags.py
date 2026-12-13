@@ -423,7 +423,7 @@ def test_taints_are_on_disk_before_the_generation_row(tmp_path: Path) -> None:
     rs = h.run_store(tmp_path, config)
     engine = StubEngine()
     orch = h.orchestrator(rs, config, cards, engine)
-    ref = orch.schedule_order()[0].sample_ref  # the first sample that is sent
+    ref = h.planned(orch)[0].sample_ref  # the first sample that is sent
     engine.fallback_refs.add(ref)
 
     def disk_full(*args: Any, **kwargs: Any) -> int:

@@ -275,7 +275,7 @@ def _frozen_run(tmp_path: Path, **runner: Any):
     rs = h.run_store(tmp_path / "data", config)
     log_dir = tmp_path / "token-log"
     probe = h.orchestrator(h.run_store(tmp_path / "probe", config), config, cards, StubEngine())
-    frozen_ref = next(j.sample_ref for j in probe.schedule_order() if j.arm.id == "qrng")
+    frozen_ref = h.planned(probe, "qrng")[0].sample_ref
     engine = StubEngine(token_log_dir=log_dir, freezes={frozen_ref: (3, 1.5)})
     config_ = RunnerConfig(
         vllm_origin="http://stub",

@@ -22,7 +22,7 @@ The answer to that finding is now built, and it changes the arms, the entropy an
 - **Two paths, three arms each.** `qrng_aes` with two controls on the AES path, and `qrng_raw` with two controls on the raw path, where the card's bytes go to the sampler unchanged and are compared with the card's own sliding reference (the last W draws, scaled by its fingerprint – Qbert0G's `docs/INSTRUMENT.md` explains the instrument). The verdict rests on the AES path; the raw path is reported beside it as secondary.
 - **Same-route controls.** The controls no longer run inside the engine. They are the entropy server's keyed generator, read by the very same call as the quantum arm, so the two arms differ in nothing but where the bytes come from, and readiness proves with a route test that the route itself adds nothing. The seeded and the bent arms are gone, and with them C1: the template has no positive control.
 - **No top-p cut.** `creative` samples without the 0.95 cut now, and the chat drops it the same day, so the study and the product stay one system.
-- **Interleaved, and polite to the chat.** One prompt runs on every arm as a set, in an order fixed by the registered hashes, and the run's requests are research traffic that waits while someone uses the chat.
+- **Two lines, and polite to the chat.** The quantum arms share one line of replies and the controls another, each in an order fixed by the registered hashes and at most half of the streams quantum; the run's requests are research traffic that a person's request goes ahead of in the engine's queue.
 
 The 2 GB dump below therefore happens per card and on AES bytes, and two new steps come before it: characterising both cards, and the throughput check.
 

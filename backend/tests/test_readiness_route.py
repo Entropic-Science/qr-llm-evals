@@ -343,17 +343,22 @@ def test_another_window_makes_the_raw_arm_unavailable(tmp_path: Path) -> None:
 # ── max_inflight ─────────────────────────────────────────────────────────────
 
 
-def test_max_inflight_below_what_a_matched_set_needs_is_said_in_the_report(tmp_path: Path) -> None:
+def test_a_limit_that_leaves_the_quantum_line_no_stream_is_said_in_the_report(
+    tmp_path: Path,
+) -> None:
     engine = StubEngine(n_tokens=8, token_log_dir=tmp_path)
-    report = _run(_aes_study(), engine, tmp_path, max_inflight=2)
-    assert len(report.warnings) == 1
-    assert "(QR_EVALS_MAX_INFLIGHT) is 2" in report.warnings[0]
-    assert "a matched set of this study's 3 arms needs 3 in flight" in report.warnings[0]
+    report = _run(_aes_study(), engine, tmp_path, max_inflight=1)
+    (warning,) = report.warnings
+    assert warning == (
+        "a run of this study will not start: the limit on requests in flight "
+        "(QR_EVALS_MAX_INFLIGHT) is 1, and at most half of it, rounded down, are streams of "
+        "the quantum arms: this study has 1 quantum arm and would have no stream for them. "
+        "Set QR_EVALS_MAX_INFLIGHT to 2 or more, within what the engine carries"
+    )
     assert all(a.available for a in report.arms.values())
 
     engine = StubEngine(n_tokens=8, token_log_dir=tmp_path)
-    report = _run(_aes_study(), engine, tmp_path, max_inflight=3)
-    assert report.warnings == []
+    assert _run(_aes_study(), engine, tmp_path, max_inflight=2).warnings == []
 
 
 # ── the report on disk ───────────────────────────────────────────────────────
@@ -434,27 +439,14 @@ def test_without_the_token_log_a_quantum_arm_cannot_be_confirmed(tmp_path: Path)
 # ── the limit on requests in flight ──────────────────────────────────────────
 
 
-def test_the_report_says_when_the_limit_does_not_carry_a_matched_set(tmp_path: Path) -> None:
-    quantum = [{**QRNG, "id": f"qrng_{name}"} for name in "abc"]
-    study = _study([*quantum, _uniform(1), _uniform(7), _uniform(42)], {"mode": "aes128"})
-    engine = StubEngine(n_tokens=8, token_log_dir=tmp_path)
-    # Three controls and two of the three quantum arms, one for each card: five.
-    below = _run(study, engine, tmp_path, max_inflight=4)
-    (warning,) = below.warnings
-    assert warning.startswith("a run of this study will not start: the limit on requests")
-    assert "is 4" in warning and "needs 5 in flight" in warning and "to 5 or more" in warning
-    assert _run(study, engine, tmp_path, max_inflight=5).warnings == []
-    # Six arms are not asked for: the third quantum arm of a set waits for a card.
-    assert _run(study, engine, tmp_path, max_inflight=None).warnings == []
-
-
-def test_readiness_opens_no_more_quantum_streams_than_there_are_cards(tmp_path: Path) -> None:
-    """The check's own load and throughput probes keep the rule of a run: one reply a card."""
+def test_readiness_opens_the_streams_of_the_quantum_line_at_once(tmp_path: Path) -> None:
+    """The check's own load and throughput probes put a run's quantum load on the cards."""
     engine = StubEngine(n_tokens=8, token_log_dir=tmp_path, chunk_delay_s=0.01)
     report = _run(
         _aes_study(),
         engine,
         tmp_path,
+        max_inflight=12,
         load_streams=4,
         throughput_probe=True,
         throughput_streams=4,
@@ -463,5 +455,7 @@ def test_readiness_opens_no_more_quantum_streams_than_there_are_cards(tmp_path: 
     assert all(a.available for a in report.arms.values()) and report.measured_tps is not None
     load = [rid for rid in engine.request_ids if "/qrng/load/" in rid]
     throughput = [rid for rid in engine.request_ids if "/qrng/throughput/" in rid]
-    assert len(load) == 2 and len(throughput) == 2
-    assert engine.peak_open["quantum_grpc"] <= 2
+    # Half of 12: the quantum line's six streams, whatever the check's own default (4).
+    assert len(load) == 6 and len(throughput) == 6
+    assert engine.peak_open["quantum_grpc"] == 6
+    assert report.quantum_load is not None and report.quantum_load.streams == 6

@@ -131,8 +131,6 @@ export const ROSTER_CONTROLS: readonly RosterControl[] = ["prng_uniform", "prng_
 /** One control seed is allowed: with one quantum arm it makes a study that can confirm nothing, and says so. */
 export const MIN_CONTROL_SEEDS = 1;
 export const MAX_CONTROL_SEEDS = 5;
-/** The cards of the entropy server: at most this many quantum replies are in flight at once (`CARD_STREAMS` of `cards/schedule.py`). */
-export const CARD_STREAMS = 2;
 export const MIN_QUANTUM_ARMS = 1;
 export const MAX_QUANTUM_ARMS = 5;
 /** The quantum arms of a roster that names no number. */

@@ -1167,8 +1167,8 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
     choice = choice_entropy_table(data.tier0)
     if choice is not None:
         tables[CHOICE_ENTROPY_TABLE] = choice
-    # Only a run started under the interleaved schedule has one.
-    times = schedule_report.build(data.run_dir, plan.plan_hash)
+    # Only a run that records a schedule version has one.
+    times = schedule_report.build(data.run_dir)
     if times is not None:
         tables[schedule_report.SCHEDULE_TABLE] = times
     # Freezes (spec 7.5, R51): described per arm, and the headline results

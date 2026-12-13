@@ -8,8 +8,8 @@ and eval, so a reader can see whether one arm was frozen more than another
 
 A freeze excludes nothing: the main analysis reads every sample as before.
 The frozen samples are set aside only in the sensitivity result that
-``analysis.endpoints`` adds next to this table. Only a run started under the
-interleaved schedule (``Run.schedule_version``) gets either, so the tables of
+``analysis.endpoints`` adds next to this table. Only a run that records a
+schedule version (``Run.schedule_version``) gets either, so the tables of
 every run made before are unchanged.
 
 Imports ``store`` only.
@@ -30,7 +30,7 @@ FREEZE_SENSITIVITY_TABLE = "headline_without_frozen"
 
 
 def scheduled(run_dir: Path) -> bool:
-    """True when the run was started under the interleaved schedule."""
+    """True when the run records a schedule version."""
     path = run_dir / "run.json"
     run = read_json(path) if path.is_file() else {}
     return run.get("schedule_version") is not None

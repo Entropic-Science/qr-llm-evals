@@ -35,7 +35,7 @@ RestartSec=5
 RestartSteps=6
 RestartMaxDelaySec=300
 TimeoutStartSec=60
-# Must stay longer than the backend's own shutdown: it lets the sets in flight finish
+# Must stay longer than the backend's own shutdown: it lets the replies in flight finish
 # for QR_EVALS_SHUTDOWN_DRAIN_S (60 by default) and then waits for each run's thread.
 TimeoutStopSec=120
 LimitCORE=0

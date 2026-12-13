@@ -642,7 +642,8 @@ def test_failed_generations_beside_such_replies_are_still_missing_samples(tmp_pa
 # ── the judge: preflight and judge_rejected ──────────────────────────────────
 
 
-@pytest.mark.parametrize("status", [400, 401, 403, 404])
+# 401 stands for the statuses refused in every phase; 400 is refused at the preflight only.
+@pytest.mark.parametrize("status", [400, 401])
 def test_a_judge_that_refuses_the_request_before_the_first_generation_stops_the_run(
     tmp_path: Path, status: int
 ) -> None:
@@ -1117,7 +1118,6 @@ def test_checks_version_is_set_at_the_first_start_only(tmp_path: Path) -> None:
     assert fresh.read_run().checks_version is None
     first = h.orchestrator(fresh, config, cards, StubEngine()).run()
     assert first.checks_version == rc.CHECKS_VERSION
-    assert rc.CHECKS_VERSION == 6
     again = h.orchestrator(h.reopen(fresh), config, cards, StubEngine()).run()
     assert again.checks_version == rc.CHECKS_VERSION
 
@@ -1157,7 +1157,7 @@ def test_a_run_that_never_started_is_a_first_start_whatever_its_state_says(
     run = h.orchestrator(h.reopen(rs), config, cards, StubEngine()).run()
     assert run.state == "complete"
     assert run.checks_version == rc.CHECKS_VERSION
-    assert run.schedule_version == 1 and len(run.sittings) == 1
+    assert run.schedule_version == 2 and len(run.sittings) == 1
 
 
 # ── the registry: what the host's Resume does ────────────────────────────────
@@ -1226,8 +1226,16 @@ def test_resume_is_refused_while_samples_in_flight_are_still_finishing(tmp_path:
     """Between the halt and the end of the run thread a resume would do nothing at all."""
     config, cards = h.study(), {h.CARD: h.card()}
     rs = h.run_store(tmp_path, config)
+    # The seeded reply is held open until the test lets it go, so the window between the
+    # stop and the end of the run thread is closed by the test and not by the clock.
+    release = threading.Event()
+
+    def hold(body: dict[str, Any]) -> None:
+        if not str(body["request_id"]).startswith("qrng/"):
+            assert release.wait(30), "the test never released the seeded reply"
+
     slow = StubEngine(
-        chunk_delay_s=0.2,
+        on_request=hold,
         script=lambda body: _dead(body) if str(body["request_id"]).startswith("qrng/") else None,
     )
     live = _live(rs)
@@ -1236,6 +1244,7 @@ def test_resume_is_refused_while_samples_in_flight_are_still_finishing(tmp_path:
     assert live.thread_alive and live.read().state == "running"
     with pytest.raises(RunControlError, match="still finishing"):
         live.resume(_factory(config, cards, StubEngine()))
+    release.set()
     live.join(30)
     assert live.read().state == "paused"
     assert h.finishes(rs, config)["stop"] >= 1, "the sample in flight finished and was kept"

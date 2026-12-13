@@ -200,7 +200,7 @@ def test_the_plan_states_the_fallback_rule_in_the_catalogue_s_words(plan: str) -
 
 def test_the_guide_says_what_the_backend_cannot_hold_back() -> None:
     guide = _plain(_read("SETUP_GUIDE.md"))
-    assert "### One generating run at a time, and the two cards" in guide
+    assert "### One generating run at a time, and the shared cards" in guide
     assert "Never let the pilot instance generate while a study generates on the service" in guide
     assert "People who chat on the shared engine" in guide
     assert "Start and Resume answer 409 while another run of the backend is generating" in guide

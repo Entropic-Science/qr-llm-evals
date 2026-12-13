@@ -35,9 +35,11 @@ A check cannot be confirmed without the token log, so a study that needs one
 of them and has no log directory, or whose log does not appear, gets the
 check failed with that reason.
 
-The module also says whether the limit on requests in flight carries one
-matched set of the study (:func:`inflight_warning`): the runner refuses to
-start a run whose sets it does not carry.
+The module also says whether the limit on requests in flight leaves the
+quantum arms of the study a stream (:func:`inflight_warning`): the runner
+refuses to start a run where it does not. And it says how many quantum replies
+a run of the study has in flight at once (:func:`quantum_streams`: half of the
+limit), which is the load the check opens.
 
 Layer 2: imports ``cards``, ``models``, ``store`` and the probe.
 """
@@ -516,27 +518,48 @@ def check_route(
 # ── max_inflight ─────────────────────────────────────────────────────────────
 
 
-def inflight_warning(study: StudyConfig, max_inflight: int | None) -> str | None:
-    """Spec 9.3: why the limit on requests in flight does not carry a matched set, if it does not.
-
-    A matched set needs a request for every arm that draws from no card and
-    for as many quantum arms as there are cards (``cards/schedule.set_demand``).
-    The runner refuses to start a run below that, with the same words, so the
-    report says it before the launch.
-    """
-    if max_inflight is None:
-        return None
+def _line_arms(study: StudyConfig) -> tuple[int, int]:
+    """How many available arms of ``study`` stand in each line of a run: quantum, others."""
     models = {model.id: model for model in study.models}
     arms = [arm for arm in study.arms if arm.availability == "available"]
-    card_arms = sum(
+    quantum = sum(
         1
         for arm in arms
         if arm.source == arm_roles.QUANTUM_SOURCE and models[arm.model].provider == "qr_server"
     )
-    problem = schedule.inflight_problem(card_arms, len(arms) - card_arms, max_inflight)
+    return quantum, len(arms) - quantum
+
+
+def inflight_warning(study: StudyConfig, max_inflight: int | None) -> str | None:
+    """Spec 9.3: why the limit on requests in flight does not carry a run of the study, if not.
+
+    At most half of the limit, rounded down, are streams of the quantum arms,
+    so a study with a quantum arm needs a limit of 2 or more
+    (``cards/schedule.inflight_problem``). The runner refuses to start a run
+    below that, with the same words, so the report says it before the launch.
+    """
+    if max_inflight is None:
+        return None
+    problem = schedule.inflight_problem(*_line_arms(study), max_inflight)
     if problem is None:
         return None
     return f"a run of this study will not start: {problem}"
+
+
+def quantum_streams(study: StudyConfig, max_inflight: int | None) -> int | None:
+    """How many replies of quantum arms a run of ``study`` has in flight at once.
+
+    The streams of the quantum line: half of the limit on requests in
+    flight, rounded down (``cards/schedule.line_streams``), however many
+    quantum arms share them. ``None`` when the study has no quantum arm on
+    the engine, the limit is not known or it leaves the line no stream: the
+    check then opens its own default load.
+    """
+    if max_inflight is None:
+        return None
+    quantum, others = _line_arms(study)
+    streams = schedule.line_streams(quantum, others, max_inflight)[schedule.QUANTUM_LINE]
+    return streams if streams > 0 else None
 
 
 __all__ = [
@@ -550,6 +573,7 @@ __all__ = [
     "check_server_arms",
     "compare_route",
     "inflight_warning",
+    "quantum_streams",
     "route_arms",
     "route_conditioning",
     "same_route_violations",

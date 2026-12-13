@@ -12,7 +12,7 @@ Boot (lifespan):
 2. flip every run a restart interrupted to ``needs_keys`` (or ``paused``): it
    lost its ``SecretBag`` (D-14) and its orchestrator thread. A run that was
    never started keeps its state;
-3. serve. On shutdown every run is paused, the matched sets in flight get
+3. serve. On shutdown every run is paused, the replies in flight get
    ``QR_EVALS_SHUTDOWN_DRAIN_S`` to finish, and what is left is stored as
    ``paused``; then the buses close and the bags are cleared.
 """
@@ -54,10 +54,8 @@ from qr_llm_evals.api.routes import ROUTERS
 from qr_llm_evals.api.session_runtime import SessionDispatch, SessionOrchestratorFactory
 from qr_llm_evals.api.usage import UsageRecorder
 from qr_llm_evals.cards.loader import REPO_ROOT, load_cards
-from qr_llm_evals.cards.schedule import CARD_STREAMS
 from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.client.anthropic_judge import JudgeRequest
-from qr_llm_evals.client.card_gate import CardGate
 from qr_llm_evals.config import Settings
 from qr_llm_evals.inspect_bridge.subprocess_runner import run_inspect_card
 from qr_llm_evals.keys.secrets import SecretBag
@@ -100,18 +98,12 @@ def default_orchestrator_factory(
     transport: httpx.BaseTransport | None = None,
     judge_transport: httpx.BaseTransport | None = None,
     notices: Notices | None = None,
-    card_gate: CardGate | None = None,
 ) -> OrchestratorFactory:
     """The production factory: real transports, ``RunnerConfig`` from settings.
 
     Every orchestrator it builds runs with a watchdog (``runner/watchdog.py``)
     and, when ``notices`` is given, behind the tap that mails about the run.
-    All of them draw through ``card_gate``, the backend's one gate for the
-    entropy server's cards, so the limit of card-drawing replies in flight
-    holds for the backend and not for each run by itself. Without one the
-    factory makes a gate that its own orchestrators share.
     """
-    gate = card_gate if card_gate is not None else CardGate(CARD_STREAMS)
     sessions = SessionRegistry()
 
     def execute_inspect(orch: Orchestrator, arm: Arm, card: EvalCard) -> None:
@@ -202,7 +194,6 @@ def default_orchestrator_factory(
             tier0_source=run.tier0_source,
             inspect_executor=execute_inspect,
             dispatch_hooks=SessionDispatch(sessions, run.run_id),
-            card_gate=gate,
         )
         return Watched(
             orchestrator,
@@ -259,9 +250,6 @@ def create_app(
         if notices is not None
         else Notices(settings, the_accounts, Outbox(build_mailer(settings)))
     )
-    # One gate for the entropy server's cards: every run and every readiness
-    # check of this backend draws through it.
-    the_gate = CardGate(CARD_STREAMS)
     factory = (
         orchestrator_factory
         if orchestrator_factory is not None
@@ -271,7 +259,6 @@ def create_app(
             the_cards,
             repo_root=root,
             notices=the_notices,
-            card_gate=the_gate,
         )
     )
     the_registry = RunRegistry()
@@ -317,7 +304,6 @@ def create_app(
         if prereg_renderer is not None
         else load_renderer(cards=the_cards, repo_root=root).render,
         readiness_checker=readiness_checker,
-        card_gate=the_gate,
         engine_transport=engine_transport,
         readiness_transport=readiness_transport,
         analysis_transport=analysis_transport,

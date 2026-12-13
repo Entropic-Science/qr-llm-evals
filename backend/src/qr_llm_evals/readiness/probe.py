@@ -14,7 +14,6 @@ the envelope is built, by readiness only; nothing user-supplied reaches them.
 from __future__ import annotations
 
 import logging
-import threading
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -23,9 +22,7 @@ from typing import Any, Final
 
 import httpx
 
-from qr_llm_evals.cards.arm_roles import QUANTUM_SOURCE
 from qr_llm_evals.cards.result_checks import COMPLETED_FINISH_REASONS
-from qr_llm_evals.client.card_gate import CardGate
 from qr_llm_evals.client.openai_client import Completion, OpenAIClient, UpstreamError
 from qr_llm_evals.models.envelope import TOP_LOGPROBS, SampleContext, build_request_body
 from qr_llm_evals.models.schema import Arm, Conditioning, ModelRef
@@ -40,11 +37,6 @@ PROBE_MESSAGES: Final[list[dict[str, Any]]] = [
 ]
 #: HTTP status qr-sampler's per-request validation answers with for an unknown/refused key.
 REJECTED_STATUS: Final[int] = 400
-#: How long one probe of a quantum arm waits for a card that a generating run
-#: holds, before the check gives up. A run's reply can hold a card for minutes,
-#: and the check is one HTTP request behind a tunnel that ends a request after
-#: about 100 seconds: the refusal has to arrive before that.
-DEFAULT_CARD_WAIT_S: Final[float] = 60.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,14 +93,9 @@ def request_id(arm_id: str, *parts: str | int) -> str:
 class EngineProbe:
     """Sends prepared bodies to the shared vLLM and classifies the answer.
 
-    With a ``card_gate`` (the backend's one,
-    :class:`~qr_llm_evals.client.card_gate.CardGate`), a probe of a quantum
-    arm is sent only while it holds a card, like a reply of a run: a check
-    made while a run generates stands in the same line and never adds a
-    stream to a card that is in use. It waits at most ``card_wait_s`` seconds
-    for each probe and then gives up with
-    :class:`~qr_llm_evals.client.card_gate.CardsBusy`. ``card_waits`` counts
-    the probes that stood in line.
+    Nothing here holds a probe back: several probes of a quantum arm share the
+    entropy server's cards, as the replies of a run do. The API makes no
+    check beside a run that generates (``api/routes/readiness.py``).
     """
 
     def __init__(
@@ -119,17 +106,10 @@ class EngineProbe:
         priority: int = 0,
         top_logprobs: int = TOP_LOGPROBS,
         conditioning: Conditioning | None = None,
-        card_gate: CardGate | None = None,
-        card_wait_s: float = DEFAULT_CARD_WAIT_S,
     ) -> None:
         self._client = client
         self._models = dict(models)
         self._priority = priority
-        self._card_gate = card_gate
-        self._card_wait_s = card_wait_s
-        self._waits_lock = threading.Lock()
-        #: Probes that waited for a card because something else held both.
-        self.card_waits = 0
         # The study's conditioning, so every probe exercises the envelope the run sends.
         self._conditioning = conditioning
         # Probe with the depth the run will request, so an engine whose
@@ -179,27 +159,14 @@ class EngineProbe:
         extra_xargs: Mapping[str, Any] | None = None,
         conditioning: Conditioning | None | EllipsisType = ...,
     ) -> ProbeResult:
-        """Stream one generation; never raises for engine-side answers.
-
-        Raises:
-            CardsBusy: the probe draws from a card and none became free in time.
-        """
+        """Stream one generation; never raises for engine-side answers."""
         # A replay repeats the sampling context, never the engine's routing ID.
         # Also prevent a prior capability probe's token log from passing this run.
         request_id = f"{request_id}/{uuid.uuid4().hex}"
         body = self.body(
             arm, ctx, request_id=request_id, extra_xargs=extra_xargs, conditioning=conditioning
         )
-        if self._card_gate is None or not self._draws_from_card(arm):
-            return self._send(body, request_id)
-        with self._card_gate.hold(self._card_wait_s) as waited_s:
-            if waited_s > 0:
-                with self._waits_lock:
-                    self.card_waits += 1
-            return self._send(body, request_id)
-
-    def _draws_from_card(self, arm: Arm) -> bool:
-        return arm.source == QUANTUM_SOURCE and self._models[arm.model].provider == "qr_server"
+        return self._send(body, request_id)
 
     def _send(self, body: dict[str, Any], request_id: str) -> ProbeResult:
         try:
@@ -230,7 +197,6 @@ class EngineProbe:
 
 
 __all__ = [
-    "DEFAULT_CARD_WAIT_S",
     "PROBE_MESSAGES",
     "REJECTED_STATUS",
     "REQUEST_ID_PREFIX",

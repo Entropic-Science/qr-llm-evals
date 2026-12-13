@@ -77,6 +77,10 @@ class SampleJob:
     epoch: int
     told: ToldCondition | None
     ctx: SampleContext
+    #: Where the sample stands in its eval's plan (item, repetition, told
+    #: condition), completed samples counted: the order of a run started before
+    #: the schedule.
+    position: int = 0
 
     @property
     def sample_ref(self) -> str:

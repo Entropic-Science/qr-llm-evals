@@ -29,7 +29,7 @@ from qr_llm_evals.store.frames import iter_token_rows
 from qr_llm_evals.store.health import summarise
 from qr_llm_evals.store.paths import SET_ASIDE_DIR
 from stub_engine import StubEngine
-from test_card_gate import designed_study
+from test_lines import designed_study
 
 QUANTUM_ARM = "qrng_a"
 CONTROL_ARM = "prng_uniform_1"
@@ -72,7 +72,7 @@ def _refs(tmp_path: Path, arm_id: str) -> list[str]:
     scratch = Path(tempfile.mkdtemp(prefix="plan-", dir=tmp_path))
     rs = h.run_store(scratch / "data", config)
     orch = _orchestrator(rs, config, StubEngine(token_log_dir=scratch / "logs"))
-    return sorted(job.sample_ref for job in orch.schedule_order() if job.arm.id == arm_id)
+    return sorted(job.sample_ref for job in h.planned(orch, arm_id))
 
 
 def _set_aside(rs: RunStore, arm_id: str) -> list[dict[str, Any]]:
@@ -283,10 +283,12 @@ def test_a_run_from_before_the_rule_keeps_the_rule_it_was_registered_with(tmp_pa
     ref = _refs(tmp_path, QUANTUM_ARM)[0]
     config = _study()
     rs = h.run_store(tmp_path / "data", config)
-    # Started under version 4 and resumed now: it has a sitting, so this is no first start.
+    # Started under checks version 4 and resumed now: it has a sitting, so this is no first
+    # start. Its schedule version is the current one: a run of schedule version 1 is refused
+    # (test_lines.py), and the schedule is not what this test is about.
     rs.update_run(
         lambda run: run.model_copy(
-            update={"state": "paused", "checks_version": 4, "schedule_version": 1}
+            update={"state": "paused", "checks_version": 4, "schedule_version": 2}
         )
     )
     engine = StubEngine(token_log_dir=tmp_path / "logs", fallback_tokens={ref: [0]})
@@ -417,7 +419,7 @@ def test_a_study_without_a_design_and_a_conditioning_block_does_not_go_by_the_ru
     assert config.design is None and config.conditioning is None
     plan_rs = h.run_store(tmp_path / "plan", config)
     plan = _orchestrator(plan_rs, config, StubEngine(token_log_dir=tmp_path / "plan-logs"))
-    ref = sorted(job.sample_ref for job in plan.schedule_order() if job.arm.id == "qrng")[0]
+    ref = sorted(job.sample_ref for job in h.planned(plan, "qrng"))[0]
 
     rs = h.run_store(tmp_path / "data", config)
     engine = StubEngine(token_log_dir=tmp_path / "logs", fallback_tokens={ref: [0]})
@@ -448,7 +450,7 @@ def _reported_run(tmp_path: Path) -> tuple[RunStore, StudyConfig, dict[str, str]
     plan = _orchestrator(
         plan_rs, config, StubEngine(token_log_dir=tmp_path / "plan-logs"), card=the_card
     )
-    jobs = list(plan.schedule_order())
+    jobs = h.planned(plan)
     quantum = sorted(job.sample_ref for job in jobs if job.arm.id == QUANTUM_ARM)
     control = sorted(job.sample_ref for job in jobs if job.arm.id == CONTROL_ARM)
     assert len(quantum) == len(control) == 6

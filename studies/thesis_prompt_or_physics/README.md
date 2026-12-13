@@ -69,20 +69,17 @@ min-p, without the top-p cut of Study 1. The cut was added to the chat because
 raw quantum draws were skewed; with uniform numbers it only removed real
 choices.
 
-**How the arms are sent.** Every arm takes the prompts of an eval in the same
-order, fixed by the registered hashes, and all arms run side by side. The same
-prompt, repetition and told condition on every arm is the matched set the
-tests compare.
-
-The owner decided on 13 December 2026 that the replies of a set are no longer
-generated together: the quantum arms share one line and the controls another,
-each line has half of the requests in flight, and several quantum replies
-share a card. That replaces the rule of two card-drawing replies and the two
-waves of a matched set. The runner is changed in a step of its own; until it
-has landed, the runner still sends matched sets. Whatever the runner does when
-a study is frozen is stated in the schedule section of that study's
-pre-registration, with what it leaves open (a slow change of the engine or of
-a card during a run is not cancelled inside a set).
+**How the arms are sent.** The quantum arms share one line of replies and the
+controls another. Each line takes its arms' prompts in the order the
+registered hashes fix, prompt 1 of every arm of the line, then prompt 2, and
+so on; at most half of the requests in flight are quantum replies, and a free
+stream takes the next sample of its own line only. Several quantum replies
+share a card. The same prompt, repetition and told condition on every arm is
+the matched set the tests compare; it is not a unit of time. The schedule
+section of the pre-registration states this and what it leaves open: the two
+sources are not sent at the same moments, a quantum reply and its control may
+start minutes or hours apart, and a slow change of the engine or of a card
+during a run is not cancelled inside a set.
 
 ## Sizes of the template
 
@@ -109,7 +106,7 @@ for six arms. The judge runs on the launching account's own Anthropic key,
 which must be given at launch; a launch without it is refused.
 
 The cost planner prices any study file, with the running time that follows
-from the two cards (`battery/README.md` has the numbers and how they are
+from the two lines (`battery/README.md` has the numbers and how they are
 computed):
 
 ```bash
@@ -397,7 +394,7 @@ These steps need the box. A researcher does not do them.
    `QR_EVALS_MAX_INFLIGHT` and the engine's own limit are what the owner
    chose after the throughput measurement; the entropy server's provenance log
    holds more draws than the study makes (`docs/SETUP_GUIDE.md`, "One
-   generating run at a time, and the two cards").
+   generating run at a time, and the shared cards").
 5. **No second backend generates beside a study**, and the chat is quiet if
    that can be chosen.
 
@@ -438,7 +435,7 @@ difference: `observer_mode: supervised` on the quantum and same-route control
 arms, and the `supervised:` block those sessions need. Prompts, arms, envelope,
 conditioning, draw size, schedule rule, judge, analysis and decision constants
 stay the same. The arms take the same route, so an observer cannot tell a
-quantum arm from a control by speed, and the interleaved order tells them
+quantum arm from a control by speed, and the registered order tells them
 nothing either.
 
 The comparison of the two studies is registered now, in `expectations`, as a
@@ -474,4 +471,4 @@ of a reply against the model's own odds (H4 of the earlier design) was dropped
 on 13 December 2026; its token-listing script is kept in `archive/`.
 The template has no positive control: nothing in it shows that the pipeline
 would notice an influence of a known size. People who chat on the shared
-engine draw from the same two cards as the study.
+engine draw from the same cards as the study.

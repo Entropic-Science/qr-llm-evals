@@ -194,8 +194,12 @@ An amplifier transform is not proof of quantum purity or observer influence.
 
 ## Execution
 
-The runner schedules arms/cards/prompts/epochs under the global concurrency
-budget, persists completed samples, and resumes without regenerating them.
+The runner sends a run's samples in two lines, the quantum arms in one and
+every other arm in the other, each in the registered order of prompts across
+its arms; at most half of the global concurrency budget
+(`QR_EVALS_MAX_INFLIGHT`) are quantum replies, and a free stream takes the
+next sample of its own line only (`.\backend\src\qr_llm_evals\cards\schedule.py`).
+It persists completed samples and resumes without regenerating them.
 Streaming feeds bounded subscriber queues; slow or absent viewers do not
 change output generation. Inspect generation uses a subprocess and memory-only
 IPC back to the same harness client; details in `.\docs\inspect-bridge.md`.
@@ -402,8 +406,9 @@ the built-in plan.
   `cards_hash` of every registered study.
 
 **Not built.** A confirmatory test on an outcome over several replies,
-pilot subsampling, pilot-derived margins, interleaving of the arms of an
-eval that runs through Inspect, a replay control arm, a lock or
+pilot subsampling, pilot-derived margins, arms sent at the same moments
+(the two lines balance order, not time), the two lines for an eval that
+runs through Inspect, a replay control arm, a lock or
 registration step in the UI, and a session-level supervised test. The
 outcomes this excludes are listed in `.\docs\ANALYSIS_PLAN.md`.
 

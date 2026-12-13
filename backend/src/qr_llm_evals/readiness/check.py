@@ -13,21 +13,28 @@ Eight steps, in order, against the shared vLLM + qr-sampler on loopback:
    otherwise the study would compare pipelines, not entropy, and the check
    **refuses** (:class:`EquivalenceError`).
 4. Determinism tier — :mod:`~qr_llm_evals.readiness.determinism`. The load is
-   QRNG streams, never more of them at once than the entropy server has cards.
+   QRNG streams, as many at once as a run of the study has in flight on its
+   quantum arms (:func:`~qr_llm_evals.readiness.server_route.quantum_streams`),
+   at the study's draw size. Where the engine writes its token log the report
+   says which card served each of them and whether a token of them fell back
+   (``ReadinessReport.quantum_load``): the load of a run, tried before the run.
 5. ``qr_token_log`` accepted **and** the log file appears under
    ``QR_EVALS_TOKEN_LOG_DIR`` ⇒ ``tier0_source=engine_log`` (DEP-1), else the
-   degraded ``api_logprobs``; a bent ``qr_population_mean`` accepted on the seeded
+   degraded ``api_logprobs``; asked before step 4 generates, so that its load
+   streams can be read. A bent ``qr_population_mean`` accepted on the seeded
    source ⇒ ε arms available (the stand-in for the DEP-2 epsilon hook).
-6. Throughput probe (opt-in) — :mod:`~qr_llm_evals.readiness.throughput`.
+6. Throughput probe (opt-in) — :mod:`~qr_llm_evals.readiness.throughput`. On a
+   quantum arm it opens the same number of streams as step 4, so
+   ``measured_tps`` is the rate of the study's quantum streams together.
 7. The entropy server's route (spec 8.5, 9.3) —
    :mod:`~qr_llm_evals.readiness.server_route`: what the token rows of the
    server-drawn arms say (the card that served a quantum arm, the serving
    control and its keying, the applied conditioning, a raw arm's reference),
    the stricter equivalence of a quantum arm and its same-route controls, and
    the route test. A failure makes the arm unavailable; every result is in
-   ``ReadinessReport.checks``. The report also says when ``max_inflight`` does
-   not carry one matched set of the study: the runner refuses to start such a
-   run (``cards/schedule.inflight_problem``).
+   ``ReadinessReport.checks``. The report also says when ``max_inflight``
+   leaves the quantum arms of the study no stream: the runner refuses to
+   start such a run (``cards/schedule.inflight_problem``).
 8. Prerequisites — what the selected evals need on this machine and it does not
    have (:mod:`~qr_llm_evals.readiness.prerequisites`). The report lists them;
    the check refuses nothing because of them.
@@ -54,10 +61,9 @@ from typing import Any, Final
 
 import httpx
 
+from qr_llm_evals.cards import result_checks
 from qr_llm_evals.cards.arm_roles import QUANTUM_SOURCE
 from qr_llm_evals.cards.prerequisites import MissingPrerequisite
-from qr_llm_evals.cards.schedule import CARD_STREAMS
-from qr_llm_evals.client.card_gate import CardGate
 from qr_llm_evals.client.openai_client import OpenAIClient
 from qr_llm_evals.config import Settings
 from qr_llm_evals.models.envelope import (
@@ -87,7 +93,6 @@ from qr_llm_evals.readiness.determinism import (
 )
 from qr_llm_evals.readiness.prerequisites import missing_prerequisites
 from qr_llm_evals.readiness.probe import (
-    DEFAULT_CARD_WAIT_S,
     REQUEST_ID_PREFIX,
     EngineProbe,
     ProbeResult,
@@ -101,9 +106,10 @@ from qr_llm_evals.readiness.server_route import (
     check_route,
     check_server_arms,
     inflight_warning,
+    quantum_streams,
 )
 from qr_llm_evals.readiness.throughput import DEFAULT_STREAMS, DEFAULT_TOKENS, measure_throughput
-from qr_llm_evals.store.schema import ArmReadiness, EntropyHealth, ReadinessReport
+from qr_llm_evals.store.schema import ArmReadiness, EntropyHealth, QuantumLoad, ReadinessReport
 from qr_llm_evals.store.store import RunStore
 from qr_llm_evals.tier0.acquire import (
     AcquisitionError,
@@ -166,10 +172,10 @@ class ReadinessConfig:
     request_timeout_s: float = 120.0
     health_timeout_s: float = 5.0
     token_log_wait_s: float = 2.0
-    #: The run's in-flight cap; below what a matched set needs the report says so (spec 9.3).
+    #: The run's in-flight cap. Where it leaves the quantum arms no stream the
+    #: report says so (spec 9.3); the quantum load of the check is half of it,
+    #: which is what a run has in flight on its quantum arms.
     max_inflight: int | None = None
-    #: How long a probe of a quantum arm waits for a card that a generating run holds.
-    card_wait_s: float = DEFAULT_CARD_WAIT_S
 
     @classmethod
     def from_settings(
@@ -270,26 +276,92 @@ def _pick(arms: list[Arm], accepted: dict[str, bool], source: str) -> Arm | None
     return None
 
 
-def _streams_on(arm: Arm | None, wanted: int) -> int:
+def _streams_on(arm: Arm | None, wanted: int, run_streams: int | None) -> int:
     """How many probe streams the check opens on ``arm`` at once.
 
-    A quantum arm gets no more than the entropy server has cards
-    (``cards/schedule.CARD_STREAMS``), as in a run: more would share a card,
-    and a probe that falls back says nothing about the arm.
+    On a quantum arm, as many as a run of the study has in flight on its
+    quantum arms (``run_streams``), so the check tries the load the run will
+    put on the entropy server's cards. ``wanted``, the check's own default,
+    for any other arm and where the run's number is not known.
     """
-    if arm is not None and arm.source == QUANTUM_SOURCE:
-        return min(wanted, CARD_STREAMS)
+    if arm is not None and arm.source == QUANTUM_SOURCE and run_streams is not None:
+        return run_streams
     return wanted
 
 
-def busy_warning(card_waits: int) -> str | None:
-    """What the report says when probes of the check stood in line for a card."""
-    if card_waits <= 0:
+def _quantum_load(
+    results: tuple[ProbeResult, ...],
+    config: ReadinessConfig,
+    *,
+    read_logs: bool,
+    sleep: Sleep,
+    perf: Callable[[], float],
+) -> QuantumLoad:
+    """What the load streams of step 4 say: how many completed, on which cards, how many fell back.
+
+    The cards and the fallback tokens are read from the streams' token logs
+    and stay empty when the engine writes none (``read_logs``) or a log
+    cannot be read. A reply stays on one card, so a stream counts once for
+    each card its rows name.
+    """
+    accepted = [result for result in results if result.accepted]
+    cards: dict[str, int] = {}
+    tokens = fallback = 0
+    if read_logs and config.token_log_dir is not None:
+        for result in accepted:
+            path = engine_log_path(Path(config.token_log_dir), result.request_id)
+            if not _wait_for(path, timeout_s=config.token_log_wait_s, sleep=sleep, perf=perf):
+                continue
+            try:
+                rows = parse_engine_log(path)
+            except AcquisitionError:
+                continue
+            tally = result_checks.entropy_tally(
+                (
+                    (row.get("entropy_is_fallback"), row.get("entropy_device"), row.get("keying"))
+                    for row in rows
+                ),
+                quantum=True,
+            )
+            if tally is not None:
+                tokens += tally.tokens
+                fallback += tally.fallback
+            served = {
+                str(row["entropy_device"])
+                for row in rows
+                if row.get("entropy_is_fallback") is False
+                and result_checks.served_by_card(row.get("entropy_device"), row.get("keying"))
+            }
+            for card in served:
+                cards[card] = cards.get(card, 0) + 1
+    return QuantumLoad(
+        streams=len(results),
+        completed=len(accepted),
+        cards=dict(sorted(cards.items())),
+        tokens=tokens,
+        fallback_tokens=fallback,
+    )
+
+
+def load_warning(load: QuantumLoad | None) -> str | None:
+    """What the report says when the quantum load of the check did not hold."""
+    if load is None:
+        return None
+    parts: list[str] = []
+    if load.completed < load.streams:
+        parts.append(f"{load.streams - load.completed} of them did not complete")
+    if load.fallback_tokens:
+        parts.append(
+            f"{load.fallback_tokens} of their {load.tokens} tokens were not drawn from a card "
+            "(the engine fell back to its own source)"
+        )
+    if not parts:
         return None
     return (
-        f"{card_waits} probe(s) of this check waited for a card of the entropy server that a "
-        "generating run held. The checks themselves stand; the measured tokens per second are "
-        "those of an engine that was busy with that run."
+        f"The check generated {load.streams} quantum replies at once, as many as a run of this "
+        f"study has in flight on its quantum arms, and {' and '.join(parts)}. At this many "
+        "streams and this draw size the entropy server may not keep up during a run; a reply "
+        "above the fallback share is then generated again, or excluded."
     )
 
 
@@ -316,9 +388,8 @@ def run_readiness(
     clock: Clock | None = None,
     sleep: Sleep = time.sleep,
     perf: Callable[[], float] = time.perf_counter,
-    card_gate: CardGate | None = None,
 ) -> ReadinessReport:
-    """Run the six steps and return (and persist, when ``run_store`` is given) the report.
+    """Run the steps and return (and persist, when ``run_store`` is given) the report.
 
     Args:
         study: The frozen study whose arms are checked.
@@ -328,13 +399,9 @@ def run_readiness(
             default client (tests pass the stub engine's).
         run_store: When given, ``readiness.json`` and ``run.json`` are updated.
         clock / sleep / perf: Injectable time sources.
-        card_gate: The backend's card gate. Every probe of a quantum arm then
-            holds a card of it while it is in flight, so a check made beside a
-            generating run waits in that run's line and shares no card with it.
 
     Raises:
         EquivalenceError: step 3 failed; the report (persisted if possible) is attached.
-        CardsBusy: a probe waited ``config.card_wait_s`` seconds for a card and got none.
     """
     now = clock or (lambda: datetime.now(UTC))
     gen_client = client or OpenAIClient(
@@ -347,8 +414,6 @@ def run_readiness(
         priority=config.priority,
         top_logprobs=config.top_logprobs,
         conditioning=study.conditioning,
-        card_gate=card_gate,
-        card_wait_s=config.card_wait_s,
     )
 
     # 1. entropy health
@@ -400,6 +465,7 @@ def run_readiness(
     tier0_source: Tier0Source = "api_logprobs"
     tier0_detail = "not measured"
     measured_tps: float | None = None
+    quantum_load: QuantumLoad | None = None
     if equivalence_ok and template is not None:
         seeded = _pick(qr_arms, accepted, "prng_seeded") or _accepted_probe_arm(
             probe, study, template, "prng_seeded", accepted
@@ -407,23 +473,41 @@ def run_readiness(
         load = _pick(qr_arms, accepted, "qrng") or _accepted_probe_arm(
             probe, study, template, "qrng", accepted
         )
+        # 5 (DEP-1) first: with the engine's token log, the load streams of step 4
+        # say which card served each of them and whether a token fell back.
+        tier0_source, tier0_detail = detect_tier0_source(
+            probe, template, config, sleep=sleep, perf=perf
+        )
+        logger.info("readiness: tier0_source=%s (%s)", tier0_source, tier0_detail)
+        engine_log = tier0_source == "engine_log"
+        run_streams = quantum_streams(study, config.max_inflight)
         outcome = measure_determinism(
             probe,
             seeded,
             load,
             replays=config.replays,
             replay_tokens=config.replay_tokens,
-            load_streams=_streams_on(load, config.load_streams),
+            load_streams=_streams_on(load, config.load_streams, run_streams),
             load_tokens=config.load_tokens,
             tier2_replay_active=config.tier2_replay_active,
+            load_xargs={"qr_token_log": True} if engine_log else None,  # nosec B105 - a flag
         )
         logger.info("readiness: determinism_tier=%s (%s)", outcome.tier, outcome.detail)
+        if run_streams is not None and outcome.load:
+            quantum_load = _quantum_load(
+                outcome.load, config, read_logs=engine_log, sleep=sleep, perf=perf
+            )
+            logger.info(
+                "readiness: quantum load of %d streams, %d completed, cards %s, "
+                "%d of %d tokens fell back",
+                quantum_load.streams,
+                quantum_load.completed,
+                quantum_load.cards,
+                quantum_load.fallback_tokens,
+                quantum_load.tokens,
+            )
 
-        # 5. DEP-1 / DEP-2 capability probes
-        tier0_source, tier0_detail = detect_tier0_source(
-            probe, template, config, sleep=sleep, perf=perf
-        )
-        logger.info("readiness: tier0_source=%s (%s)", tier0_source, tier0_detail)
+        # 5 (DEP-2): the epsilon capability probe
         if seeded is not None:
             epsilon_supported, eps_detail = detect_epsilon_support(
                 probe, seeded, study.conditioning
@@ -435,7 +519,7 @@ def run_readiness(
             tp = measure_throughput(
                 probe,
                 load or template,
-                streams=_streams_on(load or template, config.throughput_streams),
+                streams=_streams_on(load or template, config.throughput_streams, run_streams),
                 max_tokens=config.throughput_tokens,
                 perf=perf,
             )
@@ -465,7 +549,7 @@ def run_readiness(
         )
     warnings = [
         text
-        for text in (inflight_warning(study, config.max_inflight), busy_warning(probe.card_waits))
+        for text in (inflight_warning(study, config.max_inflight), load_warning(quantum_load))
         if text is not None
     ]
     for text in warnings:
@@ -508,6 +592,7 @@ def run_readiness(
         warnings=warnings,
         prerequisites=prerequisites,
         components=found,
+        quantum_load=quantum_load,
     )
     if run_store is not None:
         # A run is sampled by one sampler and one entropy server; when this

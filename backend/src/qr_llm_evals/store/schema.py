@@ -330,10 +330,48 @@ class Components(_Record):
     )
 
 
+class QuantumLoad(_Record):
+    """The quantum replies a readiness check generated at once, and how they were served.
+
+    As many as a run of the study has in flight on its quantum arms: half of
+    the limit on requests in flight, rounded down
+    (``cards/schedule.quantum_streams``), at the study's draw size. They run
+    beside the seeded replays of the determinism step. ``cards`` is the
+    number of those replies each card served, so it says how many quantum
+    replies share a card during a run.
+    """
+
+    streams: int = Field(
+        ge=1,
+        description=(
+            "Quantum replies generated at the same time: the streams of a run's quantum "
+            "line, half of the limit on requests in flight."
+        ),
+    )
+    completed: int = Field(ge=0, description="How many of them completed.")
+    cards: dict[str, int] = Field(
+        default_factory=dict,
+        description=(
+            "Per card of the entropy server, how many of the replies it served, read from "
+            "their token logs. Empty when the engine's token log was not read."
+        ),
+    )
+    tokens: int = Field(
+        default=0, ge=0, description="Token rows of those logs that say where they were drawn."
+    )
+    fallback_tokens: int = Field(
+        default=0,
+        ge=0,
+        description="How many of those tokens the engine drew from its fallback source.",
+    )
+
+
 class ReadinessReport(_Record):
     """Result of ``POST /api/readiness`` (spec §2.7)."""
 
-    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset({"checks", "warnings", "components"})
+    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset(
+        {"checks", "warnings", "components", "quantum_load"}
+    )
 
     at: AwareDatetime
     entropy: EntropyHealth
@@ -367,8 +405,18 @@ class ReadinessReport(_Record):
         ),
     )
 
+    quantum_load: QuantumLoad | None = Field(
+        default=None,
+        description=(
+            "The quantum replies the check generated at once, as many as a run of the study "
+            "has in flight, and the cards that served them. Absent for a study without a "
+            "quantum arm on the engine, where the load was not measured, and on a report made "
+            "before the harness recorded it."
+        ),
+    )
+
     # The one record whose ``model_dump()`` leaves fields out as well, and only these
-    # two: the answer of ``POST /readiness`` never had them when they were empty, and a
+    # three: the answer of ``POST /readiness`` never had them when they were empty, and a
     # client renders a pre-registration from the report it was given. Everything else is
     # ``OMIT_WHEN_EMPTY`` and the stored form. No return annotation: pydantic would take
     # it as the serialization schema.
@@ -377,9 +425,11 @@ class ReadinessReport(_Record):
         data = handler(self)
         if not data.get("prerequisites"):
             data.pop("prerequisites", None)
-        # The same for a report made before the harness read the components.
-        if data.get("components") is None:
-            data.pop("components", None)
+        # The same for a report made before the harness read the components
+        # or recorded its quantum load.
+        for name in ("components", "quantum_load"):
+            if data.get(name) is None:
+                data.pop(name, None)
         return data
 
 
@@ -507,14 +557,10 @@ class GenerationRow(_Record):
         default=None,
         ge=1,
         description=(
-            "Milliseconds the reply stood in line for a free card of the entropy server "
-            "(cards/schedule.CARD_STREAMS); at least 1. In a matched set it is the wait of "
-            "the reply's wave (cards/schedule.waves), from the moment the set was started to "
-            "the moment the wave was sent, and every reply of a wave that waited carries it, "
-            "also one that draws from no card: a control of a late wave starts with its "
-            "quantum arm. Outside a matched set it is a card-drawing reply's own wait. "
-            "`timing.started` is the moment after the wait. Absent when the reply, or its "
-            "wave, did not wait."
+            "No longer written. On a row of a run under schedule version 1: milliseconds the "
+            "reply, or its wave of a matched set, stood in line for a free card of the "
+            "entropy server, when at most two replies of quantum arms were in flight. Since "
+            "version 2 no reply waits for a card and no row carries the field."
         ),
     )
     attempt: int | None = Field(
@@ -617,7 +663,13 @@ class PublicRun(_Record):
     """
 
     OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset(
-        {"halts", "checks_version", "schedule_version", "sittings", "interrupted_at"}
+        {
+            "halts",
+            "checks_version",
+            "schedule_version",
+            "sittings",
+            "interrupted_at",
+        }
     )
 
     run_id: Identifier
@@ -657,10 +709,15 @@ class PublicRun(_Record):
         default=None,
         ge=1,
         description=(
-            "Version of the interleaved schedule (cards/schedule.py) the run started "
-            "under: its samples are generated in matched sets, in the order fixed by "
-            "the config and plan hashes. Empty for a run started before the schedule; "
-            "such a run keeps the per-arm loops when resumed."
+            "Version of the schedule (cards/schedule.py) the run started under. Every "
+            "version generates the matched sets of an eval in the order fixed by the "
+            "config and plan hashes. Under 2 the quantum arms share one line and the "
+            "other arms another, each line in that order across its arms and on its "
+            "own streams (at most half of the limit on requests in flight for the "
+            "quantum line); under 1 the arms of a set were started together and a set "
+            "had ended before the next began; a run of version 1 is not resumed under 2. "
+            "Empty for a run started before the schedule; such a run keeps the order of its "
+            "plan when resumed."
         ),
     )
     sittings: list[AwareDatetime] = Field(
@@ -668,8 +725,8 @@ class PublicRun(_Record):
         description=(
             "When each sitting of a scheduled run's generation began: the start, every "
             "resume and every return from a host pause, oldest first. The schedule "
-            "report reads it to list the matched sets completed in more than one "
-            "sitting. Empty for a run without a schedule_version."
+            "report reads it to list the matched sets whose replies were generated in "
+            "more than one sitting. Empty for a run without a schedule_version."
         ),
     )
     interrupted_at: AwareDatetime | None = Field(
@@ -752,6 +809,7 @@ __all__ = [
     "PublicRun",
     "ReadinessCheck",
     "ReadinessCheckName",
+    "QuantumLoad",
     "ReadinessReport",
     "ResultFlag",
     "Run",

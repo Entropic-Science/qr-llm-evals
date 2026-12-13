@@ -101,7 +101,7 @@ runner/orchestrator.py      the Orchestrator class; it passes the names above on
 analysis/data.py            AnalysisData and load_data: the stored files of a run as the analysis reads
                             them; analysis/endpoints.py computes every table from that object
 prereg/entropy_text.py      the paragraphs of a pre-registration about the draw, the conditioning, the
-                            two cards, the schedule and the seeds; prereg/render.py renders the document
+                            shared cards, the schedule and the seeds; prereg/render.py renders the document
 ```
 
 A web test that needs a value of the backend reads a generated contract
@@ -121,38 +121,30 @@ cards/arm_roles.py          layer 0, standard library only, no internal import: 
                             those controls: any number of either); arms as dumped JSON. The built-in
                             plan, the design rules, the runner's taints and stop rules ask it;
                             apps/web/src/lib/roster.ts mirrors it
-cards/schedule.py           layer 0, standard library only: the interleaved schedule. schedule_key of
-                            the config and plan hashes, set_id (prompt_id/epoch[/told]), the set and
-                            arm order by ascending SHA-256, SCHEDULE_VERSION (Run.schedule_version);
-                            no random number generator. CARD_STREAMS (the entropy server's cards) and
-                            waves(): a set with more quantum arms than cards is sent in waves that
-                            hold both sources alike. The runner and the time report use it.
-                            CARD_STREAMS (2): at most that many card-drawing replies (source qrng) are
-                            in flight in a run, each on its own card; set_demand, sets_in_flight and
-                            inflight_problem follow from it. A constant: no study, eval or env
-                            setting changes it
-client/card_gate.py         layer 0, standard library only: CardGate, the line for a card, and
-                            WaveStart, the moment a wave of a matched set goes out. ONE gate for a
-                            backend: api/app.py builds it (AppState.card_gate) and hands it to every
-                            orchestrator and to the readiness check (readiness/probe.EngineProbe
-                            holds a card for each probe of a quantum arm, bounded wait, CardsBusy)
-runner/control.py           layer 2: RunControl (and the gate's names, for the code that imports
-                            them from here). The orchestrator takes a card in dispatch(), so every
-                            loop and the Inspect bridge pass it; a matched set takes its places in
-                            one step, in arm order, and is sent in waves (schedule.waves): a wave's
-                            requests go out together when its quantum arms hold their cards, so a
-                            control of a late wave waits with its quantum arm. Generation row:
-                            card_wait_ms, on every reply of a wave that waited. RunControl.quiet:
-                            nothing in flight and nothing on its way, also no reply that waits for
-                            a card. RunControl.end_generation(): the runner sends no more replies
+cards/schedule.py           layer 0, standard library only: the schedule. schedule_key of the config
+                            and plan hashes, set_id (prompt_id/epoch[/told]), the set and arm order by
+                            ascending SHA-256, SCHEDULE_VERSION (2, Run.schedule_version); no random
+                            number generator. The two lines: QUANTUM_LINE (arms that draw from a card)
+                            and PSEUDO_RANDOM_LINE (every other arm), line_of, line_key (prompt order
+                            across a line's arms), quantum_streams (limit // 2: at most half of the
+                            requests in flight are quantum replies), line_streams, inflight_problem (a
+                            study with a quantum arm needs a limit of 2 or more), version_refusal (a
+                            run of version 1 is not resumed). A free stream takes the next sample of
+                            its own line only; no reply waits for the other line. The matched set is
+                            the unit of the analysis only. The runner, readiness and the time report
+                            use it
+runner/control.py           layer 2: RunControl. The orchestrator holds a slot of the job's line in
+                            dispatch(), so every loop and the Inspect bridge count against the half.
+                            RunControl.quiet: nothing in flight and nothing on its way.
+                            RunControl.end_generation(): the runner sends no more replies
 api/registry.py             top: one run generates at a time. RunRegistry.entering() refuses a
                             start or a resume (409, with the run's id) while another run is
                             generating (LiveRun.generating: its thread runs, its generation is
                             not over, and it is not paused with nothing in flight)
 analysis/schedule_report.py imports store and cards only: the schedule_times table of a run with a
-                            schedule_version (starts per arm, start differences within a set,
-                            overlap, sets completed in more than one sitting, and for each arm and
-                            side the share of replies in a later wave with their measured wait)
+                            schedule_version (starts per arm, per line its arms and most replies in
+                            flight, start differences within a set, within a line and between the
+                            lines, overlap, sets completed in more than one sitting)
 cards/endpoint_meta.py      layer 0, pydantic only: what each headline endpoint is; outside the card
                             snapshot, so it never moves a cards_hash
 cards/prerequisites.py      layer 0, pydantic only: the optional packages and the sandbox an eval needs,
@@ -535,11 +527,11 @@ package must be side-effect free (no network, no writes, no downloads).
     pre-registration text may describe a feature that does not exist. Today
     that means pilot subsampling, pilot-derived margins, a confirmatory
     test on an outcome over several replies, the group outcome of
-    `novelty_bench`, interleaving of the arms of an Inspect eval, a replay
+    `novelty_bench`, arms sent at the same moments (interleaving in time), the two lines for an Inspect eval, a replay
     control arm, a registration lock, a rating of the positive control, a
     claim of absence or an effect-size threshold on a token-stream outcome,
     a test of a single quantum arm or of a single pair of replicate arms, a
-    result corrected for a late start, and a narrative that is held to the
+    result corrected for start times, and a narrative that is held to the
     verdicts. For the result checks it
     means a check that asks a model
     whether a reply makes sense, a flag that excludes a sample, scoring a

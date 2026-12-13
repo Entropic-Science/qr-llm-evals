@@ -555,9 +555,10 @@ def test_throughput_probe_opt_in() -> None:
     )
     assert report.measured_tps is not None
     tp = [r for r in _refs(engine) if r.startswith(request_id("qrng", "throughput"))]
-    # Four streams were asked for; on the quantum arm the check opens one for each card.
-    assert len(tp) == 2
-    assert report.measured_tps == pytest.approx(2 * 64 / 2.0)
+    # Four streams were asked for and no limit on requests in flight is known: the check
+    # opens the four, also on the quantum arm, whose replies share the cards.
+    assert len(tp) == 4
+    assert report.measured_tps == pytest.approx(4 * 64 / 2.0)
     assert all(b["max_tokens"] == 64 for b in engine.requests if "/throughput/" in b["request_id"])
 
 

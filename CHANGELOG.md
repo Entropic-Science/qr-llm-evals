@@ -6,6 +6,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **Replies are sent in two lines, not in matched sets** (schedule version 2).
+  The quantum arms share one line and every other arm another; each line
+  takes its arms' samples in the registered order, prompt 1 of every arm of
+  the line, then prompt 2. At most half of `QR_EVALS_MAX_INFLIGHT`, rounded
+  down, are quantum replies, and a free stream takes the next sample of its
+  own line only. No reply waits for another arm or for a card: several
+  quantum replies share a card, and the waves, the two-card gate
+  (`client/card_gate.py`) and `card_wait_ms` on new rows are gone. A study
+  with a quantum arm needs a limit of 2 or more. The matched set stays the
+  unit of the analysis. The designed pre-registration states the limit of
+  validity this creates (the two sources are not sent at the same moments,
+  and a quantum reply and its control may start minutes or hours apart);
+  `docs/ANALYSIS_PLAN.md` says the same. The time report `schedule_times`
+  has a block `lines` (per line its arms and most replies in flight) and
+  `spread.within_line`. A run that recorded schedule version 1 is not
+  resumed: its start is refused with a sentence saying why. Readiness opens
+  the quantum line's streams at once (`ReadinessReport.quantum_load`) and is
+  refused beside a generating run.
 - **The test battery is revised** (tests only; no behaviour of the harness
   changes). Tests that repeated another test's assertion are removed, each
   with the test that stays named in the pull request: in the backend seven

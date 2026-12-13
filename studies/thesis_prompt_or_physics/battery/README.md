@@ -85,8 +85,7 @@ A reply is a stream. The owner decided on 13 December 2026 how a study's replies
 - The arms are not sent as matched sets. The quantum arms share one line and every other
   arm another, and each line takes its arms' samples in the registered order.
 - Of the limit on requests in flight, half the streams run quantum replies and half the
-  others. Several quantum replies share a card; the rule of two card-drawing replies and
-  the waves of a matched set are withdrawn.
+  others. Several quantum replies share a card.
 - A study is done when the longer of its two lines is. With as many controls as quantum
   arms both lines carry the same tokens.
 
