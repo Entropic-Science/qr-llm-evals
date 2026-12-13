@@ -414,11 +414,21 @@ def validate_overrides(overrides: Mapping[str, Any] | None) -> dict[str, Any]:
     return out
 
 
-def request_seed(arm: Arm, ctx: SampleContext) -> int | None:
-    """The derived per-request seed for seeded arms, else ``None`` (D-6)."""
+def request_seed(
+    arm: Arm, ctx: SampleContext, conditioning: Conditioning | None = None
+) -> int | None:
+    """The derived per-request seed for seeded arms, else ``None`` (D-6).
+
+    In a study with a ``conditioning`` block the told condition of the sample
+    is part of the key, so the told cells of a prompt are separate draws on a
+    seeded arm as they are on the quantum arm (``models/seeds.py``). A sample
+    without a told condition, and every sample of a study without the block,
+    keeps the key of four fields.
+    """
     if arm.study_seed is None:
         return None
-    return derive_seed(arm.study_seed, ctx.card_id, ctx.prompt_id, ctx.epoch)
+    told = ctx.told_condition if conditioning is not None else None
+    return derive_seed(arm.study_seed, ctx.card_id, ctx.prompt_id, ctx.epoch, told or None)
 
 
 def build_envelope(
@@ -451,7 +461,7 @@ def build_envelope(
     envelope: dict[str, Any] = {"qr_entropy_source_type": SOURCE_TYPES[arm.source]}
     envelope["qr_preset"] = preset
     envelope.update(pins)
-    seed = request_seed(arm, ctx)
+    seed = request_seed(arm, ctx, conditioning)
     if seed is not None:
         envelope["qr_seed"] = seed
     envelope.update(amplifier_pins(conditioning))
@@ -476,6 +486,20 @@ def token_log_xargs(request_id: str) -> dict[str, Any]:
     is what the pre-registration and the provenance record pin.
     """
     return {"qr_token_log": True, "qr_request_id": request_id}  # nosec B105 - flags, no secret
+
+
+def attempt_request_id(sample_ref: str, attempt: int) -> str:
+    """The request id of a sample's ``attempt``-th completed reply, counted from 1.
+
+    The first is the sample's join key, as it always was. A reply generated
+    in place of one the fallback rule set aside gets the key with ``@`` and
+    its number: the engine writes its token log to a file of its own, so the
+    records of the reply before stay where they are, and the harness cannot
+    take them for this reply's. The join key of the stored rows is unchanged.
+    """
+    if attempt < 1:
+        raise ValueError(f"attempt must be >= 1, got {attempt}")
+    return sample_ref if attempt == 1 else f"{sample_ref}@{attempt}"
 
 
 def reply_id_xargs(request_id: str) -> dict[str, Any]:
@@ -553,7 +577,7 @@ def _provider_sampling(
     for key, value in provider_sampling(arm.sampling, conditioning).items():
         if profile.accepts(key):
             body[key] = value
-    seed = request_seed(arm, ctx)
+    seed = request_seed(arm, ctx, conditioning)
     if seed is not None and profile.accepts("seed"):
         body["seed"] = seed
     if profile.wants_logprobs:
@@ -577,6 +601,7 @@ def build_request_body(
     token_log: bool = False,
     conditioning: Conditioning | None = None,
     request_class: str = "research",
+    request_id: str | None = None,
 ) -> dict[str, Any]:
     """The full chat-completions body (spec §2.2 common body).
 
@@ -590,6 +615,11 @@ def build_request_body(
     (:func:`token_log_xargs`); a greedy arm bypasses the sampler and has none.
     ``request_class`` goes to every qr-llm request (:func:`request_class_xargs`):
     ``research`` unless a person watches the sample.
+    ``request_id`` replaces the sample's join key as the id of the request, of
+    its token log and of the reply at the entropy server: a sample that is
+    generated again in one run sends another id each time
+    (:func:`attempt_request_id`), so no reply is read from the log of an
+    earlier one. It is a log argument and changes neither the envelope nor a seed.
     """
     if arm.model != model.id:
         raise EnvelopeError(f"arm {arm.id!r} targets {arm.model!r}, got model {model.id!r}")
@@ -607,22 +637,23 @@ def build_request_body(
         if arm.source == "provider":
             raise EnvelopeError(f"arm {arm.id!r}: source 'provider' is not a qr-llm source")
         envelope = build_envelope(arm, ctx, overrides, conditioning=conditioning)
+        sent_id = request_id if request_id is not None else ctx.sample_ref(arm.id)
         if arm.sampling == "greedy":
             body["temperature"] = 0.0
         if token_log and arm.sampling != "greedy":
-            envelope = {**envelope, **token_log_xargs(ctx.sample_ref(arm.id))}
+            envelope = {**envelope, **token_log_xargs(sent_id)}
         else:
             # The reply's identity (spec 6.1): the entropy server keeps one card
             # per reply by it. Like the log flag it is not configuration, so it
             # stays outside the envelope and every hash.
-            envelope = {**envelope, **reply_id_xargs(ctx.sample_ref(arm.id))}
+            envelope = {**envelope, **reply_id_xargs(sent_id)}
         envelope = {**envelope, **request_class_xargs(request_class)}
         body.update(
             {
                 "logprobs": True,
                 "top_logprobs": depth,
                 "chat_template_kwargs": {"enable_thinking": ctx.thinking},
-                "request_id": ctx.sample_ref(arm.id),
+                "request_id": sent_id,
                 "vllm_xargs": envelope,
                 "priority": priority,
             }
@@ -660,6 +691,7 @@ __all__ = [
     "EnvelopeError",
     "SampleContext",
     "amplifier_pins",
+    "attempt_request_id",
     "bent_population_mean",
     "build_envelope",
     "build_request_body",

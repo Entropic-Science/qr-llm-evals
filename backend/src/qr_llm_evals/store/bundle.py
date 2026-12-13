@@ -173,6 +173,15 @@ completed reply in `generations.jsonl` and no taint of another kind (the
 attempt that failed was generated again after a resume). Each time a check
 stopped the run, `run.json` lists the stop under `halts`, with what the check
 saw and when the host resumed.
+
+A reply with more than 1% of its tokens not drawn from its arm's entropy
+source was set aside and the sample was generated again on that arm. Such a
+reply is not in `generations.jsonl`: it is a line of
+`set_aside/generations.jsonl` beside it (with `set_aside: true`, its `attempt`
+and `provenance.fallback_share`), and its token records are in
+`set_aside/tier0.jsonl`. No analysis reads these two files except the table
+that counts them. A reply in `generations.jsonl` with an `attempt` above 1 was
+generated in place of one that was set aside.
 """
 
 

@@ -452,8 +452,12 @@ async def _enter(state: AppState, live: LiveRun, action: Entry) -> Run:
     the study start, and the run is refused when it does not. Nothing is
     generated for a run that could not start anyway, and no check is made
     while a reply of the run is still in flight.
+
+    One run generates at a time on a backend (``RunRegistry.entering``): a
+    start or a resume beside a run that generates is refused before anything
+    else is looked at, with the id of that run.
     """
-    with live.entering():
+    with state.registry.entering(live, action):
         record = live.check(action)
         study = state.store.load_study(record.study_id)
         check_owner_can_generate(state, record.owner_id, study)

@@ -32,6 +32,7 @@ from qr_llm_evals.models.envelope import (
     EnvelopeError,
     SampleContext,
     amplifier_pins,
+    attempt_request_id,
     bent_population_mean,
     build_envelope,
     build_request_body,
@@ -43,6 +44,7 @@ from qr_llm_evals.models.envelope import (
     equivalence_violations,
     provider_sampling,
     reply_id_xargs,
+    request_seed,
     sample_count,
     sample_mean_se,
     sampling_pins,
@@ -51,6 +53,7 @@ from qr_llm_evals.models.envelope import (
 )
 from qr_llm_evals.models.providers import load_provider_profiles
 from qr_llm_evals.models.schema import RETIREMENT_MESSAGE, Arm, Conditioning, ModelRef
+from qr_llm_evals.models.seeds import derive_seed
 
 #: A study without the conditioning block: the pins every legacy envelope carries.
 AMPLIFIER_PINS = amplifier_pins(None)
@@ -966,3 +969,65 @@ def test_provider_creative_follows_the_study() -> None:
         arm, ext, CTX, MESSAGES, profile=profiles["openai"], conditioning=Conditioning()
     )
     assert designed["temperature"] == 1.0 and "top_p" not in designed
+
+
+# ── the told cell in a seed, and the id of a reply generated again ───────────
+
+
+def _told_ctx(told: str | None) -> SampleContext:
+    return SampleContext(
+        card_id="creative_diversity", prompt_id="p0001", epoch=0, max_tokens=64, told_condition=told
+    )
+
+
+def test_the_told_cell_enters_the_seed_only_in_a_study_with_a_conditioning_block() -> None:
+    """Audit T-05: the told cells of a seeded arm are separate draws, as on the quantum arm."""
+    arm = STUDY1_ARMS["prng_seed_7"]
+    cells = ("told_qrng", "told_prng", "told_nothing")
+    # Without the block: one seed for the three cells, the bytes such a study always had.
+    legacy = {request_seed(arm, _told_ctx(told)) for told in cells}
+    assert legacy == {request_seed(arm, _told_ctx(None))} == {request_seed(arm, CTX)}
+    # With it: a seed for each cell, and the envelope and the provider body carry it.
+    seeds = [request_seed(arm, _told_ctx(told), AES) for told in cells]
+    assert len(set(seeds)) == 3 and not set(seeds) & legacy
+    assert seeds[0] == derive_seed(7, "creative_diversity", "p0001", 0, "told_qrng")
+    for told, seed in zip(cells, seeds, strict=True):
+        assert build_envelope(arm, _told_ctx(told), conditioning=AES)["qr_seed"] == seed
+    # A sample without a told condition keeps the key of four fields in every study.
+    assert request_seed(arm, _told_ctx(None), AES) == request_seed(arm, CTX)
+    # An arm without a seed has none, whatever the study.
+    assert request_seed(STUDY1_ARMS["qrng_unsupervised"], _told_ctx("told_qrng"), AES) is None
+
+
+def test_a_reply_generated_again_has_an_id_of_its_own_and_the_same_seed() -> None:
+    assert attempt_request_id("a/c/p/0", 1) == "a/c/p/0"
+    assert attempt_request_id("a/c/p/0", 2) == "a/c/p/0@2"
+    assert attempt_request_id("a/c/p/0", 3) == "a/c/p/0@3"
+    with pytest.raises(ValueError, match="attempt"):
+        attempt_request_id("a/c/p/0", 0)
+
+    arm, ctx = STUDY1_ARMS["prng_seed_7"], _told_ctx("told_qrng")
+    ref = ctx.sample_ref(arm.id)
+    first, again = (
+        build_request_body(
+            arm,
+            QR_LLM,
+            ctx,
+            MESSAGES,
+            token_log=True,
+            conditioning=AES,
+            request_id=attempt_request_id(ref, attempt),
+        )
+        for attempt in (1, 2)
+    )
+    assert first == build_request_body(arm, QR_LLM, ctx, MESSAGES, token_log=True, conditioning=AES)
+    assert again["request_id"] == again["vllm_xargs"]["qr_request_id"] == f"{ref}@2"
+    # Nothing but the id differs: the seed has no attempt number.
+    assert again["vllm_xargs"]["qr_seed"] == first["vllm_xargs"]["qr_seed"]
+    drop = {"qr_request_id"}
+    assert {k: v for k, v in again["vllm_xargs"].items() if k not in drop} == {
+        k: v for k, v in first["vllm_xargs"].items() if k not in drop
+    }
+    assert {k: v for k, v in again.items() if k not in {"request_id", "vllm_xargs"}} == {
+        k: v for k, v in first.items() if k not in {"request_id", "vllm_xargs"}
+    }

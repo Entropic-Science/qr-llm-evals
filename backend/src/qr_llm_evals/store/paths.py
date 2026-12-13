@@ -13,6 +13,8 @@
             ├── flags.jsonl                    what the result checks flagged; never an exclusion
             ├── run-order.json                 designed studies: the full runs before this one
             ├── arms/<arm_id>/cards/<card_id>/{generations.jsonl, tier0.jsonl, judge/, scores/, inspect/}
+            │       └── set_aside/{generations.jsonl, tier0.jsonl}   replies the fallback rule set
+            │           aside; kept, and read by no analysis except the report that counts them
             ├── sessions/<session_id>.json · questionnaires.jsonl · observers.jsonl
             └── analysis/<analysis_id>/{plan.json, tables/, figures/, narrative.md, manifest.json}
 
@@ -26,10 +28,14 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from qr_llm_evals.cards.result_checks import FALLBACK_SET_ASIDE_DIR
+
 INDEX_DB_NAME = "index.sqlite"
 STUDIES_DIR = "studies"
 QUARANTINE_DIR = "_quarantine"
 CACHE_DIR = "_cache"
+#: Under an arm and card folder: the replies the fallback rule set aside.
+SET_ASIDE_DIR = FALLBACK_SET_ASIDE_DIR
 
 _SEGMENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
@@ -54,6 +60,24 @@ class ArmCardDir:
     @property
     def tier0_jsonl(self) -> Path:
         return self.path / "tier0.jsonl"
+
+    @property
+    def set_aside_dir(self) -> Path:
+        """Replies the fallback rule set aside, with their token records.
+
+        They are kept in files of their own, so that every reader of
+        ``generations.jsonl`` and ``tier0.jsonl`` finds one reply for a sample
+        without having to know about attempts.
+        """
+        return self.path / SET_ASIDE_DIR
+
+    @property
+    def set_aside_generations_jsonl(self) -> Path:
+        return self.set_aside_dir / "generations.jsonl"
+
+    @property
+    def set_aside_tier0_jsonl(self) -> Path:
+        return self.set_aside_dir / "tier0.jsonl"
 
     @property
     def judge_dir(self) -> Path:
@@ -240,6 +264,7 @@ __all__ = [
     "CACHE_DIR",
     "INDEX_DB_NAME",
     "QUARANTINE_DIR",
+    "SET_ASIDE_DIR",
     "STUDIES_DIR",
     "ArmCardDir",
     "DataRoot",

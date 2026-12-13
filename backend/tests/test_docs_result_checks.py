@@ -182,6 +182,31 @@ def test_no_analysis_module_reads_a_flag_a_caution_or_a_stop(plan: str) -> None:
         assert found is None, f"{path.name} names {found.group(0) if found else ''}"
 
 
+def test_the_plan_states_the_fallback_rule_in_the_catalogue_s_words(plan: str) -> None:
+    rule = _plain(_part(plan, "### Replies with fallback tokens"))
+    for paragraph in rc.FALLBACK_RULE_TEXT:
+        assert _plain(paragraph) in rule
+    assert "Every study with a design block or a conditioning block" in rule
+    assert (
+        "a sample never gets more than three completed replies" in rule and rc.REPLY_ATTEMPTS == 3
+    )
+    assert rc.FALLBACK_TABLE in rule and rc.FALLBACK_SENSITIVITY_TABLE in rule
+    assert "It has no p-value and no verdict reads it." in rule
+    # The limits are in the list of what is not built.
+    limits = _plain(_part(plan, "### What the checks do not do"))
+    assert "A reply is generated again for one reason only, the fallback rule" in limits
+    assert "A second backend on the same machine and the people who chat" in limits
+
+
+def test_the_guide_says_what_the_backend_cannot_hold_back() -> None:
+    guide = _plain(_read("SETUP_GUIDE.md"))
+    assert "### One generating run at a time, and the two cards" in guide
+    assert "Never let the pilot instance generate while a study generates on the service" in guide
+    assert "People who chat on the shared engine" in guide
+    assert "Start and Resume answer 409 while another run of the backend is generating" in guide
+    assert f"more than {rc.FALLBACK_SHARE_PERCENT}% of its tokens" in guide
+
+
 # ── docs/SETUP_GUIDE.md ───────────────────────────────────────────────────────
 
 _WORDS = {2: "two", 3: "three", 8: "eight", 10: "ten", 20: "twenty"}

@@ -90,3 +90,47 @@ def test_study_seeds_are_one_seven_forty_two() -> None:
 def test_rejects_bad_inputs(bad: tuple[int, str, str, int]) -> None:
     with pytest.raises(ValueError):
         derive_seed(*bad)
+
+
+# ── the told cell in the key (audit T-05) ────────────────────────────────────
+
+#: (study_seed, card_id, prompt_id, epoch, told) → qr_seed, for a sample with a told
+#: condition in a study with a conditioning block. Pinned like the vectors above.
+TOLD_VECTORS: list[tuple[tuple[int, str, str, int, str], int]] = [
+    ((1, "creative_diversity", "p0001", 0, "told_qrng"), 1845221010911201340),
+    ((1, "creative_diversity", "p0001", 0, "told_prng"), 336011760981266588),
+    ((1, "creative_diversity", "p0001", 0, "told_nothing"), 8179389455887139203),
+    ((42, "source_guessing", "q17", 3, "told_qrng"), 7019022936797770967),
+]
+
+
+@pytest.mark.parametrize(("args", "expected"), TOLD_VECTORS)
+def test_fixed_vectors_with_a_told_cell(
+    args: tuple[int, str, str, int, str], expected: int
+) -> None:
+    assert derive_seed(*args) == expected
+
+
+def test_the_told_cell_is_a_fifth_field_of_the_key() -> None:
+    assert pairing_key(7, "card", "p1", 2, "told_qrng") == "7|card|p1|2|told_qrng"
+    study_seed, card_id, prompt_id, epoch, told = 42, "novelty_bench", "q17", 3, "told_prng"
+    digest = hashlib.sha256(f"{study_seed}|{card_id}|{prompt_id}|{epoch}|{told}".encode()).digest()
+    assert (
+        derive_seed(study_seed, card_id, prompt_id, epoch, told)
+        == int.from_bytes(digest[:8], "big") >> 1
+    )
+
+
+def test_the_told_cells_of_a_prompt_have_seeds_of_their_own() -> None:
+    cells = ("told_qrng", "told_prng", "told_nothing")
+    without = derive_seed(1, "creative_diversity", "p0001", 0)
+    seeds = {derive_seed(1, "creative_diversity", "p0001", 0, told) for told in cells}
+    assert len(seeds) == 3 and without not in seeds
+    # No told condition is the key of four fields, as it always was.
+    assert derive_seed(1, "creative_diversity", "p0001", 0, None) == without == VECTORS[0][1]
+
+
+@pytest.mark.parametrize("bad", ["", "told|qrng"])
+def test_a_told_cell_that_could_merge_two_keys_is_refused(bad: str) -> None:
+    with pytest.raises(ValueError, match="told"):
+        pairing_key(1, "card", "p1", 0, bad)

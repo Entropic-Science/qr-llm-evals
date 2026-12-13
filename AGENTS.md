@@ -80,11 +80,24 @@ cards/schedule.py           layer 0, standard library only: the interleaved sche
                             in flight in a run, each on its own card; set_demand, sets_in_flight and
                             inflight_problem follow from it. A constant: no study, eval or env
                             setting changes it
-runner/control.py           layer 2: RunControl, and CardGate, the line for a card. The orchestrator
-                            takes a card in dispatch(), so every loop and the Inspect bridge pass it;
-                            a matched set takes its places in arm order before its requests go out.
-                            Generation row: card_wait_ms. RunControl.quiet: nothing in flight
-                            and nothing on its way, also no reply that waits for a card
+client/card_gate.py         layer 0, standard library only: CardGate, the line for a card, and
+                            WaveStart, the moment a wave of a matched set goes out. ONE gate for a
+                            backend: api/app.py builds it (AppState.card_gate) and hands it to every
+                            orchestrator and to the readiness check (readiness/probe.EngineProbe
+                            holds a card for each probe of a quantum arm, bounded wait, CardsBusy)
+runner/control.py           layer 2: RunControl (and the gate's names, for the code that imports
+                            them from here). The orchestrator takes a card in dispatch(), so every
+                            loop and the Inspect bridge pass it; a matched set takes its places in
+                            one step, in arm order, and is sent in waves (schedule.waves): a wave's
+                            requests go out together when its quantum arms hold their cards, so a
+                            control of a late wave waits with its quantum arm. Generation row:
+                            card_wait_ms, on every reply of a wave that waited. RunControl.quiet:
+                            nothing in flight and nothing on its way, also no reply that waits for
+                            a card. RunControl.end_generation(): the runner sends no more replies
+api/registry.py             top: one run generates at a time. RunRegistry.entering() refuses a
+                            start or a resume (409, with the run's id) while another run is
+                            generating (LiveRun.generating: its thread runs, its generation is
+                            not over, and it is not paused with nothing in flight)
 analysis/schedule_report.py imports store and cards only: the schedule_times table of a run with a
                             schedule_version (starts per arm, start differences within a set,
                             overlap, sets completed in more than one sitting)
@@ -136,6 +149,18 @@ store/health.py             layer 1, cards and models only: summarise(), the hea
                             (counts per arm and eval, the stops, the cautions)
 runner/orchestrator.py,     layer 2: raise the flags, write the taints and flags, feed the Breaker,
 runner/judge_phase.py       store the Halt and pause; a resume builds a new orchestrator and Breaker
+                            The fallback rule is in _generate() and _token_fallback(): a reply the
+                            rule sets aside goes to RunStore.append_set_aside() (files of its own
+                            under set_aside/), gets no taint, flag or score, feeds the Breaker one
+                            outcome (set_aside), and the sample is generated again under the card
+                            and the slot it holds, with the request id <sample_ref>@<attempt>
+store/exclusion.py          layer 1: excluded_refs (the exclusion rule) and fallback_share_of (the
+                            share a kept reply records in its provenance)
+analysis/fallback_report.py imports store, cards.arm_roles and analysis.stats only: the table
+                            fallback_replies (per arm and reply-length bin; the two rates against
+                            the controls as estimates with intervals) and kept_refs, the samples
+                            headline_without_fallback_replies leaves out. It may not name
+                            result_checks: the table names are repeated there and a test compares
 runner/scoring.py           layer 2: score_reply(), the one function that makes a reply's score row
 runner/repair.py            layer 2: a completed reply that a crash left without its score row (the
                             row written last) is scored and looked at by the checks when its eval
@@ -289,7 +314,19 @@ package must be side-effect free (no network, no writes, no downloads).
    AES-conditioned to raw to the page, and do not remove either option from
    the backend.
 2. **Never label PRNG output as quantum.** Provenance `quantum=true` only for
-   the `qrng` source with zero engine fallbacks; any fallback taints the sample.
+   the `qrng` source with zero engine fallbacks: a reply in which one token
+   fell back is never labelled quantum, whatever else becomes of it. What
+   becomes of it is the fallback rule (`cards/result_checks.fallback_verdict`,
+   `docs/ANALYSIS_PLAN.md`, "Replies with fallback tokens"), for a study with
+   a `design` or a `conditioning` block: with at most 1% of its tokens off
+   the source the reply is kept and analysed, with its share in
+   `provenance.fallback_share` and a sensitivity table without it; with more
+   it is set aside (kept on disk, in no analysis) and the sample is generated
+   again on its arm, at most three replies in all; a sample whose third reply
+   is still above 1% is tainted `engine_fallback` and excluded. In a study
+   without either block, in a run started before version 5 of the checks and
+   for a reply without the engine's token records, any fallback taints the
+   sample, as it always did.
 3. **Never persist keys.** The launch bearer key only gates; BYO provider/judge
    keys live in the run's in-memory `SecretBag`, are redacted from every log and
    error path, and never enter `run.json`. `keys_present` booleans only.
@@ -369,9 +406,20 @@ package must be side-effect free (no network, no writes, no downloads).
     stay with the four taint kinds, and no new taint kind is added for a
     check. Nothing is generated again, scored again or judged again because
     of what a reply says: only a sample without a completed reply and a
-    judgement without a reply are tried again. The rules are constants of
-    the harness, the same for every arm and study: no study, plan, card or
-    env setting may change one. A check that stops a run stores a `Halt`
+    judgement without a reply are tried again. A completed reply is
+    generated again in exactly one case, the fallback rule of invariant 2,
+    and that rule is blind to the outcome: it is given the fallback marks of
+    the reply's own token records (`EntropyTally`) and the number of the
+    reply, never its text, its length or a score, and it is applied before
+    the reply is scored or flagged. A seeded arm sends the same seed again,
+    so its new reply is the one it would have given; a quantum arm draws
+    anew on the card it holds; the matched set is not generated again. The
+    reply that was set aside stays on disk (invariant 4), and the analysis
+    counts per arm and reply length what the rule did. Do not add a second
+    reason to generate a completed reply again, and do not let the rule read
+    anything else. The rules are constants of the harness (the share and the
+    number of replies of the fallback rule among them), the same for every
+    arm and study: no study, plan, card or env setting may change one. A check that stops a run stores a `Halt`
     and pauses; it never aborts, removes nothing and never resumes by
     itself (invariants 4 and 6).
 

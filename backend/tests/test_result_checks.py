@@ -83,7 +83,7 @@ def test_every_stop_rule_has_the_scope_and_resume_behaviour_the_design_gives_it(
 
 def test_the_thresholds_are_the_ones_the_design_states() -> None:
     """Changing one of these changes what is flagged or stopped: raise CHECKS_VERSION with it."""
-    assert rc.CHECKS_VERSION == 4
+    assert rc.CHECKS_VERSION == 5
     assert rc.JUDGE_READER_VERSION == rc.CHECKS_VERSION
     assert (rc.REPETITION_MAX_UNIT, rc.REPETITION_MIN_COPIES, rc.REPETITION_MIN_CHARS) == (
         200,
@@ -129,7 +129,10 @@ def test_each_sentence_states_its_own_thresholds() -> None:
         (flag["garbled"].sentence, ("at least 20 characters", "5%", "at least 3")),
         (flag["tier0_missing"].sentence, ("In a run whose token records come from the engine",)),
         (rule["generation_errors"].sentence, ("8 generations in a row", "last 40", "once 20")),
-        (rule["entropy_degraded"].sentence, ("10 samples in a row", "3 samples in a row")),
+        (
+            rule["entropy_degraded"].sentence,
+            ("10 completed replies in a row", "3 samples in a row", "set aside"),
+        ),
         (rule["tier0_failed"].sentence, ("10 samples in a row",)),
         (rule["scorer_errors"].sentence, ("10 samples in a row",)),
         (

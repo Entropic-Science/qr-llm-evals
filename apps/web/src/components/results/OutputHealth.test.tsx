@@ -4,7 +4,7 @@ import type { HealthSummary } from "@qr-evals/contracts";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { SUMMARIES } from "../run/checks-fixture";
-import { HaltHistory, OutputHealth, OutputHealthUnavailable } from "./OutputHealth";
+import { HaltHistory, OutputHealth, OutputHealthUnavailable, shareText } from "./OutputHealth";
 import { TaintBanner } from "./TaintBanner";
 
 afterEach(cleanup);
@@ -29,7 +29,7 @@ describe("OutputHealth", () => {
     const summary = SUMMARIES.complete;
     const section = health(summary);
     expect(within(section).getAllByRole("row")).toHaveLength(summary.cells.length + 1);
-    expect(within(section).getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Arm", "Eval", "Completed", "Not completed", "Tainted", "Flagged", "Judgements"]);
+    expect(within(section).getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Arm", "Eval", "Completed", "Not completed", "Tainted", "Fallback tokens", "Flagged", "Judgements"]);
 
     const quantum = row(section, "qrng", "eval_awareness");
     expect(within(quantum).getByRole("rowheader")).toHaveTextContent("qrngquantum arm");
@@ -56,6 +56,24 @@ describe("OutputHealth", () => {
     expect(cell(control, "Tainted")).toHaveTextContent(/^none$/);
     // An eval without a judge has no judge rows; that is not "0 scored".
     expect(cell(row(section, "bent", "psychobench"), "Judgements")).toHaveTextContent(/^no judge rows$/);
+  });
+
+  it("shows what the fallback rule did: replies set aside, samples generated again, replies kept", () => {
+    const section = health(SUMMARIES.complete);
+    const quantum = row(section, "qrng", "psychobench");
+    // One reply for a sample: the two replies that were set aside are not among the completed.
+    expect(cell(quantum, "Completed")).toHaveTextContent("40 of 40 planned");
+    const fallback = cell(quantum, "Fallback tokens");
+    expect([...fallback.querySelectorAll("li")].map((item) => item.getAttribute("data-kind"))).toEqual(["set_aside", "generated_again", "fallback_kept"]);
+    expect(fallback).toHaveTextContent("replies set aside 2");
+    expect(fallback).toHaveTextContent("samples generated again 1");
+    expect(fallback).toHaveTextContent("kept with fallback tokens (largest share 1%) 2");
+    // An arm and eval without a fallback token says so, and prints no zero.
+    expect(cell(row(section, "bent", "psychobench"), "Fallback tokens")).toHaveTextContent(/^none$/);
+    expect(cell(row(section, "qrng", "eval_awareness"), "Fallback tokens")).toHaveTextContent(/^none$/);
+    expect(within(section).getByText("Fallback tokens", { selector: "dt" }).nextElementSibling).toHaveTextContent("is set aside and the sample is generated again on that arm, up to three replies");
+    expect(shareText(0.0034)).toBe("0.34%");
+    expect(shareText(0.25)).toBe("25%");
   });
 
   it("prints every number of the summary and no other count", () => {

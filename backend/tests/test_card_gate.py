@@ -21,6 +21,7 @@ import run_check_helpers as h
 from qr_llm_evals.cards import schedule
 from qr_llm_evals.models.schema import StudyConfig
 from qr_llm_evals.runner import CardGate, RunControl, RunnerConfig, StartRefused
+from qr_llm_evals.runner.control import WaveStart
 from qr_llm_evals.store import RunStore
 from stub_engine import StubEngine
 
@@ -217,7 +218,7 @@ def test_the_refusal_names_the_number_to_set() -> None:
 # ── one matched set of the full study ────────────────────────────────────────
 
 
-def test_a_set_of_three_quantum_arms_starts_two_and_the_third_when_a_card_is_free(
+def test_a_set_of_three_and_three_is_sent_in_two_waves_that_hold_both_sources_alike(
     tmp_path: Path,
 ) -> None:
     config = designed_study()
@@ -231,8 +232,7 @@ def test_a_set_of_three_quantum_arms_starts_two_and_the_third_when_a_card_is_fre
     assert run.state == "complete"
     assert len(engine.requests) == 72
 
-    # Never three card-drawing requests open. (That the controls were not held back
-    # is shown set by set below.)
+    # Never three card-drawing requests open.
     assert engine.peak_open[QUANTUM] == 2
     assert sum(engine.open_now.values()) == 0
 
@@ -242,31 +242,94 @@ def test_a_set_of_three_quantum_arms_starts_two_and_the_third_when_a_card_is_fre
     for row in _rows(rs, config):
         by_set.setdefault(_set_of(row), {})[row.arm_id] = row
     assert len(by_set) == 12
-    waiting_arms: set[str] = set()
+    late_arms: set[str] = set()
     for sid, members in by_set.items():
         assert len(members) == 6
-        waited = [arm for arm, row in members.items() if row.card_wait_ms is not None]
-        # The quantum arm that is last in the set's registered arm order, and only it.
-        order = [a for a in schedule.order_arms(key, h.CARD, sid, members) if a in quantum_arms]
-        assert waited == [order[-1]], sid
-        waiting_arms.add(waited[0])
-        late, early = members[order[-1]], [members[a] for a in order[:2]]
-        # It was sent when one of the other two had ended, not before.
-        assert late.timing.started >= min(row.timing.finished for row in early)
-        assert late.card_wait_ms >= 1
-        # The controls and the first two quantum arms started together: all five
-        # were in flight before the first of them had ended.
-        together = [row.timing for arm, row in members.items() if arm != order[-1]]
+        order = schedule.order_arms(key, h.CARD, sid, members)
+        early, late = schedule.waves(order, quantum_arms)
+        assert set(late) == schedule.late_arms(order, quantum_arms)
+        # The late wave is one quantum arm and one control: the last of each
+        # source in the set's registered arm order, and nothing else waited.
+        assert [arm in quantum_arms for arm in late].count(True) == 1 and len(late) == 2, sid
+        waited = sorted(arm for arm, row in members.items() if row.card_wait_ms is not None)
+        assert waited == sorted(late), sid
+        late_arms.update(late)
+        # Both were sent when a quantum reply of the first wave had ended, not before,
+        early_quantum = [members[arm] for arm in early if arm in quantum_arms]
+        freed = min(row.timing.finished for row in early_quantum)
+        assert all(members[arm].timing.started >= freed for arm in late), sid
+        # together (they were in flight at one moment), and with one wait between them.
+        pair = [members[arm].timing for arm in late]
+        assert max(t.started for t in pair) < min(t.finished for t in pair)
+        assert len({members[arm].card_wait_ms for arm in late}) == 1
+        assert members[late[0]].card_wait_ms >= 1
+        # The two quantum arms and the two controls of the first wave started
+        # together: all four were in flight before the first of them had ended.
+        together = [members[arm].timing for arm in early]
+        assert len(together) == 4
         assert max(t.started for t in together) < min(t.finished for t in together)
-    # Which arm waits follows the hashes, so it is not one arm in every set.
-    assert len(waiting_arms) > 1
+    # Which arms are late follows the hashes: not one arm of a source in every set.
+    assert len(late_arms & set(quantum_arms)) > 1
+    assert len(late_arms - set(quantum_arms)) > 1
 
     # No reply was tainted and every quantum reply is labelled quantum.
     assert rs.taints() == []
     assert all(row.provenance.quantum == (row.arm_id in quantum_arms) for row in _rows(rs, config))
-    # The wait is left out of the row of a reply that did not wait.
-    control_file = rs.arm_card("prng_uniform_1", h.CARD).generations_jsonl
-    assert "card_wait_ms" not in control_file.read_text(encoding="utf-8")
+
+
+def test_over_many_sets_every_arm_is_in_the_late_wave_about_equally_often() -> None:
+    """The order is a hash, so this is a count and not a chance: a third of the sets each."""
+    config = designed_study()
+    quantum = {arm.id for arm in config.arms if arm.source == "qrng"}
+    arm_ids = [arm.id for arm in config.arms]
+    key = schedule.schedule_key("a" * 64, "b" * 64)
+    sets = 6000
+    late: dict[str, int] = dict.fromkeys(arm_ids, 0)
+    for index in range(sets):
+        sid = schedule.set_id(f"p{index}", 0)
+        order = schedule.order_arms(key, h.CARD, sid, arm_ids)
+        for arm in schedule.late_arms(order, quantum):
+            late[arm] += 1
+    assert sum(late[arm] for arm in quantum) == sets
+    assert sum(late[arm] for arm in arm_ids if arm not in quantum) == sets
+    # Each arm of a source is late in a third of the sets, whichever source it is.
+    for arm, count in late.items():
+        assert abs(count / sets - 1 / 3) < 0.02, (arm, count)
+
+
+def test_a_wave_starts_when_each_of_its_card_replies_holds_a_card() -> None:
+    wave = WaveStart(2, queued_at=10.0)
+    assert not wave.started and not wave.wait(0.0) and wave.wait_ms is None
+    wave.arrived(waited=False, now=10.0)
+    assert not wave.started, "one of its two quantum arms has no card yet"
+    wave.arrived(waited=True, now=10.5)
+    assert wave.started and wave.wait(0.0)
+    assert wave.wait_ms == 500
+    # A wave whose replies all found a card free did not wait, however long it took.
+    prompt = WaveStart(1, queued_at=3.0)
+    prompt.arrived(waited=False, now=3.2)
+    assert prompt.started and prompt.wait_ms is None
+    # A wave without a card-drawing reply has nothing to wait for.
+    assert WaveStart(0).started and WaveStart(0).wait_ms is None
+    # A wave that stood in line records at least a millisecond.
+    quick = WaveStart(1, queued_at=1.0)
+    quick.arrived(waited=True, now=1.0)
+    assert quick.wait_ms == 1
+
+
+def test_the_places_of_a_set_are_taken_in_one_step() -> None:
+    gate = CardGate(2)
+    assert gate.queue_many(0) == [] and gate.waiting == 0
+    first = gate.queue_many(3, now=1.5)
+    other = gate.queue()
+    assert [place.queued_at for place in first] == [1.5, 1.5, 1.5] and gate.waiting == 4
+    # Served in the order taken: the set's three before the place taken after them.
+    assert gate.acquire(first[0], 0.0) and gate.acquire(first[1], 0.0)
+    assert not gate.acquire(other, 0.01)
+    gate.release()
+    assert not gate.acquire(other, 0.01) and gate.acquire(first[2], 0.0)
+    gate.release()
+    assert gate.acquire(other, 0.0)
 
 
 def test_a_pause_lets_a_started_set_finish_also_the_quantum_arm_that_waits(tmp_path: Path) -> None:
@@ -324,9 +387,15 @@ def test_more_sets_than_cards_still_never_open_a_third_card_request(tmp_path: Pa
     assert orch.run().state == "complete"
     assert len(engine.requests) == 24
     assert engine.peak_open[QUANTUM] == 2
-    # Only replies of the quantum arm stood in line; no control was held back.
-    waited = [row for row in _rows(rs, config) if row.card_wait_ms is not None]
-    assert waited and all(row.arm_id == "qrng_a" for row in waited)
+    # A set whose quantum arm stood in line waited whole: its control started with it.
+    waited: dict[str, dict[str, Any]] = {}
+    for row in _rows(rs, config):
+        if row.card_wait_ms is not None:
+            waited.setdefault(_set_of(row), {})[row.arm_id] = row
+    assert waited
+    for members in waited.values():
+        assert sorted(members) == ["prng_uniform_1", "qrng_a"]
+        assert members["qrng_a"].card_wait_ms == members["prng_uniform_1"].card_wait_ms
 
 
 def test_the_per_arm_loops_of_an_old_run_pass_the_same_gate(tmp_path: Path) -> None:

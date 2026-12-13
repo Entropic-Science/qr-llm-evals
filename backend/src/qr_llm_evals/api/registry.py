@@ -19,6 +19,16 @@ Threading: the orchestrator is synchronous and blocks; it runs on a daemon
 thread per run. ``start`` / ``resume`` are the only paths into ``running``
 and both need an explicit host control call (AGENTS.md invariant 6).
 
+One run generates at a time (:meth:`RunRegistry.entering`). The entropy
+server has two cards and a run is planned for both, so a second run that
+generated beside it would wait for its cards and stretch every matched set of
+both. A start or a resume is refused with the id of the run in the way while
+that run sends replies to the engine or may send one without a host action
+(:attr:`LiveRun.generating`). A run that is paused with nothing in flight, or
+that is past its generation (judging, computing), is not in the way. The
+cards themselves are guarded by the backend's one
+:class:`~qr_llm_evals.client.card_gate.CardGate`, whatever this rule lets by.
+
 ``run.json`` is changed only through ``RunStore.update_run``, here and in the
 orchestrator: each writer changes its own fields on the record as it is on
 disk, so the thread of a run and a host action never undo each other.
@@ -118,6 +128,20 @@ class LiveRun:
         is sent a moment later, also while the run is paused.
         """
         return not self.thread_alive or self.control.quiet
+
+    @property
+    def generating(self) -> bool:
+        """True while the run sends replies to the engine, or may send one without a host action.
+
+        A thread that runs and has not left its generation phases, unless it
+        is held (paused by its host, or ended) and nothing of it is in flight
+        or on its way. A paused run goes on only through a resume, which is
+        asked whether another run generates.
+        """
+        if not self.thread_alive or self.control.generation_over:
+            return False
+        held = self.control.paused or self.control.aborted
+        return not (held and self.control.quiet)
 
     def read(self) -> Run:
         return self.run_store.read_run()
@@ -422,6 +446,9 @@ class RunRegistry:
         self._runs: dict[str, LiveRun] = {}
         self._lock = threading.Lock()
         self._queue_size = queue_size
+        #: Held by the one start or resume that is under way in this backend.
+        self._entry = threading.Lock()
+        self._entering_id: str | None = None
 
     def register(self, run_store: RunStore, secrets: SecretBag) -> LiveRun:
         live = LiveRun(run_store, secrets, queue_size=self._queue_size)
@@ -453,9 +480,34 @@ class RunRegistry:
         with self._lock:
             return list(self._runs.values())
 
-    def generating(self) -> list[str]:
-        """The ids of the runs whose thread is alive in this process."""
-        return [live.run_id for live in self.values() if live.thread_alive]
+    def generating(self, *, besides: LiveRun | None = None) -> list[str]:
+        """The ids of the runs that generate now (:attr:`LiveRun.generating`), without ``besides``."""
+        return [live.run_id for live in self.values() if live is not besides and live.generating]
+
+    @contextmanager
+    def entering(self, live: LiveRun, action: Entry) -> Iterator[None]:
+        """Claim the backend for one start or resume of ``live``; refuse beside a generating run.
+
+        Held from the first check to the run's thread, the readiness check in
+        between included, so two runs cannot both find the backend free and
+        then both start. Refused, never queued (``RunControlError``, a 409):
+        the host of the second run decides when to try again.
+        """
+        if not self._entry.acquire(blocking=False):
+            raise RunControlError(
+                f"run {self._entering_id} is being started or resumed on this backend; "
+                f"{action} this run when that has finished"
+            )
+        try:
+            self._entering_id = live.run_id
+            in_the_way = self.generating(besides=live)
+            if in_the_way:
+                raise RunControlError(one_run_at_a_time(in_the_way, action))
+            with live.entering():
+                yield
+        finally:
+            self._entering_id = None
+            self._entry.release()
 
     def close_all(self, drain_s: float = 0.0) -> None:
         """Shut every run down: pause them all, wait for the sets in flight, then end them.
@@ -483,6 +535,17 @@ def _closing_step(live: LiveRun, step: Callable[[], None]) -> None:
             live.run_id,
             extra={"event": "run.shutdown_failed", "run_id": live.run_id},
         )
+
+
+def one_run_at_a_time(run_ids: list[str], action: str) -> str:
+    """The sentence that refuses a start or a resume beside a run that generates."""
+    named = ", ".join(run_ids)
+    return (
+        f"run {named} is generating on this backend, and one run generates at a time: the "
+        "entropy server has two cards and a run is planned for both. Pause that run and wait "
+        f"until its replies in flight have finished, or wait until it has finished generating, "
+        f"then {action} this run"
+    )
 
 
 def held_keys(run: Run) -> bool:
@@ -542,5 +605,6 @@ __all__ = [
     "RunRegistry",
     "Runnable",
     "mark_orphans",
+    "one_run_at_a_time",
     "orphaned",
 ]

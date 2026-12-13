@@ -39,6 +39,20 @@ function judgementEntries(counts: Counts): [string, number][] {
   return entries(counts).sort((a, b) => rank(a[0]) - rank(b[0]));
 }
 
+/** A share as a percentage with as many decimals as it needs: 0.01 is "1%", 0.0034 is "0.34%". */
+export const shareText = (share: number) => `${Number((share * 100).toFixed(2))}%`;
+
+/** What the fallback rule did in one arm and eval: replies set aside, samples generated again, replies kept. */
+function fallbackItems(cell: CellHealth): { key: string; label: string; count: number }[] {
+  const kept = cell.fallback_kept ?? 0;
+  const largest = cell.max_fallback_share;
+  return [
+    { key: "set_aside", label: "replies set aside", count: cell.set_aside ?? 0 },
+    { key: "generated_again", label: "samples generated again", count: cell.generated_again ?? 0 },
+    { key: "fallback_kept", label: largest != null ? `kept with fallback tokens (largest share ${shareText(largest)})` : "kept with fallback tokens", count: kept },
+  ].filter((item) => item.count > 0);
+}
+
 function KindList({ items, empty }: { items: { key: string; label: string; count: number; tone?: "caution" | "quiet" }[]; empty: string }) {
   if (!items.length) return <span className="health-none">{empty}</span>;
   return <ul className="health-kinds">{items.map((item) => <li key={item.key} className={item.tone ? `health-kind--${item.tone}` : undefined} data-kind={item.key}>
@@ -83,6 +97,7 @@ function Row({ cell, checked, flagLabel, quiet, cautioned }: {
     <td data-label="Completed">{cell.completed}{cell.planned != null ? <> of {cell.planned} planned</> : <small>plan not recorded</small>}</td>
     <td data-label="Not completed">{cell.errored}</td>
     <td data-label="Tainted"><KindList items={entries(cell.taints).map(([kind, count]) => ({ key: kind, label: spaced(kind), count }))} empty="none" /></td>
+    <td data-label="Fallback tokens"><KindList items={fallbackItems(cell)} empty="none" /></td>
     <td data-label="Flagged">{checked && cell.flags != null ? <KindList items={flags} empty="none" /> : <span className="health-none">not recorded</span>}</td>
     <td data-label="Judgements"><KindList items={judgementEntries(cell.judgements).map(([status, count]) => ({ key: status, label: judgementLabel(status, flagLabel), count }))} empty="no judge rows" /></td>
   </tr>;
@@ -109,7 +124,7 @@ export function OutputHealth({ summary, variant = "results" }: { summary: Health
       ? <div className="health-table">
           <table>
             <caption>One row for each arm and eval. The harness's own texts call an eval a card.</caption>
-            <thead><tr><th scope="col">Arm</th><th scope="col">Eval</th><th scope="col">Completed</th><th scope="col">Not completed</th><th scope="col">Tainted</th><th scope="col">Flagged</th><th scope="col">Judgements</th></tr></thead>
+            <thead><tr><th scope="col">Arm</th><th scope="col">Eval</th><th scope="col">Completed</th><th scope="col">Not completed</th><th scope="col">Tainted</th><th scope="col">Fallback tokens</th><th scope="col">Flagged</th><th scope="col">Judgements</th></tr></thead>
             <tbody>{summary.cells.map((cell) => <Row key={`${cell.arm_id}/${cell.card_id}`} cell={cell} checked={checked} flagLabel={flagLabel} quiet={quiet} cautioned={cautioned} />)}</tbody>
           </table>
         </div>
@@ -120,6 +135,7 @@ export function OutputHealth({ summary, variant = "results" }: { summary: Health
         <div><dt>Completed</dt><dd>Samples that have a completed reply, beside the number the runner planned when it recorded one.</dd></div>
         <div><dt>Not completed</dt><dd>Samples that were tried and have no completed reply: every attempt ended in an error or was cancelled.</dd></div>
         <div><dt>Tainted</dt><dd>Samples that carry a taint, by kind.</dd></div>
+        <div><dt>Fallback tokens</dt><dd>What became of replies in which the engine drew tokens from its fallback source. A reply with more than 1% such tokens is set aside and the sample is generated again on that arm, up to three replies; a reply that was set aside is kept in the run's files and is in no analysis. A reply with 1% or less stays in the analysis and is never labelled quantum. A sample whose third reply is still above 1% is tainted engine fallback and excluded.</dd></div>
         <div><dt>Judgements</dt><dd>Samples by what became of their judgement. The latest judge row of a sample counts.</dd></div>
         {checked ? summary.flag_kinds.map((legend) => <div key={legend.kind} data-kind={legend.kind}>
           <dt>Flag: {legend.label}</dt>
