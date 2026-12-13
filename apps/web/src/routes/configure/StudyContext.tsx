@@ -11,6 +11,7 @@ import type { PanelProps, SectionId } from "../../lib/panels";
 import { problems as findProblems, type Problem, type StepId } from "../../lib/problems";
 import { rate, type Rec } from "../../lib/recommendations";
 import { DEFAULT_SEEDS, rosterFromArms, type Roster } from "../../lib/roster";
+import { planKind, type PlanKind } from "../../lib/study-plan";
 import {
   FILE_MARK_STORAGE_KEY, canPickSaveFile, checkStudyFile, fileMarkOf, fileStateOf, loadStudyFile, readFileMark, saveStudyFile, studySnapshot,
   writeFileMark, type FileCheck, type FileMark, type FileState, type LoadOutcome, type SaveOutcome, type StudyFileHandle,
@@ -61,6 +62,8 @@ export type FileReport =
     evals: number;
     /** The hypotheses of its design block, or null when the file has none. */
     hypotheses: number | null;
+    /** The plan the server gives the study the file held: without a design block, which of the two built-in ones. */
+    plan: PlanKind;
     unknownCards: readonly string[];
     /** Whether the server read and validated the file. */
     checked: boolean;
@@ -528,6 +531,7 @@ export function StudyProvider({ steps, children }: { steps: readonly StepDef[]; 
       arms: outcome.config.arms.length,
       evals: outcome.config.cards.length,
       hypotheses: designed ? draftHypotheses(outcome.config, latestCards.current).length : null,
+      plan: planKind(outcome.config),
       unknownCards: outcome.unknownCards,
       checked: outcome.checked,
       serverProblems: outcome.problems,

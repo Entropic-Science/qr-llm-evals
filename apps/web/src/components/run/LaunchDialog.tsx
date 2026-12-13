@@ -24,7 +24,7 @@ export const DESIGNED_KIND_LABELS = {
   // The plan of a designed study registers this as its stopping rule.
   full: "Full run: runs the study as configured. Only the first full run of a study can be confirmatory.",
 } as const;
-/** Run-kind labels of a study on the fixed Study 1 plan, which has no verdicts. */
+/** Run-kind labels of a study without a design block, which has no verdicts whichever plan it is analysed on. */
 export const LEGACY_KIND_LABELS = {
   pilot: "Pilot: runs the study as configured. Its results are labelled as a pilot. It does not set margins.",
   full: "Full run: runs the study as configured.",

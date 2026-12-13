@@ -895,9 +895,15 @@ describe("study map: legend, and studies that are not Study 1", () => {
   });
 
   it("draws a study without a design as placeholders and offers to declare one", () => {
+    // The template has a conditioning block: without its design it is on the built-in plan, and the banner says
+    // what that plan does with the arms the study has.
     renderMap({ ...studyTemplate(), design: null });
     const banner = document.querySelector(".map-banner")!;
-    expect(banner).toHaveTextContent("This draft uses the fixed Study 1 plan. Tests, gates and verdicts are not drawn.");
+    expect(banner).toHaveTextContent(
+      "This draft uses the built-in plan, which resolves no hypothesis to a verdict. For each outcome it tests the sources once in a comparison: "
+      + "all the quantum arms together against all the controls. Here that is 1 quantum arm against 3 controls. Tests, gates and verdicts are not drawn.",
+    );
+    expect(banner).not.toHaveTextContent("Study 1 plan");
     expect(document.querySelector(".map-node--test")).toBeNull();
     expect(document.querySelector(".map-node--verdict")).toBeNull();
     expect(nodeEl("ghost:gates")).toHaveClass("is-ghost");

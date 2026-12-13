@@ -243,6 +243,15 @@ describe("the comparisons panel", () => {
     cleanup();
     mount(["comparison"]);
     expect(note().textContent).toBe("Adds an observed quantum arm. Its comparison is exploratory and gets no verdict.");
+    // A study with a conditioning block and no design block is on the built-in plan, which holds the observed
+    // arm against all the unobserved quantum arms together.
+    cleanup();
+    mount(["comparison"], { ...studyTemplate(), design: null });
+    expect(note().textContent).toBe(
+      "Adds an observed quantum arm. The built-in plan tests it against the unobserved quantum arms of the same comparison, taken together, on the primary outcomes of that plan, "
+      + "corrected with Holm in a family of their own. In a comparison without an unobserved quantum arm it is tested against its controls instead.",
+    );
+    expect(note().textContent).not.toMatch(/Study 1 plan|exploratory|verdict/);
   });
 
   it("switches supervised sessions off with their arm and their settings", () => {
@@ -828,6 +837,28 @@ describe("the design panels", () => {
     expect(toStudyYaml(state.latest)).toBe(toStudyYaml(legacy()));
     expect(studySnapshot(state.latest)).toBe(studySnapshot(studyOneJson));
     expect(screen.getByRole("button", { name: "Declare a design" })).toBeInTheDocument();
+  });
+
+  it("say which plan a designed study returns to when its design block is removed", () => {
+    const back = () => screen.getByText("Return to the built-in plan").closest("details")!.querySelector(".field-note")!.textContent!.replace(/\s+/g, " ").trim();
+    // The template has a conditioning block: without its design it is on the built-in plan under the symmetric rule.
+    expect(studyTemplate().conditioning ?? null).not.toBeNull();
+    mount(DESIGN);
+    expect(back()).toBe(
+      "This takes the design block out of the study: its claim, the outcomes that decide it, the false-finding rate, the positive control and the margins. "
+      + "The study is then analysed on the built-in plan, which tests all the quantum arms of a comparison together against all its controls and resolves no hypothesis to a verdict, and its hash changes. "
+      + "Prompts, repetitions and arms stay as they are. A design declared again starts from the recommended values.",
+    );
+    expect(back()).not.toMatch(/Study 1 plan/);
+    // Study 1 with a design declared has no conditioning block: it returns to the Study 1 plan, in the words it always had.
+    cleanup();
+    mount(DESIGN, legacy());
+    fireEvent.click(screen.getByRole("button", { name: "Declare a design" }));
+    expect(back()).toBe(
+      "This takes the design block out of the study: its claim, the outcomes that decide it, the false-finding rate, the positive control and the margins. "
+      + "The study is then analysed on the built-in Study 1 plan, which resolves no hypothesis to a verdict, and its hash changes. "
+      + "Prompts, repetitions and arms stay as they are. A design declared again starts from the recommended values.",
+    );
   });
 
   it("say what declaring a design changes and what it leaves, and that it can be undone", () => {

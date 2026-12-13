@@ -14,6 +14,22 @@ All notable changes to this project are documented here. The format follows
   the cards, the schedule and the seeds are `prereg/entropy_text.py`. An import
   from the earlier module still works. `AGENTS.md` has the layering table of
   the test, the shared helpers and the cuts.
+- The setup names the plan a study without a `design` block is analysed on.
+  A study with a `conditioning` block and no `design` block (the thesis
+  template is one) was said to be on "the fixed Study 1 plan" in about forty
+  places: the Design and Review steps, the study map, "All settings", the load
+  report, the evidence preview and the prompts pane. It is on the built-in
+  plan under the comparison of all quantum arms with all controls
+  (`comparison_version: 2`), and the pages now say so, with the number of
+  quantum arms and controls the plan found, that pairs of replicate arms are
+  reported and not checked, and that no hypothesis is resolved to a verdict
+  until a design is declared. A study with neither block reads as before. One
+  function decides the three cases for every view
+  (`apps/web/src/lib/study-plan.ts`). The study map draws every quantum arm of
+  a comparison into the evals and into the thread of its tests; it drew the
+  first one only. The message of the problem `design.legacy_plan` and the
+  schema description of the `design` block follow (`cards/design.py`,
+  `models/schema.py`); `design.json` has a case of this shape. No pin moved.
 - **The gate no longer passes with a skipped row.** `python scripts/check.py`
   exits 1 when a selected row was skipped (the `web` row on a machine without
   pnpm); `--allow-skipped` gives the earlier behaviour. The `schemas` row also
@@ -28,7 +44,6 @@ All notable changes to this project are documented here. The format follows
   `supervised/timers.py`, `analysis/metrics_heavy/intent.py`, `analysis/plan.py`
   and `tier0/availability.py` (import `cards.statistical_plan` and
   `cards.availability`), and six functions.
-
 - **Breaking for a study file that names no discard.** A new study discards 88
   bits of every AES block, so 40 of every 128 bits are served (5 bytes of a
   block; 15,360 raw bytes for the 4,800 a token draws). It was 80. The

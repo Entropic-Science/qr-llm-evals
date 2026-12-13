@@ -1,12 +1,13 @@
 import type { Arm, EvalCard, HypothesisPlan } from "@qr-evals/contracts";
 import type { WizardStudyConfig } from "../config-store";
 import {
-  cardMargin, cellArms, cellControls, compared, draftHypotheses, formatG, ineligibleReason, laneKey, metaFor, plannedTest,
+  cardMargin, cellArms, cellControls, compared, draftHypotheses, formatG, ineligibleReason, laneKey, metaFor, planContrasts, plannedTest,
   positiveControlShift, reachableVerdicts, sourceCells, type Cell, type Unreachable, type Verdict,
 } from "../design";
 import type { Problem, StepId } from "../problems";
 import type { Rec, RecState } from "../recommendations";
 import { drawBytes } from "../conditioning";
+import { BUILT_IN_PLAN_TEXT, studyPlan, type StudyPlan } from "../study-plan";
 import { observedArmInFixedPlan } from "./fixed-plan";
 import type { ZoomTier } from "./viewport";
 
@@ -20,6 +21,7 @@ import type { ZoomTier } from "./viewport";
 //
 // The graph only restates the study. Tests and verdicts are the hypotheses `draftHypotheses` generates; a
 // study without a design block has none, and gets an invitation in their place rather than invented ones.
+// Which plan such a study is analysed on, and what the map may say of it, is `studyPlan` (`../study-plan`).
 //
 // Edges run from one station to a later one, in short hops: the question to the quantum arm and the seeded
 // deck, those to every eval, an eval to its outcomes, an outcome to its test, a test through the negative
@@ -159,8 +161,10 @@ export interface StudyGraph {
   nodes: MapNode[];
   edges: MapEdge[];
   lanes: Lane[];
-  /** Whether the study has no design block and runs on the fixed Study 1 plan. */
+  /** Whether the study has no design block: its tests, gates and verdicts are not drawn. */
   legacy: boolean;
+  /** The plan the server gives the study, and the words for it where it has no design (`studyPlan`). */
+  plan: StudyPlan;
 }
 
 // ── copy ─────────────────────────────────────────────────────────────────────
@@ -168,7 +172,8 @@ export interface StudyGraph {
 /** Evals beyond this many fold into one node per tier, unless one of their outcomes decides the study. */
 export const FOLD_ABOVE = 12;
 
-export const LEGACY_BANNER = "This draft uses the fixed Study 1 plan. Tests, gates and verdicts are not drawn.";
+/** The banner of a study on the fixed Study 1 plan. The banner of any study is `StudyGraph.plan.banner`. */
+export const LEGACY_BANNER = `${BUILT_IN_PLAN_TEXT.fixed.uses} Tests, gates and verdicts are not drawn.`;
 
 /** The decision matrix, as `VERDICT_RULES` in `cards/design.py` states it (checked against `fixtures/design.json`). */
 export const VERDICT_RULES: readonly { number: number; verdict: Verdict; condition: string }[] = [
@@ -266,7 +271,8 @@ const STATE_ORDER: readonly RecState[] = ["invalid", "insufficient", "marginal",
 const STATION_INDEX = new Map(STATIONS.map((station, index) => [station.id, index]));
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
-const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
+const sentenceCase = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+const sentence = (text: string) => `${sentenceCase(text)}.`;
 const count = (value: number) => value.toLocaleString("en-US");
 const unique = <T>(values: readonly T[]): T[] => [...new Set(values)];
 const refKey = (cardId: string, endpoint: string) => `${cardId}/${endpoint}`;
@@ -309,9 +315,17 @@ export function buildStudyGraph(
 ): StudyGraph {
   const registry = new Map(cards.map((card) => [card.id, card]));
   const design = config.design ?? null;
+  const plan = studyPlan(config);
+  /** The words for the plan of a study without a design, and its name inside a sentence. */
+  const builtIn = plan.text;
+  const planName = builtIn?.name ?? "";
   const hypotheses = draftHypotheses(config, cards);
   const lanes = lanesOf(config);
   const hidsOfLane = (key: string) => hypotheses.filter((hypothesis) => laneKey([hypothesis.model, hypothesis.sampling]) === key).map((hypothesis) => hypothesis.id);
+  // The hypotheses a quantum arm is tested in: those whose source contrast holds it on the quantum side. A
+  // comparison may hold several quantum arms, and a pair of model and preset may hold quantum arms of two paths.
+  const contrasts = planContrasts(config);
+  const hidsOfQuantum = (armId: string) => hypotheses.filter((hypothesis) => contrasts[hypothesis.contrast]?.a.includes(armId) ?? false).map((hypothesis) => hypothesis.id);
   const allHids = hypotheses.map((hypothesis) => hypothesis.id);
   const problemsAt = (id: string) => problems.filter((problem) => problem.nodeId === id);
 
@@ -354,14 +368,16 @@ export function buildStudyGraph(
   add({
     id: "study", kind: "study", station: "question", zoom: "story", stepId: "design",
     label: config.title.trim() || "Untitled study",
-    sub: claim === null ? "fixed Study 1 plan" : CLAIM_SUB[claim] ?? claim,
+    sub: claim === null ? planName.replace(/^the /, "") : CLAIM_SUB[claim] ?? claim,
     facts: {
       story: claim === null
-        ? "Quantum sampling is compared with seeded pseudo-random sampling on the fixed Study 1 plan."
+        ? `Quantum sampling is compared with seeded pseudo-random sampling on ${planName}.`
         : CLAIM_STORY[claim] ?? "What the study asks.",
       design: [
         comparisons === 1 ? "One pair of model and sampling preset is compared." : `${comparisons} pairs of model and sampling preset are compared, each on its own.`,
         design === null ? "No design is declared." : `${hypotheses.length} ${hypotheses.length === 1 ? "test decides" : "tests decide"} the study.`,
+        // What the built-in plan of a study with a conditioning block does with the arms it found.
+        ...plan.arms,
         expectations ? "Expectations are recorded." : "No expectations are recorded.",
       ],
       detail: [
@@ -378,15 +394,15 @@ export function buildStudyGraph(
 
   // ── 2. the arms ──
   const epsilon = design?.sensitivity_epsilon ?? null;
-  /** Per lane: the nodes whose answers reach the evals, with the ink they are drawn in. */
-  const feeders = new Map<string, { id: string; tone: Tone }[]>();
+  /** Per lane: the nodes whose answers reach the evals, with the ink they are drawn in and the hypotheses they are tested in. */
+  const feeders = new Map<string, { id: string; tone: Tone; hids: string[] }[]>();
   /** The arms that do not sample through the pinned amplifier: what is said of the envelope is not said of them. */
   const outsideEnvelope = new Set(config.arms.filter((arm) => !throughAmplifier(arm)).map((arm) => `arm:${arm.id}`));
   for (const lane of lanes) {
     const cell: Cell = [lane.model, lane.sampling];
     const arms = cellArms(config, cell);
     const hids = hidsOfLane(lane.key);
-    const feeds: { id: string; tone: Tone }[] = [];
+    const feeds: { id: string; tone: Tone; hids: string[] }[] = [];
     feeders.set(lane.key, feeds);
     const armNode = (arm: Arm, kind: NodeKind, draft: Pick<Draft, "label" | "sub" | "facts"> & Partial<Draft>) => add({
       id: `arm:${arm.id}`, kind, station: "arms", lane: lane.key, stepId: "compare", settings: ["arms"],
@@ -406,17 +422,21 @@ export function buildStudyGraph(
     });
 
     for (const arm of arms.filter((item) => item.source === "qrng" && !isObserved(item))) {
+      const own = hidsOfQuantum(arm.id);
       const node = armNode(arm, "quantum_arm", {
-        label: "Quantum", sub: "fresh randomness for every token", tone: "quantum", zoom: "story", hypotheses: hids,
+        label: "Quantum", sub: "fresh randomness for every token", tone: "quantum", zoom: "story", hypotheses: own,
         facts: { story: "The quantum arm draws fresh quantum randomness for every token.", design: [`In ${lane.label}.`], detail: [] },
       });
-      // A comparison's tests take its first unobserved quantum arm (a designed study has one; a second is a problem).
-      if (node && compared(arm, "qrng") && !feeds.some((feed) => feed.tone === "quantum")) feeds.push({ id: node.id, tone: "quantum" });
+      // Every unobserved quantum arm that runs is drawn into the evals: under the symmetric rule the quantum
+      // arms of a comparison are one side of its test, and on the fixed Study 1 plan each is a contrast of its
+      // own. Where the lane has hypotheses, an arm that is in none of them (a quantum arm on a second path,
+      // which a designed study may not have) is not drawn into their thread.
+      if (node && compared(arm, "qrng") && (own.length > 0 || hids.length === 0)) feeds.push({ id: node.id, tone: "quantum", hids: own });
     }
     for (const arm of arms.filter((item) => item.source === "qrng" && isObserved(item))) {
-      // Observed against unobserved is exploratory in a designed study. The fixed Study 1 plan registers that
-      // contrast, so on a study without a design the node says what that plan does with the arm.
-      const fixed = design === null ? observedArmInFixedPlan(arm, arms, config.conditioning) : null;
+      // Observed against unobserved is exploratory in a designed study. The plan of a study without a design
+      // registers that contrast, so there the node says what that plan does with the arm.
+      const fixed = plan.kind === "designed" ? null : observedArmInFixedPlan(arm, arms, config.conditioning, plan.kind);
       armNode(arm, "supervised_arm", {
         label: "Observed quantum", sub: fixed?.sub ?? "exploratory, no verdict", tone: "quantum", settings: ["supervised", "supervised.display"],
         facts: {
@@ -438,19 +458,22 @@ export function buildStudyGraph(
       const seeds = unique(running.map((arm) => arm.study_seed ?? null));
       const pairs = (seeds.length * (seeds.length - 1)) / 2;
       const deckId = `deck:${lane.key}`;
+      // The check of replicate arms belongs to a design. The built-in plan of a study with a conditioning
+      // block reports the pairs and checks nothing; what is said on the fixed Study 1 plan stays as it was.
+      const reported = plan.kind === "symmetric";
       add({
         id: deckId, kind: "control_deck", station: "arms", lane: lane.key, stepId: "compare", tone: "control", zoom: "story", hypotheses: hids,
         label: sameRoute ? "Same-route controls" : "Seeded controls",
         sub: seeds.length === 0 ? "no seeded run" : `${plural(seeds.length, "seed")}: ${seeds.map((seed) => seed ?? "none").join(", ")}`,
         ghost: seeded.length === 0 ? "This comparison has no seeded control run." : null,
         facts: {
-          story: `${plural(seeds.length, kindText)}. Their mean is the control side; pairs of them are replicate arms, which the negative control checks.${sameRoute ? " Their bytes come from the entropy server by a quantum arm's own call, so the two sides differ in the source and the seed alone." : ""}`,
-          design: [`In ${lane.label}.`, `${plural(pairs, "seed pair")} in the check of replicate arms.`],
+          story: `${plural(seeds.length, kindText)}. Their mean is the control side; pairs of them are replicate arms, ${reported ? "which are reported beside the test of the sources" : "which the negative control checks"}.${sameRoute ? " Their bytes come from the entropy server by a quantum arm's own call, so the two sides differ in the source and the seed alone." : ""}`,
+          design: [`In ${lane.label}.`, reported ? `${plural(pairs, "seed pair")}, reported without a check of replicate arms: that check belongs to a design.` : `${plural(pairs, "seed pair")} in the check of replicate arms.`],
           detail: seeded.length > running.length ? [`${plural(seeded.length - running.length, "seeded arm")} of this comparison ${seeded.length - running.length === 1 ? "is" : "are"} switched off.`] : [],
         },
         ref: { type: "deck", armIds: seeded.map((arm) => arm.id), seeds: seeded.map((arm) => arm.study_seed ?? null) },
       });
-      if (running.length > 0) feeds.push({ id: deckId, tone: "control" });
+      if (running.length > 0) feeds.push({ id: deckId, tone: "control", hids });
       for (const arm of seeded) {
         armNode(arm, "seeded_arm", {
           parent: deckId, tone: "control", hypotheses: compared(arm, arm.source) ? hids : [],
@@ -510,9 +533,10 @@ export function buildStudyGraph(
   const named = (design?.confirmatory ?? []).map((ref) => ref.card_id);
   const rank = (card: EvalCard) => (deciding.has(card.id) ? named.indexOf(card.id) : named.length);
   const decidesFirst = (a: EvalCard, b: EvalCard) => rank(a) - rank(b) || byTierThenId(a, b);
-  // A study without a design runs the fixed Study 1 plan, which has primary outcomes of its own that the map
-  // does not draw. Nothing is called exploratory there: the map says the plan decides, and leaves it at that.
-  const legacy = design === null;
+  // A study without a design runs a plan that has primary outcomes of its own, which the map does not draw
+  // (`plan`: the fixed Study 1 plan, or the built-in plan of a study with a conditioning block). Nothing is
+  // called exploratory there: the map says the plan decides, and leaves it at that.
+  const legacy = builtIn !== null;
 
   const cardNode = (card: EvalCard, parent: string | null, selected = true) => {
     const selection = selections.get(card.id);
@@ -540,7 +564,7 @@ export function buildStudyGraph(
         story: !selected ? "This eval is not selected, but the design names one of its outcomes."
           : outcomes.length > 0 ? `Decides the study on ${listed(outcomes)}.`
             : decides ? "Named as deciding the study, but its outcome cannot be tested as configured."
-              : legacy ? "Analysed as the fixed Study 1 plan states. The map does not draw the tests of that plan."
+              : legacy ? `Analysed as ${planName} states. The map does not draw the tests of that plan.`
                 : "Measured for exploration: no outcome of this eval decides the study.",
         design: [
           ...(prompts > 0 ? [k === null ? `${plural(prompts, "prompt")} per arm.` : `${plural(prompts, "prompt")}, each answered ${k} times per arm.`] : [sentence(sub)]),
@@ -573,7 +597,7 @@ export function buildStudyGraph(
       const own = hypotheses.filter((hypothesis) => hypothesis.card_id === card.id && hypothesis.endpoint === endpoint);
       const why = confirmatory ? (selections.has(card.id) ? ineligibleReason(card, endpoint) : "the eval is not selected") : null;
       const margin = own[0]?.margin ?? (headline ? cardMargin(card, endpoint) : null);
-      // The test named is the one a design would register. The fixed Study 1 plan has its own, which are not drawn.
+      // The test named is the one a design would register. A plan without a design has its own, which are not drawn.
       const test = !legacy && (headline || confirmatory) ? plannedTest(card, endpoint) : null;
       const place = headline ? "headline outcome" : "secondary outcome";
       add({
@@ -587,7 +611,7 @@ export function buildStudyGraph(
         facts: {
           story: why !== null ? `${meta.label} is named as deciding the study, but cannot be tested.`
             : confirmatory ? `${meta.label} decides the study.`
-              : legacy ? `${meta.label} is analysed as the fixed Study 1 plan states.`
+              : legacy ? `${meta.label} is analysed as ${planName} states.`
                 : `${meta.label} is reported without a verdict.`,
           design: [
             ...(why !== null ? [`Cannot decide a study: ${why}.`] : []),
@@ -616,7 +640,7 @@ export function buildStudyGraph(
         story: TOKEN_AUDITS,
         design: [
           decide > 0 ? `${decide} of ${plural(tierZero.length, "audit")} ${decide === 1 ? "decides" : "decide"} the study.`
-            : legacy ? "The fixed Study 1 plan states which of them it tests." : "None of them decides the study.",
+            : legacy ? `${sentenceCase(planName)} states which of them it tests.` : "None of them decides the study.",
         ],
         detail: [sentence(listed(tierZero.map(titleOf))), POOLED_TOKENS],
       },
@@ -635,7 +659,7 @@ export function buildStudyGraph(
         label: `Tier ${tier}`, sub: plural(members.length, "eval"),
         facts: {
           story: legacy ? `${plural(members.length, "eval")} of tier ${tier}.` : `${plural(members.length, "eval")} of tier ${tier}, measured for exploration.`,
-          design: [legacy ? "The fixed Study 1 plan states how their outcomes are analysed." : "No outcome of these evals decides the study."],
+          design: [legacy ? `${sentenceCase(planName)} states how their outcomes are analysed.` : "No outcome of these evals decides the study."],
           detail: [sentence(listed(members.map(titleOf)))],
         },
         ref: { type: "group", tier, cardIds: members.map((card) => card.id) },
@@ -715,13 +739,16 @@ export function buildStudyGraph(
 
   // ── 5. tests, 6. gates, 7. verdicts ──
   if (design === null) {
+    const banner = plan.banner ?? LEGACY_BANNER;
     add({
       id: "family", kind: "family", station: "tests", stepId: "design", zoom: "story", settings: ["design"],
-      label: "Fixed Study 1 plan", sub: "no design is declared", ghost: LEGACY_BANNER,
+      label: builtIn?.title ?? "", sub: "no design is declared", ghost: banner,
       facts: {
-        story: LEGACY_BANNER,
-        design: ["Declare a design to state what would count as a finding."],
-        detail: ["No hypothesis is generated for a study without a design."],
+        story: banner,
+        // What the built-in plan of a study with a conditioning block reports of the replicate arms, since the
+        // map draws neither its tests nor a gate for them.
+        design: [...(plan.replicates === null ? [] : [plan.replicates]), "Declare a design to state what would count as a finding."],
+        detail: [...plan.tests, "No hypothesis is generated for a study without a design."],
       },
       ref: { type: "family", tests: 0, alpha: null },
     });
@@ -893,11 +920,11 @@ export function buildStudyGraph(
     for (const node of nodes.filter((item) => item.station === "arms" && item.lane === lane.key && item.parent === null)) {
       if (node.kind === "positive_control") continue;
       const exploratory = node.kind === "supervised_arm" || node.kind === "other_arm" || node.ghost !== null;
-      link("study", node.id, "flow", node.tone, exploratory ? [] : hids, exploratory);
+      link("study", node.id, "flow", node.tone, exploratory ? [] : node.kind === "quantum_arm" ? node.hypotheses : hids, exploratory);
     }
     for (const feeder of feeders.get(lane.key) ?? []) {
       for (const card of known) {
-        const serves = hypotheses.filter((hypothesis) => hypothesis.card_id === card.id && hids.includes(hypothesis.id)).map((hypothesis) => hypothesis.id);
+        const serves = hypotheses.filter((hypothesis) => hypothesis.card_id === card.id && feeder.hids.includes(hypothesis.id)).map((hypothesis) => hypothesis.id);
         link(feeder.id, `card:${card.id}`, "flow", feeder.tone, serves, serves.length === 0);
       }
     }
@@ -962,7 +989,7 @@ export function buildStudyGraph(
   nodes.sort((a, b) => STATION_INDEX.get(a.station)! - STATION_INDEX.get(b.station)!
     || (laneIndex.get(a.lane ?? "") ?? 0) - (laneIndex.get(b.lane ?? "") ?? 0)
     || made.get(a.id)! - made.get(b.id)!);
-  return { nodes, edges, lanes, legacy: design === null };
+  return { nodes, edges, lanes, legacy, plan };
 }
 
 /** One lane per (model, sampling) pair: the comparisons first, in the plan's order, then pairs without a quantum arm. */

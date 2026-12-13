@@ -158,7 +158,7 @@ export function PromptStrip({ lineage, runs, chosen, onOpen }: PromptStripProps)
       <span className="prompt-strip__what">Feeds</span>
       <span>
         {lineage.hypotheses.length > 0 ? null
-          : lineage.legacy ? `${lineage.fixedPlan.length > 0 ? lineage.fixedPlan.join(" ") : "The fixed Study 1 plan lists no outcome for this eval."} The map does not draw that plan.`
+          : lineage.legacy ? `${lineage.fixedPlan.length > 0 ? lineage.fixedPlan.join(" ") : `${lineage.planName.charAt(0).toUpperCase()}${lineage.planName.slice(1)} lists no outcome for this eval.`} The map does not draw that plan.`
             : "No hypothesis: no outcome of this eval decides the study."}
         {lineage.hypotheses.map((hypothesis) => <span key={hypothesis.id} className="prompt-strip__hypothesis">
           {onOpen

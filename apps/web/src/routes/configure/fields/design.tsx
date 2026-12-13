@@ -10,6 +10,7 @@ import {
 import { MARGIN_CAP_FRACTION, MARGIN_FLOOR_FRACTION } from "../../../lib/power";
 import { recFor } from "../../../lib/recommendations";
 import { EPSILON_LEVELS } from "../../../lib/roster";
+import { builtInPlanText } from "../../../lib/study-plan";
 import { Field, FieldGroup, FieldState, NumberInput, ReadOnlyField, type FieldProps } from "./Field";
 
 // The fields of the design block: what would count as a finding, which outcomes decide the study, at which
@@ -26,11 +27,11 @@ const CLAIMS: readonly { value: StudyDesign["claim"]; label: string }[] = [
 ];
 const refKey = (ref: EndpointRef) => `${ref.card_id}/${ref.endpoint}`;
 
-/** For a study on the built-in plan: what that means, and the one button that changes it. */
+/** For a study without a design block: what declaring one means, and the one button that does it. */
 export function DeclareDesignField({ config, updateConfig, cards }: FieldProps) {
   if (config.design !== null && config.design !== undefined) return null;
   const possible = recommendDesign(config, cards) !== null;
-  // That the study is on the built-in plan is said once, by the problem listed above the panel. Here is the way out of it.
+  // Which plan the study is on is said once, by the problem listed above the panel. Here is the way out of it.
   return <div className="field" data-path="design">
     <p className="field-note">
       A design says, before any data exist, what would count as a finding: the outcomes that decide the study, the false-finding rate,
@@ -45,15 +46,19 @@ export function DeclareDesignField({ config, updateConfig, cards }: FieldProps) 
   </div>;
 }
 
-/** For a study with a design block: the way back to the built-in plan, folded away because it discards the design. */
+/**
+ * For a study with a design block: the way back to the plan it has without one, folded away because it
+ * discards the design. Which plan that is depends on the study's conditioning block (`lib/study-plan`).
+ */
 export function BuiltInPlanField({ config, updateConfig }: FieldProps) {
   if (config.design === null || config.design === undefined) return null;
+  const without = builtInPlanText(removeDesign(config));
   return <details className="settings-details" data-path="design">
     <summary>Return to the built-in plan</summary>
     <p className="field-note">
       This takes the design block out of the study: its claim, the outcomes that decide it, the false-finding rate, the positive control
-      and the margins. The study is then analysed on the built-in Study 1 plan, which resolves no hypothesis to a verdict, and its hash
-      changes. Prompts, repetitions and arms stay as they are. A design declared again starts from the recommended values.
+      and the margins. {without?.afterRemoval} Prompts, repetitions and arms stay as they are. A design declared again starts from the
+      recommended values.
     </p>
     <button type="button" className="button button--secondary" onClick={() => updateConfig(removeDesign(config))}>Remove the design block</button>
   </details>;

@@ -69,6 +69,22 @@ describe("what the fixed Study 1 plan does with an outcome", () => {
     expect(fixedPlanSentences([], 4)).toEqual([]);
   });
 
+  it("says the same of an outcome on the built-in plan of a study with a conditioning block, under that plan's name", () => {
+    // `_legacy` gives an outcome its role and its correction before it looks at `symmetric`: the uses are the same.
+    expect(fixedPlanSentences([{ label: "KS@100 pass rate", use: "primary" }], 1, "symmetric")).toEqual([
+      "KS@100 pass rate is a primary outcome of the built-in plan: it is tested with Holm correction at α = 0.05 across the primary outcomes of that plan.",
+    ]);
+    expect(fixedPlanSentences([{ label: "d′", use: "ungated" }, { label: "Guess accuracy", use: "secondary" }], 4, "symmetric")).toEqual([
+      "Guess accuracy is a secondary outcome of the built-in plan: it is tested with Benjamini–Hochberg correction at 0.05 across the secondary outcomes of tier 4.",
+      "d′ is reported as exploratory by the built-in plan, with no significance threshold.",
+    ]);
+    for (const use of ["primary", "secondary", "ungated"] as const) {
+      expect(fixedPlanSentences([{ label: "X", use }], 4, "symmetric")[0]).not.toMatch(/Study 1 plan/);
+      // without a kind, the sentences are the fixed plan's, as they always were
+      expect(fixedPlanSentences([{ label: "X", use }], 4)).toEqual(fixedPlanSentences([{ label: "X", use }], 4, "fixed"));
+    }
+  });
+
   it("promises a test only for an outcome the plan corrects", () => {
     for (const use of ["primary", "secondary", "ungated"] as const) {
       const [sentence] = fixedPlanSentences([{ label: "X", use }], 4);
@@ -111,6 +127,32 @@ describe("what the fixed Study 1 plan does with an observed quantum arm", () => 
       sub: "switched off, not compared",
       story: "It is switched off, so the fixed Study 1 plan does not compare it with any arm.",
     });
+  });
+
+  it("holds it against all the unobserved quantum arms together on the built-in plan of a study with a conditioning block", () => {
+    // what the copy restates: under the symmetric rule one contrast holds the observed arm against every unobserved one
+    expect(planSource).toContain('add("supervised", (a["id"],), tuple(b["id"] for b in baseline))');
+    const three = [unwatched, arm("qrng_b", "qrng"), arm("qrng_c", "qrng")];
+    expect(observedArmInFixedPlan(watched, [watched, ...three, ...seeded], null, "symmetric")).toEqual({
+      sub: "tested against unobserved quantum",
+      story: "The built-in plan tests it against the 3 unobserved quantum arms, taken together, on the primary outcomes of that plan, corrected with Holm in a family of their own.",
+      design: "Compared with the 3 unobserved quantum arms, pooled.",
+    });
+    // one unobserved quantum arm: the fixed plan's sentence under the other name
+    expect(observedArmInFixedPlan(watched, [watched, unwatched, ...seeded], null, "symmetric")).toEqual({
+      sub: "tested against unobserved quantum",
+      story: "The built-in plan tests it against the unobserved quantum arm on the primary outcomes of that plan, corrected with Holm in a family of their own.",
+      design: "Compared with the unobserved quantum arm.",
+    });
+    // the fixed Study 1 plan makes a contrast of each pair, and its words stay as they were
+    expect(observedArmInFixedPlan(watched, [watched, ...three, ...seeded]).story).toBe(
+      "The fixed Study 1 plan tests it against the unobserved quantum arm on the primary outcomes of that plan, corrected with Holm in a family of their own.",
+    );
+    const cells = [[watched, ...three, ...seeded], [watched, ...seeded], [watched], [{ ...watched, availability: "unavailable" } as Arm, unwatched]];
+    for (const cell of cells) {
+      const said = Object.values(observedArmInFixedPlan(cell[0]!, cell, null, "symmetric")).join(" ");
+      expect(said).not.toMatch(/Study 1 plan|exploratory|verdict/);
+    }
   });
 
   it("never calls the contrast exploratory or speaks of a verdict: the fixed plan has neither", () => {
