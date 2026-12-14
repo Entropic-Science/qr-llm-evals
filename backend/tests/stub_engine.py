@@ -486,13 +486,13 @@ class StubEngine:
             on_close_early,
             lambda: self._finish(ref),
             pauses=self._pauses(body, reply, ref),
-            gate=self._gate(body, ref),
+            gate=self._hold_gate(body, ref),
         )
         return httpx.Response(200, stream=stream, headers={"content-type": "text/event-stream"})
 
     # ── holding replies in flight ─────────────────────────────────────────
 
-    def _gate(self, body: dict[str, Any], ref: str) -> Callable[[], None] | None:
+    def _hold_gate(self, body: dict[str, Any], ref: str) -> Callable[[], None] | None:
         """What the stream of ``ref`` waits on before its first frame, if anything."""
         if self.together and (self.together_if is None or self.together_if(body)):
             with self._lock:

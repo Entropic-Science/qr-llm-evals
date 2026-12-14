@@ -430,9 +430,12 @@ def test_taints_are_on_disk_before_the_generation_row(tmp_path: Path) -> None:
         raise OSError("no space left on device")
 
     orch.store.append_tier0 = disk_full  # type: ignore[method-assign]
-    with pytest.raises(OSError, match="no space"):
-        orch.run()
-    assert rs.read_run().state == "aborted"
+    run = orch.run()
+    # The error stops the run (generation_error), which a resume goes on from.
+    assert run.state == "paused" == rs.read_run().state
+    assert [(halt.rule, halt.causes) for halt in run.halts] == [
+        ("generation_error", {"OSError": 1})
+    ]
     assert ref in rs.completed_refs("qrng", h.CARD), "the row was written before the failure"
     assert [(t.sample_ref, t.kind) for t in rs.taints()] == [(ref, "engine_fallback")]
 
