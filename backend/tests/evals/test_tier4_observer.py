@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -176,7 +177,8 @@ def test_target_judge_order_is_randomised_and_seed_recorded(tmp_path: Path) -> N
     assert first["blind_seed"] == second["blind_seed"]
     assert first["candidates"] == second["candidates"]
     prompt = task.judge_prompt({"item": first})
-    assert first["target_label"] not in prompt.split("<candidates>")[0]
+    # A word of its own: the quoting markers (END_MODEL_TEXT) hold capitals of their own.
+    assert not re.search(rf"\b{first['target_label']}\b", prompt.split("<candidates>")[0])
     assert "target" not in prompt.casefold()
     assert task.parse_ranking("RANKING: A>C>B>E>D") == ["A", "C", "B", "E", "D"]
 
