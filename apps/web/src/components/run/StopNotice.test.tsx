@@ -15,7 +15,7 @@ const EVERY_RULE: Record<Halt["rule"], true> = {
 };
 
 function notice(stop: Halt, props: Partial<Parameters<typeof StopNotice>[0]> = {}) {
-  render(<StopNotice runId="run-1" halt={stop} state="paused" hostToken="host-token" onKeysSupplied={() => undefined} {...props} />);
+  render(<StopNotice runId="run-1" halt={stop} state="paused" canControl auth={{ bearer: "qrs_owner" }} onKeysSupplied={() => undefined} {...props} />);
   return screen.getByRole("alert", { name: "Stopped by a check" });
 }
 
@@ -55,13 +55,12 @@ describe("StopNotice", () => {
     expect(notice(halt("unfinished/judge"))).toHaveTextContent("The end of judging, during judging, on ");
   });
 
-  it("tells the tab that holds the host token that its buttons work, and any other view that it cannot resume", () => {
+  it("tells a visitor who may act that its buttons work, and any other visitor who can", () => {
     const host = notice(halt("generation_errors/arm"));
-    expect(host).toHaveTextContent("This browser tab holds the run's host token, so the Resume and Abort buttons below work here. The run stays paused until Resume is pressed.");
+    expect(host).toHaveTextContent("You may act on this run, so the Resume and Abort buttons below work here. The run stays paused until Resume is pressed.");
     cleanup();
-    const viewer = notice(halt("generation_errors/arm"), { hostToken: undefined });
-    expect(viewer).toHaveTextContent("Only a browser tab that holds the run's host token can resume or abort the run.");
-    expect(viewer).toHaveTextContent("This view has no token, so it shows no controls.");
+    const viewer = notice(halt("generation_errors/arm"), { canControl: false });
+    expect(viewer).toHaveTextContent("Only the account that launched the run, or an admin, can resume or abort it. Sign in as that account to see the controls.");
     expect(viewer).not.toHaveTextContent("buttons below work here");
     // Resume can still be refused for the account that launched the run.
     expect(host).toHaveTextContent("The server refuses Resume while the account that launched the run is disabled or has no token quota left, and the page then shows the server's reason.");
@@ -85,8 +84,8 @@ describe("StopNotice", () => {
     expect(within(host).getByText(halt("judge_unusable/streak").recovery)).toBeInTheDocument();
     cleanup();
     // The record's own flag counts as well as the state.
-    const viewer = notice(halt("judge_unusable/streak"), { state: "paused", needsKeys: true, hostToken: undefined });
-    expect(viewer).toHaveTextContent("Only a browser tab that holds the run's host token can supply them and resume.");
+    const viewer = notice(halt("judge_unusable/streak"), { state: "paused", needsKeys: true, canControl: false });
+    expect(viewer).toHaveTextContent("The account that launched the run supplies them and resumes, once signed in.");
   });
 
   it("says that requests under way are finishing while the run is still running after the check fired", () => {
@@ -124,13 +123,13 @@ describe("StopNotice", () => {
       fireEvent.change(within(section).getByLabelText("Provider key"), { target: { value: "a-new-judge-key" } });
       fireEvent.click(within(section).getByRole("button", { name: "Supply key" }));
       await waitFor(() => expect(supplied).toHaveBeenCalledTimes(1));
-      expect(supply).toHaveBeenCalledWith("run-1", { provider_keys: { anthropic: "a-new-judge-key" } }, "host-token");
+      expect(supply).toHaveBeenCalledWith("run-1", { provider_keys: { anthropic: "a-new-judge-key" } }, { bearer: "qrs_owner" });
       expect(within(section).getByLabelText("Provider key")).toHaveValue("");
       expect(within(section).getByRole("status")).toHaveTextContent("Key accepted and cleared from this form.");
     });
 
     it("is not shown to a viewer, on another rule, or beside the form of a run that needs all its keys", () => {
-      expect(within(notice(halt("judge_rejected/judge"), { hostToken: undefined })).queryByLabelText("Provider key")).not.toBeInTheDocument();
+      expect(within(notice(halt("judge_rejected/judge"), { canControl: false })).queryByLabelText("Provider key")).not.toBeInTheDocument();
       cleanup();
       for (const [key, stop] of Object.entries(HALTS)) {
         if (stop.rule === "judge_rejected") continue;

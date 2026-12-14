@@ -1,4 +1,4 @@
-import type { BillingView, QuotaView, StorageResponse, UsageResponse } from "@qr-evals/contracts";
+import type { BillingView, MyRunsResponse, QuotaView, StorageResponse, UsageResponse } from "@qr-evals/contracts";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation } from "wouter";
 import { formatBytes, formatTokens, formatUsd, UsageTotalsTable } from "../components/UsageTotalsTable";
@@ -145,18 +145,41 @@ function Usage({ usage }: { usage: UsageResponse }) {
   </>;
 }
 
+/**
+ * "Your runs": every run of the account, newest first, with where it stands. A run is controlled from its page by
+ * the signed-in account that launched it, so a closed tab loses nothing.
+ */
+export function YourRuns({ runs }: { runs: MyRunsResponse["runs"] }) {
+  return <section className="usage-section" id="runs" aria-labelledby="your-runs-title">
+    <h2 id="your-runs-title">Your runs</h2>
+    {runs.length === 0 ? <p className="usage-empty">You have launched no runs yet.</p> : <table className="data-table">
+      <caption className="sr-only">Your runs, newest first</caption>
+      <thead><tr><th scope="col">Study</th><th scope="col">Kind</th><th scope="col">State</th><th scope="col">Launched</th><th scope="col">Run</th></tr></thead>
+      <tbody>{runs.map((run) => <tr key={run.run_id}>
+        <td><Link className="text-link" href={`/studies/${encodeURIComponent(run.study_id)}`}>{run.study_title ?? run.study_id}</Link></td>
+        <td>{run.kind}</td>
+        <td>{run.state}{run.withdrawn ? <span className="badge">withdrawn</span> : null}{run.open_stops > 0 ? <span className="badge">{run.open_stops === 1 ? "stopped by a check" : `${run.open_stops} stops`}</span> : null}</td>
+        <td>{new Date(run.created_at).toLocaleString()}</td>
+        <td><Link className="text-link" href={`/runs/${encodeURIComponent(run.run_id)}`}><code>{run.run_id}</code></Link></td>
+      </tr>)}</tbody>
+    </table>}
+  </section>;
+}
+
 export function Account() {
   const session = useSession();
   const [, navigate] = useLocation();
   const [usage, setUsage] = useState<UsageResponse | null>(null);
   const [storage, setStorage] = useState<StorageResponse | null>(null);
+  const [runs, setRuns] = useState<MyRunsResponse | null>(null);
   const [error, setError] = useState("");
   const token = session?.token;
 
   useEffect(() => {
-    setUsage(null); setStorage(null); setError("");
+    setUsage(null); setStorage(null); setRuns(null); setError("");
     if (!token) return;
     let live = true;
+    api.myRuns(token).then((value) => { if (live) setRuns(value); }).catch(() => undefined);
     // The storage read-out is secondary: if it fails the rest of the page still shows.
     api.storage(token).then((value) => { if (live) setStorage(value); }).catch(() => undefined);
     api.usage(token).then((value) => { if (live) setUsage(value); }).catch((cause: unknown) => {
@@ -178,6 +201,7 @@ export function Account() {
   return <div className="account-page">
     <header className="configure-header"><div><div className="page-heading"><p className="eyebrow">Account</p><h1>{session.user.username}</h1></div></div><div className="auth-form__actions">{session.user.is_admin ? <Link className="button button--secondary" href="/admin">All accounts</Link> : null}<button className="button button--secondary" type="button" onClick={() => void signOut(session)}>Sign out</button></div></header>
     {error ? <p className="prereg-error" role="alert">{error}</p> : null}
+    {runs ? <YourRuns runs={runs.runs} /> : null}
     {usage ? <Usage usage={usage} /> : error ? null : <p className="usage-empty" role="status">Loading usage…</p>}
     {storage ? <StoragePanel storage={storage} /> : null}
     <NoticeAddress session={session} />

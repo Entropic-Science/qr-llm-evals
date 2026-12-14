@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **The signed-in owner controls the run from any tab.** Every action on a run
+  (start, pause, resume, abort, keys, analysis, withdrawal) accepts a session
+  of the account that launched it or of an admin, besides the host token, so
+  closing the tab that launched a run no longer takes its controls away. The
+  run record says whether the visitor may act (`can_control`), and the run page
+  decides from that alone; a signed-out visitor is asked to sign in. The
+  account page lists "Your runs" first (`GET /me/runs`), with a "Runs" entry in
+  the navigation. A run is withdrawn from its own page; a withdrawn run says so
+  there and is no longer offered an analysis.
+
 - **The harness checks how the study shares the engine with people.**
   Readiness reads the engine's slots, queue policy and freeze (the block
   `engine` of `GET /health/entropy`) and its KV cache (`GET /metrics`), stores

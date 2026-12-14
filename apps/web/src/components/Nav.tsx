@@ -23,6 +23,7 @@ export function Nav() {
     <Link className="brand" href="/" aria-label="qr-llm-evals home"><Logo tag="evals" /></Link>
     <nav aria-label="Primary navigation">
       {links.map(({ href, label }) => { const active = href === "/" ? location === "/" : location.startsWith(href.split("/").slice(0, 2).join("/")); return <Link key={href} href={href} className={active ? "nav-link is-active" : "nav-link"} aria-current={active ? "page" : undefined}>{label}</Link>; })}
+      {session ? <Link href="/account#runs" className="nav-link">Runs</Link> : null}
       <Link href={session ? "/account" : "/login"} className={accountActive ? "nav-cta is-active" : "nav-cta"} aria-current={accountActive ? "page" : undefined}><span className="nav-cta__label">{accountLabel}</span><InkLine label={accountLabel} /></Link>
     </nav>
   </div></header>;

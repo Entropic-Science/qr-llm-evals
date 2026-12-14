@@ -12,8 +12,10 @@ import { ProvenanceBadge } from "../components/run/ProvenanceBadge";
 import { ReadinessPanel } from "../components/run/ReadinessPanel";
 import { StopNotice } from "../components/run/StopNotice";
 import { TaintList } from "../components/run/TaintList";
+import { WithdrawForm } from "../components/run/WithdrawForm";
 import { api, isTerminalRunState, openEvents, type RunEvent } from "../lib/api";
-import { getHostToken } from "../lib/host-token";
+import { runAuth, type RunAuth } from "../lib/host-token";
+import { useSession } from "../lib/session";
 import { downloadUrl } from "../lib/results";
 import { listedTaints, reduceRunEvent, runEventState, withServerView, type RunEventState } from "../lib/run-events";
 
@@ -52,9 +54,9 @@ export function eventSummary(event: RunEvent, flagLabel: (kind: string) => strin
   return event.type.replaceAll(".", " ");
 }
 
-function NeedsKeys({ runId, hostToken, onSupplied }: { runId: string; hostToken: string | undefined; onSupplied: () => void }) {
-  if (!hostToken) return <div className="run-alert"><strong>This run needs provider keys.</strong><span>Only its host can re-supply them.</span></div>;
-  return <KeyForm runId={runId} hostToken={hostToken} title="Provider keys required" onSupplied={onSupplied}>The backend restarted. Re-supply a key to resume; it remains in React memory only.</KeyForm>;
+function NeedsKeys({ runId, canControl, auth, onSupplied }: { runId: string; canControl: boolean; auth: RunAuth; onSupplied: () => void }) {
+  if (!canControl) return <div className="run-alert"><strong>This run needs provider keys.</strong><span>Only the account that launched it, or an admin, can re-supply them.</span></div>;
+  return <KeyForm runId={runId} auth={auth} title="Provider keys required" onSupplied={onSupplied}>The backend restarted. Re-supply a key to resume; it remains in React memory only.</KeyForm>;
 }
 
 /** The view after one event. A stop by a check is added to the run's halts at once, so its notice needs no reload. */
@@ -84,11 +86,16 @@ export function Run({ params }: RouteProps) {
 
 function RunRecord({ runId }: { runId: string }) {
   const queryClient = useQueryClient();
-  const hostToken = useMemo(() => getHostToken(runId), [runId]);
-  const queryKey = ["run", runId] as const;
+  const session = useSession();
+  const sessionToken = session?.token;
+  // What this browser can show the server: the session (kept across tabs and reloads) and, in the tab that
+  // launched the run, its host token. The server answers in `can_control` whether that lets this visitor act.
+  const auth = useMemo(() => runAuth(runId, sessionToken), [runId, sessionToken]);
+  // The account is part of the key: signing in or out asks again, and the answer's `can_control` follows.
+  const queryKey = ["run", runId, session?.user.user_id ?? null] as const;
   const healthKey = ["run-health", runId] as const;
   // A run that is complete or aborted changes no more by itself, so its record is not read again on a timer.
-  const query = useQuery({ queryKey, queryFn: () => api.run(runId), refetchInterval: (current) => isTerminalRunState(current.state.data?.run.state) ? false : POLL_MS });
+  const query = useQuery({ queryKey, queryFn: () => api.run(runId, auth), refetchInterval: (current) => isTerminalRunState(current.state.data?.run.state) ? false : POLL_MS });
   const [liveState, dispatch] = useReducer((state: RunEventState | null, action: RunEvent | RunView) => {
     if ("run" in action) return state ? withServerView(state, action) : runEventState(action);
     return state ? reduceEvent(state, action) : state;
@@ -123,18 +130,16 @@ function RunRecord({ runId }: { runId: string }) {
   useEffect(() => { if (liveState?.refetchRequired) void queryClient.invalidateQueries({ queryKey: ["run", runId] }); }, [liveState?.refetchRequired, queryClient, runId]);
 
   async function control(action: RunControlRequest["action"]) {
-    if (!hostToken) return;
     setControlBusy(true); setControlMessage(`${action} requested…`);
-    try { const result = await api.controlRun(runId, { action }, hostToken); setControlMessage(controlAccepted(action, result.state)); await query.refetch(); void health.refetch(); }
+    try { const result = await api.controlRun(runId, { action }, auth); setControlMessage(controlAccepted(action, result.state)); await query.refetch(); void health.refetch(); }
     catch (error) { setControlMessage(error instanceof Error ? error.message : "Control request failed."); }
     finally { setControlBusy(false); }
   }
 
   async function analyse() {
-    if (!hostToken) return;
     setControlBusy(true); setControlMessage("analysis requested…");
     try {
-      const started = await api.analyseRun(runId, hostToken);
+      const started = await api.analyseRun(runId, auth);
       setControlMessage(started.partial
         ? "Partial analysis started on the server. The run keeps its state. Its tables are on the study page in a moment, under an analysis marked partial: they are not a result of the study."
         : "Analysis started on the server. Its tables are on the study page once the run state above is complete again.");
@@ -148,6 +153,7 @@ function RunRecord({ runId }: { runId: string }) {
   if (query.isError && !liveState) return <section className="empty-state"><p className="eyebrow">Run unavailable</p><h1>Could not load this run.</h1><p>{query.error instanceof Error ? query.error.message : "The run endpoint is unavailable."}</p><Link className="text-link" href="/">Return to instrument →</Link></section>;
   if (!view) return null;
   const run = view.run;
+  const canControl = view.can_control === true;
   const readiness = view.readiness ?? run.readiness;
   const needsKeys = Boolean(run.needs_keys) || run.state === "needs_keys";
   // A key that is accepted changes the run record, and the health summary names the run's state.
@@ -156,15 +162,18 @@ function RunRecord({ runId }: { runId: string }) {
   const flagLabel = (kind: string) => flagLabels.get(kind) ?? kind.replaceAll("_", " ");
   return <div className="run-page">
     <header className="run-header"><div><div className="page-heading"><p className="eyebrow"><Link href="/">Instrument</Link> / Run</p><h1>Live run record</h1></div><code className="run-id">{run.run_id}</code></div><div className="run-status" aria-live="polite"><span className={`run-status__lamp run-status__lamp--${run.state ?? "unknown"}`} aria-hidden="true" /><div><small>Run state</small><strong>{run.state ?? "unavailable"}</strong><span>{view.live ? "worker active" : "server record"} · {view.subscribers ?? 0} viewer{view.subscribers === 1 ? "" : "s"}</span></div></div></header>
+    {run.withdrawn ? <div className="run-alert run-alert--warning" role="note"><strong>Withdrawn</strong><span>This run was withdrawn from its study. It stays stored and listed, is not analysed again and gives no result of the study.</span></div> : null}
     {run.prereg_stale ? <div className="run-alert run-alert--warning" role="alert"><strong>Pre-registration is stale</strong><span>The hash supplied at launch does not match the configuration frozen by the server. Treat comparisons accordingly.</span></div> : null}
     {run.state === "paused" && view.owner_quota_exhausted ? <div className="run-alert run-alert--warning" role="alert"><strong>Token quota used up</strong><span>The account that launched this run has no tokens left, so the run was paused. It can be resumed once an admin raises the quota.</span></div> : null}
-    {run.state === "complete" && run.study_id ? <div className="run-alert run-alert--note" role="note"><strong>Keep your own copy</strong><span>This run is finished. <a className="text-link" href={downloadUrl(run.study_id, "bundle.tar.zst")}>Download its data</a> to your machine, or <a className="text-link" href={downloadUrl(run.study_id, "bundle.tar.zst?parts=slim")}>the same without its token records</a>, which is much smaller; the server is working storage, not an archive.</span>{hostToken ? <span>The analysis needs no download: <button type="button" className="text-link" disabled={controlBusy} onClick={() => void analyse()}>Analyse on the server</button> computes the tables there, and the <Link className="text-link" href={`/studies/${encodeURIComponent(run.study_id)}`}>study page</Link> shows them.</span> : null}</div> : null}
-    {(run.state === "paused" || run.state === "aborted" || run.state === "needs_keys") && run.study_id && hostToken ? <div className="run-alert run-alert--note" role="note"><strong>Look at what is stored</strong><span>This run is {run.state === "needs_keys" ? "waiting for its keys" : run.state} and did not complete. <button type="button" className="text-link" disabled={controlBusy} onClick={() => void analyse()}>Analyse what is stored (partial)</button> computes the tables on the server from the replies stored so far, and the <Link className="text-link" href={`/studies/${encodeURIComponent(run.study_id)}`}>study page</Link> shows them. A partial analysis is not a result of the study: every table and figure of it says so, it confirms nothing, and no summary is written for it. The run keeps its state{run.state === "aborted" ? "" : " and can be resumed afterwards"}.</span></div> : null}
-    {openHalts(run.halts).map((halt) => <StopNotice key={`${halt.rule}-${halt.at}`} runId={runId} halt={halt} state={run.state} needsKeys={needsKeys} hostToken={hostToken} onKeysSupplied={refreshRecord} />)}
-    {needsKeys ? <NeedsKeys runId={runId} hostToken={hostToken} onSupplied={refreshRecord} /> : null}
+    {run.state === "complete" && run.study_id ? <div className="run-alert run-alert--note" role="note"><strong>Keep your own copy</strong><span>This run is finished. <a className="text-link" href={downloadUrl(run.study_id, "bundle.tar.zst")}>Download its data</a> to your machine, or <a className="text-link" href={downloadUrl(run.study_id, "bundle.tar.zst?parts=slim")}>the same without its token records</a>, which is much smaller; the server is working storage, not an archive.</span>{canControl && !run.withdrawn ? <span>The analysis needs no download: <button type="button" className="text-link" disabled={controlBusy} onClick={() => void analyse()}>Analyse on the server</button> computes the tables there, and the <Link className="text-link" href={`/studies/${encodeURIComponent(run.study_id)}`}>study page</Link> shows them.</span> : null}</div> : null}
+    {(run.state === "paused" || run.state === "aborted" || run.state === "needs_keys") && run.study_id && canControl && !run.withdrawn ? <div className="run-alert run-alert--note" role="note"><strong>Look at what is stored</strong><span>This run is {run.state === "needs_keys" ? "waiting for its keys" : run.state} and did not complete. <button type="button" className="text-link" disabled={controlBusy} onClick={() => void analyse()}>Analyse what is stored (partial)</button> computes the tables on the server from the replies stored so far, and the <Link className="text-link" href={`/studies/${encodeURIComponent(run.study_id)}`}>study page</Link> shows them. A partial analysis is not a result of the study: every table and figure of it says so, it confirms nothing, and no summary is written for it. The run keeps its state{run.state === "aborted" ? "" : " and can be resumed afterwards"}.</span></div> : null}
+    {openHalts(run.halts).map((halt) => <StopNotice key={`${halt.rule}-${halt.at}`} runId={runId} halt={halt} state={run.state} needsKeys={needsKeys} canControl={canControl} auth={auth} onKeysSupplied={refreshRecord} />)}
+    {needsKeys ? <NeedsKeys runId={runId} canControl={canControl} auth={auth} onSupplied={refreshRecord} /> : null}
     <NoticeList notices={view.notices} />
     <TaintList taints={liveState ? listedTaints(liveState) : run.taints} />
-    <ControlBar hostToken={hostToken} state={run.state} busy={controlBusy} message={controlMessage} onAction={(action) => void control(action)} />
+    {!canControl && !session && !ended ? <p className="run-sign-in"><Link className="text-link" href={`/login?next=${encodeURIComponent(`/runs/${runId}`)}`}>Sign in</Link> as the account that launched this run to pause, resume or analyse it.</p> : null}
+    <ControlBar canControl={canControl} state={run.state} busy={controlBusy} message={controlMessage} onAction={(action) => void control(action)} />
+    {canControl && run.study_id && !run.withdrawn ? <WithdrawForm studyId={run.study_id} runId={runId} auth={auth} onWithdrawn={refreshRecord} /> : null}
     <div className="run-provenance-strip"><ProvenanceBadge sourceLabel={null} /><span>Source is shown only when an event supplies a verified <code>source_label</code>; this record does not guess from arm names.</span></div>
     <ReadinessPanel readiness={readiness} tier0Source={run.tier0_source} determinismTier={run.determinism_tier} />
     <ProgressGrid progress={run.progress} sourceByArm={liveState?.sourceByArm} />

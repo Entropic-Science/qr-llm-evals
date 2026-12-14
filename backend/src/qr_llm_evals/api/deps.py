@@ -14,9 +14,12 @@ Four identities cross the wire, each checked by its own dependency:
     owner, is not metered and bypasses token quotas). It is verified through
     :class:`~qr_llm_evals.keys.verify.KeyVerifier` and only its
     :class:`~qr_llm_evals.keys.verify.KeyIdentity` (name / fingerprint) is kept.
-``X-Host-Token``                  → :func:`require_host`
+``X-Host-Token``                  → :func:`require_actor`
     The random token returned once at launch; the record stores its SHA-256
-    and the check is a constant-time digest compare.
+    and the check is a constant-time digest compare. A run is acted on with
+    this token, or with a session of the account that launched it, or with an
+    admin's session (:class:`Actor`): a user who closed the tab that launched
+    the run keeps control of it by signing in.
 ``X-Observer-Token``              → :func:`require_observer`
     The secret an observer was issued at their first join; no account behind
     it. The observer's public id is derived from it
@@ -35,12 +38,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Protocol
+from typing import Annotated, Literal, Protocol
 
 import httpx
 from fastapi import Depends, Header, Request
 
-from qr_llm_evals.accounts import SESSION_PREFIX, Accounts, UsageLedger, User
+from qr_llm_evals.accounts import SESSION_PREFIX, Accounts, UnknownUser, UsageLedger, User
 from qr_llm_evals.api.bundles import BundleCache, BundleDownloads
 from qr_llm_evals.api.errors import ApiError
 from qr_llm_evals.api.guards import AddressResolver, KnownClients, resolve_addresses
@@ -68,7 +71,7 @@ from qr_llm_evals.models.providers import ProviderProfile
 from qr_llm_evals.models.schema import StudyConfig
 from qr_llm_evals.readiness.check import ReadinessConfig
 from qr_llm_evals.runner.preview import PreviewCache
-from qr_llm_evals.store.schema import ReadinessReport
+from qr_llm_evals.store.schema import ReadinessReport, Run
 from qr_llm_evals.store.store import RunStore, Store
 from qr_llm_evals.supervised.groups import is_observer_token, observer_id_for
 from qr_llm_evals.supervised.session import SessionRegistry
@@ -323,21 +326,115 @@ async def require_launcher(
 LaunchAuth = Annotated[Launcher, Depends(require_launcher)]
 
 
-# ── host token ────────────────────────────────────────────────────────────────
+# ── who may act on a run ──────────────────────────────────────────────────────
 
 
-async def require_host(
+@dataclass(frozen=True, slots=True)
+class Actor:
+    """Who acts on a run, and by which proof.
+
+    Three proofs are accepted, and nothing else: a session of the account that
+    launched the run, a session of an admin account, or the run's host token.
+    ``user`` is the account behind the action: the session's account, or for
+    the host token the run's owner (``None`` for an operator's bare-key run,
+    which has no account). ``is_admin`` says whether the action is an
+    admin's: an admin's session, the host token of a run an admin launched,
+    or an operator's bare-key run.
+    """
+
+    user: User | None
+    is_admin: bool
+    via: Literal["session", "host_token"]
+
+    @property
+    def name(self) -> str:
+        """For the log: the account id, or ``operator`` for a run without one."""
+        return self.user.user_id if self.user is not None else "operator"
+
+
+def _owner(state: AppState, owner_id: str | None) -> User | None:
+    if owner_id is None:
+        return None
+    try:
+        return state.accounts.get_user(owner_id)
+    except UnknownUser:
+        return None
+
+
+def run_actor(
+    state: AppState, run: Run, authorization: str | None, host_token: str | None
+) -> Actor | None:
+    """The actor the presented proofs make for ``run``; ``None`` when they make none.
+
+    Never raises: ``GET /runs/{id}`` asks it to say whether the visitor may
+    control the run, and a stale session there must not fail the page.
+    """
+    bearer = parse_bearer(authorization)
+    if bearer is not None and bearer.startswith(SESSION_PREFIX):
+        user = state.accounts.user_for_session(bearer)  # None when expired or disabled
+        if user is not None and (user.is_admin or user.user_id == run.owner_id):
+            return Actor(user=user, is_admin=user.is_admin, via="session")
+    if host_token and host_token_matches(host_token.strip(), run.host_token_hash):
+        owner = _owner(state, run.owner_id)
+        operator_run = run.owner_id is None
+        return Actor(
+            user=owner,
+            is_admin=operator_run or (owner is not None and owner.is_admin),
+            via="host_token",
+        )
+    return None
+
+
+def check_actor(
+    state: AppState, run: Run, authorization: str | None, host_token: str | None
+) -> Actor:
+    """:func:`run_actor`, or the reason the request may not act on the run (401 or 403)."""
+    actor = run_actor(state, run, authorization, host_token)
+    if actor is not None:
+        return actor
+    bearer = parse_bearer(authorization)
+    session = bearer is not None and bearer.startswith(SESSION_PREFIX)
+    if host_token:
+        raise ApiError(403, "host token does not match this run")
+    if session:
+        if state.accounts.user_for_session(bearer or "") is None:
+            raise ApiError(
+                401,
+                "session is invalid or has expired; sign in again",
+                headers=_SESSION_CHALLENGE,
+            )
+        raise ApiError(403, "this run was launched by another account")
+    raise ApiError(
+        401,
+        f"sign in as the account that launched this run, or send its {HOST_TOKEN_HEADER} header",
+        headers=_SESSION_CHALLENGE,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class RunAction:
+    """A run's live handle and who acts on it."""
+
+    live: LiveRun
+    actor: Actor
+
+
+async def require_actor(
     run_id: str,
     state: State,
+    authorization: Annotated[str | None, Header()] = None,
     x_host_token: Annotated[str | None, Header()] = None,
-) -> LiveRun:
+) -> RunAction:
     live = state.live_run(run_id)
-    if not x_host_token:
-        raise ApiError(401, f"{HOST_TOKEN_HEADER} header is required for host actions")
-    run = live.read()
-    if not host_token_matches(x_host_token.strip(), run.host_token_hash):
-        raise ApiError(403, "host token does not match this run")
-    return live
+    return RunAction(live, check_actor(state, live.read(), authorization, x_host_token))
+
+
+ActingOn = Annotated[RunAction, Depends(require_actor)]
+
+
+async def require_host(acting: ActingOn) -> LiveRun:
+    """The run, for a route that asks only whether the request may act on it."""
+    return acting.live
 
 
 HostRun = Annotated[LiveRun, Depends(require_host)]
@@ -373,6 +470,8 @@ __all__ = [
     "HOST_TOKEN_HEADER",
     "OBSERVER_HEADER",
     "OBSERVER_TOKEN_HEADER",
+    "ActingOn",
+    "Actor",
     "AdminUser",
     "AppState",
     "CurrentUser",
@@ -383,20 +482,24 @@ __all__ = [
     "ObserverId",
     "PreregRenderer",
     "ReadinessChecker",
+    "RunAction",
     "State",
     "TargetUniformDrawer",
     "get_state",
     "host_token_matches",
+    "check_actor",
     "launched_by",
     "launcher_id",
     "new_host_token",
     "observer_token",
     "recheck_linked_key",
+    "require_actor",
     "require_admin",
     "require_host",
     "require_launch_key",
     "require_launcher",
     "require_observer",
     "require_user",
+    "run_actor",
     "sha256_hex",
 ]

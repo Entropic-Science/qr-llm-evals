@@ -383,6 +383,14 @@ class RunView(_Strict):
         default=False,
         description="The launching account has no token quota left; start/resume is refused.",
     )
+    can_control: bool = Field(
+        default=False,
+        description=(
+            "Whether the request that asked may act on the run: it brought a session of the "
+            "account that launched the run or of an admin, or the run's host token. False "
+            "for a visitor; nothing else about the launcher is said."
+        ),
+    )
     notices: list[NoticeView] = Field(
         default_factory=list,
         description=(
@@ -702,6 +710,25 @@ class StorageResponse(_Strict):
     runs: list[StorageRunView] = Field(description="Largest first.")
 
 
+class MyRunView(_Strict):
+    """One run of the signed-in account, for "Your runs" on the account page."""
+
+    run_id: str
+    study_id: str
+    study_title: str | None = Field(description="None when the frozen study cannot be read.")
+    kind: str
+    state: str
+    created_at: AwareDatetime
+    withdrawn: bool = False
+    open_stops: int = Field(
+        ge=0, description="Stops by a check or the watchdog that were not resumed yet."
+    )
+
+
+class MyRunsResponse(_Strict):
+    runs: list[MyRunView] = Field(description="Newest first.")
+
+
 class AdminUserUpdate(_Strict):
     """Only the fields present in the body are changed."""
 
@@ -722,6 +749,8 @@ __all__ = [
     "QuotaView",
     "SettleRequest",
     "SettlementView",
+    "MyRunView",
+    "MyRunsResponse",
     "StorageResponse",
     "StorageRunView",
     "UsageBucketView",

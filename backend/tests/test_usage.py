@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -16,18 +15,22 @@ from qr_llm_evals.accounts import cli as accounts_cli
 from qr_llm_evals.accounts import service as accounts_service
 from qr_llm_evals.accounts.usage import MICRO
 from qr_llm_evals.api.usage import UsageRecorder
-from qr_llm_evals.config import Settings, load_settings
 from qr_llm_evals.keys.verify import sha256_hex
 from qr_llm_evals.store import Store
 from qr_llm_evals.store.schema import JudgeRow, Usage
 from qr_llm_evals.store.store import UsageNote
+from site_helpers import (
+    ANTHROPIC,
+    KEY_A,
+    KEY_B,
+    PASSWORD,
+    Site,
+    open_site,
+    site_settings,
+)
 from stub_engine import StubEngine
-from test_api import API, Harness, _study_dict, _wait_state
+from test_api import API, _study_dict, _wait_state
 
-KEY_A = "qrk_" + "alice_key_0123456789abcdef"
-KEY_B = "qrk_" + "bob_key_0123456789abcdefgh"
-ANTHROPIC = "sk-ant-" + "api03-usage-secret-0123456789"
-PASSWORD = "correct horse battery"
 FAST_N = 2**4
 T0 = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
 SAMPLES = 2 * 2 * 2 * 3  # 2 arms × 2 items × k 2 × 3 told cells (the stub_free pilot)
@@ -286,90 +289,9 @@ def test_judge_row_usage_defaults_for_rows_written_before_it_existed() -> None:
 # ── HTTP ──────────────────────────────────────────────────────────────────────
 
 
-def _settings(tmp_path: Path, **extra: str) -> Settings:
-    import json
-
-    keys_file = tmp_path / "api-keys.json"
-    keys_file.write_text(
-        json.dumps(
-            [
-                {"name": "alice", "key_sha256": sha256_hex(KEY_A)},
-                {"name": "bob", "key_sha256": sha256_hex(KEY_B)},
-            ]
-        ),
-        encoding="utf-8",
-    )
-    return load_settings(
-        {
-            "QR_EVALS_DATA_DIR": str(tmp_path / "data"),
-            "QR_EVALS_KEYS_FILE": str(keys_file),
-            "QR_EVALS_MAX_ACTIVE_RUNS_PER_KEY": "5",
-            "QR_EVALS_MAX_INFLIGHT": "2",
-            "QR_EVALS_VLLM_ORIGIN": "http://stub",
-            # Where the stub engine writes its token logs (test_api.Harness).
-            "QR_EVALS_TOKEN_LOG_DIR": str(tmp_path / "token-log"),
-            "QR_EVALS_SHUTDOWN_DRAIN_S": "0",
-            **extra,
-        }
-    )
-
-
-class Site:
-    """A running app, a client, and helpers for signed-in users."""
-
-    def __init__(self, harness: Harness, client: httpx.AsyncClient) -> None:
-        self.h = harness
-        self.c = client
-
-    async def signup(self, name: str = "alice", key: str = KEY_A) -> tuple[dict[str, str], str]:
-        resp = await self.c.post(
-            f"{API}/auth/signup", json={"username": name, "password": PASSWORD, "api_key": key}
-        )
-        assert resp.status_code == 201, resp.text
-        data = resp.json()
-        return {"Authorization": f"Bearer {data['session_token']}"}, data["user"]["user_id"]
-
-    async def launch(self, auth: dict[str, str], **body: Any) -> httpx.Response:
-        payload = {
-            "config": _study_dict(),
-            "kind": "pilot",
-            "provider_keys": {"anthropic": ANTHROPIC},
-            **body,
-        }
-        return await self.c.post(f"{API}/runs", json=payload, headers=auth)
-
-    async def control(self, launched: dict[str, Any], action: str) -> httpx.Response:
-        return await self.c.post(
-            f"{API}/runs/{launched['run_id']}/control",
-            json={"action": action},
-            headers={"X-Host-Token": launched["host_token"]},
-        )
-
-    async def run_to(self, launched: dict[str, Any], states: set[str]) -> dict[str, Any]:
-        started = await self.control(launched, "start")
-        assert started.status_code == 200, started.text
-        return await _wait_state(self.c, launched["run_id"], states)
-
-    async def usage(self, auth: dict[str, str]) -> dict[str, Any]:
-        resp = await self.c.get(f"{API}/me/usage", headers=auth)
-        assert resp.status_code == 200, resp.text
-        data: dict[str, Any] = resp.json()
-        return data
-
-
-@asynccontextmanager
-async def _site(settings: Settings, engine: StubEngine | None = None) -> AsyncIterator[Site]:
-    h = Harness(settings, engine=engine)
-    async with (
-        h.app.router.lifespan_context(h.app),
-        httpx.AsyncClient(transport=httpx.ASGITransport(app=h.app), base_url="http://test") as c,
-    ):
-        yield Site(h, c)
-
-
 @pytest.fixture
 async def site(tmp_path: Path) -> AsyncIterator[Site]:
-    async with _site(_settings(tmp_path)) as s:
+    async with open_site(site_settings(tmp_path)) as s:
         yield s
 
 
@@ -445,7 +367,7 @@ async def test_a_run_is_metered_to_its_owner(site: Site) -> None:
 
 
 async def test_operator_key_runs_are_not_metered(tmp_path: Path) -> None:
-    async with _site(_settings(tmp_path, QR_EVALS_ALLOW_KEY_LAUNCH="1")) as site:
+    async with open_site(site_settings(tmp_path, QR_EVALS_ALLOW_KEY_LAUNCH="1")) as site:
         alice, _ = await site.signup()
         resp = await site.launch({"Authorization": f"Bearer {KEY_B}"})
         assert resp.status_code == 201, resp.text
@@ -455,8 +377,8 @@ async def test_operator_key_runs_are_not_metered(tmp_path: Path) -> None:
 
 
 async def test_quota_pauses_the_run_and_blocks_resume_until_raised(tmp_path: Path) -> None:
-    settings = _settings(tmp_path, QR_EVALS_DEFAULT_TOKEN_QUOTA="1")
-    async with _site(settings, StubEngine(chunk_delay_s=0.005)) as site:
+    settings = site_settings(tmp_path, QR_EVALS_DEFAULT_TOKEN_QUOTA="1")
+    async with open_site(settings, StubEngine(chunk_delay_s=0.005)) as site:
         alice, alice_id = await site.signup()
         launched = (await site.launch(alice)).json()  # 0 of 1 used: allowed
         view = await site.run_to(launched, {"paused", "complete"})
@@ -480,7 +402,7 @@ async def test_quota_pauses_the_run_and_blocks_resume_until_raised(tmp_path: Pat
 
 
 async def test_full_run_is_refused_when_the_estimate_exceeds_the_budget(tmp_path: Path) -> None:
-    async with _site(_settings(tmp_path, QR_EVALS_DEFAULT_TOKEN_QUOTA="50")) as site:
+    async with open_site(site_settings(tmp_path, QR_EVALS_DEFAULT_TOKEN_QUOTA="50")) as site:
         alice, alice_id = await site.signup()
         refused = await site.launch(alice, kind="full")
         assert refused.status_code == 403
@@ -637,7 +559,7 @@ async def test_custom_models_cannot_point_at_the_engine(site: Site) -> None:
 
 
 async def test_spent_quota_does_not_block_a_study_that_costs_nothing(tmp_path: Path) -> None:
-    async with _site(_settings(tmp_path, QR_EVALS_DEFAULT_TOKEN_QUOTA="10")) as site:
+    async with open_site(site_settings(tmp_path, QR_EVALS_DEFAULT_TOKEN_QUOTA="10")) as site:
         alice, alice_id = await site.signup()
         site.h.state.ledger.record(_event(alice_id))  # 140 charged tokens: over the quota
         assert (await site.usage(alice))["quota"]["exhausted"] is True
@@ -661,7 +583,7 @@ async def test_spent_quota_does_not_block_a_study_that_costs_nothing(tmp_path: P
 async def test_disabled_account_cannot_start_and_its_running_run_is_paused(
     tmp_path: Path,
 ) -> None:
-    async with _site(_settings(tmp_path), StubEngine(chunk_delay_s=0.005)) as site:
+    async with open_site(site_settings(tmp_path), StubEngine(chunk_delay_s=0.005)) as site:
         alice, alice_id = await site.signup()
         accounts = site.h.state.accounts
 
@@ -681,14 +603,16 @@ async def test_disabled_account_cannot_start_and_its_running_run_is_paused(
         assert (await site.control(first, "resume")).status_code == 403
 
         accounts.set_disabled(alice_id, False)
-        assert (await site.control(first, "resume")).status_code == 200
+        await site.at_rest(first["run_id"])
+        again = await site.control(first, "resume")
+        assert again.status_code == 200, again.text
         await _wait_state(site.c, first["run_id"], {"complete"})
 
 
 async def test_a_ledger_failure_pauses_the_run_instead_of_running_unmetered(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async with _site(_settings(tmp_path), StubEngine(chunk_delay_s=0.005)) as site:
+    async with open_site(site_settings(tmp_path), StubEngine(chunk_delay_s=0.005)) as site:
         alice, _ = await site.signup()
         launched = (await site.launch(alice)).json()
         ledger = site.h.state.ledger
@@ -709,7 +633,9 @@ async def test_a_ledger_failure_pauses_the_run_instead_of_running_unmetered(
         assert 0 < on_disk < SAMPLES
         assert ledger.totals_by_user() == {}
 
-        assert (await site.control(launched, "resume")).status_code == 200
+        await site.at_rest(launched["run_id"])
+        again = await site.control(launched, "resume")
+        assert again.status_code == 200, again.text
         await _wait_state(site.c, launched["run_id"], {"complete"})
         assert _kinds(await site.usage(alice))["generation"]["calls"] == SAMPLES - on_disk
 

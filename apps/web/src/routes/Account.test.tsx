@@ -1,5 +1,5 @@
 import type { AdminUsersResponse, StorageResponse, UsageResponse } from "@qr-evals/contracts";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, within, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 import { App } from "../App";
 import { api, ApiError } from "../lib/api";
@@ -39,6 +39,7 @@ beforeEach(() => {
   clearSession();
   vi.spyOn(api, "me").mockImplementation(() => Promise.resolve(getSession()!.user));
   vi.spyOn(api, "storage").mockResolvedValue(storage);
+  vi.spyOn(api, "myRuns").mockResolvedValue({ runs: [] });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.pushState({}, "", "/"); });
 
@@ -87,6 +88,25 @@ describe("account page", () => {
   it("asks a signed-out visitor to sign in", async () => {
     await renderAt("/account");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("You are signed out");
+  });
+
+  it("lists the account's runs first, each with its study, state and stops, and links to both", async () => {
+    setSession(authResponse());
+    vi.spyOn(api, "usage").mockResolvedValue(usage);
+    vi.spyOn(api, "myRuns").mockResolvedValue({ runs: [
+      { run_id: "run_new", study_id: "s_thesis", study_title: "Prompt or physics: smoke", kind: "full", state: "paused", created_at: "2026-12-14T09:00:00Z", withdrawn: false, open_stops: 1 },
+      { run_id: "run_old", study_id: "s_old", study_title: null, kind: "pilot", state: "complete", created_at: "2026-12-01T09:00:00Z", withdrawn: true, open_stops: 0 },
+    ] });
+    await renderAt("/account");
+    const table = (await screen.findByRole("heading", { name: "Your runs" })).closest("section")!;
+    const rows = [...table.querySelectorAll("tbody tr")].map((row) => [...row.querySelectorAll("td")].map((cell) => cell.textContent));
+    expect(rows.map((cells) => [cells[0], cells[1], cells[2], cells[4]])).toEqual([
+      ["Prompt or physics: smoke", "full", "pausedstopped by a check", "run_new"],
+      ["s_old", "pilot", "completewithdrawn", "run_old"],
+    ]);
+    expect(within(table).getByRole("link", { name: "run_new" })).toHaveAttribute("href", "/runs/run_new");
+    expect(within(table).getByRole("link", { name: "Prompt or physics: smoke" })).toHaveAttribute("href", "/studies/s_thesis");
+    expect(screen.getByRole("link", { name: "Runs" })).toHaveAttribute("href", "/account#runs");
   });
 
   it("shows the quota and the usage tables", async () => {

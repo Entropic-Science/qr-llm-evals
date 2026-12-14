@@ -1146,6 +1146,12 @@
       "title": "Owner Quota Exhausted",
       "type": "boolean"
     },
+    "can_control": {
+      "default": false,
+      "description": "Whether the request that asked may act on the run: it brought a session of the account that launched the run or of an admin, or the run's host token. False for a visitor; nothing else about the launcher is said.",
+      "title": "Can Control",
+      "type": "boolean"
+    },
     "notices": {
       "description": "The notices about this run sent by mail since the server started, oldest first. Empty when the server sends no mail.",
       "items": {

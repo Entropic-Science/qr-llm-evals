@@ -60,6 +60,7 @@ from qr_llm_evals.api.schema import (
     LinkKeyRequest,
     LoginRequest,
     ModelsResponse,
+    MyRunsResponse,
     PreregRenderRequest,
     PreregRenderResponse,
     ReadinessRequest,
@@ -188,6 +189,7 @@ EXPORTS: tuple[type[BaseModel], ...] = (
     AdminUserUpdate,
     SettleRequest,
     StorageResponse,
+    MyRunsResponse,
     # designed studies
     EndpointMeta,
     TokenLimit,

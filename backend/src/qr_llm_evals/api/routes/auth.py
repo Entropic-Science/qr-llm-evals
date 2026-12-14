@@ -50,6 +50,8 @@ from qr_llm_evals.api.schema import (
     LinkKeyRequest,
     LoginRequest,
     LogoutResponse,
+    MyRunsResponse,
+    MyRunView,
     SignupRequest,
     StorageResponse,
     StorageRunView,
@@ -197,6 +199,38 @@ async def my_storage(user: CurrentUser, state: State) -> StorageResponse:
             for item in sized
         ],
     )
+
+
+@router.get("/me/runs", response_model=MyRunsResponse)
+def my_runs(user: CurrentUser, state: State) -> MyRunsResponse:
+    """The account's runs, newest first: where a user who closed the tab finds them again.
+
+    Reads each run's frozen study for its title, so it runs on a worker thread.
+    """
+    titles: dict[str, str | None] = {}
+    views: list[MyRunView] = []
+    for run in state.store.list_runs():
+        if run.owner_id != user.user_id:
+            continue
+        if run.study_id not in titles:
+            try:
+                titles[run.study_id] = state.store.load_study(run.study_id).title
+            except (OSError, ValueError):
+                titles[run.study_id] = None
+        views.append(
+            MyRunView(
+                run_id=run.run_id,
+                study_id=run.study_id,
+                study_title=titles[run.study_id],
+                kind=run.kind,
+                state=run.state,
+                created_at=run.created_at,
+                withdrawn=run.withdrawn,
+                open_stops=len(run.open_halts()),
+            )
+        )
+    views.sort(key=lambda view: view.created_at, reverse=True)
+    return MyRunsResponse(runs=views)
 
 
 @router.post("/me/key", response_model=UserView)

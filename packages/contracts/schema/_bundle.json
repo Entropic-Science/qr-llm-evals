@@ -173,6 +173,9 @@
     "StorageResponse": {
       "$ref": "#/$defs/StorageResponse"
     },
+    "MyRunsResponse": {
+      "$ref": "#/$defs/MyRunsResponse"
+    },
     "EndpointMeta": {
       "$ref": "#/$defs/EndpointMeta"
     },
@@ -252,6 +255,7 @@
     "AdminUserUpdate",
     "SettleRequest",
     "StorageResponse",
+    "MyRunsResponse",
     "EndpointMeta",
     "TokenLimit",
     "CardItemsResponse",
@@ -4460,6 +4464,85 @@
       "title": "ModelsResponse",
       "type": "object"
     },
+    "MyRunView": {
+      "additionalProperties": false,
+      "description": "One run of the signed-in account, for \"Your runs\" on the account page.",
+      "properties": {
+        "run_id": {
+          "title": "Run Id",
+          "type": "string"
+        },
+        "study_id": {
+          "title": "Study Id",
+          "type": "string"
+        },
+        "study_title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "None when the frozen study cannot be read.",
+          "title": "Study Title"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "state": {
+          "title": "State",
+          "type": "string"
+        },
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "withdrawn": {
+          "default": false,
+          "title": "Withdrawn",
+          "type": "boolean"
+        },
+        "open_stops": {
+          "description": "Stops by a check or the watchdog that were not resumed yet.",
+          "minimum": 0,
+          "title": "Open Stops",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "run_id",
+        "study_id",
+        "study_title",
+        "kind",
+        "state",
+        "created_at",
+        "open_stops"
+      ],
+      "title": "MyRunView",
+      "type": "object"
+    },
+    "MyRunsResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "runs": {
+          "description": "Newest first.",
+          "items": {
+            "$ref": "#/$defs/MyRunView"
+          },
+          "title": "Runs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "runs"
+      ],
+      "title": "MyRunsResponse",
+      "type": "object"
+    },
     "NegativeControl": {
       "additionalProperties": false,
       "description": "The check of replicate arms: arms of one source must not differ by more than chance.\n\nOne test for each hypothesis, over every pair of arms of the same source\n(two seeds of a control, two quantum arms).",
@@ -6431,6 +6514,12 @@
           "default": false,
           "description": "The launching account has no token quota left; start/resume is refused.",
           "title": "Owner Quota Exhausted",
+          "type": "boolean"
+        },
+        "can_control": {
+          "default": false,
+          "description": "Whether the request that asked may act on the run: it brought a session of the account that launched the run or of an admin, or the run's host token. False for a visitor; nothing else about the launcher is said.",
+          "title": "Can Control",
           "type": "boolean"
         },
         "notices": {

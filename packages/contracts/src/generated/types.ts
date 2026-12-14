@@ -64,6 +64,7 @@ export interface Contracts {
   AdminUserUpdate: AdminUserUpdate;
   SettleRequest: SettleRequest;
   StorageResponse: StorageResponse;
+  MyRunsResponse: MyRunsResponse;
   EndpointMeta: EndpointMeta;
   TokenLimit: TokenLimit;
   CardItemsResponse: CardItemsResponse;
@@ -1941,6 +1942,10 @@ export interface RunView {
    */
   owner_quota_exhausted?: boolean;
   /**
+   * Whether the request that asked may act on the run: it brought a session of the account that launched the run or of an admin, or the run's host token. False for a visitor; nothing else about the launcher is said.
+   */
+  can_control?: boolean;
+  /**
    * The notices about this run sent by mail since the server started, oldest first. Empty when the server sends no mail.
    */
   notices?: NoticeView[];
@@ -2537,6 +2542,38 @@ export interface StorageRunView {
   state: string;
   created_at: string;
   size_bytes: number;
+}
+/**
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "MyRunsResponse".
+ */
+export interface MyRunsResponse {
+  /**
+   * Newest first.
+   */
+  runs: MyRunView[];
+}
+/**
+ * One run of the signed-in account, for "Your runs" on the account page.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "MyRunView".
+ */
+export interface MyRunView {
+  run_id: string;
+  study_id: string;
+  /**
+   * None when the frozen study cannot be read.
+   */
+  study_title: string | null;
+  kind: string;
+  state: string;
+  created_at: string;
+  withdrawn?: boolean;
+  /**
+   * Stops by a check or the watchdog that were not resumed yet.
+   */
+  open_stops: number;
 }
 /**
  * The registered facts about one (card, endpoint) pair.

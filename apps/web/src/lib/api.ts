@@ -6,9 +6,10 @@ import type {
   RunControlRequest, RunControlResponse, RunKeysRequest, RunKeysResponse, RunView,
   SessionControlRequest, SessionControlResponse, SessionJoinRequest, SessionJoinResponse,
   Questionnaire, SessionPresenceRequest, SessionPresenceResponse, SessionQuestionnaireRequest, SessionView,
-  StudyConfig, CardItemsResponse, HealthSummary,
+  StudyConfig, CardItemsResponse, HealthSummary, MyRunsResponse, WithdrawRequest, WithdrawResponse,
 } from "@qr-evals/contracts";
 import { CardItemsResponseSchema, HealthSummarySchema } from "@qr-evals/contracts";
+import type { RunAuth } from "./host-token";
 
 export const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, "") ?? "https://evals-api.entropic.science";
 export class ApiError extends Error {
@@ -42,6 +43,8 @@ export const api = {
   setEmail: (body: { email: string | null }, bearer: string) => apiFetch<UserView, { email: string | null }>("/api/me/email", { body, auth: { bearer } }),
   usage: (bearer: string) => apiFetch<UsageResponse>("/api/me/usage", { auth: { bearer } }),
   storage: (bearer: string) => apiFetch<StorageResponse>("/api/me/storage", { auth: { bearer } }),
+  /** The account's runs, newest first: where a user who closed the tab that launched a run finds it again. */
+  myRuns: (bearer: string) => apiFetch<MyRunsResponse>("/api/me/runs", { auth: { bearer } }),
   adminSettle: (userId: string, body: SettleRequest, bearer: string) => apiFetch<AdminUserView, SettleRequest>(`/api/admin/users/${encodeURIComponent(userId)}/settle`, { body, auth: { bearer } }),
   adminUsers: (bearer: string) => apiFetch<AdminUsersResponse>("/api/admin/users", { auth: { bearer } }),
   adminUpdateUser: (userId: string, body: AdminUserUpdate, bearer: string) => apiFetch<AdminUserView, AdminUserUpdate>(`/api/admin/users/${encodeURIComponent(userId)}`, { body, auth: { bearer } }),
@@ -63,7 +66,8 @@ export const api = {
   /** The server's readiness check of a study. The answer names the report (`report_id`), and a launch names it back: the server takes no report from a request. */
   readiness: (body: ReadinessRequest, bearer: string) => apiFetch<ReadinessResponse, ReadinessRequest>("/api/readiness", { body, auth: { bearer } }),
   launch: (body: LaunchRequest, bearer: string) => apiFetch<LaunchResponse, LaunchRequest>("/api/runs", { body, auth: { bearer } }),
-  run: (runId: string) => apiFetch<RunView>(`/api/runs/${encodeURIComponent(runId)}`),
+  /** The run record. With the proofs this browser holds, `can_control` says whether it may act on the run. */
+  run: (runId: string, auth: RunAuth = {}) => apiFetch<RunView>(`/api/runs/${encodeURIComponent(runId)}`, { auth }),
   /** What a run folder holds per arm and eval, its stops by a check and the cautions. The answer is checked against its contract. */
   health: async (runId: string, signal?: AbortSignal): Promise<HealthSummary> => {
     const parsed = HealthSummarySchema.safeParse(await apiFetch<unknown>(`/api/runs/${encodeURIComponent(runId)}/health`, signal ? { signal } : {}));
@@ -74,9 +78,11 @@ export const api = {
    * Starts the analysis of a run on the server; the tables are computed there, from every stored file. A complete
    * run gets its analysis. A paused or aborted run gets a partial one (`partial` in the reply), which is not a result.
    */
-  analyseRun: (runId: string, hostToken: string) => apiFetch<AnalyseResponse>(`/api/runs/${encodeURIComponent(runId)}/analyse`, { method: "POST", auth: { hostToken } }),
-  controlRun: (runId: string, body: RunControlRequest, hostToken: string) => apiFetch<RunControlResponse, RunControlRequest>(`/api/runs/${encodeURIComponent(runId)}/control`, { body, auth: { hostToken } }),
-  supplyKeys: (runId: string, body: RunKeysRequest, hostToken: string) => apiFetch<RunKeysResponse, RunKeysRequest>(`/api/runs/${encodeURIComponent(runId)}/keys`, { body, auth: { hostToken } }),
+  analyseRun: (runId: string, auth: RunAuth) => apiFetch<AnalyseResponse>(`/api/runs/${encodeURIComponent(runId)}/analyse`, { method: "POST", auth }),
+  controlRun: (runId: string, body: RunControlRequest, auth: RunAuth) => apiFetch<RunControlResponse, RunControlRequest>(`/api/runs/${encodeURIComponent(runId)}/control`, { body, auth }),
+  supplyKeys: (runId: string, body: RunKeysRequest, auth: RunAuth) => apiFetch<RunKeysResponse, RunKeysRequest>(`/api/runs/${encodeURIComponent(runId)}/keys`, { body, auth }),
+  /** Withdraws a run from its study: it stays stored and listed, marked withdrawn, and is never analysed again. */
+  withdraw: (studyId: string, body: WithdrawRequest, auth: RunAuth) => apiFetch<WithdrawResponse, WithdrawRequest>(`/api/studies/${encodeURIComponent(studyId)}/withdraw`, { body, auth }),
   /** The host observes too: with the observer token this browser already holds, the host keeps the observer ID of the earlier sitting. */
   createSession: (runId: string, body: CreateSessionRequest, hostToken: string, observerToken?: string) => apiFetch<SessionView, CreateSessionRequest>(`/api/runs/${encodeURIComponent(runId)}/sessions`, { body, auth: { hostToken, observerToken } }),
   controlSession: (sessionId: string, body: SessionControlRequest, hostToken: string) => apiFetch<SessionControlResponse, SessionControlRequest>(`/api/sessions/${encodeURIComponent(sessionId)}/control`, { body, auth: { hostToken } }),

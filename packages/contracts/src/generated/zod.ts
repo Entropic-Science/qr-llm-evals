@@ -61,6 +61,7 @@ import AdminUsersResponseJson from "../../schema/AdminUsersResponse.json";
 import AdminUserUpdateJson from "../../schema/AdminUserUpdate.json";
 import SettleRequestJson from "../../schema/SettleRequest.json";
 import StorageResponseJson from "../../schema/StorageResponse.json";
+import MyRunsResponseJson from "../../schema/MyRunsResponse.json";
 import EndpointMetaJson from "../../schema/EndpointMeta.json";
 import TokenLimitJson from "../../schema/TokenLimit.json";
 import CardItemsResponseJson from "../../schema/CardItemsResponse.json";
@@ -127,6 +128,7 @@ export const AdminUsersResponseSchema = z.fromJSONSchema(AdminUsersResponseJson 
 export const AdminUserUpdateSchema = z.fromJSONSchema(AdminUserUpdateJson as unknown as Schema) as unknown as z.ZodType<T.AdminUserUpdate>;
 export const SettleRequestSchema = z.fromJSONSchema(SettleRequestJson as unknown as Schema) as unknown as z.ZodType<T.SettleRequest>;
 export const StorageResponseSchema = z.fromJSONSchema(StorageResponseJson as unknown as Schema) as unknown as z.ZodType<T.StorageResponse>;
+export const MyRunsResponseSchema = z.fromJSONSchema(MyRunsResponseJson as unknown as Schema) as unknown as z.ZodType<T.MyRunsResponse>;
 export const EndpointMetaSchema = z.fromJSONSchema(EndpointMetaJson as unknown as Schema) as unknown as z.ZodType<T.EndpointMeta>;
 export const TokenLimitSchema = z.fromJSONSchema(TokenLimitJson as unknown as Schema) as unknown as z.ZodType<T.TokenLimit>;
 export const CardItemsResponseSchema = z.fromJSONSchema(CardItemsResponseJson as unknown as Schema) as unknown as z.ZodType<T.CardItemsResponse>;
@@ -193,6 +195,7 @@ export const schemas = {
   AdminUserUpdate: AdminUserUpdateSchema,
   SettleRequest: SettleRequestSchema,
   StorageResponse: StorageResponseSchema,
+  MyRunsResponse: MyRunsResponseSchema,
   EndpointMeta: EndpointMetaSchema,
   TokenLimit: TokenLimitSchema,
   CardItemsResponse: CardItemsResponseSchema,
