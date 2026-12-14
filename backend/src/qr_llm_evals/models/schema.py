@@ -132,10 +132,11 @@ DEFAULT_CONDITIONING_KEY = "0" * 32
 #: Qbert0G, the API and the chat keep 80 as their process default; a study
 #: sends its own discard with every request, so their default never reaches one.
 DEFAULT_DISCARD_BITS = 88
-#: Bytes the amplifier draws per token in a study with a conditioning block
-#: (960 blocks at the default discard). A study without the block draws
-#: ``models/envelope.LEGACY_SAMPLE_COUNT``.
-STANDARD_DRAW_BYTES = 4800
+#: Bytes the amplifier draws per token in a study with a conditioning block that
+#: names no size: 5,120 blocks at the default discard, 81,920 raw bytes. The size
+#: measured on the box for 12 streams, half of them quantum (13 December 2026). A
+#: study without the block draws ``models/envelope.LEGACY_SAMPLE_COUNT``.
+STANDARD_DRAW_BYTES = 25_600
 #: The refusal texts every repo of the stack shares (spec 2.1).
 HALF_RULE_MESSAGE = (
     "Bits discarded must be a whole number of bytes between 64 and 120. Serving more "
@@ -408,7 +409,7 @@ class Conditioning(_Strict):
     def raw_bytes_read(self, served: int | None = None) -> int:
         """Raw device bytes read to serve ``served`` bytes (default: one token's draw).
 
-        15,360 for the standard 4,800-byte draw at the default discard; the
+        81,920 for the standard 25,600-byte draw at the default discard; the
         draw itself on the raw path.
         """
         n = self.draw_bytes if served is None else served

@@ -30,15 +30,22 @@ Left out: what a headless run on the server cannot make (``LEFT_OUT`` of
 ``gen_registry_canary.py``), what no run can make (``cards/shelved.py``) and
 :data:`NOT_FUNCTIONAL`.
 
+A tenth of it (``--scale 0.1``) is the file of the rehearsal at a tenth of the
+size, ``smoke_tenth.yaml``: the same arms, evals and design block, every eval on a
+tenth of the smoke's prompts (rounded up, at least one) and the same k, because the
+two told x actual evals allow no k below 10.
+
 Usage::
 
-    python scripts/gen_smoke_study.py          # write the file
-    python scripts/gen_smoke_study.py --check  # fail when it is out of date
+    python scripts/gen_smoke_study.py                        # write smoke.yaml
+    python scripts/gen_smoke_study.py --scale 0.1            # write smoke_tenth.yaml
+    python scripts/gen_smoke_study.py [--scale 0.1] --check  # fail when it is out of date
 """
 
 from __future__ import annotations
 
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -59,6 +66,8 @@ from qr_llm_evals.models.schema import Conditioning, StudyConfig  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "studies" / "thesis_prompt_or_physics" / "smoke.yaml"
+#: The files of the scales this script writes.
+TARGETS = {1.0: TARGET, 0.1: TARGET.with_name("smoke_tenth.yaml")}
 #: Prompts of every eval outside the thesis experiments.
 ITEMS = 10
 #: Repetitions of the two told x actual evals of experiment 2 (their lowest).
@@ -132,8 +141,8 @@ def chosen() -> list[EvalCard]:
     return [cards[card_id] for card_id in EXPERIMENTS] + rest + last
 
 
-def selection(card: EvalCard) -> dict[str, Any]:
-    """One eval at the smoke's size."""
+def selection(card: EvalCard, scale: float = 1.0) -> dict[str, Any]:
+    """One eval at the smoke's size, times ``scale`` in prompts (rounded up, at least one)."""
     overrides: dict[str, int] = {}
     if card.id in TOLD_ACTUAL:
         overrides["k"] = EXPERIMENT_K
@@ -146,6 +155,9 @@ def selection(card: EvalCard) -> dict[str, Any]:
             overrides["items"] = ITEMS
     if "k" in overrides and overrides["k"] == card.k:
         del overrides["k"]
+    items = overrides.get("items", card.dataset.items)
+    if scale != 1.0 and items > 1:
+        overrides["items"] = max(1, math.ceil(items * scale))
     # The measured limit, where the card's own proved too low (cards/token_limits.py).
     limit = recommended_max_tokens(card)
     if limit is not None:
@@ -165,7 +177,7 @@ def decision_block() -> dict[str, Any]:
     return {"module": folder.name, "settings": settings}
 
 
-def study() -> dict[str, Any]:
+def study(scale: float = 1.0) -> dict[str, Any]:
     """The smoke study as the file holds it: only the keys it sets, and a study the backend accepts."""
     model = {
         "id": "qr-llm",
@@ -194,13 +206,14 @@ def study() -> dict[str, Any]:
         ],
         # The harness's default block, so the smoke follows it when it changes.
         "conditioning": Conditioning().model_dump(mode="json"),
-        "cards": [selection(card) for card in chosen()],
+        "cards": [selection(card, scale) for card in chosen()],
         "seeds": [CONTROL_SEED],
         "judge": {"model": "claude-haiku-5-5", "max_tokens": 1024, "thinking": "disabled"},
         "narrative_model": {k: v for k, v in model.items() if k != "checkpoint"},
         "estimates": {
-            # Measured on the box: 13.9 tokens a second for each of eight streams.
-            "tps_by_model": {"qr-llm": 111},
+            # Measured on the box: 11.75 tokens a second for each of 12 streams, half of them
+            # quantum, at a draw of 25,600 bytes (13 December 2026).
+            "tps_by_model": {"qr-llm": 141},
             "reading_tps": 45,
             "tiled_streams": 4,
             "session_min": 30,
@@ -237,8 +250,12 @@ def study() -> dict[str, Any]:
     return config
 
 
-def render() -> str:
-    config = study()
+def render(scale: float = 1.0) -> str:
+    config = study(scale)
+    if scale != 1.0:
+        config["title"] = config["title"].replace(
+            "Smoke test", f"Smoke test at {scale:g} of its size", 1
+        )
     header = HEADER.format(
         seed=CONTROL_SEED,
         discard=config["conditioning"]["discard_bits"],
@@ -247,21 +264,34 @@ def render() -> str:
         long=", ".join(LONG),
         left_out="\n".join(f"#   {card_id}: {why}." for card_id, why in sorted(left_out().items())),
     )
+    if scale != 1.0:
+        header = (
+            f"# At {scale:g} of the smoke's size: every eval on that share of the smoke's prompts\n"
+            "# (rounded up, at least one), the same k, arms and design block: the file of the\n"
+            "# rehearsal of the smoke from a clean account.\n"
+        ) + header
     return header + yaml.safe_dump(config, sort_keys=False, allow_unicode=True, width=100)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    text = render()
-    name = TARGET.relative_to(ROOT).as_posix()
+    scale = 1.0
+    if "--scale" in args:
+        scale = float(args[args.index("--scale") + 1])
+        if scale not in TARGETS:
+            print(f"--scale must be one of {sorted(TARGETS)}")
+            return 2
+    target = TARGETS[scale]
+    text = render(scale)
+    name = target.relative_to(ROOT).as_posix()
     if "--check" in args:
-        current = TARGET.read_text(encoding="utf-8") if TARGET.is_file() else ""
+        current = target.read_text(encoding="utf-8") if target.is_file() else ""
         if current != text:
             print(f"{name} is out of date: run {Path(__file__).name}")
             return 1
         print(f"{name} is up to date")
         return 0
-    TARGET.write_text(text, encoding="utf-8", newline="\n")
+    target.write_text(text, encoding="utf-8", newline="\n")
     print(f"wrote {name}")
     return 0
 

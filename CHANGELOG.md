@@ -6,6 +6,54 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **The harness checks how the study shares the engine with people.**
+  Readiness reads the engine's slots, queue policy and freeze (the block
+  `engine` of `GET /health/entropy`) and its KV cache (`GET /metrics`), stores
+  them with the report (`ReadinessReport.engine`, `kv_budget`) and writes one
+  caution each for a `QR_EVALS_PRIORITY` of 0 or below, fewer than four slots
+  beyond the study's streams, a queue that is not `priority`, a freeze, an
+  engine that does not report the block, and a worst case of the study above
+  the KV cache or leaving less than 32,000 tokens for people. A start is
+  refused when `QR_EVALS_MAX_INFLIGHT` is above the engine's slots. A silent
+  stream keeps waiting while requests wait in the engine's queue. A reply the
+  engine preempted is counted (`resumes` on its row, per arm on the run page,
+  `Run.engine_preemptions` and a health caution); nothing is excluded or
+  generated again for it. A supervised session's samples are sent at
+  `QR_EVALS_SESSION_PRIORITY` (0). The throughput probe warms the engine up
+  before it times. The pre-registration states what people sharing the engine
+  can do to a study; the readiness panel shows the engine and the KV cache.
+- **The measured throughput settings are the defaults of the box and of a new
+  study.** `infra/qr-llm-evals.env.example` sets `QR_EVALS_MAX_INFLIGHT=12`
+  (6 quantum and 6 pseudo-random streams; the engine has 16 slots, so four stay
+  for people) and `QR_EVALS_PRIORITY=100` (research after every interactive
+  client). A new study's draw is 25,600 bytes a token (5,120 AES blocks, 81,920
+  raw bytes at the discard of 88 bits), in the schema and in the web app, and
+  every study file of the repository with a conditioning block names it; a study
+  without the block keeps 10,000. A block that names a discard of 80 bits must
+  now name its own draw (25,600 is no whole number of 6-byte blocks). The
+  designed pre-registration states the blocks beside the bytes. New
+  `studies/thesis_prompt_or_physics/smoke_tenth.yaml`
+  (`scripts/gen_smoke_study.py --scale 0.1`): the smoke on a tenth of its
+  prompts. The cost planner prices 12 streams at the measured 11.75 tokens a
+  second each: the smoke takes about 6.8 hours of generation, its tenth 0.7.
+- **Replies are sent in two lines, not in matched sets** (schedule version 2).
+  The quantum arms share one line and every other arm another; each line
+  takes its arms' samples in the registered order, prompt 1 of every arm of
+  the line, then prompt 2. At most half of `QR_EVALS_MAX_INFLIGHT`, rounded
+  down, are quantum replies, and a free stream takes the next sample of its
+  own line only. No reply waits for another arm or for a card: several
+  quantum replies share a card, and the waves, the two-card gate
+  (`client/card_gate.py`) and `card_wait_ms` on new rows are gone. A study
+  with a quantum arm needs a limit of 2 or more. The matched set stays the
+  unit of the analysis. The designed pre-registration states the limit of
+  validity this creates (the two sources are not sent at the same moments,
+  and a quantum reply and its control may start minutes or hours apart);
+  `docs/ANALYSIS_PLAN.md` says the same. The time report `schedule_times`
+  has a block `lines` (per line its arms and most replies in flight) and
+  `spread.within_line`. A run that recorded schedule version 1 is not
+  resumed: its start is refused with a sentence saying why. Readiness opens
+  the quantum line's streams at once (`ReadinessReport.quantum_load`) and is
+  refused beside a generating run.
 - **The test battery is revised** (tests only; no behaviour of the harness
   changes). Tests that repeated another test's assertion are removed, each
   with the test that stays named in the pull request: in the backend seven

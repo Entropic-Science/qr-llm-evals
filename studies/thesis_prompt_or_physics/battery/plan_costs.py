@@ -46,8 +46,8 @@ module the analysis and the runner ask. Only the quantum arm is priced at the QR
 the platform bills it; a same-route control is priced as pseudorandom but is costed as a
 server-drawn arm: its bytes come from the entropy server by the quantum arm's call. The raw
 bytes the entropy server reads per generated token follow the study's conditioning block:
-15,360 for a 4,800-byte draw on the AES-conditioned path at a discard of 88 bits (16 raw
-bytes for every 5 served), 4,800 on the raw path, 10,000 for a study without the block. Card
+81,920 for a 25,600-byte draw on the AES-conditioned path at a discard of 88 bits (16 raw
+bytes for every 5 served), the draw itself on the raw path, 10,000 for a study without the block. Card
 time is printed when the card's read rate is given (``--card-bytes-per-s``, from the
 throughput check). Only the standard library and PyYAML are used; ``arm_roles.py`` is
 standard library too and is loaded from the repository by its path.
@@ -83,7 +83,7 @@ DEFAULT_DISCARD_BITS = 88
 #: The draw of a study without a conditioning block (``models/envelope.py``).
 LEGACY_DRAW_BYTES = 10_000
 #: The standard draw of a study with the block.
-STANDARD_DRAW_BYTES = 4_800
+STANDARD_DRAW_BYTES = 25_600
 CARDS_DIR = HERE.parents[2] / "backend" / "src" / "qr_llm_evals" / "cards"
 ARM_ROLES_FILE = CARDS_DIR / "arm_roles.py"
 
@@ -116,7 +116,7 @@ def raw_bytes_per_token(arm: Mapping[str, Any], conditioning: Mapping[str, Any] 
     """Raw bytes the entropy server reads for one generated token of ``arm`` (0 off the server).
 
     AES-conditioned: whole 16-byte blocks, ``(128 - discard_bits) / 8`` bytes served of each
-    (15,360 for 4,800 at the default 88 bits). Raw: the draw itself. A study without a
+    (81,920 for 25,600 at the default 88 bits). Raw: the draw itself. A study without a
     conditioning block draws 10,000 raw bytes.
     """
     path = arm_roles.path_of(arm, conditioning)

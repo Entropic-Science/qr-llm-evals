@@ -399,6 +399,7 @@ An entry of `cells`:
 | `generated_again` | Samples whose stored reply was generated in place of one that was set aside (its `attempt` is 2 or 3). |
 | `fallback_kept` | Completed samples whose stored reply has fallback tokens at or below 1%. They stay in the analysis and are never labelled quantum. |
 | `max_fallback_share` | The largest fallback share among the replies counted in `fallback_kept`, or `null`. |
+| `resumed` | Completed samples whose reply the engine preempted and added again (a `resume` row in its token log: the KV cache ran out). Counted, never a rule: they stay in the analysis. |
 
 An entry of `cautions` is `{kind, text, card_id, flag, arms}`. `text` is one
 complete sentence and is all a page needs to print. The kinds:
@@ -410,6 +411,7 @@ complete sentence and is all a page needs to print. The kinds:
 | `open_halt` | A stop of the run has not been resumed; one caution for each. |
 | `reader_versions` | The judge replies of the run were read by more than one version of the judge reader. |
 | `unreadable_lines` | A file of the run holds a line that cannot be read and is not its last. The sentence gives the number of such lines for each file the summary reads (replies, scores, judgements, taints, flags). The rows those lines held are missing from the counts and from every analysis. A last line that is still being written is not counted. |
+| `engine_preemptions` | The engine preempted replies while the run generated: the sentence gives how far its own count (`vllm:num_preemptions_total`, people's replies too) moved, recorded as `Run.engine_preemptions`, and how many completed samples have a `resume` row. Nothing was excluded or generated again for it. |
 
 For the other four kinds `card_id` and `flag` are `null` and `arms` is
 empty. No analysis reads the summary, and no verdict depends on it.
@@ -495,18 +497,21 @@ key.
   any quantum arm where the server reads the engine's token log). A failed
   check makes its arm unavailable with the same text as reason.
   `ReadinessReport.warnings` holds findings that leave the arms available,
-  for now a limit on requests in flight (`QR_EVALS_MAX_INFLIGHT`) below what
-  one matched set of the study needs. Such a run is not started (see `error`
+  for now a limit on requests in flight (`QR_EVALS_MAX_INFLIGHT`) that
+  leaves the quantum line no stream (below 2 for a study with a quantum arm:
+  at most half of the limit, rounded down, are quantum replies). Such a run
+  is not started (see `error`
   with `code: start_refused` under the events). Both keys are left out when
   empty.
-- `card_wait_ms` of a generation row is the time in milliseconds (at least
-  1) that the reply stood in line for a free card of the entropy server
-  before its request was sent; `timing.started` is the moment after the wait.
-  At most two card-drawing replies are in flight at any moment, over every
-  run of the backend. A matched set with more quantum arms than cards is sent
-  in waves (two quantum arms and the same share of the controls, then the
-  rest), and every reply of a wave that waited carries the wave's wait, also
-  a control. The key is left out when the reply, or its wave, did not wait.
+- `ReadinessReport.quantum_load` (left out when the study has no quantum
+  arm on the engine): the quantum replies the check generated at once, as
+  many as a run's quantum line has (half of `QR_EVALS_MAX_INFLIGHT`, rounded
+  down), how many completed, how many each card of the entropy server
+  served, and how many of their tokens fell back.
+- `card_wait_ms` of a generation row is read only from rows of a run of
+  schedule version 1, where a reply stood in line for a free card of the
+  entropy server. Under version 2 no reply waits for a card or for another
+  arm, and no row carries the key.
 - An analysis of a run whose tokens asked for the `frozen` or `sliding`
   reference writes the descriptive table `tier0_raw_reference`: per arm the
   referenced tokens, those served another reference than they asked (the
@@ -644,4 +649,4 @@ qr_llm_evals.analysis.study_module` in a process of its own.
 - `python -m qr_llm_evals.entrypoint` (or `uvicorn qr_llm_evals.entrypoint:build_asgi_app --factory`) binds `QR_EVALS_BIND_HOST:QR_EVALS_BIND_PORT` (default `127.0.0.1:8830`). Boot refuses (exit 2, one JSON line + one plain line) on a malformed environment, an unreadable keys file or an unwritable data dir.
 - `python -m qr_llm_evals.preflight` runs the same checks without binding: config, data dir, keys file (or edge probe), registry, engine reachability (non-fatal). Exit 0 / 1 (warnings) / 2 (refused).
 - On boot every run that a restart interrupted is flipped to `needs_keys`: a restart lost the in-memory secret bags (spec D-14); the host re-enters keys and resumes, and completed `sample_ref`s are not regenerated. A run that held no provider key (`keys_present` all false) has none to re-enter and is flipped to `paused` instead; the host resumes it. A run that was never started keeps its state `created`, so that its first start still records the schedule and the checks it starts under; if it held a key it gets `needs_keys: true`, and `start` is refused until the key is supplied. A run that a result check had stopped keeps its open stop in `run.halts` across the restart.
-- On shutdown (a deploy, a reboot) every run is paused first, so no new matched set starts. The sets in flight get `QR_EVALS_SHUTDOWN_DRAIN_S` (default 60) to finish; the streams that are left then are cut, and those replies are generated again after the resume. The run is stored as `paused`, or `needs_keys` when it held a key, never as `aborted`. A phase that does not end in time (a judge call, a group computation) is left to end by itself and its run is made resumable at the next boot. A run that was executing when the backend stopped gets `run.interrupted_at`, as does a run the boot finds `running` because the last process ended without stopping; the boot sends the notice about a restart for every run that carries it, and a start or a resume clears it.
+- On shutdown (a deploy, a reboot) every run is paused first, so no new reply starts. The replies in flight get `QR_EVALS_SHUTDOWN_DRAIN_S` (default 60) to finish; the streams that are left then are cut, and those replies are generated again after the resume. The run is stored as `paused`, or `needs_keys` when it held a key, never as `aborted`. A phase that does not end in time (a judge call, a group computation) is left to end by itself and its run is made resumable at the next boot. A run that was executing when the backend stopped gets `run.interrupted_at`, as does a run the boot finds `running` because the last process ended without stopping; the boot sends the notice about a restart for every run that carries it, and a start or a resume clears it.

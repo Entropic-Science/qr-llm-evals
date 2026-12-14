@@ -79,6 +79,8 @@ FREEZE_EVENT_KEY = "event"
 FREEZE_EVENT = "freeze"
 #: The event of the header row, the first line of a log.
 HEADER_EVENT = "header"
+#: The event of a reply the engine preempted and added again (qr-sampler ``RESUME_EVENT``).
+RESUME_EVENT = "resume"
 #: SOURCE: qr-sampler ``logging/token_log.py`` ``TOKEN_LOG_VERSION``: the
 #: layouts of a token log this reader reads. Version 1 (no header, a monotonic
 #: ``timestamp_ns``, the source on the first token's row) is not among them.
@@ -332,6 +334,31 @@ def read_freezes(path: Path) -> FreezeSummary | None:
     except OSError:
         return None
     return FreezeSummary(count=count, total_ms=total_ms) if count else None
+
+
+def read_resumes(path: Path) -> int:
+    """How many resume rows one token log has: the engine preempted the reply and added it again.
+
+    qr-sampler writes ``{"event": "resume", "token_index": k}`` when vLLM took
+    the reply out of its batch after token ``k - 1`` (its KV cache ran out)
+    and added it again. The tokens are kept. A count, never a reason to doubt
+    the sample, so nothing here raises; ``0`` for a log that cannot be read.
+    """
+    count = 0
+    try:
+        with path.open(encoding="utf-8") as fh:
+            for line in fh:
+                if '"event"' not in line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(obj, dict) and obj.get(FREEZE_EVENT_KEY) == RESUME_EVENT:
+                    count += 1
+    except OSError:
+        return 0
+    return count
 
 
 def _rank_raw(api: ApiToken) -> int:
@@ -629,6 +656,7 @@ __all__ = [
     "FREEZE_EVENT",
     "FREEZE_EVENT_KEY",
     "HEADER_EVENT",
+    "RESUME_EVENT",
     "SUPPORTED_LOG_VERSIONS",
     "AcquisitionError",
     "ApiToken",
@@ -644,4 +672,5 @@ __all__ = [
     "parse_engine_log",
     "read_engine_log",
     "read_freezes",
+    "read_resumes",
 ]

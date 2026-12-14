@@ -236,7 +236,7 @@
     "mode": "aes128",
     "key": "00000000000000000000000000000000",
     "discard_bits": 88,
-    "draw_bytes": 4800
+    "draw_bytes": 25600
   },
   "judge": {
     "provider": "anthropic",

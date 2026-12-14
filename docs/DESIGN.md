@@ -60,7 +60,7 @@ comparisons and cannot promise the identical pinned local pipeline.
 | D-4 | SQLite index plus append-only JSONL artifacts; no Postgres. | [Storage and secrets](#storage-and-secrets) |
 | D-5 | Thin runner primary; custom Inspect `qrllm` provider for Inspect cards. | [Execution](#execution) |
 | D-6 | Per-request derived seed `H(study_seed, card_id, prompt_id, epoch)`; study seeds 1, 7, 42. | [Equivalence](#equivalence-and-provenance) |
-| D-7 | Identical stateless `zscore_mean`, calibration 0, prefetch off, the study's draw size per token (4,800 entropy bytes; 10,000 for a study without a conditioning block), and in a study with a conditioning block the standard deviation of one uniform byte as the amplifier's reference (73.900, pinned on every arm); creative sampling without a top-p cut, and with top-p 0.95 only in a study without a conditioning block. | [Equivalence](#equivalence-and-provenance) |
+| D-7 | Identical stateless `zscore_mean`, calibration 0, prefetch off, the study's draw size per token (25,600 entropy bytes by default; 10,000 for a study without a conditioning block), and in a study with a conditioning block the standard deviation of one uniform byte as the amplifier's reference (73.900, pinned on every arm); creative sampling without a top-p cut, and with top-p 0.95 only in a study without a conditioning block. | [Equivalence](#equivalence-and-provenance) |
 | D-8 | Engine token-log Tier 0 when available; explicit degraded API-logprob path otherwise, T0-a unavailable. | [Dependencies](#serving-contract) |
 | D-9 | Native Anthropic Messages judge with BYO key; OpenAI-compatible external targets via httpx, no OpenAI SDK. | [Execution](#execution) |
 | D-10 | Script-generated matplotlib SVG figures and JSON tables, not LLM-generated numbers. | [Analysis](#preregistration-and-analysis) |
@@ -120,7 +120,7 @@ The harness owns `.\backend\src\qr_llm_evals\models\envelope.py`; browser-suppli
 QRNG unsupervised, and three seeded PRNG arms, with the same model, prompts,
 sampling, amplifier, draw size, and acquisition path. The envelope states how
 many entropy bytes a token draws (`qr_sample_count`: the study's
-`conditioning.draw_bytes`, 4,800 by default, and 10,000 for a study without the
+`conditioning.draw_bytes`, 25,600 by default, and 10,000 for a study without the
 block), so no default of the engine decides it. Derived per-request seeds prevent
 restarting the same PRNG uniform stream for every prompt. The arms differ only
 in entropy source, derived seed, and optional epsilon; exceptions are explicit
@@ -194,8 +194,12 @@ An amplifier transform is not proof of quantum purity or observer influence.
 
 ## Execution
 
-The runner schedules arms/cards/prompts/epochs under the global concurrency
-budget, persists completed samples, and resumes without regenerating them.
+The runner sends a run's samples in two lines, the quantum arms in one and
+every other arm in the other, each in the registered order of prompts across
+its arms; at most half of the global concurrency budget
+(`QR_EVALS_MAX_INFLIGHT`) are quantum replies, and a free stream takes the
+next sample of its own line only (`.\backend\src\qr_llm_evals\cards\schedule.py`).
+It persists completed samples and resumes without regenerating them.
 Streaming feeds bounded subscriber queues; slow or absent viewers do not
 change output generation. Inspect generation uses a subprocess and memory-only
 IPC back to the same harness client; details in `.\docs\inspect-bridge.md`.
@@ -402,8 +406,9 @@ the built-in plan.
   `cards_hash` of every registered study.
 
 **Not built.** A confirmatory test on an outcome over several replies,
-pilot subsampling, pilot-derived margins, interleaving of the arms of an
-eval that runs through Inspect, a replay control arm, a lock or
+pilot subsampling, pilot-derived margins, arms sent at the same moments
+(the two lines balance order, not time), the two lines for an eval that
+runs through Inspect, a replay control arm, a lock or
 registration step in the UI, and a session-level supervised test. The
 outcomes this excludes are listed in `.\docs\ANALYSIS_PLAN.md`.
 

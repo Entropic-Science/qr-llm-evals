@@ -980,9 +980,9 @@ describe("study graph: what is said of tokens and of the sampling envelope", () 
 
   it("says of each arm what holds of its own envelope", () => {
     const last = (id: string, from: StudyGraph = graph) => node(from, id).facts.detail.at(-1);
-    expect(last("arm:qrng_unsupervised")).toBe("Its sampling envelope is the one every compared arm has: amplifier zscore_mean, calibration 0, prefetch off, 4,800 entropy bytes per token.");
-    expect(last("arm:prng_uniform_7")).toBe("Its sampling envelope is the one every compared arm has: amplifier zscore_mean, calibration 0, prefetch off, 4,800 entropy bytes per token.");
-    expect(last("arm:prng_epsilon_010")).toBe("It has the sampling envelope of the compared arms (amplifier zscore_mean, calibration 0, prefetch off, 4,800 entropy bytes per token), with one change: the amplifier's reference mean is lowered by ε standard errors. That is the bias.");
+    expect(last("arm:qrng_unsupervised")).toBe("Its sampling envelope is the one every compared arm has: amplifier zscore_mean, calibration 0, prefetch off, 25,600 entropy bytes per token.");
+    expect(last("arm:prng_uniform_7")).toBe("Its sampling envelope is the one every compared arm has: amplifier zscore_mean, calibration 0, prefetch off, 25,600 entropy bytes per token.");
+    expect(last("arm:prng_epsilon_010")).toBe("It has the sampling envelope of the compared arms (amplifier zscore_mean, calibration 0, prefetch off, 25,600 entropy bytes per token), with one change: the amplifier's reference mean is lowered by ε standard errors. That is the bias.");
     // The draw size follows the study: a study without the conditioning block draws 10,000 bytes.
     expect(last("arm:qrng_unsupervised", build({ ...config, conditioning: null }).graph)).toBe("Its sampling envelope is the one every compared arm has: amplifier zscore_mean, calibration 0, prefetch off, 10,000 entropy bytes per token.");
     for (const item of graph.nodes) expect(item.facts.detail.join(" "), item.id).not.toContain("same in every arm");

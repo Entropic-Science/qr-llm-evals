@@ -17,7 +17,12 @@ The rules:
   token log (``tier0_source == "engine_log"``). Without it a reply has no
   per-token record of what served each draw, so a fallback cannot be seen;
 * a study with a quantum arm needs a healthy entropy source. The runner
-  taints every quantum sample generated while the engine reports it degraded.
+  taints every quantum sample generated while the engine reports it degraded;
+* this backend's limit on requests in flight is not above the slots the
+  engine reported (``ReadinessReport.engine``). Above them the surplus would
+  wait inside the engine and the two lines would not have their halves. With
+  no report of the engine there is nothing to compare, and the report's
+  warnings say so.
 
 A missing prerequisite of an eval does not block: the check reports it and
 the host decides (``ReadinessReport.prerequisites``).
@@ -32,6 +37,7 @@ from typing import Final
 
 from qr_llm_evals.cards.arm_roles import QUANTUM_SOURCE, SERVER_DRAWN
 from qr_llm_evals.models.schema import Arm, StudyConfig
+from qr_llm_evals.readiness.engine_sharing import inflight_above_slots
 from qr_llm_evals.store.schema import ReadinessReport
 
 #: How old the report a run starts under may be. Older than this, the engine
@@ -81,6 +87,9 @@ def blocking(report: ReadinessReport, study: StudyConfig) -> list[str]:
             f"currently_degraded={str(report.entropy.currently_degraded).lower()}), "
             "so the quantum arm would not be drawn from the quantum device"
         )
+    above = inflight_above_slots(report.engine)
+    if above is not None:
+        reasons.append(above)
     return reasons
 
 

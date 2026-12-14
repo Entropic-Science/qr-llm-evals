@@ -605,18 +605,19 @@ def test_the_load_remembers_which_values_the_group_phase_stored(tmp_path: Path) 
     assert data.scores["unpredictabench"]["arm_a"][0]["answer_length"] == 12
 
 
-# ── the late wave in the time report ─────────────────────────────────────────
+# ── the time report of a run that was sent in waves (schedule version 1) ──────
 
 PLAN_HASH = "c" * 64
 CONFIG_HASH = "d" * 64
 START = datetime(2026, 12, 13, 9, 0, tzinfo=UTC)
 
 
-def _scheduled_run(root: Path, *, held_back: bool) -> Path:
-    """A run of three quantum arms and three controls, sent in waves.
+def _run_in_waves(root: Path, *, held_back: bool) -> Path:
+    """A run of three quantum arms and three controls as version 1 of the schedule sent it.
 
-    ``held_back`` says whether the control of a late wave started with the
-    quantum arm of its wave (as the runner sends it) or with the first wave.
+    A set a minute. Two quantum arms start with the set and the third twenty
+    seconds later, when a card was free; ``held_back`` says whether a control
+    started late with it. The rows carry the wait as version 1 wrote it.
     """
     arms = [
         {"id": arm, "source": "qrng" if arm in QUANTUM else "prng_uniform"}
@@ -636,7 +637,10 @@ def _scheduled_run(root: Path, *, held_back: bool) -> Path:
     for prompt in range(60):
         sid = schedule.set_id(f"p{prompt}", 0)
         order = schedule.order_arms(key, CARD, sid, rows)
-        late = schedule.late_arms(order, set(QUANTUM))
+        late = {
+            [arm for arm in order if arm in QUANTUM][-1],
+            [arm for arm in order if arm in CONTROLS][-1],
+        }
         begin = START + timedelta(minutes=prompt)
         for arm in order:
             waited = arm in late and (arm in QUANTUM or held_back)
@@ -663,56 +667,39 @@ def _scheduled_run(root: Path, *, held_back: bool) -> Path:
     return run_dir
 
 
-def test_the_time_report_shows_the_late_wave_on_both_sides(tmp_path: Path) -> None:
-    report = schedule_report.build(_scheduled_run(tmp_path, held_back=True))
-    assert report is not None
-    late = report["late"]
-    assert late["available"]
-    by_side = {row["side"]: row for row in late["by_side"]}
-    for side in ("quantum", "control"):
-        row = by_side[side]
-        # One arm in three of each source is in the late wave of every set.
-        assert (row["n_arms"], row["n_replies"], row["n_late"]) == (3, 180, 60)
-        assert row["share_late"] == pytest.approx(1 / 3, abs=0.001)
-        assert row["late_start_after_first"] == {"median_s": 20.0, "p90_s": 20.0, "max_s": 20.0}
-        assert row["start_after_first"]["median_s"] == 0.0
-        assert row["start_after_first"]["max_s"] == 20.0
-    # Which arm is late differs from set to set: every arm is late in some sets, none in all.
-    assert sorted(row["arm_id"] for row in late["by_arm"]) == sorted((*QUANTUM, *CONTROLS))
-    assert all(0 < row["n_late"] < row["n_replies"] == 60 for row in late["by_arm"])
-    assert sum(row["n_late"] for row in late["by_arm"]) == 120
-    # The wait a reply's row records, per arm.
-    waits = {row["arm_id"]: row for row in report["card_waits"]}
-    assert set(waits) == {*QUANTUM, *CONTROLS}
-    assert all(row["wait"]["median_s"] == 20.0 for row in waits.values())
-    assert sum(row["n_waited"] for row in waits.values()) == 120
-
-
-def test_the_time_report_shows_a_run_that_did_not_hold_the_controls_back(tmp_path: Path) -> None:
-    """The shares are equal by construction; the measured times are what proves the balance."""
-    report = schedule_report.build(_scheduled_run(tmp_path, held_back=False))
-    assert report is not None
-    by_side = {row["side"]: row for row in report["late"]["by_side"]}
-    assert by_side["quantum"]["share_late"] == by_side["control"]["share_late"]
-    assert by_side["quantum"]["late_start_after_first"]["median_s"] == 20.0
-    # A control of the late wave that started with the first wave shows as not late in time.
-    assert by_side["control"]["late_start_after_first"]["median_s"] == 0.0
-    assert {row["arm_id"] for row in report["card_waits"]} == set(QUANTUM)
+@pytest.mark.parametrize(("held_back", "quantum_later"), [(True, 0.0), (False, 6.667)])
+def test_the_time_report_reads_a_run_that_was_sent_in_waves(
+    tmp_path: Path, held_back: bool, quantum_later: float
+) -> None:
+    report = schedule_report.build(_run_in_waves(tmp_path, held_back=held_back))
+    assert report is not None and report["schedule_version"] == 1
+    # The tables of the waves are gone with the waves; the wait is in the times.
+    assert "late" not in report and "card_waits" not in report
+    lines = {row["line"]: row for row in report["lines"]}
+    assert lines["quantum"]["arms"] == sorted(QUANTUM)
+    assert lines["pseudo_random"]["arms"] == sorted(CONTROLS)
+    assert {row["n_samples"] for row in lines.values()} == {180}
+    assert {row["max_in_flight"] for row in lines.values()} == {3}
+    within = report["spread"]["within_line"]
+    twenty = {"n_sets": 60, "median_s": 20.0, "p90_s": 20.0, "max_s": 20.0}
+    assert within["quantum"] == twenty
+    assert within["pseudo_random"] == (
+        twenty if held_back else {"n_sets": 60, "median_s": 0.0, "p90_s": 0.0, "max_s": 0.0}
+    )
+    # How far the quantum arms of a set started behind its controls, on average.
+    sources = report["spread"]["sources"]
+    assert sources["n_sets"] == 60 and sources["mean_quantum_later_s"] == quantum_later
+    assert "p_value" not in json.dumps(report) and "verdict" not in json.dumps(report)
 
 
 def test_the_time_report_names_what_it_could_not_read(tmp_path: Path) -> None:
-    run_dir = _scheduled_run(tmp_path, held_back=True)
+    run_dir = _run_in_waves(tmp_path, held_back=True)
     (run_dir.parent.parent / "study.json").unlink()
     report = schedule_report.build(run_dir)
     assert report is not None and report["by_arm"]
-    assert report["late"] == {
-        "available": False,
-        "reason": "the frozen study or its registered hashes could not be read",
-    }
-    # The plan under analysis names the schedule where the document states no plan hash.
-    run_dir = _scheduled_run(tmp_path / "other", held_back=True)
-    (run_dir.parent.parent / "prereg.md").write_text("# no hash here\n", encoding="utf-8")
-    assert schedule_report.build(run_dir)["late"]["available"] is False  # type: ignore[index]
-    with_plan = schedule_report.build(run_dir, PLAN_HASH)
-    assert with_plan is not None and with_plan["late"]["available"]
-    assert {row["share_late"] for row in with_plan["late"]["by_side"]} == {0.333}
+    unread = {"available": False, "reason": "the frozen study could not be read"}
+    assert report["spread"]["sources"] == unread
+    assert report["spread"]["within_line"] == unread
+    # Without the study the arms cannot be told apart: the run is one line.
+    assert [(row["line"], row["n_samples"]) for row in report["lines"]] == [("all", 360)]
+    assert report["spread"]["arms"]["n_sets"] == 60

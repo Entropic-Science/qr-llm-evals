@@ -223,6 +223,7 @@ def test_the_summary_counts_what_each_arm_and_card_pair_holds(store: Store) -> N
         "generated_again": 0,
         "fallback_kept": 0,
         "max_fallback_share": None,
+        "resumed": 0,
     }
     seeded = _cells(summary)[("prng7", CARD)]
     assert (seeded.role, seeded.planned, seeded.completed, seeded.errored) == (

@@ -159,7 +159,7 @@ def log_config(log_dir: Path, max_inflight: int = 1) -> RunnerConfig:
         repo_root=FIXTURES,
         token_log_dir=str(log_dir),
         token_log_wait_s=0.0,
-        allow_split_sets=True,
+        allow_shared_streams=True,
     )
 
 
@@ -180,17 +180,27 @@ def run_store(root: Path, config: StudyConfig, run_id: str = "run1") -> RunStore
 
 
 def per_arm_order(rs: RunStore) -> RunStore:
-    """Make the run one started before the interleaved schedule, now resumed.
+    """Make the run one started before the schedule, now resumed.
 
-    Such a run keeps the per-arm loops: each arm takes its eval's prompts in
-    order, every repetition of a prompt before the next prompt. The tests whose
-    scenario is built on that order use it.
+    Such a run keeps the order of its plan: each arm takes its eval's prompts
+    in order, every repetition of a prompt before the next prompt. The tests
+    whose scenario is built on that order use it.
     """
     from qr_llm_evals.cards.result_checks import CHECKS_VERSION
 
     run = rs.read_run()
     rs.write_run(run.model_copy(update={"state": "paused", "checks_version": CHECKS_VERSION}))
     return rs
+
+
+def planned(orch: Orchestrator, arm_id: str | None = None) -> list[Any]:
+    """The pending jobs of ``orch``, arm by arm in the order each arm takes them."""
+    return [
+        job
+        for arm in orch.runnable_arms()
+        if arm_id is None or arm.id == arm_id
+        for job in orch.plan_arm(arm)
+    ]
 
 
 def reopen(rs: RunStore) -> RunStore:
@@ -221,7 +231,7 @@ def orchestrator(
         vllm_origin="http://stub",
         max_inflight=max_inflight,
         repo_root=FIXTURES,
-        allow_split_sets=True,
+        allow_shared_streams=True,
     )
     return Orchestrator(
         config,

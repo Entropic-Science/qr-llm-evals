@@ -90,9 +90,12 @@ STUDY1_CONFIG_HASH = "2d17abd8a998e06ffa95c3bba98d248a8b49f2cd886e03a270cdb55ee5
 #: longer names ``target_hit_ranking``, which is shelved (``cards/shelved.py``):
 #: no run can produce its outcomes. The config: the block and the eval list.
 #: The plan: it names the config hash and the card snapshot, which is one card
-#: shorter.
-STUDY1_DESIGNED_CONFIG_HASH = "2a06231651dec6aa053a65474bc1bf239f22c72d620f586dc5971a256f98e88d"
-STUDY1_DESIGNED_PLAN_HASH = "ee7695509699a1b5b7647c54c32e598e29dfabbf25f4826767d14b470fe5fa10"
+#: shorter. Moved again on 13 December 2026: the default draw of a new study is
+#: 25,600 bytes (the size measured on the box for 12 streams, 6 of them quantum),
+#: and the fixture is written with the defaults, so its block says 25,600. The
+#: config: that one value. The plan: it names the config hash.
+STUDY1_DESIGNED_CONFIG_HASH = "1eeebb84a3eb2e93e11b5c5b89f390923322e50314ab04851d47a9f96d80366d"
+STUDY1_DESIGNED_PLAN_HASH = "645007d1c571ac27712c601582a05d3ff9058817bb629be92a79fc8286f9d394"
 VECTOR_IN: dict[str, Any] = {"b": 1, "a": [1.5, "é", None, True], "c": {"z": 0, "y": "x"}}
 VECTOR_CANONICAL = '{"a":[1.5,"é",null,true],"b":1,"c":{"y":"x","z":0}}'
 VECTOR_HASH = "4f803db5b8386ed36f104e25faf1c1573685235b2ebc255251526df9ded94836"
@@ -645,7 +648,7 @@ def test_study1_designed_hash_pinned(study1: StudyConfig, study1_raw: dict[str, 
         "mode": "aes128",
         "key": "00000000000000000000000000000000",
         "discard_bits": 88,
-        "draw_bytes": 4800,
+        "draw_bytes": 25_600,
     }
     assert [c["card_id"] for c in expected["cards"] if c["card_id"] in SHELVED] == [
         "target_hit_ranking"
@@ -866,7 +869,7 @@ def test_a_study_without_conditioning_keeps_its_bytes_and_hash(study1_raw: dict[
         "mode": "aes128",
         "key": "00000000000000000000000000000000",
         "discard_bits": 88,
-        "draw_bytes": 4800,
+        "draw_bytes": 25_600,
     }
     assert config_hash(aes) != config_hash(study)
     assert StudyConfig.model_validate_json(aes.model_dump_json()) == aes

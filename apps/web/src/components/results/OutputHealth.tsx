@@ -94,7 +94,7 @@ function Row({ cell, checked, flagLabel, quiet, cautioned }: {
   return <tr>
     <th scope="row"><code>{cell.arm_id}</code><small>{cell.role}</small></th>
     <td data-label="Eval"><code>{cell.card_id}</code></td>
-    <td data-label="Completed">{cell.completed}{cell.planned != null ? <> of {cell.planned} planned</> : <small>plan not recorded</small>}</td>
+    <td data-label="Completed">{cell.completed}{cell.planned != null ? <> of {cell.planned} planned</> : <small>plan not recorded</small>}{(cell.resumed ?? 0) > 0 ? <small className="health-resumed"> {cell.resumed} preempted by the engine and resumed (counted, kept)</small> : null}</td>
     <td data-label="Not completed">{cell.errored}</td>
     <td data-label="Tainted"><KindList items={entries(cell.taints).map(([kind, count]) => ({ key: kind, label: spaced(kind), count }))} empty="none" /></td>
     <td data-label="Fallback tokens"><KindList items={fallbackItems(cell)} empty="none" /></td>

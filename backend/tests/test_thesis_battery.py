@@ -25,10 +25,12 @@ STUDY_DIR = BATTERY_DIR.parent
 TWO_PATHS = Path(__file__).resolve().parent / "fixtures" / "thesis_study_two_paths.yaml"
 SMOKE = STUDY_DIR / "smoke.yaml"
 STUDY = STUDY_DIR / "study.yaml"
-#: The study files of the folder: the one smoke file and the full study's template.
-STUDY_FILES = (SMOKE.name, STUDY.name)
-#: Raw bytes the entropy server reads per token at the default discard of 88 bits: 4,800
-#: served from 960 AES blocks of 5 kept bytes.
+#: The study files of the folder: the two smoke files and the full study's template.
+STUDY_FILES = (SMOKE.name, "smoke_tenth.yaml", STUDY.name)
+#: Raw bytes the entropy server reads per token of the study files: 25,600 served at the
+#: default discard of 88 bits from 5,120 AES blocks of 5 kept bytes.
+STUDY_BYTES = 81_920
+#: The same for the two-path fixture's draw of 4,800 at the default discard: 960 blocks.
 DEFAULT_BYTES = 15_360
 #: The same in the two-path fixture, which names a discard of 80 bits (800 blocks), or raw.
 CONDITIONED_BYTES = 12_800
@@ -152,11 +154,12 @@ def test_the_running_time_follows_the_two_lines(priorities: dict[str, object]) -
     rate = plan_costs.stream_rate
     # The measured count at or below the streams in flight; beyond the last one it stands in.
     assert rate(planning, None, 8) == 13.89 and rate(planning, None, 7) == 14.61
-    assert rate(planning, None, 16) == 13.89 and rate(planning, None, 1) == 17.47
+    assert rate(planning, None, 12) == 11.75 and rate(planning, None, 15) == 11.75
+    assert rate(planning, None, 20) == 10.18 and rate(planning, None, 1) == 17.47
     assert rate(planning, {"tokens_per_second_per_stream": 6.7}, 8) == 6.7
 
     cards = plan_costs.load_cards(REPO_ROOT)
-    assert planning["max_inflight"] == 8
+    assert planning["max_inflight"] == 12
     hours = {}
     for path in (SMOKE, STUDY):
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -164,29 +167,30 @@ def test_the_running_time_follows_the_two_lines(priorities: dict[str, object]) -
         total = plan_costs.totals([plan], planning)
         # As many controls as quantum arms and the same evals: both lines carry the same.
         assert total.out_q == pytest.approx(total.out_p)
-        assert total.run_hours == pytest.approx(total.output / (8 * 13.89 * 3600))
+        assert total.run_hours == pytest.approx(total.output / (12 * 11.75 * 3600))
         assert plan_costs.hours(total) == f"{total.run_hours:.1f} h"
         # One draw at the entropy server for every generated token: every arm draws there.
         assert total.server_draws == pytest.approx(total.output)
         hours[path.name] = total.run_hours
-    assert plan_costs.tokens_per_hour(_arms(3, 3), planning) == pytest.approx(8 * 13.89 * 3600)
-    assert plan_costs.tokens_per_hour(_arms(1, 1), planning) == pytest.approx(8 * 13.89 * 3600)
+    assert plan_costs.tokens_per_hour(_arms(3, 3), planning) == pytest.approx(12 * 11.75 * 3600)
+    assert plan_costs.tokens_per_hour(_arms(1, 1), planning) == pytest.approx(12 * 11.75 * 3600)
     # A study is done when its longer line is: one quantum arm beside three controls has
-    # its controls on four streams, so its six million control tokens set the time.
+    # its controls on six streams, so its six million control tokens set the time.
     assert plan_costs.run_hours(_arms(1, 3), 2e6, 6e6, planning) == pytest.approx(
-        6e6 / (4 * 13.89 * 3600)
+        6e6 / (6 * 11.75 * 3600)
     )
     assert plan_costs.run_hours(_arms(1, 3), 0, 0, planning) == 0
     # A run's own stream speed replaces the curve, and more streams shorten the run.
     smoke = plan_costs.size_study(
         yaml.safe_load(SMOKE.read_text(encoding="utf-8")), cards, priorities, None, "smoke"
     )
-    slow = plan_costs.totals([smoke], planning, {"tokens_per_second_per_stream": 13.89 / 2})
+    slow = plan_costs.totals([smoke], planning, {"tokens_per_second_per_stream": 11.75 / 2})
     assert slow.run_hours == pytest.approx(2 * hours[SMOKE.name])
+    # At 16 streams each is slower (10.18 against 11.75), and together they are faster.
     wider = plan_costs.totals([smoke], {**planning, "max_inflight": 16})
-    assert wider.run_hours == pytest.approx(hours[SMOKE.name] / 2)
+    assert wider.run_hours == pytest.approx(hours[SMOKE.name] * (12 * 11.75) / (16 * 10.18))
     basis = plan_costs.hours_basis(planning, None)
-    assert basis.startswith("8 requests in flight, half of them for the quantum arms")
+    assert basis.startswith("12 requests in flight, half of them for the quantum arms")
     assert "measured in the calibration run" in plan_costs.hours_basis(
         planning, {"tokens_per_second_per_stream": 6.7}
     )
@@ -309,7 +313,7 @@ def test_every_study_file_is_costed_from_its_own_arms(
     for cell in plan.cells:
         # every arm of these files draws from the entropy server, AES-conditioned
         assert cell.server_drawn and cell.path == "conditioned", cell.arm_id
-        assert cell.bytes_per_token == DEFAULT_BYTES
+        assert cell.bytes_per_token == STUDY_BYTES
     t = plan_costs.totals([plan], priorities["planning"])  # type: ignore[index]
     # as many controls as quantum arms, so the controls' bytes equal the cards'
     assert t.raw_bytes[("conditioned", "control")] == pytest.approx(
@@ -339,7 +343,8 @@ def test_the_battery_is_priced_on_the_arms_of_the_study(
     assert "6 arms)" in narrow[0]["title"]  # the core is study.yaml, whatever the battery
     assert six[1]["output_tokens"] > narrow[1]["output_tokens"]
     assert six[0]["server_bytes"] == narrow[0]["server_bytes"]
-    assert "13.9 generated tokens a second per stream" in six[0]["hours_basis"]
+    assert "12 requests in flight" in six[0]["hours_basis"]
+    assert "11.8 generated tokens a second per stream" in six[0]["hours_basis"]
 
 
 def test_a_card_whose_endpoint_is_defined_at_its_k_runs_at_that_k(
@@ -505,8 +510,8 @@ def test_no_study_or_battery_file_runs_an_in_engine_or_bent_arm() -> None:
         sources = {arm["source"] for arm in data["arms"]}
         assert not sources & {"prng_seeded", "prng_epsilon"}, path.name
         assert "conditioning" in data and data["conditioning"]["mode"] == "aes128", path.name
-        assert data["conditioning"]["draw_bytes"] == 4_800, path.name
-    assert files == len(STUDY_FILES)  # the study and the one smoke file
+    # The draw size of every study file: test_study_files.py.
+    assert files == len(STUDY_FILES)  # the study and the two smoke files
 
 
 def test_no_text_of_the_study_folder_describes_a_top_p_guard() -> None:

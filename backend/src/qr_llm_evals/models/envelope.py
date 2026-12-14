@@ -16,7 +16,7 @@ Invariants enforced here (AGENTS.md invariant 1):
   the QRNG arm and the seeded arm could sample through different pipelines,
   and a token could draw another number of bytes than the study states. The
   draw size belongs to the study (:func:`sample_count`): the block's
-  ``draw_bytes`` (4,800 by default), and 10,000 for a study without the block.
+  ``draw_bytes`` (25,600 by default), and 10,000 for a study without the block.
 * **A study with a conditioning block pins the byte's standard deviation**
   (``qr_population_std``, :data:`UNIFORM_BYTE_STD`), the value of one uniform
   byte. The engine's default was 0.39% too small until December 2026, and a

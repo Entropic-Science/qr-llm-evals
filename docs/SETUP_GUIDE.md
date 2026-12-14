@@ -268,18 +268,16 @@ sudoedit /etc/qr-llm-evals/qr-llm-evals.env
 Systemd reads the root-only environment file before changing user. Keep
 `QR_EVALS_BIND_HOST=127.0.0.1`, port `8830`, production-only CORS origin, and the
 default data root; custom state paths also require sandbox/drop-in changes.
-Keep `QR_EVALS_MAX_INFLIGHT=3` with the shared engine's four-sequence capacity
-(one slot reserved for other users), unless its operator explicitly revises the
-allocation. A replay profile with one sequence needs the harness cap reduced
-to one. The cap must carry one matched set of the study that is run: one
-request for each arm that draws from no card and one for each quantum arm up
-to two, because at most two card-drawing replies are in flight at a time, one
-for each card of the entropy server. That is 2 for a study of one quantum arm
-and one control, 3 for one quantum arm and two controls, and 5 for three
-quantum arms and three controls. A run is not started under a cap below it,
-and the engine's own limit (`--max-num-seqs`) has to carry the cap. A study
-with one quantum arm runs two sets at once when the cap is twice what a set
-needs; no study runs more sets at once than the two cards serve.
+Set `QR_EVALS_MAX_INFLIGHT=12` and `QR_EVALS_PRIORITY=100` with the shared
+engine's sixteen sequences (`SHARED_MAX_NUM_SEQS=16`): the study's twelve
+streams and four slots for people, whose requests go first in the engine's
+queue (lower priority is sooner; the chat sends -100). A replay profile with one sequence needs the harness cap reduced
+to one. A run sends its replies in two lines, the quantum arms in one and
+every other arm in the other: at most half of the cap, rounded down, are
+quantum replies and the rest pseudo-random replies, whatever the number of
+arms on each side. So a study with a quantum arm needs a cap of 2 or more,
+and a run is not started under a cap below it. The engine's own limit
+(`--max-num-seqs`) has to carry the cap.
 `QR_EVALS_TIER2_REPLAY_ACTIVE=1` is an operator declaration, not a switch
 that configures the engine; readiness must still verify replay.
 
@@ -459,7 +457,7 @@ are being generated and takes the keys the run was given with it. So
 `scripts/deploy.sh` and `scripts/rollback.sh` refuse while a run is in the
 state `running` or `analysing`, and name the run. The deploy looks twice:
 before it builds the release, and again just before it switches. Pause the
-run on its page, wait until the page says paused (the matched sets in flight
+run on its page, wait until the page says paused (the replies in flight
 finish first, which can take as long as the longest reply), and repeat. After
 the deploy the host resumes the run and enters its keys again. To restart
 under a run anyway, add `--force`:
@@ -469,7 +467,7 @@ sudo bash scripts/deploy.sh --force HEAD
 ```
 
 What happens to the run then is in section 6, "When the backend stops during
-a run": the sets in flight get a minute to finish, what is left is cut and
+a run": the replies in flight get a minute to finish, what is left is cut and
 generated again after the resume.
 To see beforehand whether a deploy would be refused, without changing
 anything:
@@ -958,7 +956,7 @@ hexadecimal characters, zeros by default) and
 the bits discarded (64 to 120 in whole bytes, 88 by default; less is
 refused: "Bits discarded must be a whole number of bytes between 64 and 120.
 Serving more than half of each block may compromise the integrity of the
-signal."), and states the draw size (`draw_bytes`, 4,800 bytes a token) and
+signal."), and states the draw size (`draw_bytes`, 25,600 bytes a token by default) and
 the raw bytes it reads (15,360 a token at the defaults). Two options are
 kept for future experiments and exist in the study file only.
 
@@ -1500,7 +1498,7 @@ ones in `run.json` and in the health summary.
 - **No reply is making progress** (`no_progress`). Replies were being
   generated and none of them received a token for 300 seconds while the
   engine was not holding research replies back, or for 1800 seconds while it
-  was ("People first: frozen research replies" below). The engine answers its
+  was (the archived freeze, "People first" below). The engine answers its
   health route and generates nothing: look at its journal, at `nvidia-smi`
   and at whether another client is using the engine. After a stop for a long
   freeze, look at who is chatting and at the scheduler. Resume tries every
@@ -1520,8 +1518,8 @@ apply to it.
 ### When the backend stops during a run
 
 A deploy, a restart of the service or a reboot does not abort a run. The
-backend pauses every run first, so no new matched set starts, and gives the
-sets that are in flight `QR_EVALS_SHUTDOWN_DRAIN_S` seconds (60 by default)
+backend pauses every run first, so no new reply starts, and gives the
+replies that are in flight `QR_EVALS_SHUTDOWN_DRAIN_S` seconds (60 by default)
 to finish. What is still being generated after that is cut and generated
 again later. The run is stored as paused, or as waiting for its keys when it
 held one, because keys live in memory only. On the run page the host supplies
@@ -1543,14 +1541,14 @@ hand and a reboot ask nobody. Keep `QR_EVALS_SHUTDOWN_DRAIN_S` at least 10 secon
 generating at once: systemd kills a service that takes longer, and the runs
 it interrupts are then made resumable at the next start.
 
-### One generating run at a time, and the two cards
+### One generating run at a time, and the shared cards
 
-The entropy server has two cards. A run is planned for both: at most two
-replies that draw from a card are in flight, each on a card of its own, and a
-matched set with three quantum arms is sent in two waves. The limit is the
-backend's, not a run's. Every run and every readiness check of one backend
-draw through one gate, so nothing the backend sends puts a third stream on
-the cards.
+The entropy server has two cards, and the quantum replies of a run share
+them: of the limit on requests in flight at most half are quantum replies,
+and the server gives a new reply the card with the fewest active replies and
+keeps it there. Nothing in the harness holds a reply back for a card. What
+keeps the load on the cards to what the draw size was measured for is that
+one run generates at a time and that readiness is not checked beside it.
 
 **One run generates at a time.** `Start` and `Resume` answer `409` while
 another run of the backend is generating, and the message names that run. A
@@ -1560,21 +1558,19 @@ or computing after its last reply. So to let another run go first, pause the
 one that is generating, wait until the run page shows it paused, and start
 the other; the paused run is resumed when that one has finished generating.
 
-**A readiness check beside a generating run waits for a card.** Each probe
-of a quantum arm takes a card like a reply does. While a run generates, the
-check of another study stands in that run's line; when a probe has waited a
-minute without a card, the check ends with `409` and the run's id. A check
-that did get its cards says in its warnings that probes waited, and that the
-tokens per second it measured are those of a busy engine: do not size a study
-from such a report. The check that `Start` and `Resume` make for their own
-run is not affected, because that run is at rest and no other run generates.
+**A readiness check beside a generating run is refused.** Its probes would
+draw from the same cards as the run and measure a busy engine, so the check
+of another study answers `409` with the generating run's id and sends nothing
+to the engine. Make the check when that run is paused or has finished. The
+check that `Start` and `Resume` make for their own run is not affected,
+because that run is at rest and no other run generates.
 
 **What the backend cannot hold back.** Two things draw from the same two
-cards without passing the gate:
+cards without the backend knowing:
 
 - **A second backend on the machine.** A pilot instance started by hand from
   a release folder (section 3, "Later releases"), with its own port and data
-  root, has a gate of its own and knows nothing of the service's runs. Never
+  root, knows nothing of the service's runs. Never
   let the pilot instance generate while a study generates on the service, and
   never the other way round: stop the instance before a study is started, and
   ask each backend whether it is working on a run (`python -m
@@ -1583,10 +1579,10 @@ cards without passing the gate:
   replies are not marked for that; treat such a run as a trial and run it
   again.
 - **People who chat on the shared engine.** Their requests are served from the
-  same cards. Every request carries a class, and where the engine's freeze is
-  switched on a research reply is held between two tokens while a person's
-  reply is generated ("People first" below). A study's pre-registration names
-  this as a limit of its validity. Run a study at a time when the chat is
+  same cards, and a person's draw goes first on a card. Up to four of them run
+  beside the study, more wait for a slot and go ahead of research ("People
+  first" below). A study's pre-registration names this as a limit of its
+  validity. Run a study at a time when the chat is
   quiet if you can choose.
 
 **When a reply falls back.** A reply of a study with a design or a
@@ -1620,32 +1616,63 @@ restart the daemon while nothing generates, and check it afterwards). When a
 study has finished, copy its provenance files with the run's backup. No
 check of the harness compares the two yet: this is the operator's step.
 
-### People first: frozen research replies
+### People first: four spare slots, then the queue
 
-Every request the harness sends to the engine names its class
-(`qr_request_class`): `research` for an unsupervised sample, `interactive`
-for a sample of a supervised session window. When the engine runs
-qr-sampler's yielding scheduler (`--scheduler-cls ...YieldingScheduler` in
-`QR_SCHEDULER_ARGS` of `/etc/qr-server/qr-server.env`), every research
-reply is held back between two tokens while someone chats with the engine,
-and goes on afterwards. Without the scheduler nothing is frozen and nothing
-here changes.
+The engine runs the study's streams and four slots more for people:
+`SHARED_MAX_NUM_SEQS=16` in `/etc/qr-server/qr-server.env` against
+`QR_EVALS_MAX_INFLIGHT=12`. Up to four people's requests start at once beside
+the study, and none of the study's replies waits for them. A fifth waits in
+vLLM's priority queue (`--scheduling-policy priority`) and takes the next slot
+that frees, whoever held it, ahead of research: the harness sends research at
+`QR_EVALS_PRIORITY=100`, the chat sends -100 and the API keys -50 to 0, and
+lower is sooner. No running reply is stopped or frozen. While people use the
+engine every reply in flight is slower alike; a stream of the study whose slot
+a person took starts its next reply later.
 
-A frozen reply is waited out. When a stream of the engine has been silent
-for its read timeout, the runner asks `GET /health/entropy`; while
-`research_frozen` is above 0 it keeps waiting. Only when the engine says it
-holds nothing back, or its health route stays unreachable for one more read
-timeout, does the sample end as a `stream_error`. A freeze writes no taint,
-no flag and no stop, and the reply is never sent again. To cap how long a
-reply may stay frozen, set `QR_EVALS_FREEZE_MAX_S` in
-`/etc/qr-llm-evals/qr-llm-evals.env` (seconds; `0`, the default, is no
-limit) and restart `qr-llm-evals`.
+A supervised session's samples, which a person watches, are sent at
+`QR_EVALS_SESSION_PRIORITY` (0 by default), so that person is not behind the
+study in the queue either.
 
-The run page lists a frozen sample's freezes ("1 freeze (3.4 s)") in its
-recent activity, and its generation row keeps `freezes: {count, total_ms}`
-(the engine's freeze rows need the token log, DEP-1). The analysis of a
-scheduled run adds `freezes_by_arm` and the sensitivity table
-`headline_without_frozen` (`.\docs\ANALYSIS_PLAN.md`, "Freezes").
+**What readiness checks.** It reads the block `engine` of
+`GET /health/entropy` (the engine's slots, its queue policy and whether it
+freezes) and the KV cache of `GET /metrics` (`vllm:cache_config_info`), and
+writes one sentence among the report's warnings for each that does not agree:
+a priority of 0 or below, fewer than four slots beyond the study's streams, a
+queue that is not `priority`, a freeze that is on, an engine that does not
+report the block, a worst case of the study (streams × (its largest token
+limit + 500 for a prompt)) above the KV cache, or less than 32,000 tokens left
+for people. These are cautions. One setting refuses a start: a
+`QR_EVALS_MAX_INFLIGHT` above the slots the engine reports, because the
+surplus requests would only wait inside the engine and the two lines would not
+have their halves. With the box's numbers (246,813 tokens of KV cache, 12
+streams, a largest limit of 16,000) the worst case is 198,000 tokens and
+48,813 are left.
+
+**A reply that waits for a slot is not a failed one.** When a stream of the
+engine has been silent for its read timeout, the runner asks the engine: while
+`vllm:num_requests_waiting` on `/metrics` is above 0 it keeps waiting, under
+the limit of `QR_EVALS_FREEZE_MAX_S` (`0`, the default, is no limit). Only
+when nothing waits, or the engine cannot be asked for one more read timeout,
+does the sample end as a `stream_error`.
+
+**A preempted reply is counted.** When the KV cache runs out, vLLM takes the
+reply with the highest priority number (research, never a person's) out of its
+batch and adds it again; qr-sampler writes a `resume` row into its token log.
+The reply keeps its tokens, and its sampler state is rebuilt. The generation
+row counts the rows (`resumes`), the run page counts such samples per arm and
+eval, and the run records how far the engine's
+`vllm:num_preemptions_total` moved while it generated
+(`engine_preemptions`, every reply of the engine, people's too). A health
+caution says so. Nothing is excluded or generated again for it.
+
+**The freeze is archived.** qr-sampler keeps its yielding scheduler, which
+holds every research reply back between two tokens while someone chats, off
+unless the engine is started with `--scheduler-cls ...YieldingScheduler` in
+`QR_SCHEDULER_ARGS`; the box does not freeze. Where it runs, a frozen reply is
+waited out the same way (`research_frozen` above 0 on `GET /health/entropy`),
+its generation row keeps `freezes: {count, total_ms}`, and the analysis adds
+`freezes_by_arm` and `headline_without_frozen` (`.\docs\ANALYSIS_PLAN.md`,
+"Freezes").
 
 ### Cross-repo readiness dependencies
 
@@ -1703,10 +1730,10 @@ scheduled run adds `freezes_by_arm` and the sensitivity table
   qr-sampler that knows the key. Readiness sends every arm's real envelope,
   so an engine that lacks any of this refuses the arm there and not in the
   run. An AES-conditioned token reads 16 raw bytes for every 5 it serves at
-  the default discard of 88 bits: 15,360 raw bytes for a 4,800-byte draw. The request
+  the default discard of 88 bits: 81,920 raw bytes for a 25,600-byte draw. The request
   must stay within the entropy key's `max_bytes_per_request` (16,384 by
   default). The harness sends the draw size itself: every envelope carries
-  `qr_sample_count` (the study's `draw_bytes`, 4,800 by default, and 10,000
+  `qr_sample_count` (the study's `draw_bytes`, 25,600 by default, and 10,000
   for a study without the block), so a token draws that many bytes whatever
   the engine's process defaults are, and the engine's environment no longer
   carries `QR_PRESET`. The `creative` profile of a study with the block sends
@@ -1736,9 +1763,8 @@ scheduled run adds `freezes_by_arm` and the sensitivity table
   (`dragonfly-0`, `dragonfly-1`) as the source that served the draw and carry
   no keying. A quantum lane of the engine whose key is bound to a
   pseudo-random source fails this check (`quantum_card`) and the arm is
-  unavailable. Set `QR_EVALS_MAX_INFLIGHT` to at least what one matched set
-  needs (every arm that draws from no card, and the quantum arms up to two),
-  or readiness says that a run of the study will not start, and the run is
+  unavailable. Set `QR_EVALS_MAX_INFLIGHT` to 2 or more for a study with a
+  quantum arm (at most half of it are quantum replies), or readiness says that a run of the study will not start, and the run is
   refused when the host starts it.
 - **Stop/go**: absent primary measurements or required dependencies require a
   documented protocol decision before preregistration. Never silently count

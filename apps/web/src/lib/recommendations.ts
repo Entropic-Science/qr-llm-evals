@@ -7,7 +7,7 @@ import {
 } from "./design";
 import { MARGIN_CAP_FRACTION, MARGIN_FLOOR_FRACTION, MIN_COMPLETENESS, POWER, REFERENCE_EFFECT } from "./power";
 import { problems, type Problem, type StepId } from "./problems";
-import { CARD_STREAMS, RECOMMENDED_CONTROL_SEEDS } from "./roster";
+import { RECOMMENDED_CONTROL_SEEDS } from "./roster";
 
 // How every setting of a study compares with what is recommended, as one list.
 //
@@ -341,7 +341,7 @@ function armRecs(arms: readonly Arm[]): Rec[] {
       have: quantum === 1
         ? "One arm per comparison draws fresh quantum randomness for every token."
         : `${quantum} arms per comparison draw fresh quantum randomness for every token. They are replicates of one another.`,
-      need: `The entropy server has ${CARD_STREAMS} cards, and a reply that draws from a card has one of its own. A matched set with more than ${CARD_STREAMS} quantum arms is sent in waves that hold both sources alike.`,
+      need: "The quantum arms share one line of replies and the controls another, each line in the registered order of prompts; at most half of the requests in flight are quantum replies. The replies of the quantum arms share the entropy server's cards.",
       basis: "The mean of the quantum arms is the quantum side of a comparison; pairs of them are replicate arms, which the negative control checks.",
       stepId: "compare", nodeId: "study",
     },

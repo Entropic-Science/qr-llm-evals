@@ -16,6 +16,8 @@ class RunnerConfig:
     vllm_origin: str
     max_inflight: int = 3
     priority: int = 0
+    #: The priority of a supervised session's samples (``QR_EVALS_SESSION_PRIORITY``).
+    session_priority: int = 0
     token_log_dir: str | None = None
     #: How long to wait for a sample's engine token log before using API logprobs.
     token_log_wait_s: float = 0.5
@@ -34,12 +36,13 @@ class RunnerConfig:
     stream_idle_s: float = DEFAULT_TIMEOUT_S
     #: The longest freeze waited out (``QR_EVALS_FREEZE_MAX_S``); 0 = no limit.
     freeze_max_s: float = 0.0
-    #: Start a run that is generated in matched sets although ``max_inflight`` is
-    #: below what one set needs, so that its arms go out one after another. For a
-    #: test that wants one request at a time, and for nothing else: the arms of
-    #: such a run do not start together, which is what a pre-registration says
-    #: they do. The service never sets it and no environment variable reaches it.
-    allow_split_sets: bool = False
+    #: Start a run with a quantum arm although ``max_inflight`` is below 2 and
+    #: leaves the quantum line no stream. The samples of all arms then stand in
+    #: one line (prompt 1 of every arm, then prompt 2) and share the limit. For a
+    #: test that wants one request at a time, and for nothing else: such a run
+    #: does not have the two lines its pre-registration describes. The service
+    #: never sets it and no environment variable reaches it.
+    allow_shared_streams: bool = False
 
 
 __all__ = ["RunnerConfig"]

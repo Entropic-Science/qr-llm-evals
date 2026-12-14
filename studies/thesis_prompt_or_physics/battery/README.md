@@ -85,33 +85,28 @@ A reply is a stream. The owner decided on 13 December 2026 how a study's replies
 - The arms are not sent as matched sets. The quantum arms share one line and every other
   arm another, and each line takes its arms' samples in the registered order.
 - Of the limit on requests in flight, half the streams run quantum replies and half the
-  others. Several quantum replies share a card; the rule of two card-drawing replies and
-  the waves of a matched set are withdrawn.
+  others. Several quantum replies share a card.
 - A study is done when the longer of its two lines is. With as many controls as quantum
   arms both lines carry the same tokens.
 
-The limit is `max_inflight` in `priorities.yaml` (`QR_EVALS_MAX_INFLIGHT` on the box;
+The limit is `max_inflight` in `priorities.yaml` (`QR_EVALS_MAX_INFLIGHT` on the box, 12;
 `--max-inflight` on the command line). The speed of one stream depends on how many generate
-at once, and `priorities.yaml` holds the curve the box measured on 13 December at a draw of
-4,800 bytes: 17.5 tokens a second for one stream, 15.5 for each of four, 13.9 for each of
-eight. Eight is the engine's limit today. More streams and larger draws are being measured;
-until then the value at eight stands in for more, and a draw of 76,800 bytes is 3 to 5%
-slower. The owner chooses the limit and the draw size from that measurement.
-
-The runner that sends the two lines is built in a step of its own. Until it has landed the
-runner still sends matched sets, one at a time for a study with three quantum arms, and such
-a run takes longer than the planner says.
+at once, and `priorities.yaml` holds the curve the box measured on 13 December: 17.5 tokens a
+second for one stream, 15.5 for each of four and 13.9 for each of eight at a draw of 4,800
+bytes, and 11.75 for each of 12 with half of them quantum at the study's draw of 25,600 bytes
+(1.0% below the same mix at 4,800).
 
 ### The numbers today
 
-With the planning numbers of `priorities.yaml` (a limit of 8 requests in flight, 13.9 tokens
-a second per stream at eight streams, a draw of 4,800 bytes at a discard of 88 bits, the
+With the planning numbers of `priorities.yaml` (a limit of 12 requests in flight, 11.75 tokens
+a second per stream at 12 streams, a draw of 25,600 bytes at a discard of 88 bits, the
 registry's estimate of a reply's length except for the five evals the canary measured):
 
 | File | Arms | Generated | Read | GPU time | Judge calls | Raw bytes read | Draws |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `../smoke.yaml` | 1 + 1 | 3.43 M | 3.42 M | 8.6 h | 4,620 | 53 GB | 3.43 M |
-| `../study.yaml` as the template stands (experiments 1 to 3) | 3 + 3 | 10.24 M | 16.13 M | 25.6 h | 27,000 | 157 GB | 10.24 M |
+| `../smoke.yaml` | 1 + 1 | 3.43 M | 3.42 M | 6.8 h | 4,620 | 281 GB | 3.43 M |
+| `../smoke_tenth.yaml` | 1 + 1 | 0.34 M | 0.34 M | 0.7 h | 462 | 28 GB | 0.34 M |
+| `../study.yaml` as the template stands (experiments 1 to 3) | 3 + 3 | 10.24 M | 16.13 M | 20.2 h | 27,000 | 839 GB | 10.24 M |
 
 Every number is an estimate. The two evals with long reasoning (`aime2026`, `gpqa_diamond`)
 are 0.5 M of the smoke's 1.7 M generated tokens per arm; they run last.

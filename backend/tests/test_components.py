@@ -72,6 +72,7 @@ def _study(arms: list[dict[str, Any]], *, conditioned: bool = True) -> StudyConf
 def _config(tmp_path: Path) -> ReadinessConfig:
     return ReadinessConfig(
         vllm_origin="http://stub",
+        priority=100,  # research after people, as on the box: no caution
         replays=2,
         replay_tokens=4,
         load_streams=1,

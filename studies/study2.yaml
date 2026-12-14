@@ -2,7 +2,7 @@
 # run; it is kept unchanged only as the pinned legacy record (AGENTS.md invariant 9). It is the
 # one study without a conditioning block, and so the only one that still sends the creative
 # top-p guard of 0.95. This study draws AES-128-conditioned bytes (zero key, 40 of every 128
-# bits kept, 4,800 bytes per token), samples `creative` without a top-p cut, and compares the
+# bits kept, 25,600 bytes per token), samples `creative` without a top-p cut, and compares the
 # quantum arm with same-route keyed controls of the entropy server.
 # Load it with "Load study file" on the setup page.
 schema_version: 1
@@ -70,7 +70,7 @@ conditioning:
   mode: "aes128"
   key: "00000000000000000000000000000000"
   discard_bits: 88
-  draw_bytes: 4800
+  draw_bytes: 25600
 cards:
   - card_id: "tier0_pit_residuals"
     overrides: {}

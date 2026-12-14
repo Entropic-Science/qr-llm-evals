@@ -1184,7 +1184,7 @@ def test_the_template_is_three_quantum_arms_and_three_controls_without_the_raw_p
     ]
     assert template.raw_arms() == []
     block = template.conditioning
-    assert block is not None and (block.mode, block.draw_bytes) == ("aes128", 4800)
+    assert block is not None and (block.mode, block.draw_bytes) == ("aes128", 25_600)
     assert (block.reference, block.card, block.window_draws, block.fingerprints) == (None,) * 4
     # one path: the card's own 3,600 items (900 replies of each source), no override
     guessing = next(c for c in template.cards if c.card_id == "source_guessing_self_report")

@@ -31,7 +31,7 @@ from qr_llm_evals.store import RunStore
 from qr_llm_evals.store.frames import append_frame
 from qr_llm_evals.store.schema import ArmReadiness, EntropyHealth, ReadinessReport
 from stub_engine import Reply, StubEngine
-from test_card_gate import designed_study
+from test_lines import designed_study
 
 QRNG, SEEDED = "qrng", "prng_seed_7"
 
@@ -419,13 +419,13 @@ def test_a_reply_whose_plain_token_records_were_cut_is_tainted_and_scored(tmp_pa
 
 
 def test_the_registry_answers_the_runners_refusal_and_starts_no_thread(tmp_path: Path) -> None:
-    """A limit below the set is answered to the host; no thread finds it out alone."""
+    """A limit that leaves the quantum line no stream is answered to the host, before a thread."""
     config, cards = designed_study(), {h.CARD: h.card(judged=False)}
     rs = h.run_store(tmp_path / "data", config)
     engine = StubEngine(token_log_dir=tmp_path / "logs")
     live = LiveRun(rs, SecretBag({"anthropic": h.JUDGE_KEY}), queue_size=2000)
 
-    def factory(store: RunStore, secrets: Any, control: Any, sink: Any, limit: int = 4) -> Any:
+    def factory(store: RunStore, secrets: Any, control: Any, sink: Any, limit: int = 1) -> Any:
         return h.orchestrator(
             store,
             config,
@@ -444,19 +444,19 @@ def test_the_registry_answers_the_runners_refusal_and_starts_no_thread(tmp_path:
             tier0_source="engine_log",
         )
 
-    with pytest.raises(RunControlError, match="the run was not started: .*needs 5 in flight"):
+    with pytest.raises(RunControlError, match="the run was not started: .*no stream for them"):
         live._launch(factory)
     assert not live.thread_alive and not live.control.started
     assert rs.read_run().state == "created" and engine.requests == []
 
-    # With the limit a set needs, the same call starts the run.
-    live._launch(lambda *args: factory(*args, limit=5))
+    # With one stream for each line, the same call starts the run.
+    live._launch(lambda *args: factory(*args, limit=2))
     live.join(120)
     assert rs.read_run().state == "complete"
 
 
-def test_a_run_is_not_at_rest_while_a_reply_waits_for_a_card(tmp_path: Path) -> None:
-    """The readiness check before a resume draws from the cards: it waits for these too."""
+def test_a_run_is_not_at_rest_while_a_reply_is_on_its_way(tmp_path: Path) -> None:
+    """The readiness check before a resume draws from the cards: it waits for a reply being built."""
     config = h.study()
     live = LiveRun(h.run_store(tmp_path, config), SecretBag(), queue_size=10)
     assert live.at_rest
@@ -468,7 +468,7 @@ def test_a_run_is_not_at_rest_while_a_reply_waits_for_a_card(tmp_path: Path) -> 
         with live.control.starting():
             # No stream is open, and a reply is on its way all the same.
             assert live.control.in_flight_count == 0 and not live.at_rest
-            with pytest.raises(RunControlError, match="wait for a card"):
+            with pytest.raises(RunControlError, match="still being generated"):
                 live.check_at_rest()
         assert live.at_rest
     finally:

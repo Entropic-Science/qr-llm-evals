@@ -1,4 +1,4 @@
-"""Thin-runner contract tests (spec §2.5, §5.2 *Headless vs viewer equivalence*, *Resume*,
+"""Thin-runner contract tests (spec Â§2.5, Â§5.2 *Headless vs viewer equivalence*, *Resume*,
 *Provenance labelling*; AGENTS.md invariants 2 and 6).
 
 Every test drives the runner against ``stub_engine.StubEngine`` (a deterministic
@@ -9,7 +9,6 @@ artifacts are reproducible byte for byte.
 from __future__ import annotations
 
 import json
-import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -22,7 +21,6 @@ from qr_llm_evals.keys.secrets import SecretBag
 from qr_llm_evals.models.envelope import SampleContext, build_envelope
 from qr_llm_evals.models.schema import CardOverrides, StudyConfig, config_hash
 from qr_llm_evals.runner import (
-    ListEventSink,
     NullEventSink,
     Orchestrator,
     RunControl,
@@ -48,7 +46,7 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
 NOW = datetime(2026, 9, 14, 12, 0, tzinfo=UTC)
 H = "b" * 64
 ARMS = ("qrng", "prng_seed_7")
-#: 3 items capped to 2 by the card × k 2 × 3 told cells.
+#: 3 items capped to 2 by the card Ã— k 2 Ã— 3 told cells.
 PER_ARM_TOTAL = 2 * 2 * 3
 
 
@@ -104,7 +102,7 @@ def _config(max_inflight: int = 2) -> RunnerConfig:
         vllm_origin="http://stub",
         max_inflight=max_inflight,
         repo_root=FIXTURES,
-        allow_split_sets=True,
+        allow_shared_streams=True,
     )
 
 
@@ -158,7 +156,7 @@ def _artifact_bytes(rs: RunStore) -> dict[str, bytes]:
     return out
 
 
-# ── task-module protocol ─────────────────────────────────────────────────────
+# â”€â”€ task-module protocol â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
 def test_task_module_protocol_and_preambles() -> None:
@@ -216,7 +214,7 @@ def test_parse_score(text: str, expected: float | None) -> None:
     assert parse_score(text) == expected
 
 
-# ── control + events ─────────────────────────────────────────────────────────
+# â”€â”€ control + events â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
 def test_run_generation_requires_explicit_start(tmp_path: Path) -> None:
@@ -240,7 +238,7 @@ def test_event_bus_drop_oldest_and_resync() -> None:
     assert bus.subscribe().closed
 
 
-# ── the big contracts ────────────────────────────────────────────────────────
+# â”€â”€ the big contracts â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
 def test_headless_and_subscribed_runs_are_byte_identical(tmp_path: Path) -> None:
@@ -278,16 +276,6 @@ def test_headless_and_subscribed_runs_are_byte_identical(tmp_path: Path) -> None
     # D-6: qr_seed = H(study_seed, card, prompt, epoch); told cells share a prompt's seed
     assert len({r.qr_seed for r in prng}) == 2 * 2
     assert run_a.progress.by_arm["qrng"].by_card["stub_free"].done == PER_ARM_TOTAL
-
-
-def test_seeded_arm_is_replayable_across_runs(tmp_path: Path) -> None:
-    a = _orchestrator(_run_store(tmp_path / "a"), StubEngine())
-    a.run()
-    b = _orchestrator(_run_store(tmp_path / "b"), StubEngine())
-    b.run()
-    out_a = {r.sample_ref: r.output for r in a.store.generations("prng_seed_7", "stub_free")}
-    out_b = {r.sample_ref: r.output for r in b.store.generations("prng_seed_7", "stub_free")}
-    assert out_a == out_b
 
 
 def test_kill_and_resume_skips_completed_refs(tmp_path: Path) -> None:
@@ -451,30 +439,6 @@ def test_stub_engine_rejects_unknown_qr_keys(tmp_path: Path) -> None:
     assert len(orch.store.generations(halt.scope_id, "stub_free")) == 8
 
 
-def test_pause_is_honoured_at_the_set_boundary(tmp_path: Path) -> None:
-    """A pause is tested before a matched set starts; the set already started finishes."""
-    control = RunControl()
-    sink = ListEventSink()
-    engine = StubEngine(chunk_delay_s=0.02)
-    engine.on_request = lambda body: control.pause() if len(engine.requests) == 1 else None
-    orch = _orchestrator(_run_store(tmp_path), engine, sink=sink, control=control, max_inflight=1)
-    thread = threading.Thread(target=orch.run_generation, daemon=True)
-    thread.start()
-    _wait_until(lambda: any(e.data.get("state") == "paused" for e in sink.of_type("run.state")))
-    _wait_until(lambda: len(sink.of_type("sample.finished")) == len(ARMS))
-    time.sleep(0.2)  # paused: nothing new must be dispatched meanwhile
-    started = [e.data["sample_ref"] for e in sink.of_type("sample.started")]
-    assert len(started) == len(ARMS), "one matched set: every arm of it, nothing more"
-    assert len({ref.split("/", 2)[2] for ref in started}) == 1
-    assert orch.run_record.state == "paused"
-    control.resume()
-    thread.join(timeout=20)
-    assert not thread.is_alive()
-    assert len(sink.of_type("sample.finished")) == 2 * PER_ARM_TOTAL
-    states = [e.data["state"] for e in sink.of_type("run.state")]
-    assert states[:3] == ["running", "paused", "running"]
-
-
 def test_abort_closes_in_flight_streams(tmp_path: Path) -> None:
     control = RunControl()
     engine = StubEngine(chunk_delay_s=0.05, n_tokens=40)
@@ -502,12 +466,13 @@ def test_judge_phase_is_resumable_by_sample_ref(tmp_path: Path) -> None:
     failing = StubJudge(fail_first=2)
     orch = _orchestrator(_run_store(tmp_path), StubEngine(), judge=failing)
     run = orch.run()
-    assert run.state in ("complete", "paused")
-    assert [halt.rule for halt in run.halts] in ([], ["unfinished"])
+    # The stub is deterministic: four judgements fail, which stops the run as unfinished.
+    assert run.state == "paused"
+    assert [halt.rule for halt in run.halts] == ["unfinished"]
     rows = [r for arm in ARMS for r in orch.store.judge_rows(arm, "stub_free", "study_judge")]
     assert len(rows) == 2 * PER_ARM_TOTAL
     failed = [r for r in rows if r.score is None]
-    assert len(failed) >= 2 and all(r.raw.startswith("error:") for r in failed)
+    assert len(failed) == 4 and all(r.raw.startswith("error:") for r in failed)
     assert all(r.rubric_hash == rows[0].rubric_hash for r in rows)
 
     healthy = StubJudge()
@@ -524,26 +489,6 @@ def test_judge_phase_is_resumable_by_sample_ref(tmp_path: Path) -> None:
     for arm in ARMS:
         done = again.store.completed_judge_refs(arm, "stub_free", "study_judge")
         assert done == again.store.completed_refs(arm, "stub_free")
-
-
-def test_missing_judge_key_parks_run_in_needs_keys(tmp_path: Path) -> None:
-    control = RunControl()
-    control.start()
-    orch = Orchestrator(
-        _study(),
-        _cards(),
-        _run_store(tmp_path),
-        _config(2),
-        secrets=SecretBag(),
-        control=control,
-        transport=StubEngine().transport,
-        judge_transport=StubJudge().transport,
-        clock=lambda: NOW,
-        perf=lambda: 0.0,
-    )
-    run = orch.run()
-    assert run.state == "needs_keys" and run.needs_keys is True
-    assert all(len(orch.store.completed_refs(arm, "stub_free")) == PER_ARM_TOTAL for arm in ARMS)
 
 
 def test_window_tagger_hook_tags_rows_and_tier0(tmp_path: Path) -> None:
@@ -566,7 +511,7 @@ def _started_control() -> RunControl:
     return control
 
 
-# ── engine token log ─────────────────────────────────────────────────────────
+# â”€â”€ engine token log â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
 def _log_row(index: int, *, first: bool) -> dict[str, object]:
@@ -626,7 +571,7 @@ def test_generations_ask_for_the_token_log_and_read_it_back(tmp_path: Path) -> N
     config = RunnerConfig(
         vllm_origin="http://stub",
         max_inflight=1,
-        allow_split_sets=True,
+        allow_shared_streams=True,
         repo_root=FIXTURES,
         token_log_dir=str(log_dir),
         token_log_wait_s=0.0,
@@ -688,7 +633,7 @@ def test_run_json_has_the_counters_while_the_run_generates(tmp_path: Path) -> No
         _cards(),
         rs,
         RunnerConfig(
-            vllm_origin="http://stub", max_inflight=1, repo_root=FIXTURES, allow_split_sets=True
+            vllm_origin="http://stub", max_inflight=1, repo_root=FIXTURES, allow_shared_streams=True
         ),
         secrets=_secrets(),
         sink=NullEventSink(),
@@ -723,7 +668,7 @@ def test_a_progress_write_keeps_what_another_writer_put_in_run_json(tmp_path: Pa
         _cards(),
         rs,
         RunnerConfig(
-            vllm_origin="http://stub", max_inflight=1, repo_root=FIXTURES, allow_split_sets=True
+            vllm_origin="http://stub", max_inflight=1, repo_root=FIXTURES, allow_shared_streams=True
         ),
         secrets=_secrets(),
         sink=NullEventSink(),

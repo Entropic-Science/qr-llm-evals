@@ -164,8 +164,9 @@ def study(long: bool = False) -> dict[str, Any]:
         "judge": {"model": "claude-haiku-5-5", "max_tokens": 1024, "thinking": "disabled"},
         "narrative_model": {k: v for k, v in model.items() if k != "checkpoint"},
         "estimates": {
-            # Measured with these three arms side by side: 13.4 tokens a second each.
-            "tps_by_model": {"qr-llm": 40},
+            # Measured on the box: 11.75 tokens a second for each of 12 streams, half of them
+            # quantum, at a draw of 25,600 bytes (13 December 2026).
+            "tps_by_model": {"qr-llm": 141},
             "reading_tps": 45,
             "tiled_streams": 4,
             "session_min": 30,

@@ -145,7 +145,7 @@ def test_real_64_token_generation_per_arm(
                 vllm_origin=box_settings.vllm_origin,
                 max_inflight=1,
                 repo_root=ROOT,
-                allow_split_sets=True,
+                allow_shared_streams=True,
             ),
             control=control,
             tier0_source="api_logprobs",

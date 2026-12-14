@@ -69,19 +69,26 @@ def read_components(health: Any) -> Components:
     )
 
 
-def fetch_components(
+def fetch_health(
     origin: str, *, transport: httpx.BaseTransport | None = None, timeout: float = 5.0
-) -> Components:
-    """Ask the engine what it is. An engine that does not answer names nothing."""
+) -> Any:
+    """The body of the engine's ``GET /health/entropy``; ``None`` when it does not answer."""
     url = origin.rstrip("/") + HEALTH_PATH
     try:
         with httpx.Client(timeout=timeout, transport=transport) as client:
             resp = client.get(url)
         if resp.status_code >= 400:
-            return Components()
-        return read_components(resp.json())
+            return None
+        return resp.json()
     except (httpx.HTTPError, ValueError):
-        return Components()
+        return None
+
+
+def fetch_components(
+    origin: str, *, transport: httpx.BaseTransport | None = None, timeout: float = 5.0
+) -> Components:
+    """Ask the engine what it is. An engine that does not answer names nothing."""
+    return read_components(fetch_health(origin, transport=transport, timeout=timeout))
 
 
 def _log_layout_problem(components: Components) -> str | None:
@@ -213,6 +220,7 @@ __all__ = [
     "apply",
     "drift",
     "fetch_components",
+    "fetch_health",
     "note_change",
     "read_components",
     "unmet",

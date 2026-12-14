@@ -4,6 +4,10 @@
 aggregate tokens/s = generated tokens ÷ wall-clock of the whole batch. The
 number refreshes ``EstimateAssumptions.tps_by_model`` in the UI, nothing else.
 It is off by default because it spends real QRNG time (4 × 256 tokens).
+
+One short request on the arm goes first and is not timed: the first batch
+after an engine restart ran 11% slow on the box (13 December 2026), so a
+measurement taken cold would understate the rate.
 """
 
 from __future__ import annotations
@@ -19,6 +23,8 @@ from qr_llm_evals.readiness.probe import EngineProbe, ProbeResult, probe_context
 
 DEFAULT_STREAMS: Final[int] = 4
 DEFAULT_TOKENS: Final[int] = 256
+#: Tokens of the untimed warm-up request.
+WARMUP_TOKENS: Final[int] = 16
 
 Perf = Callable[[], float]
 
@@ -46,6 +52,11 @@ def measure_throughput(
     max_tokens: int = DEFAULT_TOKENS,
     perf: Perf = time.perf_counter,
 ) -> ThroughputResult:
+    probe.generate(
+        arm,
+        probe_context("warmup", max_tokens=min(WARMUP_TOKENS, max_tokens)),
+        request_id=request_id(arm.id, "warmup"),
+    )
     ctx = probe_context("throughput", max_tokens=max_tokens)
     started = perf()
     with ThreadPoolExecutor(max_workers=streams) as pool:
@@ -64,4 +75,10 @@ def measure_throughput(
     )
 
 
-__all__ = ["DEFAULT_STREAMS", "DEFAULT_TOKENS", "ThroughputResult", "measure_throughput"]
+__all__ = [
+    "DEFAULT_STREAMS",
+    "DEFAULT_TOKENS",
+    "WARMUP_TOKENS",
+    "ThroughputResult",
+    "measure_throughput",
+]

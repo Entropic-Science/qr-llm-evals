@@ -100,7 +100,12 @@ def _taint_key(kind: str) -> str:
 
 
 CautionKind = Literal[
-    "flag_share", "run_not_complete", "open_halt", "reader_versions", "unreadable_lines"
+    "flag_share",
+    "run_not_complete",
+    "open_halt",
+    "reader_versions",
+    "unreadable_lines",
+    "engine_preemptions",
 ]
 
 
@@ -188,6 +193,15 @@ class CellHealth(_Model):
             "empty when there is none."
         ),
     )
+    resumed: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Completed samples whose reply the engine preempted and added again (a resume "
+            "row in its token log: the KV cache ran out). Counted, never a rule: they stay "
+            "in the analysis."
+        ),
+    )
 
 
 class CautionArm(_Model):
@@ -259,6 +273,8 @@ class _Cell:
         self.generated_again: set[str] = set()
         #: Sample -> fallback share of its stored reply, when it has one.
         self.fallback_share: dict[str, float] = {}
+        #: Completed samples whose reply the engine preempted and added again.
+        self.resumed: set[str] = set()
         self.taints: dict[str, set[str]] = {}
         self.flags: dict[str, set[str]] = {}
         #: The latest judge row of each sample, as (status key, reply received).
@@ -306,6 +322,9 @@ def _read_cells(
                     share = fallback_share_of(row)
                     if share is not None:
                         here.fallback_share[ref] = share
+                    resumes = row.get("resumes")
+                    if isinstance(resumes, int) and resumes > 0:
+                        here.resumed.add(ref)
             for row in rows(card_path / SET_ASIDE_DIR / "generations.jsonl"):
                 if isinstance(row.get("sample_ref"), str):
                     here.set_aside += 1
@@ -485,6 +504,22 @@ def _reader_caution(readers: Mapping[int | None, int]) -> Caution | None:
     )
 
 
+def _preemption_caution(run: Run, resumed: int) -> Caution | None:
+    """The engine preempted replies while the run generated: a count, never a rule."""
+    moved = run.engine_preemptions or 0
+    if moved <= 0 and resumed <= 0:
+        return None
+    return _plain_caution(
+        "engine_preemptions",
+        f"The engine preempted replies while this run generated: its count "
+        f"(vllm:num_preemptions_total, every reply of the engine, people's too) moved by "
+        f"{moved}, and {resumed} completed sample{'s' if resumed != 1 else ''} of this run "
+        f"{'have' if resumed != 1 else 'has'} a resume row in {'their' if resumed != 1 else 'its'} "
+        "token log. The engine's KV cache ran out; such a reply keeps its tokens and its "
+        "sampler state was rebuilt. Nothing was excluded or generated again for it.",
+    )
+
+
 # ── the summary ───────────────────────────────────────────────────────────────
 
 
@@ -549,6 +584,7 @@ def summarise_run_dir(
                     "generated_again": len(here.generated_again),
                     "fallback_kept": len(kept_shares),
                     "max_fallback_share": max(kept_shares, default=None),
+                    "resumed": len(here.resumed),
                 }
             )
         )
@@ -577,6 +613,9 @@ def summarise_run_dir(
     damage_caution = _damage_caution(damaged)
     if damage_caution is not None:
         cautions.append(damage_caution)
+    preempted = _preemption_caution(run, sum(row.resumed for row in cell_rows))
+    if preempted is not None:
+        cautions.append(preempted)
 
     taints, tainted_samples = _run_taints(run_dir)
     return HealthSummary.model_validate(

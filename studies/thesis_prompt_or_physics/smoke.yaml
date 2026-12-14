@@ -46,7 +46,7 @@ conditioning:
   mode: aes128
   key: '00000000000000000000000000000000'
   discard_bits: 88
-  draw_bytes: 4800
+  draw_bytes: 25600
 cards:
 - card_id: tier0_pit_residuals
 - card_id: tier0_mmd_hamming
@@ -180,7 +180,7 @@ narrative_model:
   served_name: qr-llm
 estimates:
   tps_by_model:
-    qr-llm: 111
+    qr-llm: 141
   reading_tps: 45
   tiled_streams: 4
   session_min: 30
