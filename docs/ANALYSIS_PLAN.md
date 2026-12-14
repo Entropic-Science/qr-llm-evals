@@ -1132,52 +1132,21 @@ records how far the engine's own count of preemptions moved while it
 generated (`engine_preemptions`); a health caution says so. Nothing is
 excluded or generated again for it, and nothing under the analysis reads
 these counts. Readiness reports the engine's slots, queue policy and freeze
-and its KV cache against the study's worst case as cautions, and refuses a
+setting (cautioned if on) and its KV cache against the study's worst case as cautions, and refuses a
 start only when the limit on requests in flight is above the engine's slots
 (`docs/SETUP_GUIDE.md`, "People first").
 
-### Freezes
+### Freezes (archived)
 
-The freeze is archived: the box does not freeze, and what follows holds only
-for an engine started with qr-sampler's yielding scheduler. People come first
-on the shared engine. Every request the harness sends to
-it names its class in `qr_request_class`: `research` for an unsupervised
-sample, `interactive` for a sample of a supervised session window, which a
-person is watching. The class is a log argument like `qr_request_id`: it is
-not part of the envelope, and no hash includes it. While an interactive
-request is generating, an engine that runs qr-sampler's yielding scheduler
-holds every research reply back between two tokens and starts no new one;
-the reply goes on at its next token when the interactive request has
-finished. Every research reply is treated alike, whatever its arm, source or
-card.
-
-A frozen reply is not a failed one. It is not tried again, not tainted, not
-flagged and it trips no stop rule. The runner reads a stream of the engine
-with a read timeout; when the stream has been silent that long, the runner
-asks the engine's `GET /health/entropy`. While it reports
-`research_frozen > 0` the runner keeps waiting (up to
-`QR_EVALS_FREEZE_MAX_S`, no limit by default). The sample ends as a
-`stream_error` only when the engine answers that it holds nothing back, or
-when the route cannot be reached for one more read timeout. The time a reply
-was frozen is taken out of its tokens per second.
-
-The engine writes a freeze row into the reply's token log when it lets the
-reply go on, and the runner records the sample's freezes in its generation
-row (`freezes: {count, total_ms}`, absent when there was none). The run page
-shows them as freezes. The analysis of a run with a `schedule_version` adds
-two tables (`.\backend\src\qr_llm_evals\analysis\freeze_report.py`):
-`freezes_by_arm` (per arm and eval: the completed samples, the samples
-frozen, the freezes, their total and longest time), and
-`headline_without_frozen`, which repeats every contrast of the primary
-endpoints with the frozen samples set aside. That second table is a
-sensitivity result: its p-values are each contrast's own, before any
-correction, and no verdict is read from it. An outcome that is one value
-over several replies of a prompt is left out of it
-(`group_outcomes_left_out`): its value was computed when the run was made,
-with every reply of the group, and the analysis does not score again, so it
-cannot be computed without the frozen replies among them. Nothing is
-excluded from the main analysis because of a freeze, and a run without a
-`schedule_version` has neither table.
+qr-sampler's freeze of research replies while a person chats is archived; no
+engine of this harness runs it, and the harness neither reads the engine's
+`research_frozen` nor writes freezes. Every request still names its class in
+`qr_request_class` (`research` for an unsupervised sample, `interactive` for a
+sample of a supervised session window): a log argument like `qr_request_id`,
+outside the envelope and every hash. A generation row of an earlier run may
+hold `freezes: {count, total_ms}`; it still loads, and nothing reads it. A
+silent stream is waited out only while requests wait in the engine's queue
+(above).
 
 ### A study's own decision report
 
@@ -1626,9 +1595,8 @@ covers:
 - `stream_error`: the generation ended in an error before the reply was
   complete. That is an HTTP error or a transport error, a line of the stream
   that is not valid JSON, or a stream that ended without a finish reason. The
-  row is stored with the finish reason `error` and has no score. A stream the
-  engine froze while a person chatted with it is not one of these (see
-  "Freezes"): it is waited out. The sample
+  row is stored with the finish reason `error` and has no score. A stream
+  that waits in the engine's queue is not one of these: it is waited out. The sample
   has no completed reply, so it is tried again when the run is resumed. An
   attempt that did not complete writes this taint and no other: an entropy
   taint left behind by a failed attempt would go on excluding the sample after

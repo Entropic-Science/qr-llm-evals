@@ -68,12 +68,11 @@ def priority_of(window: GenerationWindow, research: int, session: int) -> int:
     return research if window == "unsupervised" else session
 
 
-def sample_tps(tokens: int | None, elapsed_s: float, frozen_s: float = 0.0) -> float | None:
-    """Tokens per second of a reply, without the time the engine kept it frozen."""
-    active = elapsed_s - max(0.0, frozen_s)
-    if active <= 0 or not tokens:
+def sample_tps(tokens: int | None, elapsed_s: float) -> float | None:
+    """Tokens per second of a reply."""
+    if elapsed_s <= 0 or not tokens:
         return None
-    return tokens / active
+    return tokens / elapsed_s
 
 
 @dataclass(frozen=True, slots=True)

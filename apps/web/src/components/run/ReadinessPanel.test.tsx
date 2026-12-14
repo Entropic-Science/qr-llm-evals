@@ -18,13 +18,13 @@ const BASE: ReadinessReport = {
 describe("ReadinessPanel", () => {
   it("says how the engine shares itself and how much of its KV cache the study can need", () => {
     const engine = { reported: true, max_num_seqs: 16, scheduling_policy: "priority", freeze: false, max_inflight: 12, priority: 100 };
-    expect(engineLine(engine)).toBe("16 slots, priority queue, no freeze; this backend: 12 in flight at priority 100");
+    expect(engineLine(engine)).toBe("16 slots, priority queue; this backend: 12 in flight at priority 100");
     expect(engineLine({ reported: false, max_inflight: 12, priority: 0 })).toBe("not reported by the engine; this backend: 12 in flight at priority 0");
     const budget = { capacity_tokens: 246_813, streams: 12, largest_token_limit: 16_000, prompt_allowance: 500, worst_case_tokens: 198_000, left_tokens: 48_813 };
     expect(kvBudgetLine(budget)).toBe("246,813 tokens; worst case 198,000 (12 × (16,000 + 500)); 48,813 left for people");
     expect(kvBudgetLine({ ...budget, streams: 16, worst_case_tokens: 264_000, left_tokens: -17_187 })).toBe("246,813 tokens; worst case 264,000 (16 × (16,000 + 500)); 17,187 short");
     render(<ReadinessPanel readiness={{ ...BASE, engine, kv_budget: budget }} tier0Source="engine_log" determinismTier="load_invariant" />);
-    expect(screen.getByText("Engine sharing").nextElementSibling).toHaveTextContent("16 slots, priority queue, no freeze");
+    expect(screen.getByText("Engine sharing").nextElementSibling).toHaveTextContent("16 slots, priority queue; this backend");
     expect(screen.getByText("KV cache").nextElementSibling).toHaveTextContent("48,813 left for people");
   });
 

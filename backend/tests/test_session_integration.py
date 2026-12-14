@@ -157,7 +157,7 @@ async def harness(tmp_path: Path) -> AsyncIterator[Harness]:
                 run_id="run",
                 study_id=frozen.study_id,
                 kind="pilot",
-                state="ready",
+                state="created",
                 created_at=NOW,
                 key_name="test",
                 host_token_hash=sha256_hex(HOST["X-Host-Token"]),

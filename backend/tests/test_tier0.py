@@ -684,8 +684,6 @@ def test_the_header_and_other_event_rows_hold_no_position(tmp_path: Path) -> Non
     assert [r["token_index"] for r in read.rows] == [0, 1, 2]
     assert read.header == acquire.LogHeader(2, "0.9.0+test", "quantum_grpc")
     assert len(acquire.build_records("qrng/c/p1/0", [], log)) == 3
-    freezes = acquire.read_freezes(log)
-    assert freezes is not None and (freezes.count, freezes.total_ms) == (1, 40)
 
 
 def test_a_log_of_another_lane_than_the_request_asked_for_is_refused(tmp_path: Path) -> None:

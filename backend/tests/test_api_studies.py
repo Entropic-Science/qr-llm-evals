@@ -185,7 +185,7 @@ async def test_a_run_that_is_going_or_never_started_is_not_analysed(tmp_path: Pa
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
     ):
         live = app.state.qr.live_run(run.run_id)
-        for state in ("created", "ready", "running"):
+        for state in ("created", "running"):
             live.set_state(state)
             refused = await client.post(
                 f"/api/runs/{run.run_id}/analyse", headers={"X-Host-Token": HOST_TOKEN}

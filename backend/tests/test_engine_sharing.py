@@ -234,17 +234,20 @@ class _Clock:
 def test_a_silent_stream_waits_while_the_engine_keeps_requests_waiting() -> None:
     clock = _Clock()
     waiting = [1, 1, 0]
-    watch = IdleWatch(IdleRule(lambda: 0, idle_s=10.0, queue=lambda: waiting.pop(0)), clock=clock)
+    watch = IdleWatch(IdleRule(lambda: waiting.pop(0), idle_s=10.0), clock=clock)
     for _ in range(2):
         clock.now += 10
         watch.on_silence()  # a request waits for a slot: no raise
     clock.now += 10
-    with pytest.raises(EngineIdle, match="nor keeping requests waiting"):
+    with pytest.raises(EngineIdle, match="no request waited in the engine's queue"):
         watch.on_silence()
-    assert watch.frozen_s == 0, "a wait in the queue is not a freeze"
-    bounded = IdleWatch(
-        IdleRule(lambda: 0, idle_s=10.0, freeze_max_s=15.0, queue=lambda: 1), clock=clock
-    )
+    unread = IdleWatch(IdleRule(lambda: None, idle_s=10.0), clock=clock)
+    clock.now += 10
+    unread.on_silence()  # metrics unreadable: one more read timeout
+    clock.now += 10
+    with pytest.raises(EngineIdle, match="metrics could not be read"):
+        unread.on_silence()
+    bounded = IdleWatch(IdleRule(lambda: 1, idle_s=10.0, freeze_max_s=15.0), clock=clock)
     clock.now += 10
     bounded.on_silence()
     clock.now += 10
@@ -262,9 +265,7 @@ BODY: dict[str, Any] = {
 
 
 def _client(engine: StubEngine, idle_s: float = 0.15) -> OpenAIClient:
-    rule = IdleRule(
-        lambda: 0, idle_s=idle_s, queue=EngineQueueProbe("http://stub", transport=engine.transport)
-    )
+    rule = IdleRule(EngineQueueProbe("http://stub", transport=engine.transport), idle_s=idle_s)
     return OpenAIClient("http://stub", timeout=idle_s, transport=engine.transport, idle_rule=rule)
 
 

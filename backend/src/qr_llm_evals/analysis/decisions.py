@@ -84,7 +84,7 @@ NEVER_STARTED = "created"
 #: The states of a run that did not complete. A record without a state is an archived
 #: run from before the field and is a completed one; ``analysing`` is entered from
 #: ``complete`` only.
-UNFINISHED_STATES = frozenset({"created", "ready", "running", "paused", "needs_keys", "aborted"})
+UNFINISHED_STATES = frozenset({"created", "running", "paused", "needs_keys", "aborted"})
 
 
 @dataclass(frozen=True)

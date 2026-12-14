@@ -60,14 +60,9 @@ reports), ``cold_start`` (sliding asked, frozen applied) and ``route_broken``
 carries ``choice_entropy`` (ln 2 for the two equal candidates), as qr-sampler
 writes it; ``choice_entropy=None`` writes rows without it, as older logs are.
 
-Freezes (spec 7.5): ``freezes`` maps a request id to ``(k, seconds)``. The
-stream of that request holds back before token ``k`` for that long, while the
-health route reports ``interactive_active: true`` and ``research_frozen`` (the
-number of requests held back); its token log gets the freeze row
-``{"event": "freeze", "token_index": k, "frozen_ms": ...}`` before token
-``k``'s row, as qr-sampler writes it. ``stalls`` does the same silence without
-a freeze (the health route reports none), and ``health_down`` makes the
-health route answer ``503``.
+Silences: ``stalls`` maps a request id to ``(k, seconds)``; the stream of that
+request is silent before token ``k`` for that long, with nothing waiting in
+the engine's queue. ``health_down`` makes the health route answer ``503``.
 
 Engine sharing: the health route carries the block ``engine`` (``engine``;
 ``None`` for an engine whose qr-sampler is older than the block), and
@@ -298,7 +293,6 @@ class StubEngine:
         window_draws: int = 4096,
         cold_start: bool = False,
         route_broken: bool = False,
-        freezes: Mapping[str, tuple[int, float]] | None = None,
         stalls: Mapping[str, tuple[int, float]] | None = None,
         health_down: bool = False,
         choice_entropy: float | None = math.log(2),
@@ -341,7 +335,6 @@ class StubEngine:
         self.window_draws = window_draws
         self.cold_start = cold_start
         self.route_broken = route_broken
-        self.freezes = dict(freezes or {})
         self.stalls = dict(stalls or {})
         self.health_down = health_down
         #: The engine's ``/health`` answers 503: the process is there and the engine is not.
@@ -371,7 +364,6 @@ class StubEngine:
         self.resumes = {ref: sorted(set(ks)) for ref, ks in (resumes or {}).items()}
         self.waiting_now = 0
         self.metrics_reads = 0
-        self.frozen_now = 0
         self.requests: list[dict[str, Any]] = []
         self.closed_early: set[str] = set()
         self.health_reads = 0
@@ -426,8 +418,6 @@ class StubEngine:
                 "currently_degraded": degraded,
                 "fallback_count": self.fallback_count,
                 "source_type": self.source_type,
-                "interactive_active": self.frozen_now > 0,
-                "research_frozen": self.frozen_now,
             }
             if self.log_version is not None:
                 body["sampler_version"] = self.sampler_version
@@ -593,13 +583,6 @@ class StubEngine:
         malformed = reply is not None and reply.malformed
         pauses: dict[int, Pause] = {}
 
-        def frozen(delta: int) -> Callable[[], None]:
-            def change() -> None:
-                with self._lock:
-                    self.frozen_now += delta
-
-            return change
-
         def nothing() -> None:
             return None
 
@@ -614,11 +597,6 @@ class StubEngine:
                 return change
 
             pauses[first_token] = (wait, queued(1), queued(-1))
-        freeze = self.freezes.get(ref)
-        if freeze is not None:
-            k, seconds = freeze
-            index = first_token + k + (1 if malformed and k > 0 else 0)
-            pauses[index] = (seconds, frozen(1), frozen(-1))
         stall = self.stalls.get(ref)
         if stall is not None:
             k, seconds = stall
@@ -674,11 +652,6 @@ class StubEngine:
         if fell_back:
             with self._lock:
                 self.fallback_count += sum(1 for row in rows if row["entropy_is_fallback"])
-        freeze = self.freezes.get(ref_of(body))
-        if freeze is not None:
-            k, seconds = freeze
-            event = {"event": "freeze", "token_index": k, "frozen_ms": int(seconds * 1000)}
-            rows.insert(min(k, len(rows)), event)
         for k in reversed(self.resumes.get(ref_of(body), [])):
             at = next((i for i, row in enumerate(rows) if row.get("token_index") == k), len(rows))
             rows.insert(at, {"event": "resume", "token_index": k})

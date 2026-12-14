@@ -289,8 +289,8 @@ Where engine sharing sits (`docs/SETUP_GUIDE.md`, "People first";
 client/metrics.py           layer 0: GET /metrics of the engine, five names of vLLM
                             (cache_config_info, num_requests_waiting / running,
                             num_preemptions_total, kv_cache_usage_perc); EngineQueueProbe
-client/idle.py              the idle rule: a silent stream waits while the engine freezes research
-                            (archived) or keeps requests waiting in its queue
+client/idle.py              the idle rule: a silent stream waits while the engine keeps requests
+                            waiting in its queue (the freeze is archived and no longer read)
 readiness/engine_sharing.py layer 2: reads the block engine of GET /health/entropy and the KV cache;
                             one caution sentence each (priority 0 or below, fewer than four spare
                             slots, a queue that is not priority, a freeze, no block, the KV budget);

@@ -806,7 +806,6 @@
           "default": "created",
           "enum": [
             "created",
-            "ready",
             "running",
             "paused",
             "needs_keys",

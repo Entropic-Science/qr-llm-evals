@@ -1777,14 +1777,10 @@ eval, and the run records how far the engine's
 (`engine_preemptions`, every reply of the engine, people's too). A health
 caution says so. Nothing is excluded or generated again for it.
 
-**The freeze is archived.** qr-sampler keeps its yielding scheduler, which
-holds every research reply back between two tokens while someone chats, off
-unless the engine is started with `--scheduler-cls ...YieldingScheduler` in
-`QR_SCHEDULER_ARGS`; the box does not freeze. Where it runs, a frozen reply is
-waited out the same way (`research_frozen` above 0 on `GET /health/entropy`),
-its generation row keeps `freezes: {count, total_ms}`, and the analysis adds
-`freezes_by_arm` and `headline_without_frozen` (`.\docs\ANALYSIS_PLAN.md`,
-"Freezes").
+**The freeze is archived** in qr-sampler and the harness no longer reads it:
+no `research_frozen`, no freeze rows, no freeze tables. Readiness cautions if
+an engine still reports a freeze on. Do not start the engine with
+`--scheduler-cls`.
 
 ### Cross-repo readiness dependencies
 

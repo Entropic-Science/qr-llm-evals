@@ -57,8 +57,8 @@ export function engineLine(engine: ReadinessReport["engine"]): string | null {
   if (!engine.reported) return `not reported by the engine; ${ours}`;
   const slots = engine.max_num_seqs != null ? `${engine.max_num_seqs} slots` : "slots not reported";
   const queue = engine.scheduling_policy ? `${engine.scheduling_policy} queue` : "queue not reported";
-  const freeze = engine.freeze ? "freezes research" : "no freeze";
-  return `${slots}, ${queue}, ${freeze}; ${ours}`;
+  // qr-sampler's freeze is archived: named only if an engine still reports it on.
+  return `${slots}, ${queue}${engine.freeze ? ", freezes research" : ""}; ${ours}`;
 }
 
 /** The engine's KV cache against the study's worst case. */

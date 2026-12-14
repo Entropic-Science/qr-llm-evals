@@ -23,7 +23,6 @@ describe("ControlBar", () => {
   // Only a host's press moves a run into running (invariant 6): Start before the run, Resume after a pause.
   it.each([
     ["created", ["Start", "Abort"]],
-    ["ready", ["Start", "Abort"]],
     ["pausing", ["Abort"]],
     ["paused", ["Resume", "Abort"]],
     ["needs_keys", []],

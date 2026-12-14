@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from qr_llm_evals.analysis import decisions, fallback_report, freeze_report, schedule_report
+from qr_llm_evals.analysis import decisions, fallback_report, schedule_report
 from qr_llm_evals.analysis.data import (
     GROUP_SCORER,
     GROUP_SUMMARY_FILE,
@@ -1171,17 +1171,6 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
     times = schedule_report.build(data.run_dir)
     if times is not None:
         tables[schedule_report.SCHEDULE_TABLE] = times
-    # Freezes (spec 7.5, R51): described per arm, and the headline results
-    # repeated with the frozen samples set aside. The tables above keep them.
-    freezes = freeze_report.build(data.run_dir)
-    if freezes is not None:
-        tables[freeze_report.FREEZE_TABLE] = freezes
-        tables[freeze_report.FREEZE_SENSITIVITY_TABLE] = _without(
-            data,
-            plan,
-            freeze_report.frozen_refs(data.run_dir),
-            freeze_report.FREEZE_SENSITIVITY_TABLE,
-        )
     # The fallback rule (audit D-06): what it did per arm and by reply length,
     # and the headline results again without every reply that holds a fallback
     # token. Only a study whose pre-registration states the rule has them, so

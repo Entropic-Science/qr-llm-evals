@@ -85,7 +85,7 @@ describe("openEvents", () => {
   it("stays open through the states a run can leave", () => {
     const { calls } = open();
     latest().open();
-    for (const state of ["created", "ready", "running", "paused", "needs_keys", "analysing"]) latest().send("run.state", { state });
+    for (const state of ["created", "running", "paused", "needs_keys", "analysing"]) latest().send("run.state", { state });
     expect(latest().closed).toBe(false);
     expect(calls.end).toBe(0);
   });

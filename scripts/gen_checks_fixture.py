@@ -505,7 +505,7 @@ def summaries(all_trips: dict[str, rc.Trip]) -> dict[str, Any]:
 
         # A run that has stored nothing yet.
         store = Store(root / "fresh")
-        rs = new_run(store, "run-fresh", state="ready", checks_version=rc.CHECKS_VERSION)
+        rs = new_run(store, "run-fresh", state="created", checks_version=rc.CHECKS_VERSION)
         out["fresh"] = summarise(rs).model_dump(mode="json")
         store.close()
     finally:

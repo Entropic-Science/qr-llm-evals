@@ -461,7 +461,7 @@
         }
       ],
       "default": null,
-      "description": "The freezes of the reply, from the freeze rows of its token log. Absent when there was none."
+      "description": "No longer written: qr-sampler's freeze of research replies is archived. On a row of an earlier run, the freezes of the reply from the freeze rows of its token log. Read so that such a row still loads."
     },
     "resumes": {
       "anyOf": [

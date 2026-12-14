@@ -114,7 +114,7 @@ class World:
                     "run_id": run_id,
                     "study_id": study_dir.study_id,
                     "kind": "pilot",
-                    "state": "ready",
+                    "state": "created",
                     "created_at": NOW,
                     "key_name": "taran",
                     "owner_id": self.user.user_id,
@@ -344,7 +344,7 @@ async def test_a_restart_reports_every_run_it_interrupted_and_the_run_page_shows
     world.run_store("run_stopped", state="paused", interrupted_at=NOW)
     # A restart interrupted nothing here: no notice, on this start or any later one.
     world.run_store("run_paused", state="paused", keys_present={"anthropic": True})
-    world.run_store("run_ready", state="ready")
+    world.run_store("run_created", state="created")
     world.run_store("run_done", state="complete")
     app = world.app()
     async with (
@@ -429,7 +429,7 @@ def test_a_quota_pause_sends_a_notice_through_the_recorder_hook(world: World) ->
         world.outbox.pump()
         (mail,) = world.relay.sent
         assert "token quota used up" in mail.subject and "2000000 of 2000000" in mail.body
-        assert rs.read_run().state == "ready"  # a notice changes nothing about the run
+        assert rs.read_run().state == "created"  # a notice changes nothing about the run
     finally:
         pass
 

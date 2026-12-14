@@ -45,7 +45,7 @@ def test_no_run_is_said_in_the_words_the_deploy_script_looks_for(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     settings = _settings(tmp_path)
-    for state in ("created", "ready", "paused", "needs_keys", "complete", "aborted"):
+    for state in ("created", "paused", "needs_keys", "complete", "aborted"):
         _stored_run(settings, f"s_{state}", f"run_{state}", state)
     monkeypatch.setattr(preflight, "load_settings", lambda: settings)
     assert preflight.main(["--runs"]) == preflight.EXIT_OK

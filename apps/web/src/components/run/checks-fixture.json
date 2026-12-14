@@ -1342,7 +1342,7 @@
     "fresh": {
       "run_id": "run-fresh",
       "study_id": "s_1f1fefa8f29b",
-      "state": "ready",
+      "state": "created",
       "checks_version": 7,
       "note": null,
       "halts": [],
@@ -1352,7 +1352,7 @@
       "cautions": [
         {
           "kind": "run_not_complete",
-          "text": "The run is in the state ready, not complete: the counts describe what is stored so far.",
+          "text": "The run is in the state created, not complete: the counts describe what is stored so far.",
           "card_id": null,
           "flag": null,
           "arms": []

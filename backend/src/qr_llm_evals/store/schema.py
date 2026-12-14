@@ -65,7 +65,7 @@ from qr_llm_evals.models.schema import (
 
 RunKind = Literal["pilot", "full"]
 RunState = Literal[
-    "created", "ready", "running", "paused", "needs_keys", "analysing", "complete", "aborted"
+    "created", "running", "paused", "needs_keys", "analysing", "complete", "aborted"
 ]
 TaintKind = Literal["engine_fallback", "qrng_degraded", "stateless_row", "stream_error"]
 ToldCondition = Literal["told_qrng", "told_prng", "told_nothing"]
@@ -621,8 +621,9 @@ class GenerationRow(_Record):
     freezes: Freezes | None = Field(
         default=None,
         description=(
-            "The freezes of the reply, from the freeze rows of its token log. Absent when "
-            "there was none."
+            "No longer written: qr-sampler's freeze of research replies is archived. On a row "
+            "of an earlier run, the freezes of the reply from the freeze rows of its token "
+            "log. Read so that such a row still loads."
         ),
     )
     resumes: int | None = Field(

@@ -36,7 +36,6 @@ import pytest
 from qr_llm_evals.analysis import (
     endpoints,
     fallback_report,
-    freeze_report,
     schedule_report,
     stats,
 )
@@ -529,13 +528,10 @@ def test_the_told_actual_effects_that_compare_the_sources_are_tested_by_relabell
 # ── the tables that set replies aside (audit R-14) ───────────────────────────
 
 
-@pytest.mark.parametrize(
-    "table_name",
-    [freeze_report.FREEZE_SENSITIVITY_TABLE, fallback_report.FALLBACK_SENSITIVITY_TABLE],
-)
 def test_a_table_that_sets_replies_aside_leaves_out_an_outcome_over_several_replies(
-    tmp_path: Path, table_name: str
+    tmp_path: Path,
 ) -> None:
+    table_name = fallback_report.FALLBACK_SENSITIVITY_TABLE
     study1 = json.loads((FIXTURES / "study1.json").read_text(encoding="utf-8"))
     plan = _plan(study1)
     assert plan.comparison_version is None

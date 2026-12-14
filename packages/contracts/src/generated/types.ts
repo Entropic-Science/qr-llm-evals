@@ -628,15 +628,7 @@ export interface Run {
   run_id: string;
   study_id: string;
   kind: "pilot" | "full";
-  state?:
-    | "created"
-    | "ready"
-    | "running"
-    | "paused"
-    | "needs_keys"
-    | "analysing"
-    | "complete"
-    | "aborted";
+  state?: "created" | "running" | "paused" | "needs_keys" | "analysing" | "complete" | "aborted";
   created_at: string;
   prereg_hash?: string | null;
   config_hash: string;
@@ -1105,7 +1097,7 @@ export interface GenerationRow {
   qr_seed?: number | null;
   request_id: string;
   /**
-   * The freezes of the reply, from the freeze rows of its token log. Absent when there was none.
+   * No longer written: qr-sampler's freeze of research replies is archived. On a row of an earlier run, the freezes of the reply from the freeze rows of its token log. Read so that such a row still loads.
    */
   freezes?: Freezes | null;
   /**
@@ -1981,15 +1973,7 @@ export interface PublicRun {
   run_id: string;
   study_id: string;
   kind: "pilot" | "full";
-  state?:
-    | "created"
-    | "ready"
-    | "running"
-    | "paused"
-    | "needs_keys"
-    | "analysing"
-    | "complete"
-    | "aborted";
+  state?: "created" | "running" | "paused" | "needs_keys" | "analysing" | "complete" | "aborted";
   created_at: string;
   prereg_hash?: string | null;
   config_hash: string;
@@ -2943,16 +2927,7 @@ export interface HealthSummary {
    * The run's state; `other` when run.json holds a state this harness does not know.
    */
   state:
-    | (
-        | "created"
-        | "ready"
-        | "running"
-        | "paused"
-        | "needs_keys"
-        | "analysing"
-        | "complete"
-        | "aborted"
-      )
+    | ("created" | "running" | "paused" | "needs_keys" | "analysing" | "complete" | "aborted")
     | "other";
   /**
    * Version of the result checks the run started under.

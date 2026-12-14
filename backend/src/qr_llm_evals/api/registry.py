@@ -98,9 +98,9 @@ PAUSE_AFTER_GENERATION = (
     "does not stop; abort it to stop"
 )
 #: States from which ``start`` is accepted: the run was never started.
-STARTABLE: frozenset[str] = frozenset({"created", "ready"})
+STARTABLE: frozenset[str] = frozenset({"created"})
 #: States from which ``resume`` is accepted.
-RESUMABLE: frozenset[str] = frozenset({"paused", "needs_keys", "ready"})
+RESUMABLE: frozenset[str] = frozenset({"paused", "needs_keys"})
 #: How long a shutdown waits for a run's thread once its work has been ended.
 CLOSE_JOIN_S = 10.0
 #: How often a shutdown looks whether the replies in flight have finished.

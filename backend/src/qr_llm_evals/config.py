@@ -171,7 +171,8 @@ class Settings(BaseModel):
         default=0.0,
         ge=0,
         description=(
-            "Longest freeze of a research reply the runner waits out (spec 7.6); 0 = no limit."
+            "Longest wait of a research reply in the engine's queue the runner waits out "
+            "(spec 7.6; the name is kept from the archived freeze); 0 = no limit."
         ),
     )
     shutdown_drain_s: float = Field(

@@ -144,7 +144,7 @@ from qr_llm_evals.cards.arm_roles import QUANTUM_SOURCE, SERVER_DRAWN
 from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.client.cancel import CancelToken
-from qr_llm_evals.client.idle import EngineFreezeProbe, FrozenProbe, IdleRule, QueueProbe
+from qr_llm_evals.client.idle import IdleRule, QueueProbe
 from qr_llm_evals.client.metrics import PREEMPTIONS_TOTAL, EngineQueueProbe, fetch_metrics
 from qr_llm_evals.client.openai_client import (
     Completion,
@@ -219,7 +219,6 @@ from qr_llm_evals.runner.tasks import (
 from qr_llm_evals.store.artifacts import encode_line, iter_jsonl
 from qr_llm_evals.store.schema import (
     FinishReason,
-    Freezes,
     GenerationRow,
     GenerationWindow,
     Halt,
@@ -238,7 +237,6 @@ from qr_llm_evals.tier0.acquire import (
     MissingLogprobError,
     build_records,
     engine_log_path,
-    read_freezes,
     read_resumes,
 )
 from qr_llm_evals.tier0.records import records_to_rows
@@ -292,7 +290,6 @@ class Orchestrator:
         transport: httpx.BaseTransport | None = None,
         judge_transport: httpx.BaseTransport | None = None,
         entropy_probe: EntropyProbe | None = None,
-        freeze_probe: FrozenProbe | None = None,
         queue_probe: QueueProbe | None = None,
         tagger: WindowTagger | None = None,
         dispatch_hooks: DispatchHooks | None = None,
@@ -317,11 +314,6 @@ class Orchestrator:
         )
         #: The engine's preemption count when this sitting's generation began.
         self._preemptions_at_start: int | None = None
-        self._freeze_probe: FrozenProbe = (
-            freeze_probe
-            if freeze_probe is not None
-            else EngineFreezeProbe(config.vllm_origin, transport=transport)
-        )
         self._queue_probe: QueueProbe = (
             queue_probe
             if queue_probe is not None
@@ -567,15 +559,14 @@ class Orchestrator:
                 api_key = self.secrets.get(target.secret_name or "")
                 if not api_key:
                     raise NeedsKeysError(target.secret_name or model.provider)
-            # A stream of the engine may be frozen, or wait in the engine's queue
-            # behind people's requests (spec 7.6); a silent stream asks the
-            # engine before it gives up.
+            # A stream of the engine may wait in the engine's queue behind
+            # people's requests (spec 7.6); a silent stream asks the engine
+            # before it gives up.
             idle_rule = (
                 IdleRule(
-                    self._freeze_probe,
+                    self._queue_probe,
                     idle_s=self.config.stream_idle_s,
                     freeze_max_s=self.config.freeze_max_s,
-                    queue=self._queue_probe,
                 )
                 if model.provider == "qr_server"
                 else None
@@ -1803,12 +1794,8 @@ class Orchestrator:
             )
         )
         usage = self._usage(completion)
-        freezes = self._freezes(job, body)
         resumes = self._resumes(job, body)
-        # A freeze is time the engine held the reply back, not time it took to
-        # write it: it is taken out before the rate is computed (spec 7.6).
-        frozen_s = max(completion.frozen_s, freezes.total_ms / 1000 if freezes is not None else 0.0)
-        tps = sample_tps(usage.completion_tokens, elapsed, frozen_s)
+        tps = sample_tps(usage.completion_tokens, elapsed)
         row = GenerationRow(
             sample_ref=sample_ref,
             arm_id=arm.id,
@@ -1832,7 +1819,6 @@ class Orchestrator:
             window=window,
             qr_seed=qr_seed,
             request_id=str(body.get("request_id") or sample_ref),
-            freezes=freezes,
             resumes=resumes,
             attempt=attempt if set_aside or attempt > 1 else None,
             set_aside=True if set_aside else None,
@@ -1914,7 +1900,6 @@ class Orchestrator:
             finish_reason=finish_reason,
             tokens=usage.completion_tokens,
             tps=tps,
-            **({"freezes": freezes.model_dump(mode="json")} if freezes is not None else {}),
             provenance=provenance.model_dump(mode="json"),
             flags=[
                 {"kind": flag.kind, "detail": flag.detail, "count": flag.count} for flag in flags
@@ -2220,22 +2205,6 @@ class Orchestrator:
         if outside is not None:
             findings.append(outside)
         return records
-
-    def _freezes(self, job: SampleJob, body: Mapping[str, Any]) -> Freezes | None:
-        """The freezes the sample's token log records (spec 7.5); ``None`` when none.
-
-        Read for every sample whose log is there, completed or not. A freeze
-        writes no taint and no flag (invariant 11).
-        """
-        if not (_asked_for_token_log(body) and self.config.token_log_dir):
-            return None
-        path = engine_log_path(Path(self.config.token_log_dir), _log_id(body, job))
-        if not path.is_file():
-            return None
-        summary = read_freezes(path)
-        if summary is None:
-            return None
-        return Freezes(count=summary.count, total_ms=summary.total_ms)
 
     def _resumes(self, job: SampleJob, body: Mapping[str, Any]) -> int | None:
         """The resume rows of the sample's token log; ``None`` when there are none.
