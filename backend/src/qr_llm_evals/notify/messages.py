@@ -190,6 +190,91 @@ def quota_notice(run: RunFacts, *, used: int, limit: int) -> Notice:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class ApprovalFacts:
+    """What a notice about a request for an admin's approval says."""
+
+    approval_id: str
+    #: start, resume, abort or withdraw.
+    action: str
+    run_id: str
+    study_id: str
+    study_title: str | None
+    kind: str
+    #: The username of the account that asked.
+    requester: str
+    note: str
+    #: The study's estimated generated tokens on the shared engine.
+    estimate_tokens: int | None
+    #: For a resume, the open stops: each its rule and the sentence the harness wrote.
+    stops: tuple[str, ...]
+    #: The run page and the admin page of the web app.
+    run_link: str
+    admin_link: str
+
+
+_APPROVAL_VERBS = {
+    "start": "start",
+    "resume": "resume after a stop",
+    "abort": "abort",
+    "withdraw": "withdraw",
+}
+
+
+def approval_request_notice(request: ApprovalFacts) -> Notice:
+    """To the admins: somebody asks to be allowed an action on a run."""
+    verb = _APPROVAL_VERBS.get(request.action, request.action)
+    lines = [
+        f"{request.requester} asks an admin's approval to {verb} a run.",
+        "",
+        f"Request: {request.approval_id}",
+        f"Run:     {request.run_id} ({request.kind})",
+        f"Study:   {request.study_title or request.study_id} ({request.study_id})",
+        f"Page:    {request.run_link}",
+    ]
+    if request.estimate_tokens is not None:
+        lines.append(f"Estimate: {request.estimate_tokens:,} generated tokens on the engine.")
+    if request.stops:
+        lines += ["", "Open stops:", *(f"  {stop}" for stop in request.stops)]
+    lines += [
+        "",
+        "Reason given:",
+        request.note or "(none)",
+        "",
+        f"Approve or refuse it on {request.admin_link}. Nothing happens until you answer, and",
+        "an approval does nothing by itself: the user presses the button afterwards.",
+    ]
+    return Notice(_subject(f"Approval asked: {verb} run {request.run_id}"), "\n".join(lines) + "\n")
+
+
+def approval_answer_notice(
+    request: ApprovalFacts, *, approved: bool, decision_note: str, expires_at: str | None
+) -> Notice:
+    """To the user who asked: the admin's answer."""
+    verb = _APPROVAL_VERBS.get(request.action, request.action)
+    answer = "approved" if approved else "refused"
+    lines = [
+        f"An admin {answer} your request to {verb} run {request.run_id}.",
+        "",
+        f"Request: {request.approval_id}",
+        f"Study:   {request.study_title or request.study_id}",
+        f"Page:    {request.run_link}",
+        "",
+        "The admin's note:",
+        decision_note or "(none)",
+        "",
+    ]
+    if approved:
+        lines.append(
+            f"Press the button on the run page to {verb}. The approval holds until {expires_at}."
+        )
+    else:
+        lines.append("Nothing changes for the run. You can ask again from the run page.")
+    return Notice(
+        _subject(f"Request {answer}: {verb} run {request.run_id}"), "\n".join(lines) + "\n"
+    )
+
+
 def trial_notice(host: str) -> Notice:
     """The one mail of ``python -m qr_llm_evals.notify test``."""
     lines = [
@@ -238,8 +323,11 @@ def box_notice(
 
 __all__ = [
     "SUBJECT_PREFIX",
+    "ApprovalFacts",
     "Notice",
     "RunFacts",
+    "approval_answer_notice",
+    "approval_request_notice",
     "box_notice",
     "complete_notice",
     "failed_notice",

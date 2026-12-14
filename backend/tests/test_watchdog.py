@@ -357,10 +357,12 @@ def test_the_engine_probe_names_a_status_or_an_error_class() -> None:
 
 
 class _StopAt:
-    """A sink that makes the disk rule fire while the n-th sample is finishing."""
+    """A sink that makes a watchdog rule fire (the disk rule unless told) while the n-th
+    sample is finishing."""
 
-    def __init__(self, at: int) -> None:
+    def __init__(self, at: int, trip: Any = None) -> None:
         self.at = at
+        self.trip = trip or (lambda breaker: breaker.watch_disk(GIB))
         self.seen = 0
         self.stop: Any = None
         self.events = ListEventSink()
@@ -370,7 +372,7 @@ class _StopAt:
         if event.type == "sample.finished":
             self.seen += 1
             if self.seen == self.at and self.stop is not None:
-                self.stop(lambda breaker: breaker.watch_disk(GIB))
+                self.stop(self.trip)
 
 
 def test_a_watchdog_stop_pauses_a_real_run_and_a_resume_finishes_it(tmp_path: Path) -> None:
@@ -398,6 +400,32 @@ def test_a_watchdog_stop_pauses_a_real_run_and_a_resume_finishes_it(tmp_path: Pa
     assert resumed.halts[0].rule == "disk_low" and resumed.halts[0].resumed_at is not None
     after = {row.sample_ref for arm in config.arms for row in rs.generations(arm.id, h.CARD)}
     assert kept <= after and len(after) == 24
+
+
+#: Each rule of the watchdog, made to fire through the Breaker as the watchdog makes it.
+WATCHDOG_TRIPS: dict[str, Any] = {
+    "engine_unreachable": lambda b: b.watch_engine(rc.ENGINE_UNREACHABLE_S, "HTTP 503"),
+    "entropy_degraded": lambda b: b.watch_entropy(rc.ENTROPY_WATCH_S),
+    "no_progress": lambda b: b.watch_progress(rc.NO_PROGRESS_S, 2, frozen=False),
+    "disk_low": lambda b: b.watch_disk(GIB),
+}
+
+
+@pytest.mark.parametrize("rule", sorted(WATCHDOG_TRIPS))
+def test_every_watchdog_rule_stores_an_open_halt_that_holds_the_run(
+    tmp_path: Path, rule: str
+) -> None:
+    """The admin-approval rule asks ``Run.open_halts()`` whether a stop rule or the watchdog
+    paused a run, so every watchdog rule must leave an open halt behind, not only a pause."""
+    config, cards = h.study(), {h.CARD: h.card(judged=False)}
+    rs = h.run_store(tmp_path, config)
+    sink = _StopAt(2, WATCHDOG_TRIPS[rule])
+    orch = h.orchestrator(rs, config, cards, StubEngine(), sink=sink)
+    sink.stop = orch.stop_for
+    run = orch.run()
+    assert run.state == "paused"
+    assert [(halt.rule, halt.resumed_at) for halt in run.open_halts()] == [(rule, None)]
+    assert rs.read_run().open_halts() == run.open_halts()
 
 
 def test_a_run_on_a_disk_that_is_still_full_stops_again_after_resume(tmp_path: Path) -> None:

@@ -55,7 +55,6 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
             "QR_EVALS_DATA_DIR": str(tmp_path / "data"),
             "QR_EVALS_KEYS_FILE": str(keys_file),
             "QR_EVALS_VLLM_ORIGIN": "http://stub",
-            "QR_EVALS_DEFAULT_TOKEN_QUOTA": "0",
         }
     )
     app = create_app(
@@ -443,6 +442,11 @@ def test_control_aborts_a_run_with_its_token_file(
     assert thesis_launch.run(launch, client=client) == 0
     (token_file,) = out.glob("*.host-token")
     run_id = token_file.name.removesuffix(".host-token")
+    # The operator's script acts as an admin, whose abort needs no approval (test_approvals.py).
+    accounts = client.app.state.qr.accounts  # type: ignore[attr-defined]
+    user = accounts.find_user("alice")
+    assert user is not None
+    accounts.set_admin(user.user_id, True)
     control = ["--api", "http://testserver", "control", "--token-file", str(token_file), "abort"]
     assert thesis_launch.run(control, client=client) == 0
     assert f"{run_id}: abort -> aborted" in capsys.readouterr().out

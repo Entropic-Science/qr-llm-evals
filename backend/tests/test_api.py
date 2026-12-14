@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -211,6 +212,17 @@ async def _launch(
     assert resp.status_code == 201, resp.text
     data: dict[str, Any] = resp.json()
     return data
+
+
+async def _at_rest(state: AppState, run_id: str, timeout: float = 15.0) -> None:
+    """Wait until no reply of the run is in flight. A run is ``paused`` before the replies
+    under way have ended, and a resume is refused until they have (``check_at_rest``)."""
+    live = state.registry.get(run_id)
+    assert live is not None, f"run {run_id} is not live"
+    deadline = time.monotonic() + timeout
+    while not live.at_rest:
+        assert time.monotonic() < deadline, f"run {run_id} still has replies in flight"
+        await asyncio.sleep(0.01)
 
 
 async def _wait_state(
@@ -1185,6 +1197,7 @@ async def test_pause_and_resume_via_control(client: httpx.AsyncClient, settings:
             view = await _wait_state(c, run_id, {"paused", "complete"})
             if view["run"]["state"] == "paused":
                 assert view["control_state"] == "paused"
+                await _at_rest(h.state, run_id)
                 resumed = await c.post(
                     f"{API}/runs/{run_id}/control", json={"action": "resume"}, headers=host
                 )
@@ -1918,6 +1931,56 @@ def test_preflight_checks(settings: Settings, tmp_path: Path, keys_file: Path) -
     unreachable = load_settings({"QR_EVALS_VLLM_ORIGIN": "http://127.0.0.1:9"})
     engine = preflight.check_engine(unreachable)
     assert not engine.ok and not engine.fatal
+
+
+def test_preflight_refuses_a_relay_password_the_service_cannot_read_or_everyone_can(
+    tmp_path: Path, keys_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The mode of the file is looked at, never its content (invariant 3)."""
+    secret = tmp_path / "smtp-password"
+    secret.write_text("re_" + "never-read-by-the-check", encoding="utf-8")
+    mail = {
+        "QR_EVALS_DATA_DIR": str(tmp_path / "data"),
+        "QR_EVALS_KEYS_FILE": str(keys_file),
+        "QR_EVALS_SMTP_HOST": "smtp.resend.com",
+        "QR_EVALS_SMTP_USER": "resend",
+        "QR_EVALS_SMTP_PASSWORD_FILE": str(secret),
+        "QR_EVALS_MAIL_FROM": "evals@entropic.science",
+        "QR_EVALS_ADMIN_EMAIL": "jachym@entropic.science",
+    }
+    assert preflight.check_mail(load_settings(mail)) is None, "mail off: nothing to check"
+    on = load_settings({**mail, "QR_EVALS_MAIL_ENABLED": "1"})
+    fix = preflight.MAIL_FOLDER_FIX.format(path=secret)
+    real_stat = Path.stat
+
+    def mode(bits: int) -> None:
+        # The mode the box would report: Windows keeps no "group" or "others" bits.
+        monkeypatch.setattr(
+            Path,
+            "stat",
+            lambda self, **kw: (
+                os.stat_result((0o100000 | bits, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+                if self == secret
+                else real_stat(self, **kw)
+            ),
+        )
+
+    mode(0o640)
+    assert preflight.check_mail(on) == preflight.Check(
+        "mail", True, f"{secret} readable here and not by everyone"
+    )
+    mode(0o644)
+    everyone = preflight.check_mail(on)
+    assert everyone == preflight.Check(
+        "mail", False, f"{secret} is readable by everyone (mode 0644); {fix}"
+    )
+    mode(0o640)
+    monkeypatch.setattr(preflight.os, "access", lambda path, how: False)
+    unreadable = preflight.check_mail(on)
+    assert unreadable == preflight.Check(
+        "mail", False, f"{secret} is not readable by this user; {fix}"
+    )
+    assert "never-read-by-the-check" not in repr([unreadable, everyone])
 
 
 def test_preflight_main_exit_codes(

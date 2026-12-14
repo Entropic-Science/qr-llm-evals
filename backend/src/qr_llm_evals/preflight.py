@@ -16,6 +16,10 @@ Checks (each prints one plain line):
                 still serves the registry while the engine restarts; runs
                 will fail readiness instead).
 ``registry``    ``evals/*.yaml`` and ``config/*.yaml`` load.
+``mail``        only when ``QR_EVALS_MAIL_ENABLED`` is on: this user can read
+                ``QR_EVALS_SMTP_PASSWORD_FILE`` and the file is not readable by
+                everyone. Its mode is looked at, never its content (invariant 3).
+                Fatal: a watchdog whose mail can never be sent tells nobody.
 
 With ``--cards`` it also prints, one line per missing piece, what each eval of
 the registry needs on this machine and does not find: a dataset file of the
@@ -42,6 +46,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import sys
 import tempfile
 from collections.abc import Iterator
@@ -141,6 +146,43 @@ def check_engine(settings: Settings) -> Check:
     return Check("engine", ok, f"{url} answered {resp.status_code}", fatal=False)
 
 
+#: How the folder and the file are set on the box, for the sentence of a refusal.
+MAIL_FOLDER_FIX = (
+    "sudo install -d -o root -g qr-llm-evals -m 0710 /etc/qr-llm-evals; "
+    "sudo chown root:qr-llm-evals {path} && sudo chmod 0640 {path}"
+)
+
+
+def check_mail(settings: Settings) -> Check | None:
+    """With mail on: the relay password's file can be read here and by nobody else.
+
+    ``None`` when mail is off. Asks the file system for the mode only; the
+    password is never read (``notify.mail`` reads it at each send).
+    """
+    if not settings.mail_enabled or settings.smtp_password_file is None:
+        return None
+    path = Path(settings.smtp_password_file)
+    fix = MAIL_FOLDER_FIX.format(path=path)
+    try:
+        mode = path.stat().st_mode
+    except OSError as err:
+        return Check(
+            "mail",
+            False,
+            f"{path} cannot be reached by this user ({type(err).__name__}): its folder must be "
+            f"0710 root:qr-llm-evals so the service passes through it; {fix}",
+        )
+    if not os.access(path, os.R_OK):
+        return Check("mail", False, f"{path} is not readable by this user; {fix}")
+    if mode & stat.S_IROTH:
+        return Check(
+            "mail",
+            False,
+            f"{path} is readable by everyone (mode {stat.S_IMODE(mode):04o}); {fix}",
+        )
+    return Check("mail", True, f"{path} readable here and not by everyone")
+
+
 def check_registry() -> Check:
     try:
         cards = load_cards()
@@ -218,6 +260,9 @@ def run_checks(settings: Settings, *, engine: bool = True) -> Iterator[Check]:
     yield check_data_dir(settings)
     yield check_keys(settings)
     yield check_registry()
+    mail = check_mail(settings)
+    if mail is not None:
+        yield mail
     if engine:
         yield check_engine(settings)
 
@@ -273,6 +318,7 @@ __all__ = [
     "check_data_dir",
     "check_engine",
     "check_keys",
+    "check_mail",
     "card_lines",
     "check_registry",
     "main",

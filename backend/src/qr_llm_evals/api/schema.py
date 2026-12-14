@@ -367,6 +367,70 @@ class NoticeView(_Strict):
     )
 
 
+ApprovalActionName = Literal["start", "resume", "abort", "withdraw"]
+
+
+class ApprovalView(_Strict):
+    """A request for an admin's approval and its answer. Served only to the account that
+    asked and to admins."""
+
+    approval_id: str
+    action: ApprovalActionName
+    run_id: str
+    study_id: str
+    study_title: str | None = None
+    requester: str = Field(description="The username of the account that asked.")
+    note: str = Field(description="The reason the user gave, redacted of key shapes.")
+    state: Literal["pending", "approved", "refused", "cancelled", "used"]
+    requested_at: AwareDatetime
+    decided_at: AwareDatetime | None = None
+    decision_note: str | None = None
+    expires_at: AwareDatetime | None = Field(
+        default=None, description="Until when an approval can be used (72 hours from it)."
+    )
+    used_at: AwareDatetime | None = None
+    usable: bool = Field(description="Approved, not used up and not expired, now.")
+    estimate_tokens: int | None = Field(
+        default=None,
+        description="For a start: the study's estimated generated tokens on the engine.",
+    )
+    stops: list[str] = Field(
+        default_factory=list,
+        description="For a resume: the stops that were open when it was asked (rule@time).",
+    )
+
+
+class ApprovalRequest(_Strict):
+    run_id: str
+    action: ApprovalActionName
+    note: str = Field(default="", max_length=2000)
+
+
+class ApprovalDecision(_Strict):
+    decision: Literal["approve", "refuse"]
+    note: str = Field(default="", max_length=2000)
+
+
+class ApprovalsResponse(_Strict):
+    approvals: list[ApprovalView] = Field(description="Newest first.")
+
+
+class RunApproval(_Strict):
+    """For the visitor who asked: whether one gated action on the run needs an approval now."""
+
+    action: ApprovalActionName
+    needed: bool = Field(
+        description="The action needs an admin's approval and none that can be used exists."
+    )
+    reason: str | None = Field(default=None, description="Why it needs one, when it does.")
+    approved_until: AwareDatetime | None = Field(
+        default=None, description="An approval covers the action until then."
+    )
+    latest: ApprovalView | None = Field(
+        default=None, description="The newest request for this action on this run."
+    )
+
+
 class RunView(_Strict):
     """``GET /runs/{id}``: the stored record plus live facts the record does not hold.
 
@@ -382,6 +446,22 @@ class RunView(_Strict):
     owner_quota_exhausted: bool = Field(
         default=False,
         description="The launching account has no token quota left; start/resume is refused.",
+    )
+    can_control: bool = Field(
+        default=False,
+        description=(
+            "Whether the request that asked may act on the run: it brought a session of the "
+            "account that launched the run or of an admin, or the run's host token. False "
+            "for a visitor; nothing else about the launcher is said."
+        ),
+    )
+    approvals: list[RunApproval] = Field(
+        default_factory=list,
+        description=(
+            "For a visitor who may act on the run: the four actions an admin may have to "
+            "approve (start, resume, abort, withdraw), each with whether it needs an approval "
+            "now and the newest request. Empty for a visitor and for an admin, who needs none."
+        ),
     )
     notices: list[NoticeView] = Field(
         default_factory=list,
@@ -647,9 +727,11 @@ class UsageBucketView(_Strict):
 
 
 class QuotaView(_Strict):
-    limit: int = Field(ge=0, description="Lifetime token budget; 0 = unlimited.")
+    limit: int | None = Field(
+        ge=1, description="Lifetime token budget an admin set; null = no limit."
+    )
     used: int = Field(ge=0)
-    remaining: int | None = Field(description="None when unlimited.")
+    remaining: int | None = Field(description="None when there is no limit.")
     exhausted: bool
 
 
@@ -668,7 +750,7 @@ class UsageResponse(_Strict):
 class AdminUserView(_Strict):
     user: UserView
     disabled: bool
-    token_quota: int | None = Field(description="Per-account override; None = the default.")
+    token_quota: int | None = Field(description="The account's budget; None = no limit.")
     quota: QuotaView
     totals: UsageTotalsView
     outstanding_microusd: int
@@ -676,7 +758,6 @@ class AdminUserView(_Strict):
 
 
 class AdminUsersResponse(_Strict):
-    default_token_quota: int = Field(ge=0)
     prices: PricesView
     disk_free_bytes: int = Field(ge=0, description="Free space on the data volume.")
     disk_total_bytes: int = Field(ge=0)
@@ -702,17 +783,41 @@ class StorageResponse(_Strict):
     runs: list[StorageRunView] = Field(description="Largest first.")
 
 
+class MyRunView(_Strict):
+    """One run of the signed-in account, for "Your runs" on the account page."""
+
+    run_id: str
+    study_id: str
+    study_title: str | None = Field(description="None when the frozen study cannot be read.")
+    kind: str
+    state: str
+    created_at: AwareDatetime
+    withdrawn: bool = False
+    open_stops: int = Field(
+        ge=0, description="Stops by a check or the watchdog that were not resumed yet."
+    )
+
+
+class MyRunsResponse(_Strict):
+    runs: list[MyRunView] = Field(description="Newest first.")
+
+
 class AdminUserUpdate(_Strict):
     """Only the fields present in the body are changed."""
 
     token_quota: int | None = Field(
-        default=None, ge=0, description="null = back to the default; 0 = unlimited."
+        default=None, ge=1, description="A lifetime budget of at least 1, or null for no limit."
     )
     disabled: bool | None = None
     is_admin: bool | None = None
 
 
 __all__ = [
+    "ApprovalDecision",
+    "ApprovalRequest",
+    "ApprovalView",
+    "ApprovalsResponse",
+    "RunApproval",
     "AdminUserUpdate",
     "AdminUserView",
     "AdminUsersResponse",
@@ -722,6 +827,8 @@ __all__ = [
     "QuotaView",
     "SettleRequest",
     "SettlementView",
+    "MyRunView",
+    "MyRunsResponse",
     "StorageResponse",
     "StorageRunView",
     "UsageBucketView",

@@ -1,7 +1,8 @@
 import type { ReadinessResponse, StudyConfig } from "@qr-evals/contracts";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import { api, ApiError } from "../../lib/api";
+import { APPROVAL_TEXT, engineTokens, PILOT_FREE_TOKENS } from "../../lib/approvals";
 import { setHostToken } from "../../lib/host-token";
 import { clearSession, getSession } from "../../lib/session";
 import { Modal } from "../Modal";
@@ -43,6 +44,16 @@ export function LaunchDialog({ open, config, providerKeys, onClose, onClearKeys,
   // study that says nothing about a pilot starts on one, as the server's default has it.
   const [kind, setKind] = useState<"pilot" | "full">((config.pilot?.enabled ?? true) ? "pilot" : "full");
   const labels = config.design != null ? DESIGNED_KIND_LABELS : LEGACY_KIND_LABELS;
+  // Whether the start will need an admin's approval, said before anything is frozen. The server decides at Start
+  // from the same estimate; an admin's own start needs none.
+  const [needsApproval, setNeedsApproval] = useState(false);
+  const isAdmin = getSession()?.user.is_admin ?? false;
+  useEffect(() => {
+    if (!open || isAdmin) return;
+    let live = true;
+    api.estimates(config).then((estimate) => { if (live) setNeedsApproval(engineTokens(config, estimate) > PILOT_FREE_TOKENS); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [config, isAdmin, open]);
   async function launch() {
     const session = getSession();
     if (!session) { setState("error"); setSignedOut(true); setMessage("Your session has ended. Sign in again to launch."); return; }
@@ -93,6 +104,7 @@ export function LaunchDialog({ open, config, providerKeys, onClose, onClearKeys,
       <label><input type="radio" name="run-kind" checked={kind === "full"} onChange={() => setKind("full")} /> <span>{labels.full}</span></label>
     </fieldset>
     <dl className="launch-ledger"><div><dt>Arms</dt><dd>{config.arms.length}</dd></div><div><dt>Evaluations</dt><dd>{config.cards.length}</dd></div><div><dt>Provider keys</dt><dd>Sent once · cleared after success</dd></div></dl>
+    {needsApproval ? <p className="launch-dialog__approval" role="note">{APPROVAL_TEXT.launchNeeds(PILOT_FREE_TOKENS.toLocaleString("en-US"))}</p> : null}
     {message ? <p className={state === "error" || state === "refused" ? "prereg-error" : "launch-dialog__status"} role={state === "error" || state === "refused" ? "alert" : "status"}>{message}{signedOut ? <> <Link className="text-link" href="/login?next=/">Sign in</Link> (provider keys need typing again).</> : null}</p> : null}
     {state === "refused" ? <ul className="launch-dialog__missing" aria-label="Why the study cannot start">{refused.map((reason) => <li key={reason}>{reason}</li>)}</ul> : null}
     {held ? <ul className="launch-dialog__missing" aria-label="Missing on the server">{(held.report.prerequisites ?? []).map((piece) => <li key={`${piece.card}/${piece.kind}/${piece.name}`}>{prerequisiteLine(piece)} {piece.fix}</li>)}</ul> : null}

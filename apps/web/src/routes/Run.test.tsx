@@ -5,9 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SUMMARIES, halt, runView } from "../components/run/checks-fixture";
 import { RECONNECT_MAX_MS } from "../lib/api";
 import { setHostToken } from "../lib/host-token";
+import { clearSession, setSession } from "../lib/session";
 import { eventSummary, freezeText, Run } from "./Run";
 
 const RUN_ID = "run-fixture";
+/** The session token of the account that launched the fixture run. */
+const OWNER_SESSION = "qrs_owner-session";
 
 /** Stands in for the browser's EventSource: the test fires the events the server would send. */
 class FakeEventSource {
@@ -41,7 +44,10 @@ function mockApi() {
     runReads += 1;
     // The record as it was before the stop is never served again, so only the event can bring the stop to the page.
     if (served.holdRunAfterFirst && runReads > 1) return new Promise<Response>(() => undefined);
-    return new Response(JSON.stringify(served.view));
+    // As the server does: the run's host token or the owner's session lets this visitor act, nothing else does.
+    const headers = new Headers(init?.headers);
+    const proof = headers.get("X-Host-Token") === "host-token" || headers.get("Authorization") === `Bearer ${OWNER_SESSION}`;
+    return new Response(JSON.stringify({ ...served.view, can_control: proof }));
   });
   vi.stubGlobal("fetch", mock);
   return mock;
@@ -69,7 +75,37 @@ beforeEach(() => {
   vi.stubGlobal("EventSource", FakeEventSource);
   mockApi();
 });
-afterEach(() => { vi.useRealTimers(); cleanup(); window.sessionStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { vi.useRealTimers(); cleanup(); clearSession(); window.sessionStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+describe("Run page: who may act", () => {
+  function signInAsOwner() {
+    setSession({
+      session_token: OWNER_SESSION,
+      expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+      user: { user_id: "usr_owner", username: "taran", key_name: null, key_fingerprint: "0123abcd", key_linked_at: "2026-12-01T00:00:00Z", is_admin: false, created_at: "2026-12-01T00:00:00Z" },
+    });
+  }
+
+  it("gives the signed-in owner the controls in a tab that never held the host token, and sends the session", async () => {
+    signInAsOwner();
+    served.view = runView({ state: "paused" });
+    renderRun();
+    const bar = await screen.findByRole("region", { name: "Host run controls" });
+    fireEvent.click(within(bar).getByRole("button", { name: "Resume" }));
+    await waitFor(() => expect(controls).toEqual([{ action: "resume" }]));
+    const sent = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith("/control"));
+    expect(new Headers(sent?.[1]?.headers).get("Authorization")).toBe(`Bearer ${OWNER_SESSION}`);
+    expect(new Headers(sent?.[1]?.headers).get("X-Host-Token")).toBeNull();
+  });
+
+  it("asks a signed-out visitor to sign in as the launching account, and shows no controls", async () => {
+    served.view = runView({ state: "paused" });
+    renderRun();
+    const hint = await screen.findByText(/as the account that launched this run to pause, resume or analyse it\./);
+    expect(within(hint).getByRole("link", { name: "Sign in" })).toHaveAttribute("href", `/login?next=${encodeURIComponent(`/runs/${RUN_ID}`)}`);
+    expect(screen.queryByRole("region", { name: "Host run controls" })).not.toBeInTheDocument();
+  });
+});
 
 describe("Run page: stopped by a check", () => {
   it("shows the notice of an open stop beside the run controls", async () => {
@@ -181,7 +217,7 @@ describe("Run page: stopped by a check", () => {
     renderRun();
     const viewed = await screen.findByRole("alert", { name: "Stopped by a check" });
     expect(screen.queryByLabelText("Provider key")).not.toBeInTheDocument();
-    expect(viewed).toHaveTextContent("This view has no token, so it shows no controls.");
+    expect(viewed).toHaveTextContent("Only the account that launched the run, or an admin, can resume or abort it. Sign in as that account to see the controls.");
     expect(screen.queryByRole("region", { name: "Host run controls" })).not.toBeInTheDocument();
   });
 

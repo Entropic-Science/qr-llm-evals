@@ -6,6 +6,47 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **Mail that is switched on must be able to go out.** With
+  `QR_EVALS_MAIL_ENABLED=1`, `scripts/deploy.sh` (before it builds anything,
+  and in `--check`) and `python -m qr_llm_evals.preflight` (so also the unit's
+  start) refuse when the service user cannot read the relay password's file or
+  everyone can, naming the commands that set the folder `0710
+  root:qr-llm-evals` and the file `0640 root:qr-llm-evals`. They look at the
+  mode, never at the content. The env template carries the decided Resend
+  settings, commented out.
+- **A pilot instance has a unit and a way in.** `infra/qr-llm-evals-pilot@.service`
+  runs a second backend from one named release folder on port 8831 with its own
+  settings and data root; it cannot be enabled. `scripts/pilot-web.sh`, on the
+  operator's machine, forwards the port over SSH and serves the web app
+  against it, and stops both on exit. The setup guide's "A pilot instance" has
+  the four steps.
+
+- **Some actions on a run need an admin's approval.** A start of a study
+  estimated above 5,000,000 generated tokens on the engine, a resume after a
+  stop by a check or the watchdog, an abort and a withdrawal are refused
+  (`403 approval_required`) until an admin approves a request for them. The
+  user asks on the run page with a reason, the admin answers under "Requests"
+  on the admin page, both are told by mail when the server sends mail, and the
+  user then presses the button himself. Pause, a start at or below the free
+  size (a pilot, the smoke) and a resume after one's own pause never need one;
+  an admin's own actions need none. The launch dialog says beforehand when a
+  start will need one. New routes `/approvals`; `RunView.approvals`.
+- **No default token budget.** `QR_EVALS_DEFAULT_TOKEN_QUOTA` is removed: an
+  account has no token limit unless an admin sets one. "No limit" is its own
+  value (`null`; empty on the admin page, `none` on the command line), and a
+  limit is at least 1. A stored budget of `0` (which meant unlimited) becomes
+  no limit. `AdminUsersResponse.default_token_quota` is gone.
+
+- **The signed-in owner controls the run from any tab.** Every action on a run
+  (start, pause, resume, abort, keys, analysis, withdrawal) accepts a session
+  of the account that launched it or of an admin, besides the host token, so
+  closing the tab that launched a run no longer takes its controls away. The
+  run record says whether the visitor may act (`can_control`), and the run page
+  decides from that alone; a signed-out visitor is asked to sign in. The
+  account page lists "Your runs" first (`GET /me/runs`), with a "Runs" entry in
+  the navigation. A run is withdrawn from its own page; a withdrawn run says so
+  there and is no longer offered an analysis.
+
 - **The harness checks how the study shares the engine with people.**
   Readiness reads the engine's slots, queue policy and freeze (the block
   `engine` of `GET /health/entropy`) and its KV cache (`GET /metrics`), stores

@@ -28,6 +28,7 @@ from qr_llm_evals.config import Settings, load_settings
 from qr_llm_evals.keys.secrets import SecretBag
 from qr_llm_evals.keys.verify import FileKeyVerifier, sha256_hex
 from qr_llm_evals.notify import Mail, MailError, Outbox
+from qr_llm_evals.notify.messages import ApprovalFacts
 from qr_llm_evals.runner.events import RunEvent
 from qr_llm_evals.runner.watchdog import Watched
 from qr_llm_evals.store import Run, RunStore, Store
@@ -505,3 +506,50 @@ async def test_the_email_route_sets_and_removes_the_address_of_the_signed_in_acc
         removed = await c.post(f"{API}/me/email", json={"email": None}, headers=auth)
         assert removed.json()["email"] is None
         assert world.accounts.get_user(world.user.user_id).email is None
+
+
+def _approval_facts(action: str) -> ApprovalFacts:
+    return ApprovalFacts(
+        approval_id="apr_0123456789abcdef",
+        action=action,
+        run_id="run1",
+        study_id="s_1",
+        study_title="A study",
+        kind="full",
+        requester="taran",
+        note="the smoke passed; this is the full study",
+        estimate_tokens=10_240_000,
+        stops=(),
+        run_link="https://evals.example.org/runs/run1",
+        admin_link="https://evals.example.org/admin",
+    )
+
+
+def test_a_request_mails_every_admin_and_an_answer_mails_the_requester(world: World) -> None:
+    admin = world.accounts.create_user(
+        "boss",
+        "correct horse battery",
+        key_sha256=sha256_hex("qrk_" + "boss_key_0123456789abcdefgh"),
+        key_name="boss",
+        key_fingerprint="0000ffff",
+    )
+    world.accounts.set_admin(admin.user_id, True)
+    world.accounts.set_email(admin.user_id, "boss@example.org")
+    world.notices.approval_requested(_approval_facts("start"))
+    world.notices.approval_answered(
+        _approval_facts("start"),
+        OWNER_MAIL,
+        approved=True,
+        decision_note="go ahead",
+        expires_at="2026-12-15T09:00:00+00:00",
+    )
+    world.outbox.pump()
+    asked, answered = world.relay.sent
+    assert asked.to == (ADMIN, "boss@example.org")
+    assert asked.subject == "[qr-llm-evals] Approval asked: start run run1"
+    assert "Estimate: 10,240,000 generated tokens on the engine." in asked.body
+    assert answered.to == (OWNER_MAIL,)
+    assert answered.subject == "[qr-llm-evals] Request approved: start run run1"
+    assert "The approval holds until 2026-12-15T09:00:00+00:00." in answered.body
+    # Not filed under the run: the open run page lists none of them.
+    assert world.notices.deliveries("run1") == []

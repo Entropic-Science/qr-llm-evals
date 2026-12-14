@@ -292,6 +292,8 @@ async def test_analysis_results_bundle_and_withdrawal(tmp_path: Path) -> None:
                 assert run.owner_id is not None
                 assert run.owner_id.encode() not in exported.read()
 
+            # An admin's withdrawal needs no approval (test_approvals.py holds that rule).
+            app.state.qr.accounts.set_admin(run.owner_id, True)
             withdrawn = await client.post(
                 f"/api/studies/{run.study_id}/withdraw",
                 json={"reason": "Host requested withdrawal."},

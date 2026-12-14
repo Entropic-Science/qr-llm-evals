@@ -2,13 +2,13 @@ import type { AdminUsersResponse, AdminUserUpdate, AdminUserView } from "@qr-eva
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link } from "wouter";
 import { formatBytes, formatTokens, formatUsd } from "../components/UsageTotalsTable";
+import { AdminRequests } from "../components/approvals/AdminRequests";
 import { api, ApiError } from "../lib/api";
 import { clearSession, useSession } from "../lib/session";
 
-function quotaLabel(row: AdminUserView, fallback: number): string {
-  const limit = row.quota.limit;
-  const text = limit === 0 ? "Unlimited" : formatTokens(limit);
-  return row.token_quota === null ? `${text} (default${fallback === limit ? "" : " changed"})` : text;
+/** An account has a token limit only when an admin set one; otherwise none. */
+export function quotaLabel(row: AdminUserView): string {
+  return row.quota.limit === null ? "No limit" : formatTokens(row.quota.limit);
 }
 
 function QuotaEditor({ row, onSave }: { row: AdminUserView; onSave: (update: AdminUserUpdate) => Promise<void> }) {
@@ -18,15 +18,15 @@ function QuotaEditor({ row, onSave }: { row: AdminUserView; onSave: (update: Adm
   async function submit(event: FormEvent) {
     event.preventDefault();
     const trimmed = value.trim();
-    if (trimmed !== "" && !/^\d+$/.test(trimmed)) { setInvalid(true); return; }
+    if (trimmed !== "" && !/^[1-9]\d*$/.test(trimmed)) { setInvalid(true); return; }
     setInvalid(false);
     setBusy(true);
     try { await onSave({ token_quota: trimmed === "" ? null : Number(trimmed) }); } finally { setBusy(false); }
   }
   return <form className="quota-editor" onSubmit={(event) => void submit(event)}>
-    <label><span className="sr-only">Token quota for {row.user.username}. Empty for the default, 0 for unlimited.</span><input inputMode="numeric" placeholder="default" aria-invalid={invalid} value={value} onChange={(event) => { setValue(event.target.value); setInvalid(false); }} /></label>
+    <label><span className="sr-only">Token quota for {row.user.username}. Empty for no limit.</span><input inputMode="numeric" placeholder="no limit" aria-invalid={invalid} value={value} onChange={(event) => { setValue(event.target.value); setInvalid(false); }} /></label>
     <button className="button button--secondary" type="submit" disabled={busy} aria-label={`Set quota for ${row.user.username}`}>Set</button>
-    {invalid ? <span className="quota-editor__error" role="alert">Whole number, 0, or empty</span> : null}
+    {invalid ? <span className="quota-editor__error" role="alert">A whole number of at least 1, or empty for no limit</span> : null}
   </form>;
 }
 
@@ -70,8 +70,9 @@ export function Admin() {
   return <div className="account-page">
     <header className="configure-header"><div><div className="page-heading"><p className="eyebrow">Admin</p><h1>All accounts</h1></div></div><Link className="button button--secondary" href="/account">Your account</Link></header>
     {error ? <p className="prereg-error" role="alert">{error}</p> : null}
+    {token ? <AdminRequests token={token} onUnauthorized={clearSession} /> : null}
     {data === null ? (error ? null : <p className="usage-empty" role="status">Loading accounts…</p>) : <>
-      <p className="step-intro">Default quota: {data.default_token_quota === 0 ? "unlimited" : `${formatTokens(data.default_token_quota)} tokens`}. Leave a quota empty to follow the default; enter 0 for unlimited.</p>
+      <p className="step-intro">An account has no token limit unless you set one here. Enter a number of tokens to set a limit; leave it empty for no limit.</p>
       <p className="step-intro">Prices per million tokens: QRNG ${data.prices.qrng_input} in and ${data.prices.qrng_output} out, PRNG ${data.prices.prng_input} in and ${data.prices.prng_output} out. Disk: {formatBytes(data.disk_free_bytes)} free of {formatBytes(data.disk_total_bytes)}.</p>
       <div className="table-frame usage-table"><table>
         <caption className="sr-only">Every account with its token usage, balance, storage and quota</caption>
@@ -87,8 +88,8 @@ export function Admin() {
             <td className="num">{formatTokens(row.totals.prng_output)}</td>
             <td className="num"><span className="outstanding-cell">{formatUsd(row.outstanding_microusd)}{row.outstanding_microusd > 0 ? <button className="button button--secondary" type="button" aria-label={`Mark ${row.user.username} as paid`} onClick={() => void markPaid(row)}>Mark paid</button> : null}</span></td>
             <td className="num">{formatBytes(row.storage_bytes)}</td>
-            <td>{quotaLabel(row, data.default_token_quota)}{row.quota.exhausted ? <span className="badge">used up</span> : null}</td>
-            <td><QuotaEditor key={`${row.user.user_id}:${row.token_quota ?? "default"}`} row={row} onSave={(body) => update(row.user.user_id, body)} /></td>
+            <td>{quotaLabel(row)}{row.quota.exhausted ? <span className="badge">used up</span> : null}</td>
+            <td><QuotaEditor key={`${row.user.user_id}:${row.token_quota ?? "none"}`} row={row} onSave={(body) => update(row.user.user_id, body)} /></td>
             <td><button className="button button--secondary" type="button" disabled={self} title={self ? "You cannot disable your own account" : undefined} aria-label={`${row.disabled ? "Enable" : "Disable"} ${row.user.username}`} onClick={() => void update(row.user.user_id, { disabled: !row.disabled })}>{row.disabled ? "Enable" : "Disable"}</button></td>
           </tr>;
         })}</tbody>

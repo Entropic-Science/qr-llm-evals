@@ -137,10 +137,6 @@ class Settings(BaseModel):
         ),
     )
     session_ttl_hours: int = Field(ge=1, description="Lifetime of a login session token.")
-    default_token_quota: int = Field(
-        ge=0,
-        description="Lifetime qr-server generation tokens per account; 0 = unlimited.",
-    )
     price_qrng_input: float = Field(ge=0, description="USD per million QRNG input tokens.")
     price_qrng_output: float = Field(ge=0, description="USD per million QRNG output tokens.")
     price_prng_input: float = Field(ge=0, description="USD per million PRNG input tokens.")
@@ -318,7 +314,6 @@ def load_settings(env: _Env | None = None) -> Settings:
         signup_enabled=_env_bool(e, "QR_EVALS_SIGNUP_ENABLED", True),
         allow_key_launch=_env_bool(e, "QR_EVALS_ALLOW_KEY_LAUNCH", False),
         session_ttl_hours=_env_int(e, "QR_EVALS_SESSION_TTL_HOURS", 168),
-        default_token_quota=_env_int(e, "QR_EVALS_DEFAULT_TOKEN_QUOTA", 2_000_000),
         price_qrng_input=_env_float(e, "QR_EVALS_PRICE_QRNG_INPUT", 20.0),
         price_qrng_output=_env_float(e, "QR_EVALS_PRICE_QRNG_OUTPUT", 80.0),
         price_prng_input=_env_float(e, "QR_EVALS_PRICE_PRNG_INPUT", 5.0),

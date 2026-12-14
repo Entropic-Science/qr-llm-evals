@@ -20,13 +20,13 @@
 ``GET /runs/{id}/health``
     The health summary of the run (``store.health``): counts per arm and card,
     the halts and the cautions. Open, like ``GET /runs/{id}``.
-``POST /runs/{id}/control`` (host token)
+``POST /runs/{id}/control`` (the run's owner, an admin, or the host token)
     ``start`` / ``pause`` / ``resume`` / ``abort``. ``start`` and ``resume`` are
     the only ways into ``running`` (AGENTS.md invariant 6), and both need a
     readiness report of the server's own that lets the study start: a start
     uses the run's report while it is younger than 30 minutes and makes a new
     check otherwise, a resume always makes a new one.
-``POST /runs/{id}/keys`` (host token)
+``POST /runs/{id}/keys`` (the run's owner, an admin, or the host token)
     Re-supply provider keys after a restart (``needs_keys`` → ``paused``).
 """
 
@@ -36,12 +36,15 @@ import logging
 import secrets as _secrets
 import sqlite3
 from collections.abc import Mapping
+from typing import Annotated
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Header
 from starlette.concurrency import run_in_threadpool
 
 from qr_llm_evals.analysis import study_module
+from qr_llm_evals.api.approvals import estimated_tokens, require_approval, spend
 from qr_llm_evals.api.deps import (
+    ActingOn,
     AppState,
     HostRun,
     LaunchAuth,
@@ -50,6 +53,7 @@ from qr_llm_evals.api.deps import (
     launched_by,
     launcher_id,
     new_host_token,
+    run_actor,
     sha256_hex,
 )
 from qr_llm_evals.api.errors import ApiError
@@ -57,7 +61,7 @@ from qr_llm_evals.api.gates import check_external_models, check_owner_can_genera
 from qr_llm_evals.api.registry import Entry, LiveRun
 from qr_llm_evals.api.reports import UnknownReport
 from qr_llm_evals.api.routes.analysis import archive_plan, frozen_plan
-from qr_llm_evals.api.routes.estimates import estimate_study
+from qr_llm_evals.api.routes.approvals import run_approvals
 from qr_llm_evals.api.routes.readiness import make_report, refusal
 from qr_llm_evals.api.routes.run_health import run_health
 from qr_llm_evals.api.schema import (
@@ -250,15 +254,9 @@ def _check_token_quota(state: AppState, launcher: Launcher, body: LaunchRequest)
     if launcher.owner_id is None or body.kind != "full" or not has_charged_arms(body.config):
         return
     quota = state.usage.quota_for(launcher.owner_id)
-    if quota is None or quota.unlimited:
-        return
-    providers = {model.id: model.provider for model in body.config.models}
-    by_arm = estimate_study(state, body.config).by_arm
-    needed = sum(
-        by_arm[arm.id].tokens_per_arm
-        for arm in body.config.arms
-        if providers.get(arm.model) == "qr_server"
-    )
+    if quota is None or quota.limit is None:
+        return  # no limit: an account has one only when an admin set it
+    needed = estimated_tokens(state, body.config)
     remaining = quota.remaining or 0
     if needed > remaining:
         raise ApiError(
@@ -499,10 +497,18 @@ async def launch_run(body: LaunchRequest, state: State, key: LaunchAuth) -> Laun
 
 
 @router.get("/runs/{run_id}", response_model=RunView)
-async def get_run(run_id: str, state: State) -> RunView:
+async def get_run(
+    run_id: str,
+    state: State,
+    authorization: Annotated[str | None, Header()] = None,
+    x_host_token: Annotated[str | None, Header()] = None,
+) -> RunView:
     run_store = state.run_store(run_id)
     live = state.registry.get(run_id)
     run = run_store.read_run()
+    # The route stays open; the proofs a request brings only decide whether
+    # this visitor may act on the run, and a stale one makes a visitor.
+    actor = run_actor(state, run, authorization, x_host_token)
     quota = state.usage.quota_for(run.owner_id) if run.owner_id is not None else None
     # The live counters. run.json is written on a state change and every half
     # minute while generating, and a page that opens between two writes should
@@ -517,6 +523,8 @@ async def get_run(run_id: str, state: State) -> RunView:
         # the run holds stay on the server.
         run=run.public().model_copy(update=live_progress),
         owner_quota_exhausted=quota is not None and quota.exhausted,
+        can_control=actor is not None,
+        approvals=run_approvals(state, actor, run),
         live=live is not None and live.thread_alive,
         control_state=live.control.state if live is not None else None,
         subscribers=live.bus.subscriber_count if live is not None else 0,
@@ -595,8 +603,15 @@ async def _enter(state: AppState, live: LiveRun, action: Entry) -> Run:
 
 @router.post("/runs/{run_id}/control", response_model=RunControlResponse)
 async def control_run(
-    run_id: str, body: RunControlRequest, live: HostRun, state: State
+    run_id: str, body: RunControlRequest, acting: ActingOn, state: State
 ) -> RunControlResponse:
+    live = acting.live
+    # Pause is never gated; start, resume and abort may need an admin's approval.
+    approval = (
+        require_approval(state, acting.actor, live.read(), body.action)
+        if body.action != "pause"
+        else None
+    )
     try:
         if body.action == "start" or body.action == "resume":
             run = await _enter(state, live, body.action)
@@ -610,9 +625,17 @@ async def control_run(
                 controller.stop()
     except RunControlError as err:
         raise ApiError(409, str(err), param="action") from err
+    spend(state, approval)
     log.info(
         "run control",
-        extra={"event": "run.control", "run_id": run_id, "action": body.action},
+        extra={
+            "event": "run.control",
+            "run_id": run_id,
+            "action": body.action,
+            "by": acting.actor.name,
+            "via": acting.actor.via,
+            "approval_id": approval.approval_id if approval is not None else None,
+        },
     )
     return RunControlResponse(run_id=run_id, action=body.action, state=run.state)
 

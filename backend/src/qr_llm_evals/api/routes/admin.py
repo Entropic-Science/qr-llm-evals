@@ -80,7 +80,6 @@ async def list_users(admin: AdminUser, state: State) -> AdminUsersResponse:
     storage = state.storage.bytes_by_owner(state.store)
     free, total = state.storage.disk(state.store)
     return AdminUsersResponse(
-        default_token_quota=state.ledger.default_quota,
         prices=prices_view(state.ledger.prices),
         disk_free_bytes=free,
         disk_total_bytes=total,

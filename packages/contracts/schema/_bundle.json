@@ -173,6 +173,18 @@
     "StorageResponse": {
       "$ref": "#/$defs/StorageResponse"
     },
+    "MyRunsResponse": {
+      "$ref": "#/$defs/MyRunsResponse"
+    },
+    "ApprovalRequest": {
+      "$ref": "#/$defs/ApprovalRequest"
+    },
+    "ApprovalDecision": {
+      "$ref": "#/$defs/ApprovalDecision"
+    },
+    "ApprovalsResponse": {
+      "$ref": "#/$defs/ApprovalsResponse"
+    },
     "EndpointMeta": {
       "$ref": "#/$defs/EndpointMeta"
     },
@@ -252,6 +264,10 @@
     "AdminUserUpdate",
     "SettleRequest",
     "StorageResponse",
+    "MyRunsResponse",
+    "ApprovalRequest",
+    "ApprovalDecision",
+    "ApprovalsResponse",
     "EndpointMeta",
     "TokenLimit",
     "CardItemsResponse",
@@ -269,7 +285,7 @@
         "token_quota": {
           "anyOf": [
             {
-              "minimum": 0,
+              "minimum": 1,
               "type": "integer"
             },
             {
@@ -277,7 +293,7 @@
             }
           ],
           "default": null,
-          "description": "null = back to the default; 0 = unlimited.",
+          "description": "A lifetime budget of at least 1, or null for no limit.",
           "title": "Token Quota"
         },
         "disabled": {
@@ -327,7 +343,7 @@
               "type": "null"
             }
           ],
-          "description": "Per-account override; None = the default.",
+          "description": "The account's budget; None = no limit.",
           "title": "Token Quota"
         },
         "quota": {
@@ -362,11 +378,6 @@
     "AdminUsersResponse": {
       "additionalProperties": false,
       "properties": {
-        "default_token_quota": {
-          "minimum": 0,
-          "title": "Default Token Quota",
-          "type": "integer"
-        },
         "prices": {
           "$ref": "#/$defs/PricesView"
         },
@@ -390,7 +401,6 @@
         }
       },
       "required": [
-        "default_token_quota",
         "prices",
         "disk_free_bytes",
         "disk_total_bytes",
@@ -439,6 +449,236 @@
         "analysis_id"
       ],
       "title": "AnalyseResponse",
+      "type": "object"
+    },
+    "ApprovalDecision": {
+      "additionalProperties": false,
+      "properties": {
+        "decision": {
+          "enum": [
+            "approve",
+            "refuse"
+          ],
+          "title": "Decision",
+          "type": "string"
+        },
+        "note": {
+          "default": "",
+          "maxLength": 2000,
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "decision"
+      ],
+      "title": "ApprovalDecision",
+      "type": "object"
+    },
+    "ApprovalRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {
+          "title": "Run Id",
+          "type": "string"
+        },
+        "action": {
+          "enum": [
+            "start",
+            "resume",
+            "abort",
+            "withdraw"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "note": {
+          "default": "",
+          "maxLength": 2000,
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "action"
+      ],
+      "title": "ApprovalRequest",
+      "type": "object"
+    },
+    "ApprovalView": {
+      "additionalProperties": false,
+      "description": "A request for an admin's approval and its answer. Served only to the account that\nasked and to admins.",
+      "properties": {
+        "approval_id": {
+          "title": "Approval Id",
+          "type": "string"
+        },
+        "action": {
+          "enum": [
+            "start",
+            "resume",
+            "abort",
+            "withdraw"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "run_id": {
+          "title": "Run Id",
+          "type": "string"
+        },
+        "study_id": {
+          "title": "Study Id",
+          "type": "string"
+        },
+        "study_title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Study Title"
+        },
+        "requester": {
+          "description": "The username of the account that asked.",
+          "title": "Requester",
+          "type": "string"
+        },
+        "note": {
+          "description": "The reason the user gave, redacted of key shapes.",
+          "title": "Note",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "approved",
+            "refused",
+            "cancelled",
+            "used"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "requested_at": {
+          "format": "date-time",
+          "title": "Requested At",
+          "type": "string"
+        },
+        "decided_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Decided At"
+        },
+        "decision_note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Decision Note"
+        },
+        "expires_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Until when an approval can be used (72 hours from it).",
+          "title": "Expires At"
+        },
+        "used_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Used At"
+        },
+        "usable": {
+          "description": "Approved, not used up and not expired, now.",
+          "title": "Usable",
+          "type": "boolean"
+        },
+        "estimate_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For a start: the study's estimated generated tokens on the engine.",
+          "title": "Estimate Tokens"
+        },
+        "stops": {
+          "description": "For a resume: the stops that were open when it was asked (rule@time).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Stops",
+          "type": "array"
+        }
+      },
+      "required": [
+        "approval_id",
+        "action",
+        "run_id",
+        "study_id",
+        "requester",
+        "note",
+        "state",
+        "requested_at",
+        "usable"
+      ],
+      "title": "ApprovalView",
+      "type": "object"
+    },
+    "ApprovalsResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "approvals": {
+          "description": "Newest first.",
+          "items": {
+            "$ref": "#/$defs/ApprovalView"
+          },
+          "title": "Approvals",
+          "type": "array"
+        }
+      },
+      "required": [
+        "approvals"
+      ],
+      "title": "ApprovalsResponse",
       "type": "object"
     },
     "Arm": {
@@ -4460,6 +4700,85 @@
       "title": "ModelsResponse",
       "type": "object"
     },
+    "MyRunView": {
+      "additionalProperties": false,
+      "description": "One run of the signed-in account, for \"Your runs\" on the account page.",
+      "properties": {
+        "run_id": {
+          "title": "Run Id",
+          "type": "string"
+        },
+        "study_id": {
+          "title": "Study Id",
+          "type": "string"
+        },
+        "study_title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "None when the frozen study cannot be read.",
+          "title": "Study Title"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "state": {
+          "title": "State",
+          "type": "string"
+        },
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "withdrawn": {
+          "default": false,
+          "title": "Withdrawn",
+          "type": "boolean"
+        },
+        "open_stops": {
+          "description": "Stops by a check or the watchdog that were not resumed yet.",
+          "minimum": 0,
+          "title": "Open Stops",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "run_id",
+        "study_id",
+        "study_title",
+        "kind",
+        "state",
+        "created_at",
+        "open_stops"
+      ],
+      "title": "MyRunView",
+      "type": "object"
+    },
+    "MyRunsResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "runs": {
+          "description": "Newest first.",
+          "items": {
+            "$ref": "#/$defs/MyRunView"
+          },
+          "title": "Runs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "runs"
+      ],
+      "title": "MyRunsResponse",
+      "type": "object"
+    },
     "NegativeControl": {
       "additionalProperties": false,
       "description": "The check of replicate arms: arms of one source must not differ by more than chance.\n\nOne test for each hypothesis, over every pair of arms of the same source\n(two seeds of a control, two quantum arms).",
@@ -5544,10 +5863,17 @@
       "additionalProperties": false,
       "properties": {
         "limit": {
-          "description": "Lifetime token budget; 0 = unlimited.",
-          "minimum": 0,
-          "title": "Limit",
-          "type": "integer"
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Lifetime token budget an admin set; null = no limit.",
+          "title": "Limit"
         },
         "used": {
           "minimum": 0,
@@ -5563,7 +5889,7 @@
               "type": "null"
             }
           ],
-          "description": "None when unlimited.",
+          "description": "None when there is no limit.",
           "title": "Remaining"
         },
         "exhausted": {
@@ -6232,6 +6558,72 @@
       "title": "Run",
       "type": "object"
     },
+    "RunApproval": {
+      "additionalProperties": false,
+      "description": "For the visitor who asked: whether one gated action on the run needs an approval now.",
+      "properties": {
+        "action": {
+          "enum": [
+            "start",
+            "resume",
+            "abort",
+            "withdraw"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "needed": {
+          "description": "The action needs an admin's approval and none that can be used exists.",
+          "title": "Needed",
+          "type": "boolean"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Why it needs one, when it does.",
+          "title": "Reason"
+        },
+        "approved_until": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An approval covers the action until then.",
+          "title": "Approved Until"
+        },
+        "latest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The newest request for this action on this run."
+        }
+      },
+      "required": [
+        "action",
+        "needed"
+      ],
+      "title": "RunApproval",
+      "type": "object"
+    },
     "RunControlRequest": {
       "additionalProperties": false,
       "properties": {
@@ -6432,6 +6824,20 @@
           "description": "The launching account has no token quota left; start/resume is refused.",
           "title": "Owner Quota Exhausted",
           "type": "boolean"
+        },
+        "can_control": {
+          "default": false,
+          "description": "Whether the request that asked may act on the run: it brought a session of the account that launched the run or of an admin, or the run's host token. False for a visitor; nothing else about the launcher is said.",
+          "title": "Can Control",
+          "type": "boolean"
+        },
+        "approvals": {
+          "description": "For a visitor who may act on the run: the four actions an admin may have to approve (start, resume, abort, withdraw), each with whether it needs an approval now and the newest request. Empty for a visitor and for an admin, who needs none.",
+          "items": {
+            "$ref": "#/$defs/RunApproval"
+          },
+          "title": "Approvals",
+          "type": "array"
         },
         "notices": {
           "description": "The notices about this run sent by mail since the server started, oldest first. Empty when the server sends no mail.",

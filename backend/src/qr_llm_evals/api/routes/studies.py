@@ -11,7 +11,8 @@ from fastapi.responses import FileResponse
 from qr_llm_evals.analysis import study_module
 from qr_llm_evals.analysis.endpoints import excluded_refs
 from qr_llm_evals.analysis.partial import is_partial_id
-from qr_llm_evals.api.deps import HOST_TOKEN_HEADER, State, host_token_matches
+from qr_llm_evals.api.approvals import require_approval, spend
+from qr_llm_evals.api.deps import State, check_actor, run_actor
 from qr_llm_evals.api.errors import ApiError
 from qr_llm_evals.api.ratelimit import enforce
 from qr_llm_evals.api.routes.run_health import run_counts
@@ -409,24 +410,33 @@ async def withdraw_study_run(
     study_id: str,
     body: WithdrawRequest,
     state: State,
+    authorization: Annotated[str | None, Header()] = None,
     x_host_token: Annotated[str | None, Header()] = None,
 ) -> WithdrawResponse:
+    """Withdraw a run of the study, by the same proofs as any action on a run
+    (:func:`~qr_llm_evals.api.deps.check_actor`): the owner's session, an
+    admin's session, or the run's host token."""
     _study(state, study_id)
-    if not x_host_token:
-        raise ApiError(401, f"{HOST_TOKEN_HEADER} header is required for host actions")
     runs = state.store.list_runs(study_id=study_id)
     if body.run_id is not None:
         runs = [run for run in runs if run.run_id == body.run_id]
         if not runs:
             raise ApiError(404, f"run {body.run_id!r} is not part of study {study_id!r}")
-    authorised = [
-        run for run in runs if host_token_matches(x_host_token.strip(), run.host_token_hash)
+    acting = [
+        (run, actor)
+        for run in runs
+        if (actor := run_actor(state, run, authorization, x_host_token)) is not None
     ]
-    if not authorised:
-        raise ApiError(403, "host token does not match a run in this study")
-    if len(authorised) > 1 and body.run_id is None:
-        raise ApiError(409, "run_id is required because this host token matches multiple runs")
-    run = state.store.withdraw(authorised[0].run_id, body.reason, now=state.clock())
+    if not acting:
+        if not runs:
+            raise ApiError(404, f"study {study_id!r} has no run")
+        check_actor(state, runs[0], authorization, x_host_token)  # raises: 401 or 403
+    if len(acting) > 1:
+        raise ApiError(409, "run_id is required because these credentials match several runs")
+    target, actor = acting[0]
+    approval = require_approval(state, actor, target, "withdraw")
+    run = state.store.withdraw(target.run_id, body.reason, now=state.clock())
+    spend(state, approval)
     live = state.registry.get(run.run_id)
     if live is not None:
         live.bus.emit(

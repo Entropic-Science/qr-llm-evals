@@ -38,12 +38,16 @@ from typing import Any, get_args
 from pydantic import BaseModel
 from pydantic.json_schema import GenerateJsonSchema, models_json_schema
 
+from qr_llm_evals.api.approvals import PILOT_FREE_TOKENS
 from qr_llm_evals.api.registry import TERMINAL_STATES
 from qr_llm_evals.api.schema import (
     AdminUsersResponse,
     AdminUserUpdate,
     AdminUserView,
     AnalyseResponse,
+    ApprovalDecision,
+    ApprovalRequest,
+    ApprovalsResponse,
     AuthResponse,
     CardItemsResponse,
     CardsResponse,
@@ -60,6 +64,7 @@ from qr_llm_evals.api.schema import (
     LinkKeyRequest,
     LoginRequest,
     ModelsResponse,
+    MyRunsResponse,
     PreregRenderRequest,
     PreregRenderResponse,
     ReadinessRequest,
@@ -188,6 +193,10 @@ EXPORTS: tuple[type[BaseModel], ...] = (
     AdminUserUpdate,
     SettleRequest,
     StorageResponse,
+    MyRunsResponse,
+    ApprovalRequest,
+    ApprovalDecision,
+    ApprovalsResponse,
     # designed studies
     EndpointMeta,
     TokenLimit,
@@ -262,6 +271,7 @@ def constants_export() -> dict[str, Any]:
         return [[card, endpoint, test] for (card, endpoint), test in table.items()]
 
     return {
+        "approvals": {"pilot_free_tokens": PILOT_FREE_TOKENS},
         "arm_roles": {
             "quantum_source": arm_roles.QUANTUM_SOURCE,
             "same_route_controls": sorted(arm_roles.SAME_ROUTE_CONTROLS),

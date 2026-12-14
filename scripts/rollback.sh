@@ -44,6 +44,33 @@ as_service() {
     -p ReadWritePaths=/var/lib/qr-llm-evals \
     "$target/.venv/bin/python" "$@"
 }
+# The harness's settings. Read one setting at a time; no value but a path is ever printed.
+ENV_FILE=${ENV_FILE:-/etc/qr-llm-evals/qr-llm-evals.env}
+env_setting() {
+  # The last value of setting $1 in the env file, without surrounding quotes.
+  sed -n "s/^$1=//p" "$ENV_FILE" 2>/dev/null | tail -n 1 |
+    sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/"
+}
+service_can_read() { runuser -u qr-llm-evals -- test -r "$1"; }
+file_mode() { stat -c %a -- "$1"; }
+check_mail_secret() {
+  # With mail on, the service user must read the relay password's file and nobody else
+  # may: the folder 0710 root:qr-llm-evals (pass through, not list), the file 0640
+  # root:qr-llm-evals. Its mode is looked at, never its content (docs/SETUP_GUIDE.md,
+  # "Notices by mail and the box watchdog"). The release's preflight says the same.
+  local enabled file mode fix
+  enabled=$(env_setting QR_EVALS_MAIL_ENABLED | tr '[:upper:]' '[:lower:]')
+  [[ $enabled =~ ^(1|true|yes|on)$ ]] || return 0
+  file=$(env_setting QR_EVALS_SMTP_PASSWORD_FILE)
+  [[ -n $file ]] || fail "QR_EVALS_MAIL_ENABLED=1 needs QR_EVALS_SMTP_PASSWORD_FILE in $ENV_FILE"
+  fix="sudo install -d -o root -g qr-llm-evals -m 0710 /etc/qr-llm-evals;"
+  fix+=" sudo chown root:qr-llm-evals $file && sudo chmod 0640 $file"
+  service_can_read "$file" || fail "the service user qr-llm-evals cannot read the mail" \
+    "password file $file; its folder must be 0710 and the file 0640, root:qr-llm-evals: $fix"
+  mode=$(file_mode "$file")
+  (( (8#$mode & 8#004) == 0 )) || fail "the mail password file $file is readable by" \
+    "everyone (mode $mode): $fix"
+}
 # Strict: a warning (the engine does not answer) refuses too. The unit's own start is
 # the one place that lets a warning pass (infra/qr-llm-evals.service).
 preflight() { as_service "$1" -m qr_llm_evals.preflight; }

@@ -1,5 +1,5 @@
 import type { AdminUsersResponse, StorageResponse, UsageResponse } from "@qr-evals/contracts";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, within, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 import { App } from "../App";
 import { api, ApiError } from "../lib/api";
@@ -39,6 +39,8 @@ beforeEach(() => {
   clearSession();
   vi.spyOn(api, "me").mockImplementation(() => Promise.resolve(getSession()!.user));
   vi.spyOn(api, "storage").mockResolvedValue(storage);
+  vi.spyOn(api, "myRuns").mockResolvedValue({ runs: [] });
+  vi.spyOn(api, "approvals").mockResolvedValue({ approvals: [] });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.pushState({}, "", "/"); });
 
@@ -87,6 +89,25 @@ describe("account page", () => {
   it("asks a signed-out visitor to sign in", async () => {
     await renderAt("/account");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("You are signed out");
+  });
+
+  it("lists the account's runs first, each with its study, state and stops, and links to both", async () => {
+    setSession(authResponse());
+    vi.spyOn(api, "usage").mockResolvedValue(usage);
+    vi.spyOn(api, "myRuns").mockResolvedValue({ runs: [
+      { run_id: "run_new", study_id: "s_thesis", study_title: "Prompt or physics: smoke", kind: "full", state: "paused", created_at: "2026-12-14T09:00:00Z", withdrawn: false, open_stops: 1 },
+      { run_id: "run_old", study_id: "s_old", study_title: null, kind: "pilot", state: "complete", created_at: "2026-12-01T09:00:00Z", withdrawn: true, open_stops: 0 },
+    ] });
+    await renderAt("/account");
+    const table = (await screen.findByRole("heading", { name: "Your runs" })).closest("section")!;
+    const rows = [...table.querySelectorAll("tbody tr")].map((row) => [...row.querySelectorAll("td")].map((cell) => cell.textContent));
+    expect(rows.map((cells) => [cells[0], cells[1], cells[2], cells[4]])).toEqual([
+      ["Prompt or physics: smoke", "full", "pausedstopped by a check", "run_new"],
+      ["s_old", "pilot", "completewithdrawn", "run_old"],
+    ]);
+    expect(within(table).getByRole("link", { name: "run_new" })).toHaveAttribute("href", "/runs/run_new");
+    expect(within(table).getByRole("link", { name: "Prompt or physics: smoke" })).toHaveAttribute("href", "/studies/s_thesis");
+    expect(screen.getByRole("link", { name: "Runs" })).toHaveAttribute("href", "/account#runs");
   });
 
   it("shows the quota and the usage tables", async () => {
@@ -209,12 +230,11 @@ describe("account page", () => {
 describe("admin page", () => {
   const admin = authResponse({ is_admin: true });
   const listing: AdminUsersResponse = {
-    default_token_quota: 2_000_000,
     prices: PRICES,
     disk_free_bytes: 1600 * 1024 ** 3,
     disk_total_bytes: 1900 * 1024 ** 3,
     users: [
-      { user: admin.user, disabled: false, token_quota: null, quota: { limit: 2_000_000, used: 0, remaining: 2_000_000, exhausted: false }, totals: totals(0, 0, 0, 0, 0), outstanding_microusd: 0, storage_bytes: 0 },
+      { user: admin.user, disabled: false, token_quota: null, quota: { limit: null, used: 0, remaining: null, exhausted: false }, totals: totals(0, 0, 0, 0, 0), outstanding_microusd: 0, storage_bytes: 0 },
       { user: { ...admin.user, user_id: "usr_2", username: "bob", is_admin: false, key_name: "bob-key" }, disabled: false, token_quota: 500, quota: { limit: 500, used: 640, remaining: 0, exhausted: true }, totals: totals(8, 1_000_000, 500_000, 0, 0), outstanding_microusd: 60_000_000, storage_bytes: 5 * 1024 ** 2 },
     ],
   };
@@ -251,6 +271,10 @@ describe("admin page", () => {
     await renderAt("/admin");
     expect(await screen.findByRole("rowheader", { name: /bob/ })).toBeInTheDocument();
     expect(screen.getByText("used up")).toBeInTheDocument();
+    // No default budget: an account without a limit an admin set says so, not a number.
+    const alice = screen.getByRole("rowheader", { name: /alice/ }).closest("tr")!;
+    expect(within(alice).getByText("No limit")).toBeInTheDocument();
+    expect(screen.getByText("An account has no token limit unless you set one here. Enter a number of tokens to set a limit; leave it empty for no limit.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Disable alice" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Disable bob" }));
     await waitFor(() => expect(update).toHaveBeenCalledWith("usr_2", { disabled: true }, admin.session_token));
@@ -266,9 +290,11 @@ describe("admin page", () => {
     await waitFor(() => expect(update).toHaveBeenCalledWith("usr_2", { token_quota: null }, admin.session_token));
 
     update.mockClear();
-    fireEvent.change(input, { target: { value: "lots" } });
-    fireEvent.submit(input.closest("form")!);
-    expect(await screen.findByText("Whole number, 0, or empty")).toBeInTheDocument();
+    for (const value of ["lots", "0"]) {
+      fireEvent.change(input, { target: { value } });
+      fireEvent.submit(input.closest("form")!);
+      expect(await screen.findByText("A whole number of at least 1, or empty for no limit")).toBeInTheDocument();
+    }
     expect(update).not.toHaveBeenCalled();
   });
 
@@ -292,6 +318,25 @@ describe("admin page", () => {
     confirm.mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "Mark bob as paid" }));
     await waitFor(() => expect(settle).toHaveBeenCalledWith("usr_2", {}, admin.session_token));
+  });
+
+  it("lists the requests that wait, with their facts, and answers one", async () => {
+    setSession(admin);
+    vi.spyOn(api, "adminUsers").mockResolvedValue(listing);
+    const waiting = { approval_id: "apr_1", action: "start" as const, run_id: "run_big", study_id: "s_1", study_title: "Full study", requester: "taran", note: "the smoke passed", state: "pending" as const, requested_at: "2026-12-14T09:00:00Z", usable: false, estimate_tokens: 10_240_000, stops: [] };
+    vi.spyOn(api, "approvals").mockClear().mockResolvedValue({ approvals: [waiting] });
+    const decide = vi.spyOn(api, "decideApproval").mockResolvedValue({ ...waiting, state: "approved", usable: true });
+    await renderAt("/admin");
+    const section = (await screen.findByRole("heading", { name: "Requests" })).closest("section")!;
+    const item = await within(section).findByText("the smoke passed");
+    const facts = item.closest("li")!;
+    expect(facts).toHaveTextContent("taran");
+    expect(facts).toHaveTextContent("10,240,000 generated tokens");
+    expect(within(facts).getByRole("link", { name: "run_big" })).toHaveAttribute("href", "/runs/run_big");
+    fireEvent.change(within(facts).getByLabelText("Your answer to taran"), { target: { value: " go ahead " } });
+    fireEvent.click(within(facts).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(decide).toHaveBeenCalledWith("apr_1", { decision: "approve", note: "go ahead" }, admin.session_token));
+    expect(await screen.findByRole("link", { name: /Requests/ })).toHaveAttribute("href", "/admin#requests");
   });
 
   it("signs out when an admin change is rejected as unauthenticated", async () => {

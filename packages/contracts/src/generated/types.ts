@@ -64,6 +64,10 @@ export interface Contracts {
   AdminUserUpdate: AdminUserUpdate;
   SettleRequest: SettleRequest;
   StorageResponse: StorageResponse;
+  MyRunsResponse: MyRunsResponse;
+  ApprovalRequest: ApprovalRequest;
+  ApprovalDecision: ApprovalDecision;
+  ApprovalsResponse: ApprovalsResponse;
   EndpointMeta: EndpointMeta;
   TokenLimit: TokenLimit;
   CardItemsResponse: CardItemsResponse;
@@ -1941,6 +1945,14 @@ export interface RunView {
    */
   owner_quota_exhausted?: boolean;
   /**
+   * Whether the request that asked may act on the run: it brought a session of the account that launched the run or of an admin, or the run's host token. False for a visitor; nothing else about the launcher is said.
+   */
+  can_control?: boolean;
+  /**
+   * For a visitor who may act on the run: the four actions an admin may have to approve (start, resume, abort, withdraw), each with whether it needs an approval now and the newest request. Empty for a visitor and for an admin, who needs none.
+   */
+  approvals?: RunApproval[];
+  /**
    * The notices about this run sent by mail since the server started, oldest first. Empty when the server sends no mail.
    */
   notices?: NoticeView[];
@@ -2005,6 +2017,74 @@ export interface PublicRun {
    * How far the engine's count of preempted replies (vllm:num_preemptions_total) moved while this run generated, summed over its sittings. The engine counts every reply, people's too. A count, never a rule: nothing is excluded or generated again for it. Empty when the engine's metrics could not be read.
    */
   engine_preemptions?: number | null;
+}
+/**
+ * For the visitor who asked: whether one gated action on the run needs an approval now.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "RunApproval".
+ */
+export interface RunApproval {
+  action: "start" | "resume" | "abort" | "withdraw";
+  /**
+   * The action needs an admin's approval and none that can be used exists.
+   */
+  needed: boolean;
+  /**
+   * Why it needs one, when it does.
+   */
+  reason?: string | null;
+  /**
+   * An approval covers the action until then.
+   */
+  approved_until?: string | null;
+  /**
+   * The newest request for this action on this run.
+   */
+  latest?: ApprovalView | null;
+}
+/**
+ * A request for an admin's approval and its answer. Served only to the account that
+ * asked and to admins.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "ApprovalView".
+ */
+export interface ApprovalView {
+  approval_id: string;
+  action: "start" | "resume" | "abort" | "withdraw";
+  run_id: string;
+  study_id: string;
+  study_title?: string | null;
+  /**
+   * The username of the account that asked.
+   */
+  requester: string;
+  /**
+   * The reason the user gave, redacted of key shapes.
+   */
+  note: string;
+  state: "pending" | "approved" | "refused" | "cancelled" | "used";
+  requested_at: string;
+  decided_at?: string | null;
+  decision_note?: string | null;
+  /**
+   * Until when an approval can be used (72 hours from it).
+   */
+  expires_at?: string | null;
+  used_at?: string | null;
+  /**
+   * Approved, not used up and not expired, now.
+   */
+  usable: boolean;
+  /**
+   * For a start: the study's estimated generated tokens on the engine.
+   */
+  estimate_tokens?: number | null;
+  /**
+   * For a resume: the stops that were open when it was asked (rule@time).
+   */
+  stops?: string[];
 }
 /**
  * What became of one notice about a run that the server sent, or tried to send, by mail.
@@ -2378,12 +2458,12 @@ export interface UsageResponse {
  */
 export interface QuotaView {
   /**
-   * Lifetime token budget; 0 = unlimited.
+   * Lifetime token budget an admin set; null = no limit.
    */
-  limit: number;
+  limit: number | null;
   used: number;
   /**
-   * None when unlimited.
+   * None when there is no limit.
    */
   remaining: number | null;
   exhausted: boolean;
@@ -2468,7 +2548,7 @@ export interface AdminUserView {
   user: UserView;
   disabled: boolean;
   /**
-   * Per-account override; None = the default.
+   * The account's budget; None = no limit.
    */
   token_quota: number | null;
   quota: QuotaView;
@@ -2484,7 +2564,6 @@ export interface AdminUserView {
  * via the `definition` "AdminUsersResponse".
  */
 export interface AdminUsersResponse {
-  default_token_quota: number;
   prices: PricesView;
   /**
    * Free space on the data volume.
@@ -2501,7 +2580,7 @@ export interface AdminUsersResponse {
  */
 export interface AdminUserUpdate {
   /**
-   * null = back to the default; 0 = unlimited.
+   * A lifetime budget of at least 1, or null for no limit.
    */
   token_quota?: number | null;
   disabled?: boolean | null;
@@ -2537,6 +2616,65 @@ export interface StorageRunView {
   state: string;
   created_at: string;
   size_bytes: number;
+}
+/**
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "MyRunsResponse".
+ */
+export interface MyRunsResponse {
+  /**
+   * Newest first.
+   */
+  runs: MyRunView[];
+}
+/**
+ * One run of the signed-in account, for "Your runs" on the account page.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "MyRunView".
+ */
+export interface MyRunView {
+  run_id: string;
+  study_id: string;
+  /**
+   * None when the frozen study cannot be read.
+   */
+  study_title: string | null;
+  kind: string;
+  state: string;
+  created_at: string;
+  withdrawn?: boolean;
+  /**
+   * Stops by a check or the watchdog that were not resumed yet.
+   */
+  open_stops: number;
+}
+/**
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "ApprovalRequest".
+ */
+export interface ApprovalRequest {
+  run_id: string;
+  action: "start" | "resume" | "abort" | "withdraw";
+  note?: string;
+}
+/**
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "ApprovalDecision".
+ */
+export interface ApprovalDecision {
+  decision: "approve" | "refuse";
+  note?: string;
+}
+/**
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "ApprovalsResponse".
+ */
+export interface ApprovalsResponse {
+  /**
+   * Newest first.
+   */
+  approvals: ApprovalView[];
 }
 /**
  * The registered facts about one (card, endpoint) pair.
