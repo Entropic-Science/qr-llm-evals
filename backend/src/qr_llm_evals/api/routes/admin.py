@@ -110,6 +110,8 @@ async def update_user(
         user = state.accounts.set_quota(user_id, body.token_quota)
     if body.disabled is not None:
         user = state.accounts.set_disabled(user_id, body.disabled)
+        if body.disabled:
+            state.usage.pause_owner(user_id)
     if body.is_admin is not None:
         user = state.accounts.set_admin(user_id, body.is_admin)
     log.info(

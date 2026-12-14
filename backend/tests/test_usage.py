@@ -641,6 +641,23 @@ async def test_disabled_account_cannot_start_and_its_running_run_is_paused(
         await _wait_state(site.c, first["run_id"], {"complete"})
 
 
+async def test_an_admin_who_disables_an_account_pauses_its_running_run_at_once(
+    tmp_path: Path,
+) -> None:
+    async with open_site(site_settings(tmp_path), StubEngine(hold=True)) as site:
+        alice, alice_id = await site.signup()
+        bob, bob_id = await site.signup("bob", KEY_B)
+        site.h.state.accounts.set_admin(alice_id, True)
+        launched = (await site.launch(bob)).json()
+        assert (await site.control(launched, "start")).status_code == 200
+        await site.held(2)  # two replies in flight, none stored: no usage row yet
+        url = f"{API}/admin/users/{bob_id}"
+        assert (await site.c.post(url, json={"disabled": True}, headers=alice)).status_code == 200
+        live = site.h.state.registry.get(launched["run_id"])
+        assert live is not None and live.control.paused is True
+        site.h.engine.stop_holding()
+
+
 async def test_a_ledger_failure_pauses_the_run_instead_of_running_unmetered(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
