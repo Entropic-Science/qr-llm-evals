@@ -106,10 +106,8 @@ prereg/entropy_text.py      the paragraphs of a pre-registration about the draw,
 
 A web test that needs a value of the backend reads a generated contract
 (`packages/contracts/src/generated/constants.json`, the schemas, the
-fixtures), never a `.py` file. One test still reads a sentence of a backend
-source file by its path (`design-components.test.tsx` reads
-`prereg/render.py`), so a move of that sentence can fail the `web` row of the
-gate. Do not add another such read: see "Tests" below.
+fixtures), never a `.py` file. No web test reads a backend source file; do
+not add one: see "Tests" below.
 
 Where the designed-study modules sit:
 

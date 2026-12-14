@@ -1247,7 +1247,10 @@ def design_fixture() -> Config:
             f"{card.id}/{endpoint}": design.ineligible_reason(card, endpoint)
             for card, endpoint in headline
         },
+        "matrix_version": design.MATRIX_VERSION,
         "verdict_rules": [rule.model_dump(mode="json") for rule in design.VERDICT_RULES],
+        # The rows of a plan frozen under decision matrix version 2 (its row 3 a gate).
+        "verdict_rules_v2": [rule.model_dump(mode="json") for rule in design.VERDICT_RULES_V2],
         "inconclusive_reason_text": dict(design.INCONCLUSIVE_REASON_TEXT),
         "cases": [_case(name, shows, config) for name, shows, config in _cases()],
     }

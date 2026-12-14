@@ -278,9 +278,9 @@ export interface RateArgs {
  * Rate `n` prompts for one hypothesis in a family of `m` difference tests.
  *
  * `m_e` is the size of the equivalence family. Only a margin together with a range can earn `sufficient`:
- * without both there is no raw-unit effect to have power for. Below `controlFloor` the hypothesis could only
- * resolve to invalid, so no number of prompts under it is rated above `insufficient` or recommended. A
- * comparison without replicate arms (`arrangements` 1) has no check and no floor for one.
+ * without both there is no raw-unit effect to have power for. `controlFloor` is reported and caps nothing:
+ * below it the check of replicate arms could not have failed, and under decision matrix version 3 that check
+ * decides no verdict. A comparison without replicate arms (`arrangements` 1) has no check and no floor for one.
  *
  * `k_recommended` is the fewest repetitions from `k_default` up to `k_max` at which all the prompts of the
  * eval are enough for the margin. It does not depend on `k` or `n`, so following it does not change it.
@@ -308,7 +308,9 @@ export function rate({
     };
   }
   const controls = m_control >= 1 && relabellings >= 2 ? controlFloor(alpha, m_control, relabellings) : null;
-  const least = controls === null ? floor : Math.max(floor, controls);
+  // The check of replicate arms decides no verdict (decision matrix version 3), so its floor is reported and
+  // caps no rating.
+  const least = floor;
   // A card whose prompts are only known at run time plans zero of them.
   const mde = n >= 1 ? mdeStandardized(n, alpha, m) : null;
   let sd: number | null = null;

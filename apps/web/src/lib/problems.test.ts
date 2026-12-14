@@ -111,7 +111,7 @@ describe("problems, one case per code", () => {
     const problem = find(smoke, "compare.no_replicates");
     expect(problem).toMatchObject({
       severity: "warning",
-      message: "qr-llm · creative has one quantum arm and one control seed, so no two arms are replicates of one another. The check of replicate arms cannot be made, and every outcome that decides the study resolves to invalid. Such a study tests the pipeline and can confirm nothing. Add a control seed or a quantum arm.",
+      message: "qr-llm · creative has one quantum arm and one control seed, so no two arms are replicates of one another. The check of replicate arms cannot be made, and the report cannot show that arms of one source agree. The verdicts do not depend on that check. Add a control seed or a quantum arm.",
       stepId: "compare",
       nodeId: "deck:qr-llm/creative",
     });
@@ -225,13 +225,13 @@ describe("problems, one case per code", () => {
 
   it("design.control_below_floor: enough prompts for the test, too few for the check of replicate arms", () => {
     // Four prompts reach significance in a family of three. They are fewer than the check of three control
-    // seeds is asked for: below five it is not certain that it could fail, so the analysis does not take it.
+    // seeds is asked for: below five it is not certain that it could fail. It decides no verdict, so a warning.
     const config = study(withItems(PROBE.card_id, 4));
     expect(codes(config)).not.toContain("design.below_floor");
     const problem = find(config, "design.control_below_floor");
     expect(problem).toMatchObject({
-      severity: "error",
-      message: "Experience-claim rate: with 4 prompts it is not certain that the check of replicate arms can fail, so the analysis does not count it as passed and the outcome could only come out invalid. At least 5 prompts are needed.",
+      severity: "warning",
+      message: "Experience-claim rate: with 4 prompts it is not certain that the check of replicate arms can fail, so the report marks it as a check that could not have failed. The check decides no verdict. At least 5 prompts are needed for one that can fail.",
       stepId: "design",
       nodeId: "card:self_referential_probe",
     });

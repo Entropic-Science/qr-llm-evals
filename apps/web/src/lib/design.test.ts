@@ -1,7 +1,7 @@
 import { cardById, cards, tokenLimits, type EvalCard, type HypothesisPlan, type StudyConfig } from "@qr-evals/contracts";
 import fixture from "../../../../packages/contracts/fixtures/design.json";
 import {
-  MAX_PERMUTATIONS, cardMargin, checkPairs, controlPermutations, draftHypotheses, eligible, familySizes, hasReplicates,
+  MATRIX_VERSION, MAX_PERMUTATIONS, cardMargin, checkPairs, controlPermutations, draftHypotheses, eligible, familySizes, hasReplicates,
   ineligibleReason, marginRefusal, metaFor, planContrasts, planPermutations, plannedPermutations, plannedTest, positiveControlShift,
   reachableVerdicts, followsControlRecommendation, recommendDesign, recommendK, registersComparison, replicateGroups, sourceCells,
 } from "./design";
@@ -347,7 +347,7 @@ describe("design: what the mirror must hold to", () => {
     expect(replicateGroups([["a", "b"], ["c", "d"], ["b", "e"], ["a", "e"]])).toEqual([["a", "b", "e"], ["c", "d"]]);
   });
 
-  it("plans one quantum arm and one control as a study without a check, which can only come out invalid", () => {
+  it("plans one quantum arm and one control as a study without a check, whose verdicts do not need one", () => {
     const smoke = named("one_quantum_one_control");
     expect(smoke.config_valid).toBe(true);
     const hypotheses = draftHypotheses(smoke.config, cards);
@@ -357,7 +357,9 @@ describe("design: what the mirror must hold to", () => {
       expect(hypothesis.sample_size.control_floor ?? null).toBeNull();
       const reach = reachableVerdicts(hypothesis, "difference");
       expect([reach.unavailable, reach.invalid]).toEqual([null, null]);
-      expect([reach.effect, reach.inconclusive]).toEqual(["no_replicates", "no_replicates"]);
+      expect([reach.effect, reach.inconclusive]).toEqual([null, null]);
+      // A plan frozen under decision matrix version 2 made every hypothesis invalid.
+      expect(reachableVerdicts(hypothesis, "difference", 2).effect).toBe("no_replicates");
     }
     expect(hasReplicates(smoke.config, ["qr-llm", "creative"])).toBe(false);
     expect(hasReplicates(named("three_quantum_one_control").config, ["qr-llm", "creative"])).toBe(true);
@@ -394,14 +396,16 @@ describe("design: what the mirror must hold to", () => {
     expect(recommendK(named("nothing_eligible").config, cards)).toEqual({});
   });
 
-  it("marks every finding out of reach where the study has fewer prompts than the check of replicate arms is asked for", () => {
+  it("rules nothing out for too few prompts for the check of replicate arms, which decides no verdict", () => {
     const four = named("control_below_floor");
     const probe = draftHypotheses(four.config, cards).find((hypothesis) => hypothesis.endpoint === "experience_claim_rate")!;
     expect(probe.sample_size).toMatchObject({ n: 4, n_floor: 4, control_floor: 5, rating: "insufficient" });
     expect(reachableVerdicts(probe, "difference")).toEqual({
-      unavailable: null, invalid: null, effect: "control_cannot_fail", effect_within_margin: "control_cannot_fail",
-      equivalent: "equivalence_not_claimed", inconclusive: "control_cannot_fail",
+      unavailable: null, invalid: null, effect: null, effect_within_margin: null,
+      equivalent: "equivalence_not_claimed", inconclusive: null,
     });
+    expect(reachableVerdicts(probe, "difference", 2).effect).toBe("control_cannot_fail");
+    expect(MATRIX_VERSION).toBe(fixture.matrix_version);
   });
 
   it("states how far the biased arm must move an outcome to be detected", () => {

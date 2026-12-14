@@ -97,14 +97,6 @@ function evidence(hypothesis: HypothesisPlan, m: number, alpha: number, prompts:
   if (size.n < size.n_floor) {
     return { have: `${plural(size.n, "prompt")} cannot reach significance at any effect size.`, need: `At least ${size.n_floor} are needed${short}`, basis };
   }
-  const controlFloor = size.control_floor ?? null;
-  if (controlFloor !== null && size.n < controlFloor) {
-    return {
-      have: `With ${plural(size.n, "prompt")} it is not certain that the check of replicate arms can fail, so the analysis does not count it as passed and the outcome could only come out invalid.`,
-      need: `At least ${controlFloor} are needed${short}`,
-      basis,
-    };
-  }
   // Where the eval has no more prompts, repetitions are the way to make the ones it has enough.
   const kRecommended = size.k_recommended ?? null;
   const byK = size.reachable === false && size.rating !== "sufficient"

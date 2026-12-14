@@ -32,6 +32,8 @@ type Ref = readonly [cardId: string, endpoint: string];
 export const HYPOTHESIS_TESTS: readonly string[] = ["paired_permutation", "ks_two_sample", "mmd_hamming_permutation"];
 /** The only test with a paired difference, and so the only one a margin applies to. */
 export const PAIRED_TEST = "paired_permutation";
+/** The decision matrix a new plan is made under (`MATRIX_VERSION` of `cards/design.py`). */
+export const MATRIX_VERSION = 3;
 /** A study registers at most this many confirmatory endpoints. */
 export const MAX_CONFIRMATORY = 8;
 export const MIN_PERMUTATIONS = 10_000;
@@ -673,16 +675,19 @@ export function draftHypotheses(config: StudyConfig, cards: readonly EvalCard[])
  *
  * What is ruled out is known at registration: a test without a paired difference has no margin, a study that
  * registered no equivalence claim or no positive control cannot return `equivalent`, and too few prompts
- * cannot reach significance at any effect size. A comparison with one arm on each side has no replicate arms
- * to check, and with fewer prompts than the check is asked for (`control_floor`) it could not fail: either way
- * the control gate makes the hypothesis invalid, so no finding is within reach; that is the reason given
- * wherever nothing else rules the verdict out.
+ * cannot reach significance at any effect size. Under decision matrix version 2 only, a comparison with one
+ * arm on each side has no replicate arms to check, and with fewer prompts than the check is asked for
+ * (`control_floor`) it could not fail: either way the control gate (row 3) makes the hypothesis invalid. Under
+ * version 3 the check decides nothing and rules nothing out.
  */
-export function reachableVerdicts(hypothesis: HypothesisPlan, claim: string): Record<Verdict, Unreachable | null> {
+export function reachableVerdicts(
+  hypothesis: HypothesisPlan, claim: string, matrixVersion: number = MATRIX_VERSION,
+): Record<Verdict, Unreachable | null> {
   const size = hypothesis.sample_size;
   const belowFloor = size.basis !== "no_closed_form" && size.n < size.n_floor;
   const controlFloor = size.control_floor ?? null;
-  const noControl: Unreachable | null = hypothesis.negative_controls.length === 0 ? "no_replicates"
+  const noControl: Unreachable | null = matrixVersion !== 2 ? null
+    : hypothesis.negative_controls.length === 0 ? "no_replicates"
     : controlFloor !== null && size.n < controlFloor ? "control_cannot_fail" : null;
   // Why the hypothesis has no margin to test against, if it has none. The reasons come in the order the
   // decision matrix gives them.

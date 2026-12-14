@@ -246,7 +246,7 @@ export function problems(config: WizardStudyConfig, cards: readonly EvalCard[], 
     // Replicate arms are what the negative control checks. They are advised and never demanded: a study without
     // them runs, and a designed one then says in its pre-registration what it cannot conclude.
     if (symmetric && !hasReplicates(config, cell)) {
-      add("compare.no_replicates", "warning", `${cellText(cell)} has one quantum arm and one control seed, so no two arms are replicates of one another. The check of replicate arms cannot be made, and every outcome that decides the study resolves to invalid. Such a study tests the pipeline and can confirm nothing. Add a control seed or a quantum arm.`, node);
+      add("compare.no_replicates", "warning", `${cellText(cell)} has one quantum arm and one control seed, so no two arms are replicates of one another. The check of replicate arms cannot be made, and the report cannot show that arms of one source agree. The verdicts do not depend on that check. Add a control seed or a quantum arm.`, node);
     } else if (!controls.every(seedPairPossible)) {
       add("compare.too_few_seeds", "warning", symmetric
         ? `${cellText(cell)} has one control seed. Its quantum arms are checked against one another, and no two seeds of the control are: a difference that comes from the seed could not be told from the source. Two control seeds are recommended.`
@@ -618,11 +618,11 @@ function design(
         `card:${hypothesis.card_id}`, card !== undefined && card.dataset.items >= size.n_floor ? morePrompts : undefined);
     }
     if (uncontrolled) {
-      add("design.control_below_floor", "error",
-        `${hypothesis.label}: with ${size.n} prompts it is not certain that the check of replicate arms can fail, so the analysis does not count it as passed and the outcome could only come out invalid. At least ${controlFloor} prompts are needed.`,
+      add("design.control_below_floor", "warning",
+        `${hypothesis.label}: with ${size.n} prompts it is not certain that the check of replicate arms can fail, so the report marks it as a check that could not have failed. The check decides no verdict. At least ${controlFloor} prompts are needed for one that can fail.`,
         `card:${hypothesis.card_id}`, card !== undefined && card.dataset.items >= controlFloor ? morePrompts : undefined);
     }
-    if (!below && !uncontrolled && size.rating === "insufficient") {
+    if (!below && size.rating === "insufficient") {
       const [detects, target] = size.mde_raw !== null && hypothesis.margin !== null
         ? [size.mde_raw.toFixed(3), `±${formatG(hypothesis.margin)}`]
         : [`${(size.mde_standardized ?? 0).toFixed(2)} SD`, `${REFERENCE_EFFECT.toFixed(2)} SD`];

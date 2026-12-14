@@ -54,15 +54,11 @@ describe("rate: sample sizes", () => {
     ]);
   });
 
-  it("says of too few prompts for the control what the backend's problem says, not that the control cannot fail", () => {
+  it("rates too few prompts for the control on their power, as the check decides no verdict", () => {
     const probe = rec(named("control_below_floor"), "cards.self_referential_probe.items");
     expect(probe.state).toBe("insufficient");
-    expect(probe.have).toBe("With 4 prompts it is not certain that the check of replicate arms can fail, so the analysis does not count it as passed and the outcome could only come out invalid.");
-    expect(probe.need).toMatch(/^At least 5 are needed/);
-    // The same clause as the problem the backend lists for this study.
-    const message = (fixture.cases as unknown as { name: string; problems: { code: string; message: string }[] }[])
-      .find((item) => item.name === "control_below_floor")!.problems.find((problem) => problem.code === "design.control_below_floor")!.message;
-    expect(message).toContain(probe.have.slice("With 4 prompts ".length, -1));
+    // The sentence of any short sample, not one about the control floor (decision matrix version 3).
+    expect(probe.have).toBe("4 prompts detect ≥ 0.121 at 80% power.");
   });
 
   it("never rates a KS or MMD outcome: PIT and MMD are unknown", () => {
