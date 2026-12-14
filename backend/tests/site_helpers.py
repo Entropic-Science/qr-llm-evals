@@ -6,9 +6,7 @@ settings name two launch keys (alice and bob) in a keys file.
 
 from __future__ import annotations
 
-import asyncio
 import json
-import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -19,7 +17,7 @@ import httpx
 from qr_llm_evals.config import Settings, load_settings
 from qr_llm_evals.keys.verify import sha256_hex
 from stub_engine import StubEngine
-from test_api import API, Harness, _study_dict, _wait_state
+from test_api import API, Harness, _at_rest, _study_dict, _wait_state
 
 KEY_A = "qrk_" + "alice_key_0123456789abcdef"
 KEY_B = "qrk_" + "bob_key_0123456789abcdefgh"
@@ -97,12 +95,7 @@ class Site:
     async def at_rest(self, run_id: str, timeout: float = 15.0) -> None:
         """Wait until no reply of the run is in flight. A run is ``paused`` before the
         replies under way have ended, and a resume is refused until they have."""
-        live = self.h.state.registry.get(run_id)
-        assert live is not None, f"run {run_id} is not live"
-        deadline = time.monotonic() + timeout
-        while not live.at_rest:
-            assert time.monotonic() < deadline, f"run {run_id} still has replies in flight"
-            await asyncio.sleep(0.01)
+        await _at_rest(self.h.state, run_id, timeout)
 
     async def usage(self, auth: dict[str, str]) -> dict[str, Any]:
         resp = await self.c.get(f"{API}/me/usage", headers=auth)
