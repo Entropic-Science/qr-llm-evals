@@ -622,6 +622,10 @@ class Orchestrator:
           (``Run.schedule_version``): its replies so far were sent by a rule
           this harness no longer has, and its pre-registration states that
           rule, so the rest of it cannot be sent under the same one.
+        * The study has a design or a conditioning block and the run recorded
+          another version of the result checks (``Run.checks_version``): its
+          pre-registration states the checks it started under, and its replies
+          would be read by two readers.
 
         Whether there is a report, and how old it may be, is the API's rule.
         The API asks here before it starts the run's thread, and
@@ -654,6 +658,10 @@ class Orchestrator:
         recorded = self.run_record.schedule_version
         if recorded is not None and recorded != schedule.SCHEDULE_VERSION:
             reasons.append(schedule.version_refusal(recorded))
+        checks = self.run_record.checks_version
+        registered = self.study.design is not None or self.study.conditioning is not None
+        if registered and checks is not None and checks != rc.CHECKS_VERSION:
+            reasons.append(rc.checks_version_refusal(checks))
         return reasons
 
     def thin_cards(self) -> list[EvalCard]:

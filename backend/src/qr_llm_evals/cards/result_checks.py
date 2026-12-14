@@ -62,6 +62,19 @@ CHECKS_VERSION = 7
 #: Stored on every judge row. The reader is part of the checks, so one number covers both.
 JUDGE_READER_VERSION = CHECKS_VERSION
 
+
+def checks_version_refusal(recorded: int) -> str:
+    """Why a run of a study with a design or a conditioning block that started under checks
+    version ``recorded`` is not resumed by this harness, as a sentence."""
+    return (
+        f"This run started under version {recorded} of the result checks, and this harness "
+        f"reads and checks replies under version {CHECKS_VERSION}. Its replies so far were "
+        "read by the earlier checks, which its pre-registration states, so the rest cannot be "
+        "read by the same ones: finish it on a release with the same checks, or start the "
+        "study again as a new run."
+    )
+
+
 FlagKind = Literal[
     "empty_output",
     "truncated",
@@ -2162,6 +2175,7 @@ __all__ = [
     "CAUSE_SET_ASIDE",
     "CAUTION_SHARE",
     "CHECKS_VERSION",
+    "checks_version_refusal",
     "COMPLETED_FINISH_REASONS",
     "DISK_MIN_FREE_GIB",
     "EMPTY_OUTPUTS_MIN_ARMS",

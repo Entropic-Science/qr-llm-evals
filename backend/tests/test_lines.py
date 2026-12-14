@@ -667,3 +667,28 @@ def test_a_row_of_a_version_one_run_that_carries_its_card_wait_still_loads(tmp_p
     assert "card_wait_ms" not in row.model_dump(mode="json", exclude_none=True)
     old = GenerationRow.model_validate({**row.model_dump(mode="json"), "card_wait_ms": 412})
     assert old.card_wait_ms == 412
+
+
+def test_a_designed_run_started_under_other_checks_is_refused_and_a_plain_one_is_not(
+    tmp_path: Path,
+) -> None:
+    """Its replies would be read by two readers, and its pre-registration names one (A2-007)."""
+    from qr_llm_evals.cards import result_checks as rc
+
+    def paused_under(config: StudyConfig, name: str) -> Any:
+        rs = h.run_store(tmp_path / name, config)
+        rs.write_run(
+            rs.read_run().model_copy(
+                update={"state": "paused", "checks_version": rc.CHECKS_VERSION - 1}
+            )
+        )
+        return _orchestrator(rs, config, StubEngine(token_log_dir=tmp_path / name / "logs"), 12)
+
+    designed = paused_under(designed_study(), "designed")
+    assert designed.start_refusals() == [rc.checks_version_refusal(rc.CHECKS_VERSION - 1)]
+    with pytest.raises(StartRefused, match="version 6 of the result checks"):
+        designed.run()
+    # A study with neither block registers no checks: it is resumed as it always was.
+    plain = h.study()
+    assert plain.design is None and plain.conditioning is None
+    assert paused_under(plain, "plain").start_refusals() == []

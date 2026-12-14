@@ -74,6 +74,41 @@ def test_a_run_that_is_worked_on_is_named(
     assert said.err.strip() == f"[RUN ] {state}: run_busy (study s_two)"
 
 
+def test_checks_names_the_unfinished_designed_runs_this_release_would_not_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The deploy refuses such a release unless the operator says otherwise (A2-007)."""
+    from qr_llm_evals.cards.result_checks import CHECKS_VERSION
+
+    settings = _settings(tmp_path)
+    old = CHECKS_VERSION - 1
+    for study, config, run, state, version in [
+        ("s_designed", {"design": {}}, "run_waits", "paused", old),
+        ("s_designed", {"design": {}}, "run_done", "complete", old),
+        ("s_designed", {"design": {}}, "run_same", "paused", CHECKS_VERSION),
+        ("s_conditioned", {"design": None, "conditioning": {}}, "run_also", "needs_keys", old),
+        ("s_plain", {"design": None}, "run_plain", "paused", old),
+    ]:
+        run_json = _stored_run(settings, study, run, state)
+        run_json.write_text(
+            json.dumps({"state": state, "checks_version": version}), encoding="utf-8"
+        )
+        (run_json.parents[2] / "study.json").write_text(
+            json.dumps({"config": config}), encoding="utf-8"
+        )
+    monkeypatch.setattr(preflight, "load_settings", lambda: settings)
+    assert preflight.main(["--checks"]) == preflight.EXIT_CHECKS_CHANGE == 4
+    said = capsys.readouterr()
+    assert (
+        said.out.strip()
+        == f"qr-llm-evals checks: 2 would not resume under version {CHECKS_VERSION}"
+    )
+    assert sorted(said.err.strip().splitlines()) == [
+        f"[RUN ] needs_keys under checks {old}: run_also (study s_conditioned)",
+        f"[RUN ] paused under checks {old}: run_waits (study s_designed)",
+    ]
+
+
 def test_the_states_are_the_ones_a_thread_works_in() -> None:
     from typing import get_args
 

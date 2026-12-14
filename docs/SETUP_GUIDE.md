@@ -496,6 +496,16 @@ sudo bash scripts/deploy.sh --force HEAD
 What happens to the run then is in section 6, "When the backend stops during
 a run": the replies in flight get a minute to finish, what is left is cut and
 generated again after the resume.
+
+**A release with other result checks.** A paused run of a study with a design
+or a conditioning block is not resumed under another version of the result
+checks (`CHECKS_VERSION`): its pre-registration states the checks it started
+under, and its replies would be read by two readers. So just before the
+switch the deploy asks the new release (`preflight --checks`) and refuses
+while such a run is unfinished, naming it. Let the run finish on the release
+that started it, or, when it is to be given up and started again as a new
+run, deploy anyway with `--allow-checks-change` (also an option of
+`scripts/release.sh` and `scripts/rollback.sh`).
 To see beforehand whether a deploy would be refused, without changing
 anything:
 

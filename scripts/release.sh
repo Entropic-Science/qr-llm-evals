@@ -10,6 +10,9 @@
 #
 #   --force     with a release or a rollback: restart the backend even while it is
 #               working on a run (scripts/deploy.sh refuses that otherwise)
+#   --allow-checks-change   with a release or a rollback: activate it although a paused
+#               run of a designed study was started under other result checks, which
+#               the release would refuse to resume (scripts/deploy.sh refuses otherwise)
 #   --dry-run   print each command that would change something, and run none of them
 #
 # The web app is built by Cloudflare from the branch `release` (docs/SETUP_GUIDE.md,
@@ -24,7 +27,7 @@ BRANCH=release
 CHECKOUT=/srv/qr-llm-evals
 CARRY=refs/qr-release/carry # a name for the commit inside the bundle; removed again
 DRY=0
-USAGE="usage: bash scripts/release.sh [--force] [--dry-run] [ref | --rollback | --web]"
+USAGE="usage: bash scripts/release.sh [--force] [--allow-checks-change] [--dry-run] [ref | --rollback | --web]"
 
 fail() {
   echo "refusing: $*" >&2
@@ -71,12 +74,13 @@ move_web() {
     "Deployments tab."
 }
 main() {
-  local mode=release force='' ref='' commit at
+  local mode=release force='' checks='' ref='' commit at
   while (($#)); do
     case $1 in
       --rollback) mode=rollback ;;
       --web) mode=web ;;
       --force) force=--force ;;
+      --allow-checks-change) checks=--allow-checks-change ;;
       --dry-run) DRY=1 ;;
       -*) fail "$USAGE" ;;
       *)
@@ -97,7 +101,7 @@ main() {
       [[ -n $(git branch --remotes --list "$REMOTE/*" --contains "$commit") ]] ||
         fail "$commit is on no branch of $REMOTE; push it first"
       carry "$commit"
-      run ssh "$BOX" "cd $CHECKOUT && sudo bash scripts/deploy.sh${force:+ $force} HEAD"
+      run ssh "$BOX" "cd $CHECKOUT && sudo bash scripts/deploy.sh${force:+ $force}${checks:+ $checks} HEAD"
       if [[ $DRY == 1 ]]; then
         at=$commit
       else
@@ -107,7 +111,7 @@ main() {
       fi
       ;;
     rollback)
-      run ssh "$BOX" "cd $CHECKOUT && sudo bash scripts/rollback.sh${force:+ $force}"
+      run ssh "$BOX" "cd $CHECKOUT && sudo bash scripts/rollback.sh${force:+ $force}${checks:+ $checks}"
       at=$(box_commit)
       [[ $DRY != 1 ]] || echo "(the box would then run its previous release, not $at)"
       ;;
