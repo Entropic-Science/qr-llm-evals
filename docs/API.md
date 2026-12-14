@@ -38,7 +38,8 @@ the proof (`via`).
 
 **Admin approval.** `start` above 5,000,000 estimated generated tokens on
 the engine, `resume` of a run that a check or the watchdog stopped (an open
-halt), `abort` and `withdraw` need an admin's approval unless an admin acts
+halt), `abort` of a run that was started (a run still `created` generated
+nothing and is aborted freely) and `withdraw` need an admin's approval unless an admin acts
 (an admin's session, the host token of a run an admin launched, or an
 operator's bare-key run). Without one that can be used the route answers `403`
 with `type: approval_required` and `param` the action, and the run does not

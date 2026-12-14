@@ -220,11 +220,22 @@ async def test_each_stop_needs_its_own_approval_to_resume_even_on_a_small_run(
     assert _refusal(await site.control(launched, "resume", alice))[1] == "approval_required"
 
 
-async def test_abort_and_withdraw_need_an_approval_each_time(site: Site) -> None:
+async def test_abort_of_a_run_that_generated_and_withdraw_need_an_approval_each_time(
+    site: Site,
+) -> None:
     alice, bob = await _people(site)
+    # A run that was never started generated nothing: its abort needs no one (AUDIT-2 A2-016).
+    never = await _launched(site, alice, config=_study_dict(title="The wrong file"))
+    assert (await site.control(never, "abort", alice)).status_code == 200
     launched = await _launched(site, alice)
     run_id, study_id = launched["run_id"], launched["study_id"]
     withdraw = f"{API}/studies/{study_id}/withdraw"
+    site.h.engine.hold = True
+    assert (await site.control(launched, "start", alice)).status_code == 200
+    await site.held(2)
+    assert (await site.control(launched, "pause", alice)).status_code == 200
+    site.h.engine.release_all()
+    await _wait_state(site.c, run_id, {"paused"})
 
     assert _refusal(await site.control(launched, "abort", alice))[1] == "approval_required"
     refused = await site.c.post(withdraw, json={"reason": "wrong study"}, headers=alice)
@@ -258,7 +269,7 @@ async def test_a_note_is_stored_redacted_and_the_open_run_record_names_no_reques
     alice, _ = await _people(site)
     launched = await _launched(site, alice)
     key = "sk-ant-" + "api03-pasted-into-a-note-0123456789"
-    asked = await _ask(site, alice, launched["run_id"], "abort", note=f"my key is {key}")
+    asked = await _ask(site, alice, launched["run_id"], "withdraw", note=f"my key is {key}")
     assert asked.json()["note"] == f"my key is {REDACTED}"
     stored = site.h.state.approvals.get(asked.json()["approval_id"])
     assert stored.note == f"my key is {REDACTED}"
@@ -266,8 +277,11 @@ async def test_a_note_is_stored_redacted_and_the_open_run_record_names_no_reques
     visitor = (await site.c.get(f"{API}/runs/{launched['run_id']}")).json()
     assert visitor["approvals"] == [] and "alice" not in str(visitor)
     owner = (await site.c.get(f"{API}/runs/{launched['run_id']}", headers=alice)).json()
+    withdraw = next(row for row in owner["approvals"] if row["action"] == "withdraw")
+    assert (withdraw["needed"], withdraw["latest"]["state"]) == (True, "pending")
+    # The abort of this never-started run needs nothing.
     abort = next(row for row in owner["approvals"] if row["action"] == "abort")
-    assert (abort["needed"], abort["latest"]["state"]) == (True, "pending")
+    assert (abort["needed"], abort["latest"]) == (False, None)
 
 
 async def test_requests_and_answers_survive_a_restart(tmp_path: Path) -> None:
@@ -275,7 +289,7 @@ async def test_requests_and_answers_survive_a_restart(tmp_path: Path) -> None:
     async with open_site(settings, StubEngine()) as first:
         alice, bob = await _people(first)
         launched = await _launched(first, alice)
-        approval_id = await _approved(first, alice, bob, launched["run_id"], "abort")
+        approval_id = await _approved(first, alice, bob, launched["run_id"], "withdraw")
     async with open_site(settings, StubEngine()) as second:
         login = await second.c.post(
             f"{API}/auth/login", json={"username": "alice", "password": "correct horse battery"}
@@ -283,7 +297,9 @@ async def test_requests_and_answers_survive_a_restart(tmp_path: Path) -> None:
         again = {"Authorization": f"Bearer {login.json()['session_token']}"}
         listed = (await second.c.get(f"{API}/approvals", headers=again)).json()["approvals"]
         assert [(a["approval_id"], a["state"]) for a in listed] == [(approval_id, "approved")]
-        assert (await second.control(launched, "abort", again)).status_code == 200
+        withdraw = f"{API}/studies/{launched['study_id']}/withdraw"
+        done = await second.c.post(withdraw, json={"reason": "wrong study"}, headers=again)
+        assert done.status_code == 200, done.text
 
 
 async def test_an_unused_resume_approval_does_not_cover_a_later_stop(site: Site) -> None:

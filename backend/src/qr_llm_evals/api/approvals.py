@@ -45,7 +45,9 @@ REASONS: dict[ApprovalAction, str] = {
         "a check or the watchdog stopped this run, so resuming it needs an admin's "
         "approval each time"
     ),
-    "abort": "aborting a run ends it for good, so it needs an admin's approval",
+    "abort": (
+        "aborting a run that has generated ends it for good, so it needs an admin's approval"
+    ),
     "withdraw": "withdrawing a run from its study needs an admin's approval",
 }
 
@@ -73,7 +75,11 @@ def needs_approval(state: AppState, run: Run, action: str) -> bool:
         return estimated_tokens(state, study) > PILOT_FREE_TOKENS
     if action == "resume":
         return bool(run.open_halts())
-    return action in ("abort", "withdraw")
+    if action == "abort":
+        # A run that was never started generated nothing: aborting it loses no
+        # paid-for reply and frees the launch it holds (AUDIT-2 A2-016, D2).
+        return run.state != "created"
+    return action == "withdraw"
 
 
 def usable_approval(
