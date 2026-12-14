@@ -763,6 +763,23 @@ def test_the_pilot_unit_runs_one_named_release_and_cannot_be_enabled() -> None:
     assert "/current" not in service_lines and "qr-llm-evals.env" not in service_lines
 
 
+def test_the_pilot_settings_are_the_services_with_four_lines_appended() -> None:
+    """Audit A2-028: a hand-edited copy could keep port 8830. The guide appends the
+    template to the service's file, and the later line wins."""
+    from qr_llm_evals.config import load_settings
+
+    service = read("infra/qr-llm-evals.env.example")
+    pilot = read("infra/qr-llm-evals-pilot.env.example")
+    env: dict[str, str] = {}
+    for line in [*service.splitlines(), *pilot.splitlines()]:
+        if line and not line.startswith("#") and "=" in line:
+            name, value = line.split("=", 1)
+            env[name] = value
+    settings = load_settings(env)
+    assert (settings.bind_port, settings.data_dir) == (8831, "/var/lib/qr-llm-evals-pilot/data")
+    assert settings.cors_origins == ("http://localhost:5173",)
+
+
 def test_the_pilot_web_script_and_the_guide_name_the_same_two_commands() -> None:
     result = subprocess.run(
         [bash_binary(), "scripts/pilot-web.sh", "--dry-run"],
@@ -780,7 +797,9 @@ def test_the_pilot_web_script_and_the_guide_name_the_same_two_commands() -> None
     guide = read("docs/SETUP_GUIDE.md")
     assert "`ssh -N -L 8831:127.0.0.1:8831 qr`" in guide
     assert "`VITE_API_BASE=http://localhost:8831 pnpm --filter @qr-evals/web dev`" in guide
-    assert "QR_EVALS_CORS_ORIGINS=http://localhost:5173" in guide
+    assert "QR_EVALS_CORS_ORIGINS=http://localhost:5173" in read(
+        "infra/qr-llm-evals-pilot.env.example"
+    )
     # Both processes are stopped whichever ends first.
     script = read("scripts/pilot-web.sh")
     assert "trap stop EXIT INT TERM" in script

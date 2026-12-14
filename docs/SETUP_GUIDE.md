@@ -669,19 +669,17 @@ time, and the shared cards", section 6). Before a run starts on either, ask
 both: `python -m qr_llm_evals.preflight --runs` under each one's environment.
 
 1. **On the box, start the instance from a release folder.** Its settings are
-   a copy of the service's with four changes; the unit is a template whose
+   the service's with the four lines of `infra/qr-llm-evals-pilot.env.example`
+   appended (port 8831, its own data root, the web app's origin on the
+   operator's machine; the later line wins); the unit is a template whose
    instance name is the release folder (never `current`, which moves at the
    next deploy), and it has no `[Install]` section, so it never starts by
    itself:
 
    ```bash
-   sudo cp -a /etc/qr-llm-evals/qr-llm-evals.env /etc/qr-llm-evals/pilot.env
-   sudoedit /etc/qr-llm-evals/pilot.env
-   #   QR_EVALS_BIND_PORT=8831
-   #   QR_EVALS_DATA_DIR=/var/lib/qr-llm-evals-pilot/data
-   #   QR_EVALS_CORS_ORIGINS=http://localhost:5173
-   #   QR_EVALS_PUBLIC_URL=http://localhost:5173
-   #   QR_EVALS_GENERATION_LOCK stays as copied: both instances lock the same file
+   sudo sh -c 'cat /etc/qr-llm-evals/qr-llm-evals.env      /opt/qr-llm-evals/current/infra/qr-llm-evals-pilot.env.example      > /etc/qr-llm-evals/pilot.env'
+   sudo chown root:qr-llm-evals /etc/qr-llm-evals/pilot.env
+   sudo chmod 0640 /etc/qr-llm-evals/pilot.env
    sudo ln -sf /opt/qr-llm-evals/current/infra/qr-llm-evals-pilot@.service /etc/systemd/system/
    sudo systemctl daemon-reload
    ls /opt/qr-llm-evals/releases/              # pick the folder of the commit to try
