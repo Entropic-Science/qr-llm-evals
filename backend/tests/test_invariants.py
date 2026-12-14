@@ -28,16 +28,16 @@ import pytest
 import zstandard
 
 import test_api_studies
+
+# The app with its stub engine and stub judge. It lives in ``test_api.py`` for now; the names
+# are stable because five test modules import them.
+from api_helpers import ANTHROPIC_SECRET, API, GOOD_KEY, Harness, _study_dict, _wait_state
 from qr_llm_evals.cards import result_checks as rc
 from qr_llm_evals.config import Settings, load_settings
 from qr_llm_evals.keys.verify import sha256_hex
 from qr_llm_evals.models.envelope import SampleContext, build_envelope
 from qr_llm_evals.models.schema import Arm, Conditioning, Source
 from qr_llm_evals.store.schema import TaintKind
-
-# The app with its stub engine and stub judge. It lives in ``test_api.py`` for now; the names
-# are stable because five test modules import them.
-from test_api import ANTHROPIC_SECRET, API, GOOD_KEY, Harness, _study_dict, _wait_state
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "qr_llm_evals"
 

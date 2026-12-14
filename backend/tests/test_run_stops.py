@@ -1265,7 +1265,7 @@ def test_a_host_resume_of_a_live_run_stamps_nothing_and_builds_nothing(tmp_path:
 
     first = datetime(2026, 9, 14, 13, 0, tzinfo=UTC)
     ticks = iter([first] + [datetime(2026, 9, 14, 14, 0, tzinfo=UTC)] * 10_000)
-    engine = StubEngine(chunk_delay_s=0.02)
+    engine = StubEngine()
     engine.on_request = lambda body: live.control.pause() if len(engine.requests) == 2 else None
     live.resume(_factory(config, cards, engine, built=built, clock=lambda: next(ticks)))
     _wait(lambda: len(engine.requests) >= 2 and live.read().state == "paused")

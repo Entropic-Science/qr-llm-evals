@@ -13,9 +13,8 @@ import asyncio
 import json
 import logging
 import os
-import time
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +22,19 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
+from api_helpers import (
+    ANTHROPIC_SECRET,
+    API,
+    FIXTURES,
+    GOOD_KEY,
+    NOW,
+    Harness,
+    _assert_envelope,
+    _at_rest,
+    _auth,
+    _study_dict,
+    _wait_state,
+)
 from qr_llm_evals import logging_utils, preflight
 from qr_llm_evals.analysis.decisions import non_confirmatory_reason
 from qr_llm_evals.api import create_app
@@ -45,7 +57,7 @@ from qr_llm_evals.logging_utils import REDACTED, SecretFilter, _clear_registry_f
 from qr_llm_evals.models.schema import UNCONFIRMED_MARK, StudyConfig
 from qr_llm_evals.readiness.gate import READINESS_MAX_AGE
 from qr_llm_evals.runner import NullEventSink, Orchestrator, RunControl, RunnerConfig
-from qr_llm_evals.runner.events import EventSink, RunEvent
+from qr_llm_evals.runner.events import RunEvent
 from qr_llm_evals.store import Run, Store
 from qr_llm_evals.store.schema import (
     SERVER_ONLY_RUN_FIELDS,
@@ -57,42 +69,11 @@ from qr_llm_evals.store.store import RunStore
 from readiness_helpers import StubReadiness, passing_report
 from stub_engine import StubEngine, StubJudge
 
-FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
 CONTRACT_FIXTURES = Path(__file__).resolve().parents[2] / "packages" / "contracts" / "fixtures"
-NOW = datetime(2026, 9, 14, 12, 0, tzinfo=UTC)
-GOOD_KEY = "qrk_" + "good_key_0123456789abcdef"
 BAD_KEY = "qrk_" + "not_in_the_file_0123456789"
-ANTHROPIC_SECRET = "sk-ant-" + "api03-supersecret-0123456789"
-API = "/api"
 
 
 # ── fixtures ─────────────────────────────────────────────────────────────────
-
-
-def _study_dict(**overrides: Any) -> dict[str, Any]:
-    model = {"id": "qr-llm", "family": "qr_llm", "provider": "qr_server", "served_name": "qr-llm"}
-    base: dict[str, Any] = {
-        "title": "API test study",
-        "authors": ["Entropic Science"],
-        "contact": "hello@entropic.science",
-        "created_at": NOW.isoformat(),
-        "models": [model],
-        "arms": [
-            {"id": "qrng", "model": "qr-llm", "sampling": "creative", "source": "qrng"},
-            {
-                "id": "prng_seed_7",
-                "model": "qr-llm",
-                "sampling": "creative",
-                "source": "prng_seeded",
-                "study_seed": 7,
-            },
-        ],
-        "cards": [{"card_id": "stub_free"}],
-        "judge": {"model": "claude-sonnet-4-6"},
-        "narrative_model": model,
-    }
-    base.update(overrides)
-    return base
 
 
 @pytest.fixture
@@ -123,67 +104,6 @@ def settings(tmp_path: Path, keys_file: Path) -> Settings:
     )
 
 
-class Harness:
-    """One app + the stub services behind it."""
-
-    def __init__(self, settings: Settings, *, engine: StubEngine | None = None, **app: Any) -> None:
-        """``app`` goes to ``create_app`` (a ``readiness_checker``, for one)."""
-        self.settings = settings
-        self.engine = engine or StubEngine()
-        assert settings.token_log_dir is not None
-        self.engine.token_log_dir = Path(settings.token_log_dir)
-        # The readiness check has an engine of its own, so that ``engine.requests``
-        # holds what the run generated and nothing else.
-        self.readiness_engine = StubEngine(token_log_dir=Path(settings.token_log_dir))
-        self.judge = StubJudge()
-        self.store = Store(settings.data_dir)
-        self.app: FastAPI = create_app(
-            settings,
-            store=self.store,
-            verifier=FileKeyVerifier(settings.keys_file),
-            cards=load_cards(FIXTURES / "evals"),
-            orchestrator_factory=self.factory,
-            limiter=TokenBucketLimiter(rate_per_s=1000.0, burst=1000),
-            engine_transport=httpx.MockTransport(self._engine_health),
-            readiness_transport=self.readiness_engine.transport,
-            judge_transport=self.judge.transport,
-            repo_root=FIXTURES,
-            **app,
-        )
-
-    @property
-    def state(self) -> AppState:
-        state: AppState = self.app.state.qr
-        return state
-
-    def _engine_health(self, request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"status": "ok"})
-
-    def factory(
-        self, run_store: RunStore, secrets: SecretBag, control: RunControl, sink: EventSink
-    ) -> Orchestrator:
-        run = run_store.read_run()
-        study = self.store.load_study(run.study_id)
-        return Orchestrator(
-            study,
-            load_cards(FIXTURES / "evals"),
-            run_store,
-            RunnerConfig(
-                vllm_origin="http://stub",
-                max_inflight=2,
-                repo_root=FIXTURES,
-                token_log_dir=self.settings.token_log_dir,
-            ),
-            secrets=secrets,
-            sink=sink,
-            control=control,
-            transport=self.engine.transport,
-            judge_transport=self.judge.transport,
-            clock=lambda: NOW,
-            perf=lambda: 0.0,
-        )
-
-
 @pytest.fixture
 async def harness(settings: Settings) -> AsyncIterator[Harness]:
     h = Harness(settings)
@@ -198,10 +118,6 @@ async def client(harness: Harness) -> AsyncIterator[httpx.AsyncClient]:
         yield c
 
 
-def _auth(key: str = GOOD_KEY) -> dict[str, str]:
-    return {"Authorization": f"Bearer {key}"}
-
-
 async def _launch(
     client: httpx.AsyncClient, *, keys: dict[str, str] | None = None, **body: Any
 ) -> dict[str, Any]:
@@ -212,42 +128,6 @@ async def _launch(
     assert resp.status_code == 201, resp.text
     data: dict[str, Any] = resp.json()
     return data
-
-
-async def _at_rest(state: AppState, run_id: str, timeout: float = 15.0) -> None:
-    """Wait until no reply of the run is in flight. A run is ``paused`` before the replies
-    under way have ended, and a resume is refused until they have (``check_at_rest``)."""
-    live = state.registry.get(run_id)
-    assert live is not None, f"run {run_id} is not live"
-    deadline = time.monotonic() + timeout
-    while not live.at_rest:
-        assert time.monotonic() < deadline, f"run {run_id} still has replies in flight"
-        await asyncio.sleep(0.01)
-
-
-async def _wait_state(
-    client: httpx.AsyncClient, run_id: str, wanted: set[str], timeout: float = 15.0
-) -> dict[str, Any]:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        view = (await client.get(f"{API}/runs/{run_id}")).json()
-        if view["run"]["state"] in wanted:
-            return view
-        await asyncio.sleep(0.02)
-    raise AssertionError(f"run {run_id} never reached {wanted}")
-
-
-def _assert_envelope(resp: httpx.Response, status: int, type_: str | None = None) -> dict[str, Any]:
-    assert resp.status_code == status, resp.text
-    body = resp.json()
-    assert set(body) == {"error"}
-    err = body["error"]
-    assert set(err) == {"message", "type", "param", "code"}
-    assert err["code"] == status
-    if type_:
-        assert err["type"] == type_
-    assert isinstance(err["message"], str) and err["message"]
-    return dict(err)
 
 
 # ── open routes ───────────────────────────────────────────────────────────────
@@ -1182,26 +1062,26 @@ async def test_missing_judge_key_parks_run_in_needs_keys_then_resumes(
 
 
 async def test_pause_and_resume_via_control(client: httpx.AsyncClient, settings: Settings) -> None:
-    h = Harness(settings, engine=StubEngine(chunk_delay_s=0.01))
+    h = Harness(settings, engine=StubEngine(hold=True))
     async with h.app.router.lifespan_context(h.app):
         transport = httpx.ASGITransport(app=h.app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
             launched = await _launch(c, keys={"anthropic": ANTHROPIC_SECRET})
             run_id, host = launched["run_id"], {"X-Host-Token": launched["host_token"]}
             await c.post(f"{API}/runs/{run_id}/control", json={"action": "start"}, headers=host)
-            await _wait_state(c, run_id, {"running"})
+            await asyncio.to_thread(h.engine.wait_held, 1)
             paused = await c.post(
                 f"{API}/runs/{run_id}/control", json={"action": "pause"}, headers=host
             )
             assert paused.status_code == 200
-            view = await _wait_state(c, run_id, {"paused", "complete"})
-            if view["run"]["state"] == "paused":
-                assert view["control_state"] == "paused"
-                await _at_rest(h.state, run_id)
-                resumed = await c.post(
-                    f"{API}/runs/{run_id}/control", json={"action": "resume"}, headers=host
-                )
-                assert resumed.status_code == 200
+            h.engine.stop_holding()
+            view = await _wait_state(c, run_id, {"paused"})
+            assert view["control_state"] == "paused"
+            await _at_rest(h.state, run_id)
+            resumed = await c.post(
+                f"{API}/runs/{run_id}/control", json={"action": "resume"}, headers=host
+            )
+            assert resumed.status_code == 200
             await _wait_state(c, run_id, {"complete"})
 
 
@@ -1692,7 +1572,7 @@ async def test_what_a_host_does_during_a_run_is_still_in_its_record_afterwards(
 ) -> None:
     """The orchestrator used to write the record it read at its start, so a withdrawal or
     a key supplied while it ran was undone at its next state change."""
-    harness = Harness(settings, engine=StubEngine(chunk_delay_s=0.01))
+    harness = Harness(settings, engine=StubEngine(hold=True))
     async with (
         harness.app.router.lifespan_context(harness.app),
         httpx.AsyncClient(
@@ -1702,7 +1582,7 @@ async def test_what_a_host_does_during_a_run_is_still_in_its_record_afterwards(
         launched = await _launch(c)
         run_id, host = launched["run_id"], {"X-Host-Token": launched["host_token"]}
         await c.post(f"{API}/runs/{run_id}/control", json={"action": "start"}, headers=host)
-        await _wait_state(c, run_id, {"running"})
+        await asyncio.to_thread(harness.engine.wait_held, 1)
         live = harness.state.registry.get(run_id)
         assert live is not None and live.thread_alive
         withdrawn = await c.post(
@@ -1718,6 +1598,7 @@ async def test_what_a_host_does_during_a_run_is_still_in_its_record_afterwards(
         )
         assert supplied.status_code == 200, supplied.text
         assert live.thread_alive  # both happened while the run was executing
+        harness.engine.stop_holding()
         await _wait_state(c, run_id, {"complete"})
         stored = harness.store.find_run(run_id)
         assert stored is not None
@@ -1819,16 +1700,18 @@ async def test_a_shutdown_mid_run_leaves_the_run_resumable_and_nothing_is_lost(
 ) -> None:
     """A deploy or a reboot during generation: the run is paused, never aborted, and the
     next backend finishes it with every sample generated exactly once."""
-    first = Harness(settings, engine=StubEngine(chunk_delay_s=0.02))
+    first = Harness(settings, engine=StubEngine(hold=True))
     async with first.app.router.lifespan_context(first.app):
         transport = httpx.ASGITransport(app=first.app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
             launched = await _launch(c)
             run_id, host = launched["run_id"], {"X-Host-Token": launched["host_token"]}
             await c.post(f"{API}/runs/{run_id}/control", json={"action": "start"}, headers=host)
-            await _wait_state(c, run_id, {"running"})
-            while not first.engine.requests:
-                await asyncio.sleep(0.005)
+            await asyncio.to_thread(first.engine.wait_held, 1)
+            live = first.state.registry.get(run_id)
+            assert live is not None
+            # The shutdown closes the streams; the held reply sees it when it goes on.
+            first.engine.release_when(lambda: live.control.aborted)
     # The lifespan has ended: that was the shutdown, in the middle of generation.
     stored = first.store.find_run(run_id)
     assert stored is not None
@@ -1868,15 +1751,16 @@ async def test_a_shutdown_mid_run_leaves_the_run_resumable_and_nothing_is_lost(
 
 
 async def test_a_host_abort_stays_an_abort_through_a_shutdown(settings: Settings) -> None:
-    harness = Harness(settings, engine=StubEngine(chunk_delay_s=0.02))
+    harness = Harness(settings, engine=StubEngine(hold=True))
     async with harness.app.router.lifespan_context(harness.app):
         transport = httpx.ASGITransport(app=harness.app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
             launched = await _launch(c)
             run_id, host = launched["run_id"], {"X-Host-Token": launched["host_token"]}
             await c.post(f"{API}/runs/{run_id}/control", json={"action": "start"}, headers=host)
-            await _wait_state(c, run_id, {"running"})
+            await asyncio.to_thread(harness.engine.wait_held, 1)
             await c.post(f"{API}/runs/{run_id}/control", json={"action": "abort"}, headers=host)
+            harness.engine.stop_holding()
     stored = harness.store.find_run(run_id)
     assert stored is not None and stored.read_run().state == "aborted"
 

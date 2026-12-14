@@ -27,55 +27,15 @@ from qr_llm_evals.models.envelope import SampleContext
 from qr_llm_evals.models.schema import CardSelection, StudyConfig
 from qr_llm_evals.runner import ListEventSink, RunControl, RunnerConfig, StartRefused
 from qr_llm_evals.store import GenerationRow, RunStore
+from runner_helpers import CONTROL, QUANTUM, designed_study
 from stub_engine import StubEngine
 
-QUANTUM = "quantum_grpc"
-CONTROL = "qbert_prng_uniform"
-MODEL = {"id": "qr-llm", "family": "qr_llm", "provider": "qr_server", "served_name": "qr-llm"}
 #: Samples of one arm on the stub card: 2 prompts, 2 repetitions, 3 told cells.
 PER_ARM = 12
 
 
 def _now() -> datetime:
     return datetime.now(UTC)
-
-
-def designed_study(quantum: int = 3, seeds: tuple[int, ...] = (1, 7, 42)) -> StudyConfig:
-    """The study this is built for: ``quantum`` quantum arms and a same-route control per seed."""
-    arms: list[dict[str, Any]] = [
-        {
-            "id": f"qrng_{chr(ord('a') + i)}",
-            "model": "qr-llm",
-            "sampling": "creative",
-            "source": "qrng",
-        }
-        for i in range(quantum)
-    ]
-    arms += [
-        {
-            "id": f"prng_uniform_{seed}",
-            "model": "qr-llm",
-            "sampling": "creative",
-            "source": "prng_uniform",
-            "study_seed": seed,
-        }
-        for seed in seeds
-    ]
-    return StudyConfig.model_validate(
-        {
-            "title": "Two lines test study",
-            "authors": ["Entropic Science"],
-            "contact": "hello@entropic.science",
-            "created_at": h.NOW.isoformat(),
-            "models": [MODEL],
-            "arms": arms,
-            "seeds": list(seeds) or [1],
-            "cards": [{"card_id": h.CARD}],
-            "judge": {"model": "claude-sonnet-4-6"},
-            "narrative_model": MODEL,
-            "conditioning": {"mode": "aes128"},
-        }
-    )
 
 
 def _runner(log_dir: Path, max_inflight: int, **over: Any) -> RunnerConfig:
@@ -337,7 +297,10 @@ def test_quantum_replies_never_have_more_than_half_of_the_limit(
 ) -> None:
     config = designed_study(quantum=quantum, seeds=(1, 7, 42)[:controls])
     rs = h.run_store(tmp_path / "data", config)
-    engine = StubEngine(chunk_delay_s=0.03, token_log_dir=tmp_path / "logs")
+    half = limit // 2
+    streams = half + (limit - half if controls else 0)
+    # The first replies of every stream wait for each other: all are in flight together once.
+    engine = StubEngine(together=streams, token_log_dir=tmp_path / "logs")
     orch = _orchestrator(rs, config, engine, limit)
     # Long and short replies on both lines: every third sample stands still for a while.
     lines = _lines(orch)
@@ -351,7 +314,6 @@ def test_quantum_replies_never_have_more_than_half_of_the_limit(
     assert run.state == "complete" and run.schedule_version == 2
     assert len(engine.requests) == PER_ARM * (quantum + controls)
 
-    half = limit // 2
     # Never more than half, at any moment, and the whole half was in use.
     assert engine.peak_open[QUANTUM] == half
     assert engine.peak_open[CONTROL] == (limit - half if controls else 0)
@@ -380,7 +342,7 @@ def test_more_than_two_quantum_replies_are_in_flight_when_the_limit_allows_it(
     """Version 1 held the quantum arms to two replies, one for each card."""
     config = designed_study()
     rs = h.run_store(tmp_path / "data", config)
-    engine = StubEngine(chunk_delay_s=0.05, token_log_dir=tmp_path / "logs")
+    engine = StubEngine(together=16, token_log_dir=tmp_path / "logs")
     assert _orchestrator(rs, config, engine, 16).run().state == "complete"
     assert engine.peak_open[QUANTUM] == 8 > 2
     assert engine.peak_open[CONTROL] == 8
@@ -390,7 +352,7 @@ def test_a_study_without_a_quantum_arm_uses_every_stream_for_its_one_line(tmp_pa
     config = h.study(seeded=3)
     config = config.model_copy(update={"arms": config.arms[1:]})
     rs = h.run_store(tmp_path / "data", config)
-    engine = StubEngine(chunk_delay_s=0.05)
+    engine = StubEngine(together=6)
     orch = h.orchestrator(
         rs,
         config,
@@ -537,7 +499,7 @@ def test_an_eval_that_runs_through_inspect_keeps_quantum_replies_to_half_of_the_
     card = h.card(judged=False).model_copy(update={"id": "stub_inspect", "engine": "inspect"})
     config = designed_study().model_copy(update={"cards": [CardSelection(card_id=card.id)]})
     rs = h.run_store(tmp_path / "data", config)
-    engine = StubEngine(chunk_delay_s=0.05, token_log_dir=tmp_path / "logs")
+    engine = StubEngine(together=4, token_log_dir=tmp_path / "logs")
     orch = _orchestrator(
         rs, config, engine, 4, cards={card.id: card}, inspect_executor=_inspect_executor
     )
@@ -564,32 +526,33 @@ def test_a_pause_lets_the_replies_in_flight_finish_and_leaves_nothing_on_the_eng
     config = designed_study()
     rs = h.run_store(tmp_path / "data", config)
     control = RunControl()
-    engine = StubEngine(chunk_delay_s=0.03, token_log_dir=tmp_path / "logs")
+    engine = StubEngine(hold=True, token_log_dir=tmp_path / "logs")
+    sent_while_paused: list[str] = []
 
-    def pause_on_the_first(body: dict[str, Any]) -> None:
-        if len(engine.requests) == 1:
-            control.pause()
+    def no_request_once_paused(body: dict[str, Any]) -> None:
+        if rs.read_run().state == "paused":
+            sent_while_paused.append(str(body["request_id"]))
 
-    engine.on_request = pause_on_the_first
+    engine.on_request = no_request_once_paused
     orch = _orchestrator(rs, config, engine, 12, control=control)
     thread, result = _run_in_thread(orch)
-    deadline = time.monotonic() + 180  # a bound for a failure; a busy machine is slow
-    while rs.read_run().state != "paused" or not control.quiet:
-        assert time.monotonic() < deadline, "the run did not come to rest under the pause"
-        time.sleep(0.01)
-    sent = len(engine.requests)
-    # What was sent before the pause was seen finished; a stream holds one sample at most.
-    assert 1 <= sent <= 12
-    time.sleep(0.4)
-    assert len(engine.requests) == sent, "a paused run sends nothing"
+    engine.wait_held(12)
+    control.pause()
+    # Every stream holds a reply: the run is pausing, not paused.
+    assert rs.read_run().state == "running" and not control.quiet
+    engine.stop_holding()
+    h.wait_for(lambda: rs.read_run().state == "paused", "the run did not come to rest")
     assert control.quiet and control.in_flight_count == 0
     assert sum(engine.open_now.values()) == 0
+    # What was in flight finished and is stored; nothing was sent after it.
+    assert len(engine.requests) == 12
     done = [row for row in _rows(rs, config) if row.finish_reason in ("stop", "length")]
-    assert len(done) == sent
+    assert len(done) == 12
     control.resume()
     thread.join(timeout=600)
     run = result[0]
     assert run.state == "complete" and len(engine.requests) == 6 * PER_ARM
+    assert sent_while_paused == []
     # The many streams wrote one pause and one return from it.
     assert len(run.sittings) == 2
 
@@ -598,41 +561,38 @@ def test_an_abort_closes_every_stream_and_leaves_nothing_on_the_engine(tmp_path:
     config = designed_study()
     rs = h.run_store(tmp_path / "data", config)
     control = RunControl()
-    engine = StubEngine(chunk_delay_s=0.05, token_log_dir=tmp_path / "logs")
-
-    def abort_when_all_streams_are_open(body: dict[str, Any]) -> None:
-        if len(engine.requests) == 12:
-            control.abort("host")
-
-    engine.on_request = abort_when_all_streams_are_open
-    run = _orchestrator(rs, config, engine, 12, control=control).run()
-    assert run.state == "aborted"
+    engine = StubEngine(hold=True, token_log_dir=tmp_path / "logs")
+    thread, result = _run_in_thread(_orchestrator(rs, config, engine, 12, control=control))
+    held = engine.wait_held(12)
+    control.abort("host")
+    engine.stop_holding()
+    thread.join(timeout=600)
+    assert result[0].state == "aborted"
     assert control.quiet and control.in_flight_count == 0
     assert sum(engine.open_now.values()) == 0
-    assert len(engine.requests) < 6 * PER_ARM
+    # Every stream was closed before its reply ended, and nothing was sent after the abort.
+    assert engine.closed_early == set(held)
+    assert len(engine.requests) == 12
 
 
 def test_a_check_stop_lets_the_replies_in_flight_finish_and_the_run_pauses(tmp_path: Path) -> None:
     config = designed_study()
     rs = h.run_store(tmp_path / "data", config)
     control = RunControl()
-    engine = StubEngine(chunk_delay_s=0.03, token_log_dir=tmp_path / "logs")
-    holder: list[Any] = []
-
-    def stop_on_the_twelfth(body: dict[str, Any]) -> None:
-        if len(engine.requests) == 12:
-            holder[0].stop_for(lambda breaker: breaker.judge_phase_error("TestStop"))
-
-    engine.on_request = stop_on_the_twelfth
+    engine = StubEngine(hold=True, token_log_dir=tmp_path / "logs")
     orch = _orchestrator(rs, config, engine, 12, control=control)
-    holder.append(orch)
-    run = orch.run()
+    thread, result = _run_in_thread(orch)
+    engine.wait_held(12)
+    orch.stop_for(lambda breaker: breaker.judge_phase_error("TestStop"))
+    engine.stop_holding()
+    thread.join(timeout=600)
+    run = result[0]
     assert run.state == "paused" and len(run.halts) == 1
     assert control.quiet and control.in_flight_count == 0
     assert sum(engine.open_now.values()) == 0
-    sent = len(engine.requests)
-    assert 12 <= sent < 6 * PER_ARM
     # Every reply that was sent finished and is stored: a stop cuts nothing.
+    sent = len(engine.requests)
+    assert sent == 12
     done = [row for row in _rows(rs, config) if row.finish_reason in ("stop", "length")]
     assert len(done) == sent
 

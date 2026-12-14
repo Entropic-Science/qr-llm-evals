@@ -26,7 +26,7 @@ from qr_llm_evals.store import Run, RunStore, Store
 from qr_llm_evals.supervised.groups import observer_id_for
 from qr_llm_evals.supervised.session import SessionController
 from stub_engine import StubEngine
-from test_supervised import CARD_FIXTURES, NOW, ROOT, _study
+from supervised_helpers import CARD_FIXTURES, NOW, ROOT, _study
 
 HOST = {"X-Host-Token": "integration_host"}
 #: The host's observer token: presented when a session is created, so the host keeps one id.
@@ -125,7 +125,7 @@ async def harness(tmp_path: Path) -> AsyncIterator[Harness]:
         }
     )
     cards = {card.id: card}
-    engine = StubEngine(chunk_delay_s=0.01, token_log_dir=tmp_path / "token-log")
+    engine = StubEngine(token_log_dir=tmp_path / "token-log")
     factory = default_orchestrator_factory(
         settings,
         store,
@@ -332,9 +332,9 @@ async def test_runtime_timers_and_late_observer_pre_gate(harness: Harness) -> No
     assert controller.state == "ready" and not h.engine.requests
     await h.answer(controller, "pre")
     await h.session_control(controller, "start")
-    h.engine.chunk_delay_s = 0.03
+    h.engine.hold = True
     await h.run_control("start")
-    await eventually(lambda: bool(h.supervised_requests()))
+    await asyncio.to_thread(h.engine.wait_held, 1)
     path = f"/api/sessions/{controller.session_id}"
     response = await h.client.post(
         path + "/join",
@@ -346,10 +346,11 @@ async def test_runtime_timers_and_late_observer_pre_gate(harness: Harness) -> No
     )
     assert response.status_code == 201, response.text
     late = {"X-Observer-Token": response.json()["observer_token"]}
+    h.engine.release_all()
     await eventually(lambda: bool(h.run_store.completed_refs("qrng_supervised", "stub_free")))
     count = len(h.supervised_requests())
-    await asyncio.sleep(0.2)
-    assert len(h.supervised_requests()) == count, "late observer's missing pre was ignored"
+    # The late observer has no pre questionnaire: no slot is given to a reply.
+    assert controller.claim_slot("stub_free") is None, "late observer's missing pre was ignored"
     response = await h.client.post(
         path + "/questionnaire",
         headers=late,
@@ -359,6 +360,7 @@ async def test_runtime_timers_and_late_observer_pre_gate(harness: Harness) -> No
     await eventually(lambda: len(h.supervised_requests()) > count)
     assert any(len(w.observers_present) == 2 for w in controller.record.windows)
     await h.run_control("abort")
+    h.engine.stop_holding()
     await eventually(lambda: not h.app.state.qr.registry.get("run").thread_alive)
 
 
@@ -375,15 +377,21 @@ async def test_tiled_dispatch_caps_shared_slots_and_drains_real_jobs(harness: Ha
     orch = built.orchestrator
     assert isinstance(orch, Orchestrator)
     jobs = orch.plan_arm(orch.study.arms[0])[:4]
-    h.engine.chunk_delay_s = 0.04
+    h.engine.hold = True
     pending = [asyncio.create_task(asyncio.to_thread(orch.dispatch, job)) for job in jobs]
     try:
-        await eventually(lambda: len(h.supervised_requests()) >= 2)
+        # The quantum line has one stream of the two: the replies go one after the other.
+        (first,) = await asyncio.to_thread(h.engine.wait_held, 1)
+        h.engine.release(first)
+        await eventually(lambda: len(h.supervised_requests()) == 2 and len(h.engine.held) == 1)
         assert len(h.supervised_requests()) == controller.streams == 2
+        # The two replies end once the stop is asked for: the stop waits for them.
+        h.engine.release_when(lambda: controller.state != "running")
         await h.session_control(controller, "stop_at_boundary")
-        assert controller.state == "boundary_pending"
+        assert controller.state in ("boundary_pending", "break")
         await eventually(lambda: controller.state == "break")
-        await asyncio.sleep(0.15)
+        # In the break no slot is given: the two other jobs wait.
+        assert controller.claim_slot("stub_free") is None
         assert len(h.supervised_requests()) == 2
         rows = list(h.run_store.generations("qrng_supervised", "stub_free"))
         assert len(rows) == 2 and all(row.finish_reason == "stop" for row in rows)

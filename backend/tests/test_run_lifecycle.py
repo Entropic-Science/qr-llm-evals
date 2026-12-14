@@ -335,7 +335,7 @@ def test_the_orchestrator_stores_a_shutdown_as_paused_and_an_abort_as_aborted(
     config, cards = h.study(), {h.CARD: h.card()}
     rs = h.run_store(tmp_path, config)
     control = RunControl()
-    engine = StubEngine(chunk_delay_s=0.02)
+    engine = StubEngine()
     # The work is ended from outside while the second reply is being generated.
     engine.on_request = lambda body: getattr(control, end)() if len(engine.requests) == 2 else None
     done = h.orchestrator(rs, config, cards, engine, control=control).run()

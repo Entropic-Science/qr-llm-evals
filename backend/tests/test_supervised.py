@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -16,7 +16,6 @@ from qr_llm_evals.cards import load_cards
 from qr_llm_evals.config import load_settings
 from qr_llm_evals.keys.secrets import SecretBag
 from qr_llm_evals.keys.verify import FileKeyVerifier
-from qr_llm_evals.models.schema import StudyConfig
 from qr_llm_evals.store import Run, Store
 from qr_llm_evals.supervised.boundary import BoundaryEstimator, should_dispatch
 from qr_llm_evals.supervised.groups import JOIN_ALPHABET, new_join_code, observer_id_for
@@ -28,10 +27,7 @@ from qr_llm_evals.supervised.questionnaires import (
 from qr_llm_evals.supervised.schema import Observer, Questionnaire, Session
 from qr_llm_evals.supervised.session import SessionControlError, SessionController
 from qr_llm_evals.supervised.targets import draw_target, load_target_pool
-
-ROOT = Path(__file__).resolve().parents[2]
-CARD_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry" / "evals"
-NOW = datetime(2026, 9, 14, 12, 0, tzinfo=UTC)
+from supervised_helpers import CARD_FIXTURES, NOW, ROOT, _study
 
 
 @given(
@@ -69,57 +65,6 @@ class FakeTime:
 
     def clock(self) -> datetime:
         return NOW + timedelta(seconds=self.value)
-
-
-def _study() -> StudyConfig:
-    model = {
-        "id": "qr-llm",
-        "family": "qr_llm",
-        "provider": "qr_server",
-        "served_name": "qr-llm",
-    }
-    return StudyConfig.model_validate(
-        {
-            "title": "supervised test",
-            "authors": ["Entropic Science"],
-            "contact": "hello@entropic.science",
-            "created_at": NOW,
-            "models": [model],
-            "arms": [
-                {
-                    "id": "qrng_supervised",
-                    "model": "qr-llm",
-                    "sampling": "creative",
-                    "source": "qrng",
-                    "observer_mode": "supervised",
-                }
-            ],
-            "cards": [{"card_id": "stub_free"}],
-            "judge": {"model": "judge"},
-            "narrative_model": model,
-            "supervised": {
-                "display": "single",
-                "settings_by_display": {
-                    "single": {
-                        "session_min": 1,
-                        "break_min": 1,
-                        "streams": 1,
-                        "text_size": "md",
-                        "show_thinking": True,
-                    },
-                    "tiled": {
-                        "session_min": 1,
-                        "break_min": 1,
-                        "streams": 2,
-                        "text_size": "sm",
-                        "show_thinking": False,
-                    },
-                },
-                "refocus_s": 30,
-                "group": True,
-            },
-        }
-    )
 
 
 def _controller(tmp_path: Path, *, streams: int = 1) -> tuple[SessionController, FakeTime]:

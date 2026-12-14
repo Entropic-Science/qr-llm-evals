@@ -19,8 +19,7 @@ from qr_llm_evals.analysis.endpoints import JUDGE_SCORE_FIELD, load_data
 from qr_llm_evals.runner.judge_phase import JudgePhase
 from qr_llm_evals.runner.tasks import LoadedTask, TaskModuleError, load_task_module
 from qr_llm_evals.store.schema import JudgeRow
-from stub_engine import StubEngine, StubJudge
-from test_runner import (
+from runner_helpers import (
     ARMS,
     FIXTURES,
     NOW,
@@ -31,6 +30,7 @@ from test_runner import (
     _secrets,
     _study,
 )
+from stub_engine import StubEngine, StubJudge
 
 CARD = "stub_free"
 

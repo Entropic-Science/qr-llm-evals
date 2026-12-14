@@ -28,8 +28,8 @@ from qr_llm_evals.store.exclusion import excluded_refs
 from qr_llm_evals.store.frames import iter_token_rows
 from qr_llm_evals.store.health import summarise
 from qr_llm_evals.store.paths import SET_ASIDE_DIR
+from runner_helpers import designed_study
 from stub_engine import StubEngine
-from test_lines import designed_study
 
 QUANTUM_ARM = "qrng_a"
 CONTROL_ARM = "prng_uniform_1"

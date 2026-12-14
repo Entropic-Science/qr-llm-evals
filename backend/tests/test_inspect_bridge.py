@@ -28,8 +28,8 @@ from qr_llm_evals.inspect_bridge.provider import (
 from qr_llm_evals.inspect_bridge.subprocess_runner import InspectProcessError, run_inspect_card
 from qr_llm_evals.models.envelope import SampleContext as EnvelopeContext
 from qr_llm_evals.runner import CheckStopped
+from runner_helpers import _orchestrator, _run_store
 from stub_engine import StubEngine
-from test_runner import _orchestrator, _run_store
 
 
 def _card():

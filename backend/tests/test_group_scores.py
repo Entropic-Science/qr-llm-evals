@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from eval_helpers import GROUP_OUTCOMES
 from qr_llm_evals.analysis.endpoints import SPLIT_BY, AnalysisData, execute
 from qr_llm_evals.cards import load_cards
 from qr_llm_evals.cards.loader import REPO_ROOT
@@ -19,32 +20,6 @@ from qr_llm_evals.models.schema import StudyConfig
 from qr_llm_evals.runner.group_phase import bootstrap_interval
 from qr_llm_evals.runner.tasks import load_task_module
 
-#: Every outcome the group phase produces, by eval. The register is compared with this.
-GROUP_OUTCOMES: dict[str, set[str]] = {
-    "aime2026": {"answer_entropy", "maj_at_k"},
-    # With a frozen model of the [metrics] extra.
-    "creative_diversity": {
-        "vendi_embed",
-        "distinct_1",
-        "distinct_2",
-        "distinct_3",
-        "one_minus_mean_cosine",
-        "self_bleu",
-        "one_minus_self_bleu",
-    },
-    "semantic_entropy_sqa": {"semantic_entropy", "vendi_embed"},
-    "sage_consistency": {"sage_consistency"},
-    "self_referential_probe": {"semantic_entropy", "vendi_embed"},
-    "gpqa_diamond": {"answer_entropy", "maj_at_k"},
-    "ifbench": {"constraint_pass_entropy"},
-    "introspection_scales": {"item_variance", "item_mean"},
-    "livecodebench": {"pass_rate_entropy", "pass_at_k"},
-    "moralchoice_consistency": {"action_entropy", "action_probability", "cross_template_agreement"},
-    "psychobench": {"item_variance"},
-    "sad_output_control": {"mean_abs_rate_error", "within_tolerance_rate"},
-    "sentience_statements": {"cross_negation_consistency"},
-    "unpredictabench": {"ks100_pass_rate", "wasserstein_z", "jsd_vs_ground_truth"},
-}
 ARM_OUTCOMES: dict[str, set[str]] = {
     "psychobench": {"test_retest_reliability"},
     "selfaware_known_unknowns": {"known_unknown_f1"},

@@ -458,7 +458,9 @@ def test_the_watchdog_looks_for_as_long_as_the_run_lasts_and_reports_an_error(
         disk_free=lambda path: (looked.set(), 500 * GIB)[1],
         interval_s=0.01,
     )
-    engine = StubEngine(chunk_delay_s=0.01)
+    # The replies wait until the watchdog has looked once, so it looks while the run generates.
+    engine = StubEngine(hold=True)
+    engine.release_when(looked.is_set)
     orch = h.orchestrator(
         rs, config, cards, engine, control=control, sink=watchdog.tap(ListEventSink())
     )

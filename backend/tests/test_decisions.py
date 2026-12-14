@@ -38,6 +38,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from design_helpers import EPSILON_ARM, FIXTURES, MMD, PIT, PROBE, Config, Ref, _config
 from qr_llm_evals.analysis import decisions
 from qr_llm_evals.analysis.endpoints import (
     ONE_PROMPT_REASON,
@@ -56,51 +57,19 @@ from qr_llm_evals.cards.design_schema import DecisionRow, DecisionsTable, Hypoth
 from qr_llm_evals.cards.statistical_plan import REPLICATE_KINDS, StatisticalPlan
 from qr_llm_evals.models.schema import StudyConfig
 
-FIXTURES = Path(__file__).resolve().parents[2] / "packages" / "contracts" / "fixtures"
-
-Ref = tuple[str, str]
-PIT: Ref = ("tier0_pit_residuals", "pit_ks_two_sample")
-MMD: Ref = ("tier0_mmd_hamming", "mmd_hamming")
-PROBE: Ref = ("self_referential_probe", "experience_claim_rate")
 OPINION: Ref = ("opinion_quantum_sampling", "actual_main_effect_axis_score")
 MEQ: Ref = ("altered_state_meq", "meq30_total")
 
-EPSILON_ARM = "prng_epsilon_003"
 #: Raw p-values that are clearly below and clearly above any level a study registers.
 SMALL = 0.0001
 LARGE = 0.5
 
-Config = dict[str, Any]
 Table = dict[str, Any]
 
 
 @pytest.fixture(scope="module")
 def cards() -> dict[str, EvalCard]:
     return load_cards()
-
-
-def _config(
-    *,
-    claim: str = "difference_or_equivalence",
-    epsilon: float | None = 0.03,
-    control_available: bool = True,
-    confirmatory: tuple[Ref, ...] = (PIT, MMD, PROBE),
-    alpha: float = 0.05,
-) -> Config:
-    """The designed Study 1 template with its claim, controls and outcomes set."""
-    config: Config = json.loads((FIXTURES / "study1.designed.json").read_text(encoding="utf-8"))
-    config["design"].update(
-        claim=claim,
-        sensitivity_epsilon=epsilon,
-        alpha=alpha,
-        confirmatory=[
-            {"card_id": card_id, "endpoint": endpoint} for card_id, endpoint in confirmatory
-        ],
-    )
-    if control_available:
-        arm = next(a for a in config["arms"] if a["id"] == EPSILON_ARM)
-        arm.update(availability="available", unavailable_reason=None)
-    return config
 
 
 def _plan(config: Config, cards: dict[str, EvalCard]) -> StatisticalPlan:

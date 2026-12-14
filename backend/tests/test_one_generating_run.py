@@ -22,6 +22,15 @@ import httpx
 import pytest
 
 import run_check_helpers as h
+from api_helpers import (
+    ANTHROPIC_SECRET,
+    API,
+    GOOD_KEY,
+    Harness,
+    _assert_envelope,
+    _auth,
+    _study_dict,
+)
 from qr_llm_evals.api.deps import sha256_hex
 from qr_llm_evals.api.registry import LiveRun, RunRegistry
 from qr_llm_evals.config import Settings, load_settings
@@ -31,17 +40,8 @@ from qr_llm_evals.runner import RunControl, RunnerConfig
 from qr_llm_evals.runner.control import RunControlError
 from qr_llm_evals.runner.events import EventSink
 from qr_llm_evals.store import Run, RunStore
+from runner_helpers import CONTROL, QUANTUM, designed_study
 from stub_engine import StubEngine
-from test_api import (
-    ANTHROPIC_SECRET,
-    API,
-    GOOD_KEY,
-    Harness,
-    _assert_envelope,
-    _auth,
-    _study_dict,
-)
-from test_lines import CONTROL, QUANTUM, designed_study
 
 
 def _wait(done: Callable[[], bool], timeout: float = 10.0) -> None:
@@ -295,7 +295,8 @@ def test_nothing_in_the_runner_holds_a_second_run_back_so_the_registry_must(
     tmp_path: Path,
 ) -> None:
     """Two orchestrators at once put twice a run's streams on the engine and the cards."""
-    engine = StubEngine(chunk_delay_s=0.03, token_log_dir=tmp_path / "logs")
+    # The first reply of each of the eight streams waits until all eight are open.
+    engine = StubEngine(together=8, token_log_dir=tmp_path / "logs")
     runs = [_smoke_orchestrator(tmp_path, name, engine) for name in ("run_a", "run_b")]
     threads = [threading.Thread(target=orch.run, daemon=True) for orch in runs]
     for thread in threads:
@@ -352,7 +353,7 @@ async def _control(
 async def test_the_api_refuses_a_second_generating_run_with_409_and_its_id(
     settings: Settings,
 ) -> None:
-    harness = Harness(settings, engine=StubEngine(chunk_delay_s=0.05))
+    harness = Harness(settings, engine=StubEngine(hold=True))
     async with harness.app.router.lifespan_context(harness.app):
         transport = httpx.ASGITransport(app=harness.app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -377,6 +378,7 @@ async def test_the_api_refuses_a_second_generating_run_with_409_and_its_id(
             assert len(harness.readiness_engine.requests) == sent_before
 
             assert (await _control(client, first, first_host, "abort")).status_code == 200
+            harness.engine.stop_holding()
             _wait(lambda: not live.thread_alive)
             assert (await _control(client, second, second_host, "start")).status_code == 200
 
@@ -384,8 +386,8 @@ async def test_the_api_refuses_a_second_generating_run_with_409_and_its_id(
 async def test_a_readiness_check_is_refused_beside_a_generating_run_and_sends_nothing(
     settings: Settings,
 ) -> None:
-    # Replies slow enough that the run still generates while the checks are refused.
-    harness = Harness(settings, engine=StubEngine(chunk_delay_s=0.2))
+    # Replies held, so that the run still generates while the checks are refused.
+    harness = Harness(settings, engine=StubEngine(hold=True))
     async with harness.app.router.lifespan_context(harness.app):
         transport = httpx.ASGITransport(app=harness.app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -426,6 +428,7 @@ async def test_a_readiness_check_is_refused_beside_a_generating_run_and_sends_no
 
             # Once the run generates no more, the check is made again.
             assert (await _control(client, first, first_host, "abort")).status_code == 200
+            harness.engine.stop_holding()
             _wait(lambda: not live.thread_alive)
             again = await client.post(
                 f"{API}/readiness",

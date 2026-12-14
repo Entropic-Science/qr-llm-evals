@@ -14,8 +14,19 @@ from typing import Any
 
 import httpx
 import pytest
-from fastapi import FastAPI
 
+from accounts_helpers import (
+    FAST_N,
+    KEY_A,
+    KEY_B,
+    PASSWORD,
+    _app,
+    _error,
+    _settings,
+    _signup,
+    _write_keys,
+)
+from api_helpers import API, _study_dict
 from qr_llm_evals.accounts import (
     AccountDisabled,
     Accounts,
@@ -28,23 +39,15 @@ from qr_llm_evals.accounts import (
 )
 from qr_llm_evals.accounts import cli as accounts_cli
 from qr_llm_evals.accounts.passwords import hash_password, needs_rehash, verify_password
-from qr_llm_evals.api import create_app
 from qr_llm_evals.api.deps import AppState, recheck_linked_key
 from qr_llm_evals.api.ratelimit import TokenBucketLimiter
-from qr_llm_evals.cards import load_cards
-from qr_llm_evals.config import Settings, load_settings
-from qr_llm_evals.keys.verify import FileKeyVerifier, ProbeKeyVerifier, sha256_hex
+from qr_llm_evals.config import Settings
+from qr_llm_evals.keys.verify import ProbeKeyVerifier, sha256_hex
 from qr_llm_evals.logging_utils import SecretFilter
-from readiness_helpers import StubReadiness
-from test_api import API, FIXTURES, _study_dict
 
-KEY_A = "qrk_" + "alice_key_0123456789abcdef"
-KEY_B = "qrk_" + "bob_key_0123456789abcdefgh"
 KEY_UNKNOWN = "qrk_" + "nobody_key_0123456789abcd"
-PASSWORD = "correct horse battery"
 #: The stub study has a judged card, so every launch carries a judge key.
 JUDGE_KEY = {"anthropic": "sk-ant-" + "api03-accounts-judge-0123456789"}
-FAST_N = 2**4  # scrypt cost for tests; the default takes ~50 ms per hash
 
 
 # ── passwords ─────────────────────────────────────────────────────────────────
@@ -211,46 +214,6 @@ def test_database_holds_no_plaintext_secret(accounts: Accounts) -> None:
 # ── HTTP ──────────────────────────────────────────────────────────────────────
 
 
-def _write_keys(path: Path, *, a_disabled: bool = False, with_a: bool = True) -> None:
-    rows: list[dict[str, Any]] = [{"name": "bob", "key_sha256": sha256_hex(KEY_B)}]
-    if with_a:
-        row: dict[str, Any] = {"name": "alice", "key_sha256": sha256_hex(KEY_A)}
-        if a_disabled:
-            row["disabled"] = True
-        rows.append(row)
-    path.write_text(json.dumps(rows), encoding="utf-8")
-
-
-def _settings(tmp_path: Path, **extra: str) -> Settings:
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    keys_file = tmp_path / "api-keys.json"
-    _write_keys(keys_file)
-    return load_settings(
-        {
-            "QR_EVALS_DATA_DIR": str(tmp_path / "data"),
-            "QR_EVALS_KEYS_FILE": str(keys_file),
-            "QR_EVALS_MAX_ACTIVE_RUNS_PER_KEY": "1",
-            "QR_EVALS_VLLM_ORIGIN": "http://stub",
-            **extra,
-        }
-    )
-
-
-def _app(settings: Settings, *, limiter: TokenBucketLimiter | None = None) -> FastAPI:
-    return create_app(
-        settings,
-        verifier=FileKeyVerifier(settings.keys_file),
-        accounts=Accounts(Path(settings.data_dir) / "accounts.sqlite", scrypt_n=FAST_N),
-        cards=load_cards(FIXTURES / "evals"),
-        limiter=limiter
-        if limiter is not None
-        else TokenBucketLimiter(rate_per_s=1000.0, burst=1000),
-        repo_root=FIXTURES,
-        # No engine behind this app: the tests are about who may launch.
-        readiness_checker=StubReadiness(),
-    )
-
-
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     return _settings(tmp_path)
@@ -275,23 +238,6 @@ def _state(client: httpx.AsyncClient) -> AppState:
 
 def _bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
-
-
-async def _signup(
-    client: httpx.AsyncClient, username: str = "alice", key: str = KEY_A
-) -> dict[str, Any]:
-    resp = await client.post(
-        f"{API}/auth/signup", json={"username": username, "password": PASSWORD, "api_key": key}
-    )
-    assert resp.status_code == 201, resp.text
-    data: dict[str, Any] = resp.json()
-    return data
-
-
-def _error(resp: httpx.Response, status: int) -> dict[str, Any]:
-    assert resp.status_code == status, resp.text
-    err: dict[str, Any] = resp.json()["error"]
-    return err
 
 
 async def test_signup_creates_an_account_and_a_session(client: httpx.AsyncClient) -> None:

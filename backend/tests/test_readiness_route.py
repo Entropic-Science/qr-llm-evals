@@ -443,7 +443,13 @@ def test_without_the_token_log_a_quantum_arm_cannot_be_confirmed(tmp_path: Path)
 
 def test_readiness_opens_the_streams_of_the_quantum_line_at_once(tmp_path: Path) -> None:
     """The check's own load and throughput probes put a run's quantum load on the cards."""
-    engine = StubEngine(n_tokens=8, token_log_dir=tmp_path, chunk_delay_s=0.01)
+    # The quantum line's load probes wait for each other: all six are open together once.
+    engine = StubEngine(
+        n_tokens=8,
+        token_log_dir=tmp_path,
+        together=6,
+        together_if=lambda body: "/qrng/load/" in str(body.get("request_id")),
+    )
     report = _run(
         _aes_study(),
         engine,

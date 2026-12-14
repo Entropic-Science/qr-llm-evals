@@ -14,17 +14,14 @@ from typing import Any
 
 import pytest
 
+from api_helpers import API, _study_dict, _wait_state
 from site_helpers import KEY_ADMIN, KEY_B, Site, open_site, site_settings
 from stub_engine import StubEngine
-from test_api import API, _study_dict, _wait_state
-
-#: Slow enough that a run is still generating when it is paused.
-SLOW = 0.05
 
 
 @pytest.fixture
 async def slow_site(tmp_path: Path) -> AsyncIterator[Site]:
-    async with open_site(site_settings(tmp_path), StubEngine(chunk_delay_s=SLOW)) as s:
+    async with open_site(site_settings(tmp_path), StubEngine()) as s:
         yield s
 
 
@@ -64,10 +61,12 @@ async def test_the_owners_session_controls_the_run_without_its_host_token(
     alice, _ = await slow_site.signup()
     launched = await _launched(slow_site, alice)
     run_id = launched["run_id"]
+    slow_site.h.engine.hold = True
 
     assert (await slow_site.control(launched, "start", alice)).status_code == 200
-    await _wait_state(slow_site.c, run_id, {"running"})
+    await slow_site.held(1)
     assert (await slow_site.control(launched, "pause", alice)).status_code == 200
+    slow_site.h.engine.release_all()
     await _wait_state(slow_site.c, run_id, {"paused"})
     await slow_site.at_rest(run_id)
     assert (await slow_site.control(launched, "resume", alice)).status_code == 200
@@ -76,6 +75,7 @@ async def test_the_owners_session_controls_the_run_without_its_host_token(
     await _approve(slow_site, alice, run_id, "abort")
     aborted = await slow_site.control(launched, "abort", alice)
     assert aborted.status_code == 200, aborted.text
+    slow_site.h.engine.stop_holding()
     assert (await _wait_state(slow_site.c, run_id, {"aborted"}))["run"]["state"] == "aborted"
 
 
@@ -94,9 +94,11 @@ async def test_an_admins_session_controls_another_accounts_run(slow_site: Site) 
     bob, bob_id = await slow_site.signup("bob", KEY_B)
     slow_site.h.state.accounts.set_admin(bob_id, True)
     launched = await _launched(slow_site, alice)
+    slow_site.h.engine.hold = True
 
     assert (await slow_site.control(launched, "start", bob)).status_code == 200
     assert (await slow_site.control(launched, "abort", bob)).status_code == 200
+    slow_site.h.engine.stop_holding()
     await _wait_state(slow_site.c, launched["run_id"], {"aborted"})
 
 

@@ -9,6 +9,7 @@ reproducible byte for byte.
 from __future__ import annotations
 
 import json
+import time
 from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -300,3 +301,11 @@ def run_text(rs: RunStore) -> str:
         if rs.run_dir.flags_jsonl.is_file()
         else ""
     )
+
+
+def wait_for(condition: Callable[[], bool], message: str, timeout: float = 120.0) -> None:
+    """Wait for another thread to make ``condition`` true: a bounded poll that fails with ``message``."""
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, message
+        time.sleep(0.005)
