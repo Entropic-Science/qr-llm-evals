@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **A run is paused once its replies have ended.** A pause is stored as
+  `paused` only when no reply of the run is in flight; until then the run page
+  says "Pausing…" and offers only Abort, and a deploy, a partial analysis or a
+  resume never meets a reply that is still being written.
+- **Result checks version 7.** A reasoned reply that ends in a bold label
+  (`**Answer:** B`) is read. `no_progress` does not count up to 1,800 seconds
+  of a silence in which requests waited in the engine's queue (the freeze
+  allowance is gone). An error the harness did not expect while generating
+  stops the run with the new rule `generation_error`, a pause that Resume goes
+  on from, instead of ending it for good.
+- **No resume across a change of the checks.** A paused run of a study with a
+  design or a conditioning block is not resumed under another
+  `CHECKS_VERSION`, and `scripts/deploy.sh` (asking `preflight --checks`)
+  refuses such a release unless it is given `--allow-checks-change`.
+
 - **Mail that is switched on must be able to go out.** With
   `QR_EVALS_MAIL_ENABLED=1`, `scripts/deploy.sh` (before it builds anything,
   and in `--check`) and `python -m qr_llm_evals.preflight` (so also the unit's
