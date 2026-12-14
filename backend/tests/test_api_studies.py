@@ -22,7 +22,7 @@ from qr_llm_evals.store.bundle import (
     UnreadableStudyError,
     load_frozen_study,
 )
-from results_helpers import HOST_TOKEN, results_app, wait_complete
+from results_helpers import ANALYSIS_WAIT_S, HOST_TOKEN, results_app, wait_complete
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -45,7 +45,7 @@ async def test_a_paused_run_gets_a_partial_analysis_and_keeps_its_state(tmp_path
             assert analysis_id.startswith("p_")
 
             base = f"/api/studies/{run.study_id}/analysis/{analysis_id}"
-            deadline = time.monotonic() + 20
+            deadline = time.monotonic() + ANALYSIS_WAIT_S
             while time.monotonic() < deadline and live.partial_analysis_running:
                 await asyncio.sleep(0.02)
             assert not live.partial_analysis_running
@@ -465,7 +465,7 @@ async def test_the_decision_report_of_a_partial_analysis_is_marked(tmp_path: Pat
                 f"/api/runs/{run.run_id}/analyse", headers={"X-Host-Token": HOST_TOKEN}
             )
             analysis_id = started.json()["analysis_id"]
-            deadline = time.monotonic() + 30
+            deadline = time.monotonic() + ANALYSIS_WAIT_S
             while time.monotonic() < deadline and live.partial_analysis_running:
                 await asyncio.sleep(0.02)
             assert not live.partial_analysis_running

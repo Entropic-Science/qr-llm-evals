@@ -108,8 +108,12 @@ def results_app(
     return store, run, app
 
 
+#: The bound of a wait for an analysis: about 15 s alone, much more under ``-n auto``.
+ANALYSIS_WAIT_S = 120
+
+
 async def wait_complete(client: httpx.AsyncClient, run_id: str) -> None:
-    deadline = time.monotonic() + 20
+    deadline = time.monotonic() + ANALYSIS_WAIT_S
     while time.monotonic() < deadline:
         body = (await client.get(f"/api/runs/{run_id}")).json()
         if body["run"]["state"] == "complete":

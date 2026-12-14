@@ -53,7 +53,7 @@ from qr_llm_evals.runner.events import RunEvent, RunEventBus
 from qr_llm_evals.store import Run, Store
 from qr_llm_evals.store.bundle import bundle_state, read_bundle
 from qr_llm_evals.supervised.groups import is_observer_token, new_observer_token, observer_id_for
-from results_helpers import results_app, wait_complete
+from results_helpers import ANALYSIS_WAIT_S, results_app, wait_complete
 from supervised_helpers import CARD_FIXTURES, NOW, ROOT, _study
 
 HOST_TOKEN = "host_secret"
@@ -590,7 +590,7 @@ async def test_a_partial_analysis_asks_the_account_but_not_the_quota(tmp_path: P
         assert started.status_code == 202, started.text
         assert started.json()["partial"] is True
         live = state.live_run(run.run_id)
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + ANALYSIS_WAIT_S
         while time.monotonic() < deadline and live.partial_analysis_running:
             await asyncio.sleep(0.02)
         assert not live.partial_analysis_running

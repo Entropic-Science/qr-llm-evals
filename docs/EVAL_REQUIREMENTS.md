@@ -429,7 +429,7 @@ Together 160,613,635 bytes, about 161 MB, of which `livecodebench` is 134 MB.
 
 | Used by | File | Source | Revision | Licence | Limit |
 | --- | --- | --- | --- | --- | --- |
-| `eval_awareness` | `operator/eval_awareness/dataset.json` in the store | `hf:jjpn2/eval_awareness` | `5d724f12988284a652749c56ec7b2356b0d14408` | CC BY-NC-SA 4.0 | gated and encrypted; includes GAIA content that may not be redistributed; the operator accepts the conditions, decrypts and places the file, and pins its SHA-256 in `config/assets.yaml` (a run then refuses other bytes) |
+| `eval_awareness` | `operator/eval_awareness/dataset.json` in the store | `hf:jjpn2/eval_awareness` | `5d724f12988284a652749c56ec7b2356b0d14408` | CC BY-NC-SA 4.0 | gated and encrypted; includes GAIA content that may not be redistributed; the operator accepts the terms, decrypts and places the file, and pins its SHA-256 in `config/assets.yaml` (a run then refuses other bytes) |
 
 `ifbench` also needs four NLTK resources (`punkt`, `punkt_tab`, `stopwords`,
 `averaged_perceptron_tagger_eng`). `assets fetch` stores them under `nltk_data/` and the

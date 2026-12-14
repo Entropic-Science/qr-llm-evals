@@ -286,6 +286,8 @@ describe("run-time records", () => {
       "SignupRequest",
       "LoginRequest",
       "LinkKeyRequest",
+      "PasswordChangeRequest",
+      "AdminPasswordReset",
       "UserView",
       "AuthResponse",
       "UsageResponse",

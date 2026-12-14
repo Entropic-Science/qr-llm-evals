@@ -41,6 +41,7 @@ from pydantic.json_schema import GenerateJsonSchema, models_json_schema
 from qr_llm_evals.api.approvals import PILOT_FREE_TOKENS
 from qr_llm_evals.api.registry import TERMINAL_STATES
 from qr_llm_evals.api.schema import (
+    AdminPasswordReset,
     AdminUsersResponse,
     AdminUserUpdate,
     AdminUserView,
@@ -63,10 +64,9 @@ from qr_llm_evals.api.schema import (
     LaunchResponse,
     LinkKeyRequest,
     LoginRequest,
-    PasswordChangeRequest,
-    AdminPasswordReset,
     ModelsResponse,
     MyRunsResponse,
+    PasswordChangeRequest,
     PreregRenderRequest,
     PreregRenderResponse,
     ReadinessRequest,
