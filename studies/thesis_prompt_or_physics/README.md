@@ -26,6 +26,9 @@ with intent").
 | Registered hypotheses | **Decided** (13 December 2026). The study has a design block, the recommended one: the token sampling residuals, the token-stream distance and the experience-claim rate, each as a difference between all quantum arms and all controls. The web app shows their verdicts. The thesis's own tests and rules (below) are computed beside them. |
 | Smoke test | `smoke.yaml`: one quantum arm, the control on seed 1, the 41 evals that run. Run it first, from the web app. |
 
+The full study's hypotheses and statistics are decided after the smoke. The options, each with a
+recommendation, are in [HYPOTHESES-OPTIONS.md](HYPOTHESES-OPTIONS.md); nothing in that file is built.
+
 Everything a researcher does is done in the web app: loading the study file,
 the readiness check, the pre-registration and its freeze, the judge key, the
 launch, pause and resume, the results and the download. The scripts in this
