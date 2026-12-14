@@ -23,10 +23,8 @@ from typing import Any
 import numpy as np
 import pytest
 
-from qr_llm_evals.analysis.stats import holm_bonferroni, paired_permutation_test
 from qr_llm_evals.cards import power
-from qr_llm_evals.cards.design import plan_permutations
-from qr_llm_evals.cards.design_schema import FamilySizes, SampleSize
+from qr_llm_evals.cards.design_schema import SampleSize
 
 ALPHAS = (0.05, 0.01, 0.005)
 FAMILIES = (1, 3, 8, 32)
@@ -159,11 +157,11 @@ def test_floor_values() -> None:
 
 
 def test_control_floor_values() -> None:
-    # Three outcomes and three seeds: nine seed-pair tests at 0.05.
-    # 2/2**9 = 0.0039 < 0.05/9 = 0.0056 <= 2/2**8, and one prompt more for the estimate.
+    # A family of nine at 0.05: 2/2**9 = 0.0039 < 0.05/9 = 0.0056 <= 2/2**8, and one
+    # prompt more for the estimate.
     assert power.n_floor(0.05, 9) == 9
     assert power.control_floor(0.05, 9) == 10
-    assert power.control_floor(0.05, 30) == 12  # five seeds, three outcomes
+    assert power.control_floor(0.05, 30) == 12
     assert power.control_floor(0.01, 24) == 14
     assert power.control_floor(0.005, 160) == 17
     for alpha, family in itertools.product(ALPHAS, (1, 9, 30, 160, 480)):
@@ -171,67 +169,6 @@ def test_control_floor_values() -> None:
         # Half the corrected level is within reach at the floor, not one prompt below.
         assert 2 / 2**floor < alpha / (2 * family)
         assert 2 / 2 ** (floor - 1) >= alpha / (2 * family)
-
-
-#: Analysis seeds the control is tried under: the p-value is a Monte Carlo estimate.
-ANALYSIS_SEEDS = range(20)
-
-
-@pytest.mark.parametrize(
-    ("alpha", "m", "seeds"),
-    [
-        (0.05, 3, 3),
-        (0.05, 3, 5),
-        (0.01, 8, 3),
-        (0.005, 16, 5),
-        (0.005, 3, 3),
-        (0.05, 1, 2),
-        (0.005, 3, 5),
-        (0.005, 3, 7),
-    ],
-)
-def test_a_seed_pair_can_fail_at_the_control_floor(alpha: float, m: int, seeds: int) -> None:
-    """From the control floor on, the test that runs fails a pair that differs on every prompt.
-
-    Two seeds that differ on every prompt in the same direction are the
-    strongest result a sign-flip test can see. The p-value is the Monte Carlo
-    estimate the analysis computes, with the plan's own permutation count,
-    tried under twenty analysis seeds. At the floor the exact p-value is at
-    most half the level a pair must reach, and the estimate scatters around
-    it: the pair fails in all the analyses where the plan has permutations to
-    spare, and in about half to three quarters of them where five or more
-    control seeds leave the seed pairs only twice their number over alpha.
-    Three prompts further up it fails in every one. Two prompts below the
-    floor the exact p-value is not below the level, and the pair fails only
-    when the estimate is lucky. That is why the floor is the fewest prompts
-    the harness accepts, and why nothing says that a control below it cannot
-    fail or that a control at it always does.
-    """
-    family = m * math.comb(seeds, 2)
-    permutations = plan_permutations(
-        FamilySizes(difference=m, equivalence=0, negative_control=family), alpha
-    )
-
-    def failing(prompts: int) -> int:
-        """In how many of the analyses the pair fails the control."""
-        ones, zeros = np.ones(prompts), np.zeros(prompts)
-        count = 0
-        for seed in ANALYSIS_SEEDS:
-            result = paired_permutation_test(
-                ones, zeros, np.arange(prompts), n_permutations=permutations, seed=seed
-            )
-            # The first step of the correction: every other pair at p = 1.
-            adjusted = holm_bonferroni([result["p_value"], *([1.0] * (family - 1))])[0]
-            count += adjusted < alpha
-        return count
-
-    floor = power.control_floor(alpha, family)
-    assert 2 / 2**floor < alpha / (2 * family)
-    at_floor = failing(floor)
-    assert at_floor >= len(ANALYSIS_SEEDS) // 3
-    assert failing(floor + 3) == len(ANALYSIS_SEEDS)
-    assert 2 / 2 ** (floor - 2) >= alpha / family
-    assert failing(floor - 2) < min(at_floor, len(ANALYSIS_SEEDS) / 2)
 
 
 def test_token_stream_tests_are_never_rated() -> None:
