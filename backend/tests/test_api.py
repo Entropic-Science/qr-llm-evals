@@ -1834,16 +1834,27 @@ def test_merge_deltas_coalesces_same_sample_only() -> None:
 # ── preflight ─────────────────────────────────────────────────────────────────
 
 
-def test_preflight_checks(settings: Settings, tmp_path: Path, keys_file: Path) -> None:
+def test_preflight_checks(
+    settings: Settings, tmp_path: Path, keys_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     checks = {c.name: c for c in preflight.run_checks(settings, engine=False)}
     assert checks["data_dir"].ok and checks["keys"].ok and checks["registry"].ok
     assert "1 entry" in checks["keys"].detail
     keys_file.write_text("[]", encoding="utf-8")
     bad = {c.name: c for c in preflight.run_checks(settings, engine=False)}
     assert not bad["keys"].ok and bad["keys"].fatal
-    unreachable = load_settings({"QR_EVALS_VLLM_ORIGIN": "http://127.0.0.1:9"})
-    engine = preflight.check_engine(unreachable)
-    assert not engine.ok and not engine.fatal
+
+    # An engine that cannot be reached is reported and is not fatal; no socket is opened.
+    def refused(self: httpx.Client, url: str, **_: object) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr(httpx.Client, "get", refused)
+    engine = preflight.check_engine(load_settings({"QR_EVALS_VLLM_ORIGIN": "http://engine"}))
+    assert (engine.ok, engine.fatal, engine.detail) == (
+        False,
+        False,
+        "http://engine/health unreachable: ConnectError",
+    )
 
 
 def test_preflight_refuses_a_relay_password_the_service_cannot_read_or_everyone_can(
