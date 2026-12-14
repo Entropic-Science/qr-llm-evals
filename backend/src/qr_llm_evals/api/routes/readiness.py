@@ -30,7 +30,13 @@ import asyncio
 
 from fastapi import APIRouter
 
-from qr_llm_evals.api.deps import AppState, LaunchAuth, State, launcher_id
+from qr_llm_evals.api.deps import (
+    AppState,
+    LaunchAuth,
+    State,
+    launcher_id,
+    take_generation_request,
+)
 from qr_llm_evals.api.errors import ApiError
 from qr_llm_evals.api.gates import check_external_models, check_owner_can_generate
 from qr_llm_evals.api.registry import LiveRun
@@ -129,6 +135,7 @@ async def post_readiness(
     # the same standing as a launch.
     check_external_models(state, body.config)
     check_owner_can_generate(state, key.owner_id, body.config)
+    take_generation_request(state, key)
     report = await make_report(state, body.config, throughput_probe=body.throughput_probe)
     issued = state.reports.issue(
         report, config_hash=config_hash(body.config), launcher=launcher_id(key)

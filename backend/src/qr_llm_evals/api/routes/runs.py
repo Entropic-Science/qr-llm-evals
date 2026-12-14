@@ -55,6 +55,7 @@ from qr_llm_evals.api.deps import (
     new_host_token,
     run_actor,
     sha256_hex,
+    take_generation_request,
 )
 from qr_llm_evals.api.errors import ApiError
 from qr_llm_evals.api.gates import check_external_models, check_owner_can_generate, has_charged_arms
@@ -370,13 +371,16 @@ async def _launch_report(state: AppState, body: LaunchRequest, key: Launcher) ->
 async def launch_run(body: LaunchRequest, state: State, key: LaunchAuth) -> LaunchResponse:
     _check_confirmed(body.config)
     _check_cards(state, body.config)
-    await run_in_threadpool(_check_decision, state, body.config)
     keys = _provider_keys(body.provider_keys)
     check_external_models(state, body.config)
     _check_quota(state, key.quota_id)
     check_owner_can_generate(state, key.owner_id, body.config)
     _check_token_quota(state, key, body)
     _check_judge_key(state, body.config, keys)
+    take_generation_request(state, key)
+    # The study's own decision module runs in a child process: asked last of the
+    # checks that need no engine, so a launch the cheap checks refuse starts none.
+    await run_in_threadpool(_check_decision, state, body.config)
 
     study_dir = _frozen_study(state, body.config)
     if study_dir is not None:

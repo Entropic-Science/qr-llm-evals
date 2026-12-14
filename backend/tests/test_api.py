@@ -633,6 +633,33 @@ async def _dialog_launch(
     )
 
 
+async def test_launches_and_readiness_checks_share_one_bucket_per_launcher(
+    settings: Settings,
+) -> None:
+    """Both ask the engine or a child process for seconds of work, so both are counted."""
+    h = Harness(settings)
+    h.state.generation_limiter = TokenBucketLimiter(rate_per_s=0.001, burst=1)
+    async with (
+        h.app.router.lifespan_context(h.app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=h.app), base_url="http://test") as c,
+    ):
+        config = _study_dict()
+        checked = await c.post(f"{API}/readiness", json={"config": config}, headers=_auth())
+        assert checked.status_code == 200, checked.text
+        launched = await c.post(
+            f"{API}/runs",
+            json={
+                "config": config,
+                "kind": "pilot",
+                "provider_keys": {"anthropic": ANTHROPIC_SECRET},
+            },
+            headers=_auth(),
+        )
+        err = _assert_envelope(launched, 429, "rate_limit_error")
+        assert err["message"] == "too many launches and readiness checks just now; retry in 1000s"
+        assert launched.headers["Retry-After"] == "1000"
+
+
 @pytest.mark.parametrize("designed", [True, False], ids=["designed", "legacy"])
 async def test_pilot_then_full_run_of_one_study(settings: Settings, designed: bool) -> None:
     """A second launch brings a new readiness report; the study frozen at the first stays.
