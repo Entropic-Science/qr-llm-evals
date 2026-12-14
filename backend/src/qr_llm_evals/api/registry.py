@@ -54,6 +54,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
 
+from qr_llm_evals.api.host_lock import HostLock
 from qr_llm_evals.keys.secrets import SecretBag
 from qr_llm_evals.readiness.components import note_change
 from qr_llm_evals.runner.control import RunControl, RunControlError
@@ -457,8 +458,11 @@ class LiveRun:
 class RunRegistry:
     """``run_id -> LiveRun`` for this process."""
 
-    def __init__(self, *, queue_size: int = 2000) -> None:
+    def __init__(self, *, queue_size: int = 2000, host_lock: HostLock | None = None) -> None:
         self._runs: dict[str, LiveRun] = {}
+        #: The lock between instances of the backend on one box (None: this
+        #: process is the only one, as in development and the tests).
+        self.host_lock = host_lock
         self._lock = threading.Lock()
         self._queue_size = queue_size
         #: Held by the one start or resume that is under way in this backend.
@@ -532,11 +536,31 @@ class RunRegistry:
             in_the_way = self.generating(besides=live)
             if in_the_way:
                 raise RunControlError(one_run_at_a_time(in_the_way, action))
+            if self.host_lock is not None:
+                holder = self.host_lock.acquire(live.run_id)
+                if holder is not None:
+                    raise RunControlError(another_instance(holder, action))
             with live.entering():
                 yield
         finally:
             self._entering_id = None
             self._entry.release()
+            self.release_host_if_idle()
+
+    def release_host_if_idle(self) -> bool:
+        """Give the lock between instances back when no run of this process generates.
+
+        Asked after every start or resume (a refused one leaves nothing
+        generating) and by the app's housekeeping thread, which sees a run's
+        generation end. ``True`` when the lock is not held afterwards.
+        """
+        lock = self.host_lock
+        if lock is None or not lock.held:
+            return True
+        if self._entering_id is not None or self.generating():
+            return False
+        lock.release()
+        return True
 
     def close_all(self, drain_s: float = 0.0) -> None:
         """Shut every run down: pause them all, wait for the replies in flight, then end them.
@@ -553,6 +577,8 @@ class RunRegistry:
             time.sleep(DRAIN_POLL_S)
         for live in runs:
             _closing_step(live, live.close)
+        if self.host_lock is not None:
+            self.host_lock.release()
 
 
 def _closing_step(live: LiveRun, step: Callable[[], None]) -> None:
@@ -564,6 +590,15 @@ def _closing_step(live: LiveRun, step: Callable[[], None]) -> None:
             live.run_id,
             extra={"event": "run.shutdown_failed", "run_id": live.run_id},
         )
+
+
+def another_instance(holder: str, action: str) -> str:
+    """The sentence that refuses a start or a resume while another instance generates."""
+    return (
+        f"another instance of the backend on this box is generating ({holder}), and one run "
+        f"generates at a time on the engine; {action} this run when that run is paused or its "
+        "generation has ended"
+    )
 
 
 def one_run_at_a_time(run_ids: list[str], action: str) -> str:

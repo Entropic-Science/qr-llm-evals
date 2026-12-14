@@ -40,6 +40,7 @@ from qr_llm_evals.api.deps import (
 )
 from qr_llm_evals.api.errors import install_handlers
 from qr_llm_evals.api.guards import BodyLimitMiddleware
+from qr_llm_evals.api.host_lock import HostLock
 from qr_llm_evals.api.notices import Notices
 from qr_llm_evals.api.ratelimit import TokenBucketLimiter
 from qr_llm_evals.api.registry import (
@@ -262,7 +263,13 @@ def create_app(
             notices=the_notices,
         )
     )
-    the_registry = RunRegistry()
+    the_registry = RunRegistry(
+        host_lock=(
+            HostLock(settings.generation_lock, instance=settings.data_dir)
+            if settings.generation_lock
+            else None
+        )
+    )
     the_ledger = UsageLedger(
         the_accounts,
         prices=Prices(
@@ -369,6 +376,8 @@ def create_app(
                 for controller in state.sessions.values():
                     controller.presence_changed(now=controller.perf())
                     controller.tick()
+                # A run whose generation ended gives the box back to the other instance.
+                state.registry.release_host_if_idle()
                 await asyncio.sleep(0.5)
 
         timers = asyncio.create_task(session_timers())

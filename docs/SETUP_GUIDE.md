@@ -681,6 +681,7 @@ both: `python -m qr_llm_evals.preflight --runs` under each one's environment.
    #   QR_EVALS_DATA_DIR=/var/lib/qr-llm-evals-pilot/data
    #   QR_EVALS_CORS_ORIGINS=http://localhost:5173
    #   QR_EVALS_PUBLIC_URL=http://localhost:5173
+   #   QR_EVALS_GENERATION_LOCK stays as copied: both instances lock the same file
    sudo ln -sf /opt/qr-llm-evals/current/infra/qr-llm-evals-pilot@.service /etc/systemd/system/
    sudo systemctl daemon-reload
    ls /opt/qr-llm-evals/releases/              # pick the folder of the commit to try

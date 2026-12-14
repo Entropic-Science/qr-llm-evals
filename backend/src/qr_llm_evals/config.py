@@ -189,6 +189,14 @@ class Settings(BaseModel):
     assets_dir: str = Field(
         description="Datasets and checkpoints the evals read from disk; read-only to a run."
     )
+    generation_lock: str | None = Field(
+        default=None,
+        description=(
+            "File locked while a run of this instance generates, shared by every instance of "
+            "the backend on one box (the main service and a pilot), so that one run generates "
+            "on the engine at a time. None: this instance is alone."
+        ),
+    )
     token_log_dir: str | None = Field(
         default=None,
         description="Engine-side per-request token log directory (DEP-1); None = not available.",
@@ -331,6 +339,7 @@ def load_settings(env: _Env | None = None) -> Settings:
         shutdown_drain_s=shutdown_drain_s,
         data_dir=_env_str(e, "QR_EVALS_DATA_DIR", "/var/lib/qr-llm-evals"),
         assets_dir=_env_str(e, "QR_EVALS_ASSETS_DIR", "/var/lib/qr-llm-evals-assets"),
+        generation_lock=_env_opt(e, "QR_EVALS_GENERATION_LOCK"),
         token_log_dir=_env_opt(e, "QR_EVALS_TOKEN_LOG_DIR"),
         tier2_replay_active=_env_bool(e, "QR_EVALS_TIER2_REPLAY_ACTIVE", False),
         mail_enabled=mail_enabled,
