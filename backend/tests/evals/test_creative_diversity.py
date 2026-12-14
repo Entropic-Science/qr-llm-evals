@@ -67,7 +67,9 @@ def test_heavy_embedding_metrics_use_frozen_cpu_model() -> None:
     assert 0.0 <= result["one_minus_mean_cosine"] <= 2.0
 
 
-@pytest.mark.parametrize("eval_id", ["creative_diversity", "semantic_entropy_sqa", "unpredictabench"])
+@pytest.mark.parametrize(
+    "eval_id", ["creative_diversity", "semantic_entropy_sqa", "unpredictabench"]
+)
 def test_a_scorer_reads_the_replies_blind_sample_gives_it_and_no_other_key(eval_id: str) -> None:
     """``blind_sample`` hands a scorer ``samples``; a ``texts`` key is never built, so none is read."""
     card = load_cards(REPO_ROOT / "evals")[eval_id]

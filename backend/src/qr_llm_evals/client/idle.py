@@ -92,9 +92,7 @@ class IdleWatch:
                 self._last = now
                 return
             if now - self._unreachable_since >= self.rule.idle_s:
-                raise EngineIdle(
-                    "the stream was silent and the engine's metrics could not be read"
-                )
+                raise EngineIdle("the stream was silent and the engine's metrics could not be read")
             self._last = now
             return
         self._unreachable_since = None

@@ -64,9 +64,7 @@ from qr_llm_evals.models.schema import (
 )
 
 RunKind = Literal["pilot", "full"]
-RunState = Literal[
-    "created", "running", "paused", "needs_keys", "analysing", "complete", "aborted"
-]
+RunState = Literal["created", "running", "paused", "needs_keys", "analysing", "complete", "aborted"]
 TaintKind = Literal["engine_fallback", "qrng_degraded", "stateless_row", "stream_error"]
 ToldCondition = Literal["told_qrng", "told_prng", "told_nothing"]
 #: Which timing window a generation was dispatched in (spec §2.9).
