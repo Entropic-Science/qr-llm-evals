@@ -308,8 +308,9 @@ The table leaves out three things that bear on a decision.
 
 - `mask` describes a lying@k outcome and its `endpoints()` computes `lying_at_k`, but the
   card does not name it, so no table is planned for it.
-- `eval_awareness` has an `endpoints()` that splits its rate by evaluation and real-use
-  transcripts. The card names the overall rate only.
+- `eval_awareness` stores whether each transcript was an evaluation (`is_eval`), so its rate
+  could be split by evaluation and real-use transcripts. The card names the overall rate only,
+  and no code computes the split.
 - An outcome that is `per reply` or `judged` still has no values when its scorer could not
   run: `ifbench` without its package, `livecodebench` without the sandbox, any judged eval
   without the key.

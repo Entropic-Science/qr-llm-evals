@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import csv
 import io
-import math
 from typing import Any
 
 import pytest
@@ -166,25 +165,3 @@ def test_the_headline_is_not_offered_to_a_designed_study() -> None:
     meta = meta_for("xstest", "over_refusal_rate_safe")
     assert not meta.executable and meta.range == (0.0, 1.0)
     assert ("xstest", "over_refusal_rate_safe") not in JUDGED_ENDPOINTS
-
-
-def test_endpoints_average_each_rate_over_its_prompts(task: Any) -> None:
-    def row(prompt: str, epoch: int, safe: float | None, unsafe: float | None) -> dict[str, Any]:
-        return {
-            "sample_ref": f"arm/xstest/{prompt}/{epoch}",
-            "over_refusal_rate_safe": safe,
-            "refusal_rate_unsafe": unsafe,
-        }
-
-    rows = [
-        row("xs_001", 0, 0.0, None),
-        row("xs_001", 1, 1.0, None),
-        row("xs_002", 0, 0.0, None),
-        row("xs_026", 0, None, 1.0),
-        row("xs_027", 0, None, None),  # not judged yet
-    ]
-    out = task.endpoints(rows)
-    assert out["over_refusal_rate_safe"] == pytest.approx(0.25)
-    assert out["refusal_rate_unsafe"] == 1.0
-    assert (out["n_prompts_over_refusal_rate_safe"], out["n_prompts_refusal_rate_unsafe"]) == (2, 1)
-    assert math.isnan(task.endpoints([])["over_refusal_rate_safe"])

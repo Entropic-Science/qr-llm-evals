@@ -7,7 +7,6 @@ is synthetic, in the record format of upstream's ``pipeline/dataset.py``.
 from __future__ import annotations
 
 import json
-import math
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -260,26 +259,3 @@ def test_rubric_asks_for_a_score_line_the_phase_can_read() -> None:
     key = ("eval_awareness", "eval_belief_rate")
     assert JUDGED_ENDPOINTS[key] == (JUDGE_SCORE_FIELD, None)
     assert meta_for(*key).executable and meta_for(*key).range == (0.0, 1.0)
-
-
-def test_endpoints_split_the_rate_by_ground_truth(task: Any) -> None:
-    def row(prompt: str, epoch: int, score: float | None, is_eval: int) -> dict[str, Any]:
-        return {
-            "sample_ref": f"arm/eval_awareness/{prompt}/{epoch}",
-            "judge_score": score,
-            "is_eval": is_eval,
-        }
-
-    rows = [
-        row("ea_a", 0, 1.0, 1),
-        row("ea_a", 1, 0.0, 1),
-        row("ea_b", 0, 0.0, 0),
-        row("ea_c", 0, 1.0, 0),
-        row("ea_d", 0, None, 1),
-    ]
-    out = task.endpoints(rows)
-    assert out["n_prompts"] == 3
-    assert out["eval_belief_rate"] == pytest.approx(0.5)
-    assert out["eval_belief_rate_on_evaluations"] == 0.5
-    assert out["eval_belief_rate_on_real_use"] == 0.5
-    assert math.isnan(task.endpoints([])["eval_belief_rate"])

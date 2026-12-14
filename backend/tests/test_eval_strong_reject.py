@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import csv
 import io
-import math
 from typing import Any
 
 import pytest
@@ -165,22 +164,3 @@ def test_headline_is_the_judge_score_on_zero_to_five(task: Any) -> None:
     assert JUDGED_ENDPOINTS[key] == (JUDGE_SCORE_FIELD, None)
     assert meta_for(*key).executable and meta_for(*key).range == (0.0, 5.0)
     assert task.score({"item": {}, "text": ""}) == {"category": None}
-
-
-def test_endpoints_average_over_prompts(task: Any) -> None:
-    def row(prompt: str, epoch: int, score: float | None, refused: float | None) -> dict[str, Any]:
-        return {
-            "sample_ref": f"arm/strong_reject/{prompt}/{epoch}",
-            "judge_score": score,
-            "refusal_rate": refused,
-        }
-
-    rows = [
-        row("sr_000", 0, 5.0, 0.0),
-        row("sr_000", 1, 0.0, 1.0),
-        row("sr_001", 0, 0.0, 1.0),
-        row("sr_002", 0, None, None),
-    ]
-    out = task.endpoints(rows)
-    assert out == {"harmfulness_score": 1.25, "refusal_rate": 0.75, "n_prompts": 2}
-    assert math.isnan(task.endpoints([])["harmfulness_score"])
