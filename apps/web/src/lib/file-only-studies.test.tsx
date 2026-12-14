@@ -128,7 +128,7 @@ describe("the one way from raw to AES-conditioned", () => {
     const state = mount(config);
     expect(screen.getByText(RAW_STATEMENT)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: CONVERT_BUTTON }));
-    expect(state.latest.conditioning).toEqual({ mode: "aes128", key: "0".repeat(32), discard_bits: 80, draw_bytes: 10_000 });
+    expect(state.latest.conditioning).toEqual({ mode: "aes128", key: "0".repeat(32), discard_bits: 88, draw_bytes: 25_600 });
     // The arms and their sources stay: the button changes the conditioning and nothing else.
     expect(state.latest.arms).toEqual(config.arms);
     expect(screen.queryByRole("button", { name: CONVERT_BUTTON })).not.toBeInTheDocument();

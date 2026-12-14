@@ -92,8 +92,9 @@ describe("the caption", () => {
     expect(story.verdicts).toContain("Out of reach as configured: equivalent.");
   });
 
-  it("says that no finding is within reach where every test could only come out invalid", () => {
-    // Three prompts are too few for the seed-against-seed control to fail, on the only outcome that decides the study.
+  it("keeps every verdict within reach when the check of replicate arms could not fail (decision matrix 3)", () => {
+    // Three prompts are too few for the check of replicate arms to fail; under matrix 3 it decides nothing, so it
+    // rules no verdict out (under matrix 2 it made every one invalid).
     const base = studyTemplate();
     const only = {
       ...base,
@@ -102,8 +103,8 @@ describe("the caption", () => {
     };
     const { graph } = build(only);
     const stamps = graph.nodes.flatMap((item) => (item.ref.type === "verdict" ? item.ref.stamps : []));
-    expect(stamps.filter((stamp) => stamp.reachable).map((stamp) => stamp.verdict)).toEqual(["invalid", "unavailable"]);
-    expect(storyOf(graph).verdicts).toBe("No finding is within reach as configured: every test could only come out invalid or unavailable.");
+    expect(stamps.filter((stamp) => stamp.reachable).map((stamp) => stamp.verdict)).toEqual(["effect", "effect_within_margin", "inconclusive", "invalid", "unavailable"]);
+    expect(storyOf(graph).verdicts).toContain("Verdicts within reach: ");
     // With the other outcomes in, their verdicts are within reach and the caption lists them.
     expect(storyOf(build(fixtureCase("control_below_floor").config).graph).verdicts).toContain("Verdicts within reach: ");
   });

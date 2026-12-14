@@ -57,7 +57,8 @@ describe("sign in and sign up", () => {
     fireEvent.change(screen.getByLabelText("Username"), { target: { value: "alice" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct horse battery" } });
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(await screen.findByRole("heading", { level: 1, name: "alice" })).toBeInTheDocument();
+    // The account page is a lazy route: its first import can take seconds under a full parallel run.
+    expect(await screen.findByRole("heading", { level: 1, name: "alice" }, { timeout: 10_000 })).toBeInTheDocument();
     expect(login).toHaveBeenCalledWith({ username: "alice", password: "correct horse battery" });
     expect(getSession()?.user.username).toBe("alice");
     expect(screen.getByRole("link", { name: "alice" })).toHaveAttribute("href", "/account");
