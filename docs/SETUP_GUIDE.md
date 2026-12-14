@@ -1908,7 +1908,7 @@ the engine's own vLLM, from the new checkout, with pytest in a side folder so th
 engine's environment is not changed:
 
 ```bash
-pip install --target /tmp/qrs-testdeps pytest
+/opt/vllm-venv/bin/python -m pip install --target /tmp/qrs-testdeps pytest
 cd <the new qr-sampler checkout>
 PYTHONPATH=$PWD/src:/tmp/qrs-testdeps CUDA_VISIBLE_DEVICES=""   /opt/vllm-venv/bin/python -m pytest -p no:cacheprovider --basetemp=/tmp/qrs-pytest tests/test_engines
 ```
