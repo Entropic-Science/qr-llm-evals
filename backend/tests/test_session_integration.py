@@ -15,12 +15,14 @@ from fastapi import FastAPI
 from qr_llm_evals.api import create_app
 from qr_llm_evals.api.app import default_orchestrator_factory
 from qr_llm_evals.api.deps import sha256_hex
+from qr_llm_evals.api.session_runtime import SessionDispatch
 from qr_llm_evals.cards import load_cards
 from qr_llm_evals.config import Settings, load_settings
 from qr_llm_evals.keys.secrets import SecretBag
 from qr_llm_evals.runner.control import RunControl
 from qr_llm_evals.runner.events import NullEventSink
 from qr_llm_evals.runner.orchestrator import Orchestrator
+from qr_llm_evals.runner.sample import SampleJob
 from qr_llm_evals.runner.watchdog import Watched
 from qr_llm_evals.store import Run, RunStore, Store
 from qr_llm_evals.supervised.groups import observer_id_for
@@ -41,6 +43,31 @@ async def eventually(predicate: Callable[[], bool]) -> None:
     while not predicate():
         assert time.monotonic() < deadline, "production worker did not reach expected state"
         await asyncio.sleep(0.01)
+
+
+#: How often the runner has asked for a supervised sample and been told to wait.
+REFUSALS = [0]
+
+
+@pytest.fixture(autouse=True)
+def _count_refusals(monkeypatch: pytest.MonkeyPatch) -> None:
+    REFUSALS[0] = 0
+    admit = SessionDispatch.admit
+
+    def counted(self: SessionDispatch, job: SampleJob) -> object:
+        tags = admit(self, job)
+        if tags is None:
+            REFUSALS[0] += 1
+        return tags
+
+    monkeypatch.setattr(SessionDispatch, "admit", counted)
+
+
+async def refused_twice_more() -> None:
+    """The runner has asked twice more for a supervised sample and was told to wait,
+    so a request it would send now would have been sent (instead of a sleep)."""
+    seen = REFUSALS[0]
+    await eventually(lambda: REFUSALS[0] >= seen + 2)
 
 
 @dataclass
@@ -184,7 +211,7 @@ async def test_production_dispatch_boundaries_and_multi_sitting_resume(
     first = await h.session()
     await h.session_control(first, "start", 409)
     await h.answer(first, "pre")
-    await asyncio.sleep(0.1)
+    await refused_twice_more()
     assert not h.supervised_requests(), "pre submission is not a host start"
     await h.session_control(first, "start")
     await eventually(lambda: bool(h.supervised_requests()))
@@ -205,11 +232,15 @@ async def test_production_dispatch_boundaries_and_multi_sitting_resume(
     assert first.estimator.expected_gen_s("stub_free") != initial_estimate
     refs = h.supervised_requests()
     assert 0 < len(refs) < 12
-    await asyncio.sleep(0.2)
+    if boundary == "pause":
+        control = h.app.state.qr.live_run("run").control
+        await eventually(lambda: control.paused and control.quiet)
+    else:
+        await refused_twice_more()
     assert h.supervised_requests() == refs
     if boundary == "pause":
         await h.run_control("resume")
-        await asyncio.sleep(0.1)
+        await refused_twice_more()
         assert h.supervised_requests() == refs, "run resume bypassed session boundary"
     first.tick(now=first.perf() + 10000)
     assert first.state == "break"
@@ -221,7 +252,7 @@ async def test_production_dispatch_boundaries_and_multi_sitting_resume(
     await h.answer(second, "pre")
     await h.session_control(second, "resume", 409)
     await h.answer(first, "post")
-    await asyncio.sleep(0.1)
+    await refused_twice_more()
     assert h.supervised_requests() == refs
     await h.session_control(second, "resume")
     await eventually(lambda: h.run_store.read_run().state == "complete")
@@ -296,7 +327,7 @@ async def test_inspect_uses_same_admission_completion_and_resume_path(harness: H
         asyncio.to_thread(orch.dispatch_inspect, job.arm, job.card, job.ctx, messages)
     )
     try:
-        await asyncio.sleep(0.15)
+        await refused_twice_more()
         assert not h.engine.requests
         await h.session_control(controller, "start")
         await eventually(lambda: bool(h.supervised_requests()))
@@ -441,7 +472,7 @@ async def test_restart_restores_post_gates_not_running_state_and_skips_paid_samp
         assert all(window.end is not None for window in old.record.windows)
         await recovered.run_control("resume")
         count = len(h.supervised_requests())
-        await asyncio.sleep(0.15)
+        await refused_twice_more()
         assert len(h.supervised_requests()) == count
         second = await recovered.session()
         assert second.record.index == first.record.index + 1
