@@ -23,7 +23,6 @@ Layer 1: may import ``cards`` / ``models`` (layer 0).
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Any, ClassVar, Literal
 
@@ -51,7 +50,7 @@ from qr_llm_evals.cards.result_checks import (
     StopRule,
     StopScope,
 )
-from qr_llm_evals.logging_utils import redact_shapes
+from qr_llm_evals.logging_utils import redact
 from qr_llm_evals.models.schema import (
     SEED_MAX_EXCLUSIVE,
     ArmId,
@@ -173,7 +172,7 @@ OTHER_CAUSE = "other"
 def _is_halt_name(key: str) -> bool:
     if key in CAUSE_PHRASES:
         return True
-    return _HALT_NAME.fullmatch(key) is not None and redact_shapes(key) == key
+    return _HALT_NAME.fullmatch(key) is not None and redact(key) == key
 
 
 def _halt_names(tally: dict[str, int]) -> dict[str, int]:
@@ -200,13 +199,10 @@ class Halt(_Record):
     (``_HALT_NAME``) or is one of the catalogue's phrases; anything else, such
     as an upstream error message, is tallied as :data:`OTHER_CAUSE`. The
     sentence, the recovery text, ``scope_id`` and the sample refs pass through
-    a redaction of the known provider key shapes. A halt the runner stores is
-    made with :meth:`for_run`, which first takes out the keys the run itself
-    holds (its ``SecretBag``), and only those: a key another run registered
-    is none of this run's business and must not turn its causes into
-    ``other``.
+    the log redaction, which takes out a key a running run holds and a key of
+    a known provider shape.
 
-    The limit of that guard: a key the run does not hold and that has no
+    The limit of that guard: a key that no run holds any more and that has no
     known shape is not recognised in those four text fields, nor as a cause
     written like an arm and eval pair (``x/y``). Only a hand-edited
     ``run.json`` or a caller that passes free text can put one there.
@@ -229,30 +225,15 @@ class Halt(_Record):
     sample_refs: list[SampleRef] = Field(default_factory=list, max_length=HALT_SAMPLE_REFS)
     resumed_at: AwareDatetime | None = None
 
-    @classmethod
-    def for_run(cls, *, redact: Callable[[str], str], **fields: Any) -> Halt:
-        """A halt of one run, its text cleaned of that run's own keys (``redact``)."""
-        for name in ("sentence", "recovery", "scope_id"):
-            if isinstance(fields.get(name), str):
-                fields[name] = redact(fields[name])
-        fields["sample_refs"] = [redact(ref) for ref in fields.get("sample_refs", ())]
-        for name in ("counts", "causes"):
-            tally: dict[str, int] = {}
-            for key, n in dict(fields.get(name) or {}).items():
-                kept = key if redact(key) == key else OTHER_CAUSE
-                tally[kept] = tally.get(kept, 0) + n
-            fields[name] = tally
-        return cls.model_validate(fields)
-
     @field_validator("sentence", "recovery", "scope_id")
     @classmethod
     def _text_without_secrets(cls, value: str | None) -> str | None:
-        return None if value is None else redact_shapes(value)
+        return None if value is None else redact(value)
 
     @field_validator("sample_refs")
     @classmethod
     def _refs_without_secrets(cls, value: list[str]) -> list[str]:
-        return [redact_shapes(ref) for ref in value]
+        return [redact(ref) for ref in value]
 
     @field_validator("counts", "causes")
     @classmethod

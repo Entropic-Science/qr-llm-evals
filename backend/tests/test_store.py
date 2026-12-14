@@ -19,7 +19,6 @@ import zstandard
 from pydantic import ValidationError
 
 from qr_llm_evals.cards.result_checks import STOP_RULES
-from qr_llm_evals.keys.secrets import SecretBag
 from qr_llm_evals.logging_utils import REDACTED
 from qr_llm_evals.models.schema import StudyConfig, config_hash
 from qr_llm_evals.store import (
@@ -704,21 +703,6 @@ def test_flags_are_written_beside_the_taints_and_are_not_taints(store: Store, fr
         ResultFlag.model_validate({**flag.model_dump(), "kind": "weird"})
     with pytest.raises(ValidationError):  # room for harness text, not for an upstream error body
         ResultFlag.model_validate({**flag.model_dump(), "detail": "x" * 301})
-
-
-def test_a_halt_is_cleaned_of_its_own_runs_keys_and_of_no_other_runs() -> None:
-    """Another run's key must not blank this run's causes; this run's key must not survive."""
-    other_run = SecretBag({"judge": "in_a_row_and_more"})  # a weak key that looks like a name
-    mine = SecretBag({"provider": "my-provider-key-123456"})
-    fields = _halt().model_dump(exclude={"at"})
-    fields["counts"] = {"in_a_row_and_more": 8}
-    fields["causes"] = {"HTTP 500": 7, "my-provider-key-123456": 1}
-    fields["sentence"] = "upstream said my-provider-key-123456 is bad"
-    halt = Halt.for_run(at=NOW, redact=mine.redact, **fields)
-    assert halt.counts == {"in_a_row_and_more": 8}
-    assert halt.causes == {"HTTP 500": 7, "other": 1}
-    assert halt.sentence == f"upstream said {REDACTED} is bad"
-    other_run.clear()
 
 
 def test_halts_are_kept_in_run_json_and_stamped_when_the_run_is_resumed(
