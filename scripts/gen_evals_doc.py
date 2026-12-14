@@ -24,8 +24,8 @@ sys.path.insert(0, str(REPO_ROOT / "backend" / "src"))
 
 from qr_llm_evals.cards import EvalCard, admission_problems, load_cards  # noqa: E402
 from qr_llm_evals.cards.estimates import DEFAULT_TPS_BY_MODEL  # noqa: E402
-from qr_llm_evals.cards.schema import STUDY_JUDGE  # noqa: E402
 from qr_llm_evals.cards.eval_groups import GROUPS, group_of  # noqa: E402
+from qr_llm_evals.cards.schema import STUDY_JUDGE  # noqa: E402
 from qr_llm_evals.cards.shelved import shelved_reason  # noqa: E402
 
 DOC_PATH = REPO_ROOT / "docs" / "evals.md"
