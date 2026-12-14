@@ -45,7 +45,7 @@ def _note_trip(orch: Orchestrator, trip: rc.Trip | None) -> None:
     with orch._halt_lock:
         if orch._halt is not None:
             return
-        halt = Halt(at=orch.clock(), **trip.halt_fields())
+        halt = Halt.for_run(at=orch.clock(), redact=orch.secrets.redact, **trip.halt_fields())
         orch._halt = halt
     with orch._state_lock, orch._store_lock:
         orch.run_record = orch.store.update_run(lambda stored: stored.with_halt(halt))

@@ -261,7 +261,7 @@ class Breaker:
         breaker = Breaker(server_arms=["qrng"], judged_cards=["eval_awareness"], halts=run.halts)
         trip = breaker.feed_generation(GenerationOutcome(...))  # after the row is stored
         if trip is not None:
-            halt = Halt(at=now, **trip.halt_fields())  # store.schema.Halt
+            halt = Halt.for_run(at=now, redact=bag.redact, **trip.halt_fields())  # store.schema
         # the run loops take no more work while ``breaker.tripped`` is set
     """
 
