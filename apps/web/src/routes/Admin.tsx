@@ -67,6 +67,16 @@ export function Admin() {
     }
   }
 
+  async function resetPassword(row: AdminUserView) {
+    if (!token) return;
+    const password = window.prompt(`A new password for ${row.user.username}. Every session of the account ends; tell them the password another way, and they change it on their account page.`);
+    if (!password) return;
+    try { await api.adminResetPassword(row.user.user_id, { password }, token); await load(); } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) { clearSession(); return; }
+      setError(cause instanceof Error ? cause.message : "The password was not reset.");
+    }
+  }
+
   return <div className="account-page">
     <header className="configure-header"><div><div className="page-heading"><p className="eyebrow">Admin</p><h1>All accounts</h1></div></div><Link className="button button--secondary" href="/account">Your account</Link></header>
     {error ? <p className="prereg-error" role="alert">{error}</p> : null}
@@ -90,7 +100,7 @@ export function Admin() {
             <td className="num">{formatBytes(row.storage_bytes)}</td>
             <td>{quotaLabel(row)}{row.quota.exhausted ? <span className="badge">used up</span> : null}</td>
             <td><QuotaEditor key={`${row.user.user_id}:${row.token_quota ?? "none"}`} row={row} onSave={(body) => update(row.user.user_id, body)} /></td>
-            <td><button className="button button--secondary" type="button" disabled={self} title={self ? "You cannot disable your own account" : undefined} aria-label={`${row.disabled ? "Enable" : "Disable"} ${row.user.username}`} onClick={() => void update(row.user.user_id, { disabled: !row.disabled })}>{row.disabled ? "Enable" : "Disable"}</button></td>
+            <td><button className="button button--secondary" type="button" disabled={self} title={self ? "You cannot disable your own account" : undefined} aria-label={`${row.disabled ? "Enable" : "Disable"} ${row.user.username}`} onClick={() => void update(row.user.user_id, { disabled: !row.disabled })}>{row.disabled ? "Enable" : "Disable"}</button><button className="button button--secondary" type="button" aria-label={`Reset the password of ${row.user.username}`} onClick={() => void resetPassword(row)}>Reset password</button></td>
           </tr>;
         })}</tbody>
       </table></div>

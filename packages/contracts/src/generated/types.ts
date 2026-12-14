@@ -56,6 +56,8 @@ export interface Contracts {
   SignupRequest: SignupRequest;
   LoginRequest: LoginRequest;
   LinkKeyRequest: LinkKeyRequest;
+  PasswordChangeRequest: PasswordChangeRequest;
+  AdminPasswordReset: AdminPasswordReset;
   UserView: UserView;
   AuthResponse: AuthResponse;
   UsageResponse: UsageResponse;
@@ -2398,6 +2400,25 @@ export interface LoginRequest {
  */
 export interface LinkKeyRequest {
   api_key: string;
+}
+/**
+ * A new password for the signed-in account, given with the one it replaces.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "PasswordChangeRequest".
+ */
+export interface PasswordChangeRequest {
+  current_password: string;
+  new_password: string;
+}
+/**
+ * A password an admin sets for an account; it ends every session of the account.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "AdminPasswordReset".
+ */
+export interface AdminPasswordReset {
+  password: string;
 }
 /**
  * What the API says about an account. No password hash, no key, no key digest.

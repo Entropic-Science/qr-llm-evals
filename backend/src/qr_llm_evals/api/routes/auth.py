@@ -52,6 +52,7 @@ from qr_llm_evals.api.schema import (
     LogoutResponse,
     MyRunsResponse,
     MyRunView,
+    PasswordChangeRequest,
     SignupRequest,
     StorageResponse,
     StorageRunView,
@@ -161,6 +162,33 @@ async def login(body: LoginRequest, request: Request, state: State) -> AuthRespo
     session = state.accounts.create_session(user.user_id)
     log.info("signed in", extra={"event": "auth.login", "user_id": user.user_id})
     return _auth_response(user, session)
+
+
+@router.post("/me/password", response_model=AuthResponse)
+async def change_password(
+    body: PasswordChangeRequest, request: Request, user: CurrentUser, state: State
+) -> AuthResponse:
+    """Replace the account's password; every other session of the account ends.
+
+    The current password is asked again, under the login's limits, so a
+    session left open on another machine cannot lock its owner out. The
+    caller gets a new session in the answer and stays signed in.
+    """
+    enforce(state.limiter, request, scope="login")
+    enforce_subject(state.limiter, "login-user", user.username)
+    try:
+        await asyncio.to_thread(state.accounts.authenticate, user.username, body.current_password)
+    except BadCredentials as err:
+        raise ApiError(401, "the current password is wrong", param="current_password") from err
+    except AccountDisabled as err:
+        raise ApiError(403, str(err)) from err
+    try:
+        await asyncio.to_thread(state.accounts.set_password, user.user_id, body.new_password)
+    except InvalidPassword as err:
+        raise ApiError(400, str(err), param="new_password") from err
+    session = state.accounts.create_session(user.user_id)
+    log.info("password changed", extra={"event": "auth.password", "user_id": user.user_id})
+    return _auth_response(state.accounts.get_user(user.user_id), session)
 
 
 @router.post("/auth/logout", response_model=LogoutResponse)

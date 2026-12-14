@@ -1,6 +1,6 @@
 import type {
-  AnalyseResponse, AdminUsersResponse, AdminUserUpdate, AdminUserView, AuthResponse, LinkKeyRequest, LoginRequest,
-  SettleRequest, SignupRequest, StorageResponse, UsageResponse, UserView,
+  AnalyseResponse, AdminPasswordReset, AdminUsersResponse, AdminUserUpdate, AdminUserView, AuthResponse, LinkKeyRequest, LoginRequest,
+  PasswordChangeRequest, SettleRequest, SignupRequest, StorageResponse, UsageResponse, UserView,
   CardsResponse, ConfigParseRequest, ConfigParseResponse, CreateSessionRequest, JudgeCheckRequest, JudgeCheckResponse, EstimatesResponse, LaunchRequest, LaunchResponse,
   ModelsResponse, PreregRenderRequest, PreregRenderResponse, ReadinessRequest, ReadinessResponse,
   RunControlRequest, RunControlResponse, RunKeysRequest, RunKeysResponse, RunView,
@@ -41,6 +41,8 @@ export const api = {
   me: (bearer: string) => apiFetch<UserView>("/api/me", { auth: { bearer } }),
   linkKey: (body: LinkKeyRequest, bearer: string) => apiFetch<UserView, LinkKeyRequest>("/api/me/key", { body, auth: { bearer } }),
   /** Sets, or with `null` removes, the address notices about the account's runs are sent to. */
+  changePassword: (body: PasswordChangeRequest, bearer: string) => apiFetch<AuthResponse, PasswordChangeRequest>("/api/me/password", { body, auth: { bearer } }),
+  adminResetPassword: (userId: string, body: AdminPasswordReset, bearer: string) => apiFetch<AdminUserView, AdminPasswordReset>(`/api/admin/users/${encodeURIComponent(userId)}/password`, { body, auth: { bearer } }),
   setEmail: (body: { email: string | null }, bearer: string) => apiFetch<UserView, { email: string | null }>("/api/me/email", { body, auth: { bearer } }),
   usage: (bearer: string) => apiFetch<UsageResponse>("/api/me/usage", { auth: { bearer } }),
   storage: (bearer: string) => apiFetch<StorageResponse>("/api/me/storage", { auth: { bearer } }),

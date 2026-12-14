@@ -308,6 +308,58 @@ async def test_login_logout_cycle(client: httpx.AsyncClient) -> None:
     assert (await client.get(f"{API}/me", headers=_bearer(first))).status_code == 200
 
 
+async def test_a_password_change_ends_the_other_sessions_and_keeps_the_caller_in(
+    client: httpx.AsyncClient,
+) -> None:
+    here = (await _signup(client))["session_token"]
+    login = {"username": "alice", "password": PASSWORD}
+    elsewhere = (await client.post(f"{API}/auth/login", json=login)).json()["session_token"]
+
+    wrong = await client.post(
+        f"{API}/me/password",
+        json={"current_password": "not it", "new_password": "a new long password"},
+        headers=_bearer(here),
+    )
+    assert _error(wrong, 401)["message"] == "the current password is wrong"
+    assert (await client.get(f"{API}/me", headers=_bearer(elsewhere))).status_code == 200
+
+    changed = await client.post(
+        f"{API}/me/password",
+        json={"current_password": PASSWORD, "new_password": "a new long password"},
+        headers=_bearer(here),
+    )
+    assert changed.status_code == 200, changed.text
+    fresh = changed.json()["session_token"]
+    assert (await client.get(f"{API}/me", headers=_bearer(fresh))).status_code == 200
+    _error(await client.get(f"{API}/me", headers=_bearer(here)), 401)
+    _error(await client.get(f"{API}/me", headers=_bearer(elsewhere)), 401)
+    _error(await client.post(f"{API}/auth/login", json=login), 401)
+    new_login = {"username": "alice", "password": "a new long password"}
+    assert (await client.post(f"{API}/auth/login", json=new_login)).status_code == 200
+
+
+async def test_an_admin_resets_a_password_and_ends_every_session(
+    client: httpx.AsyncClient,
+) -> None:
+    bob = (await _signup(client))["session_token"]
+    admin = (await _signup(client, "carol", KEY_B))["session_token"]
+    accounts = _state(client).accounts
+    bob_id = accounts.find_user("alice").user_id  # type: ignore[union-attr]
+    body = {"password": "set by the admin"}
+    _error(
+        await client.post(f"{API}/admin/users/{bob_id}/password", json=body, headers=_bearer(bob)),
+        403,
+    )
+    accounts.set_admin(accounts.find_user("carol").user_id, True)  # type: ignore[union-attr]
+    reset = await client.post(
+        f"{API}/admin/users/{bob_id}/password", json=body, headers=_bearer(admin)
+    )
+    assert reset.status_code == 200, reset.text
+    _error(await client.get(f"{API}/me", headers=_bearer(bob)), 401)
+    login = {"username": "alice", "password": "set by the admin"}
+    assert (await client.post(f"{API}/auth/login", json=login)).status_code == 200
+
+
 async def test_account_routes_need_a_session_not_a_key(client: httpx.AsyncClient) -> None:
     await _signup(client)
     missing = await client.get(f"{API}/me")

@@ -149,6 +149,12 @@
     "LinkKeyRequest": {
       "$ref": "#/$defs/LinkKeyRequest"
     },
+    "PasswordChangeRequest": {
+      "$ref": "#/$defs/PasswordChangeRequest"
+    },
+    "AdminPasswordReset": {
+      "$ref": "#/$defs/AdminPasswordReset"
+    },
     "UserView": {
       "$ref": "#/$defs/UserView"
     },
@@ -256,6 +262,8 @@
     "SignupRequest",
     "LoginRequest",
     "LinkKeyRequest",
+    "PasswordChangeRequest",
+    "AdminPasswordReset",
     "UserView",
     "AuthResponse",
     "UsageResponse",
@@ -278,6 +286,23 @@
   ],
   "additionalProperties": false,
   "$defs": {
+    "AdminPasswordReset": {
+      "additionalProperties": false,
+      "description": "A password an admin sets for an account; it ends every session of the account.",
+      "properties": {
+        "password": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Password",
+          "type": "string"
+        }
+      },
+      "required": [
+        "password"
+      ],
+      "title": "AdminPasswordReset",
+      "type": "object"
+    },
     "AdminUserUpdate": {
       "additionalProperties": false,
       "description": "Only the fields present in the body are changed.",
@@ -5035,6 +5060,30 @@
         "name"
       ],
       "title": "ObserverPresence",
+      "type": "object"
+    },
+    "PasswordChangeRequest": {
+      "additionalProperties": false,
+      "description": "A new password for the signed-in account, given with the one it replaces.",
+      "properties": {
+        "current_password": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Current Password",
+          "type": "string"
+        },
+        "new_password": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "New Password",
+          "type": "string"
+        }
+      },
+      "required": [
+        "current_password",
+        "new_password"
+      ],
+      "title": "PasswordChangeRequest",
       "type": "object"
     },
     "PilotConfig": {

@@ -641,6 +641,19 @@ class LoginRequest(_Strict):
     password: str = Field(min_length=1, max_length=256)
 
 
+class PasswordChangeRequest(_Strict):
+    """A new password for the signed-in account, given with the one it replaces."""
+
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=1, max_length=256)
+
+
+class AdminPasswordReset(_Strict):
+    """A password an admin sets for an account; it ends every session of the account."""
+
+    password: str = Field(min_length=1, max_length=256)
+
+
 class LinkKeyRequest(_Strict):
     api_key: str = Field(min_length=8, max_length=256)
 
