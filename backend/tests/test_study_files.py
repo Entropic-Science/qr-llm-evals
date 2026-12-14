@@ -10,6 +10,7 @@ so does a new study.
 from __future__ import annotations
 
 import importlib.util
+import json
 import math
 import sys
 from pathlib import Path
@@ -194,6 +195,15 @@ def test_the_tenth_of_the_smoke_is_the_smoke_on_a_tenth_of_its_prompts() -> None
         ), card.id
         assert small.overrides.k == full.overrides.k, card.id
         assert small.overrides.max_tokens == full.overrides.max_tokens, card.id
+
+
+@pytest.mark.parametrize("path", [STUDY, SMOKE], ids=lambda p: p.name)
+def test_the_decision_constants_are_the_ones_of_settings_json(path: Path) -> None:
+    """``settings.json`` is the source of the thesis constants (audit A2-026); the operator's
+    scripts read it, and each study file carries a copy in its ``decision`` block."""
+    source = json.loads((THESIS / "settings.json").read_text(encoding="utf-8"))
+    constants = {k: v for k, v in source.items() if k not in ("schema_version", "comment")}
+    assert _raw(path)["decision"]["settings"] == constants
 
 
 def test_the_smoke_has_one_quantum_arm_and_the_control_on_seed_1() -> None:
