@@ -1152,16 +1152,20 @@ def test_mark_orphans_only_touches_unfinished_runs() -> None:
             run("d", "aborted"),
             run("e", "paused"),
             run("f", "created", key=False),
+            run("g", "analysing"),
         ],
         written.append,
     )
-    assert flipped == ["a", "c", "e"]
+    assert flipped == ["a", "c", "e", "g"]
     # A run that was never started keeps its state and only asks for its key again
     # (audit D-07); a run that was interrupted is flipped.
     assert [(r.run_id, r.state, r.needs_keys) for r in written] == [
         ("a", "created", True),
         ("c", "needs_keys", True),
         ("e", "needs_keys", True),
+        # Generation and judging were done: the run is complete again, and its
+        # analysis is asked for from the page (AUDIT-2 A2-013).
+        ("g", "complete", False),
     ]
     # Nothing changes the second time.
     assert mark_orphans(written, written.append) == []

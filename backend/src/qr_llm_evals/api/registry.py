@@ -579,7 +579,8 @@ def orphaned(run: Run, at: datetime | None = None) -> Run:
     stop it: it is marked as interrupted at ``at``. A run the backend stopped
     in order carries the mark already.
 
-    A finished run is unchanged. A run that was never started keeps its
+    A finished run is unchanged, and one that was being analysed is
+    ``complete`` again (AUDIT-2 A2-013). A run that was never started keeps its
     state, so that its first start is still one: the orchestrator records the
     schedule and the checks it starts under only then. If it held a key it is
     marked as needing it, and a start is refused until the host supplies it.
@@ -592,6 +593,10 @@ def orphaned(run: Run, at: datetime | None = None) -> Run:
     """
     if run.state in TERMINAL_STATES:
         return run
+    # The analysis is entered from ``complete`` only: generation and judging are
+    # done, and the analysis is asked for again from the page.
+    if run.state == "analysing":
+        return run.model_copy(update={"state": "complete"})
     held = held_keys(run)
     if run.state in STARTABLE:
         return run if run.needs_keys == held else run.model_copy(update={"needs_keys": held})
