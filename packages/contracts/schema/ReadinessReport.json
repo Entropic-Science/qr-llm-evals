@@ -174,6 +174,34 @@
           "default": null,
           "description": "The priority this backend sends research with (QR_EVALS_PRIORITY).",
           "title": "Priority"
+        },
+        "max_model_len": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The engine's context length (vLLM GET /v1/models, max_model_len).",
+          "title": "Max Model Len"
+        },
+        "largest_request_tokens": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The study's largest token limit plus the prompt allowance.",
+          "title": "Largest Request Tokens"
         }
       },
       "required": [

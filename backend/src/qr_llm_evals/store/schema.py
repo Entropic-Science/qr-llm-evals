@@ -393,6 +393,16 @@ class EngineSettings(_Record):
         default=None,
         description="The priority this backend sends research with (QR_EVALS_PRIORITY).",
     )
+    max_model_len: int | None = Field(
+        default=None,
+        ge=1,
+        description="The engine's context length (vLLM GET /v1/models, max_model_len).",
+    )
+    largest_request_tokens: int | None = Field(
+        default=None,
+        ge=1,
+        description="The study's largest token limit plus the prompt allowance.",
+    )
 
 
 class KvBudget(_Record):

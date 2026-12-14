@@ -66,7 +66,7 @@ from qr_llm_evals.cards.arm_roles import QUANTUM_SOURCE
 from qr_llm_evals.cards.loader import load_cards
 from qr_llm_evals.cards.prerequisites import MissingPrerequisite
 from qr_llm_evals.cards.schema import EvalCard
-from qr_llm_evals.client.metrics import fetch_metrics
+from qr_llm_evals.client.metrics import fetch_max_model_len, fetch_metrics
 from qr_llm_evals.client.openai_client import OpenAIClient
 from qr_llm_evals.config import Settings
 from qr_llm_evals.models.envelope import (
@@ -606,10 +606,20 @@ def run_readiness(
         metrics = fetch_metrics(
             config.vllm_origin, transport=transport, timeout=config.health_timeout_s
         )
+        limit = engine_sharing.largest_token_limit(
+            study, cards if cards is not None else load_cards()
+        )
+        engine = engine.model_copy(
+            update={
+                "max_model_len": fetch_max_model_len(
+                    config.vllm_origin, transport=transport, timeout=config.health_timeout_s
+                ),
+                "largest_request_tokens": (
+                    None if limit is None else limit + engine_sharing.PROMPT_ALLOWANCE
+                ),
+            }
+        )
         if metrics is not None and metrics.kv_capacity_tokens() is not None:
-            limit = engine_sharing.largest_token_limit(
-                study, cards if cards is not None else load_cards()
-            )
             budget = engine_sharing.kv_budget(metrics, config.max_inflight, limit)
         sharing = engine_sharing.cautions(engine, budget, metrics_read=metrics is not None)
         for text in sharing:

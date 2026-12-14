@@ -33,6 +33,7 @@ from qr_llm_evals.readiness import ReadinessConfig, run_readiness
 from qr_llm_evals.readiness.engine_sharing import (
     PEOPLE_TOKENS,
     cautions,
+    context_too_short,
     inflight_above_slots,
     kv_budget,
     read_engine,
@@ -120,6 +121,9 @@ def test_readiness_stores_what_the_engine_reported_and_its_kv_budget(tmp_path: P
         freeze=False,
         max_inflight=12,
         priority=100,
+        # The stub names no context length here; the study's longest request is 32 + 500.
+        max_model_len=None,
+        largest_request_tokens=532,
     )
     assert report.kv_budget is not None and report.kv_budget.capacity_tokens == 246_813
     assert report.warnings == []
@@ -149,6 +153,28 @@ def test_a_limit_above_the_engines_slots_blocks_a_start(tmp_path: Path) -> None:
     )
     assert blocking(at_slots, _study()) == []
     assert inflight_above_slots(None) is None
+
+
+def test_a_request_longer_than_the_engines_context_blocks_a_start(tmp_path: Path) -> None:
+    """AUDIT-2 A2-011: an engine built with a shorter context refuses every such request."""
+    short = _run(
+        StubEngine(n_tokens=4, token_log_dir=tmp_path / "logs", max_model_len=500), tmp_path
+    )
+    assert short.engine is not None
+    longest = short.engine.largest_request_tokens
+    # The stub card's limit of 32 tokens and the prompt allowance of 500.
+    assert (short.engine.max_model_len, longest) == (500, 532)
+    assert blocking(short, _study()) == [
+        f"the study's longest request ({longest} tokens: its largest token limit and a prompt "
+        "of 500) is longer than the engine's context (max_model_len 500), so the engine would "
+        "refuse it. Raise the engine's --max-model-len or lower the eval's token limit"
+    ]
+    # The box's context holds it; an engine that names none is not refused.
+    long_ = _run(
+        StubEngine(n_tokens=4, token_log_dir=tmp_path / "logs", max_model_len=131_072), tmp_path
+    )
+    assert blocking(long_, _study()) == []
+    assert context_too_short(None) is None
 
 
 # ── item 3: the KV budget ────────────────────────────────────────────────────

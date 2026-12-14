@@ -32,6 +32,8 @@ import httpx
 
 #: The engine's metrics route.
 METRICS_PATH: Final[str] = "/metrics"
+#: vLLM's list of the models it serves, each with its ``max_model_len``.
+MODELS_PATH: Final[str] = "/v1/models"
 CACHE_CONFIG_INFO: Final[str] = "vllm:cache_config_info"
 REQUESTS_WAITING: Final[str] = "vllm:num_requests_waiting"
 REQUESTS_RUNNING: Final[str] = "vllm:num_requests_running"
@@ -108,6 +110,36 @@ def fetch_metrics(
         return None
 
 
+def max_model_len(body: object) -> int | None:
+    """The smallest ``max_model_len`` of a ``GET /v1/models`` body; ``None`` when none is named."""
+    data = body.get("data") if isinstance(body, Mapping) else None
+    lengths = [
+        item["max_model_len"]
+        for item in (data if isinstance(data, list) else [])
+        if isinstance(item, Mapping)
+        and isinstance(item.get("max_model_len"), int)
+        and not isinstance(item.get("max_model_len"), bool)
+        and item["max_model_len"] >= 1
+    ]
+    return min(lengths, default=None)
+
+
+def fetch_max_model_len(
+    origin: str, *, transport: httpx.BaseTransport | None = None, timeout: float = 2.0
+) -> int | None:
+    """The engine's context length (:func:`max_model_len` of ``GET /v1/models``); ``None`` when
+    it cannot be read."""
+    url = origin.rstrip("/") + MODELS_PATH
+    try:
+        with httpx.Client(timeout=timeout, transport=transport) as client:
+            resp = client.get(url)
+        if resp.status_code >= 400:
+            return None
+        return max_model_len(resp.json())
+    except (httpx.HTTPError, ValueError):
+        return None
+
+
 class EngineQueueProbe:
     """``vllm:num_requests_waiting`` of the engine, or ``None`` when it cannot be read."""
 
@@ -127,12 +159,15 @@ __all__ = [
     "CACHE_CONFIG_INFO",
     "KV_CACHE_USAGE",
     "METRICS_PATH",
+    "MODELS_PATH",
     "NAMES",
     "PREEMPTIONS_TOTAL",
     "REQUESTS_RUNNING",
     "REQUESTS_WAITING",
     "EngineMetrics",
     "EngineQueueProbe",
+    "fetch_max_model_len",
     "fetch_metrics",
+    "max_model_len",
     "parse_metrics",
 ]

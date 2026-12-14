@@ -918,6 +918,14 @@ export interface EngineSettings {
    * The priority this backend sends research with (QR_EVALS_PRIORITY).
    */
   priority?: number | null;
+  /**
+   * The engine's context length (vLLM GET /v1/models, max_model_len).
+   */
+  max_model_len?: number | null;
+  /**
+   * The study's largest token limit plus the prompt allowance.
+   */
+  largest_request_tokens?: number | null;
 }
 /**
  * The engine's KV cache against a study's worst case (engine sharing, item 3).

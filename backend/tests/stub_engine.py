@@ -311,6 +311,7 @@ class StubEngine:
         kv_blocks: int | None = DEFAULT_KV_BLOCKS,
         block_size: int = 1,
         preemptions: int = 0,
+        max_model_len: int | None = None,
         metrics_down: bool = False,
         queue_waits: Mapping[str, float] | None = None,
         resumes: Mapping[str, Iterable[int]] | None = None,
@@ -360,6 +361,8 @@ class StubEngine:
         }
         self.engine = dict(engine) if engine is not None else None
         self.kv_blocks = kv_blocks
+        #: The context length ``GET /v1/models`` names; ``None``: the route answers 404.
+        self.max_model_len = max_model_len
         self.block_size = block_size
         #: The engine's ``vllm:num_preemptions_total``; a test raises it to stand for preemptions.
         self.preemptions = preemptions
@@ -402,6 +405,10 @@ class StubEngine:
             return httpx.Response(503 if self.engine_down else 200)
         if request.url.path == "/v1/chat/completions" and request.method == "POST":
             return self._chat(request)
+        if request.url.path == "/v1/models" and self.max_model_len is not None:
+            return httpx.Response(
+                200, json={"data": [{"id": "qr-llm", "max_model_len": self.max_model_len}]}
+            )
         return httpx.Response(404, json={"error": {"message": "not found"}})
 
     def _health(self) -> httpx.Response:
