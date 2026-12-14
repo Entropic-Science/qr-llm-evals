@@ -426,10 +426,10 @@ def test_the_executor_writes_one_check_and_gaps_without_p_values(
     assert decided.verdict == "inconclusive"
 
 
-def test_one_odd_quantum_arm_invalidates_the_hypothesis(
+def test_one_odd_quantum_arm_is_shown_by_the_check_beside_the_verdict(
     three_and_three: StatisticalPlan, tmp_path: Path
 ) -> None:
-    """Two quantum arms agree with the controls and the third does not: not an effect."""
+    """Two quantum arms agree with the controls and the third does not: the check says so."""
     plan = three_and_three
     by_arm = _draws(np.random.default_rng(8), (*QUANTUM, *CONTROLS))
     by_arm[QUANTUM[2]] = {key: min(1.0, value + 0.2) for key, value in by_arm[QUANTUM[2]].items()}
@@ -437,10 +437,11 @@ def test_one_odd_quantum_arm_invalidates_the_hypothesis(
     row = DecisionsTable.model_validate(tables["decisions"]).rows[0]
     # The three quantum arms together are above the controls, and the test says so.
     assert row.p_adjusted is not None and row.p_adjusted < 0.05
-    # But the quantum arms do not agree with one another, so the arms of a prompt were
-    # not exchangeable and the difference means nothing.
+    # But the quantum arms do not agree with one another, and the check reports it beside
+    # the verdict. Under decision matrix version 3 it does not change the verdict.
     assert row.negative_control.p_adjusted is not None and row.negative_control.p_adjusted < 0.05
-    assert (row.verdict, row.reason) == ("invalid", "negative_control")
+    assert (row.negative_control.passed, row.negative_control.gate) == (False, False)
+    assert (row.verdict, row.reason) == ("effect", None)
     gaps = {(gap.arm_a, gap.arm_b): gap for gap in row.negative_control.gaps}
     assert abs(gaps[(QUANTUM[0], QUANTUM[2])].gap or 0) > 0.1
     assert abs(gaps[(QUANTUM[0], QUANTUM[1])].gap or 0) < 0.05
