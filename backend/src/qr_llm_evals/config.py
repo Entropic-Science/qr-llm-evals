@@ -37,6 +37,9 @@ DEFAULT_WATCH_UNITS: tuple[str, ...] = (
 
 #: Per-token ``top_logprobs`` depth requested when nothing is configured. It equals
 #: vLLM's default ``--max-logprobs`` (20), so an unconfigured deployment keeps working.
+#: The study judge when a study names none: the current Claude Haiku. The one
+#: definition; ``models.schema`` and ``client.anthropic_judge`` import it.
+DEFAULT_JUDGE_MODEL = "claude-haiku-5-5"
 DEFAULT_TOP_LOGPROBS: int = 20
 #: The streams of a run (``QR_EVALS_MAX_INFLIGHT``): the decided 12, at most 6 of them
 #: quantum, with the engine at 16 slots so that four stay for people.

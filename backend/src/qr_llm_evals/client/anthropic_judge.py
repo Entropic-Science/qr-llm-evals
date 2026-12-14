@@ -53,7 +53,8 @@ from typing import Any
 
 import httpx
 
-DEFAULT_JUDGE_MODEL = "claude-haiku-5-5"
+from qr_llm_evals.config import DEFAULT_JUDGE_MODEL
+
 DEFAULT_BASE_URL = "https://api.anthropic.com"
 MESSAGES_PATH = "/v1/messages"
 ANTHROPIC_VERSION = "2023-06-01"
