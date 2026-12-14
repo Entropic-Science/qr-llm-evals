@@ -37,6 +37,33 @@ back: no reply waits for a card.
 orchestrator: each writer changes its own fields on the record as it is on
 disk, so the thread of a run and a host action never undo each other.
 
+Storing as it goes, and resume, as one rule. Every phase writes each result
+the moment it has it, and a resume asks the files, never the memory, what is
+still to do. So an interruption at any point (a pause, a stop, a crash, a
+restart) loses at most the work in flight, and a resume ends with the files
+an uninterrupted run would have written:
+
+=============  ===================================  =================================
+phase          stored at once                       what a resume does
+=============  ===================================  =================================
+generation     the reply row, its token frame,      plans the samples without a
+               its score row, its flags; a reply    completed reply; a completed
+               set aside under ``set_aside/``       reply without its score row is
+                                                    scored first (``runner/repair``)
+judge          one judge row per reply, in the      judges the replies without a
+               order of the schedule                judge row, in the same order
+group          one row per group in                 computes the groups that have no
+               ``scores/group.jsonl``               values; never one a second time
+analysis       nothing until it is complete; the    computes it again from the
+               tables are a function of the files   stored files (open groups first)
+=============  ===================================  =================================
+
+The state that a resume starts from: ``paused`` and ``needs_keys`` (by a host
+or a stop; a stop needs its approval) resume with :meth:`RunRegistry.entering`
+and a new readiness check; ``running``, ``analysing`` and every other
+unfinished state left by a restart are made ``paused``, ``needs_keys`` or
+``complete`` by :func:`mark_orphans`. There is no other way back into a run.
+
 Shutdown (:meth:`RunRegistry.close_all`): every run is paused first, so that
 no new reply starts while the replies in flight finish; after the drain
 time the work that is left is ended with ``RunControl.shutdown``, which the

@@ -330,6 +330,14 @@ def test_a_resumed_judge_phase_goes_on_in_the_order_of_the_schedule(tmp_path: Pa
     }
     for arm in arms:
         assert by_arm[arm] == [ref for ref in expected if ref.startswith(arm + "/")]
+    # A2-036: the interrupted and resumed phase stores what an uninterrupted one stores
+    # (``at`` is the moment of each call, so it is the one field left out).
+    whole_rs, whole_orch, _ = _generated(tmp_path / "whole")
+    _judge_card(_judge_phase(whole_orch, StubJudge().transport), whole_orch, arms)
+    for arm in arms:
+        assert [
+            r.model_dump(exclude={"at"}) for r in rs.judge_rows(arm, h.CARD, "study_judge")
+        ] == [r.model_dump(exclude={"at"}) for r in whole_rs.judge_rows(arm, h.CARD, "study_judge")]
 
 
 @pytest.mark.parametrize("concurrency", [1, 4])

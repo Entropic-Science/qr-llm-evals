@@ -1634,6 +1634,15 @@ run for good. When mail is on, the host and the operator get the notice
 "interrupted by a restart" once the backend is up again, for a run that was
 executing when it stopped.
 
+Pause, resume and restart follow one rule: every phase stores each result
+the moment it has it, and a resume asks the stored files what is still to
+do. Generation stores each reply with its token records, score and flags;
+the judge phase one judgement per reply; the group phase one row per group;
+the analysis is computed again from the files. An interruption loses at most
+what was in flight, and a resumed run ends with the files an uninterrupted
+run would have written. A reply that a crash left without its score is
+scored when the run goes on.
+
 A set that was cut is completed in a second sitting, which the schedule
 report lists. To keep that from happening, pause the run first and wait until
 the run page shows it paused. A deploy and a rollback do not restart under a
