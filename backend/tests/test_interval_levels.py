@@ -23,6 +23,7 @@ import numpy as np
 import pytest
 from scipy import stats as sp
 
+from design_helpers import _config as designed_config
 from qr_llm_evals.analysis import endpoints
 from qr_llm_evals.analysis.figures import write_figures
 from qr_llm_evals.analysis.source_detection import (
@@ -37,9 +38,7 @@ from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.models.schema import StudyConfig
 from qr_llm_evals.tier0 import endpoints as tier0_endpoints
 from qr_llm_evals.tier0.schema import Tier0Record
-from test_decisions import _config as designed_config
-from test_source_detection import _guesses, _records
-from test_tier0 import synth
+from tier0_helpers import _guesses, _records, synth
 
 ALPHA = 0.01
 LEVEL = 0.99

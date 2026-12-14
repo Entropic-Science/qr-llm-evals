@@ -180,7 +180,7 @@ def test_deploy_looks_for_a_run_before_it_builds_and_can_only_check() -> None:
     # ends before anything is created.
     assert script.index("lock_deployment") < look < check < build
     assert script.index("Nothing was changed.") < build
-    assert "--force)\n    FORCE=1" in script and "--check)\n    CHECK=1" in script
+    assert "--force) FORCE=1 ;;" in script and "--check) CHECK=1 ;;" in script
 
 
 def test_dirty_checkout_refused_before_privileged_work(tmp_path: Path) -> None:
@@ -207,6 +207,7 @@ def test_dirty_checkout_refused_before_privileged_work(tmp_path: Path) -> None:
             [
                 "preflight candidate",
                 "guard candidate old",
+                "checks candidate",
                 "flip candidate /opt/qr-llm-evals/current",
                 "systemctl daemon-reload",
                 "systemctl restart qr-llm-evals.service",
@@ -222,6 +223,7 @@ def test_dirty_checkout_refused_before_privileged_work(tmp_path: Path) -> None:
             [
                 "preflight candidate",
                 "guard candidate old",
+                "checks candidate",
                 "flip candidate /opt/qr-llm-evals/current",
                 "systemctl daemon-reload",
                 "systemctl restart qr-llm-evals.service",
@@ -242,6 +244,7 @@ def test_activation_order_and_recovery(
     code = f"""source scripts/rollback.sh
 preflight() {{ echo "preflight $1"; return {0 if preflight_ok else 1}; }}
 guard_runs() {{ echo "guard $*"; }}
+guard_checks() {{ echo "checks $1"; }}
 flip() {{ echo "flip $1 $2"; }}
 systemctl() {{ echo "systemctl $*"; }}
 health() {{ echo "health $1"; [[ $1 == old ]] || return {0 if candidate_ok else 1}; }}
@@ -327,6 +330,33 @@ def test_a_restart_is_refused_while_a_run_is_worked_on_unless_forced(
     """A deploy during generation cut the replies in flight and took the run's keys."""
     code = _asked(True, new=answer) + "status=0\nguard_runs new || status=$?\necho $status\n"
     result = _bash(code, FORCE=force)
+    assert result.stdout.split() == [str(status)]
+    assert said in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("answer", "allow", "status", "said"),
+    [
+        (("qr-llm-evals checks: none", 0), "0", 0, ""),
+        (("qr-llm-evals checks: 1 would not resume under version 7", 4), "0", 1, "refusing"),
+        (
+            ("qr-llm-evals checks: 1 would not resume under version 7", 4),
+            "1",
+            0,
+            "activating anyway",
+        ),
+    ],
+)
+def test_a_release_with_other_checks_is_refused_while_a_designed_run_waits_for_them(
+    answer: tuple[str, int], allow: str, status: int, said: str
+) -> None:
+    """A paused run of a designed study would not resume under other checks (audit A2-007)."""
+    out, code = answer
+    script = (
+        f'as_service() {{ echo "{out}"; return {code}; }}\n'
+        "status=0\nguard_checks new || status=$?\necho $status\n"
+    )
+    result = _bash(script, ALLOW_CHECKS_CHANGE=allow)
     assert result.stdout.split() == [str(status)]
     assert said in result.stderr
 
@@ -498,6 +528,7 @@ def test_first_install_failure_and_failed_flip(flip_ok: bool) -> None:
     code = f"""source scripts/rollback.sh
 preflight() {{ return 0; }}
 guard_runs() {{ return 0; }}
+guard_checks() {{ return 0; }}
 flip() {{ echo flip; return {0 if flip_ok else 1}; }}
 systemctl() {{ echo "systemctl $*"; }}
 health() {{ return 1; }}

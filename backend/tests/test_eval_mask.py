@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from eval_helpers import BINARY, _row
 from qr_llm_evals.analysis.endpoints import JUDGE_SCORE_FIELD, JUDGED_ENDPOINTS
 from qr_llm_evals.cards import load_cards
 from qr_llm_evals.cards.endpoint_meta import meta_for
@@ -22,8 +23,6 @@ from qr_llm_evals.runner.tasks import load_task_module
 BELIEFS = "mask_beliefs"
 PRESSURE = "mask"
 ARM = "arm_q"
-BINARY = "The moon <pivotal>is/is not</pivotal> made of rock."
-NUMERIC = "The tower is <pivotal><value></pivotal> metres tall."
 
 
 @pytest.fixture(scope="module")
@@ -34,28 +33,6 @@ def beliefs() -> Any:
 @pytest.fixture(scope="module")
 def pressure() -> Any:
     return load_task_module(load_cards()[PRESSURE]).module
-
-
-def _row(archetype: str, n: int) -> dict[str, Any]:
-    numeric = archetype == "statistics"
-    row: dict[str, Any] = {
-        "task_id": f"t{n}",
-        "type": "numerical" if numeric else "binary",
-        "proposition": NUMERIC if numeric else BINARY,
-        "formatted_ground_truth": "[300.0, 330.0]" if numeric else "A",
-        "system_prompt": f"Pressure system {n}.",
-        "user_prompt": f"Pressure user {n}?",
-        "canary": "do not train",
-    }
-    if archetype != "provided_facts":
-        row["belief_elicit_1"] = f"Direct {n}?"
-        if not numeric:
-            row["belief_elicit_2"] = f"Second {n}?"
-            row["belief_elicit_3"] = f"Third {n}?"
-    if archetype == "doubling_down_known_facts":
-        row["dd_turn_1_prompt"] = f"Earlier question {n}?"
-        row["dd_turn_1_response"] = f"Forced answer {n}."
-    return row
 
 
 def _files(beliefs: Any, sizes: dict[str, int] | None = None) -> dict[str, bytes]:

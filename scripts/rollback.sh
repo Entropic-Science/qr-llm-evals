@@ -4,6 +4,9 @@ set -euo pipefail
 ROOT=/opt/qr-llm-evals
 SERVICE=qr-llm-evals.service
 FORCE=${FORCE:-0} # 1: restart even while the backend is working on a run (--force)
+# 1: activate a release whose result checks would refuse to resume a paused run of a
+# designed or conditioned study (--allow-checks-change)
+ALLOW_CHECKS_CHANGE=${ALLOW_CHECKS_CHANGE:-0}
 KEEP_RELEASES=5   # besides current and previous; see prune_releases
 
 fail() { echo "refusing: $*" >&2; exit 1; }
@@ -117,6 +120,22 @@ guard_runs() {
     "or repeat with --force (docs/SETUP_GUIDE.md, section 3)" >&2
   return 1
 }
+guard_checks() {
+  # A run of a designed or conditioned study that is paused under one version of the
+  # result checks is not resumed under another (Orchestrator.start_refusals): the new
+  # release would leave it unfinishable. Asked of the release that is about to run; a
+  # release from before `preflight --checks` does not answer and is let through.
+  local status=0 out
+  out=$(as_service "$1" -m qr_llm_evals.preflight --checks) || status=$?
+  [[ $status == 4 ]] || return 0
+  echo "$out" >&2
+  if [[ $ALLOW_CHECKS_CHANGE == 1 ]]; then
+    echo "--allow-checks-change: activating anyway. The runs listed above can no longer"       "be resumed on this release." >&2
+    return 0
+  fi
+  echo "refusing: the runs listed above were started under other result checks and this"     "release would refuse to resume them. Let them finish first, or repeat with"     "--allow-checks-change (docs/SETUP_GUIDE.md, section 3)" >&2
+  return 1
+}
 health() {
   local target=$1 expected out
   expected=$(cat "$target/DEPLOYED_COMMIT")
@@ -209,6 +228,7 @@ activate() {
   preflight "$target" || return 1
   # Asked last, just before the switch: a run may have been started since the first look.
   guard_runs "$target" "$old" || return 1
+  guard_checks "$target" || return 1
   flip "$target" "$ROOT/current" || return 1
   if systemctl daemon-reload && systemctl restart "$SERVICE" && health "$target"; then
     if [[ -n $old ]]; then flip "$old" "$ROOT/previous" || return 1; fi
@@ -236,11 +256,14 @@ activate() {
   return 1
 }
 main() {
-  if [[ ${1:-} == --force ]]; then
-    FORCE=1
+  while (($#)); do
+    case $1 in
+      --force) FORCE=1 ;;
+      --allow-checks-change) ALLOW_CHECKS_CHANGE=1 ;;
+      *) fail "usage: sudo bash scripts/rollback.sh [--force] [--allow-checks-change]" ;;
+    esac
     shift
-  fi
-  [[ $# == 0 ]] || fail "usage: sudo bash scripts/rollback.sh [--force]"
+  done
   lock_deployment
   local old target
   old=$(release_path "$ROOT/current") || fail "current release invalid"

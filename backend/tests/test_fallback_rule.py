@@ -22,14 +22,14 @@ from qr_llm_evals.analysis.endpoints import execute, load_data
 from qr_llm_evals.cards import result_checks as rc
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.models.schema import StudyConfig
-from qr_llm_evals.runner import RunnerConfig
+from qr_llm_evals.runner import RunnerConfig, StartRefused
 from qr_llm_evals.store import RunStore
 from qr_llm_evals.store.exclusion import excluded_refs
 from qr_llm_evals.store.frames import iter_token_rows
 from qr_llm_evals.store.health import summarise
 from qr_llm_evals.store.paths import SET_ASIDE_DIR
+from runner_helpers import designed_study
 from stub_engine import StubEngine
-from test_lines import designed_study
 
 QUANTUM_ARM = "qrng_a"
 CONTROL_ARM = "prng_uniform_1"
@@ -279,7 +279,7 @@ def test_a_resume_counts_on_from_the_replies_that_were_set_aside(tmp_path: Path)
     assert excluded_refs(rs.run_dir.path, rs.completed_refs(QUANTUM_ARM, h.CARD)) == set()
 
 
-def test_a_run_from_before_the_rule_keeps_the_rule_it_was_registered_with(tmp_path: Path) -> None:
+def test_a_run_from_before_the_rule_is_not_resumed_under_these_checks(tmp_path: Path) -> None:
     ref = _refs(tmp_path, QUANTUM_ARM)[0]
     config = _study()
     rs = h.run_store(tmp_path / "data", config)
@@ -293,15 +293,12 @@ def test_a_run_from_before_the_rule_keeps_the_rule_it_was_registered_with(tmp_pa
     )
     engine = StubEngine(token_log_dir=tmp_path / "logs", fallback_tokens={ref: [0]})
     orch = _orchestrator(rs, config, engine)
+    # It started without the rule and would keep that; a resume under version 7 of the
+    # checks is refused for a registered study (A2-007), so no reply is read by two rules.
     assert not orch.fallback_rule
-    run = orch.run()
-    assert run.state == "complete" and run.checks_version == 4
-
-    assert len(engine.requests) == 6 and _set_aside(rs, QUANTUM_ARM) == []
-    (row,) = [r for r in rs.generations(QUANTUM_ARM, h.CARD) if r.sample_ref == ref]
-    assert row.attempt is None and row.provenance.fallback_share is None
-    assert row.provenance.engine_fallback_delta == 1
-    assert h.taint_kinds(rs, ref) == {"engine_fallback": 1}
+    with pytest.raises(StartRefused, match="version 4 of the result checks"):
+        orch.run()
+    assert engine.requests == [] and rs.read_run().state == "paused"
 
 
 def test_a_reply_that_was_set_aside_is_stored_apart_and_only_there(tmp_path: Path) -> None:

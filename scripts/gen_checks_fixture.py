@@ -225,11 +225,18 @@ def trips() -> dict[str, rc.Trip]:
         [b.watch_engine(rc.ENGINE_UNREACHABLE_S + 15, "HTTP 503")]
     )
     b = breaker()
-    out["no_progress/silent"] = first_trip([b.watch_progress(rc.NO_PROGRESS_S, 6, frozen=False)])
+    out["no_progress/silent"] = first_trip([b.watch_progress(rc.NO_PROGRESS_S, 6, queued_s=0)])
     b = breaker()
-    out["no_progress/frozen"] = first_trip(
-        [b.watch_progress(rc.FREEZE_ALLOWANCE_S, 6, frozen=True)]
+    # Requests waited in the queue for the whole allowance, and the silence went on past it.
+    out["no_progress/queued"] = first_trip(
+        [
+            b.watch_progress(
+                rc.QUEUE_ALLOWANCE_S + rc.NO_PROGRESS_S, 6, queued_s=rc.QUEUE_ALLOWANCE_S + 60
+            )
+        ]
     )
+    b = breaker()
+    out["generation_error/run"] = first_trip([b.generation_error("OSError")])
     b = breaker()
     out["disk_low/run"] = first_trip([b.watch_disk(7 * 2**30, "judge")])
 

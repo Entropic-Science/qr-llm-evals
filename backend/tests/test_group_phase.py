@@ -38,8 +38,8 @@ from qr_llm_evals.runner.group_phase import (
 from qr_llm_evals.runner.orchestrator import Orchestrator
 from qr_llm_evals.runner.tasks import load_task_module
 from qr_llm_evals.store.schema import Taint
+from runner_helpers import ARMS, NOW, _orchestrator, _run_store
 from stub_engine import StubEngine
-from test_runner import ARMS, NOW, _orchestrator, _run_store
 
 CARD = "stub_free"
 TOLDS = 3

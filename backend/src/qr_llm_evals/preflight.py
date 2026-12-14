@@ -40,6 +40,14 @@ meanwhile. A deploy runs the checks without it and refuses on a warning.
 line on standard output: ``qr-llm-evals runs: none``, or the count. Exit
 ``0`` for none and ``3`` otherwise. ``scripts/deploy.sh`` and
 ``scripts/rollback.sh`` ask it before they restart the service.
+
+``--checks`` makes no check either. Asked of the release about to be
+activated, it lists the unfinished runs of a study with a design or a
+conditioning block that started under another version of the result checks:
+this release would refuse to resume them (``Orchestrator.start_refusals``).
+It prints ``qr-llm-evals checks: none``, or the count, and exits ``0`` or
+``4``. The deploy refuses on ``4`` unless the operator says
+``--allow-checks-change``.
 """
 
 from __future__ import annotations
@@ -55,6 +63,7 @@ from pathlib import Path
 
 import httpx
 
+from qr_llm_evals.cards import result_checks as rc
 from qr_llm_evals.cards.loader import CardLoadError, load_cards
 from qr_llm_evals.config import Settings, load_settings
 from qr_llm_evals.keys.verify import FileKeyVerifier, KeyVerifyUnavailable
@@ -67,6 +76,7 @@ EXIT_OK = 0
 EXIT_WARN = 1
 EXIT_REFUSED = 2
 EXIT_WORKING = 3
+EXIT_CHECKS_CHANGE = 4
 ENGINE_TIMEOUT_S = 3.0
 #: The states in which a thread of the backend works on a run. A restart interrupts it:
 #: replies in flight are cut, and the keys the run was given are gone with the process.
@@ -74,6 +84,10 @@ WORKING_STATES: frozenset[str] = frozenset({"running", "analysing"})
 #: The line of ``--runs`` that says nothing would be interrupted. The deploy scripts look
 #: for it, so that a release from before ``--runs`` is not taken for "no run".
 NO_RUNS_LINE = "qr-llm-evals runs: none"
+#: The line of ``--checks`` that says no run would be held up by this release's checks.
+NO_CHECKS_LINE = "qr-llm-evals checks: none"
+#: States of a run that is over: its checks version no longer matters.
+ENDED_STATES: frozenset[str] = frozenset({"complete", "aborted"})
 
 
 class BootRefused(Exception):
@@ -247,6 +261,48 @@ def working_runs(settings: Settings) -> list[WorkingRun]:
     return found
 
 
+def checks_changed_runs(settings: Settings) -> list[WorkingRun]:
+    """Unfinished runs of a designed or conditioned study recorded under other result checks.
+
+    Read as plain JSON, like :func:`working_runs`: ``checks_version`` from
+    ``run.json`` and the study's blocks from ``study.json``.
+    """
+    root = DataRoot(Path(settings.data_dir))
+    found: list[WorkingRun] = []
+    for study_id in root.study_ids():
+        study = root.study(study_id)
+        try:
+            meta = json.loads(study.study_json.read_text(encoding="utf-8"))
+            config = meta.get("config") or {}
+        except (OSError, ValueError, AttributeError):
+            continue
+        if config.get("design") is None and config.get("conditioning") is None:
+            continue
+        for run_id in study.run_ids():
+            try:
+                record = json.loads(study.run(run_id).run_json.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            version = record.get("checks_version") if isinstance(record, dict) else None
+            state = str(record.get("state")) if isinstance(record, dict) else ""
+            if version is not None and version != rc.CHECKS_VERSION and state not in ENDED_STATES:
+                found.append(WorkingRun(study_id, run_id, f"{state} under checks {version}"))
+    return found
+
+
+def report_checks(settings: Settings) -> int:
+    """Print what ``--checks`` promises and return its exit code."""
+    runs = checks_changed_runs(settings)
+    for run in runs:
+        print(run.line, file=sys.stderr)
+    print(
+        f"qr-llm-evals checks: {len(runs)} would not resume under version {rc.CHECKS_VERSION}"
+        if runs
+        else NO_CHECKS_LINE
+    )
+    return EXIT_CHECKS_CHANGE if runs else EXIT_OK
+
+
 def report_runs(settings: Settings) -> int:
     """Print what ``--runs`` promises and return its exit code."""
     runs = working_runs(settings)
@@ -277,6 +333,8 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_REFUSED
     if "--runs" in args:
         return report_runs(settings)
+    if "--checks" in args:
+        return report_checks(settings)
     if not quiet:
         print(
             f"[OK ] config: bind {settings.bind_host}:{settings.bind_port}, "
@@ -309,8 +367,10 @@ __all__ = [
     "EXIT_OK",
     "EXIT_REFUSED",
     "EXIT_WARN",
+    "EXIT_CHECKS_CHANGE",
     "EXIT_WORKING",
     "NO_RUNS_LINE",
+    "NO_CHECKS_LINE",
     "WORKING_STATES",
     "BootRefused",
     "Check",

@@ -9,17 +9,17 @@ artifacts are reproducible byte for byte.
 from __future__ import annotations
 
 import json
+import threading
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from qr_llm_evals.cards import EvalCard, load_cards
-from qr_llm_evals.keys.secrets import SecretBag
+from qr_llm_evals.cards import load_cards
 from qr_llm_evals.models.envelope import SampleContext, build_envelope
-from qr_llm_evals.models.schema import CardOverrides, StudyConfig, config_hash
+from qr_llm_evals.models.schema import CardOverrides
 from qr_llm_evals.runner import (
     NullEventSink,
     Orchestrator,
@@ -37,105 +37,22 @@ from qr_llm_evals.runner.tasks import (
     select_items,
     told_preamble,
 )
-from qr_llm_evals.store import Run, RunStore, Store
+from qr_llm_evals.store import RunStore, Store
 from qr_llm_evals.store.frames import iter_frames
 from qr_llm_evals.store.schema import ReadinessReport
+from runner_helpers import (
+    ARMS,
+    FIXTURES,
+    NOW,
+    PER_ARM_TOTAL,
+    _cards,
+    _config,
+    _orchestrator,
+    _run_store,
+    _secrets,
+    _study,
+)
 from stub_engine import StubEngine, StubJudge
-
-FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
-NOW = datetime(2026, 9, 14, 12, 0, tzinfo=UTC)
-H = "b" * 64
-ARMS = ("qrng", "prng_seed_7")
-#: 3 items capped to 2 by the card Ã— k 2 Ã— 3 told cells.
-PER_ARM_TOTAL = 2 * 2 * 3
-
-
-def _study() -> StudyConfig:
-    model = {"id": "qr-llm", "family": "qr_llm", "provider": "qr_server", "served_name": "qr-llm"}
-    return StudyConfig.model_validate(
-        {
-            "title": "Runner test study",
-            "authors": ["Entropic Science"],
-            "contact": "hello@entropic.science",
-            "created_at": NOW.isoformat(),
-            "models": [model],
-            "arms": [
-                {"id": "qrng", "model": "qr-llm", "sampling": "creative", "source": "qrng"},
-                {
-                    "id": "prng_seed_7",
-                    "model": "qr-llm",
-                    "sampling": "creative",
-                    "source": "prng_seeded",
-                    "study_seed": 7,
-                },
-            ],
-            "cards": [{"card_id": "stub_free"}],
-            "judge": {"model": "claude-sonnet-4-6"},
-            "narrative_model": model,
-        }
-    )
-
-
-def _cards() -> dict[str, EvalCard]:
-    return load_cards(FIXTURES / "evals")
-
-
-def _run_store(root: Path, run_id: str = "run1") -> RunStore:
-    store = Store(root)
-    study = _study()
-    study_dir = store.freeze_study(study, "# prereg\n")
-    return store.create_run(
-        Run(
-            run_id=run_id,
-            study_id=study_dir.study_id,
-            kind="pilot",
-            created_at=NOW,
-            key_name="test",
-            host_token_hash=H,
-            config_hash=config_hash(study),
-        )
-    )
-
-
-def _config(max_inflight: int = 2) -> RunnerConfig:
-    return RunnerConfig(
-        vllm_origin="http://stub",
-        max_inflight=max_inflight,
-        repo_root=FIXTURES,
-        allow_shared_streams=True,
-    )
-
-
-def _secrets() -> SecretBag:
-    return SecretBag({"anthropic": "sk-ant-test"})
-
-
-def _orchestrator(
-    run_store: RunStore,
-    engine: StubEngine,
-    *,
-    judge: StubJudge | None = None,
-    sink: object | None = None,
-    control: RunControl | None = None,
-    max_inflight: int = 2,
-    started: bool = True,
-) -> Orchestrator:
-    ctl = control or RunControl()
-    if started:
-        ctl.start()
-    return Orchestrator(
-        _study(),
-        _cards(),
-        run_store,
-        _config(max_inflight),
-        secrets=_secrets(),
-        sink=sink or NullEventSink(),  # type: ignore[arg-type]
-        control=ctl,
-        transport=engine.transport,
-        judge_transport=(judge or StubJudge()).transport,
-        clock=lambda: NOW,
-        perf=lambda: 0.0,
-    )
 
 
 def _wait_until(pred: Callable[[], bool], timeout: float = 10.0) -> None:
@@ -441,17 +358,19 @@ def test_stub_engine_rejects_unknown_qr_keys(tmp_path: Path) -> None:
 
 def test_abort_closes_in_flight_streams(tmp_path: Path) -> None:
     control = RunControl()
-    engine = StubEngine(chunk_delay_s=0.05, n_tokens=40)
-    engine.on_request = lambda body: (
-        control.abort("host abort") if len(engine.requests) == 1 else None
-    )
+    engine = StubEngine(hold=True, n_tokens=40)
     orch = _orchestrator(_run_store(tmp_path), engine, control=control, max_inflight=1)
-    t0 = time.monotonic()
-    run = orch.run()
-    assert time.monotonic() - t0 < 5.0, "abort must not wait for the stream to finish"
+    result: list[Any] = []
+    thread = threading.Thread(target=lambda: result.append(orch.run()), daemon=True)
+    thread.start()
+    (ref,) = engine.wait_held(1)
+    control.abort("host abort")
+    # Let the stream go: a client that did not close it would read all 40 tokens.
+    engine.stop_holding()
+    thread.join(timeout=60)
+    run = result[0]
     assert run.state == "aborted"
-    assert len(engine.requests) == 1
-    ref = engine.request_ids[0]
+    assert engine.request_ids == [ref]
     assert engine.closed_early == {ref}, "closing the stream is what aborts the engine sequence"
     rows = [r for arm in ARMS for r in orch.store.generations(arm, "stub_free")]
     assert [r.finish_reason for r in rows] == ["abort"]

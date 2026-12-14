@@ -622,6 +622,10 @@ class Orchestrator:
           (``Run.schedule_version``): its replies so far were sent by a rule
           this harness no longer has, and its pre-registration states that
           rule, so the rest of it cannot be sent under the same one.
+        * The study has a design or a conditioning block and the run recorded
+          another version of the result checks (``Run.checks_version``): its
+          pre-registration states the checks it started under, and its replies
+          would be read by two readers.
 
         Whether there is a report, and how old it may be, is the API's rule.
         The API asks here before it starts the run's thread, and
@@ -654,6 +658,10 @@ class Orchestrator:
         recorded = self.run_record.schedule_version
         if recorded is not None and recorded != schedule.SCHEDULE_VERSION:
             reasons.append(schedule.version_refusal(recorded))
+        checks = self.run_record.checks_version
+        registered = self.study.design is not None or self.study.conditioning is not None
+        if registered and checks is not None and checks != rc.CHECKS_VERSION:
+            reasons.append(rc.checks_version_refusal(checks))
         return reasons
 
     def thin_cards(self) -> list[EvalCard]:
@@ -1345,11 +1353,16 @@ class Orchestrator:
         self.progress.flush()
         self._note_preemptions()
         if self._first_error is not None:
-            # An error that came while the work was being ended from outside is that
-            # ending's (an Inspect eval answers an abort with an exception): a
-            # shutdown is stored as a pause here too. Any other error ends the run.
-            self._set_state(self._ended_state() if self.control.aborted else "aborted")
-            raise self._first_error
+            if self.control.aborted:
+                # An error that came while the work was being ended from outside is that
+                # ending's (an Inspect eval answers an abort with an exception): a
+                # shutdown is stored as a pause here too.
+                self._set_state(self._ended_state())
+                raise self._first_error
+            # Any other error stops the run as a check does (``generation_error``): the
+            # replies in flight have finished, everything is stored, and Resume goes on.
+            # The halt names the error's class only; its message may quote a reply.
+            self._note_trip(self._breaker.generation_error(type(self._first_error).__name__))
         if self._needs_keys is not None:
             self._set_state("needs_keys", needs_keys=True)
             return self.run_record
@@ -1486,9 +1499,16 @@ class Orchestrator:
         return True
 
     def _announce_paused(self) -> None:
-        # Every stream of both lines comes here on a pause: one of them writes.
+        """Store ``paused`` once no reply of the run is in flight or on its way.
+
+        Every stream of both lines comes here on a pause, and so does every
+        reply that ends while the run is pausing. Until the last of them has
+        ended the record stays ``running`` (the control says ``paused``: the
+        run is pausing), so whatever trusts ``paused`` (a deploy, a partial
+        analysis, a resume) never meets a reply still being written.
+        """
         with self._announce_lock:
-            if self.run_record.state != "paused":
+            if self.run_record.state != "paused" and self.control.quiet:
                 self._set_state("paused")
 
     def _announce_resumed(self) -> None:
@@ -1575,6 +1595,9 @@ class Orchestrator:
                         self.dispatch_hooks.finished(job, outcome)
                 finally:
                     slots.release()
+                    if admitted and self.control.paused:
+                        # The last reply to end under a pause stores it.
+                        self._announce_paused()
             # Not admitted: a supervised sample waits for its session.
             time.sleep(DISPATCH_POLL_S)
         return SampleOutcome(finish_reason="abort", completed=False, aborted=True)

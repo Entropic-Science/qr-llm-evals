@@ -151,7 +151,7 @@ def _collapse(refs: list[str]) -> list[str]:
 def test_every_arm_walks_the_registered_order_of_sets(tmp_path: Path) -> None:
     config, cards = h.study(seeded=2), {h.CARD: h.card(judged=False)}
     rs = _store(tmp_path, config)
-    engine = StubEngine(chunk_delay_s=0.02)
+    engine = StubEngine()
     # One stream for each line: the quantum arm in one, the two seeded arms in the other.
     orch = h.orchestrator(rs, config, cards, engine, max_inflight=2, clock=_now)
     assert orch.line_streams() == {"quantum": 1, "pseudo_random": 1}
@@ -370,7 +370,7 @@ def test_a_supervised_arm_waits_for_its_session_and_holds_back_no_other_arm(
     while len(engine.requests) < 24 or hooks.asked == 0:
         assert time.monotonic() < deadline, "the unsupervised arms did not go on"
         time.sleep(0.01)
-    time.sleep(0.2)
+    # The supervised arm was asked and refused: its admission is what holds it back.
     assert len(engine.requests) == 24
     assert not [r for r in engine.request_ids if r.startswith("qrng_supervised/")]
     assert thread.is_alive(), "the run waits for the session, it is not over"

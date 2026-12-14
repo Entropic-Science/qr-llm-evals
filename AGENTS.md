@@ -524,7 +524,7 @@ package must be side-effect free (no network, no writes, no downloads).
 
    A regenerated designed fixture moves the pins `STUDY1_DESIGNED_PLAN_HASH`
    and, if the study itself changed, `STUDY1_DESIGNED_CONFIG_HASH` in
-   `backend/tests/test_schemas.py`; update them in the same change and say
+   `backend/tests/pins.py`; update them in the same change and say
    why.
 8. **Every env var read in `config.py` has a row in `infra/ENV_REFERENCE.md`.**
    `config.py` is the only module that touches `os.environ`.

@@ -4,11 +4,9 @@ shift / seed-vs-seed null, and the T4-l window join."""
 
 from __future__ import annotations
 
-import importlib.util
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from types import ModuleType
 
 import numpy as np
 import pytest
@@ -17,9 +15,9 @@ from qr_llm_evals.analysis import mmd, stats
 from qr_llm_evals.cards import availability, load_cards
 from qr_llm_evals.tier0 import acquire, endpoints, records
 from qr_llm_evals.tier0.schema import Tier0Record
+from tier0_helpers import FIXTURES, _load_module, synth
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-FIXTURES = Path(__file__).resolve().parent / "fixtures" / "tier0"
 ENGINE_LOG = FIXTURES / "engine_log.jsonl"
 API_LOGPROBS = json.loads((FIXTURES / "api_logprobs.json").read_text(encoding="utf-8"))
 SAMPLE_REF = API_LOGPROBS["sample_ref"]
@@ -31,17 +29,6 @@ TIER0_CARDS = (
     "tier0_logprob_endpoints",
     "stream_deviation_windows",
 )
-
-
-def _load_module(path: Path, name: str) -> ModuleType:
-    spec = importlib.util.spec_from_file_location(name, path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-synth = _load_module(FIXTURES / "synthetic_sampler.py", "synthetic_sampler")
 
 
 # ── records helpers ─────────────────────────────────────────────────────────

@@ -42,7 +42,7 @@ from collections.abc import Callable
 import httpx
 
 from qr_llm_evals.cards import result_checks as rc
-from qr_llm_evals.client.idle import EngineFreezeProbe, FrozenProbe
+from qr_llm_evals.client.metrics import EngineQueueProbe
 from qr_llm_evals.runner.control import RunControl
 from qr_llm_evals.runner.events import EventSink, RunEvent
 from qr_llm_evals.runner.orchestrator import EntropyProbe, EntropyStatus, Orchestrator
@@ -114,7 +114,7 @@ class Watchdog:
         transport: httpx.BaseTransport | None = None,
         engine_probe: EngineProbe | None = None,
         entropy_probe: Callable[[], EntropyStatus | None] | None = None,
-        freeze_probe: FrozenProbe | None = None,
+        queue_probe: Callable[[], int | None] | None = None,
         disk_free: Callable[[str], int] | None = None,
         monotonic: Callable[[], float] = time.monotonic,
         interval_s: float = rc.WATCH_INTERVAL_S,
@@ -125,7 +125,8 @@ class Watchdog:
             vllm_origin, transport=transport
         )
         self._entropy = entropy_probe or EntropyProbe(vllm_origin, transport=transport).probe
-        self._frozen: FrozenProbe = freeze_probe or EngineFreezeProbe(
+        #: Requests waiting in the engine's queue (``vllm:num_requests_waiting``), or None.
+        self._queue: Callable[[], int | None] = queue_probe or EngineQueueProbe(
             vllm_origin, transport=transport
         )
         # Looked up when it is called, so the tests can give every watchdog a roomy disk.
@@ -141,6 +142,10 @@ class Watchdog:
         self._busy_since: float | None = None
         self._engine_down_since: float | None = None
         self._degraded_since: float | None = None
+        #: The silence the queue time belongs to (its start), the queue time of it, and the last look.
+        self._silence_from: float | None = None
+        self._queued_s = 0.0
+        self._looked_at = 0.0
         self._done = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -191,6 +196,7 @@ class Watchdog:
         streams = self._control.in_flight_count
         if streams <= 0:
             self._busy_since = self._engine_down_since = self._degraded_since = None
+            self._silence_from = None
             return
         if self._busy_since is None:
             self._busy_since = now
@@ -216,10 +222,16 @@ class Watchdog:
             self._fire(lambda breaker: breaker.watch_engine(down_s, cause))
 
         since = self._busy_since if last_token is None else max(last_token, self._busy_since)
-        silent_s = now - since
+        if self._silence_from != since:
+            # A token came (or replies began): a new silence, with no queue time yet.
+            self._silence_from, self._queued_s, self._looked_at = since, 0.0, since
+        # The time since the last look counts as queued when requests wait in the queue now.
+        if (self._queue() or 0) > 0:
+            self._queued_s += now - self._looked_at
+        self._looked_at = now
+        silent_s, queued_s = now - since, self._queued_s
         if silent_s >= rc.NO_PROGRESS_S:
-            frozen = (self._frozen() or 0) > 0
-            self._fire(lambda breaker: breaker.watch_progress(silent_s, streams, frozen=frozen))
+            self._fire(lambda breaker: breaker.watch_progress(silent_s, streams, queued_s=queued_s))
 
     # ── the thread ────────────────────────────────────────────────────────
 

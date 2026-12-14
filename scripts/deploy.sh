@@ -8,23 +8,26 @@
 #                                                 now, and change nothing
 #   sudo bash scripts/deploy.sh --force [ref]     restart even while the backend is
 #                                                 working on a run
+#   sudo bash scripts/deploy.sh --allow-checks-change [ref]
+#                                                 activate a release with other result
+#                                                 checks while a run of a designed study
+#                                                 is paused under the old ones
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/rollback.sh
 source scripts/rollback.sh
-USAGE="usage: sudo bash scripts/deploy.sh [--check | --force] [committed-ref]"
+USAGE="usage: sudo bash scripts/deploy.sh [--check | --force] [--allow-checks-change] [committed-ref]"
 CHECK=0
-case ${1:-} in
-  --check)
-    CHECK=1
-    shift
-    ;;
-  --force)
-    FORCE=1
-    shift
-    ;;
-  -*) fail "$USAGE" ;;
-esac
+while [[ ${1:-} == -* ]]; do
+  case $1 in
+    --check) CHECK=1 ;;
+    --force) FORCE=1 ;;
+    --allow-checks-change) ALLOW_CHECKS_CHANGE=1 ;;
+    *) fail "$USAGE" ;;
+  esac
+  shift
+done
+[[ $CHECK == 0 || $FORCE == 0 ]] || fail "$USAGE"
 [[ $# -le 1 && ${1:-} != -* ]] || fail "$USAGE"
 # Includes staged, unstaged AND untracked files; ignored caches are not deployed.
 [[ -z $(git status --porcelain --untracked-files=all) ]] || fail "dirty tree; commit first"

@@ -1,10 +1,11 @@
 import type { AdminUsersResponse, StorageResponse, UsageResponse } from "@qr-evals/contracts";
 import { cleanup, within, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, vi } from "vitest";
+import { afterEach, beforeAll, vi } from "vitest";
 import { App } from "../App";
 import { api, ApiError } from "../lib/api";
 import { clearSession, getSession, SESSION_STORAGE_KEY, setSession } from "../lib/session";
 import { authResponse } from "../lib/session-fixture";
+import { preloadPages } from "./page-test-kit";
 
 function memoryStorage(): Storage {
   const values = new Map<string, string>();
@@ -25,7 +26,10 @@ const usage: UsageResponse = {
 };
 const storage: StorageResponse = { total_bytes: 3 * 1024 ** 3, runs: [{ run_id: "run_abc", study_id: "s_0123456789ab", state: "complete", created_at: "2026-11-18T09:00:00Z", size_bytes: 3 * 1024 ** 3 }] };
 
-/** The app at an address, once the page of that address is there: every page but the setup is fetched when it is opened. */
+// Every page but the setup is fetched when it is opened: load them once, so each is there when it is opened.
+beforeAll(preloadPages, 30_000);
+
+/** The app at an address, once the page of that address is there. */
 async function renderAt(path: string) {
   window.history.pushState({}, "", path);
   const view = render(<App />);

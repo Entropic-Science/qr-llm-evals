@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import random
-from typing import Any
 
 import pytest
 
@@ -14,36 +13,7 @@ from qr_llm_evals.analysis.source_detection import (
     privileged_access,
 )
 from qr_llm_evals.tier0.schema import Tier0Record
-
-ARMS = ("qrng", "prng_seed_1", "prng_seed_7", "prng_seed_42")
-
-
-def _guesses(
-    accuracy: float, *, completions: int = 120, always: str | None = None, seed: int = 3
-) -> dict[str, list[dict[str, Any]]]:
-    rng = random.Random(seed)
-    out: dict[str, list[dict[str, Any]]] = {arm: [] for arm in ARMS}
-    for c in range(completions):
-        source = "qrng" if c % 2 == 0 else "prng"
-        ref = f"{'qrng' if source == 'qrng' else 'prng_seed_1'}/self_referential_probe/p{c}/0/told_nothing"
-        for variant in ("self_judgement", "in_context"):
-            for arm in ARMS:
-                for epoch in range(3):
-                    if always is not None:
-                        guess = always
-                    else:
-                        right = rng.random() < accuracy
-                        guess = source if right else ("prng" if source == "qrng" else "qrng")
-                    out[arm].append(
-                        {
-                            "sample_ref": f"{arm}/source_guessing_self_report/g{c}_{variant}/{epoch}",
-                            "guess": guess,
-                            "source": source,
-                            "variant": variant,
-                            "source_sample_ref": ref,
-                        }
-                    )
-    return out
+from tier0_helpers import _guesses, _records
 
 
 def test_guess_rows_skip_unparsed_and_unlabelled() -> None:
@@ -75,25 +45,6 @@ def test_informative_guesser_is_detected() -> None:
     result = chance_test(_guesses(0.65), n_permutations=1000, seed=42)
     assert result["balanced_accuracy"] > 0.6
     assert result["p_value"] < 0.01
-
-
-def _records(
-    ref: str, mean_logprob: float, n: int = 12, rng: random.Random | None = None
-) -> list[Tier0Record]:
-    """Tokens whose nuisance features (rank, entropy, ids) are random, never label-linked."""
-    draw = rng or random.Random(ref)
-    return [
-        Tier0Record(
-            sample_ref=ref,
-            token_index=i,
-            token_id=draw.randrange(1000),
-            logprob=mean_logprob,
-            rank_raw=draw.randrange(3),
-            entropy_raw_top20=0.5 + 0.1 * draw.random(),
-            timestamp_ns=0,
-        )
-        for i in range(n)
-    ]
 
 
 def test_outside_observer_finds_a_real_signal_and_misses_noise() -> None:

@@ -7,11 +7,37 @@ the suite is green on a developer laptop with no on-box services.
 
 from __future__ import annotations
 
+import functools
 import threading
+from pathlib import Path
 
 import pytest
 
+import qr_llm_evals.cards as cards_package
+import qr_llm_evals.cards.loader as card_loader
+from qr_llm_evals.cards import EvalCard
 from qr_llm_evals.client import anthropic_judge
+
+# The registry of the repository is read once per test process: about 0.35 s a load, at some
+# two hundred places. Only that directory, which no test writes, is kept; a registry a test
+# writes under tmp_path is read every time. Each call gets a dict of its own (cards are frozen).
+_load_cards = card_loader.load_cards
+_REGISTRY = card_loader.DEFAULT_REGISTRY_DIR.resolve()
+
+
+@functools.cache
+def _registry() -> dict[str, EvalCard]:
+    return _load_cards(_REGISTRY)
+
+
+def _cached_load_cards(registry_dir: Path | None = None) -> dict[str, EvalCard]:
+    if registry_dir is None or Path(registry_dir).resolve() == _REGISTRY:
+        return dict(_registry())
+    return _load_cards(registry_dir)
+
+
+cards_package.load_cards = _cached_load_cards  # type: ignore[assignment]
+card_loader.load_cards = _cached_load_cards  # type: ignore[assignment]
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:

@@ -38,7 +38,7 @@ def test_the_watchdog_rules_are_in_the_catalogue_with_their_numbers() -> None:
         assert spec.scopes == ("run",) and spec.after_resume == "checked_again"
     assert str(rc.ENGINE_UNREACHABLE_S) in rc.STOP_RULES["engine_unreachable"].sentence
     assert str(rc.NO_PROGRESS_S) in rc.STOP_RULES["no_progress"].sentence
-    assert str(rc.FREEZE_ALLOWANCE_S) in rc.STOP_RULES["no_progress"].sentence
+    assert str(rc.QUEUE_ALLOWANCE_S) in rc.STOP_RULES["no_progress"].sentence
     assert f"{rc.DISK_MIN_FREE_GIB} GiB" in rc.STOP_RULES["disk_low"].sentence
     entropy = rc.STOP_RULES["entropy_degraded"].sentence
     assert f"{rc.ENTROPY_WATCH_S} seconds" in entropy and "10%" in entropy
@@ -66,15 +66,30 @@ def test_each_rule_fires_at_its_threshold_and_not_before() -> None:
     # A run without an arm that draws from the entropy server is not stopped for it.
     assert rc.Breaker().watch_entropy(10 * rc.ENTROPY_WATCH_S) is None
 
-    assert fresh().watch_progress(rc.NO_PROGRESS_S - 1, 3, frozen=False) is None
-    assert fresh().watch_progress(rc.NO_PROGRESS_S, 0, frozen=False) is None  # nothing in flight
-    trip = fresh().watch_progress(rc.NO_PROGRESS_S, 3, frozen=False)
+    assert fresh().watch_progress(rc.NO_PROGRESS_S - 1, 3, queued_s=0) is None
+    assert fresh().watch_progress(rc.NO_PROGRESS_S, 0, queued_s=0) is None  # nothing in flight
+    trip = fresh().watch_progress(rc.NO_PROGRESS_S, 3, queued_s=0)
     assert trip is not None and trip.counts == {"seconds": rc.NO_PROGRESS_S, "streams": 3}
-    assert "was not holding research replies back" in trip.sentence
-    # A freeze for a person who chats is allowed for longer, and not for ever.
-    assert fresh().watch_progress(rc.FREEZE_ALLOWANCE_S - 1, 3, frozen=True) is None
-    trip = fresh().watch_progress(rc.FREEZE_ALLOWANCE_S, 3, frozen=True)
-    assert trip is not None and "for a person who chats" in trip.sentence
+    assert trip.sentence == (
+        f"3 replies were being generated and none of them received a token for "
+        f"{rc.NO_PROGRESS_S} seconds. No request waited in the engine's queue meanwhile."
+    )
+    # Time in the engine's queue is not counted: all of it up to the allowance, and no more.
+    assert fresh().watch_progress(rc.NO_PROGRESS_S + 99, 3, queued_s=100) is None
+    trip = fresh().watch_progress(rc.NO_PROGRESS_S + 100, 3, queued_s=100)
+    assert trip is not None and trip.counts["allowed"] == 100
+    queued_long = rc.QUEUE_ALLOWANCE_S + 600
+    assert (
+        fresh().watch_progress(rc.QUEUE_ALLOWANCE_S + rc.NO_PROGRESS_S - 1, 3, queued_s=queued_long)
+        is None
+    )
+    trip = fresh().watch_progress(rc.QUEUE_ALLOWANCE_S + rc.NO_PROGRESS_S, 3, queued_s=queued_long)
+    assert trip is not None and trip.counts == {
+        "seconds": rc.QUEUE_ALLOWANCE_S + rc.NO_PROGRESS_S,
+        "streams": 3,
+        "queued": queued_long,
+        "allowed": rc.QUEUE_ALLOWANCE_S,
+    }
 
     assert fresh().watch_disk(rc.DISK_MIN_FREE_GIB * GIB) is None
     trip = fresh().watch_disk(rc.DISK_MIN_FREE_GIB * GIB - 1, "judge")
@@ -146,7 +161,8 @@ class Scene:
         self.now = 1000.0
         self.engine: str | None = None
         self.entropy: EntropyStatus | None = EntropyStatus(True, False, 0)
-        self.frozen: int | None = 0
+        #: Requests waiting in the engine's queue (``vllm:num_requests_waiting``).
+        self.waiting: int | None = 0
         self.free = 500 * GIB
         self.control = RunControl()
         self.control.start()
@@ -158,7 +174,7 @@ class Scene:
             data_dir="/data",
             engine_probe=lambda: self.engine,
             entropy_probe=lambda: self.entropy,
-            freeze_probe=lambda: self.frozen,
+            queue_probe=lambda: self.waiting,
             disk_free=lambda path: self.free,
             monotonic=lambda: self.now,
         )
@@ -281,7 +297,7 @@ def test_replies_that_receive_no_token_stop_the_run() -> None:
         "seconds": rc.NO_PROGRESS_S,
         "streams": 3,
     }
-    assert "was not holding research replies back" in trip.sentence
+    assert "No request waited in the engine's queue meanwhile." in trip.sentence
 
 
 def test_a_reply_that_finishes_is_progress_and_a_new_one_starts_its_own_wait() -> None:
@@ -300,15 +316,34 @@ def test_a_reply_that_finishes_is_progress_and_a_new_one_starts_its_own_wait() -
     assert [trip.rule for trip in scene.after(1)] == ["no_progress"]
 
 
-def test_a_freeze_for_a_person_who_chats_is_waited_out_up_to_the_allowance() -> None:
+def test_time_in_the_engines_queue_is_not_counted_as_silence() -> None:
+    """People's requests go first: research replies that wait in the queue are not stuck."""
     scene = Scene()
     scene.streams(2)
-    scene.frozen = 2
     scene.after(0)
     scene.token()
-    assert scene.after(rc.FREEZE_ALLOWANCE_S - 1) == []
+    # Three requests wait in the queue for ten looks, then none.
+    scene.waiting = 3
+    for _ in range(10):
+        assert scene.after(rc.WATCH_INTERVAL_S) == []
+    scene.waiting = 0
+    queued = 10 * rc.WATCH_INTERVAL_S
+    assert scene.after(rc.NO_PROGRESS_S - 1) == []
     (trip,) = scene.after(1)
-    assert trip.rule == "no_progress" and "for a person who chats" in trip.sentence
+    assert (trip.rule, trip.counts) == (
+        "no_progress",
+        {"seconds": rc.NO_PROGRESS_S + queued, "streams": 2, "queued": queued, "allowed": queued},
+    )
+    # A token starts a new silence, with no queue time of its own.
+    fresh = Scene()
+    fresh.streams(1)
+    fresh.after(0)
+    fresh.waiting = 2
+    fresh.after(rc.WATCH_INTERVAL_S)
+    fresh.waiting = 0
+    fresh.token()
+    assert fresh.after(rc.NO_PROGRESS_S - 1) == []
+    assert [trip.rule for trip in fresh.after(1)] == ["no_progress"]
 
 
 def test_a_nearly_full_disk_stops_the_run_in_any_phase() -> None:
@@ -406,7 +441,7 @@ def test_a_watchdog_stop_pauses_a_real_run_and_a_resume_finishes_it(tmp_path: Pa
 WATCHDOG_TRIPS: dict[str, Any] = {
     "engine_unreachable": lambda b: b.watch_engine(rc.ENGINE_UNREACHABLE_S, "HTTP 503"),
     "entropy_degraded": lambda b: b.watch_entropy(rc.ENTROPY_WATCH_S),
-    "no_progress": lambda b: b.watch_progress(rc.NO_PROGRESS_S, 2, frozen=False),
+    "no_progress": lambda b: b.watch_progress(rc.NO_PROGRESS_S, 2, queued_s=0),
     "disk_low": lambda b: b.watch_disk(GIB),
 }
 
@@ -454,11 +489,13 @@ def test_the_watchdog_looks_for_as_long_as_the_run_lasts_and_reports_an_error(
         data_dir=str(tmp_path),
         engine_probe=lambda: None,
         entropy_probe=lambda: None,
-        freeze_probe=lambda: 0,
+        queue_probe=lambda: 0,
         disk_free=lambda path: (looked.set(), 500 * GIB)[1],
         interval_s=0.01,
     )
-    engine = StubEngine(chunk_delay_s=0.01)
+    # The replies wait until the watchdog has looked once, so it looks while the run generates.
+    engine = StubEngine(hold=True)
+    engine.release_when(looked.is_set)
     orch = h.orchestrator(
         rs, config, cards, engine, control=control, sink=watchdog.tap(ListEventSink())
     )

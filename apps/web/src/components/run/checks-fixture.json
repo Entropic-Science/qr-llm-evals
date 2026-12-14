@@ -1,6 +1,6 @@
 {
   "_written_by": "scripts/gen_checks_fixture.py; do not edit by hand",
-  "checks_version": 6,
+  "checks_version": 7,
   "rules": [
     "generation_errors",
     "entropy_degraded",
@@ -13,6 +13,7 @@
     "judge_unusable",
     "nothing_judged",
     "judge_phase_error",
+    "generation_error",
     "engine_unreachable",
     "no_progress",
     "disk_low"
@@ -428,7 +429,7 @@
       "scope_id": null,
       "phase": "generation",
       "at": "2026-11-22T12:05:00Z",
-      "sentence": "6 replies were being generated and none of them received a token for 300 seconds. The engine was not holding research replies back.",
+      "sentence": "6 replies were being generated and none of them received a token for 300 seconds. No request waited in the engine's queue meanwhile.",
       "recovery": "Nothing that was generated is lost. A reply that stays silent ends as a failed generation when the engine closes it or the harness gives it up, and Resume tries every sample that has no completed reply again. This check is made again after Resume.",
       "counts": {
         "seconds": 300,
@@ -438,19 +439,36 @@
       "sample_refs": [],
       "resumed_at": null
     },
-    "no_progress/frozen": {
+    "no_progress/queued": {
       "rule": "no_progress",
       "scope": "run",
       "scope_id": null,
       "phase": "generation",
       "at": "2026-11-22T12:05:00Z",
-      "sentence": "6 replies were being generated and none of them received a token for 1800 seconds, while the engine reported that it was holding research replies back for a person who chats.",
+      "sentence": "6 replies were being generated and none of them received a token for 2100 seconds. Requests waited in the engine's queue for 1860 seconds of that silence, of which the check does not count 1800.",
       "recovery": "Nothing that was generated is lost. A reply that stays silent ends as a failed generation when the engine closes it or the harness gives it up, and Resume tries every sample that has no completed reply again. This check is made again after Resume.",
       "counts": {
-        "seconds": 1800,
-        "streams": 6
+        "seconds": 2100,
+        "streams": 6,
+        "queued": 1860,
+        "allowed": 1800
       },
       "causes": {},
+      "sample_refs": [],
+      "resumed_at": null
+    },
+    "generation_error/run": {
+      "rule": "generation_error",
+      "scope": "run",
+      "scope_id": null,
+      "phase": "generation",
+      "at": "2026-11-22T12:05:00Z",
+      "sentence": "A sample ended on an error the harness did not expect while replies were being generated.",
+      "recovery": "Every reply already stored is kept, and the replies that were being generated finished first. Resume tries every sample that has no completed reply again. If the same error comes back the run stops again: this check is never switched off.",
+      "counts": {},
+      "causes": {
+        "OSError": 1
+      },
       "sample_refs": [],
       "resumed_at": null
     },
@@ -476,7 +494,7 @@
       "run_id": "run-checked",
       "study_id": "s_1f1fefa8f29b",
       "state": "complete",
-      "checks_version": 6,
+      "checks_version": 7,
       "note": null,
       "halts": [
         {
@@ -819,7 +837,7 @@
       "run_id": "run-stopped",
       "study_id": "s_1f1fefa8f29b",
       "state": "paused",
-      "checks_version": 6,
+      "checks_version": 7,
       "note": null,
       "halts": [
         {
@@ -1325,7 +1343,7 @@
       "run_id": "run-fresh",
       "study_id": "s_1f1fefa8f29b",
       "state": "ready",
-      "checks_version": 6,
+      "checks_version": 7,
       "note": null,
       "halts": [],
       "cells": [],

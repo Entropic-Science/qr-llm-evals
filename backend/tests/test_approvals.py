@@ -17,6 +17,7 @@ from typing import Any
 import httpx
 import pytest
 
+from api_helpers import API, _study_dict, _wait_state
 from qr_llm_evals.accounts.approvals import APPROVAL_VALID
 from qr_llm_evals.api import approvals as approval_rule
 from qr_llm_evals.cards import result_checks as rc
@@ -24,16 +25,13 @@ from qr_llm_evals.logging_utils import REDACTED
 from qr_llm_evals.store.schema import Halt
 from site_helpers import KEY_B, Site, open_site, site_settings
 from stub_engine import StubEngine
-from test_api import API, _study_dict, _wait_state
 
-#: Slow enough that a started run is still generating when it is paused.
-SLOW = 0.05
 FREE = approval_rule.PILOT_FREE_TOKENS
 
 
 @pytest.fixture
 async def site(tmp_path: Path) -> AsyncIterator[Site]:
-    async with open_site(site_settings(tmp_path), StubEngine(chunk_delay_s=SLOW)) as s:
+    async with open_site(site_settings(tmp_path), StubEngine()) as s:
         yield s
 
 
@@ -191,11 +189,12 @@ async def test_a_refused_or_cancelled_request_allows_nothing(
 async def test_a_resume_after_the_users_own_pause_needs_nothing(site: Site) -> None:
     alice, _ = await _people(site)
     launched = await _launched(site, alice)
+    site.h.engine.hold = True
     assert (await site.control(launched, "start", alice)).status_code == 200
-    await _wait_state(site.c, launched["run_id"], {"running"})
+    await site.held(2)  # one reply of each of the two streams: none is on its way
     assert (await site.control(launched, "pause", alice)).status_code == 200, "never gated"
+    site.h.engine.release_all()
     await _wait_state(site.c, launched["run_id"], {"paused"})
-    await site.at_rest(launched["run_id"])
     assert (await site.control(launched, "resume", alice)).status_code == 200
 
 
@@ -273,11 +272,11 @@ async def test_a_note_is_stored_redacted_and_the_open_run_record_names_no_reques
 
 async def test_requests_and_answers_survive_a_restart(tmp_path: Path) -> None:
     settings = site_settings(tmp_path)
-    async with open_site(settings, StubEngine(chunk_delay_s=SLOW)) as first:
+    async with open_site(settings, StubEngine()) as first:
         alice, bob = await _people(first)
         launched = await _launched(first, alice)
         approval_id = await _approved(first, alice, bob, launched["run_id"], "abort")
-    async with open_site(settings, StubEngine(chunk_delay_s=SLOW)) as second:
+    async with open_site(settings, StubEngine()) as second:
         login = await second.c.post(
             f"{API}/auth/login", json={"username": "alice", "password": "correct horse battery"}
         )

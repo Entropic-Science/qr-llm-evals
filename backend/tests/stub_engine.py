@@ -15,7 +15,14 @@
   next health read after the request finished, so a taint lands on exactly
   the affected sample.
 
-Knobs: ``chunk_delay_s`` (lets tests pause/abort mid-stream), ``fail_refs``
+Knobs: ``hold`` keeps replies in flight until the test lets them go: every
+request it names (``True`` for all, or a predicate on the request body) stops
+before its first frame on an ``Event`` of its own; ``wait_held(n)`` waits, with
+a bound, until ``n`` are held, and ``release(ref)``, ``release_all()``,
+``stop_holding()`` and ``release_when(condition)`` let them go. No test keeps a
+reply in flight by the clock. ``together=n`` makes the first ``n`` requests
+(those ``together_if`` picks) wait for each other and then go at once, so a
+test shows that ``n`` replies were in flight together. ``fail_refs``
 (``500``), ``on_request`` (hook to drive ``RunControl`` from inside the
 engine), and ``closed_early`` records streams the client closed before
 completion (abort ⇒ engine-side sequence abort). ``open_now`` counts the
@@ -173,30 +180,39 @@ def _sse(obj: dict[str, Any]) -> bytes:
     return b"data: " + json.dumps(obj, ensure_ascii=False).encode("utf-8") + b"\n\n"
 
 
+#: The longest a held stream waits for its release: a bound for a failing test, never reached by a passing one.
+HOLD_TIMEOUT_S = 60.0
+
+
+def _wait_or_fail(event: threading.Event, what: str) -> None:
+    if not event.wait(HOLD_TIMEOUT_S):
+        raise AssertionError(f"the stub engine waited {HOLD_TIMEOUT_S} s for {what}")
+
+
 #: A silence before one frame: ``(seconds, on_start, on_end)``.
 Pause = tuple[float, Callable[[], None], Callable[[], None]]
 
 
 class _FrameStream(httpx.SyncByteStream):
-    """Yields SSE frames with an optional delay; records early close."""
+    """Yields SSE frames, held or paused where a test asks; records early close."""
 
     def __init__(
         self,
         frames: list[bytes],
-        delay_s: float,
         on_close_early: Callable[[], None],
         pauses: Mapping[int, Pause] | None = None,
+        gate: Callable[[], None] | None = None,
     ) -> None:
         self._frames = frames
-        self._delay = delay_s
         self._on_close_early = on_close_early
         self._pauses = dict(pauses or {})
+        self._gate = gate
         self._done = False
 
     def __iter__(self) -> Iterator[bytes]:
+        if self._gate is not None:
+            self._gate()
         for index, frame in enumerate(self._frames):
-            if self._delay:
-                time.sleep(self._delay)
             pause = self._pauses.get(index)
             if pause is not None:
                 seconds, on_start, on_end = pause
@@ -252,7 +268,9 @@ class StubEngine:
         self,
         *,
         n_tokens: int = 6,
-        chunk_delay_s: float = 0.0,
+        hold: bool | Callable[[dict[str, Any]], bool] = False,
+        together: int = 0,
+        together_if: Callable[[dict[str, Any]], bool] | None = None,
         fail_refs: Iterable[str] = (),
         fallback_refs: Iterable[str] = (),
         degrade_refs: Iterable[str] = (),
@@ -286,7 +304,15 @@ class StubEngine:
         resumes: Mapping[str, Iterable[int]] | None = None,
     ) -> None:
         self.n_tokens = n_tokens
-        self.chunk_delay_s = chunk_delay_s
+        self.hold = hold
+        self.together = together
+        self.together_if = together_if
+        #: ``qr_request_id`` (or the body's seed) -> the ``Event`` its stream waits on.
+        self._holds: dict[str, threading.Event] = {}
+        self._held_now: set[str] = set()
+        self._together_seen = 0
+        self._together_go = threading.Event()
+        self._held_changed = threading.Condition()
         self.fail_refs = set(fail_refs)
         self.fallback_refs = set(fallback_refs)
         self.degrade_refs = set(degrade_refs)
@@ -457,12 +483,88 @@ class StubEngine:
 
         stream = _FrameStreamFinishing(
             frames,
-            self.chunk_delay_s,
             on_close_early,
             lambda: self._finish(ref),
             pauses=self._pauses(body, reply, ref),
+            gate=self._hold_gate(body, ref),
         )
         return httpx.Response(200, stream=stream, headers={"content-type": "text/event-stream"})
+
+    # ── holding replies in flight ─────────────────────────────────────────
+
+    def _hold_gate(self, body: dict[str, Any], ref: str) -> Callable[[], None] | None:
+        """What the stream of ``ref`` waits on before its first frame, if anything."""
+        if self.together and (self.together_if is None or self.together_if(body)):
+            with self._lock:
+                self._together_seen += 1
+                last = self._together_seen == self.together
+                mine = self._together_seen <= self.together
+            if last:
+                self._together_go.set()
+            if mine:
+                return lambda: _wait_or_fail(
+                    self._together_go, f"{self.together} requests together"
+                )
+        held = self.hold(body) if callable(self.hold) else self.hold
+        if not held:
+            return None
+        event = threading.Event()
+        with self._held_changed:
+            self._holds[ref] = event
+            self._held_now.add(ref)
+            self._held_changed.notify_all()
+
+        def wait() -> None:
+            try:
+                _wait_or_fail(event, f"the release of {ref}")
+            finally:
+                with self._held_changed:
+                    self._held_now.discard(ref)
+                    self._held_changed.notify_all()
+
+        return wait
+
+    @property
+    def held(self) -> list[str]:
+        """The requests whose stream waits for its release now, in no order."""
+        with self._held_changed:
+            return sorted(self._held_now)
+
+    def wait_held(self, n: int, timeout: float = HOLD_TIMEOUT_S) -> list[str]:
+        """Wait until ``n`` requests are held at once; their refs. Fails after ``timeout``."""
+        with self._held_changed:
+            if not self._held_changed.wait_for(lambda: len(self._held_now) >= n, timeout):
+                raise AssertionError(
+                    f"{len(self._held_now)} requests held after {timeout} s, expected {n}"
+                )
+            return sorted(self._held_now)
+
+    def release(self, ref: str) -> None:
+        with self._held_changed:
+            self._holds[ref].set()
+
+    def release_all(self) -> None:
+        """Let every held stream go; requests that come later are still held."""
+        with self._held_changed:
+            for event in self._holds.values():
+                event.set()
+
+    def stop_holding(self) -> None:
+        """Let every held stream go and hold no later request."""
+        self.hold = False
+        self.release_all()
+
+    def release_when(self, condition: Callable[[], bool]) -> None:
+        """Stop holding, from a thread of its own, once ``condition`` holds (a backend shutdown
+        that has cancelled the run's streams, say); fails the held streams after the bound."""
+
+        def watch() -> None:
+            deadline = time.monotonic() + HOLD_TIMEOUT_S
+            while not condition() and time.monotonic() < deadline:
+                time.sleep(0.005)
+            self.stop_holding()
+
+        threading.Thread(target=watch, daemon=True).start()
 
     def _pauses(self, body: dict[str, Any], reply: Reply | None, ref: str) -> dict[int, Pause]:
         """The silences of this request's stream, by the frame they come before."""
@@ -728,12 +830,12 @@ class _FrameStreamFinishing(_FrameStream):
     def __init__(
         self,
         frames: list[bytes],
-        delay_s: float,
         on_close_early: Callable[[], None],
         on_finish: Callable[[], None],
         pauses: Mapping[int, Pause] | None = None,
+        gate: Callable[[], None] | None = None,
     ) -> None:
-        super().__init__(frames, delay_s, on_close_early, pauses)
+        super().__init__(frames, on_close_early, pauses, gate)
         self._on_finish = on_finish
 
     def __iter__(self) -> Iterator[bytes]:

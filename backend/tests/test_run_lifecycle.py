@@ -335,7 +335,7 @@ def test_the_orchestrator_stores_a_shutdown_as_paused_and_an_abort_as_aborted(
     config, cards = h.study(), {h.CARD: h.card()}
     rs = h.run_store(tmp_path, config)
     control = RunControl()
-    engine = StubEngine(chunk_delay_s=0.02)
+    engine = StubEngine()
     # The work is ended from outside while the second reply is being generated.
     engine.on_request = lambda body: getattr(control, end)() if len(engine.requests) == 2 else None
     done = h.orchestrator(rs, config, cards, engine, control=control).run()
@@ -346,22 +346,20 @@ def test_the_orchestrator_stores_a_shutdown_as_paused_and_an_abort_as_aborted(
         assert h.orchestrator(h.reopen(rs), config, cards, StubEngine()).run().state == "complete"
 
 
-@pytest.mark.parametrize(
-    ("end", "state"), [("shutdown", "paused"), ("abort", "aborted"), ("nothing", "aborted")]
-)
-def test_an_error_the_shutdown_caused_is_stored_as_a_pause_and_any_other_ends_the_run(
+@pytest.mark.parametrize(("end", "state"), [("shutdown", "paused"), ("abort", "aborted")])
+def test_an_error_the_shutdown_caused_is_stored_as_a_pause_and_one_an_abort_caused_ends_it(
     tmp_path: Path, end: str, state: str
 ) -> None:
     """An Inspect eval answers an abort with an exception, which used to be stored as
-    ``aborted`` whatever had ended the work."""
+    ``aborted`` whatever had ended the work. An error nothing caused is a stop: see
+    ``test_run_stops.py::test_an_error_while_generating_pauses_the_run_and_a_resume_finishes_it``."""
     inspect_card = h.card(judged=False).model_copy(update={"engine": "inspect"})
     config, cards = h.study(), {h.CARD: inspect_card}
     rs = h.run_store(tmp_path, config)
     control = RunControl()
 
     def executor(orch: Any, arm: Any, card: Any) -> None:
-        if end != "nothing":
-            getattr(control, end)()
+        getattr(control, end)()
         raise RunControlError("Inspect run aborted")
 
     orch = h.orchestrator(

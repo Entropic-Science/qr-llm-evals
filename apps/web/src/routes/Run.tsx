@@ -157,12 +157,14 @@ function RunRecord({ runId }: { runId: string }) {
   const canControl = view.can_control === true;
   const readiness = view.readiness ?? run.readiness;
   const needsKeys = Boolean(run.needs_keys) || run.state === "needs_keys";
+  // A pause is stored once the replies under way have ended; until then the record says running.
+  const pausing = run.state === "running" && view.control_state === "paused";
   // A key that is accepted changes the run record, and the health summary names the run's state.
   const refreshRecord = () => { void query.refetch(); void health.refetch(); };
   const flagLabels = new Map((health.data?.flag_kinds ?? []).map((legend) => [legend.kind as string, legend.label]));
   const flagLabel = (kind: string) => flagLabels.get(kind) ?? kind.replaceAll("_", " ");
   return <div className="run-page">
-    <header className="run-header"><div><div className="page-heading"><p className="eyebrow"><Link href="/">Instrument</Link> / Run</p><h1>Live run record</h1></div><code className="run-id">{run.run_id}</code></div><div className="run-status" aria-live="polite"><span className={`run-status__lamp run-status__lamp--${run.state ?? "unknown"}`} aria-hidden="true" /><div><small>Run state</small><strong>{run.state ?? "unavailable"}</strong><span>{view.live ? "worker active" : "server record"} · {view.subscribers ?? 0} viewer{view.subscribers === 1 ? "" : "s"}</span></div></div></header>
+    <header className="run-header"><div><div className="page-heading"><p className="eyebrow"><Link href="/">Instrument</Link> / Run</p><h1>Live run record</h1></div><code className="run-id">{run.run_id}</code></div><div className="run-status" aria-live="polite"><span className={`run-status__lamp run-status__lamp--${run.state ?? "unknown"}`} aria-hidden="true" /><div><small>Run state</small><strong>{pausing ? "Pausing…" : (run.state ?? "unavailable")}</strong><span>{view.live ? "worker active" : "server record"} · {view.subscribers ?? 0} viewer{view.subscribers === 1 ? "" : "s"}</span></div></div></header>
     {run.withdrawn ? <div className="run-alert run-alert--warning" role="note"><strong>Withdrawn</strong><span>This run was withdrawn from its study. It stays stored and listed, is not analysed again and gives no result of the study.</span></div> : null}
     {run.prereg_stale ? <div className="run-alert run-alert--warning" role="alert"><strong>Pre-registration is stale</strong><span>The hash supplied at launch does not match the configuration frozen by the server. Treat comparisons accordingly.</span></div> : null}
     {run.state === "paused" && view.owner_quota_exhausted ? <div className="run-alert run-alert--warning" role="alert"><strong>Token quota used up</strong><span>The account that launched this run has no tokens left, so the run was paused. It can be resumed once an admin raises the quota.</span></div> : null}
@@ -173,7 +175,7 @@ function RunRecord({ runId }: { runId: string }) {
     <NoticeList notices={view.notices} />
     <TaintList taints={liveState ? listedTaints(liveState) : run.taints} />
     {!canControl && !session && !ended ? <p className="run-sign-in"><Link className="text-link" href={`/login?next=${encodeURIComponent(`/runs/${runId}`)}`}>Sign in</Link> as the account that launched this run to pause, resume or analyse it.</p> : null}
-    <ControlBar canControl={canControl} state={run.state} busy={controlBusy} message={controlMessage} onAction={(action) => void control(action)} approvals={view.approvals} runId={runId} bearer={sessionToken} onApprovalChanged={refreshRecord} />
+    <ControlBar canControl={canControl} state={pausing ? "pausing" : run.state} busy={controlBusy} message={controlMessage} onAction={(action) => void control(action)} approvals={view.approvals} runId={runId} bearer={sessionToken} onApprovalChanged={refreshRecord} />
     {canControl && run.study_id && !run.withdrawn ? <WithdrawForm studyId={run.study_id} runId={runId} auth={auth} approval={approvalFor(view.approvals, "withdraw")} onWithdrawn={refreshRecord} /> : null}
     <div className="run-provenance-strip"><ProvenanceBadge sourceLabel={null} /><span>Source is shown only when an event supplies a verified <code>source_label</code>; this record does not guess from arm names.</span></div>
     <ReadinessPanel readiness={readiness} tier0Source={run.tier0_source} determinismTier={run.determinism_tier} />

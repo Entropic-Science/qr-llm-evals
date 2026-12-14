@@ -6,6 +6,7 @@ settings name two launch keys (alice and bob) in a keys file.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -14,10 +15,10 @@ from typing import Any
 
 import httpx
 
+from api_helpers import API, Harness, _study_dict, _wait_state
 from qr_llm_evals.config import Settings, load_settings
 from qr_llm_evals.keys.verify import sha256_hex
 from stub_engine import StubEngine
-from test_api import API, Harness, _at_rest, _study_dict, _wait_state
 
 KEY_A = "qrk_" + "alice_key_0123456789abcdef"
 KEY_B = "qrk_" + "bob_key_0123456789abcdefgh"
@@ -92,10 +93,9 @@ class Site:
         assert started.status_code == 200, started.text
         return await _wait_state(self.c, launched["run_id"], states)
 
-    async def at_rest(self, run_id: str, timeout: float = 15.0) -> None:
-        """Wait until no reply of the run is in flight. A run is ``paused`` before the
-        replies under way have ended, and a resume is refused until they have."""
-        await _at_rest(self.h.state, run_id, timeout)
+    async def held(self, n: int = 1) -> list[str]:
+        """Wait until ``n`` replies of a holding engine are in flight (``StubEngine(hold=True)``)."""
+        return await asyncio.to_thread(self.h.engine.wait_held, n)
 
     async def usage(self, auth: dict[str, str]) -> dict[str, Any]:
         resp = await self.c.get(f"{API}/me/usage", headers=auth)
@@ -111,7 +111,11 @@ async def open_site(settings: Settings, engine: StubEngine | None = None) -> Asy
         h.app.router.lifespan_context(h.app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=h.app), base_url="http://test") as c,
     ):
-        yield Site(h, c)
+        try:
+            yield Site(h, c)
+        finally:
+            # A reply still held would keep the shutdown waiting for it.
+            h.engine.stop_holding()
 
 
 __all__ = [

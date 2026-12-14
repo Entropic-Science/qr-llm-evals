@@ -235,8 +235,9 @@ _GUIDE_NUMBERS: dict[str, tuple[int, ...]] = {
     "judge_unusable": (rc.JUDGE_UNUSABLE_STREAK, rc.SHARE_WINDOW),
     "nothing_judged": (rc.NOTHING_JUDGED_FIRST,),
     "judge_phase_error": (),
+    "generation_error": (),
     "engine_unreachable": (rc.ENGINE_UNREACHABLE_S,),
-    "no_progress": (rc.NO_PROGRESS_S, rc.FREEZE_ALLOWANCE_S),
+    "no_progress": (rc.NO_PROGRESS_S, rc.QUEUE_ALLOWANCE_S),
     "disk_low": (rc.DISK_MIN_FREE_GIB, 2 * rc.DISK_MIN_FREE_GIB),
 }
 

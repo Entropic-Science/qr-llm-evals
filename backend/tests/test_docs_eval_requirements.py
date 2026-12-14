@@ -19,12 +19,12 @@ import re
 
 import pytest
 
+from eval_helpers import GROUP_OUTCOMES
 from qr_llm_evals.analysis.endpoints import JUDGED_ENDPOINTS
 from qr_llm_evals.analysis.metrics_heavy import embeddings, nli, sage
 from qr_llm_evals.cards import EvalCard, design, load_cards
 from qr_llm_evals.cards.endpoint_meta import ENDPOINT_META
 from qr_llm_evals.cards.loader import REPO_ROOT
-from test_group_scores import GROUP_OUTCOMES
 
 REGISTER = REPO_ROOT / "docs" / "EVAL_REQUIREMENTS.md"
 

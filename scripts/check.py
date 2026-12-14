@@ -71,7 +71,8 @@ CHECKS: tuple[Check, ...] = (
         ),
     ),
     Check("security", ((PY, "-m", "bandit", "-c", "pyproject.toml", "-r", "backend/src", "-q"),)),
-    Check("tests", ((PY, "-m", "pytest"),)),
+    # One process per core, a test file on one process (shared module fixtures stay together).
+    Check("tests", ((PY, "-m", "pytest", "-n", "auto", "--dist", "loadfile"),)),
     Check(
         "schemas",
         (

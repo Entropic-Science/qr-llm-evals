@@ -496,6 +496,16 @@ sudo bash scripts/deploy.sh --force HEAD
 What happens to the run then is in section 6, "When the backend stops during
 a run": the replies in flight get a minute to finish, what is left is cut and
 generated again after the resume.
+
+**A release with other result checks.** A paused run of a study with a design
+or a conditioning block is not resumed under another version of the result
+checks (`CHECKS_VERSION`): its pre-registration states the checks it started
+under, and its replies would be read by two readers. So just before the
+switch the deploy asks the new release (`preflight --checks`) and refuses
+while such a run is unfinished, naming it. Let the run finish on the release
+that started it, or, when it is to be given up and started again as a new
+run, deploy anyway with `--allow-checks-change` (also an option of
+`scripts/release.sh` and `scripts/rollback.sh`).
 To see beforehand whether a deploy would be refused, without changing
 anything:
 
@@ -1571,6 +1581,14 @@ ones in `run.json` and in the health summary.
   the service log has the message. Every row already written is kept. Resume
   starts the judge phase again. If the same error comes back the run stops
   again, every time.
+- **Generation failed on an error** (`generation_error`). A sample ended on an
+  error the harness did not expect while replies were being generated: a full
+  data disk, a task module that raised on one item, a bug. The tally names the
+  error class, and the service log has the message and the sample. The replies
+  that were under way finish first and everything stored is kept. Fix the
+  cause (make room, deploy a fixed task module), then Resume: every sample
+  without a completed reply is tried again. If the same error comes back the
+  run stops again, every time.
 - **The engine does not answer** (`engine_unreachable`). While replies were
   being generated, `GET /health` of the engine gave no answer, or an error,
   for 120 seconds without a break. The tally names the last failure (an HTTP
@@ -1580,12 +1598,13 @@ ones in `run.json` and in the health summary.
   `paused` after that. Resume once `curl http://127.0.0.1:8000/health`
   answers: every sample without a completed reply is tried again.
 - **No reply is making progress** (`no_progress`). Replies were being
-  generated and none of them received a token for 300 seconds while the
-  engine was not holding research replies back, or for 1800 seconds while it
-  was (the archived freeze, "People first" below). The engine answers its
-  health route and generates nothing: look at its journal, at `nvidia-smi`
-  and at whether another client is using the engine. After a stop for a long
-  freeze, look at who is chatting and at the scheduler. Resume tries every
+  generated and none of them received a token for 300 seconds, not counting
+  up to 1800 seconds of that silence in which requests waited in the engine's
+  queue (people's requests go first, "People first" below). The engine
+  answers its health route and generates nothing: look at its journal, at
+  `nvidia-smi` and at whether another client is using the engine. When the
+  halt says requests waited in the queue for most of the silence, look at who
+  is chatting (`vllm:num_requests_waiting` on `/metrics`). Resume tries every
   sample without a completed reply again.
 - **The data disk is nearly full** (`disk_low`). The disk that holds
   `QR_EVALS_DATA_DIR` has less than 10 GiB free. See `df -h` and

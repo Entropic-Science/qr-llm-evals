@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 import pytest
 
+from api_helpers import API, _study_dict, _wait_state
 from qr_llm_evals.accounts import Accounts, Prices, UnknownUser, UsageEvent, UsageLedger
 from qr_llm_evals.accounts import cli as accounts_cli
 from qr_llm_evals.accounts import service as accounts_service
@@ -29,7 +30,6 @@ from site_helpers import (
     site_settings,
 )
 from stub_engine import StubEngine
-from test_api import API, _study_dict, _wait_state
 
 FAST_N = 2**4
 T0 = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
@@ -402,24 +402,26 @@ async def test_operator_key_runs_are_not_metered(tmp_path: Path) -> None:
 
 
 async def test_quota_pauses_the_run_and_blocks_resume_until_raised(tmp_path: Path) -> None:
-    async with open_site(site_settings(tmp_path), StubEngine(chunk_delay_s=0.005)) as site:
+    async with open_site(site_settings(tmp_path), StubEngine(hold=True)) as site:
         alice, alice_id = await site.signup()
         site.h.state.accounts.set_quota(alice_id, 1)
         launched = (await site.launch(alice)).json()  # 0 of 1 used: allowed
-        view = await site.run_to(launched, {"paused", "complete"})
+        assert (await site.control(launched, "start")).status_code == 200
+        await site.held(2)  # one reply of each of the two streams
+        site.h.engine.stop_holding()
+        view = await _wait_state(site.c, launched["run_id"], {"paused"})
         assert view["run"]["state"] == "paused", "the first charged sample spends the budget"
 
         usage = await site.usage(alice)
         assert usage["quota"]["exhausted"] is True and usage["quota"]["remaining"] == 0
-        done_at_pause = _kinds(usage)["generation"]["calls"]
-        assert 0 < done_at_pause < SAMPLES
+        # The two replies in flight ended and were charged; nothing was sent after them.
+        assert _kinds(usage)["generation"]["calls"] == 2
 
         refused = await site.control(launched, "resume")
         assert refused.status_code == 403 and "quota" in refused.json()["error"]["message"]
         again = await site.launch(alice)
         assert again.status_code == 403 and "quota" in again.json()["error"]["message"]
 
-        await site.at_rest(launched["run_id"])
         site.h.state.accounts.set_quota(alice_id, None)  # no limit
         resumed = await site.control(launched, "resume")
         assert resumed.status_code == 200, resumed.text
@@ -612,7 +614,7 @@ async def test_spent_quota_does_not_block_a_study_that_costs_nothing(tmp_path: P
 async def test_disabled_account_cannot_start_and_its_running_run_is_paused(
     tmp_path: Path,
 ) -> None:
-    async with open_site(site_settings(tmp_path), StubEngine(chunk_delay_s=0.005)) as site:
+    async with open_site(site_settings(tmp_path), StubEngine()) as site:
         alice, alice_id = await site.signup()
         accounts = site.h.state.accounts
 
@@ -623,16 +625,17 @@ async def test_disabled_account_cannot_start_and_its_running_run_is_paused(
         assert site.h.engine.requests == []
 
         accounts.set_disabled(alice_id, False)
+        site.h.engine.hold = True
         started = await site.control(first, "start")
         assert started.status_code == 200, started.text
-        await _wait_state(site.c, first["run_id"], {"running"})
+        await site.held(2)
         accounts.set_disabled(alice_id, True)
-        view = await _wait_state(site.c, first["run_id"], {"paused", "complete"})
+        site.h.engine.stop_holding()
+        view = await _wait_state(site.c, first["run_id"], {"paused"})
         assert view["run"]["state"] == "paused", "the next persisted sample pauses the run"
         assert (await site.control(first, "resume")).status_code == 403
 
         accounts.set_disabled(alice_id, False)
-        await site.at_rest(first["run_id"])
         again = await site.control(first, "resume")
         assert again.status_code == 200, again.text
         await _wait_state(site.c, first["run_id"], {"complete"})
@@ -641,7 +644,7 @@ async def test_disabled_account_cannot_start_and_its_running_run_is_paused(
 async def test_a_ledger_failure_pauses_the_run_instead_of_running_unmetered(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async with open_site(site_settings(tmp_path), StubEngine(chunk_delay_s=0.005)) as site:
+    async with open_site(site_settings(tmp_path), StubEngine(hold=True)) as site:
         alice, _ = await site.signup()
         launched = (await site.launch(alice)).json()
         ledger = site.h.state.ledger
@@ -651,7 +654,10 @@ async def test_a_ledger_failure_pauses_the_run_instead_of_running_unmetered(
                 raise RuntimeError("database is locked")
 
             patch.setattr(ledger, "record", down)
-            view = await site.run_to(launched, {"paused", "complete"})
+            assert (await site.control(launched, "start")).status_code == 200
+            await site.held(2)  # one reply of each of the two streams
+            site.h.engine.stop_holding()
+            view = await _wait_state(site.c, launched["run_id"], {"paused"})
             assert view["run"]["state"] == "paused"
         # every generated row is still on disk even though none was recorded
         run_store = site.h.store.find_run(launched["run_id"])
@@ -659,10 +665,9 @@ async def test_a_ledger_failure_pauses_the_run_instead_of_running_unmetered(
         on_disk = sum(
             len(list(run_store.generations(arm, "stub_free"))) for arm in ("qrng", "prng_seed_7")
         )
-        assert 0 < on_disk < SAMPLES
+        assert on_disk == 2
         assert ledger.totals_by_user() == {}
 
-        await site.at_rest(launched["run_id"])
         again = await site.control(launched, "resume")
         assert again.status_code == 200, again.text
         await _wait_state(site.c, launched["run_id"], {"complete"})

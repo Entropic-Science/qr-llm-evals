@@ -22,7 +22,8 @@ export function ControlBar({ canControl, state, busy, message, onAction, approva
   onApprovalChanged?: () => void;
 }) {
   if (!canControl) return null;
-  const actions: Action[] = state === "created" || state === "ready" ? ["start", "abort"] : state === "running" ? ["pause", "abort"] : state === "paused" ? ["resume", "abort"] : [];
+  // "pausing": the run record still says running while the replies under way end (the control says paused).
+  const actions: Action[] = state === "created" || state === "ready" ? ["start", "abort"] : state === "running" ? ["pause", "abort"] : state === "pausing" ? ["abort"] : state === "paused" ? ["resume", "abort"] : [];
   return <section className="control-bar" aria-label="Host run controls"><div><p className="eyebrow">Host authority</p><strong>Manual control only</strong><span>Timers and events never start this run.</span></div><div className="control-bar__actions">{actions.map((action) => {
     const row = action === "pause" ? undefined : approvalFor(approvals, action);
     if (row?.needed) return <ApprovalAsk key={action} runId={runId} row={row} bearer={bearer} onChanged={onApprovalChanged} />;
