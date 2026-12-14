@@ -252,6 +252,26 @@ def fetch_entropy_health(
     )
 
 
+def last_refusal(health: EntropyHealth) -> str | None:
+    """The entropy server's last refusal that the engine reports, as one sentence.
+
+    qr-sampler keeps the last ``RESOURCE_EXHAUSTED`` of its gRPC source as
+    ``last_refusal`` somewhere in the sampler's health (nested under the
+    fallback and named wrappers); ``None`` when there is none.
+    """
+    stack: list[Any] = [health.detail]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            found = node.get("last_refusal")
+            if isinstance(found, dict) and found.get("code"):
+                return f"the entropy server's last refusal: {found['code']}: {found.get('message', '')}"
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return None
+
+
 # ── helpers ──────────────────────────────────────────────────────────────────
 
 
@@ -460,9 +480,16 @@ def run_readiness(
         envelopes[arm.id] = envelope
         result = probe.generate(arm, dry_ctx, request_id=request_id(arm.id, "dry_run"))
         accepted[arm.id] = result.accepted
+        refusal = None if result.accepted else last_refusal(entropy)
         arms[arm.id] = ArmReadiness(
             available=result.accepted,
-            reason=None if result.accepted else result.reason,
+            reason=(
+                None
+                if result.accepted
+                else result.reason
+                if refusal is None
+                else f"{result.reason} ({refusal})"
+            ),
             resolved_qr_args=envelope,
         )
 
