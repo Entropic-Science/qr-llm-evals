@@ -84,8 +84,8 @@ STRIPPED_KEYS: frozenset[str] = frozenset(
 STRIPPED_PREFIXES: tuple[str, ...] = ("x_",)
 #: JSONL members are written to the archive in blocks of about this size.
 _WRITE_BLOCK = 1 << 20
-#: Files never exported: the rebuildable index, temp files, quarantine.
-_SKIP_SUFFIXES = {".tmp", ".sqlite", ".sqlite-wal", ".sqlite-shm"}
+#: Files never exported: the rebuildable index, temp files, lock files, quarantine.
+_SKIP_SUFFIXES = {".tmp", ".lock", ".sqlite", ".sqlite-wal", ".sqlite-shm"}
 #: What a slim bundle leaves out: the token records of every reply and the logs Inspect
 #: writes. They are most of a study's bytes. The analysis needs the token records for the
 #: Tier 0 outcomes and for the evals that read them, and for nothing else.

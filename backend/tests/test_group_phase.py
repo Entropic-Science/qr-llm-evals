@@ -22,6 +22,7 @@ from qr_llm_evals.analysis.endpoints import AnalysisData, _per_arm_block, load_d
 from qr_llm_evals.cards import load_cards
 from qr_llm_evals.cards.loader import REPO_ROOT
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
+from qr_llm_evals.file_lock import FileLock
 from qr_llm_evals.models.schema import CardSelection, StudyConfig
 from qr_llm_evals.runner import group_phase
 from qr_llm_evals.runner.group_phase import (
@@ -353,6 +354,15 @@ def test_the_operator_command_computes_the_open_groups_of_a_complete_run(tmp_pat
     assert [(plan.arm_id, plan.k, len(plan.items), len(plan.tolds)) for plan in plans] == [
         (arm, EPOCHS, PROMPTS, TOLDS) for arm in ARMS
     ]
+    # The service's analysis holds the run's group lock: the command is refused, writes nothing.
+    held = FileLock(orch.store.run_dir.path / group_phase.GROUPS_LOCK, owner="the service")
+    assert held.acquire("the group phase") is None
+    try:
+        with pytest.raises(group_phase.GroupsBusy, match="being computed by the group phase of"):
+            GroupPhase(orch.store).run(plans)
+        assert not any(orch.store.run_dir.path.rglob("group.jsonl"))
+    finally:
+        held.release()
     assert GroupPhase(orch.store).run(plans)["computed"] == len(ARMS) * PROMPTS * TOLDS
 
 

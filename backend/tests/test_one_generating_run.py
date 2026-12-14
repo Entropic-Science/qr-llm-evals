@@ -32,9 +32,9 @@ from api_helpers import (
     _study_dict,
 )
 from qr_llm_evals.api.deps import sha256_hex
-from qr_llm_evals.api.host_lock import HostLock
 from qr_llm_evals.api.registry import LiveRun, RunRegistry
 from qr_llm_evals.config import Settings, load_settings
+from qr_llm_evals.file_lock import FileLock
 from qr_llm_evals.keys.secrets import SecretBag
 from qr_llm_evals.models.schema import StudyConfig
 from qr_llm_evals.runner import RunControl, RunnerConfig
@@ -156,8 +156,8 @@ def test_a_run_of_another_instance_on_the_box_is_in_the_way_until_its_generation
 ) -> None:
     """The main service and a pilot share one engine: a lock file keeps one run generating."""
     lock_file = tmp_path / "lock" / "generating.lock"
-    main = RunRegistry(host_lock=HostLock(lock_file, instance="main"))
-    pilot = RunRegistry(host_lock=HostLock(lock_file, instance="pilot"))
+    main = RunRegistry(host_lock=FileLock(lock_file, owner="main"))
+    pilot = RunRegistry(host_lock=FileLock(lock_file, owner="pilot"))
     canary, canary_work = _register(tmp_path, pilot, "run_canary")
     smoke, smoke_work = _register(tmp_path, main, "run_smoke")
     try:

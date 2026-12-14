@@ -22,7 +22,7 @@ from pathlib import Path
 
 from qr_llm_evals.cards.loader import load_cards
 from qr_llm_evals.config import load_settings
-from qr_llm_evals.runner.group_phase import GroupPhase, card_plans
+from qr_llm_evals.runner.group_phase import GroupPhase, GroupsBusy, card_plans
 from qr_llm_evals.store.store import Store
 
 EXIT_OK, EXIT_FAILED, EXIT_REFUSED = 0, 1, 2
@@ -42,7 +42,10 @@ def run_groups(store: Store, run_id: str) -> tuple[int, str]:
             f"run {run_id} is {run.state}; only a run at rest is taken ({', '.join(AT_REST)})",
         )
     plans = card_plans(run_store, store.load_study(run.study_id), load_cards())
-    totals = GroupPhase(run_store).run(plans)
+    try:
+        totals = GroupPhase(run_store).run(plans)
+    except GroupsBusy as err:
+        return EXIT_REFUSED, str(err)
     line = ", ".join(f"{count} {name}" for name, count in totals.items())
     return (EXIT_FAILED if totals["failed"] else EXIT_OK), f"run {run_id}: {line}"
 

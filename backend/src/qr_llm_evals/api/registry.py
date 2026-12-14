@@ -54,7 +54,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
 
-from qr_llm_evals.api.host_lock import HostLock
+from qr_llm_evals.file_lock import FileLock
 from qr_llm_evals.keys.secrets import SecretBag
 from qr_llm_evals.readiness.components import note_change
 from qr_llm_evals.runner.control import RunControl, RunControlError
@@ -458,7 +458,7 @@ class LiveRun:
 class RunRegistry:
     """``run_id -> LiveRun`` for this process."""
 
-    def __init__(self, *, queue_size: int = 2000, host_lock: HostLock | None = None) -> None:
+    def __init__(self, *, queue_size: int = 2000, host_lock: FileLock | None = None) -> None:
         self._runs: dict[str, LiveRun] = {}
         #: The lock between instances of the backend on one box (None: this
         #: process is the only one, as in development and the tests).
@@ -537,7 +537,7 @@ class RunRegistry:
             if in_the_way:
                 raise RunControlError(one_run_at_a_time(in_the_way, action))
             if self.host_lock is not None:
-                holder = self.host_lock.acquire(live.run_id)
+                holder = self.host_lock.acquire(f"run {live.run_id}")
                 if holder is not None:
                     raise RunControlError(another_instance(holder, action))
             with live.entering():
