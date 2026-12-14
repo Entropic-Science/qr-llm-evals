@@ -293,7 +293,7 @@ def judge_fields(sample: dict[str, Any], raw: str) -> dict[str, float | None] | 
 ```
 
 Without `judge_fields` the judge phase reads one number from the reply, by
-the reader in `backend/src/qr_llm_evals/cards/result_checks.py`
+the reader in `backend/src/qr_llm_evals/cards/result_checks/`
 (`parse_score`): the last line that is `SCORE: <n>` or `SCORE = <n>`, or
 else the first JSON object in the reply that has a numeric `score`. Nothing
 else is read; a number elsewhere in the reply is never taken for the score.
@@ -340,7 +340,7 @@ judge reader"). What the judge phase stores for a sample:
 
 **The values a rubric allows.** An eval whose judge reply is read by the
 generic reader must state the values its rubric allows in
-`JUDGE_ALLOWED_VALUES` of `cards/result_checks.py`, for example
+`JUDGE_ALLOWED_VALUES` of `cards/result_checks/`, for example
 `"my_eval": frozenset({0.0, 1.0})`. A value outside that set is stored as
 `out_of_range` without a score.
 `test_the_allowed_values_are_the_rubrics_own` (in
@@ -375,7 +375,7 @@ at least 30 scored samples from at least 2 prompts.
 
 `answer_valid` and `verifier_status` are read on every eval. `parse_status`
 is read only on the evals named in `PARSE_STATUS_CARDS` of
-`cards/result_checks.py`, because some evals write a `parse_status` that
+`cards/result_checks/`, because some evals write a `parse_status` that
 says something else (whether an optional tag was used, for example), and
 reading it there would flag healthy replies. A new eval that returns
 `parse_status` must be put in one of two places in that module, in the same

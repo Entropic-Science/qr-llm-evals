@@ -1401,7 +1401,7 @@ study, with or without a design block. No setting of a study, no eval card and
 no environment variable changes them, so they move no config hash, plan hash
 or card hash. The kinds, the rules, every threshold and every sentence that a
 page or a pre-registration prints about a check are in one module,
-`.\backend\src\qr_llm_evals\cards\result_checks.py`. The sentences below that
+`.\backend\src\qr_llm_evals\cards\result_checks\`. The sentences below that
 name a kind or a rule are that module's own, and
 `.\backend\tests\test_docs_result_checks.py` fails when this section and the
 module disagree. The module's sentences say "card" where this document says
@@ -1691,7 +1691,7 @@ entropy server's cards. When the engine cannot get its bytes in time it draws
 a token from a fallback source and marks the token. This rule says what
 becomes of a reply with such tokens. Its numbers are constants of the harness
 (`FALLBACK_SHARE_PERCENT`, `REPLY_ATTEMPTS` in
-`.\backend\src\qr_llm_evals\cards\result_checks.py`), and the paragraphs
+`.\backend\src\qr_llm_evals\cards\result_checks\`), and the paragraphs
 that follow are that module's own (`FALLBACK_RULE_TEXT`); the pre-registration
 of a study prints the same paragraphs.
 
@@ -2186,7 +2186,7 @@ from `.\docs\prereg-design-template.md.j2`, whose sections "Hypotheses",
 "Decision rules" (with "Controls" and "Study verdict") and "Sample size" come
 before the sections both documents share, and whose section "Result checks"
 follows "Stopping and exclusion rules". That section is printed from the
-catalogue of the checks (`.\backend\src\qr_llm_evals\cards\result_checks.py`),
+catalogue of the checks (`.\backend\src\qr_llm_evals\cards\result_checks\`),
 so a change to a flag kind, a stop rule or a threshold changes the bytes of
 the designed document. The document of a study without a design block has no
 such section. The `template_hash` embedded in a

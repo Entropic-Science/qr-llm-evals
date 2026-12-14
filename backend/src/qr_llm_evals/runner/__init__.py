@@ -17,6 +17,7 @@ from qr_llm_evals.runner.events import (
     RunEventBus,
     Subscription,
 )
+from qr_llm_evals.runner.headless import run_headless
 from qr_llm_evals.runner.judge_phase import JudgePhase, NeedsKeysError, parse_score
 from qr_llm_evals.runner.orchestrator import (
     CheckStopped,
@@ -28,7 +29,6 @@ from qr_llm_evals.runner.orchestrator import (
     SampleOutcome,
     StartRefused,
     WindowTagger,
-    run_headless,
 )
 from qr_llm_evals.runner.progress import ProgressTracker
 from qr_llm_evals.runner.tasks import (

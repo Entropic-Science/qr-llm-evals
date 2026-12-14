@@ -409,14 +409,14 @@ def test_only_the_host_routes_start_or_resume_a_run() -> None:
             node.lineno
             for node in ast.walk(tree)
             if isinstance(node, ast.Call)
-            and ast.unparse(node.func) == "self._set_state"
+            and ast.unparse(node.func) in {"self._set_state", "orch._set_state"}
             and node.args
             and isinstance(node.args[0], ast.Constant)
             and node.args[0].value == "running"
         ]
         if hits and name.startswith("supervised/"):
             session_running[name] = len(hits)
-    assert starts == {"api/registry.py": 1, "runner/orchestrator.py": 1}, starts
+    assert starts == {"api/registry.py": 1, "runner/headless.py": 1}, starts
     assert resumes == {"api/registry.py": 1}, resumes
     assert session_running == {"supervised/session.py": 1}, session_running
 
@@ -502,6 +502,6 @@ def test_the_fallback_rule_is_given_the_tally_and_the_number_of_the_reply_only()
         and isinstance(node.func, ast.Attribute | ast.Name)
         and ast.unparse(node.func).endswith("fallback_verdict")
     ]
-    assert [name for name, _ in calls] == ["runner/orchestrator.py"]
+    assert [name for name, _ in calls] == ["runner/reply.py"]
     (_, call) = calls[0]
     assert [ast.unparse(arg) for arg in call.args] == ["tally", "attempt"] and not call.keywords

@@ -124,7 +124,7 @@ def test_the_finish_reasons_of_a_completed_reply_are_written_once() -> None:
             if (
                 len(node.elts) == 2
                 and values == {"stop", "length"}
-                and name != "cards/result_checks.py"
+                and name != "cards/result_checks/catalogue.py"
             ):
                 offenders.append(f"{name}:{node.lineno}")
     assert not offenders, f"a copy of COMPLETED_FINISH_REASONS: {offenders}"

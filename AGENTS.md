@@ -82,7 +82,7 @@ sample_refs.py              the sample reference <arm>/<card>/<prompt>/<epoch>[/
 records.py                  stored_form: the one reader of OMIT_WHEN_EMPTY. It is what a file holds
                             (store.artifacts.dump_row) and what a pre-registration prints of a readiness
                             report. model_dump() keeps every field, and the API answers with that
-cards/result_checks.py      COMPLETED_FINISH_REASONS, the finish reasons of a completed reply
+cards/result_checks/        COMPLETED_FINISH_REASONS, the finish reasons of a completed reply
 store/artifacts.py          iter_card_dirs and iter_completed_generations: the walk over
                             arms/<arm>/cards/<eval>/ that every reader of a whole run starts from
 ```
@@ -97,7 +97,19 @@ runner/entropy_probe.py     EntropyProbe and EntropyStatus (GET /health/entropy 
 runner/config.py            RunnerConfig, the runner's process-level settings (not config.py, which
                             reads the environment)
 runner/orchestrator.py      the Orchestrator class; it passes the names above on, so
-                            `from qr_llm_evals.runner.orchestrator import RunnerConfig` still works
+                            `from qr_llm_evals.runner.orchestrator import RunnerConfig` still works.
+                            Four modules hold methods of the class moved whole as functions of `orch`
+                            (the class keeps a method of each name that calls it):
+runner/reply.py             one reply: its request, the fallback rule, its token records, its score
+runner/lines.py             the two lines: their arms, streams and order, and the loop of a phase
+runner/check_feed.py        what is fed to the Breaker, and the stop latch
+runner/inspect_dispatch.py  the evals that run through Inspect
+runner/headless.py          run_headless (tests and scripts)
+runner/control.py           StartRefused and CheckStopped, beside RunControlError
+cards/result_checks/        a package: catalogue.py (versions, kinds, rules, thresholds, sentences,
+                            lists), detectors.py, breaker.py; __init__ passes every name on, so
+                            `result_checks.X` still works. Its files import each other and nothing
+                            else of the harness
 analysis/data.py            AnalysisData and load_data: the stored files of a run as the analysis reads
                             them; analysis/endpoints.py computes every table from that object
 prereg/entropy_text.py      the paragraphs of a pre-registration about the draw, the conditioning, the
@@ -186,7 +198,7 @@ Where the result-check modules sit (`docs/ANALYSIS_PLAN.md`, "Result checks";
 decision D-16 in `docs/DESIGN.md`):
 
 ```
-cards/result_checks.py      layer 0, standard library only, no internal import: CHECKS_VERSION, the
+cards/result_checks/        layer 0, standard library only, no internal import: CHECKS_VERSION, the
                             flag kinds and stop rules with every threshold and sentence, the lists of
                             evals (PARSE_STATUS_CARDS, JUDGE_ALLOWED_VALUES), the detectors, the judge
                             reader (parse_score) and the Breaker, which decides whether a rule fired
@@ -259,7 +271,7 @@ Where the watchdog and the notices sit (`docs/ANALYSIS_PLAN.md`, "Stop
 rules"; `docs/SETUP_GUIDE.md`, "Notices by mail and the box watchdog"):
 
 ```
-cards/result_checks.py      the watchdog's thresholds and rules (engine_unreachable, no_progress,
+cards/result_checks/        the watchdog's thresholds and rules (engine_unreachable, no_progress,
                             disk_low, two clauses of entropy_degraded) and the Breaker's watch_*
                             methods: the watchdog measures, the Breaker decides
 runner/watchdog.py          layer 2: Watchdog, a thread beside a running run that looks at the engine's
@@ -516,8 +528,8 @@ package must be side-effect free (no network, no writes, no downloads).
    |---|---|---|
    | `docs/evals.md` | `evals/*.yaml` | `python scripts/gen_evals_doc.py` |
    | `packages/contracts/src/generated/` (types, zod, `endpoint-meta.json`, `token-limits.json`, `shelved.json`, `constants.json`) and `packages/contracts/schema/` | pydantic schemas, `cards/endpoint_meta.py`, `cards/token_limits.py`, `cards/shelved.py`, the registry, and for `constants.json` the modules named in `constants_export()` of the script | `python scripts/export_schemas.py` |
-   | `packages/contracts/fixtures/study1.designed.json`, `power.json`, `design.json` and `backend/tests/fixtures/prereg/golden_designed.md` | `cards/power.py`, `cards/design.py`, `cards/endpoint_meta.py`, `cards/result_checks.py` (the "Result checks" section of the designed pre-registration is printed from it), `prereg/render.py`, `docs/prereg-design-template.md.j2`, the registry | `python scripts/gen_design_fixtures.py` |
-   | `apps/web/src/components/run/checks-fixture.json` (the stops and health summaries the web tests read) | `cards/result_checks.py`, `store/health.py`, `store/schema.py` | `python scripts/gen_checks_fixture.py` |
+   | `packages/contracts/fixtures/study1.designed.json`, `power.json`, `design.json` and `backend/tests/fixtures/prereg/golden_designed.md` | `cards/power.py`, `cards/design.py`, `cards/endpoint_meta.py`, `cards/result_checks/` (the "Result checks" section of the designed pre-registration is printed from it), `prereg/render.py`, `docs/prereg-design-template.md.j2`, the registry | `python scripts/gen_design_fixtures.py` |
+   | `apps/web/src/components/run/checks-fixture.json` (the stops and health summaries the web tests read) | `cards/result_checks/`, `store/health.py`, `store/schema.py` | `python scripts/gen_checks_fixture.py` |
    | `studies/registry_canary.yaml` and `studies/registry_canary_long.yaml` (the acceptance run in two studies: every eval at its smallest size, the three with long reasoning in the second) | `evals/*.yaml`, `cards/token_limits.py` (the measured limits), `scripts/gen_registry_canary.py` | `python scripts/gen_registry_canary.py` |
    | `studies/thesis_prompt_or_physics/smoke.yaml` (the smoke test of the thesis study: one quantum arm and the control on seed 1, every functional eval, the recommended design) | `evals/*.yaml`, `cards/token_limits.py`, `cards/shelved.py`, `cards/design.py` (the recommended design), `models/schema.py` (the default conditioning), `scripts/gen_smoke_study.py` | `python scripts/gen_smoke_study.py` |
    | `studies/thesis_prompt_or_physics/smoke_tenth.yaml` (the same at a tenth of its prompts, the same k: the rehearsal from a clean account) | the sources of `smoke.yaml` | `python scripts/gen_smoke_study.py --scale 0.1` |

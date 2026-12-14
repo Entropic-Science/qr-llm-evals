@@ -1,4 +1,4 @@
-"""The result-check catalogue (``cards/result_checks.py``): kinds, rules, detectors, Breaker.
+"""The result-check catalogue (``cards/result_checks/``): kinds, rules, detectors, Breaker.
 
 The thresholds and the wording of each kind and rule are the design's, so the
 tests state them as numbers and texts of their own and do not read them back
@@ -24,6 +24,7 @@ from qr_llm_evals.cards.result_checks import (
     JudgeOutcome,
     PhaseCell,
     Trip,
+    catalogue,
 )
 from qr_llm_evals.runner.tasks import load_task_module
 from qr_llm_evals.store.schema import Halt
@@ -186,11 +187,13 @@ def test_truncated_is_the_one_kind_that_never_raises_a_caution() -> None:
 
 def test_the_module_imports_nothing_internal() -> None:
     """Layer 0 with no internal import: anything in the harness may use it."""
-    source = (REPO_ROOT / "backend/src/qr_llm_evals/cards/result_checks.py").read_text(
-        encoding="utf-8"
-    )
-    assert "qr_llm_evals" not in source.replace("``store/schema.py``", "")
-    assert "import pydantic" not in source and "from pydantic" not in source
+    package = REPO_ROOT / "backend/src/qr_llm_evals/cards/result_checks"
+    for path in sorted(package.glob("*.py")):
+        source = path.read_text(encoding="utf-8")
+        assert "qr_llm_evals" not in source.replace("``store/schema.py``", "").replace(
+            ":mod:`qr_llm_evals.cards.result_checks`", ""
+        ), path.name
+        assert "import pydantic" not in source and "from pydantic" not in source
 
 
 # ── generation-phase detectors ────────────────────────────────────────────────
@@ -1329,4 +1332,4 @@ def test_every_rule_can_fire_and_every_halt_sentence_is_used() -> None:
     halts = [as_halt(trip) for trip in trips if trip is not None]
     assert {halt.rule for halt in halts} == set(rc.STOP_RULES)
     assert {halt.sentence.split(" ")[0] for halt in halts}  # rendered, not templates
-    assert len(halts) == len(rc._SAW)
+    assert len(halts) == len(catalogue._SAW)

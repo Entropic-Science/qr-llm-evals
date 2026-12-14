@@ -1109,7 +1109,7 @@ export interface GenerationRow {
    */
   card_wait_ms?: number | null;
   /**
-   * Which of the sample's completed replies this is, counted from 1, under the fallback rule (cards/result_checks.py). Written on every reply that was set aside and on a reply generated in place of one; absent on a sample's first reply that was kept, and on every row written before the rule.
+   * Which of the sample's completed replies this is, counted from 1, under the fallback rule (cards/result_checks/). Written on every reply that was set aside and on a reply generated in place of one; absent on a sample's first reply that was kept, and on every row written before the rule.
    */
   attempt?: number | null;
   /**

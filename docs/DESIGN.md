@@ -78,7 +78,7 @@ Imports point downward; `.\backend\tests\test_layering.py` is the executable
 oracle. Composition roots wire adapters without upward package imports.
 
 - **Layer 0**: config, client, keys, cards, models (restricted internal imports).
-  The catalogue of the result checks, `cards/result_checks.py`, is here and
+  The catalogue of the result checks, `cards/result_checks/`, is here and
   imports nothing of the package, so every layer can use it.
 - **Layer 1**: tier0, store, prereg. The health summary of a run,
   `store/health.py`, is here.

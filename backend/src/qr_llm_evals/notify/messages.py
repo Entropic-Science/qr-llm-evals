@@ -2,7 +2,7 @@
 
 A notice says what the harness knows and nothing else: the stop's own
 sentence and recovery text come from the stored halt, the label from the
-catalogue (``cards/result_checks.py``), the counts from the run's progress.
+catalogue (``cards/result_checks/``), the counts from the run's progress.
 No function here reads a file, a clock or a setting, and none takes a reply,
 a prompt or a key, so a notice cannot carry one.
 

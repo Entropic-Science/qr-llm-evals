@@ -649,7 +649,7 @@ class GenerationRow(_Record):
         le=REPLY_ATTEMPTS,
         description=(
             "Which of the sample's completed replies this is, counted from 1, under the "
-            "fallback rule (cards/result_checks.py). Written on every reply that was set "
+            "fallback rule (cards/result_checks/). Written on every reply that was set "
             "aside and on a reply generated in place of one; absent on a sample's first "
             "reply that was kept, and on every row written before the rule."
         ),
