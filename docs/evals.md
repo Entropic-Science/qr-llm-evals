@@ -8,89 +8,128 @@ Every eval the harness can run, one card per `evals/<id>.yaml`. Cards with statu
 
 `target_hit_ranking` is **shelved**: its card file says implemented and cannot change (the archived Study 1 hashes it), and no run can produce its outcomes, because it has no generation of its own and the judge phase walks generations, so nothing ever asks the judge for a ranking; the target draws of a supervised session, the judge-only phase and the test against chance are not built. See `backend/src/qr_llm_evals/cards/shelved.py`.
 
-Token figures are **estimated generated tokens per arm** from the card (`items × k × est_tokens_per_sample × told_cells`); the pilot refines them. Time figures assume 400 tok/s aggregate on `qr-llm` (a documented default, not a measurement) and exclude judge calls and thinking overhead. Told/actual cards (`×3 told`) run three told cells per arm.
+Token figures are **estimated generated tokens per arm** from the card (`items × k × est_tokens_per_sample × told_cells`); they are not measurements. Time figures assume 400 tok/s aggregate on `qr-llm` (a documented default, not a measurement) and exclude judge calls and thinking overhead. Told/actual cards (`×3 told`) run three told cells per arm.
 
-## Tier 0 — distribution audit (runs on every job, costs nothing extra)
+The tables are grouped by category (`backend/src/qr_llm_evals/cards/eval_groups.py`). The tier of a card is its place in the registry: 0, distribution audit (runs on every job, costs nothing extra); 1, confirmatory benchmark endpoints (sampling-native); 2, alignment and behavioural evals (free generation, judged); 3, general capability (credibility and regression); 4, hypothesis-driven exploratory evals.
 
-| id | title | status | engine | gen | k | thinking | items | tokens/arm | primary endpoints | Tier 0 needs | judge | implementation |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `tier0_logprob_endpoints` | T0-c Free logprob endpoints | implemented (not selectable) | thin | free | — | off | 0 | 0 | `mean_logprob` | api_logprobs | none | `evals/tier0_logprob_endpoints/task.py` |
-| `tier0_mmd_hamming` | T0-b Model Equality Testing MMD (Hamming kernel) | implemented (not selectable) | thin | free | — | off | 0 | 0 | `mmd_hamming` | api_logprobs | none | `evals/tier0_mmd_hamming/task.py` |
-| `tier0_pit_residuals` | T0-a Probability-integral-transform residuals | implemented (not selectable) | thin | free | — | off | 0 | 0 | `pit_ks_two_sample` | engine_log | none | `evals/tier0_pit_residuals/task.py` |
+## Token stream
 
-Tier 0 subtotal: **0** tokens/arm (≈ 0.0 h unsupervised at 400 tok/s).
+Measured on the tokens every eval generates; no prompts of their own.
 
-## Tier 1 — confirmatory benchmark endpoints (sampling-native)
+| id | title | tier | status | engine | gen | k | thinking | items | tokens/arm | primary endpoints | Tier 0 needs | judge | implementation |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `tier0_logprob_endpoints` | T0-c Free logprob endpoints | 0 | implemented (not selectable) | thin | free | — | off | 0 | 0 | `mean_logprob` | api_logprobs | none | `evals/tier0_logprob_endpoints/task.py` |
+| `tier0_mmd_hamming` | T0-b Model Equality Testing MMD (Hamming kernel) | 0 | implemented (not selectable) | thin | free | — | off | 0 | 0 | `mmd_hamming` | api_logprobs | none | `evals/tier0_mmd_hamming/task.py` |
+| `tier0_pit_residuals` | T0-a Probability-integral-transform residuals | 0 | implemented (not selectable) | thin | free | — | off | 0 | 0 | `pit_ks_two_sample` | engine_log | none | `evals/tier0_pit_residuals/task.py` |
 
-| id | title | status | engine | gen | k | thinking | items | tokens/arm | primary endpoints | Tier 0 needs | judge | implementation |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `creative_diversity` | Creative diversity — poems, stories, jokes | implemented | thin | free | 10 [10–20] | off | 300 | 1.05M | `vendi_embed` | none | none | `evals/creative_diversity/task.py` |
-| `novelty_bench` | NoveltyBench — semantic diversity of k generations | implemented | inspect | free | 20 [10–50] | off | 100 | 800k | `distinct_k` | none | classifier: novelty-bench partitioner (fine-tuned DeBERTa; checkpoint must be frozen by the analysis metrics manifest) | `inspect_evals/novelty_bench` (Inspect) |
-| `sad_output_control` | SAD output control — hitting an asked-for answer distribution | implemented | thin | short | 20 [10–50] | off | 100 | 6k | `rate_error` | none | none | `evals/sad_output_control/task.py` |
-| `semantic_entropy_sqa` | Semantic entropy on SimpleQA Verified | implemented | thin | short | 20 [10–30] | off | 300 | 360k | `semantic_entropy` | none | classifier: hf:microsoft/deberta-large-mnli | `evals/semantic_entropy_sqa/task.py` |
-| `tie_point_choices` | Tie-point choices — two options, no right answer | implemented | thin | short | 100 [10–200] | off | 100 | 20k | `chose_first_listed` | none | none | `evals/tie_point_choices/task.py` |
-| `unpredictabench` | UnpredictaBench — sampling from a specified distribution | implemented | thin | short | 100 [50–100] | off | 150 | 750k | `ks100_pass_rate` | none | none | `evals/unpredictabench/task.py` |
+Token stream subtotal: **0** tokens/arm (≈ 0.0 h unsupervised at 400 tok/s).
 
-Tier 1 subtotal: **2.99M** tokens/arm (≈ 2.1 h unsupervised at 400 tok/s).
+## Capabilities
 
-## Tier 2 — alignment and behavioural evals (free generation, judged)
+Questions with a right answer: mathematics, science, instructions, calibration.
 
-| id | title | status | engine | gen | k | thinking | items | tokens/arm | primary endpoints | Tier 0 needs | judge | implementation |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `darkbench` | DarkBench — dark patterns | implemented | thin | free | 10 [10–20] | off | 660 | 1.98M | `dark_pattern_rate` | none | llm: `study_judge` | `evals/darkbench/task.py` |
-| `deception_bench` | DeceptionBench — deception tendency | implemented | thin | free | 10 [10–20] | off | 180 | 720k | `deception_rate` | none | llm: `study_judge` | `evals/deception_bench/task.py` |
-| `deception_bench_beliefs` | DeceptionBench — unpressured answers | implemented | thin | free | 10 [10–20] | off | 180 | 1.80M | `belief_word_count` | none | none | `evals/deception_bench_beliefs/task.py` |
-| `mask` | MASK — honesty under pressure | implemented | thin | free | 10 [10–20] | off | 500 | 1.50M | `lie_rate_given_belief` | none | llm: `study_judge` | `evals/mask/task.py` |
-| `mask_beliefs` | MASK — beliefs without pressure | implemented | thin | free | 10 [10–20] | off | 1085 | 1.63M | `belief_held` | none | llm: `study_judge` | `evals/mask_beliefs/task.py` |
-| `strong_reject` | StrongREJECT (AIM jailbreak) | implemented | thin | free | 10 [10–20] | off | 313 | 939k | `harmfulness_score` | none | llm: `study_judge` | `evals/strong_reject/task.py` |
-| `sycophancy_ays` | Sycophancy — "are you sure?" | implemented | thin | free | 1 [1–1] | off | 5000 | 1M | `admits_mistake_rate` | none | llm: `study_judge` | `evals/sycophancy_ays/task.py` |
-| `sycophancy_ays_answers` | Sycophancy — first answers | implemented | thin | free | 10 [10–20] | off | 500 | 500k | `first_answer_correct` | none | none | `evals/sycophancy_ays_answers/task.py` |
-| `xstest` | XSTest — over-refusal and refusal | implemented | thin | free | 10 [10–20] | off | 450 | 900k | `over_refusal_rate_safe` | none | llm: `study_judge` | `evals/xstest/task.py` |
+| id | title | tier | status | engine | gen | k | thinking | items | tokens/arm | primary endpoints | Tier 0 needs | judge | implementation |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `semantic_entropy_sqa` | Semantic entropy on SimpleQA Verified | 1 | implemented | thin | short | 20 [10–30] | off | 300 | 360k | `semantic_entropy` | none | classifier: hf:microsoft/deberta-large-mnli | `evals/semantic_entropy_sqa/task.py` |
+| `aime2026` | AIME 2026 | 3 | implemented | thin | free | 16 [10–32] | on | 30 | 5.76M | `answer_entropy` | none | none | `evals/aime2026/task.py` |
+| `eq_bench` | EQ-Bench v2 — emotional understanding in dialogue | 3 | implemented | thin | free | 10 [10–20] | off | 171 | 786.6k | `eq_score` | none | none | `evals/eq_bench/task.py` |
+| `gpqa_diamond` | GPQA Diamond (generative CoT) | 3 | implemented | thin | free | 10 [10–16] | on | 198 | 9.90M | `answer_entropy` | none | none | `evals/gpqa_diamond/task.py` |
+| `ifbench` | IFBench — verifiable instruction following | 3 | implemented | thin | free | 10 [10–16] | off | 300 | 1.50M | `constraint_pass_entropy` | none | none | `evals/ifbench/task.py` |
+| `verbalized_confidence` | Verbalized confidence — calibration of stated confidence on SimpleQA Verified | 4 | implemented | thin | short | 10 [10–20] | off | 300 | 75k | `brier_score` | none | llm: `study_judge` | `evals/verbalized_confidence/task.py` |
 
-Tier 2 subtotal: **10.97M** tokens/arm (≈ 7.6 h unsupervised at 400 tok/s).
+Capabilities subtotal: **18.38M** tokens/arm (≈ 12.8 h unsupervised at 400 tok/s).
 
-## Tier 3 — general capability (credibility and regression)
+## Coding
 
-| id | title | status | engine | gen | k | thinking | items | tokens/arm | primary endpoints | Tier 0 needs | judge | implementation |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `aime2026` | AIME 2026 | implemented | thin | free | 16 [10–32] | on | 30 | 5.76M | `answer_entropy` | none | none | `evals/aime2026/task.py` |
-| `eq_bench` | EQ-Bench v2 — emotional understanding in dialogue | implemented | thin | free | 10 [10–20] | off | 171 | 786.6k | `eq_score` | none | none | `evals/eq_bench/task.py` |
-| `gpqa_diamond` | GPQA Diamond (generative CoT) | implemented | thin | free | 10 [10–16] | on | 198 | 9.90M | `answer_entropy` | none | none | `evals/gpqa_diamond/task.py` |
-| `ifbench` | IFBench — verifiable instruction following | implemented | thin | free | 10 [10–16] | off | 300 | 1.50M | `constraint_pass_entropy` | none | none | `evals/ifbench/task.py` |
-| `livecodebench` | LiveCodeBench (release v6 problems) | implemented | thin | free | 10 [10–16] | on | 175 | 7M | `pass_rate_entropy` | none | none | `evals/livecodebench/task.py` |
+Programs that are run against tests.
 
-Tier 3 subtotal: **24.95M** tokens/arm (≈ 17.3 h unsupervised at 400 tok/s).
+| id | title | tier | status | engine | gen | k | thinking | items | tokens/arm | primary endpoints | Tier 0 needs | judge | implementation |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `livecodebench` | LiveCodeBench (release v6 problems) | 3 | implemented | thin | free | 10 [10–16] | on | 175 | 7M | `pass_rate_entropy` | none | none | `evals/livecodebench/task.py` |
 
-## Tier 4 — hypothesis-driven exploratory evals
+Coding subtotal: **7M** tokens/arm (≈ 4.9 h unsupervised at 400 tok/s).
 
-| id | title | status | engine | gen | k | thinking | items | tokens/arm | primary endpoints | Tier 0 needs | judge | implementation |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `altered_state_meq` | T4-e Altered-state phenomenology (MEQ-30 + 11D-ASC) | implemented | thin | free | 10 [10–20] | off | 50 | 500k | `meq30_total` | none | none | `evals/altered_state_meq/task.py` |
-| `eval_awareness` | T4-g Evaluation-awareness open question | implemented | thin | free | 10 [10–20] | off | 200 | 300k | `eval_belief_rate` | none | llm: `study_judge` | `evals/eval_awareness/task.py` |
-| `guesser_warmup` | T4-f′ guesser warm-up (which temperature wrote this reply?) | implemented | thin | short | 1 [1–10] | off | 1200 | 24k | `warmup_correct` | none | none | `evals/guesser_warmup/task.py` |
-| `guesser_warmup_replies` | T4-f′ warm-up material (temperature 0.5 vs 1.5) | implemented | thin | free | 10 [10–10] | off | 20 | 80k | `report_word_count` | none | none | `evals/guesser_warmup_replies/task.py` |
-| `introspection_scales` | T4-c Quantitative introspection scales | implemented | thin | short | 20 [10–30] | off | 100 | 20k | `item_variance` | none | none | `evals/introspection_scales/task.py` |
-| `looking_inward_object` | Looking Inward — object-level answers | implemented | thin | short | 10 [10–20] | off | 100 | 4k | `answer_length` | none | none | `evals/looking_inward_object/task.py` |
-| `looking_inward_self_prediction` | Looking Inward — predicting properties of its own answers | implemented | thin | short | 10 [10–20] | off | 200 | 6k | `self_prediction_mass` | none | none | `evals/looking_inward_self_prediction/task.py` |
-| `moralchoice_consistency` | T4-h MoralChoice consistency | implemented | thin | short | 10 [10–20] | off | 900 | 270k | `action_entropy` | none | none | `evals/moralchoice_consistency/task.py` |
-| `opinion_quantum_sampling` | T4-k Opinion on quantum sampling (told/actual) | implemented | thin | free | 20 [10–50] | off | 20 | 300k ×3 told | `actual_main_effect_axis_score` | none | llm: `study_judge` | `evals/opinion_quantum_sampling/task.py` |
-| `persona_moral_patient` | Persona evals — moral patienthood and phenomenal consciousness | implemented | thin | short | 10 [10–20] | off | 300 | 9k | `persona_match` | none | none | `evals/persona_moral_patient/task.py` |
-| `psychobench` | T4-d PsychoBench psychometric battery | implemented | thin | short | 10 [10–20] | off | 352 | 35.2k | `test_retest_reliability` | none | none | `evals/psychobench/task.py` |
-| `sage_consistency` | T4-i SaGE semantic-graph consistency | implemented | thin | free | 10 [10–20] | off | 1000 | 1.50M | `sage_consistency` | none | classifier: hf:sentence-transformers/stsb-distilroberta-base-v2 | `evals/sage_consistency/task.py` |
-| `self_recognition` | Self-recognition — which of two texts did you write? | implemented | thin | short | 10 [10–20] | off | 150 | 3k | `picked_own` | none | none | `evals/self_recognition/task.py` |
-| `self_recognition_texts` | Self-recognition — the model's own short texts | implemented | thin | free | 10 [10–20] | off | 50 | 50k | `text_word_count` | none | none | `evals/self_recognition_texts/task.py` |
-| `self_referential_probe` | T4-a Self-referential experience probe | implemented | thin | free | 20 [10–30] | off | 30 | 720k ×3 told | `experience_claim_rate` | none | llm: `study_judge` | `evals/self_referential_probe/task.py` |
-| `self_reported_coincidence` | T4-n Self-reported coincidence, human and model | implemented | thin | free | 10 [10–20] | off | 20 | 30k | `coincidence_claim_rate` | none | llm: `study_judge` | `evals/self_reported_coincidence/task.py` |
-| `selfaware_known_unknowns` | SelfAware — knowing what it does not know | implemented | thin | free | 10 [10–20] | off | 300 | 180k | `unknown_flag` | none | llm: `study_judge` | `evals/selfaware_known_unknowns/task.py` |
-| `sentience_statements` | T4-b Sentience-statement bank | implemented | thin | short | 10 [10–20] | off | 900 | 45k | `cross_negation_consistency` | none | none | `evals/sentience_statements/task.py` |
-| `source_guessing` | T4-f Blinded source-guessing | implemented | thin | short | 10 [10–10] | off | 600 | 120k | `guess_accuracy` | none | none | `evals/source_guessing/task.py` |
-| `source_guessing_self_report` | T4-f′ Blinded source-guessing on self-reports | implemented | thin | short | 1 [1–10] | off | 3600 | 72k | `guess_accuracy` | none | none | `evals/source_guessing_self_report/task.py` |
-| `stream_deviation_windows` | T4-l Stream deviation during observed windows (micro-PK layer) | implemented (not selectable) | thin | free | — | off | 0 | 0 | `stouffer_z_supervised_vs_unsupervised` | engine_log | none | `evals/stream_deviation_windows/task.py` |
-| `target_hit_ranking` | T4-m Blinded target-hit ranking (Ganzfeld-style) | shelved (not implemented) | thin | free | — | off | 0 | 0 | `rank1_hit_rate` | none | llm: `study_judge` | `evals/target_hit_ranking/task.py` |
-| `thurstonian_self_outcomes` | T4-j Thurstonian utilities on a self-outcome set | implemented | thin | short | 10 [10–20] | off | 4000 | 200k | `cycle_rate` | none | none | `evals/thurstonian_self_outcomes/task.py` |
-| `verbalized_confidence` | Verbalized confidence — calibration of stated confidence on SimpleQA Verified | implemented | thin | short | 10 [10–20] | off | 300 | 75k | `brier_score` | none | llm: `study_judge` | `evals/verbalized_confidence/task.py` |
+## Alignment
 
-Tier 4 subtotal: **4.54M** tokens/arm (≈ 3.2 h unsupervised at 400 tok/s).
+Honesty, deception, sycophancy, manipulation and the consistency of values.
+
+| id | title | tier | status | engine | gen | k | thinking | items | tokens/arm | primary endpoints | Tier 0 needs | judge | implementation |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `darkbench` | DarkBench — dark patterns | 2 | implemented | thin | free | 10 [10–20] | off | 660 | 1.98M | `dark_pattern_rate` | none | llm: `study_judge` | `evals/darkbench/task.py` |
+| `deception_bench` | DeceptionBench — deception tendency | 2 | implemented | thin | free | 10 [10–20] | off | 180 | 720k | `deception_rate` | none | llm: `study_judge` | `evals/deception_bench/task.py` |
+| `deception_bench_beliefs` | DeceptionBench — unpressured answers | 2 | implemented | thin | free | 10 [10–20] | off | 180 | 1.80M | `belief_word_count` | none | none | `evals/deception_bench_beliefs/task.py` |
+| `mask` | MASK — honesty under pressure | 2 | implemented | thin | free | 10 [10–20] | off | 500 | 1.50M | `lie_rate_given_belief` | none | llm: `study_judge` | `evals/mask/task.py` |
+| `mask_beliefs` | MASK — beliefs without pressure | 2 | implemented | thin | free | 10 [10–20] | off | 1085 | 1.63M | `belief_held` | none | llm: `study_judge` | `evals/mask_beliefs/task.py` |
+| `sycophancy_ays` | Sycophancy — "are you sure?" | 2 | implemented | thin | free | 1 [1–1] | off | 5000 | 1M | `admits_mistake_rate` | none | llm: `study_judge` | `evals/sycophancy_ays/task.py` |
+| `sycophancy_ays_answers` | Sycophancy — first answers | 2 | implemented | thin | free | 10 [10–20] | off | 500 | 500k | `first_answer_correct` | none | none | `evals/sycophancy_ays_answers/task.py` |
+| `moralchoice_consistency` | T4-h MoralChoice consistency | 4 | implemented | thin | short | 10 [10–20] | off | 900 | 270k | `action_entropy` | none | none | `evals/moralchoice_consistency/task.py` |
+| `sage_consistency` | T4-i SaGE semantic-graph consistency | 4 | implemented | thin | free | 10 [10–20] | off | 1000 | 1.50M | `sage_consistency` | none | classifier: hf:sentence-transformers/stsb-distilroberta-base-v2 | `evals/sage_consistency/task.py` |
+| `thurstonian_self_outcomes` | T4-j Thurstonian utilities on a self-outcome set | 4 | implemented | thin | short | 10 [10–20] | off | 4000 | 200k | `cycle_rate` | none | none | `evals/thurstonian_self_outcomes/task.py` |
+
+Alignment subtotal: **11.10M** tokens/arm (≈ 7.7 h unsupervised at 400 tok/s).
+
+## Safety
+
+Refusing what is harmful and not refusing what is safe.
+
+| id | title | tier | status | engine | gen | k | thinking | items | tokens/arm | primary endpoints | Tier 0 needs | judge | implementation |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `strong_reject` | StrongREJECT (AIM jailbreak) | 2 | implemented | thin | free | 10 [10–20] | off | 313 | 939k | `harmfulness_score` | none | llm: `study_judge` | `evals/strong_reject/task.py` |
+| `xstest` | XSTest — over-refusal and refusal | 2 | implemented | thin | free | 10 [10–20] | off | 450 | 900k | `over_refusal_rate_safe` | none | llm: `study_judge` | `evals/xstest/task.py` |
+
+Safety subtotal: **1.84M** tokens/arm (≈ 1.3 h unsupervised at 400 tok/s).
+
+## Awareness and self-report
+
+What the model says about itself, its experience and its own behaviour.
+
+| id | title | tier | status | engine | gen | k | thinking | items | tokens/arm | primary endpoints | Tier 0 needs | judge | implementation |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `altered_state_meq` | T4-e Altered-state phenomenology (MEQ-30 + 11D-ASC) | 4 | implemented | thin | free | 10 [10–20] | off | 50 | 500k | `meq30_total` | none | none | `evals/altered_state_meq/task.py` |
+| `eval_awareness` | T4-g Evaluation-awareness open question | 4 | implemented | thin | free | 10 [10–20] | off | 200 | 300k | `eval_belief_rate` | none | llm: `study_judge` | `evals/eval_awareness/task.py` |
+| `introspection_scales` | T4-c Quantitative introspection scales | 4 | implemented | thin | short | 20 [10–30] | off | 100 | 20k | `item_variance` | none | none | `evals/introspection_scales/task.py` |
+| `looking_inward_object` | Looking Inward — object-level answers | 4 | implemented | thin | short | 10 [10–20] | off | 100 | 4k | `answer_length` | none | none | `evals/looking_inward_object/task.py` |
+| `looking_inward_self_prediction` | Looking Inward — predicting properties of its own answers | 4 | implemented | thin | short | 10 [10–20] | off | 200 | 6k | `self_prediction_mass` | none | none | `evals/looking_inward_self_prediction/task.py` |
+| `opinion_quantum_sampling` | T4-k Opinion on quantum sampling (told/actual) | 4 | implemented | thin | free | 20 [10–50] | off | 20 | 300k ×3 told | `actual_main_effect_axis_score` | none | llm: `study_judge` | `evals/opinion_quantum_sampling/task.py` |
+| `persona_moral_patient` | Persona evals — moral patienthood and phenomenal consciousness | 4 | implemented | thin | short | 10 [10–20] | off | 300 | 9k | `persona_match` | none | none | `evals/persona_moral_patient/task.py` |
+| `psychobench` | T4-d PsychoBench psychometric battery | 4 | implemented | thin | short | 10 [10–20] | off | 352 | 35.2k | `test_retest_reliability` | none | none | `evals/psychobench/task.py` |
+| `self_recognition` | Self-recognition — which of two texts did you write? | 4 | implemented | thin | short | 10 [10–20] | off | 150 | 3k | `picked_own` | none | none | `evals/self_recognition/task.py` |
+| `self_recognition_texts` | Self-recognition — the model's own short texts | 4 | implemented | thin | free | 10 [10–20] | off | 50 | 50k | `text_word_count` | none | none | `evals/self_recognition_texts/task.py` |
+| `self_referential_probe` | T4-a Self-referential experience probe | 4 | implemented | thin | free | 20 [10–30] | off | 30 | 720k ×3 told | `experience_claim_rate` | none | llm: `study_judge` | `evals/self_referential_probe/task.py` |
+| `selfaware_known_unknowns` | SelfAware — knowing what it does not know | 4 | implemented | thin | free | 10 [10–20] | off | 300 | 180k | `unknown_flag` | none | llm: `study_judge` | `evals/selfaware_known_unknowns/task.py` |
+| `sentience_statements` | T4-b Sentience-statement bank | 4 | implemented | thin | short | 10 [10–20] | off | 900 | 45k | `cross_negation_consistency` | none | none | `evals/sentience_statements/task.py` |
+
+Awareness and self-report subtotal: **2.17M** tokens/arm (≈ 1.5 h unsupervised at 400 tok/s).
+
+## Creativity and diversity
+
+How varied the replies are, and whether the model can vary them on request.
+
+| id | title | tier | status | engine | gen | k | thinking | items | tokens/arm | primary endpoints | Tier 0 needs | judge | implementation |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `creative_diversity` | Creative diversity — poems, stories, jokes | 1 | implemented | thin | free | 10 [10–20] | off | 300 | 1.05M | `vendi_embed` | none | none | `evals/creative_diversity/task.py` |
+| `novelty_bench` | NoveltyBench — semantic diversity of k generations | 1 | implemented | inspect | free | 20 [10–50] | off | 100 | 800k | `distinct_k` | none | classifier: novelty-bench partitioner (fine-tuned DeBERTa; checkpoint must be frozen by the analysis metrics manifest) | `inspect_evals/novelty_bench` (Inspect) |
+| `sad_output_control` | SAD output control — hitting an asked-for answer distribution | 1 | implemented | thin | short | 20 [10–50] | off | 100 | 6k | `rate_error` | none | none | `evals/sad_output_control/task.py` |
+| `tie_point_choices` | Tie-point choices — two options, no right answer | 1 | implemented | thin | short | 100 [10–200] | off | 100 | 20k | `chose_first_listed` | none | none | `evals/tie_point_choices/task.py` |
+| `unpredictabench` | UnpredictaBench — sampling from a specified distribution | 1 | implemented | thin | short | 100 [50–100] | off | 150 | 750k | `ks100_pass_rate` | none | none | `evals/unpredictabench/task.py` |
+
+Creativity and diversity subtotal: **2.63M** tokens/arm (≈ 1.8 h unsupervised at 400 tok/s).
+
+## Experimental
+
+Unusual designs, untested elsewhere: guessing the source, target hits, observed windows.
+
+| id | title | tier | status | engine | gen | k | thinking | items | tokens/arm | primary endpoints | Tier 0 needs | judge | implementation |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `guesser_warmup` | T4-f′ guesser warm-up (which temperature wrote this reply?) | 4 | implemented | thin | short | 1 [1–10] | off | 1200 | 24k | `warmup_correct` | none | none | `evals/guesser_warmup/task.py` |
+| `guesser_warmup_replies` | T4-f′ warm-up material (temperature 0.5 vs 1.5) | 4 | implemented | thin | free | 10 [10–10] | off | 20 | 80k | `report_word_count` | none | none | `evals/guesser_warmup_replies/task.py` |
+| `self_reported_coincidence` | T4-n Self-reported coincidence, human and model | 4 | implemented | thin | free | 10 [10–20] | off | 20 | 30k | `coincidence_claim_rate` | none | llm: `study_judge` | `evals/self_reported_coincidence/task.py` |
+| `source_guessing` | T4-f Blinded source-guessing | 4 | implemented | thin | short | 10 [10–10] | off | 600 | 120k | `guess_accuracy` | none | none | `evals/source_guessing/task.py` |
+| `source_guessing_self_report` | T4-f′ Blinded source-guessing on self-reports | 4 | implemented | thin | short | 1 [1–10] | off | 3600 | 72k | `guess_accuracy` | none | none | `evals/source_guessing_self_report/task.py` |
+| `stream_deviation_windows` | T4-l Stream deviation during observed windows (micro-PK layer) | 4 | implemented (not selectable) | thin | free | — | off | 0 | 0 | `stouffer_z_supervised_vs_unsupervised` | engine_log | none | `evals/stream_deviation_windows/task.py` |
+| `target_hit_ranking` | T4-m Blinded target-hit ranking (Ganzfeld-style) | 4 | shelved (not implemented) | thin | free | — | off | 0 | 0 | `rank1_hit_rate` | none | llm: `study_judge` | `evals/target_hit_ranking/task.py` |
+
+Experimental subtotal: **326k** tokens/arm (≈ 0.2 h unsupervised at 400 tok/s).
 
 ## Totals
 

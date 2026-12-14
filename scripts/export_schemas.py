@@ -9,6 +9,7 @@ Pipeline (one command, deterministic bytes)::
     ENDPOINT_META   ──► packages/contracts/src/generated/endpoint-meta.json (keys ``card/endpoint``)
     token limits    ──► packages/contracts/src/generated/token-limits.json  (keys card id)
     shelved evals   ──► packages/contracts/src/generated/shelved.json       (card id → why)
+    eval categories ──► packages/contracts/src/generated/eval-groups.json   (groups, card id → group)
     constants       ──► packages/contracts/src/generated/constants.json     (values the web app repeats)
     _bundle.json    ──► packages/contracts/src/generated/types.ts   (json-schema-to-typescript)
     <Model>.json    ──► packages/contracts/src/generated/zod.ts     (z.fromJSONSchema wrappers)
@@ -103,6 +104,7 @@ from qr_llm_evals.cards import (
 )
 from qr_llm_evals.cards.design_schema import DecisionsTable, HypothesisTest
 from qr_llm_evals.cards.endpoint_meta import EndpointMeta, endpoint_meta_export
+from qr_llm_evals.cards.eval_groups import eval_groups_export
 from qr_llm_evals.cards.shelved import SHELVED
 from qr_llm_evals.cards.token_limits import TokenLimit, token_limits_export
 from qr_llm_evals.models.envelope import LEGACY_SAMPLE_COUNT
@@ -131,6 +133,7 @@ CARDS_NAME = "cards.json"
 ENDPOINT_META_NAME = "endpoint-meta.json"
 TOKEN_LIMITS_NAME = "token-limits.json"
 SHELVED_NAME = "shelved.json"
+EVAL_GROUPS_NAME = "eval-groups.json"
 CONSTANTS_NAME = "constants.json"
 JSON_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
 
@@ -320,6 +323,8 @@ def render_python_outputs() -> dict[Path, str]:
     out[GENERATED_SUBDIR / TOKEN_LIMITS_NAME] = _dump(token_limits_export(load_cards()))
     # The evals no run can make, with the reason (cards/shelved.py), sorted by id.
     out[GENERATED_SUBDIR / SHELVED_NAME] = _dump(dict(sorted(SHELVED.items())))
+    # The category of every eval (cards/eval_groups.py), groups in page order.
+    out[GENERATED_SUBDIR / EVAL_GROUPS_NAME] = _dump(eval_groups_export())
     out[GENERATED_SUBDIR / CONSTANTS_NAME] = _dump(constants_export())
     return out
 

@@ -25,21 +25,24 @@ sys.path.insert(0, str(REPO_ROOT / "backend" / "src"))
 from qr_llm_evals.cards import EvalCard, admission_problems, load_cards  # noqa: E402
 from qr_llm_evals.cards.estimates import DEFAULT_TPS_BY_MODEL  # noqa: E402
 from qr_llm_evals.cards.schema import STUDY_JUDGE  # noqa: E402
+from qr_llm_evals.cards.eval_groups import GROUPS, group_of  # noqa: E402
 from qr_llm_evals.cards.shelved import shelved_reason  # noqa: E402
 
 DOC_PATH = REPO_ROOT / "docs" / "evals.md"
 
+#: What each tier of a card means; the tables are grouped by category (cards/eval_groups.py).
 TIER_TITLES: dict[int, str] = {
-    0: "Tier 0 — distribution audit (runs on every job, costs nothing extra)",
-    1: "Tier 1 — confirmatory benchmark endpoints (sampling-native)",
-    2: "Tier 2 — alignment and behavioural evals (free generation, judged)",
-    3: "Tier 3 — general capability (credibility and regression)",
-    4: "Tier 4 — hypothesis-driven exploratory evals",
+    0: "distribution audit (runs on every job, costs nothing extra)",
+    1: "confirmatory benchmark endpoints (sampling-native)",
+    2: "alignment and behavioural evals (free generation, judged)",
+    3: "general capability (credibility and regression)",
+    4: "hypothesis-driven exploratory evals",
 }
 
 COLUMNS = (
     "id",
     "title",
+    "tier",
     "status",
     "engine",
     "gen",
@@ -98,6 +101,7 @@ def _row(card: EvalCard) -> str:
     cells = (
         f"`{card.id}`",
         card.title,
+        str(card.tier),
         _status(card),
         card.engine,
         card.generation,
@@ -143,26 +147,33 @@ def render(cards: dict[str, EvalCard]) -> str:
         ),
         "",
         "Token figures are **estimated generated tokens per arm** from the card "
-        "(`items × k × est_tokens_per_sample × told_cells`); the pilot refines them. "
+        "(`items × k × est_tokens_per_sample × told_cells`); they are not measurements. "
         f"Time figures assume {tps:g} tok/s aggregate on `qr-llm` (a documented default, "
         "not a measurement) and exclude judge calls and thinking overhead. Told/actual "
         "cards (`×3 told`) run three told cells per arm.",
         "",
+        "The tables are grouped by category (`backend/src/qr_llm_evals/cards/eval_groups.py`). "
+        "The tier of a card is its place in the registry: "
+        + "; ".join(f"{tier}, {title}" for tier, title in sorted(TIER_TITLES.items()))
+        + ".",
+        "",
     ]
 
-    for tier in sorted(TIER_TITLES):
-        tier_cards = [c for c in ordered if c.tier == tier]
-        if not tier_cards:
+    for group, (label, description) in GROUPS.items():
+        group_cards = [c for c in ordered if group_of(c.id) == group]
+        if not group_cards:
             continue
-        subtotal = sum(c.est_gen_tokens_per_arm for c in tier_cards)
+        subtotal = sum(c.est_gen_tokens_per_arm for c in group_cards)
         lines += [
-            f"## {TIER_TITLES[tier]}",
+            f"## {label}",
+            "",
+            description,
             "",
             "| " + " | ".join(COLUMNS) + " |",
             "|" + "---|" * len(COLUMNS),
-            *(_row(c) for c in tier_cards),
+            *(_row(c) for c in group_cards),
             "",
-            f"Tier {tier} subtotal: **{fmt_tokens(subtotal)}** tokens/arm "
+            f"{label} subtotal: **{fmt_tokens(subtotal)}** tokens/arm "
             f"(≈ {subtotal / tps / 3600:.1f} h unsupervised at {tps:g} tok/s).",
             "",
         ]
