@@ -184,7 +184,7 @@ describe("the camera's places", () => {
     // A gate goes to the verdict or the test beside it, not to the far end of the map.
     expect(["test:H1", "verdict:H1"]).toContain(nearestDrawn(graph, story.boxes, story.order, "gate:completeness", design.boxes["gate:completeness"]));
     // A node the graph no longer has, last seen at a place, goes to what is drawn nearest to that place.
-    expect(nearestDrawn(graph, design.boxes, design.order, "group:gone", design.boxes["group:tier4"])).toBe("group:tier4");
+    expect(nearestDrawn(graph, design.boxes, design.order, "group:gone", design.boxes["group:awareness"])).toBe("group:awareness");
     // Nothing known of where it was: the first node.
     expect(nearestDrawn(graph, design.boxes, design.order, "group:gone", undefined)).toBe(design.order[0]);
     expect(nearestDrawn(graph, {}, [], "study", undefined)).toBeNull();

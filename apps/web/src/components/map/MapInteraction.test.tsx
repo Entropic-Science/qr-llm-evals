@@ -386,23 +386,23 @@ describe("study map: a popover whose node an edit takes away", () => {
 
   it("is closed properly when the edit removes its node from the study", () => {
     renderMap();
-    fireEvent.click(nodeEl("group:tier4")!.querySelector<HTMLButtonElement>("button[aria-label^='Details of']")!);
-    expect(popover()).toHaveAttribute("data-sheet", "group:tier4");
-    expect(window.location.search).toBe("?open=group%3Atier4");
+    fireEvent.click(nodeEl("group:awareness")!.querySelector<HTMLButtonElement>("button[aria-label^='Details of']")!);
+    expect(popover()).toHaveAttribute("data-sheet", "group:awareness");
+    expect(window.location.search).toBe("?open=group%3Aawareness");
     // Evals are unticked in the tier's own checklist until the study has few enough for the tiers not to be grouped.
     let unticked = 0;
     while (popover() !== null && unticked < 20) {
-      const ticked = [...popover()!.querySelectorAll<HTMLInputElement>("section[aria-label='Tier 4'] input[type=checkbox]")].filter((box) => box.checked && !box.disabled);
+      const ticked = [...popover()!.querySelectorAll<HTMLInputElement>("section[aria-label='Awareness and self-report'] input[type=checkbox]")].filter((box) => box.checked && !box.disabled);
       if (ticked.length === 0) break;
       act(() => ticked[0]!.focus());
       fireEvent.click(ticked[0]!);
       unticked += 1;
     }
-    expect(nodeEl("group:tier4")).toBeNull();
+    expect(nodeEl("group:awareness")).toBeNull();
     expect(popover()).toBeNull();
     // Nothing is left open unseen: the address is clean, it is said, and the focus is on a node of the map.
     expect(window.location.search).toBe("");
-    expect(said()).toBe("The details of Tier 4 were closed: it is no longer part of the study.");
+    expect(said()).toBe("The details of Awareness and self-report were closed: it is no longer part of the study.");
     expect(document.activeElement).not.toBe(document.body);
     expect(document.activeElement).toHaveClass("map-node__title");
     expect(document.activeElement!.closest<HTMLElement>(".map-node")!.dataset.station).toBe("prompts");
@@ -784,16 +784,18 @@ describe("study map: the outline", () => {
 
   it("leaves a list the reader unfolded as it is when an entry in it is closed", () => {
     stubMedia((query) => query.includes("max-width: 760px"));
-    renderMap();
+    // One more eval of its category makes the awareness list long enough to start folded.
+    const template = studyTemplate();
+    renderMap({ ...template, cards: [...template.cards, { card_id: "psychobench" }] });
     const entry = (id: string) => document.querySelector<HTMLElement>(`.map-outline__node[data-node="${id}"]`)!;
     const toggle = (id: string) => entry(id).querySelector<HTMLButtonElement>(":scope > .map-outline__row .map-outline__toggle")!;
-    const fold = () => entry("group:tier4").querySelector<HTMLDetailsElement>(":scope > details.map-outline__fold")!;
+    const fold = () => entry("group:awareness").querySelector<HTMLDetailsElement>(":scope > details.map-outline__fold")!;
     /** Folds or unfolds a list as a press on its summary does. */
     const set = (details: HTMLDetailsElement, open: boolean) => act(() => { details.open = open; fireEvent(details, new Event("toggle")); });
     const inside = "card:introspection_scales";
 
     // A long list starts folded.
-    expect(fold().querySelector("summary")).toHaveTextContent(/^\d+ parts of Tier 4$/);
+    expect(fold().querySelector("summary")).toHaveTextContent(/^\d+ parts of Awareness and self-report$/);
     expect(fold().open).toBe(false);
     set(fold(), true);
     fireEvent.click(toggle(inside));

@@ -252,7 +252,7 @@ describe("study map: the diagram", () => {
     fireEvent.click(title(card));
     for (const id of hidden) expect(nodeEl(id)).toHaveAttribute("data-kind", "endpoint");
 
-    const group = drawnIds().find((id) => id.startsWith("group:tier"))!;
+    const group = drawnIds().find((id) => id.startsWith("group:"))!;
     const count = drawnIds().length;
     fireEvent.click(title(group));
     expect(drawnIds().length).toBeGreaterThan(count);

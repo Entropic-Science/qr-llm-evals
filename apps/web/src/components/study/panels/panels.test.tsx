@@ -513,6 +513,27 @@ describe("the measure panels", () => {
     expect(box()).toBeDisabled();
   });
 
+  it("group the evals by the backend's category, label each, and filter to one category", () => {
+    mount(["evals"]);
+    const entryOf = (id: string) => screen.getByRole("checkbox", { name: new RegExp(`^${id}`) }).closest("label")!;
+    // Each eval is in the section of its category, with the category as a badge; an unusual one is marked.
+    expect(within(screen.getByRole("region", { name: "Coding" })).getAllByRole("checkbox").map((box) => box.closest("label")!.querySelector("strong")!.textContent)).toEqual(["livecodebench"]);
+    expect(within(entryOf("novelty_bench")).getByText("Creativity and diversity")).toHaveClass("badge--muted");
+    expect(within(entryOf("stream_deviation_windows")).getByText("Experimental")).toHaveClass("badge--warning");
+    const filter = within(group("Show evals of"));
+    expect(filter.getAllByRole("button").map((chip) => chip.textContent)).toEqual([
+      "All 44", "Capabilities 6", "Coding 1", "Alignment 10", "Safety 2", "Awareness and self-report 13", "Creativity and diversity 5", "Experimental 7",
+    ]);
+    fireEvent.click(filter.getByRole("button", { name: /^Coding/ }));
+    expect(filter.getByRole("button", { name: /^Coding/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("checkbox", { name: /^novelty_bench/ })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: /^livecodebench/ })).toBeInTheDocument();
+    // The audits on the tokens always show: they are not a choice.
+    expect(screen.getByRole("region", { name: "Measured on the tokens" })).toBeInTheDocument();
+    fireEvent.click(filter.getByRole("button", { name: /^All/ }));
+    expect(screen.getByRole("checkbox", { name: /^novelty_bench/ })).toBeInTheDocument();
+  });
+
   it("select and deselect an eval, and badge what can decide a study", () => {
     const { state } = mount(["evals"]);
     const novelty = screen.getByRole("checkbox", { name: /^novelty_bench/ });

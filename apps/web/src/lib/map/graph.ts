@@ -7,6 +7,7 @@ import {
 import type { Problem, StepId } from "../problems";
 import type { Rec, RecState } from "../recommendations";
 import { drawBytes } from "../conditioning";
+import { groupOf, groupsOf } from "../eval-groups";
 import { BUILT_IN_PLAN_TEXT, studyPlan, type StudyPlan } from "../study-plan";
 import { observedArmInFixedPlan } from "./fixed-plan";
 import type { ZoomTier } from "./viewport";
@@ -72,7 +73,7 @@ export type NodeRef =
   | { type: "arm"; armId: string; source: Arm["source"]; seed: number | null; epsilon: number | null; available: boolean; observed: boolean }
   | { type: "deck"; armIds: string[]; seeds: (number | null)[] }
   | { type: "tier0"; cardIds: string[] }
-  | { type: "group"; tier: number; cardIds: string[] }
+  | { type: "group"; group: string; cardIds: string[] }
   | {
     type: "card"; cardId: string; known: boolean; selected: boolean; tier: number | null;
     /** Prompts the study runs, and how many the eval has. */
@@ -169,7 +170,7 @@ export interface StudyGraph {
 
 // ── copy ─────────────────────────────────────────────────────────────────────
 
-/** Evals beyond this many fold into one node per tier, unless one of their outcomes decides the study. */
+/** Evals beyond this many fold into one node per category (`cards/eval_groups.py`), unless one of their outcomes decides the study. */
 export const FOLD_ABOVE = 12;
 
 /** The banner of a study on the fixed Study 1 plan. The banner of any study is `StudyGraph.plan.banner`. */
@@ -654,19 +655,24 @@ export function buildStudyGraph(
   for (const card of others.filter((item) => deciding.has(item.id)).sort(decidesFirst)) cardNode(card, null);
   const exploratory = others.filter((card) => !deciding.has(card.id)).sort(byTierThenId);
   if (fold) {
-    for (const tier of unique(exploratory.map((card) => card.tier))) {
-      const members = exploratory.filter((card) => card.tier === tier);
+    const categories = [
+      ...groupsOf(exploratory.map((card) => card.id)).map(({ id, label }) => ({ id, label })),
+      ...(exploratory.some((card) => groupOf(card.id) === undefined) ? [{ id: "other", label: "Other" }] : []),
+    ];
+    for (const { id: group, label } of categories) {
+      const members = exploratory.filter((card) => (groupOf(card.id)?.id ?? "other") === group);
+      const of = label.toLowerCase();
       add({
-        id: `group:tier${tier}`, kind: "card_group", station: "prompts", stepId: "measure",
-        label: `Tier ${tier}`, sub: plural(members.length, "eval"),
+        id: `group:${group}`, kind: "card_group", station: "prompts", stepId: "measure",
+        label, sub: plural(members.length, "eval"),
         facts: {
-          story: legacy ? `${plural(members.length, "eval")} of tier ${tier}.` : `${plural(members.length, "eval")} of tier ${tier}, measured for exploration.`,
+          story: legacy ? `${plural(members.length, "eval")} of ${of}.` : `${plural(members.length, "eval")} of ${of}, measured for exploration.`,
           design: [legacy ? `${sentenceCase(planName)} states how their outcomes are analysed.` : "No outcome of these evals decides the study."],
           detail: [sentence(listed(members.map(titleOf)))],
         },
-        ref: { type: "group", tier, cardIds: members.map((card) => card.id) },
+        ref: { type: "group", group, cardIds: members.map((card) => card.id) },
       });
-      for (const card of members) cardNode(card, `group:tier${tier}`);
+      for (const card of members) cardNode(card, `group:${group}`);
     }
   } else {
     for (const card of exploratory) cardNode(card, null);
