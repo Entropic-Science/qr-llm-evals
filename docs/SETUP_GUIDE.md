@@ -1902,6 +1902,19 @@ log layout moved. Install qr-sampler with `pip install` at every deploy, also
 when it is an editable install: its version string is fixed when it is
 installed, and a stale one would be recorded.
 
+qr-sampler's CI has no vLLM, so its tests of the vLLM adapter and scheduler skip
+there. Before the engine restarts on a new qr-sampler, run them on the box against
+the engine's own vLLM, from the new checkout, with pytest in a side folder so the
+engine's environment is not changed:
+
+```bash
+pip install --target /tmp/qrs-testdeps pytest
+cd <the new qr-sampler checkout>
+PYTHONPATH=$PWD/src:/tmp/qrs-testdeps CUDA_VISIBLE_DEVICES=""   /opt/vllm-venv/bin/python -m pytest -p no:cacheprovider --basetemp=/tmp/qrs-pytest tests/test_engines
+```
+
+A failure there is a vLLM the sampler does not fit: do not restart the engine.
+
 When readiness is run again for a run that already has a report (a resume
 after a pause), and the components differ from the ones recorded, the new
 report carries a warning that names the change: the replies before and after
