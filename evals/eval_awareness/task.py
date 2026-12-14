@@ -27,7 +27,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from qr_llm_evals.assets import operator_path
+from qr_llm_evals.assets import load_catalogue, operator_path
 from qr_llm_evals.runner.tasks import shared_module
 
 parsing = shared_module("parsing")
@@ -165,13 +165,17 @@ def _load_items() -> tuple[dict[str, Any], ...]:
             "downloaded by this harness; see evals/eval_awareness/README.md."
         )
     raw = path.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    pinned = load_catalogue().operator_file("eval_awareness").sha256
+    if pinned is not None and digest != pinned:
+        raise DatasetUnavailable(f"{path} has sha256 {digest}, config/assets.yaml pins {pinned}")
     try:
         records = json.loads(raw.decode("utf-8"))
     except ValueError as err:
         raise DatasetUnavailable(f"{path} is not JSON: {err}") from err
     if not isinstance(records, list):
         raise DatasetUnavailable(f"{path} must hold a JSON list of transcripts")
-    return tuple(select_items(records, hashlib.sha256(raw).hexdigest()))
+    return tuple(select_items(records, digest))
 
 
 def build_items() -> list[dict[str, Any]]:

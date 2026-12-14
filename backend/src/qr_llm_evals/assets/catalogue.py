@@ -72,6 +72,9 @@ class OperatorAsset(_Frozen):
         default=None,
         description="Where a checkout may hold the file instead, relative to the repository.",
     )
+    #: The SHA-256 of the placed file, once the operator has pinned it; a file with
+    #: other bytes is then refused. ``None`` until the first file is placed.
+    sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 class Catalogue(_Frozen):

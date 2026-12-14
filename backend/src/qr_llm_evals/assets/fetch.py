@@ -263,7 +263,12 @@ def _model_state(asset: ModelAsset, root: Path) -> tuple[State, str]:
 
 def _operator_state(asset: OperatorAsset, root: Path) -> tuple[State, str]:
     path = root / "operator" / Path(*asset.path.split("/"))
-    return ("ok", "") if path.is_file() else ("not placed", str(path))
+    if not path.is_file():
+        return "not placed", str(path)
+    if asset.sha256 is None:
+        return "ok", "no SHA-256 pinned in config/assets.yaml"
+    digest = _sha256_file(path)
+    return ("ok", "") if digest == asset.sha256 else ("corrupt", f"{path} has sha256 {digest}")
 
 
 def verify(catalogue: Catalogue, root: Path, ids: Iterable[str] | None = None) -> list[Report]:

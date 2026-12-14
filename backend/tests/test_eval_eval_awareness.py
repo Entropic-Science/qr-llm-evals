@@ -124,6 +124,14 @@ def test_too_few_transcripts_and_wrong_files_are_refused(
     path.write_text('{"a": 1}', encoding="utf-8")
     with pytest.raises(task.DatasetUnavailable, match="JSON list"):
         task.build_items()
+    # A file other than the one config/assets.yaml pins is refused before it is read.
+    task._load_items.cache_clear()
+    catalogue = task.load_catalogue()
+    placed = catalogue.operator_file("eval_awareness").model_copy(update={"sha256": "0" * 64})
+    pinned = catalogue.model_copy(update={"operator": (placed,)})
+    monkeypatch.setattr(task, "load_catalogue", lambda: pinned)
+    with pytest.raises(task.DatasetUnavailable, match=f"pins {'0' * 64}"):
+        task.build_items()
 
 
 def test_long_and_unusable_transcripts_are_left_out(task: Any) -> None:
