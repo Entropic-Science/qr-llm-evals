@@ -1014,13 +1014,10 @@ export interface Taint {
  * (``_HALT_NAME``) or is one of the catalogue's phrases; anything else, such
  * as an upstream error message, is tallied as :data:`OTHER_CAUSE`. The
  * sentence, the recovery text, ``scope_id`` and the sample refs pass through
- * a redaction of the known provider key shapes. A halt the runner stores is
- * made with :meth:`for_run`, which first takes out the keys the run itself
- * holds (its ``SecretBag``), and only those: a key another run registered
- * is none of this run's business and must not turn its causes into
- * ``other``.
+ * the log redaction, which takes out a key a running run holds and a key of
+ * a known provider shape.
  *
- * The limit of that guard: a key the run does not hold and that has no
+ * The limit of that guard: a key that no run holds any more and that has no
  * known shape is not recognised in those four text fields, nor as a cause
  * written like an arm and eval pair (``x/y``). Only a hand-edited
  * ``run.json`` or a caller that passes free text can put one there.
