@@ -8,8 +8,9 @@
 #
 # Experiments 1 to 3 run on all their prompts at k = 10; every other eval at 10 prompts and
 # its lowest k. The evals with long reasoning (aime2026, gpqa_diamond) run last.
-# One arm on each side has no replicate arms, so every registered hypothesis resolves to
-# `invalid`. That is the expected result: the smoke tests the pipeline and confirms nothing.
+# One arm on each side has no replicate arms, so the check of replicate arms cannot be made;
+# it decides no verdict. Each hypothesis resolves to a verdict of its own, which is not a
+# finding: the smoke tests the pipeline and is not filed with a registry.
 # Left out:
 #   eval_awareness: its dataset is gated and encrypted, and the file the operator would place is not on the server.
 #   livecodebench: its replies are scored in the sandbox service of the server, and no reply of it has been scored on the real engine; the owner left it out of the smoke on 13 December 2026 (studies/registry_canary_long.yaml still runs it).
@@ -189,16 +190,16 @@ pilot:
   prompts: 200
 expectations: 'Smoke test of the thesis study, run to test every step a real study takes: the study file,
   readiness, the pre-registration and its freeze, the judge, the run with a pause and a resume, the group
-  phase, the analysis, the report and the download. It is not filed with a registry and it confirms nothing.
-  One quantum arm and one same-route control (seed 1) have no replicate arms, so the check of replicate
-  arms cannot be made and every registered hypothesis resolves to invalid; that is the expected result.
-  What is read from it: whether every eval builds its prompts, is scored, is grouped and reaches a table;
-  the counts of replies cut at the token limit and of replies that were not read, per eval and arm; the
-  tokens per reply and the throughput, for the cost plan of the full study; and whether any reply was
-  set aside for fallback tokens. The control on seed 1 is the full study''s first control: where the full
-  study asks the same prompt with the same draw size and token limit, its reply on that seed repeats the
-  smoke''s. The decision constants of the thesis study (the decision block of this file, the same as the
-  full study''s) were fixed before this run and are not changed by it.'
+  phase, the analysis, the report and the download. It is not filed with a registry and its verdicts are
+  not findings. One quantum arm and one same-route control (seed 1) have no replicate arms, so the check
+  of replicate arms cannot be made; it decides no verdict. What is read from it: whether every eval builds
+  its prompts, is scored, is grouped and reaches a table; the counts of replies cut at the token limit
+  and of replies that were not read, per eval and arm; the tokens per reply and the throughput, for the
+  cost plan of the full study; and whether any reply was set aside for fallback tokens. The control on
+  seed 1 is the full study''s first control: where the full study asks the same prompt with the same draw
+  size and token limit, its reply on that seed repeats the smoke''s. The decision constants of the thesis
+  study (the decision block of this file, the same as the full study''s) were fixed before this run and
+  are not changed by it.'
 data_licence: CC-BY-4.0
 decision:
   module: thesis_prompt_or_physics

@@ -1619,7 +1619,7 @@ export interface Contrast {
  */
 export interface PlanDesign {
   version?: 1;
-  matrix_version?: 2;
+  matrix_version?: 2 | 3;
   claim: string;
   alpha: number;
   power?: number;
@@ -2751,7 +2751,7 @@ export interface CardItem {
 export interface DecisionsTable {
   schema_version?: 2;
   precision: number;
-  matrix_version?: 2;
+  matrix_version?: 2 | 3;
   confirmatory: boolean;
   non_confirmatory_reason: ("pilot_run" | "not_first_full_run" | "partial_run") | null;
   claim: string;
@@ -2832,6 +2832,7 @@ export interface NegativeControl {
   p_adjusted?: number | null;
   can_fail?: boolean;
   gaps?: ReplicateGap[];
+  gate?: boolean;
 }
 /**
  * Two arms that should be replicates of one another, and how far apart they came out.

@@ -2241,8 +2241,11 @@
           "type": "integer"
         },
         "matrix_version": {
-          "const": 2,
           "default": 2,
+          "enum": [
+            2,
+            3
+          ],
           "title": "Matrix Version",
           "type": "integer"
         },
@@ -4840,6 +4843,11 @@
           },
           "title": "Gaps",
           "type": "array"
+        },
+        "gate": {
+          "default": true,
+          "title": "Gate",
+          "type": "boolean"
         }
       },
       "required": [
@@ -5030,8 +5038,11 @@
           "type": "integer"
         },
         "matrix_version": {
-          "const": 2,
-          "default": 2,
+          "default": 3,
+          "enum": [
+            2,
+            3
+          ],
           "title": "Matrix Version",
           "type": "integer"
         },

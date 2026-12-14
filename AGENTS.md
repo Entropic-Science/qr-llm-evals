@@ -377,13 +377,16 @@ of `SERVER_ONLY_RUN_FIELDS`, which no open route serves and no bundle holds).
 
 A study with a `design` or a `conditioning` block is planned and analysed
 under one rule for q quantum arms and c controls (`docs/ANALYSIS_PLAN.md`,
-"Several quantum arms and several controls"; decision matrix version 2). Three
+"Several quantum arms and several controls"; decision matrix version 3). Two
 tests decide a hypothesis and nothing else does: the difference between the
-two sides, equivalence at the registered margin, and one check that replicate
-arms agree. The gap of a single pair is an estimate with its interval. Do not
-add a test of a single arm or pair, and do not assume one quantum arm or two
-controls anywhere: the full study has three and three, its smoke one and one
-(which is valid and resolves every hypothesis to `invalid`).
+two sides and equivalence at the registered margin. One check that replicate
+arms agree is computed and reported beside the verdict and decides nothing
+(`negative_control.gate` false; a plan frozen under version 2 keeps it as row
+3, `VERDICT_RULES_V2`). The gap of a single pair is an estimate with its
+interval. Do not add a test of a single arm or pair, and do not assume one
+quantum arm or two controls anywhere: the full study has three and three, its
+smoke one and one (which is valid, has no check of replicate arms, and resolves
+each hypothesis on its own data).
 
 `apps/web/src/lib/power.ts` and `apps/web/src/lib/design.ts` mirror
 `cards/power.py` and `cards/design.py` so the setup rates a study in the

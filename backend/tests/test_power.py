@@ -266,29 +266,22 @@ def test_below_the_floor_is_insufficient_whatever_the_margin() -> None:
     assert empty.k_recommended is None
 
 
-def test_below_the_control_floor_is_insufficient_and_never_recommended() -> None:
-    """Seven to nine prompts reach significance, but no seed pair among nine could fail.
+def test_the_control_floor_is_reported_and_caps_no_rating() -> None:
+    """Seven to nine prompts reach significance, and no check of replicate arms could fail.
 
-    The hypothesis could then only come out invalid, so the rating does not
-    call such a number sufficient and the recommendation does not name it,
-    however wide the margin.
+    Under decision matrix version 3 that check decides no verdict, so its floor
+    is reported and neither the rating nor the recommendation is held to it.
     """
     wide = {"margin": 1.0}
     for n in (7, 8, 9):
         size = _rate(n=n, **wide)
         assert size.power_at_margin == pytest.approx(1.0)
-        assert (size.n_floor, size.control_floor, size.rating) == (4, 10, "insufficient")
-    at_floor = _rate(n=10, **wide)
-    assert at_floor.rating == "sufficient"
-    assert at_floor.n_recommended == at_floor.control_floor == 10
-    # A larger seed-pair family raises the floor; none at all leaves only the test's own.
+        assert (size.n_floor, size.control_floor, size.rating) == (4, 10, "sufficient")
+        # The floor of the difference test alone is the fewest prompts recommended.
+        assert size.n_recommended == 4
+    # A larger family of checks raises the floor; none at all leaves none.
     assert _rate(m_control=30).control_floor == 12
-    no_pairs = _rate(n=7, m_control=0, **wide)
-    assert no_pairs.control_floor is None
-    # Then the floor of the test alone is the fewest prompts recommended: four.
-    assert (no_pairs.rating, no_pairs.n_recommended) == ("sufficient", 4)
-    # The standardized rating obeys the same floor.
-    assert _rate(margin=None, n=9).rating == "insufficient"
+    assert _rate(n=7, m_control=0, **wide).control_floor is None
 
 
 def test_rating_ladder_with_a_margin() -> None:
@@ -337,7 +330,7 @@ def test_recommended_prompts_are_the_smallest_sufficient(alpha: float, m: int) -
         size = _rate(alpha=alpha, m=m, m_e=m, margin=margin, dataset_items=10**6)
         recommended = size.n_recommended
         assert recommended is not None and size.control_floor is not None
-        least = max(size.n_floor, size.control_floor)
+        least = size.n_floor
         assert recommended >= least
         at = _rate(alpha=alpha, m=m, m_e=m, margin=margin, n=recommended)
         assert at.rating == "sufficient"

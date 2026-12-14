@@ -1250,18 +1250,17 @@ verdict no outcome can reach), the page reports:
   written into the study file by hand), and a judge that is sent a
   temperature other than 0.
 - **Too few prompts for the control.** An outcome whose eval has fewer
-  prompts than the check of replicate arms is asked for blocks the launch:
-  "with 4 prompts it is not certain that the check of replicate arms can
-  fail, so the analysis does not count it as passed and the outcome could
-  only come out invalid. At least 5 prompts are needed." Where an eval has
-  no more prompts, the warning on its sample size names the repetitions (k)
-  that would make them enough.
+  prompts than the check of replicate arms is asked for gets a warning, which
+  does not block: "with 4 prompts it is not certain that the check of
+  replicate arms can fail, so the report marks it as a check that could not
+  have failed. The check decides no verdict. At least 5 prompts are needed
+  for one that can fail."
 - **No replicate arms.** A comparison with one quantum arm and one control
   seed (a smoke test) has no two arms that should agree, so the check of
-  replicate arms cannot be made and every outcome that decides the study
-  resolves to invalid. The setup says so in a warning and does not block,
-  and the pre-registration states it in its summary. Such a study tests the
-  pipeline. With several quantum arms and one control seed the warning
+  replicate arms cannot be made, and the report cannot show that arms of
+  one source agree; the verdicts do not depend on that check. The setup says
+  so in a warning and does not block, and the pre-registration states it in
+  its summary. With several quantum arms and one control seed the warning
   recommends a second seed.
 - **A token-level outcome with no data planned.** A study that decides on
   one of the two token-level tests and selects no eval with a prompt list of

@@ -404,7 +404,7 @@ def test_design_roundtrip(study1: StudyConfig, study1_raw: dict[str, Any]) -> No
     assert "pilot_quantile" not in dumped
     # A designed plan names the comparison rule and the decision matrix it was built
     # under. A plan of the built-in rule has neither key, so its bytes are what they were.
-    assert (dumped["comparison_version"], dumped["design"]["matrix_version"]) == (2, 2)
+    assert (dumped["comparison_version"], dumped["design"]["matrix_version"]) == (2, 3)
     assert "comparison_version" not in legacy_plan.model_dump(mode="json")
     assert "comparison_version" not in legacy_plan.canonical_json()
     with pytest.raises(ValidationError, match="names the comparison rule"):
@@ -412,7 +412,11 @@ def test_design_roundtrip(study1: StudyConfig, study1_raw: dict[str, Any]) -> No
             {key: value for key, value in dumped.items() if key != "comparison_version"}
         )
     # A plan registered under decision matrix 1 read every seed pair as a test of its
-    # own. It is refused, not silently decided by the rules of version 2.
+    # own. It is refused, not silently decided by the rules of a later version; a plan
+    # frozen under version 2 reads back as one.
+    frozen = {**dumped, "design": {**dumped["design"], "matrix_version": 2}}
+    frozen_design = StatisticalPlan.model_validate(frozen).design
+    assert frozen_design is not None and frozen_design.matrix_version == 2
     older = {**dumped, "design": {**dumped["design"], "matrix_version": 1}}
     with pytest.raises(ValidationError, match="matrix_version"):
         StatisticalPlan.model_validate(older)

@@ -273,9 +273,8 @@ def test_the_smoke_sets_the_measured_token_limits() -> None:
     }
 
 
-def test_the_smoke_registers_the_recommended_design_and_confirms_nothing() -> None:
-    """One arm on each side has no replicate arms: the setup warns, nothing blocks, and
-    every hypothesis resolves to invalid."""
+def test_the_smoke_registers_the_recommended_design() -> None:
+    """One arm on each side has no replicate arms: the setup warns and nothing blocks."""
     cards = load_cards()
     smoke = _study(SMOKE)
     assert smoke.design is not None

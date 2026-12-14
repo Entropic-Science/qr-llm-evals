@@ -119,8 +119,10 @@ class PlanDesign(_Frozen):
 
     version: Literal[1] = 1
     #: Version 2: row 3 reads one check of replicate arms for each hypothesis,
-    #: where version 1 read every seed pair as a test of its own.
-    matrix_version: Literal[2] = 2
+    #: where version 1 read every seed pair as a test of its own. Version 3: the
+    #: check is computed and reported beside the verdict and decides nothing
+    #: (no row reads it). A plan frozen at version 2 keeps its row 3.
+    matrix_version: Literal[2, 3] = 3
     claim: str
     alpha: float
     power: float = 0.80
@@ -169,6 +171,9 @@ class NegativeControl(_Frozen):
     #: that could not have failed did not pass.
     can_fail: bool = True
     gaps: tuple[ReplicateGap, ...] = ()
+    #: Whether a row of the decision matrix reads the check: true under matrix
+    #: version 2, false under version 3, where it is reported and decides nothing.
+    gate: bool = True
 
 
 class PositiveControl(_Frozen):
@@ -216,7 +221,7 @@ class DecisionsTable(_Frozen):
 
     schema_version: Literal[2] = 2
     precision: int
-    matrix_version: Literal[2] = 2
+    matrix_version: Literal[2, 3] = 2
     confirmatory: bool
     non_confirmatory_reason: NonConfirmatoryReason | None
     claim: str

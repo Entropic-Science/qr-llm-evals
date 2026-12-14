@@ -22,9 +22,11 @@ What it holds (the owner's decision of 12 December 2026):
   before the hours they take. ``livecodebench`` is not among them: the owner
   left it out (:data:`NOT_FUNCTIONAL` says why).
 * **A design block**, the recommended one, unedited. With one arm on each side no
-  two arms are replicates, so the check of replicate arms cannot be made and every
-  hypothesis resolves to ``invalid``. That is the expected result of the smoke: it
-  tests the pipeline and confirms nothing.
+  two arms are replicates, so the check of replicate arms cannot be made. Under
+  decision matrix version 3 that check decides nothing, so each hypothesis resolves
+  to a verdict of its own (``effect``, ``inconclusive``, or ``invalid`` only where
+  less than 90% of its planned data was analysed). The smoke is not filed with a
+  registry: it tests the pipeline, and its verdicts are not findings.
 
 Left out: what a headless run on the server cannot make (``LEFT_OUT`` of
 ``gen_registry_canary.py``), what no run can make (``cards/shelved.py``) and
@@ -113,8 +115,9 @@ HEADER = """\
 #
 # Experiments 1 to 3 run on all their prompts at k = {k}; every other eval at {items} prompts and
 # its lowest k. The evals with long reasoning ({long}) run last.
-# One arm on each side has no replicate arms, so every registered hypothesis resolves to
-# `invalid`. That is the expected result: the smoke tests the pipeline and confirms nothing.
+# One arm on each side has no replicate arms, so the check of replicate arms cannot be made;
+# it decides no verdict. Each hypothesis resolves to a verdict of its own, which is not a
+# finding: the smoke tests the pipeline and is not filed with a registry.
 # Left out:
 {left_out}
 """
@@ -224,10 +227,10 @@ def study(scale: float = 1.0) -> dict[str, Any]:
             "Smoke test of the thesis study, run to test every step a real study takes: the "
             "study file, readiness, the pre-registration and its freeze, the judge, the run "
             "with a pause and a resume, the group phase, the analysis, the report and the "
-            "download. It is not filed with a registry and it confirms nothing. One quantum "
-            "arm and one same-route control (seed 1) have no replicate arms, so the check of "
-            "replicate arms cannot be made and every registered hypothesis resolves to "
-            "invalid; that is the expected result. What is read from it: whether every eval "
+            "download. It is not filed with a registry and its verdicts are not findings. One "
+            "quantum arm and one same-route control (seed 1) have no replicate arms, so the "
+            "check of replicate arms cannot be made; it decides no verdict. What is read from "
+            "it: whether every eval "
             "builds its prompts, is scored, is grouped and reaches a table; the counts of "
             "replies cut at the token limit and of replies that were not read, per eval and "
             "arm; the tokens per reply and the throughput, for the cost plan of the full "

@@ -176,8 +176,9 @@ study file is read:
    comparison whose only controls are seeded arms gets a warning that
    recommends the same-route control. A comparison with one quantum arm and
    one control seed is valid and gets the warning `compare.no_replicates`: it
-   has no arms that are replicates of one another, so it can confirm nothing
-   ("Several quantum arms and several controls").
+   has no arms that are replicates of one another, so the check of replicate
+   arms cannot be made; under decision matrix version 3 the verdicts do not
+   depend on it ("Several quantum arms and several controls").
 4. The claim `difference_or_equivalence` requires `sensitivity_epsilon`.
 5. With `sensitivity_epsilon` set, every comparison has exactly one biased arm
    at that ε, and its seed differs from the seed of every seeded control arm
@@ -373,8 +374,10 @@ reports its adjusted p-value as null.
 
 ### Control gates and completeness
 
-Three conditions are checked for each hypothesis before any difference is
-read:
+Three things are checked for each hypothesis. Completeness is a condition
+of the verdict; the negative control is reported beside it and, under
+decision matrix version 3, decides nothing; the positive control is asked for
+by the `equivalent` verdict only:
 
 - **Completeness.** The share of the planned data that the comparison
   analysed must be at least 90%. Both kinds of test count the arm of the
@@ -398,11 +401,15 @@ read:
   blocking problem `design.no_planned_data`. The generations present are
   counted on every told cell, before the test thins them (see "Token-stream
   outcomes").
-- **Negative control.** The check of replicate arms of the hypothesis was
-  computed, its adjusted p-value is not below α, and it could have failed.
-  The check, its statistic and its null distribution are described under
-  "Several quantum arms and several controls". A comparison with one arm on
-  each side has no replicate arms and fails the gate as a missing control.
+- **Negative control (reported, not a gate).** The check of replicate arms
+  of the hypothesis passes when it was computed, its adjusted p-value is not
+  below α, and it could have failed. The check, its statistic and its null
+  distribution are described under "Several quantum arms and several
+  controls". A comparison with one arm on each side has no replicate arms,
+  so its check is missing. Under decision matrix version 3 no row reads the
+  check (`negative_control.gate` is false); under version 2, of a plan frozen
+  before, row 3 did, and a missing, failed or empty check made the hypothesis
+  `invalid`.
 
   A check that cannot fail passes whatever the arms do. The analysis
   therefore counts a check as a pass only when it is accepted as one that
@@ -432,9 +439,9 @@ read:
   on fewer prompts than the floor is counted as one that could not have
   failed, whatever its p-value.
 
-  The reason recorded is `negative_control` when the check is missing or
-  rejects, and `negative_control_cannot_fail` when it was computed, does not
-  reject and could not have failed. The table has `negative_control.can_fail`
+  Under version 2 the reason recorded is `negative_control` when the check
+  is missing or rejects, and `negative_control_cannot_fail` when it was
+  computed, does not reject and could not have failed. The table has `negative_control.can_fail`
   beside `negative_control.passed`, the statistic, the raw and the adjusted
   p-value, and the gap of every pair of replicate arms with its interval
   (`negative_control.gaps`). The gaps are estimates: they have no p-value
@@ -514,22 +521,35 @@ mind.
 ### Decision matrix and verdicts
 
 The rows are tried in order and the first that matches decides
-(`design.VERDICT_RULES`, decision matrix version 2). The pre-registration
-prints the same rows, so the registered rules and the executed rules cannot
-drift apart. Version 1 read every seed pair as a test of its own in row 3;
-version 2 reads one check of replicate arms. A plan registered under version
-1 is refused by this code and is analysed with the release that registered
-it.
+(`design.VERDICT_RULES`, decision matrix version 3, the rows of every new
+plan; `PlanDesign.matrix_version` names the version a plan was registered
+under). The pre-registration prints the same rows, so the registered rules
+and the executed rules cannot drift apart.
 
 | # | Condition | Verdict | Reason recorded |
 |---|---|---|---|
 | 1 | The comparison could not be computed. | `unavailable` | `not_produced` |
 | 2 | Fewer than 90% of the planned data were analysed. | `invalid` | `incomplete` |
-| 3 | The check of replicate arms is missing, finds a difference after Holm correction, or could not have failed. | `invalid` | The first that applies of `negative_control`, `negative_control_cannot_fail`. |
-| 4 | pD < α, a margin is registered, and pE < α. | `effect_within_margin` | none |
-| 5 | pD < α. | `effect` | none |
-| 6 | The claim includes equivalence, a margin is registered, pE < α, and the positive control passed. | `equivalent` | none |
-| 7 | Otherwise. | `inconclusive` | The first that applies of `equivalence_not_claimed`, `equivalence_not_testable`, `no_margin`, `interval_exceeds_margin`, `positive_control_absent`, `positive_control_failed`. |
+| 3 | pD < α, a margin is registered, and pE < α. | `effect_within_margin` | none |
+| 4 | pD < α. | `effect` | none |
+| 5 | The claim includes equivalence, a margin is registered, pE < α, and the positive control passed. | `equivalent` | none |
+| 6 | Otherwise. | `inconclusive` | The first that applies of `equivalence_not_claimed`, `equivalence_not_testable`, `no_margin`, `interval_exceeds_margin`, `positive_control_absent`, `positive_control_failed`. |
+
+The check of replicate arms is computed and reported beside every verdict
+(`negative_control` of a row, with `gate: false`), and no row reads it: a
+failed check warns the reader that something other than the source may have
+moved the outcome, and does not change the verdict. `incomplete` is the only
+reason a hypothesis of a version-3 plan is `invalid`.
+
+Earlier versions. Version 1 read every seed pair as a test of its own in
+row 3, and a plan registered under it is refused by this code and is
+analysed with the release that registered it. Version 2 had a row 3 between
+rows 2 and 3 above: "The check of replicate arms is missing, finds a
+difference after Holm correction, or could not have failed", verdict
+`invalid`, reason the first that applies of `negative_control`,
+`negative_control_cannot_fail`. A plan frozen under version 2 keeps that row
+(`design.VERDICT_RULES_V2`; its check reports `gate: true`), and its
+pre-registration and its analysis say so.
 
 Each verdict has one fixed sentence, filled with the outcome's name, its
 margin and the ε of the positive control, for example "Quantum and
@@ -565,19 +585,15 @@ the setup pages say so for each hypothesis (`design.reachable_verdicts`):
 has no margin (KS, MMD), when no margin is registered, or when there is no
 positive control; `effect_within_margin` without a margin; and `effect` and
 `effect_within_margin` when the eval has fewer prompts than the permutation
-test needs to reach the corrected level at any effect size. A paired
-hypothesis that plans fewer prompts than the check of replicate arms is
-asked for (the control floor above) can only resolve to `invalid` or
-`unavailable`: `effect`, `effect_within_margin`, `equivalent` and
-`inconclusive` are then ruled out with the reason `control_cannot_fail`,
-wherever nothing else already rules the verdict out. The same holds, with
-the reason `no_replicates`, for every hypothesis of a comparison that has
-one arm on each side. The setup reports too few prompts as the
-blocking problem `design.control_below_floor`, and a comparison without
-replicate arms as the warning `compare.no_replicates`, which does not block:
-such a study is run to test the pipeline. The server still builds the
-plan of such a study and launches it; the problem is raised by the setup
-page, and the analysis then resolves the hypothesis to `invalid`.
+test needs to reach the corrected level at any effect size. Under decision
+matrix version 3 the check of replicate arms rules no verdict out. A paired
+hypothesis that plans fewer prompts than the check is asked for (the
+control floor above) gets the warning `design.control_below_floor`, which
+does not block: its check is reported as one that could not have failed. A
+comparison without replicate arms gets the warning `compare.no_replicates`,
+which does not block. (Under version 2 both ruled out every finding, with
+the reasons `control_cannot_fail` and `no_replicates`, and too few prompts
+was a blocking problem.)
 
 ### Study roll-up and what is confirmatory
 
@@ -810,10 +826,12 @@ built-in plan and its bytes. The code is in
 (`label_permutation_test`, `replicate_gap_test`, `paired_estimate`) and
 `.\backend\src\qr_llm_evals\analysis\endpoints.py`.
 
-**The principle: three tests for each registered hypothesis, and nothing else
-decides anything.** One test of a difference, one test of equivalence, one
-check that replicate arms agree. Every other number in a report is an
-estimate with its interval and carries no verdict.
+**The principle: two tests decide each registered hypothesis, and nothing
+else decides anything.** One test of a difference and one test of
+equivalence. One check that replicate arms agree is computed and reported
+beside the verdict, and decides nothing (decision matrix version 3). Every
+other number in a report is an estimate with its interval and carries no
+verdict.
 
 **The arms of a comparison.** A comparison (one model and one sampling
 preset) has q ≥ 1 quantum arms and c ≥ 1 control arms. The quantum arms are
@@ -897,9 +915,10 @@ the smallest of those p-values multiplied by the number of pairs
 (Bonferroni within the check); all pairs have to be computed. It is still
 one check and one p-value for the hypothesis.
 
-The checks of all hypotheses form one Holm family. Row 3 of the decision
-matrix reads the check: computed, not significant after correction, and one
-that could have failed ("Control gates and completeness").
+The checks of all hypotheses form one Holm family. A check passes when it
+was computed, is not significant after correction and could have failed
+("Control gates and completeness"); it is reported beside the verdict, and
+no row of decision matrix version 3 reads it.
 
 **The gaps are estimates.** The comparison rows of the `seed_vs_seed` and
 `quantum_vs_quantum` contrasts carry the gap and its interval and no
@@ -916,11 +935,13 @@ difference between the sources. The setup recommends a second control seed
 (`compare.too_few_seeds`, a warning).
 
 **One arm on each side (the smoke test).** There are no replicate arms and
-no check, so every hypothesis resolves to `invalid` by row 3. The
-pre-registration says so in its summary and under "Verdicts it cannot
-reach", the family of checks is empty, and the setup shows the warning
-`compare.no_replicates`, which does not block. Such a study tests the
-pipeline from registration to report and can confirm nothing.
+no check. Under decision matrix version 3 each hypothesis still resolves to
+a verdict of its own (`effect`, `inconclusive`, or `invalid` where less than
+90% of its planned data was analysed), and the report cannot show that arms
+of one source agree. The pre-registration says so in its summary, the
+family of checks is empty, and the setup shows the warning
+`compare.no_replicates`, which does not block. (Under version 2 such a study
+resolved every hypothesis to `invalid` by row 3.)
 
 **No positive control.** A study without a biased arm cannot resolve to
 `equivalent`, and nothing shows that its outcomes can move with the sampler

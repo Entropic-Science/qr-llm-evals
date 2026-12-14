@@ -33,9 +33,9 @@ from qr_llm_evals.cards.design import (
     INCONCLUSIVE_REASON_TEXT,
     MIN_PERMUTATIONS,
     PERMUTATIONS_PER_LEVEL,
-    VERDICT_RULES,
     positive_control_shift,
     reachable_verdicts,
+    verdict_rules,
 )
 from qr_llm_evals.cards.design_schema import HypothesisPlan
 from qr_llm_evals.cards.endpoint_meta import meta_for
@@ -234,11 +234,15 @@ def _tests(count: int) -> str:
     return f"{count} test" if count == 1 else f"{count} tests"
 
 
-def _hypothesis_row(hypothesis: HypothesisPlan, contrast: Contrast, claim: str) -> dict[str, Any]:
+def _hypothesis_row(
+    hypothesis: HypothesisPlan, contrast: Contrast, claim: str, matrix_version: int
+) -> dict[str, Any]:
     paired = hypothesis.test == _PAIRED_TEST
     unreachable = [
         f"{verdict} ({_UNREACHABLE_TEXT.get(why, why)})"
-        for verdict, why in reachable_verdicts(hypothesis, claim).items()
+        for verdict, why in reachable_verdicts(
+            hypothesis, claim, matrix_version=matrix_version
+        ).items()
         if why is not None
     ]
     return {
@@ -278,7 +282,7 @@ def _hypothesis_row(hypothesis: HypothesisPlan, contrast: Contrast, claim: str) 
     }
 
 
-def _detectable(hypothesis: HypothesisPlan) -> str | None:
+def _detectable(hypothesis: HypothesisPlan, matrix_version: int) -> str | None:
     """The smallest difference the planned prompts detect; ``None`` without a closed form."""
     size = hypothesis.sample_size
     if size.basis == "no_closed_form":
@@ -288,7 +292,7 @@ def _detectable(hypothesis: HypothesisPlan) -> str | None:
             f"None: {size.n} prompts cannot reach significance at any effect size. "
             f"At least {size.n_floor} are needed."
         )
-    if size.control_floor is not None and size.n < size.control_floor:
+    if matrix_version == 2 and size.control_floor is not None and size.n < size.control_floor:
         return (
             f"None: with {size.n} prompts it is not certain that the check of replicate arms "
             "can fail, so the analysis does not count it as passed and the hypothesis can only "
@@ -308,7 +312,9 @@ def _detectable(hypothesis: HypothesisPlan) -> str | None:
     return "Not computed."
 
 
-def _sample_size_row(hypothesis: HypothesisPlan, items: int | None) -> dict[str, Any]:
+def _sample_size_row(
+    hypothesis: HypothesisPlan, items: int | None, matrix_version: int
+) -> dict[str, Any]:
     """One row of the sample-size table. ``items`` is how many prompts the eval has."""
     size = hypothesis.sample_size
     pooled = size.basis == "no_closed_form"
@@ -332,7 +338,7 @@ def _sample_size_row(hypothesis: HypothesisPlan, items: int | None) -> dict[str,
         "planned": f"{size.n} generations per arm" if pooled else f"{size.n} prompts",
         "rating": size.rating,
         # The template prints its own sentence where this is ``None``.
-        "detectable": _detectable(hypothesis),
+        "detectable": _detectable(hypothesis, matrix_version),
         "recommended": recommended,
     }
 
@@ -360,7 +366,12 @@ def _control_rows(config: StudyConfig, plan: StatisticalPlan) -> list[dict[str, 
             biased = plan.contrasts[first.positive_control]
             positive = f"{_arms(biased.a)}, biased by ε = {epsilon:.2f}, against {_arms(biased.b)}."
             for member in members:
-                if reachable_verdicts(member, design.claim)["equivalent"] is not None:
+                if (
+                    reachable_verdicts(member, design.claim, matrix_version=design.matrix_version)[
+                        "equivalent"
+                    ]
+                    is not None
+                ):
                     continue
                 shift = positive_control_shift(
                     member,
@@ -397,6 +408,10 @@ def _control_rows(config: StudyConfig, plan: StatisticalPlan) -> list[dict[str, 
                 "None. This comparison has one arm on each side, so no two arms are "
                 "replicates of one another, the check cannot be made, and every hypothesis "
                 "of this comparison resolves to invalid (row 3)."
+                if design.matrix_version == 2
+                else "None. This comparison has one arm on each side, so no two arms are "
+                "replicates of one another and the check cannot be made. The verdicts of its "
+                "hypotheses do not depend on it."
             )
         else:
             covered = [
@@ -607,20 +622,28 @@ def _design_context(
     floors = [h for h in paired if h.sample_size.control_floor is not None]
     selected = [cards[selection.card_id] for selection in config.cards]
     without_check = [h.id for h in hypotheses if not h.negative_controls]
+    rules = verdict_rules(design.matrix_version)
     return {
         "design": design,
         "hypotheses": [
-            _hypothesis_row(h, plan.contrasts[h.contrast], design.claim) for h in hypotheses
+            _hypothesis_row(h, plan.contrasts[h.contrast], design.claim, design.matrix_version)
+            for h in hypotheses
         ],
-        "decision_matrix": VERDICT_RULES,
+        "decision_matrix": rules,
+        # Under decision matrix version 2 the check of replicate arms is row 3.
+        "replicate_gate": design.matrix_version == 2,
         "reason_texts": [
             {"reason": reason, "text": INCONCLUSIVE_REASON_TEXT[reason]}
-            for rule in VERDICT_RULES
+            for rule in rules
             if rule.verdict == "inconclusive"
             for reason in rule.reasons
         ],
         "sample_size_rows": [
-            _sample_size_row(h, cards[h.card_id].dataset.items if h.card_id in cards else None)
+            _sample_size_row(
+                h,
+                cards[h.card_id].dataset.items if h.card_id in cards else None,
+                design.matrix_version,
+            )
             for h in hypotheses
         ],
         "controls": _control_rows(config, plan),
@@ -642,7 +665,13 @@ def _design_context(
         },
         # What the registered design cannot conclude, by hypothesis id.
         "never_equivalent": _arms(
-            [h.id for h in hypotheses if reachable_verdicts(h, design.claim)["equivalent"]]
+            [
+                h.id
+                for h in hypotheses
+                if reachable_verdicts(h, design.claim, matrix_version=design.matrix_version)[
+                    "equivalent"
+                ]
+            ]
         ),
         "pooled": _arms([h.id for h in hypotheses if h.test != _PAIRED_TEST]),
         "pooled_count": sum(h.test != _PAIRED_TEST for h in hypotheses),
