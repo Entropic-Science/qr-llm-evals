@@ -1,4 +1,5 @@
 import type { RunApproval, StudyConfig, EstimatesResponse } from "@qr-evals/contracts";
+import { durations } from "@qr-evals/contracts";
 
 /**
  * Admin approval of the actions on a run that need one, as the web app says it. Every sentence of the flow is in
@@ -32,7 +33,7 @@ export const APPROVAL_TEXT = {
   sent: "Request sent. Every admin sees it on the admin page, and is told by mail when the server sends mail; this page shows the answer.",
   launchNeeds: (free: string) => `This study is estimated at more than ${free} generated tokens on the shared engine, so its start needs an admin's approval. Launching freezes the study first; then ask for the approval on the run page and press Start once it is given.`,
   adminTitle: "Requests",
-  adminIntro: "Users ask here for what needs an admin: a start above the free size, a resume after a stop by a check or the watchdog, the abort of a run that has started, a withdrawal. An approval does nothing by itself: the user presses the button afterwards, and an approval holds for 72 hours.",
+  adminIntro: `Users ask here for what needs an admin: a start above the free size, a resume after a stop by a check or the watchdog, the abort of a run that has started, a withdrawal. An approval does nothing by itself: the user presses the button afterwards, and an approval holds for ${durations.approvalValidHours} hours.`,
   adminNone: "No request is waiting.",
   adminAnswered: "Answered in the last 30 days",
   adminAnswerLabel: (who: string) => `Your answer to ${who}`,

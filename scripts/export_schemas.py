@@ -39,6 +39,7 @@ from typing import Any, get_args
 from pydantic import BaseModel
 from pydantic.json_schema import GenerateJsonSchema, models_json_schema
 
+from qr_llm_evals.accounts.approvals import APPROVAL_VALID
 from qr_llm_evals.api.approvals import PILOT_FREE_TOKENS
 from qr_llm_evals.api.registry import TERMINAL_STATES
 from qr_llm_evals.api.schema import (
@@ -109,6 +110,7 @@ from qr_llm_evals.cards.shelved import SHELVED
 from qr_llm_evals.cards.token_limits import TokenLimit, token_limits_export
 from qr_llm_evals.models.envelope import LEGACY_SAMPLE_COUNT
 from qr_llm_evals.models.schema import DISCARD_BITS_ALLOWED, UNCONFIRMED_MARK, StudyConfig
+from qr_llm_evals.readiness.gate import READINESS_MAX_AGE
 from qr_llm_evals.runner.events import EVENT_TYPES
 from qr_llm_evals.store.health import HealthSummary
 from qr_llm_evals.store.schema import (
@@ -278,7 +280,10 @@ def constants_export() -> dict[str, Any]:
         return [[card, endpoint, test] for (card, endpoint), test in table.items()]
 
     return {
-        "approvals": {"pilot_free_tokens": PILOT_FREE_TOKENS},
+        "approvals": {
+            "pilot_free_tokens": PILOT_FREE_TOKENS,
+            "valid_hours": int(APPROVAL_VALID.total_seconds() // 3600),
+        },
         "arm_roles": {
             "quantum_source": arm_roles.QUANTUM_SOURCE,
             "same_route_controls": sorted(arm_roles.SAME_ROUTE_CONTROLS),
@@ -304,6 +309,7 @@ def constants_export() -> dict[str, Any]:
             "primary_tests": rows(statistical_plan.PRIMARY_TESTS),
             "special_tests": rows(statistical_plan.SPECIAL_TESTS),
         },
+        "readiness": {"max_age_minutes": int(READINESS_MAX_AGE.total_seconds() // 60)},
         "run": {
             "event_types": sorted(EVENT_TYPES),
             "terminal_states": sorted(TERMINAL_STATES),

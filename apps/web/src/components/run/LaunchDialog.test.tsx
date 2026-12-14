@@ -7,6 +7,12 @@ import { clearSession, getSession, setSession } from "../../lib/session";
 import { authResponse } from "../../lib/session-fixture";
 import { LaunchDialog } from "./LaunchDialog";
 
+// The durations the dialog states are the backend's (constants.json); another value shows that they are read.
+vi.mock("@qr-evals/contracts", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  durations: { approvalValidHours: 72, readinessMaxAgeMinutes: 45 },
+}));
+
 function memoryStorage(): Storage {
   const values = new Map<string, string>();
   return { get length() { return values.size; }, clear: () => values.clear(), getItem: (key) => values.get(key) ?? null, key: (index) => [...values.keys()][index] ?? null, removeItem: (key) => { values.delete(key); }, setItem: (key, value) => { values.set(key, value); } };
@@ -158,6 +164,12 @@ describe("launch dialog", () => {
     expect(screen.getByRole("radio", { name: "Pilot: runs the study as configured. Its results are labelled as a pilot. It does not set margins." })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Full run: runs the study as configured." })).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/confirmatory|a few prompts|base rates/i);
+  });
+
+  it("states how long the readiness check holds, as the backend sets it, and that runs and studies are public by id", () => {
+    open();
+    expect(screen.getByText(/Start goes by this check for 45 minutes and makes a new one after that/)).toBeInTheDocument();
+    expect(screen.getByText("Anyone who has the id of a run can open its page, and anyone who has the id of its study can download the study's data. Put nothing private in the study.")).toBeInTheDocument();
   });
 
   it("refuses without a session and never calls the API", async () => {

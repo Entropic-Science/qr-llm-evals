@@ -19,6 +19,7 @@
 import { z } from "zod";
 
 import cardsJson from "./generated/cards.json";
+import constantsJson from "./generated/constants.json";
 import endpointMetaJson from "./generated/endpoint-meta.json";
 import evalGroupsJson from "./generated/eval-groups.json";
 import shelvedJson from "./generated/shelved.json";
@@ -82,3 +83,12 @@ export const evalGroups: readonly EvalGroup[] = evalGroupsData.groups;
 
 /** Eval id → category id; every card of the registry has one. */
 export const evalGroupOf: Readonly<Record<string, string>> = evalGroupsData.of;
+
+/** Durations the pages state, from the modules that own them (`constants.json`). */
+export const durations = z.object({
+  approvalValidHours: z.number().int().positive(),
+  readinessMaxAgeMinutes: z.number().int().positive(),
+}).parse({
+  approvalValidHours: constantsJson.approvals.valid_hours,
+  readinessMaxAgeMinutes: constantsJson.readiness.max_age_minutes,
+});
