@@ -27,7 +27,7 @@ import httpx
 import pytest
 import zstandard
 
-import test_api_studies
+import results_helpers
 
 # The app with its stub engine and stub judge. It lives in ``test_api.py`` for now; the names
 # are stable because five test modules import them.
@@ -38,6 +38,8 @@ from qr_llm_evals.keys.verify import sha256_hex
 from qr_llm_evals.models.envelope import SampleContext, build_envelope
 from qr_llm_evals.models.schema import Arm, Conditioning, Source
 from qr_llm_evals.store.schema import TaintKind
+from results_helpers import HOST_TOKEN as RESULTS_HOST_TOKEN
+from results_helpers import results_app, wait_complete
 from stub_engine import ref_of
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "qr_llm_evals"
@@ -343,8 +345,8 @@ async def test_a_narrative_with_a_number_of_its_own_is_withheld_by_the_route(
             },
         )
 
-    monkeypatch.setattr(test_api_studies, "_narrative", invents)
-    store, run, app = test_api_studies._setup(tmp_path)
+    monkeypatch.setattr(results_helpers, "_narrative", invents)
+    store, run, app = results_app(tmp_path)
     async with app.router.lifespan_context(app):  # type: ignore[attr-defined]
         live = app.state.qr.live_run(run.run_id)  # type: ignore[attr-defined]
         progress = live.bus.subscribe()
@@ -354,11 +356,11 @@ async def test_a_narrative_with_a_number_of_its_own_is_withheld_by_the_route(
         ) as client:
             started = await client.post(
                 f"/api/runs/{run.run_id}/analyse",
-                headers={"X-Host-Token": test_api_studies.HOST_TOKEN},
+                headers={"X-Host-Token": RESULTS_HOST_TOKEN},
             )
             assert started.status_code == 202, started.text
             analysis_id = started.json()["analysis_id"]
-            await test_api_studies._wait_complete(client, run.run_id)
+            await wait_complete(client, run.run_id)
             index = await client.get(
                 f"/api/studies/{run.study_id}/analysis/{analysis_id}/index",
                 params={"run_id": run.run_id},

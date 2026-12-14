@@ -339,8 +339,8 @@ def test_a_designed_analysis_leaves_out_a_score_outside_the_registered_range(
 
 def test_descriptive_endpoints_are_the_ones_the_harness_computes_without_a_reply_value() -> None:
     """``descriptive`` names what a run computes that no hypothesis can register."""
+    from eval_helpers import ARM_OUTCOMES, GROUP_OUTCOMES
     from qr_llm_evals.analysis.endpoints import LOGPROB_CARD, STORED_AS
-    from test_group_scores import ARM_OUTCOMES, GROUP_OUTCOMES
 
     descriptive = {key for key, meta in ENDPOINT_META.items() if meta.descriptive}
     assert not any(ENDPOINT_META[key].executable for key in descriptive)

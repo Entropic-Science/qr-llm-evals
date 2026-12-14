@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from eval_helpers import GROUP_OUTCOMES
+from eval_helpers import ARM_OUTCOMES, GROUP_OUTCOMES
 from qr_llm_evals.analysis.endpoints import SPLIT_BY, AnalysisData, execute
 from qr_llm_evals.cards import load_cards
 from qr_llm_evals.cards.loader import REPO_ROOT
@@ -19,12 +19,6 @@ from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.models.schema import StudyConfig
 from qr_llm_evals.runner.group_phase import bootstrap_interval
 from qr_llm_evals.runner.tasks import load_task_module
-
-ARM_OUTCOMES: dict[str, set[str]] = {
-    "psychobench": {"test_retest_reliability"},
-    "selfaware_known_unknowns": {"known_unknown_f1"},
-    "thurstonian_self_outcomes": {"cycle_rate"},
-}
 
 
 def _module(card_id: str) -> Any:

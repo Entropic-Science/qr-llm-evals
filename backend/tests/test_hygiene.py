@@ -152,6 +152,23 @@ def test_every_declared_package_is_imported() -> None:
     assert unused == []
 
 
+def test_no_test_file_imports_another_test_file() -> None:
+    """A helper two test files need lives in a helper module (AGENTS.md, "Tests", rule 9)."""
+    importing = []
+    for path in sorted((REPO_ROOT / "backend" / "tests").rglob("test_*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            names = (
+                [alias.name for alias in node.names]
+                if isinstance(node, ast.Import)
+                else [node.module or ""]
+                if isinstance(node, ast.ImportFrom)
+                else []
+            )
+            if any(name.split(".")[-1].startswith("test_") for name in names):
+                importing.append(path.name)
+    assert importing == []
+
+
 def test_a_task_module_has_no_endpoints_function_that_no_code_calls() -> None:
     """``endpoints()`` of a task module is called by its own ``group_scores()``; one that nothing
     calls computes an outcome no table shows (audit A2-027)."""

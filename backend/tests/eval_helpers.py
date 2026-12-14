@@ -4,6 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
+#: Every outcome over the replies of one arm, by eval (arm_scores() of the task modules).
+ARM_OUTCOMES: dict[str, set[str]] = {
+    "psychobench": {"test_retest_reliability"},
+    "selfaware_known_unknowns": {"known_unknown_f1"},
+    "thurstonian_self_outcomes": {"cycle_rate"},
+}
+
 #: Every outcome the group phase produces, by eval. The register is compared with this.
 GROUP_OUTCOMES: dict[str, set[str]] = {
     "aime2026": {"answer_entropy", "maj_at_k"},
