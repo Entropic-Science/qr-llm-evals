@@ -135,7 +135,9 @@ def test_example_variables_documented_and_secrets_separated() -> None:
     assert not re.search(r"^(OPENAI|ANTHROPIC|OPENROUTER)_API_KEY=", backend, re.M)
 
 
-@pytest.mark.parametrize("name", ["deploy", "rollback", "install-extras", "release", "pull-backup"])
+@pytest.mark.parametrize(
+    "name", ["deploy", "rollback", "install-extras", "release", "pull-backup", "pilot-web"]
+)
 def test_shell_syntax(name: str) -> None:
     subprocess.run([bash_binary(), "-n", f"scripts/{name}.sh"], cwd=ROOT, check=True)
     assert b"\r" not in (ROOT / "scripts" / f"{name}.sh").read_bytes()
@@ -446,8 +448,8 @@ def test_every_file_the_setup_guide_copies_out_of_a_release_is_refreshed() -> No
     copied = set(
         re.findall(r"infra/(qr-llm-evals-[\w@.-]+\.(?:py|service|timer|socket|path))", guide)
     )
-    # The main unit is a symlink into the current release and follows it by itself.
-    copied.discard("qr-llm-evals.service")
+    # The main unit and the pilot's are symlinks into the current release and follow it.
+    copied -= {"qr-llm-evals.service", "qr-llm-evals-pilot@.service"}
     listed = set(re.findall(r'"\d{4} infra/(\S+) /', script))
     assert copied == listed and len(listed) == 7
     assert 'refresh_installed "$target"' in script
@@ -616,3 +618,139 @@ def test_pull_backup_can_take_one_study_and_leave_out_the_token_records() -> Non
     # The pilot instance's runs are a copy of their own on the box, and an archive of their own.
     assert "--pilot) folder=runs-pilot; runs=1 ;;" in script
     assert "$REMOTE/runs/" not in script
+
+
+# ── mail: the relay password's file ───────────────────────────────────────────
+
+SECRET_PATH = "/etc/qr-llm-evals/smtp-password"
+
+
+@pytest.mark.parametrize(
+    ("settings", "readable", "mode", "refusal"),
+    [
+        # Mail off: the file is not looked at.
+        ("QR_EVALS_MAIL_ENABLED=0\n", False, "644", None),
+        ("QR_EVALS_MAIL_ENABLED=1\n", True, "640", None),
+        (
+            "QR_EVALS_MAIL_ENABLED=1\n",
+            False,
+            "640",
+            "refusing: the service user qr-llm-evals cannot read the mail password file",
+        ),
+        (
+            'QR_EVALS_MAIL_ENABLED="yes"\n',
+            True,
+            "644",
+            f"refusing: the mail password file {SECRET_PATH} is readable by everyone (mode 644)",
+        ),
+    ],
+)
+def test_the_deploy_refuses_mail_whose_password_file_is_set_wrong(
+    tmp_path: Path, settings: str, readable: bool, mode: str, refusal: str | None
+) -> None:
+    env = tmp_path / "qr-llm-evals.env"
+    env.write_text(settings + f"QR_EVALS_SMTP_PASSWORD_FILE={SECRET_PATH}\n", encoding="utf-8")
+    code = (
+        "source scripts/rollback.sh\n"
+        f'service_can_read() {{ echo "read $1" >&2; return {0 if readable else 1}; }}\n'
+        f"file_mode() {{ echo {mode}; }}\n"
+        "check_mail_secret && echo passed\n"
+    )
+    result = subprocess.run(
+        [bash_binary(), "-c", code],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "ENV_FILE": env.as_posix()},
+    )
+    if refusal is None:
+        assert (result.returncode, result.stdout) == (0, "passed\n")
+        return
+    assert result.returncode == 1 and result.stdout == ""
+    assert result.stderr.splitlines()[-1].startswith(refusal)
+    fix = (
+        "sudo install -d -o root -g qr-llm-evals -m 0710 /etc/qr-llm-evals; "
+        f"sudo chown root:qr-llm-evals {SECRET_PATH} && sudo chmod 0640 {SECRET_PATH}"
+    )
+    assert result.stderr.splitlines()[-1].endswith(fix)
+
+
+def test_the_mail_check_comes_before_anything_is_built_or_asked() -> None:
+    script = read("scripts/deploy.sh")
+    assert (
+        script.index("lock_deployment\n")
+        < script.index("check_mail_secret")
+        < script.index('FOUND=$(working_runs "$OLD")')
+        < script.index('mkdir -m 0755 "$RELEASE"')
+    )
+
+
+def test_the_guide_the_template_and_the_reference_agree_on_the_mail_settings() -> None:
+    guide = read("docs/SETUP_GUIDE.md")
+    template = read("infra/qr-llm-evals.env.example")
+    reference = read("infra/ENV_REFERENCE.md")
+    assert "sudo install -d -o root -g qr-llm-evals -m 0710 /etc/qr-llm-evals" in guide
+    assert f"sudo chown root:qr-llm-evals {SECRET_PATH}" in guide
+    assert f"sudo chmod 0640 {SECRET_PATH}" in guide
+    decided = {
+        "QR_EVALS_MAIL_ENABLED": "1",
+        "QR_EVALS_SMTP_HOST": "smtp.resend.com",
+        "QR_EVALS_SMTP_PORT": "587",
+        "QR_EVALS_SMTP_USER": "resend",
+        "QR_EVALS_SMTP_PASSWORD_FILE": SECRET_PATH,
+        "QR_EVALS_MAIL_FROM": "evals@entropic.science",
+        "QR_EVALS_ADMIN_EMAIL": "jachym@entropic.science",
+    }
+    for name, value in decided.items():
+        # Commented out in the template: mail is switched on at the redeploy, by hand.
+        assert f"\n# {name}={value}\n" in template, name
+        assert f"{name}={value}" in guide, name
+    row = next(line for line in reference.splitlines() if "`QR_EVALS_SMTP_PASSWORD_FILE`" in line)
+    assert "0710 root:qr-llm-evals" in row and "0640 root:qr-llm-evals" in row
+
+
+# ── the pilot instance ───────────────────────────────────────────────────────
+
+
+def test_the_pilot_unit_runs_one_named_release_and_cannot_be_enabled() -> None:
+    unit = _unit("qr-llm-evals-pilot@.service")
+    assert set(unit.sections()) == {"Unit", "Service"}, "no [Install]: it never starts by itself"
+    service = unit["Service"]
+    release = "/opt/qr-llm-evals/releases/%i"
+    assert service["WorkingDirectory"] == release
+    assert service["ExecStart"] == f"{release}/.venv/bin/python -m qr_llm_evals.entrypoint"
+    assert service["ExecStartPre"].startswith(
+        f"{release}/.venv/bin/python -m qr_llm_evals.preflight"
+    )
+    assert service["User"] == service["Group"] == "qr-llm-evals"
+    assert service["StateDirectory"] == "qr-llm-evals-pilot"
+    text = read("infra/qr-llm-evals-pilot@.service")
+    assert "EnvironmentFile=/etc/qr-llm-evals/pilot.env\n" in text
+    assert f"EnvironmentFile={release}/release.env\n" in text
+    # Never through the link that moves at the next deploy, and never the service's settings.
+    service_lines = text.split("[Service]", 1)[1]
+    assert "/current" not in service_lines and "qr-llm-evals.env" not in service_lines
+
+
+def test_the_pilot_web_script_and_the_guide_name_the_same_two_commands() -> None:
+    result = subprocess.run(
+        [bash_binary(), "scripts/pilot-web.sh", "--dry-run"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+        env={k: v for k, v in os.environ.items() if k not in ("PILOT_PORT", "LOCAL_PORT")},
+    )
+    assert result.stdout.splitlines() == [
+        "forward: ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 "
+        "-L 8831:127.0.0.1:8831 qr",
+        "web:     VITE_API_BASE=http://localhost:8831 pnpm --filter @qr-evals/web dev",
+    ]
+    guide = read("docs/SETUP_GUIDE.md")
+    assert "`ssh -N -L 8831:127.0.0.1:8831 qr`" in guide
+    assert "`VITE_API_BASE=http://localhost:8831 pnpm --filter @qr-evals/web dev`" in guide
+    assert "QR_EVALS_CORS_ORIGINS=http://localhost:5173" in guide
+    # Both processes are stopped whichever ends first.
+    script = read("scripts/pilot-web.sh")
+    assert "trap stop EXIT INT TERM" in script
+    assert 'kill "$WEB_PID"' in script and 'kill "$SSH_PID"' in script

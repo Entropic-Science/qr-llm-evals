@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **Mail that is switched on must be able to go out.** With
+  `QR_EVALS_MAIL_ENABLED=1`, `scripts/deploy.sh` (before it builds anything,
+  and in `--check`) and `python -m qr_llm_evals.preflight` (so also the unit's
+  start) refuse when the service user cannot read the relay password's file or
+  everyone can, naming the commands that set the folder `0710
+  root:qr-llm-evals` and the file `0640 root:qr-llm-evals`. They look at the
+  mode, never at the content. The env template carries the decided Resend
+  settings, commented out.
+- **A pilot instance has a unit and a way in.** `infra/qr-llm-evals-pilot@.service`
+  runs a second backend from one named release folder on port 8831 with its own
+  settings and data root; it cannot be enabled. `scripts/pilot-web.sh`, on the
+  operator's machine, forwards the port over SSH and serves the web app
+  against it, and stops both on exit. The setup guide's "A pilot instance" has
+  the four steps.
+
 - **Some actions on a run need an admin's approval.** A start of a study
   estimated above 5,000,000 generated tokens on the engine, a resume after a
   stop by a check or the watchdog, an abort and a withdrawal are refused

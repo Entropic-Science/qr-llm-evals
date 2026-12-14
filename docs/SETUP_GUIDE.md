@@ -642,6 +642,63 @@ A change that touches only documentation or tests needs no release. A change
 to the web app alone is released like any other, so that the web app always
 is the one of the commit the box runs.
 
+### A pilot instance
+
+A pilot instance is a second backend on the box for a trial that must not
+touch the service's accounts and runs: the acceptance canary before a study.
+It runs from one named release folder, on its own port (8831), with its own
+settings and its own data root (and so its own `accounts.sqlite`), and it has
+no public hostname. The owner reaches it from his own machine through an SSH
+port forward and a web app served there, so nothing public is added and the
+judge key he types goes from his browser through the SSH connection into the
+pilot backend's memory only.
+
+**Never let the pilot instance generate while the service generates**, nor
+the other way round: both draw from the same cards ("One generating run at a
+time, and the shared cards", section 6). Before a run starts on either, ask
+both: `python -m qr_llm_evals.preflight --runs` under each one's environment.
+
+1. **On the box, start the instance from a release folder.** Its settings are
+   a copy of the service's with four changes; the unit is a template whose
+   instance name is the release folder (never `current`, which moves at the
+   next deploy), and it has no `[Install]` section, so it never starts by
+   itself:
+
+   ```bash
+   sudo cp -a /etc/qr-llm-evals/qr-llm-evals.env /etc/qr-llm-evals/pilot.env
+   sudoedit /etc/qr-llm-evals/pilot.env
+   #   QR_EVALS_BIND_PORT=8831
+   #   QR_EVALS_DATA_DIR=/var/lib/qr-llm-evals-pilot/data
+   #   QR_EVALS_CORS_ORIGINS=http://localhost:5173
+   #   QR_EVALS_PUBLIC_URL=http://localhost:5173
+   sudo ln -sf /opt/qr-llm-evals/current/infra/qr-llm-evals-pilot@.service /etc/systemd/system/
+   sudo systemctl daemon-reload
+   ls /opt/qr-llm-evals/releases/              # pick the folder of the commit to try
+   sudo systemctl start qr-llm-evals-pilot@<release folder>.service
+   curl -s localhost:8831/api/health           # names the commit of that folder
+   ```
+
+   The first start creates `accounts.sqlite` in the pilot's data root. Make
+   the owner's account there once, as for the service (section 2): he signs
+   up in step 4, then `make-admin` with
+   `QR_EVALS_DATA_DIR=/var/lib/qr-llm-evals-pilot/data`.
+2. **On the operator's machine, forward the port:**
+   `ssh -N -L 8831:127.0.0.1:8831 qr`.
+3. **On the operator's machine, in a checkout of the commit the pilot runs,
+   serve the web app against the forward:**
+   `VITE_API_BASE=http://localhost:8831 pnpm --filter @qr-evals/web dev`.
+   `bash scripts/pilot-web.sh` does steps 2 and 3 together: it waits until the
+   pilot answers through the forward, prints the state of both, and stops both
+   when either ends or on Ctrl-C (`--dry-run` prints the two commands).
+4. **The owner opens `http://localhost:5173`,** signs in to the pilot
+   instance (or signs up there, then step 1's `make-admin`), loads the study
+   file (for the acceptance canary `studies/registry_canary.yaml`) and types
+   his judge key into the launch dialog himself.
+
+Stop the instance when the trial is over:
+`sudo systemctl stop qr-llm-evals-pilot@<release folder>.service`. Its data
+root stays.
+
 No inbound public firewall rule is needed for 8830 or 8000. Confirm the API
 socket using `ss -ltnp`; do not change the bind address to bypass the tunnel.
 
@@ -1596,7 +1653,7 @@ because that run is at rest and no other run generates.
 cards without the backend knowing:
 
 - **A second backend on the machine.** A pilot instance started by hand from
-  a release folder (section 3, "Later releases"), with its own port and data
+  a release folder (section 3, "A pilot instance"), with its own port and data
   root, knows nothing of the service's runs. Never
   let the pilot instance generate while a study generates on the service, and
   never the other way round: stop the instance before a study is started, and
@@ -1971,15 +2028,26 @@ offers no encryption is refused.
    password is the SMTP key.
 3. Put the password in a file that root owns and the service group reads.
    It goes into no environment file, and the harness reads it only at the
-   moment it sends a mail:
+   moment it sends a mail. The folder `/etc/qr-llm-evals` is `0710
+   root:qr-llm-evals`: the service user may pass through it to the file it
+   names, but cannot list what else is there (the environment file, `0600
+   root`, stays root's). A folder without the group's `x` bit hides the file
+   from the service, and the mail then fails at the first notice; that was
+   the case on the box until 13 December 2026.
 
    ```bash
+   sudo install -d -o root -g qr-llm-evals -m 0710 /etc/qr-llm-evals
    sudo install -o root -g qr-llm-evals -m 0640 /dev/null /etc/qr-llm-evals/smtp-password
    sudoedit /etc/qr-llm-evals/smtp-password      # paste the key, one line, save
-   sudo ls -l /etc/qr-llm-evals/smtp-password    # -rw-r----- root qr-llm-evals
+   sudo chown root:qr-llm-evals /etc/qr-llm-evals/smtp-password && sudo chmod 0640 /etc/qr-llm-evals/smtp-password
+   sudo ls -ld /etc/qr-llm-evals /etc/qr-llm-evals/smtp-password   # drwx--x--- and -rw-r-----, root qr-llm-evals
    ```
 
-   A password file that every user can read is refused. To rotate the key,
+   A password file that every user can read is refused. With mail on,
+   `scripts/deploy.sh` refuses to deploy (before it builds anything) and
+   `python -m qr_llm_evals.preflight`, so also the unit's start, refuses when
+   the service user cannot read the file or everyone can; both name the two
+   commands above. They look at the file's mode, never at its content. To rotate the key,
    replace the content of the file: the next mail uses it, without a restart.
 4. Add the settings to `/etc/qr-llm-evals/qr-llm-evals.env`
    (`.\infra\ENV_REFERENCE.md`, "Notices by mail and the box watchdog"):
@@ -1991,8 +2059,11 @@ offers no encryption is refused.
    QR_EVALS_SMTP_USER=resend
    QR_EVALS_SMTP_PASSWORD_FILE=/etc/qr-llm-evals/smtp-password
    QR_EVALS_MAIL_FROM=evals@entropic.science
-   QR_EVALS_ADMIN_EMAIL=<the operator's address>
+   QR_EVALS_ADMIN_EMAIL=jachym@entropic.science
    ```
+
+   These are the decided settings, and `infra/qr-llm-evals.env.example`
+   carries them commented out.
 
    With `QR_EVALS_MAIL_ENABLED=1` and one of the host, the sender or the
    operator's address missing, the backend refuses to start and names the
