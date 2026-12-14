@@ -9,6 +9,10 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from qr_llm_evals.runner.tasks import shared_module
+
+judging = shared_module("judging")
+
 
 def _session_records(run_store: Any) -> list[dict[str, Any]]:
     records = []
@@ -71,7 +75,10 @@ def judge_prompt(sample: Mapping[str, Any]) -> str:
     item = sample.get("item", sample)
     candidates = item["candidates"]
     listed = "\n".join(f"{label}. {value}" for label, value in candidates.items())
-    return f"<session_outputs>\n{item['transcript']}\n</session_outputs>\n\n<candidates>\n{listed}\n</candidates>"
+    outputs = judging.quote(item["transcript"], sample)
+    return (
+        f"<session_outputs>\n{outputs}\n</session_outputs>\n\n<candidates>\n{listed}\n</candidates>"
+    )
 
 
 def parse_ranking(text: str) -> list[str] | None:
