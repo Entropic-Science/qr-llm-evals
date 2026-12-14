@@ -8,7 +8,6 @@ import { ControlBar } from "../components/run/ControlBar";
 import { KeyForm } from "../components/run/KeyForm";
 import { NoticeList } from "../components/run/NoticeList";
 import { ProgressGrid } from "../components/run/ProgressGrid";
-import { ProvenanceBadge } from "../components/run/ProvenanceBadge";
 import { ReadinessPanel } from "../components/run/ReadinessPanel";
 import { StopNotice } from "../components/run/StopNotice";
 import { TaintList } from "../components/run/TaintList";
@@ -164,10 +163,24 @@ function RunRecord({ runId }: { runId: string }) {
     {!canControl && !session && !ended ? <p className="run-sign-in"><Link className="text-link" href={`/login?next=${encodeURIComponent(`/runs/${runId}`)}`}>Sign in</Link> as the account that launched this run to pause, resume or analyse it.</p> : null}
     <ControlBar canControl={canControl} state={pausing ? "pausing" : run.state} busy={controlBusy} message={controlMessage} onAction={(action) => void control(action)} approvals={view.approvals} runId={runId} bearer={sessionToken} onApprovalChanged={refreshRecord} />
     {canControl && run.study_id && !run.withdrawn ? <WithdrawForm studyId={run.study_id} runId={runId} auth={auth} approval={approvalFor(view.approvals, "withdraw")} onWithdrawn={refreshRecord} /> : null}
-    <div className="run-provenance-strip"><ProvenanceBadge sourceLabel={null} /><span>Source is shown only when an event supplies a verified <code>source_label</code>; this record does not guess from arm names.</span></div>
+    <StoredRecord run={run} />
     <ReadinessPanel readiness={readiness} tier0Source={run.tier0_source} determinismTier={run.determinism_tier} />
     <ProgressGrid progress={run.progress} sourceByArm={liveState?.sourceByArm} />
     {health.data ? <OutputHealth summary={health.data} variant="run" /> : <OutputHealthUnavailable variant="run" loading={health.isPending} message={health.error instanceof Error ? health.error.message : undefined} />}
     <section className="run-panel event-viewer" aria-labelledby="events-title"><header className="run-section-heading"><div><p className="eyebrow">Server-sent events</p><h2 id="events-title">Recent activity</h2></div><span className={`connection-state connection-state--${ended ? "ended" : connection}`} role="status">{ended ? "ended" : connection}</span></header>{liveState?.events.length ? <ol>{[...liveState.events].reverse().map((event, index) => <li key={`${event.id ?? "local"}-${index}`}><code>{event.type}</code><span>{eventSummary(event, flagLabel)}</span></li>)}</ol> : <p className="run-unavailable">{ended ? `This run is ${run.state}, so it sends no more events. The run record above is what was stored.` : "Waiting for the event stream. The durable run record remains authoritative."}</p>}</section>
   </div>;
 }
+
+/** What the server stored about the run itself: when it began, what it froze, and a restart that interrupted it. */
+function StoredRecord({ run }: { run: RunView["run"] }) {
+  return <section className="run-panel" aria-labelledby="record-title">
+    <header className="run-section-heading"><div><p className="eyebrow">Stored with the run</p><h2 id="record-title">Run record</h2></div></header>
+    <dl className="readiness-ledger">
+      <div><dt>Created</dt><dd>{run.created_at ? new Date(run.created_at).toLocaleString() : "unavailable"}</dd></div>
+      <div><dt>Config hash</dt><dd><code>{run.config_hash ?? "unavailable"}</code></dd></div>
+      <div><dt>Pre-registration hash</dt><dd><code>{run.prereg_hash ?? "unavailable"}</code></dd></div>
+      {run.interrupted_at ? <div><dt>Interrupted</dt><dd>A restart of the server interrupted this run at {new Date(run.interrupted_at).toLocaleString()}. Nothing resumes by itself.</dd></div> : null}
+    </dl>
+  </section>;
+}
+

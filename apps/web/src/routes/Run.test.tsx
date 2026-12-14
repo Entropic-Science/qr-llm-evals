@@ -393,6 +393,19 @@ describe("Run page: after a key is supplied", () => {
   });
 });
 
+describe("Run page: the stored record", () => {
+  it("shows the hashes the run froze and a restart that interrupted it, and no source it cannot know", async () => {
+    served.view = runView({ state: "paused", config_hash: "c".repeat(64), prereg_hash: "p".repeat(64), interrupted_at: "2026-12-14T10:00:00Z" });
+    served.health = SUMMARIES.complete;
+    renderRun();
+    const record = await screen.findByRole("region", { name: "Run record" });
+    expect(within(record).getByText("c".repeat(64))).toBeInTheDocument();
+    expect(within(record).getByText("p".repeat(64))).toBeInTheDocument();
+    expect(record).toHaveTextContent(`A restart of the server interrupted this run at ${new Date("2026-12-14T10:00:00Z").toLocaleString()}. Nothing resumes by itself.`);
+    expect(screen.queryByText("Source unavailable")).toBeNull();
+  });
+});
+
 describe("Run page: output health", () => {
   it("draws the table, the cautions and the stops from the run's health summary", async () => {
     served.view = runView({ state: "complete", halts: SUMMARIES.complete.halts });
