@@ -37,8 +37,10 @@ def test_light_lexical_metrics_reward_distinct_responses(monkeypatch: pytest.Mon
         raise ImportError("metrics extra absent")
 
     monkeypatch.setattr(task, "_load_embedding_metric", unavailable)
-    repeated = task.score({"texts": ["the same small phrase"] * 10})
-    varied = task.score({"texts": [f"unique token{i} constellation{i}" for i in range(10)]})
+    repeated = task.score({"samples": [{"text": "the same small phrase"}] * 10})
+    varied = task.score(
+        {"samples": [{"text": f"unique token{i} constellation{i}"} for i in range(10)]}
+    )
 
     assert varied["distinct_1"] > repeated["distinct_1"]
     assert varied["one_minus_self_bleu"] > repeated["one_minus_self_bleu"]
@@ -63,3 +65,11 @@ def test_heavy_embedding_metrics_use_frozen_cpu_model() -> None:
     assert len(EMBEDDING_MODEL_REVISION) == 40
     assert 1.0 <= result["vendi_embed"] <= 3.0
     assert 0.0 <= result["one_minus_mean_cosine"] <= 2.0
+
+
+@pytest.mark.parametrize("eval_id", ["creative_diversity", "semantic_entropy_sqa", "unpredictabench"])
+def test_a_scorer_reads_the_replies_blind_sample_gives_it_and_no_other_key(eval_id: str) -> None:
+    """``blind_sample`` hands a scorer ``samples``; a ``texts`` key is never built, so none is read."""
+    card = load_cards(REPO_ROOT / "evals")[eval_id]
+    task = load_task_module(card, REPO_ROOT).module
+    assert task._texts({"texts": ["a", "b"]}) is None

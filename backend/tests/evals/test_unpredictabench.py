@@ -54,7 +54,7 @@ def test_score_recovers_known_ks_on_synthetic_k100_fixture() -> None:
     result = task.score(
         {
             "item": item,
-            "texts": ["0"] * 100,
+            "samples": [{"text": "0"}] * 100,
             "discrete_ks_permutations": 10_000,
             "distance_resamples": 9,
         }

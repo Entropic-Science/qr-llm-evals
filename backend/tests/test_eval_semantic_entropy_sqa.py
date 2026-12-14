@@ -58,7 +58,9 @@ def test_a_cut_reply_has_no_value(task: Any) -> None:
 
 
 def test_several_texts_leave_an_empty_answer_out(task: Any) -> None:
-    result = task.score({"item": ITEM, "texts": ["Paris", "Lyon", ""]})
+    result = task.score(
+        {"item": ITEM, "samples": [{"text": "Paris"}, {"text": "Lyon"}, {"text": ""}]}
+    )
     assert result["sample_count"] == 2 and result["accuracy"] == 0.5
 
 

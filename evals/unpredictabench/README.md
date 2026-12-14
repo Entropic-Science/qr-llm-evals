@@ -27,7 +27,7 @@ those rows contain parsed per-generation answers but are not KS@100 results.
 ## Scoring contract
 
 `score({"item": item, "text": response})` parses one runner generation.
-`score({"item": item, "texts": responses})` computes the per-prompt endpoint
+`score({"item": item, "samples": [{"text": response}, ...]})` computes the per-prompt endpoint
 row after all k generations are collected.
 
 A number is read by the shared reader (`evals/_shared/parsing.py`): the number

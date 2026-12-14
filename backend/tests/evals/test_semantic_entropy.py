@@ -29,7 +29,7 @@ def test_card_pins_dataset_and_light_accuracy_is_always_available(
     result = task.score(
         {
             "item": {"answer": "Jóhanna Sigurðardóttir"},
-            "texts": ["Jóhanna Sigurðardóttir", "someone else"],
+            "samples": [{"text": "Jóhanna Sigurðardóttir"}, {"text": "someone else"}],
         }
     )
 
@@ -71,7 +71,12 @@ def test_semantic_entropy_is_entropy_over_clusters(monkeypatch: pytest.MonkeyPat
         )
 
     monkeypatch.setattr(task, "_load_heavy", fake_heavy)
-    result = task.score({"item": {"answer": "alpha"}, "texts": ["alpha", "alpha", "beta", "beta"]})
+    result = task.score(
+        {
+            "item": {"answer": "alpha"},
+            "samples": [{"text": "alpha"}, {"text": "alpha"}, {"text": "beta"}, {"text": "beta"}],
+        }
+    )
 
     assert result["semantic_cluster_count"] == 2
     assert result["semantic_entropy"] == pytest.approx(math.log(2.0))
