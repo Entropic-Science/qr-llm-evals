@@ -263,6 +263,18 @@ def _phi(z: float) -> float:
     return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
 
 
+def ref_of(body: Mapping[str, Any]) -> str:
+    """The sample ref (with its ``@attempt``) a request body was sent for, without the run id."""
+    return _without_run(str(body.get("request_id")))
+
+
+def _without_run(request_id: str) -> str:
+    """The sample ref (with its ``@attempt``) of a request id: the ``<run_id>:`` the harness
+    puts first is cut, so a test names a request by its sample ref and two runs of one
+    study draw the same stub replies."""
+    return request_id.split(":", 1)[1] if ":" in request_id else request_id
+
+
 class StubEngine:
     def __init__(
         self,
@@ -375,7 +387,8 @@ class StubEngine:
 
     @property
     def request_ids(self) -> list[str]:
-        return [str(b.get("request_id")) for b in self.requests]
+        """The sample ref (with its ``@attempt``) of every request, without the run id."""
+        return [ref_of(b) for b in self.requests]
 
     # ── routing ───────────────────────────────────────────────────────────
 
@@ -439,7 +452,7 @@ class StubEngine:
 
     def _chat(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content.decode("utf-8"))
-        ref = str(body.get("request_id") or _seed_for(body))
+        ref = _without_run(str(body.get("request_id") or _seed_for(body)))
         with self._lock:
             self.requests.append(body)
         problems = self._validate(body)
@@ -645,19 +658,21 @@ class StubEngine:
             return
         n = self._token_count(body, reply)
         rows = [self.token_row(xargs, i) for i in range(n)]
-        fell_back = self.fallback_tokens.get(str(xargs.get("qr_request_id")), frozenset())
+        fell_back = self.fallback_tokens.get(
+            _without_run(str(xargs.get("qr_request_id"))), frozenset()
+        )
         for row in rows:
             if row["token_index"] in fell_back:
                 row["entropy_is_fallback"] = True
         if fell_back:
             with self._lock:
                 self.fallback_count += sum(1 for row in rows if row["entropy_is_fallback"])
-        freeze = self.freezes.get(str(body.get("request_id")))
+        freeze = self.freezes.get(ref_of(body))
         if freeze is not None:
             k, seconds = freeze
             event = {"event": "freeze", "token_index": k, "frozen_ms": int(seconds * 1000)}
             rows.insert(min(k, len(rows)), event)
-        for k in reversed(self.resumes.get(str(body.get("request_id")), [])):
+        for k in reversed(self.resumes.get(ref_of(body), [])):
             at = next((i for i, row in enumerate(rows) if row.get("token_index") == k), len(rows))
             rows.insert(at, {"event": "resume", "token_index": k})
         if self.log_version is not None:
@@ -699,7 +714,9 @@ class StubEngine:
             if server and self.route_broken:
                 block = keyed_block(seed + 1, index, count)
         else:
-            digest = hashlib.sha256(f"{xargs.get('qr_request_id')}/{index}".encode()).digest()
+            digest = hashlib.sha256(
+                f"{_without_run(str(xargs.get('qr_request_id')))}/{index}".encode()
+            ).digest()
             block = np.random.default_rng(int.from_bytes(digest[:8], "big")).bytes(count)
         mean = float(np.frombuffer(block, dtype=np.uint8).mean())
         reference = str(xargs.get("qr_reference") or "ideal")

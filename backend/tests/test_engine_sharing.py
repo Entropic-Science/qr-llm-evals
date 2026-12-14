@@ -41,7 +41,7 @@ from qr_llm_evals.readiness.gate import blocking
 from qr_llm_evals.runner.sample import priority_of
 from qr_llm_evals.store.health import summarise
 from qr_llm_evals.store.schema import EngineSettings, ReadinessReport
-from stub_engine import StubEngine
+from stub_engine import StubEngine, ref_of
 
 NOW = datetime(2026, 12, 13, 12, 0, tzinfo=UTC)
 BOX = {"max_num_seqs": 16, "scheduling_policy": "priority", "freeze": False}
@@ -264,7 +264,7 @@ def test_resumes_are_counted_per_arm_and_preemptions_over_generation(tmp_path: P
     refs: list[str] = []
 
     def on_request(body: dict[str, Any]) -> None:
-        ref = str(body["request_id"])
+        ref = ref_of(body)
         refs.append(ref)
         if ref.startswith(first) and len([r for r in refs if r.startswith(first)]) == 1:
             engine.resumes[ref] = [2]

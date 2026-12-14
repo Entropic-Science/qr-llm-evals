@@ -617,7 +617,7 @@ def test_the_simulator_marks_fallback_tokens_on_the_first_reply_only(tmp_path: P
         return sum(bool(json.loads(line).get("entropy_is_fallback")) for line in lines[1:])
 
     assert fallback_rows(ref) == thesis_dry_run.FALLBACK_TOKENS
-    assert fallback_rows(attempt_request_id(ref, 2)) == 0
+    assert fallback_rows(attempt_request_id(ref, 2, run_id="run_1")) == 0
     assert fallback_rows("ctrl_1/self_referential_probe/p0/0/told_nothing") == 0
 
 

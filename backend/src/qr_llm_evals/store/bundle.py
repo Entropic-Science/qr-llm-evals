@@ -16,7 +16,7 @@ study is compressed once for each state it has.
 Every ``.json`` / ``.jsonl`` file passes through
 :func:`strip_provider_metadata` on the way out (R-6): provider header dumps
 and provider-side request ids never leave the box. The harness's own
-``request_id`` (== ``sample_ref``) is *not* provider metadata and is kept -
+``request_id`` (``<run_id>:<sample_ref>``) is *not* provider metadata and is kept -
 it is the join key between generations and Tier 0 records.
 """
 

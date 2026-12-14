@@ -38,6 +38,7 @@ from qr_llm_evals.keys.verify import sha256_hex
 from qr_llm_evals.models.envelope import SampleContext, build_envelope
 from qr_llm_evals.models.schema import Arm, Conditioning, Source
 from qr_llm_evals.store.schema import TaintKind
+from stub_engine import ref_of
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "qr_llm_evals"
 
@@ -175,7 +176,7 @@ async def test_every_request_of_a_run_carries_the_envelope_the_harness_built(
     arms = {arm.id: arm for arm in study.arms}
     assert len(harness.engine.requests) == 24
     for sent in harness.engine.requests:
-        arm_id, card_id, prompt_id, epoch, *_told = str(sent["request_id"]).split("/")
+        arm_id, card_id, prompt_id, epoch, *_told = ref_of(sent).split("/")
         ctx = SampleContext(
             card_id=card_id,
             prompt_id=prompt_id,

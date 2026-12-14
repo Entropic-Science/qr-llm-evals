@@ -1690,7 +1690,7 @@ class Orchestrator:
             request_class=request_class_of(window),
             # A reply generated in place of one that was set aside has an id, and
             # so a token log, of its own.
-            request_id=attempt_request_id(sample_ref, attempt),
+            request_id=attempt_request_id(sample_ref, attempt, run_id=self.store.run_id),
         )
         envelope: Mapping[str, Any] = (
             build_envelope(arm, ctx, qr_overrides, conditioning=self.study.conditioning)

@@ -32,7 +32,7 @@ from qr_llm_evals.runner.orchestrator import request_class_of, sample_tps
 from qr_llm_evals.store.artifacts import iter_jsonl
 from qr_llm_evals.store.schema import Freezes, GenerationRow
 from qr_llm_evals.tier0.acquire import FreezeSummary, parse_engine_log, read_freezes
-from stub_engine import StubEngine
+from stub_engine import StubEngine, ref_of
 
 BODY: dict[str, Any] = {
     "model": "qr-llm",
@@ -354,8 +354,7 @@ def test_the_class_of_a_watched_sample_is_interactive(tmp_path: Path) -> None:
     orch = h.orchestrator(rs, config, cards, engine, tagger=tagger)
     orch.run()
     by_arm = {
-        (b["request_id"].split("/")[0], b["vllm_xargs"]["qr_request_class"])
-        for b in engine.requests
+        (ref_of(b).split("/")[0], b["vllm_xargs"]["qr_request_class"]) for b in engine.requests
     }
     assert by_arm == {("qrng", "interactive"), ("prng_seed_7", "research")}
 

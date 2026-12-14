@@ -160,6 +160,8 @@ class LogHeader:
     log_version: int | None = None
     sampler_version: str | None = None
     entropy_source: str | None = None
+    #: The ``qr_request_id`` the log was written for, where the engine names it.
+    request_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,6 +188,9 @@ class LogExpectation:
 
     entropy_source: str | None = None
     sample_count: int | None = None
+    #: The ``qr_request_id`` the request sent. A header that names another is the
+    #: log of another request.
+    request_id: str | None = None
 
     @classmethod
     def of_request(cls, xargs: Mapping[str, Any] | None) -> LogExpectation:
@@ -193,9 +198,11 @@ class LogExpectation:
         xargs = xargs or {}
         source = xargs.get("qr_entropy_source_type")
         count = xargs.get("qr_sample_count")
+        request = xargs.get("qr_request_id")
         return cls(
             entropy_source=None if source is None else str(source),
             sample_count=count if isinstance(count, int) and not isinstance(count, bool) else None,
+            request_id=request if isinstance(request, str) and request else None,
         )
 
 
@@ -203,10 +210,12 @@ def _header(obj: Mapping[str, Any]) -> LogHeader:
     version = obj.get("log_version")
     sampler = obj.get("sampler_version")
     source = obj.get("entropy_source")
+    request = obj.get("request_id")
     return LogHeader(
         log_version=version if isinstance(version, int) and not isinstance(version, bool) else None,
         sampler_version=sampler if isinstance(sampler, str) else None,
         entropy_source=source if isinstance(source, str) else None,
+        request_id=request if isinstance(request, str) else None,
     )
 
 
@@ -280,6 +289,16 @@ def _check_expectation(
     sample_ref: str, log: EngineLog, rows: Sequence[Mapping[str, Any]], expect: LogExpectation
 ) -> None:
     """Raise when the log contradicts what the request asked for."""
+    written_for = log.header.request_id if log.header is not None else None
+    if (
+        expect.request_id is not None
+        and written_for is not None
+        and written_for != expect.request_id
+    ):
+        raise AcquisitionError(
+            f"{sample_ref}: the token log was written for request {written_for!r}, not for "
+            f"{expect.request_id!r}"
+        )
     routed = log.header.entropy_source if log.header is not None else None
     if expect.entropy_source is not None and routed != expect.entropy_source:
         raise AcquisitionError(

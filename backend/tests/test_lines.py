@@ -28,7 +28,7 @@ from qr_llm_evals.models.schema import CardSelection, StudyConfig
 from qr_llm_evals.runner import ListEventSink, RunControl, RunnerConfig, StartRefused
 from qr_llm_evals.store import GenerationRow, RunStore
 from runner_helpers import CONTROL, QUANTUM, designed_study
-from stub_engine import StubEngine
+from stub_engine import StubEngine, ref_of
 
 #: Samples of one arm on the stub card: 2 prompts, 2 repetitions, 3 told cells.
 PER_ARM = 12
@@ -536,7 +536,7 @@ def test_a_pause_lets_the_replies_in_flight_finish_and_leaves_nothing_on_the_eng
 
     def no_request_once_paused(body: dict[str, Any]) -> None:
         if rs.read_run().state == "paused":
-            sent_while_paused.append(str(body["request_id"]))
+            sent_while_paused.append(ref_of(body))
 
     engine.on_request = no_request_once_paused
     orch = _orchestrator(rs, config, engine, 12, control=control)
