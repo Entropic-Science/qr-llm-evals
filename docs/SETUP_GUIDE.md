@@ -1957,13 +1957,22 @@ sudo systemctl start qr-llm-evals-backup.service     # take the first one now
 sudo ls -l /var/backups/qr-llm-evals
 ```
 
-Every night at 03:30 it writes two files to `/var/backups/qr-llm-evals`
+Every night at 03:30 it writes these files to `/var/backups/qr-llm-evals`
 (root only) and keeps the newest 60 of each:
 
 - `accounts-<UTC>.sqlite`: a copy taken with SQLite's online backup API, so
   the service keeps running, and checked with `PRAGMA integrity_check`.
-- `etc-<UTC>.tgz`: `/etc/qr-llm-evals` and `/etc/qr-llm-api` (environment
-  files, the tunnel token, key digests).
+  `accounts-pilot-<UTC>.sqlite` (the pilot instance's, when there is one) and
+  `qbert0g-<UTC>.sqlite` (the entropy server's key database) are taken the
+  same way.
+- `etc-<UTC>.tgz`: `/etc/qr-llm-evals`, `/etc/qr-llm-api`, `/etc/qr-server`
+  and `/etc/qbert0g` (environment files, the tunnel token, key digests, the
+  engine's and the entropy server's settings).
+
+It also copies the entropy server's provenance log
+(`/var/lib/qbert0g/provenance.jsonl` and its rotated files, which say which
+device served each draw) into `provenance/`, under the same rule as the runs:
+appended, never cut, nothing removed.
 
 `accounts-latest.sqlite` and `etc-latest.tgz` point at the newest pair. Like
 the watcher, these files are copied, not linked into the release.

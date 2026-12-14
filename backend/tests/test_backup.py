@@ -40,6 +40,15 @@ def backup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     monkeypatch.setattr(module, "ETC_ROOT", tmp_path / "etc")
     monkeypatch.setattr(
         module,
+        "DATABASES",
+        {
+            "accounts-pilot": tmp_path / "pilot" / "data" / "accounts.sqlite",
+            "qbert0g": tmp_path / "qbert0g" / "qbert0g.db",
+        },
+    )
+    monkeypatch.setattr(module, "QBERT0G_DATA", tmp_path / "qbert0g")
+    monkeypatch.setattr(
+        module,
         "DATA_ROOTS",
         {"runs": tmp_path / "data", "runs-pilot": tmp_path / "pilot" / "data"},
     )
@@ -226,6 +235,9 @@ def _accounts(path: Path) -> None:
 
 def _box(backup: ModuleType, tmp_path: Path) -> None:
     _accounts(backup.ACCOUNTS)
+    _accounts(backup.DATABASES["qbert0g"])
+    _write(backup.QBERT0G_DATA / "provenance.jsonl", '{"device": "card-0"}\n')
+    _write(backup.QBERT0G_DATA / "provenance.jsonl.1", '{"device": "card-1"}\n')
     for name in backup.ETC_DIRS:
         _write(tmp_path / "etc" / name / "settings.env", f"{name}\n")
     _write(tmp_path / "data" / "studies" / "s1" / "runs" / "r1" / "run.json", "{}")
@@ -257,9 +269,18 @@ def test_one_night_copies_every_part_and_the_pilot_too(
     db = sqlite3.connect(db_copy)
     assert db.execute("SELECT name FROM accounts").fetchall() == [("jachym",)]
     db.close()
+    # The entropy server's key database, its provenance log (not the raw database), and
+    # the engine's and the entropy server's settings: a lost system disk loses none of them.
+    (qbert0g_copy,) = dest.glob("qbert0g-2*.sqlite")
+    assert qbert0g_copy.stat().st_size > 0
+    assert copied["provenance/provenance.jsonl"] == '{"device": "card-0"}\n'
+    assert copied["provenance/provenance.jsonl.1"] == '{"device": "card-1"}\n'
+    assert not [name for name in copied if name.startswith("provenance/qbert0g")]
+    assert "accounts-pilot: " in out and "is not there; nothing to copy" in out
     (archive,) = dest.glob("etc-2*.tgz")
     with tarfile.open(archive) as tar:
-        assert {"qr-llm-evals/settings.env", "qr-llm-api/settings.env"} <= set(tar.getnames())
+        assert {f"{name}/settings.env" for name in backup.ETC_DIRS} <= set(tar.getnames())
+    assert {"qr-server", "qbert0g"} <= set(backup.ETC_DIRS)
     assert (dest / "accounts-latest.sqlite").exists() and (dest / "etc-latest.tgz").exists()
 
 
