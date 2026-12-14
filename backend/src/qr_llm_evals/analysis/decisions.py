@@ -6,7 +6,7 @@ reads each hypothesis's source comparison (all the quantum arms against all
 the controls), its check of replicate arms and its biased-sampler positive
 control, corrects the p-values within their Holm families, and walks the
 decision matrix
-(``cards.design.VERDICT_RULES``, the same rows the prereg prints) until the
+(``cards.design.verdict_rules`` of the plan's version, the same rows the prereg prints) until the
 first row matches. The result is the ``decisions`` table: one row per
 hypothesis and one roll-up for the study.
 
@@ -14,8 +14,10 @@ Nothing here computes a test. The numbers come from the comparison rows and
 the check blocks the executor already wrote, so a verdict can always be traced
 to an endpoint table.
 
-Three tests decide a hypothesis: the difference test, the equivalence test
-and the check of replicate arms. Each has a Holm family of its own, over the
+Two tests decide a hypothesis: the difference test and the equivalence test.
+The check of replicate arms is computed and reported beside the verdict; under
+decision matrix version 3 no row reads it (under version 2, of a plan frozen
+before, row 3 did). Each of the three has a Holm family of its own, over the
 hypotheses. The gaps between single arms are estimates: they are copied into
 the row with their intervals and no verdict reads them.
 
@@ -42,10 +44,11 @@ from typing import Any
 from qr_llm_evals.analysis.stats import holm_bonferroni
 from qr_llm_evals.cards.design import (
     INCONCLUSIVE_REASON_TEXT,
-    VERDICT_RULES,
+    VERDICT_RULES_V2,
     VerdictRule,
     control_can_fail,
     in_planned_stream,
+    verdict_rules,
 )
 from qr_llm_evals.cards.design_schema import (
     DecisionRow,
@@ -81,7 +84,7 @@ NEVER_STARTED = "created"
 #: The states of a run that did not complete. A record without a state is an archived
 #: run from before the field and is a completed one; ``analysing`` is entered from
 #: ``complete`` only.
-UNFINISHED_STATES = frozenset({"created", "ready", "running", "paused", "needs_keys", "aborted"})
+UNFINISHED_STATES = frozenset({"created", "running", "paused", "needs_keys", "aborted"})
 
 
 @dataclass(frozen=True)
@@ -110,17 +113,27 @@ class Gates:
     negative_can_fail: bool = True
 
 
-#: When each row of the matrix matches, by row number. The order in which the
-#: rows are tried is that of ``VERDICT_RULES``, not of this mapping.
-_MATCHES: dict[int, Callable[[Gates], bool]] = {
-    1: lambda g: not g.available,
-    2: lambda g: not g.complete,
-    3: lambda g: not g.negative_passed or not g.negative_can_fail,
-    4: lambda g: g.differs and g.margin and g.within_margin,
-    5: lambda g: g.differs,
-    6: lambda g: g.equivalence_claimed and g.margin and g.within_margin and g.positive == "passed",
-    7: lambda g: True,
-}
+#: When each row of the matrix matches, by the row of version 2 it is. Version 3
+#: has the same rows without the third and numbers them anew, so a row is found
+#: by its condition. The order in which the rows are tried is that of the
+#: plan's rules, not of this mapping.
+_MATCHES: dict[str, Callable[[Gates], bool]] = dict(
+    zip(
+        (rule.condition for rule in VERDICT_RULES_V2),
+        (
+            lambda g: not g.available,
+            lambda g: not g.complete,
+            lambda g: not g.negative_passed or not g.negative_can_fail,
+            lambda g: g.differs and g.margin and g.within_margin,
+            lambda g: g.differs,
+            lambda g: (
+                g.equivalence_claimed and g.margin and g.within_margin and g.positive == "passed"
+            ),
+            lambda g: True,
+        ),
+        strict=True,
+    )
+)
 
 #: When each reason applies. A row records the first of its reasons that does.
 _APPLIES: dict[Reason, Callable[[Gates], bool]] = {
@@ -137,10 +150,10 @@ _APPLIES: dict[Reason, Callable[[Gates], bool]] = {
 }
 
 
-def resolve(gates: Gates) -> tuple[VerdictRule, Reason | None]:
-    """The first row of the decision matrix that matches, and the reason it records."""
-    for rule in VERDICT_RULES:
-        if not _MATCHES[rule.number](gates):
+def resolve(gates: Gates, rules: Sequence[VerdictRule]) -> tuple[VerdictRule, Reason | None]:
+    """The first of ``rules`` that matches, and the reason it records."""
+    for rule in rules:
+        if not _MATCHES[rule.condition](gates):
             continue
         if not rule.reasons:
             return rule, None
@@ -508,6 +521,9 @@ def apply(
     hypotheses = design.hypotheses
     alpha = plan.alpha
     counted = stream_cards(plan)
+    rules = verdict_rules(design.matrix_version)
+    # Under version 3 the check of replicate arms is reported and decides nothing.
+    gate = design.matrix_version == 2
 
     sources = [_comparison(tables, h, h.contrast) for h in hypotheses]
     raw_difference = [_p_value(row) for row in sources]
@@ -565,6 +581,7 @@ def apply(
             p_adjusted=p_check[i] if computed else None,
             can_fail=can_fail,
             gaps=gaps,
+            gate=gate,
         )
 
         positive_p = _p_value(_comparison(tables, hypothesis, hypothesis.positive_control))
@@ -588,7 +605,8 @@ def apply(
                 equivalence_claimed=design.claim == EQUIVALENCE_CLAIM,
                 paired=hypothesis.test == PAIRED_TEST,
                 positive=status,
-            )
+            ),
+            rules,
         )
         rows.append(
             DecisionRow(
@@ -632,6 +650,7 @@ def apply(
 
     table = DecisionsTable(
         precision=PRECISION,
+        matrix_version=design.matrix_version,
         confirmatory=why_not is None,
         non_confirmatory_reason=why_not,
         claim=design.claim,

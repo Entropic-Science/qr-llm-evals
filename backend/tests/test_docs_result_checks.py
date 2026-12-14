@@ -7,7 +7,7 @@ thresholds. ``docs/SETUP_GUIDE.md`` tells an operator what to do after each
 stop rule, ``docs/API.md`` gives the shapes and ``docs/add-an-eval.md`` says
 how an eval gets on the catalogue's lists.
 
-Each test here fails when the catalogue (``cards/result_checks.py``) or a
+Each test here fails when the catalogue (``cards/result_checks/``) or a
 record changes and the document that describes it does not. No sentence about
 a check may stand in a document without the code behind it (AGENTS.md
 invariant 10).

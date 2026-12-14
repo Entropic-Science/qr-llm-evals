@@ -1009,11 +1009,13 @@ def test_the_told_cell_enters_the_seed_only_in_a_study_with_a_conditioning_block
 
 
 def test_a_reply_generated_again_has_an_id_of_its_own_and_the_same_seed() -> None:
-    assert attempt_request_id("a/c/p/0", 1) == "a/c/p/0"
-    assert attempt_request_id("a/c/p/0", 2) == "a/c/p/0@2"
-    assert attempt_request_id("a/c/p/0", 3) == "a/c/p/0@3"
+    # The run id comes first, so no run reads a token log another run left under the same
+    # sample ref (AUDIT-2 A2-010).
+    assert attempt_request_id("a/c/p/0", 1, run_id="run_1") == "run_1:a/c/p/0"
+    assert attempt_request_id("a/c/p/0", 2, run_id="run_1") == "run_1:a/c/p/0@2"
+    assert attempt_request_id("a/c/p/0", 1, run_id="run_2") == "run_2:a/c/p/0"
     with pytest.raises(ValueError, match="attempt"):
-        attempt_request_id("a/c/p/0", 0)
+        attempt_request_id("a/c/p/0", 0, run_id="run_1")
 
     arm, ctx = STUDY1_ARMS["prng_seed_7"], _told_ctx("told_qrng")
     ref = ctx.sample_ref(arm.id)
@@ -1025,12 +1027,12 @@ def test_a_reply_generated_again_has_an_id_of_its_own_and_the_same_seed() -> Non
             MESSAGES,
             token_log=True,
             conditioning=AES,
-            request_id=attempt_request_id(ref, attempt),
+            request_id=attempt_request_id(ref, attempt, run_id="run_1"),
         )
         for attempt in (1, 2)
     )
-    assert first == build_request_body(arm, QR_LLM, ctx, MESSAGES, token_log=True, conditioning=AES)
-    assert again["request_id"] == again["vllm_xargs"]["qr_request_id"] == f"{ref}@2"
+    assert first["request_id"] == first["vllm_xargs"]["qr_request_id"] == f"run_1:{ref}"
+    assert again["request_id"] == again["vllm_xargs"]["qr_request_id"] == f"run_1:{ref}@2"
     # Nothing but the id differs: the seed has no attempt number.
     assert again["vllm_xargs"]["qr_seed"] == first["vllm_xargs"]["qr_seed"]
     drop = {"qr_request_id"}

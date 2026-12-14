@@ -39,7 +39,7 @@ from qr_llm_evals.runner.judge_phase import PREFLIGHT_USER, judge_preflight
 from qr_llm_evals.store import Run, RunStore
 from qr_llm_evals.store.schema import Halt
 from stub_engine import PREFLIGHT_USER as STUB_PREFLIGHT_USER
-from stub_engine import JudgeSay, Reply, StubEngine, StubJudge
+from stub_engine import JudgeSay, Reply, StubEngine, StubJudge, ref_of
 
 MARK = "UPSTREAM-TEXT-THAT-MUST-NOT-LEAK"
 
@@ -164,7 +164,7 @@ def test_one_dead_arm_among_five_is_seen(tmp_path: Path) -> None:
     config, cards = h.study(seeded=4), {h.CARD: h.card()}
     rs = h.run_store(tmp_path, config)
     engine = StubEngine(
-        script=lambda body: _dead(body) if str(body["request_id"]).startswith("qrng/") else None
+        script=lambda body: _dead(body) if ref_of(body).startswith("qrng/") else None
     )
     run = h.orchestrator(rs, config, cards, engine, max_inflight=3).run()
 
@@ -186,9 +186,7 @@ def test_failures_spread_over_the_run_trip_the_share_clause(tmp_path: Path) -> N
     config, cards = h.study(), {h.CARD: h.card()}
     rs = h.run_store(tmp_path, config)
     two_in_three = StubEngine(
-        script=lambda body: (
-            None if str(body["request_id"]).endswith("told_nothing") else _dead(body)
-        )
+        script=lambda body: None if ref_of(body).endswith("told_nothing") else _dead(body)
     )
     run = h.orchestrator(rs, config, cards, two_in_three).run()
     halt = _stopped(run, "generation_errors", scope="run", scope_id=None, phase="generation")
@@ -330,7 +328,7 @@ def test_empty_replies_from_one_arm_only_never_stop_the_run(tmp_path: Path) -> N
     config, cards = h.study(), {h.CARD: h.card(items=3)}
     rs = h.run_store(tmp_path, config)
     one_arm = StubEngine(
-        script=lambda body: _empty(body) if str(body["request_id"]).startswith("qrng/") else None
+        script=lambda body: _empty(body) if ref_of(body).startswith("qrng/") else None
     )
     run = h.orchestrator(rs, config, cards, one_arm).run()
     assert run.state == "complete" and run.halts == []
@@ -603,9 +601,7 @@ def test_replies_the_provider_ended_for_its_own_reason_are_not_missing_samples(
     orch = h.orchestrator(rs, config, cards, StubEngine())
     refs = [job.sample_ref for job in orch.plan_arm(config.arms[0])]
     filtered = set(refs[::3])
-    engine = StubEngine(
-        script=lambda body: _filtered(body) if str(body["request_id"]) in filtered else None
-    )
+    engine = StubEngine(script=lambda body: _filtered(body) if ref_of(body) in filtered else None)
     judge = StubJudge()
     run = h.orchestrator(rs, config, cards, engine, judge=judge).run()
 
@@ -629,7 +625,7 @@ def test_failed_generations_beside_such_replies_are_still_missing_samples(tmp_pa
     filtered, dead = {refs[1], refs[6]}, {refs[0], refs[4], refs[8]}
 
     def script(body: dict[str, Any]) -> Reply | None:
-        ref = str(body["request_id"])
+        ref = ref_of(body)
         return _filtered(body) if ref in filtered else _dead(body) if ref in dead else None
 
     run = h.orchestrator(rs, config, cards, StubEngine(script=script)).run()
@@ -1242,12 +1238,12 @@ def test_resume_is_refused_while_samples_in_flight_are_still_finishing(tmp_path:
     release = threading.Event()
 
     def hold(body: dict[str, Any]) -> None:
-        if not str(body["request_id"]).startswith("qrng/"):
+        if not ref_of(body).startswith("qrng/"):
             assert release.wait(30), "the test never released the seeded reply"
 
     slow = StubEngine(
         on_request=hold,
-        script=lambda body: _dead(body) if str(body["request_id"]).startswith("qrng/") else None,
+        script=lambda body: _dead(body) if ref_of(body).startswith("qrng/") else None,
     )
     live = _live(rs)
     live.start(_factory(config, cards, slow, max_inflight=2))

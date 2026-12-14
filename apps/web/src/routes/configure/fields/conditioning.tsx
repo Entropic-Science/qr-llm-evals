@@ -26,12 +26,14 @@ export function rawArmIds(config: WizardStudyConfig): string[] {
   return config.arms.filter((arm) => pathOf(arm, config.conditioning) === "raw").map((arm) => arm.id);
 }
 
-/** The block of a raw study taken to AES: the AES settings it has, without the keys of the raw path. */
+/**
+ * The block of a raw study taken to AES: its key, and the decided discard and draw (AES_DEFAULT: 88 bits and
+ * 25,600 bytes), not the values the raw block carried; without the keys of the raw path.
+ */
 function toAes(config: WizardStudyConfig): WizardStudyConfig {
   const block = config.conditioning;
   if (block === null || block === undefined) return { ...config, conditioning: { ...AES_DEFAULT } };
-  const { key, discard_bits, draw_bytes } = { ...AES_DEFAULT, ...block };
-  return { ...config, conditioning: { mode: "aes128", key, discard_bits, draw_bytes } };
+  return { ...config, conditioning: { ...AES_DEFAULT, key: block.key ?? AES_DEFAULT.key } };
 }
 
 /**

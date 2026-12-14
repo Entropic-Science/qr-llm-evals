@@ -510,10 +510,14 @@ class Store:
         return RunStore(self, study_dir, run_dir)
 
     def find_run(self, run_id: str) -> RunStore | None:
-        """Locate a run by id via the index (falls back to scanning the studies).
+        """Locate a run by id through the index.
 
         An id that cannot be a folder name names no run: it is answered at
-        once, without a look at the index or the disk.
+        once, without a look at the index or the disk. Neither does an id the
+        index has no row for: every run is indexed when it is created, and the
+        index is rebuilt from the disk when it is lost (``python -m
+        qr_llm_evals.store reindex``), so
+        an unknown id is answered without a walk over every study folder.
         """
         try:
             safe_segment(run_id, what="run_id")
@@ -525,10 +529,6 @@ class Store:
                 return self.run(str(indexed["study_id"]), run_id)
             except FileNotFoundError:
                 pass
-        for sid in self.study_ids():
-            run_dir = self.root.study(sid).run(run_id)
-            if run_dir.run_json.is_file():
-                return RunStore(self, self.root.study(sid), run_dir)
         return None
 
     def list_runs(self, *, study_id: str | None = None, state: str | None = None) -> list[Run]:

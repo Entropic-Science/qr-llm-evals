@@ -6,6 +6,47 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **Audit fixes (package A2 of AUDIT-2).**
+  - **Decision matrix version 3.** The check that replicate arms agree is
+    reported beside the verdict and decides nothing (`negative_control.gate`
+    false); a plan frozen under version 2 keeps its row 3. The web app mirrors
+    it.
+  - **Defaults of the box.** 12 streams in flight at priority 100
+    (`DEFAULT_MAX_INFLIGHT`, `DEFAULT_PRIORITY`); the runner has no defaults of
+    its own.
+  - **Runs.** A pause is refused once a run has finished generating; a restart
+    that interrupts an analysis leaves the run complete; an owner aborts a run
+    that never started without an approval; one run generates at a time across
+    the main service and a pilot (a lock file); a run's open groups are
+    computed when its analysis is asked for.
+  - **Requests.** A request id names its run (`<run_id>:<sample_ref>[@n]`) and
+    a token log written for another run is refused; a study whose longest
+    request is longer than the engine's context is refused at readiness;
+    readiness quotes the entropy server's last refusal when it refuses an arm.
+  - **Accounts and limits.** A user changes his password and an admin resets
+    one in the web app; launches and readiness checks are rate-limited per
+    account; a withdraw reason is redacted.
+  - **Web setup.** A new study starts at each eval's measured token limit, and
+    "Use AES-conditioned entropy" sets the decided discard of 88 bits and draw
+    of 25,600 bytes.
+  - **Evals.** `novelty_bench` reads its dataset from the asset store, checked
+    against its SHA-256 (`python -m qr_llm_evals.assets fetch novelty_bench`);
+    the operator can pin the SHA-256 of `eval_awareness`'s file, which a run
+    then checks. `target_hit_ranking`'s judge prompt quotes the session
+    outputs. `endpoints()` functions no code called are gone.
+  - **Box.** The nightly backup also takes the engine's settings, the pilot's
+    key database and Qbert0G's provenance log; the pilot's settings are the
+    service's file plus a template of four lines; the archived freeze and the
+    unused run state `ready` are gone from the harness.
+  - **Code and tests.** `runner/orchestrator.py` and the result-check
+    catalogue are split by job (`runner/reply.py`, `lines.py`,
+    `check_feed.py`, `inspect_dispatch.py`, `headless.py`;
+    `cards/result_checks/` a package); `pyproject.toml` declares the
+    dependencies the code imports and no others; no test file imports another,
+    the approval rules are tested below the routes with an injected clock, and
+    the locks workflow runs the tests that need an extra. The setup guide names
+    the command that runs qr-sampler's vLLM tests on the box.
+
 - **A run is paused once its replies have ended.** A pause is stored as
   `paused` only when no reply of the run is in flight; until then the run page
   says "Pausing…" and offers only Abort, and a deploy, a partial analysis or a

@@ -17,8 +17,8 @@ the number of prompts, and is computed before any data exist:
   relabelling of every prompt leaves its statistic as it is, so on ``n``
   prompts it returns no p-value below ``(q! * c!)**(1 - n)``. Below
   :func:`control_floor` it is not certain that arms that differ as much as
-  the outcome allows would fail the check, so the harness does not take it as
-  a check that can fail;
+  the outcome allows would fail the check, so the harness reports it as a
+  check that could not have failed (it decides no verdict);
 * for a bounded value the standard deviation of one prompt's difference has a
   worst case (:func:`sd_bound`), which turns a margin in raw units into a power
   (:func:`power_at`) and a number of prompts (:func:`prompts_needed`) or of
@@ -268,10 +268,9 @@ def rate(
     their sources (:func:`arrangements`), 1 when no source has two arms, and
     the comparison then has no check and no floor for one. Only a margin
     together with a range can earn ``sufficient``: without both there is no
-    raw-unit effect to have power for. Below :func:`control_floor` the analysis
-    does not count the check as passed and the hypothesis could only resolve
-    to invalid, so no number of prompts under it is rated above
-    ``insufficient`` or recommended.
+    raw-unit effect to have power for. :func:`control_floor` is reported and
+    caps nothing: below it the check of replicate arms could not have failed,
+    and under decision matrix version 3 that check decides no verdict.
 
     ``k_default`` is the eval's own number of repetitions and ``k_max`` the most
     a study may set. ``k_recommended`` is the fewest repetitions from
@@ -301,7 +300,9 @@ def rate(
         if m_control >= 1 and arrangements >= 2
         else None
     )
-    least = floor if controls is None else max(floor, controls)
+    # The check of replicate arms decides no verdict (decision matrix version 3),
+    # so its floor is reported and caps no rating.
+    least = floor
     # A card whose prompts are only known at run time plans zero of them.
     mde = mde_standardized(n, alpha, m) if n >= 1 else None
     sd: float | None = None

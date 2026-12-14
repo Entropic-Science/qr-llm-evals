@@ -173,7 +173,11 @@ def test_introspection_runs_end_to_end_at_minimum_k_on_stub_engine(tmp_path: Pat
         load_cards(),
         run_store,
         RunnerConfig(
-            vllm_origin="http://stub", max_inflight=1, repo_root=ROOT, allow_shared_streams=True
+            priority=0,
+            vllm_origin="http://stub",
+            max_inflight=1,
+            repo_root=ROOT,
+            allow_shared_streams=True,
         ),
         secrets=SecretBag(),
         control=control,

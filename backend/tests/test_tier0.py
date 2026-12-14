@@ -684,8 +684,6 @@ def test_the_header_and_other_event_rows_hold_no_position(tmp_path: Path) -> Non
     assert [r["token_index"] for r in read.rows] == [0, 1, 2]
     assert read.header == acquire.LogHeader(2, "0.9.0+test", "quantum_grpc")
     assert len(acquire.build_records("qrng/c/p1/0", [], log)) == 3
-    freezes = acquire.read_freezes(log)
-    assert freezes is not None and (freezes.count, freezes.total_ms) == (1, 40)
 
 
 def test_a_log_of_another_lane_than_the_request_asked_for_is_refused(tmp_path: Path) -> None:
@@ -704,6 +702,25 @@ def test_a_log_of_another_lane_than_the_request_asked_for_is_refused(tmp_path: P
     assert len(acquire.build_records("qrng/c/p1/0", [], log)) == 2  # nothing asked, nothing checked
     same = _write_log(tmp_path / "same.jsonl", rows)
     assert len(acquire.build_records("qrng/c/p1/0", [], same, expect=asked)) == 2
+
+
+def test_a_log_written_for_another_request_is_refused(tmp_path: Path) -> None:
+    """A stale file under this request's name, left by another request (AUDIT-2 A2-010)."""
+    rows = [_token_log_row(i) for i in range(2)]
+    stale = _write_log(
+        tmp_path / "stale.jsonl", rows, header={**_HEADER, "request_id": "run_old:qrng/c/p1/0"}
+    )
+    asked = acquire.LogExpectation.of_request({"qr_request_id": "run_new:qrng/c/p1/0"})
+    assert asked.request_id == "run_new:qrng/c/p1/0"
+    with pytest.raises(acquire.AcquisitionError, match="written for request 'run_old:qrng/c/p1/0'"):
+        acquire.build_records("qrng/c/p1/0", [], stale, expect=asked)
+    # The log of this request, and a log whose engine names no request, are read.
+    own = _write_log(
+        tmp_path / "own.jsonl", rows, header={**_HEADER, "request_id": "run_new:qrng/c/p1/0"}
+    )
+    assert len(acquire.build_records("qrng/c/p1/0", [], own, expect=asked)) == 2
+    unnamed = _write_log(tmp_path / "unnamed.jsonl", rows)
+    assert len(acquire.build_records("qrng/c/p1/0", [], unnamed, expect=asked)) == 2
 
 
 def test_a_token_drawn_from_another_number_of_bytes_is_refused(tmp_path: Path) -> None:

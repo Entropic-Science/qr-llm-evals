@@ -17,7 +17,6 @@ import pytest
 
 import run_check_helpers as h
 from qr_llm_evals.cards import REPO_ROOT, load_cards
-from qr_llm_evals.cards.shelved import SHELVED
 from qr_llm_evals.runner.judge_phase import DATA_RULE_FILE, rubric_hash, rubric_text
 from qr_llm_evals.runner.tasks import (
     default_judge_prompt,
@@ -40,7 +39,7 @@ def _judged() -> list[str]:
     return sorted(
         card.id
         for card in load_cards().values()
-        if card.judge.kind == "llm" and card.status == "implemented" and card.id not in SHELVED
+        if card.judge.kind == "llm" and card.status == "implemented"
     )
 
 

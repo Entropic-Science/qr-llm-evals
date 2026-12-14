@@ -20,7 +20,7 @@ import pytest
 import run_check_helpers as h
 from qr_llm_evals.cards import result_checks as rc
 from qr_llm_evals.runner import ListEventSink, RunEventBus
-from stub_engine import Reply, StubEngine
+from stub_engine import Reply, StubEngine, ref_of
 
 QRNG = "qrng/stub_free"
 PRNG = "prng_seed_7/stub_free"
@@ -28,7 +28,7 @@ MARK = "UPSTREAM-TEXT-THAT-MUST-NOT-LEAK"
 
 
 def _by_ref(replies: dict[str, Reply]) -> Any:
-    return lambda body: replies.get(str(body.get("request_id")))
+    return lambda body: replies.get(ref_of(body))
 
 
 def _rows(rs: Any, arm: str) -> dict[str, Any]:
@@ -548,11 +548,11 @@ def test_a_log_from_a_sampler_older_than_the_header_taints_the_sample(tmp_path: 
     old = f"{QRNG}/p1/0/told_prng"
 
     def write(body: dict[str, Any]) -> None:
-        ref = str(body["vllm_xargs"]["qr_request_id"])
+        ref = ref_of(body)
         rows = [h.log_row(i) for i in range(engine.n_tokens)]
         if ref != old:  # every reply but one gets the header the sampler writes today
             rows = [h.log_header(body), *rows]
-        path = log_dir / (ref.replace("/", "__") + ".jsonl")
+        path = log_dir / (str(body["request_id"]).replace("/", "__") + ".jsonl")
         path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
 
     log_dir.mkdir(parents=True)

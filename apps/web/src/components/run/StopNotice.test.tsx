@@ -99,7 +99,7 @@ describe("StopNotice", () => {
     expect(section).toHaveTextContent("Abort ends the run for good.");
   });
 
-  it.each(["created", "ready", "analysing", "complete", undefined])("says only what the record says when the run is in a state a stopped run should not be in (%s)", (state) => {
+  it.each(["created", "analysing", "complete", undefined])("says only what the record says when the run is in a state a stopped run should not be in (%s)", (state) => {
     const section = notice(halt("scorer_errors/card"), { state });
     expect(section).toHaveTextContent(`The run is in the state ${state ?? "unknown"}. Its record still lists this stop as not resumed.`);
     expect(within(section).queryByText("What Resume recovers")).not.toBeInTheDocument();

@@ -461,7 +461,7 @@
         }
       ],
       "default": null,
-      "description": "The freezes of the reply, from the freeze rows of its token log. Absent when there was none."
+      "description": "No longer written: qr-sampler's freeze of research replies is archived. On a row of an earlier run, the freezes of the reply from the freeze rows of its token log. Read so that such a row still loads."
     },
     "resumes": {
       "anyOf": [
@@ -503,7 +503,7 @@
         }
       ],
       "default": null,
-      "description": "Which of the sample's completed replies this is, counted from 1, under the fallback rule (cards/result_checks.py). Written on every reply that was set aside and on a reply generated in place of one; absent on a sample's first reply that was kept, and on every row written before the rule.",
+      "description": "Which of the sample's completed replies this is, counted from 1, under the fallback rule (cards/result_checks/). Written on every reply that was set aside and on a reply generated in place of one; absent on a sample's first reply that was kept, and on every row written before the rule.",
       "title": "Attempt"
     },
     "set_aside": {

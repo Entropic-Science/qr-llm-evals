@@ -48,6 +48,7 @@ from pydantic import (
 )
 
 from qr_llm_evals import hashing
+from qr_llm_evals.config import DEFAULT_JUDGE_MODEL
 
 # ── shared identifiers and enums ─────────────────────────────────────────────
 
@@ -462,8 +463,6 @@ class CardSelection(_Strict):
     overrides: CardOverrides = Field(default_factory=CardOverrides)
 
 
-#: The study judge when a study names none: the current Claude Haiku.
-DEFAULT_JUDGE_MODEL = "claude-haiku-5-5"
 JudgeThinking = Literal["disabled", "model_default"]
 
 #: Claude model ids that name one model for good. Anthropic publishes these

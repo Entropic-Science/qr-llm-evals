@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import threading
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,7 @@ import pytest
 
 import run_check_helpers as h
 from qr_llm_evals.api.registry import LiveRun
+from qr_llm_evals.api.usage import UsageRecorder
 from qr_llm_evals.cards import arm_roles
 from qr_llm_evals.cards import result_checks as rc
 from qr_llm_evals.keys.secrets import SecretBag
@@ -435,6 +437,7 @@ def test_the_registry_answers_the_runners_refusal_and_starts_no_thread(tmp_path:
             sink=sink,
             started=False,
             runner_config=RunnerConfig(
+                priority=0,
                 vllm_origin="http://stub",
                 max_inflight=limit,
                 repo_root=h.FIXTURES,
@@ -474,3 +477,17 @@ def test_a_run_is_not_at_rest_while_a_reply_is_on_its_way(tmp_path: Path) -> Non
     finally:
         release.set()
         live._thread.join(10)
+
+
+def test_a_pause_after_generation_is_refused_and_the_quota_does_not_pause(tmp_path: Path) -> None:
+    """The judge and group phases send nothing to the engine, so a pause would do nothing."""
+    live = LiveRun(h.run_store(tmp_path, h.study()), SecretBag(), queue_size=10)
+    live.set_state("running")
+    live.control.end_generation()
+    with pytest.raises(RunControlError, match="has finished generating and is judging"):
+        live.pause()
+    # The quota's pause spends no engine tokens to save either: it leaves the run alone.
+    registry = type("Registry", (), {"get": staticmethod(lambda run_id: live)})()
+    recorder = UsageRecorder(None, None, None, registry, lambda: datetime.now(UTC))  # type: ignore[arg-type]
+    assert recorder._pause("any") is False
+    assert live.control.paused is False

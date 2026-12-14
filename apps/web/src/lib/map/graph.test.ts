@@ -167,7 +167,7 @@ describe("study graph: the template", () => {
 
   it("draws the Holm family, the gates of the lane and the completeness gate", () => {
     expect(node(graph, "family")).toMatchObject({ kind: "family", station: "tests", lane: null, label: "Holm correction", sub: "m = 3 · α 0.05 · power 80%", ghost: null });
-    expect(node(graph, `gate:neg:${LANE}`)).toMatchObject({ kind: "gate", station: "gates", lane: LANE, sub: "3 pairs of replicate arms must not differ" });
+    expect(node(graph, `gate:neg:${LANE}`)).toMatchObject({ kind: "gate", station: "gates", lane: LANE, sub: "3 pairs of replicate arms, reported" });
     expect(node(graph, `gate:pos:${LANE}`)).toMatchObject({ kind: "gate", lane: LANE, sub: "none", ghost: "No positive control is set." });
     expect(node(graph, "gate:completeness")).toMatchObject({ kind: "gate", lane: null, sub: "≥ 90% of the planned pairs" });
   });
@@ -183,7 +183,7 @@ describe("study graph: the template", () => {
     expect(probe.effect).toMatchObject({ label: "Effect", reachable: true, reason: null });
     expect(probe.effect_within_margin).toMatchObject({ reachable: true });
     expect(probe.equivalent).toMatchObject({ label: "Equivalent", reachable: false, why: "equivalence_not_claimed", reason: "The study registered no equivalence claim." });
-    expect(probe.invalid!.rules).toHaveLength(2);
+    expect(probe.invalid!.rules).toHaveLength(1);
     expect(stamps("verdict:H1").effect_within_margin).toMatchObject({ reachable: false, reason: "This test has no equivalence margin." });
     expect(node(graph, "verdict:H3").sub).toBe("effect · effect within margin · inconclusive");
     expect(node(graph, "verdict:H3").facts.design).toEqual(["Equivalent: unreachable. The study registered no equivalence claim."]);
@@ -407,7 +407,7 @@ describe("study graph: two comparisons", () => {
     expect(inLane(OTHER_LANE, "control_deck")).toEqual([`deck:${OTHER_LANE}`]);
     expect(inLane(OTHER_LANE, "gate")).toEqual([`gate:neg:${OTHER_LANE}`, `gate:pos:${OTHER_LANE}`]);
     expect(inLane(OTHER_LANE, "verdict")).toEqual(["verdict:H2", "verdict:H4", "verdict:H6"]);
-    expect(node(graph, `gate:neg:${OTHER_LANE}`).sub).toBe("1 pair of replicate arms must not differ");
+    expect(node(graph, `gate:neg:${OTHER_LANE}`).sub).toBe("1 pair of replicate arms, reported");
     expect(node(graph, "family").sub).toBe("m = 6 · α 0.05 · power 80%");
   });
 
@@ -1039,8 +1039,8 @@ describe("study graph: what the design says of sample sizes and controls", () =>
     expect(floor).toBe(5);
     expect(test.facts.detail).toContain("The check of replicate arms can fail from 5 prompts on; the study plans 30.");
     const gate = node(graph, `gate:neg:${LANE}`);
-    expect(gate.sub).toBe("3 pairs of replicate arms must not differ");
-    expect(gate.facts.design).toEqual(["One check for each hypothesis: the largest gap between two arms of one source. If it finds a difference, is missing, or could not have failed, no conclusion is drawn in this comparison."]);
+    expect(gate.sub).toBe("3 pairs of replicate arms, reported");
+    expect(gate.facts.design).toEqual(["One check for each hypothesis: the largest gap between two arms of one source. It is reported beside the verdict, passed or not, and does not change it."]);
     expect(gate.facts.detail).toContain("H3: the control can fail from 5 prompts on; the study plans 30.");
     // A pooled test has no such floor.
     expect(node(graph, "test:H1").facts.detail.join(" ")).not.toContain("check of replicate arms");
@@ -1048,24 +1048,21 @@ describe("study graph: what the design says of sample sizes and controls", () =>
 
   it("shows a control that is not certain to be able to fail on the eval, the test, the gate and the verdict", () => {
     const { graph, problems } = build(fixtureCase("control_below_floor").config);
-    const sentence = "With 4 prompts it is not certain that the check of replicate arms can fail, so the analysis does not count it as passed: it is asked for at least 5. H3 could only come out invalid.";
+    const sentence = "With 4 prompts it is not certain that the check of replicate arms of H3 can fail, so the report marks it as one that could not have failed: it is asked for at least 5. The check decides no verdict.";
     expect(problems.map((problem) => [problem.code, problem.nodeId])).toContainEqual(["design.control_below_floor", "card:self_referential_probe"]);
-    expect(node(graph, "card:self_referential_probe")).toMatchObject({ severity: "error", state: "insufficient" });
+    expect(node(graph, "card:self_referential_probe")).toMatchObject({ severity: "warning", state: "insufficient" });
     expect(node(graph, "test:H3").facts.detail).toContain(sentence);
     const gate = node(graph, `gate:neg:${LANE}`);
     expect(gate.sub).toBe("not counted as passed for H3");
     // Below the floor a pair that differs as much as it can often still fails (cards/power.py), so no text says it cannot.
     expect(JSON.stringify(graph)).not.toMatch(/cannot fail|able to fail/);
     expect(gate.facts.design).toContain(sentence);
+    // Decision matrix version 3: the check rules no verdict out, and no row of the matrix reads it.
     const verdict = node(graph, "verdict:H3");
-    expect(verdict.sub).toBe("no finding within reach");
-    expect(verdict.facts.story).toBe("H3 can only end as invalid or unavailable as configured.");
     const stamps = verdict.ref.type === "verdict" ? verdict.ref.stamps : [];
-    expect(stamps.filter((stamp) => stamp.why === "control_cannot_fail").map((stamp) => stamp.verdict)).toEqual(["effect", "effect_within_margin", "inconclusive"]);
-    expect(stamps.find((stamp) => stamp.verdict === "effect")!.reason).toBe("Fewer prompts than the check of replicate arms is asked for, so the hypothesis is invalid.");
-    expect(stamps.filter((stamp) => stamp.reachable).map((stamp) => stamp.verdict)).toEqual(["invalid", "unavailable"]);
-    // The rule that makes it invalid is the third row of the decision matrix.
-    expect(stamps.find((stamp) => stamp.verdict === "invalid")!.rules).toContain("The check of replicate arms is missing, finds a difference after Holm correction, or could not have failed.");
+    expect(stamps.some((stamp) => stamp.why === "control_cannot_fail")).toBe(false);
+    expect(stamps.find((stamp) => stamp.verdict === "effect")!.reachable).toBe(true);
+    expect(stamps.find((stamp) => stamp.verdict === "invalid")!.rules).toEqual(["Fewer than 90% of the planned pairs were analysed."]);
   });
 
   it("says on the positive-control gate how far the biased arm has to move each outcome, as the warning does", () => {

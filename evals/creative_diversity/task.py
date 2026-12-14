@@ -95,9 +95,6 @@ def _self_bleu(tokenised: Sequence[Sequence[str]]) -> float | None:
 
 
 def _texts(sample: Mapping[str, Any]) -> list[str] | None:
-    texts = sample.get("texts")
-    if isinstance(texts, Sequence) and not isinstance(texts, str | bytes):
-        return [str(text) for text in texts]
     samples = sample.get("samples")
     if isinstance(samples, Sequence) and not isinstance(samples, str | bytes):
         return [

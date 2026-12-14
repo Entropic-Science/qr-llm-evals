@@ -2,19 +2,28 @@ name: locks
 
 # Installs every lock file the box installs, on a clean machine and with the script the
 # deploy uses, whenever one of them changes. The pins are for Linux and Python 3.11, so
-# nothing else can show that they install.
+# nothing else can show that they install. The second job runs the tests that skip
+# without an extra (pytest.importorskip), which the gate's tests row never runs.
 on:
   pull_request:
     paths:
       - "requirements*.lock"
       - "scripts/install-extras.sh"
       - ".github/workflows/locks.yml"
+      - "evals/**"
+      - "backend/src/qr_llm_evals/inspect_bridge/**"
+      - "backend/src/qr_llm_evals/assets/**"
+      - "studies/thesis_prompt_or_physics/**"
   push:
     branches: [main]
     paths:
       - "requirements*.lock"
       - "scripts/install-extras.sh"
       - ".github/workflows/locks.yml"
+      - "evals/**"
+      - "backend/src/qr_llm_evals/inspect_bridge/**"
+      - "backend/src/qr_llm_evals/assets/**"
+      - "studies/thesis_prompt_or_physics/**"
 
 permissions:
   contents: read
@@ -51,10 +60,8 @@ jobs:
               "torch",
               "transformers",
               "sentence_transformers",
-              "vendi_score",
               "model_equality_testing.algorithm",
               "pyarrow",
-              "statsmodels",
               "matplotlib",
               "nltk",
           ):
@@ -63,3 +70,28 @@ jobs:
 
           assert not torch.cuda.is_available() and torch.__version__.endswith("+cpu")
           PY
+
+  extras-tests:
+    name: the tests that need an extra
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Install the dev tools and every extra
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --require-hashes -r requirements-dev.lock
+          bash scripts/install-extras.sh .venv/bin/python .
+          .venv/bin/python -m pip install --no-deps -e .
+          .venv/bin/python -m pip check
+      - name: Run them, and fail on a skip of a missing extra
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          files=$(grep -rl "importorskip" backend/tests --include="test_*.py")
+          .venv/bin/python -m pytest -rs $files | tee pytest.out
+          # darkbench's upstream package is in no extra, so its comparison skips everywhere (an open
+          # point of the audit's closing note); every other skip of a missing module fails the job.
+          ! grep -E "SKIPPED.*(could not import|No module named)" pytest.out | grep -v "test_eval_darkbench.py"

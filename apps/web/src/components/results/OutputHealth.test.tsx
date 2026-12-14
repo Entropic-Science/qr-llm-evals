@@ -208,7 +208,7 @@ describe("OutputHealth", () => {
     expect(within(section).queryByRole("table")).not.toBeInTheDocument();
     expect(section).toHaveTextContent("No sample of this run is stored yet.");
     expect(section).toHaveTextContent("No check stopped this run.");
-    expect(within(within(section).getByRole("list", { name: "Cautions" })).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["The run is in the state ready, not complete: the counts describe what is stored so far."]);
+    expect(within(within(section).getByRole("list", { name: "Cautions" })).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["The run is in the state created, not complete: the counts describe what is stored so far."]);
   });
 
   it("says so when a checked run has no caution", () => {

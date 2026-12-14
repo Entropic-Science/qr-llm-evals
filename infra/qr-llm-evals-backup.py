@@ -11,8 +11,14 @@ from running:
 ``accounts``     ``accounts.sqlite`` (accounts, sessions, quotas, usage ledger),
                  taken with SQLite's online backup API so the running service
                  is not stopped, and checked with ``PRAGMA integrity_check``.
-``etc``          ``/etc/qr-llm-evals`` and ``/etc/qr-llm-api`` (environment
-                 files, tunnel tokens, key digests, the mail password).
+``accounts-pilot``  the same of the pilot instance, when it has one.
+``qbert0g``      the entropy server's key database (``qbert0g.db``), the same way.
+``etc``          ``/etc/qr-llm-evals``, ``/etc/qr-llm-api``, ``/etc/qr-server`` and
+                 ``/etc/qbert0g`` (environment files, tunnel tokens, key digests,
+                 the mail password, the engine's and the entropy server's settings).
+``provenance``   the entropy server's provenance log (``/var/lib/qbert0g/provenance.jsonl``
+                 and its rotated files), which says which device served each draw.
+                 Copied like the run artifacts: appended, never cut.
 ``runs``         the run artifacts under ``studies/`` and ``_quarantine/`` of
                  the service's data root: samples, token records, judge rows.
 ``runs-pilot``   the same of the pilot instance's data root.
@@ -63,8 +69,17 @@ from pathlib import Path
 
 DEST = Path("/var/backups/qr-llm-evals")
 ACCOUNTS = Path("/var/lib/qr-llm-evals/accounts.sqlite")
+#: SQLite databases taken with the online backup API, by the prefix of their copies.
+#: One that is not there is skipped (the pilot instance exists only on a box that ran one).
+DATABASES: dict[str, Path] = {
+    "accounts-pilot": Path("/var/lib/qr-llm-evals-pilot/data/accounts.sqlite"),
+    "qbert0g": Path("/var/lib/qbert0g/qbert0g.db"),
+}
 ETC_ROOT = Path("/etc")
-ETC_DIRS: tuple[str, ...] = ("qr-llm-evals", "qr-llm-api")
+ETC_DIRS: tuple[str, ...] = ("qr-llm-evals", "qr-llm-api", "qr-server", "qbert0g")
+#: The entropy server's folder and the start of the names of its provenance log files.
+QBERT0G_DATA = Path("/var/lib/qbert0g")
+PROVENANCE_PREFIX = "provenance."
 #: Folder of the copy under ``DEST`` -> the data root it copies. A root that is
 #: not there is skipped: the pilot instance exists only on a box that ran one.
 DATA_ROOTS: dict[str, Path] = {
@@ -202,7 +217,9 @@ def copy_file(
     os.replace(part, copy)
 
 
-def copy_tree(live: Path, copy: Path, kept: Path, *, volume: Path, floor: int) -> Tally:
+def copy_tree(
+    live: Path, copy: Path, kept: Path, *, volume: Path, floor: int, prefix: str = ""
+) -> Tally:
     """Copy every file under ``live`` into ``copy``. A file that fails is recorded and the
     rest still runs; only a full disk ends the tree, because every later file would fail too."""
     tally = Tally()
@@ -223,7 +240,7 @@ def copy_tree(live: Path, copy: Path, kept: Path, *, volume: Path, floor: int) -
         folders.sort()
         inside = Path(folder).relative_to(live)
         for name in sorted(names):
-            if name.endswith(TEMPORARY):
+            if name.endswith(TEMPORARY) or not name.startswith(prefix):
                 continue
             source = Path(folder) / name
             try:
@@ -238,8 +255,8 @@ def copy_tree(live: Path, copy: Path, kept: Path, *, volume: Path, floor: int) -
     return tally
 
 
-def backup_tree(live: Path, copy: Path, kept: Path) -> str:
-    tally = copy_tree(live, copy, kept, volume=DEST, floor=MIN_FREE_BYTES)
+def backup_tree(live: Path, copy: Path, kept: Path, prefix: str = "") -> str:
+    tally = copy_tree(live, copy, kept, volume=DEST, floor=MIN_FREE_BYTES, prefix=prefix)
     if tally.errors:
         shown = "; ".join(tally.errors[:20])
         raise RuntimeError(f"{len(tally.errors)} files could not be copied ({shown}); {tally.line}")
@@ -254,10 +271,10 @@ def _point(link: Path, name: str) -> None:
     os.replace(fresh, link)
 
 
-def backup_accounts(source: Path, dest: Path, stamp: str) -> str:
+def backup_accounts(source: Path, dest: Path, stamp: str, kind: str = "accounts") -> str:
     if not source.is_file():
         return f"{source} is not there; nothing to copy"
-    out = dest / f"accounts-{stamp}.sqlite"
+    out = dest / f"{kind}-{stamp}.sqlite"
     live = sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True)
     copy = sqlite3.connect(out)
     try:
@@ -269,7 +286,7 @@ def backup_accounts(source: Path, dest: Path, stamp: str) -> str:
         live.close()
     if verdict != "ok":
         raise RuntimeError(f"integrity_check of {out.name} failed: {verdict}")
-    _point(dest / "accounts-latest.sqlite", out.name)
+    _point(dest / f"{kind}-latest.sqlite", out.name)
     return out.name
 
 
@@ -290,7 +307,8 @@ def prune(dest: Path, keep: int) -> str:
     """Remove all but the newest ``keep`` accounts and ``etc`` files. Backups only: the
     live data and the copy of the run artifacts are never touched."""
     removed = 0
-    for pattern in ("accounts-2*.sqlite", "etc-2*.tgz"):
+    kinds = ("accounts", *DATABASES)
+    for pattern in (*(f"{kind}-2*.sqlite" for kind in kinds), "etc-2*.tgz"):
         # The stamp in the name sorts by time.
         for old in sorted(dest.glob(pattern), reverse=True)[keep:]:
             if old.is_file() and not old.is_symlink():
@@ -313,6 +331,8 @@ def main() -> int:
             print(f"{name}: FAILED: {type(err).__name__}: {err}", file=sys.stderr, flush=True)
 
     part("accounts", lambda: backup_accounts(ACCOUNTS, DEST, stamp))
+    for kind, source in DATABASES.items():
+        part(kind, partial(backup_accounts, source, DEST, stamp, kind))
     part("etc", lambda: backup_etc(ETC_ROOT, ETC_DIRS, DEST, stamp))
     trees = [
         (
@@ -335,6 +355,17 @@ def main() -> int:
     for name, live, copy, kept in trees:
         if live.is_dir():
             part(name, partial(backup_tree, live, copy, kept))
+    if QBERT0G_DATA.is_dir():
+        part(
+            "provenance",
+            partial(
+                backup_tree,
+                QBERT0G_DATA,
+                DEST / "provenance",
+                DEST / f"provenance-changed-{stamp}",
+                PROVENANCE_PREFIX,
+            ),
+        )
     part("prune", lambda: prune(DEST, KEEP))
     if failed:
         print(f"backup FAILED ({', '.join(failed)}): {stamp}", file=sys.stderr)

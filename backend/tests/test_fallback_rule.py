@@ -29,7 +29,7 @@ from qr_llm_evals.store.frames import iter_token_rows
 from qr_llm_evals.store.health import summarise
 from qr_llm_evals.store.paths import SET_ASIDE_DIR
 from runner_helpers import designed_study
-from stub_engine import StubEngine
+from stub_engine import StubEngine, ref_of
 
 QUANTUM_ARM = "qrng_a"
 CONTROL_ARM = "prng_uniform_1"
@@ -53,6 +53,7 @@ def _orchestrator(rs: RunStore, config: StudyConfig, engine: StubEngine, **kwarg
         {h.CARD: the_card},
         engine,
         runner_config=RunnerConfig(
+            priority=0,
             vllm_origin="http://stub",
             max_inflight=4,
             repo_root=h.FIXTURES,
@@ -80,7 +81,7 @@ def _set_aside(rs: RunStore, arm_id: str) -> list[dict[str, Any]]:
 
 
 def _sent(engine: StubEngine) -> list[str]:
-    return [str(body["request_id"]) for body in engine.requests]
+    return [ref_of(body) for body in engine.requests]
 
 
 # ── the rule ─────────────────────────────────────────────────────────────────
@@ -156,7 +157,7 @@ def test_a_reply_over_the_share_is_set_aside_and_generated_again_on_its_arm_alon
     # Every reader of the sample's own files finds exactly one reply, the new one.
     rows = [row for row in rs.generations(QUANTUM_ARM, h.CARD) if row.sample_ref == ref]
     (row,) = rows
-    assert row.attempt == 2 and row.set_aside is None and row.request_id == f"{ref}@2"
+    assert row.attempt == 2 and row.set_aside is None and row.request_id == f"{rs.run_id}:{ref}@2"
     assert row.provenance.quantum is True and row.provenance.fallback_share is None
     tokens = [t for t in rs.iter_tier0_rows(QUANTUM_ARM, h.CARD) if t["sample_ref"] == ref]
     assert len(tokens) == 6 and not any(t["is_fallback"] for t in tokens)
@@ -233,7 +234,7 @@ def test_a_control_reply_is_generated_again_with_its_registered_seed(tmp_path: P
     assert _orchestrator(rs, config, engine).run().state == "complete"
 
     first, second = (
-        next(body for body in engine.requests if body["request_id"] == request_id)
+        next(body for body in engine.requests if ref_of(body) == request_id)
         for request_id in (ref, f"{ref}@2")
     )
     seed = first["vllm_xargs"]["qr_seed"]

@@ -487,18 +487,21 @@ def token_log_xargs(request_id: str) -> dict[str, Any]:
     return {"qr_token_log": True, "qr_request_id": request_id}  # nosec B105 - flags, no secret
 
 
-def attempt_request_id(sample_ref: str, attempt: int) -> str:
+def attempt_request_id(sample_ref: str, attempt: int, *, run_id: str) -> str:
     """The request id of a sample's ``attempt``-th completed reply, counted from 1.
 
-    The first is the sample's join key, as it always was. A reply generated
-    in place of one the fallback rule set aside gets the key with ``@`` and
-    its number: the engine writes its token log to a file of its own, so the
-    records of the reply before stay where they are, and the harness cannot
-    take them for this reply's. The join key of the stored rows is unchanged.
+    ``<run_id>:<sample_ref>`` for the first. The engine names the reply's token
+    log after it, so no run reads a log another run left under the same sample
+    ref (two studies share arm ids, and old logs are never cleaned; AUDIT-2
+    A2-010). A reply generated in place of one the fallback rule set aside gets
+    ``@`` and its number: its token log is a file of its own, so the records of
+    the reply before stay where they are, and the harness cannot take them for
+    this reply's. The join key of the stored rows is the sample ref alone.
     """
     if attempt < 1:
         raise ValueError(f"attempt must be >= 1, got {attempt}")
-    return sample_ref if attempt == 1 else f"{sample_ref}@{attempt}"
+    ref = sample_ref if attempt == 1 else f"{sample_ref}@{attempt}"
+    return f"{run_id}:{ref}"
 
 
 def reply_id_xargs(request_id: str) -> dict[str, Any]:

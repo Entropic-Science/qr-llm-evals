@@ -102,7 +102,7 @@ def run_approvals(state: AppState, actor: Actor | None, run: Run) -> list[RunApp
     rows: list[RunApproval] = []
     for action in APPROVAL_ACTIONS:
         # A start is asked about only while the run can be started: it reads the estimate.
-        if action == "start" and run.state not in ("created", "ready"):
+        if action == "start" and run.state != "created":
             needed_at_all = False
         else:
             needed_at_all = needs_approval(state, run, action)

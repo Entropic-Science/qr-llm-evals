@@ -56,6 +56,8 @@ export interface Contracts {
   SignupRequest: SignupRequest;
   LoginRequest: LoginRequest;
   LinkKeyRequest: LinkKeyRequest;
+  PasswordChangeRequest: PasswordChangeRequest;
+  AdminPasswordReset: AdminPasswordReset;
   UserView: UserView;
   AuthResponse: AuthResponse;
   UsageResponse: UsageResponse;
@@ -626,15 +628,7 @@ export interface Run {
   run_id: string;
   study_id: string;
   kind: "pilot" | "full";
-  state?:
-    | "created"
-    | "ready"
-    | "running"
-    | "paused"
-    | "needs_keys"
-    | "analysing"
-    | "complete"
-    | "aborted";
+  state?: "created" | "running" | "paused" | "needs_keys" | "analysing" | "complete" | "aborted";
   created_at: string;
   prereg_hash?: string | null;
   config_hash: string;
@@ -918,6 +912,14 @@ export interface EngineSettings {
    * The priority this backend sends research with (QR_EVALS_PRIORITY).
    */
   priority?: number | null;
+  /**
+   * The engine's context length (vLLM GET /v1/models, max_model_len).
+   */
+  max_model_len?: number | null;
+  /**
+   * The study's largest token limit plus the prompt allowance.
+   */
+  largest_request_tokens?: number | null;
 }
 /**
  * The engine's KV cache against a study's worst case (engine sharing, item 3).
@@ -1095,7 +1097,7 @@ export interface GenerationRow {
   qr_seed?: number | null;
   request_id: string;
   /**
-   * The freezes of the reply, from the freeze rows of its token log. Absent when there was none.
+   * No longer written: qr-sampler's freeze of research replies is archived. On a row of an earlier run, the freezes of the reply from the freeze rows of its token log. Read so that such a row still loads.
    */
   freezes?: Freezes | null;
   /**
@@ -1107,7 +1109,7 @@ export interface GenerationRow {
    */
   card_wait_ms?: number | null;
   /**
-   * Which of the sample's completed replies this is, counted from 1, under the fallback rule (cards/result_checks.py). Written on every reply that was set aside and on a reply generated in place of one; absent on a sample's first reply that was kept, and on every row written before the rule.
+   * Which of the sample's completed replies this is, counted from 1, under the fallback rule (cards/result_checks/). Written on every reply that was set aside and on a reply generated in place of one; absent on a sample's first reply that was kept, and on every row written before the rule.
    */
   attempt?: number | null;
   /**
@@ -1619,7 +1621,7 @@ export interface Contrast {
  */
 export interface PlanDesign {
   version?: 1;
-  matrix_version?: 2;
+  matrix_version?: 2 | 3;
   claim: string;
   alpha: number;
   power?: number;
@@ -1971,15 +1973,7 @@ export interface PublicRun {
   run_id: string;
   study_id: string;
   kind: "pilot" | "full";
-  state?:
-    | "created"
-    | "ready"
-    | "running"
-    | "paused"
-    | "needs_keys"
-    | "analysing"
-    | "complete"
-    | "aborted";
+  state?: "created" | "running" | "paused" | "needs_keys" | "analysing" | "complete" | "aborted";
   created_at: string;
   prereg_hash?: string | null;
   config_hash: string;
@@ -2392,6 +2386,25 @@ export interface LinkKeyRequest {
   api_key: string;
 }
 /**
+ * A new password for the signed-in account, given with the one it replaces.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "PasswordChangeRequest".
+ */
+export interface PasswordChangeRequest {
+  current_password: string;
+  new_password: string;
+}
+/**
+ * A password an admin sets for an account; it ends every session of the account.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "AdminPasswordReset".
+ */
+export interface AdminPasswordReset {
+  password: string;
+}
+/**
  * What the API says about an account. No password hash, no key, no key digest.
  *
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -2751,7 +2764,7 @@ export interface CardItem {
 export interface DecisionsTable {
   schema_version?: 2;
   precision: number;
-  matrix_version?: 2;
+  matrix_version?: 2 | 3;
   confirmatory: boolean;
   non_confirmatory_reason: ("pilot_run" | "not_first_full_run" | "partial_run") | null;
   claim: string;
@@ -2832,6 +2845,7 @@ export interface NegativeControl {
   p_adjusted?: number | null;
   can_fail?: boolean;
   gaps?: ReplicateGap[];
+  gate?: boolean;
 }
 /**
  * Two arms that should be replicates of one another, and how far apart they came out.
@@ -2913,16 +2927,7 @@ export interface HealthSummary {
    * The run's state; `other` when run.json holds a state this harness does not know.
    */
   state:
-    | (
-        | "created"
-        | "ready"
-        | "running"
-        | "paused"
-        | "needs_keys"
-        | "analysing"
-        | "complete"
-        | "aborted"
-      )
+    | ("created" | "running" | "paused" | "needs_keys" | "analysing" | "complete" | "aborted")
     | "other";
   /**
    * Version of the result checks the run started under.

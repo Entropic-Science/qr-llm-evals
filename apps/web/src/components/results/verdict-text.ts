@@ -107,7 +107,8 @@ function replicatePairs(count: number): string {
 }
 
 /**
- * The negative-control gate of one hypothesis, in words.
+ * The negative control of one hypothesis, in words: a gate under decision matrix version 2, a check that
+ * is reported and decides nothing under version 3 (`negative_control.gate`).
  *
  * The control is one check for each hypothesis: arms that ran the same pipeline on the same source (two seeds
  * of a control, two quantum arms) must not differ by more than chance. The table holds whether it passed, how
@@ -117,6 +118,18 @@ function replicatePairs(count: number): string {
  * sentence here states what the row settles, and says so where rounding leaves it open.
  */
 export function negativeControlText(
+  row: Pick<DecisionRow, "negative_control" | "reason">,
+  table: Pick<DecisionsTable, "alpha" | "precision">,
+): { passed: boolean; text: string } {
+  const { passed, text } = checkText(row, table);
+  // Decision matrix version 3: the check is reported beside the verdict and no row reads it.
+  return row.negative_control.gate === false ? { passed, text: `${text} ${NOT_A_GATE_TEXT}` } : { passed, text };
+}
+
+/** What a check of a version-3 plan adds: it does not change the verdict. */
+export const NOT_A_GATE_TEXT = "The check is reported beside the verdict and does not change it.";
+
+function checkText(
   row: Pick<DecisionRow, "negative_control" | "reason">,
   table: Pick<DecisionsTable, "alpha" | "precision">,
 ): { passed: boolean; text: string } {

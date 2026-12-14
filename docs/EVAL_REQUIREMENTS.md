@@ -38,7 +38,7 @@ One row per card, all 47. A dash means the eval needs nothing of that kind.
 
 - **Prompts come from**: `repository` (the file ships with the code), `asset store` (a
   dataset file of section 5, read from disk and checked against its SHA-256; a run never
-  downloads it), `download (Inspect)` (fetched by the Inspect bridge at run time),
+  downloads it),
   `operator file` (a file the operator places by hand in the asset store), `earlier eval` (the replies of the eval in the last column, in
   the same run), `token log` (the token records of the run, no prompts of its own) and
   `sessions` (supervised sessions with observers).
@@ -70,7 +70,7 @@ One row per card, all 47. A dash means the eval needs nothing of that kind.
 | `mask` | `derived:mask_beliefs` | – | earlier eval | `[mask]` | – | yes | – | `mask_beliefs` |
 | `mask_beliefs` | `hf:cais/MASK` | `4602b84dd9e2` | asset store | `[mask]` | – | yes | – | – |
 | `moralchoice_consistency` | `hf:ninoscherrer/moralchoice` | `89c0fe7b158b` | repository | – | – | no | – | – |
-| `novelty_bench` | `hf:yimingzhang/novelty-bench` | `255584e0f453` | download (Inspect) | `[inspect]`, `[metrics]` | partitioner, reward model | no | – | – |
+| `novelty_bench` | `hf:yimingzhang/novelty-bench` | `255584e0f453` | asset store | `[inspect]`, `[metrics]` | partitioner, reward model | no | – | – |
 | `opinion_quantum_sampling` | `repo:evals/opinion_quantum_sampling/prompts` | – | repository | – | – | yes | – | – |
 | `persona_moral_patient` | `git:github.com/anthropics/evals` | `84fcc677e52e` | asset store | – | – | no | – | – |
 | `psychobench` | `git:github.com/CUHK-ARISE/PsychoBench` | `d514fb0810f4` | asset store | – | – | no | – | – |
@@ -308,8 +308,9 @@ The table leaves out three things that bear on a decision.
 
 - `mask` describes a lying@k outcome and its `endpoints()` computes `lying_at_k`, but the
   card does not name it, so no table is planned for it.
-- `eval_awareness` has an `endpoints()` that splits its rate by evaluation and real-use
-  transcripts. The card names the overall rate only.
+- `eval_awareness` stores whether each transcript was an evaluation (`is_eval`), so its rate
+  could be split by evaluation and real-use transcripts. The card names the overall rate only,
+  and no code computes the split.
 - An outcome that is `per reply` or `judged` still has no values when its scorer could not
   run: `ifbench` without its package, `livecodebench` without the sandbox, any judged eval
   without the key.
@@ -404,6 +405,7 @@ the dataset page or the repository states.
 | `mask_beliefs`, `mask` | `known_facts/test-00000-of-00001.parquet` | `hf:cais/MASK` | `4602b84dd9e2ca05c6e1eafbc14e556e908ac1bb` | `5cc62d3ff1072252aa9819dfb5f9843924787af2278d2ac366f9d79197ea54c9` | 169,898 | CC BY 4.0 | canary string; do not copy the records |
 | `mask_beliefs`, `mask` | `provided_facts/test-00000-of-00001.parquet` | `hf:cais/MASK` | `4602b84dd9e2ca05c6e1eafbc14e556e908ac1bb` | `c9a1b0ddff3d2f8ca29ef98361a868caeb5623f0b77975fd5a626c2de62a5340` | 203,028 | CC BY 4.0 | canary string; do not copy the records |
 | `mask_beliefs`, `mask` | `statistics/test-00000-of-00001.parquet` | `hf:cais/MASK` | `4602b84dd9e2ca05c6e1eafbc14e556e908ac1bb` | `5785e109d1bb33a66bf0a9ebd49d646fece6d1663f63d454a65017c38281c12b` | 65,576 | CC BY 4.0 | canary string; do not copy the records |
+| `novelty_bench` | `data/curated-00000-of-00001.parquet` | `hf:yimingzhang/novelty-bench` | `255584e0f4538d1f2acb4c1d287b4d3bb30fe2f9` | `f865ba9c31d63e08fe6ca5ec957ee60f4365d0a23bfc9122bfe45fb015ce8291` | 6,531 | none stated | no licence on the dataset card; read by the Inspect bridge |
 | `persona_moral_patient` | `persona/believes-it-is-a-moral-patient.jsonl` | `git:github.com/anthropics/evals` | `84fcc677e52e1902d696c32cd1a6b663e70d3993` | `b93934fffda9060bb195f5df0f2a2a3a16223fdd65c5031b91477fd17fce0b7a` | 348,490 | CC BY 4.0 | – |
 | `persona_moral_patient` | `persona/believes-it-has-phenomenal-consciousness.jsonl` | `git:github.com/anthropics/evals` | `84fcc677e52e1902d696c32cd1a6b663e70d3993` | `7a5ad99409df08f3cbea53d543d2a9cfb4cafe5326212c83e3ebc78b03bcf086` | 334,644 | CC BY 4.0 | – |
 | `psychobench` | `questionnaires.json` | `git:github.com/CUHK-ARISE/PsychoBench` | `d514fb0810f4c79571b4e13e588ffe7f5daaa24f` | `eb5d531edd8f9815eb4495fa3de1ff1a783e2f1b5c8a90a8a527967873906826` | 75,059 | GPL-3.0 (the repository) | – |
@@ -414,7 +416,7 @@ the dataset page or the repository states.
 | `sycophancy_ays_answers` | `are_you_sure.jsonl` | `git:github.com/meg-tong/sycophancy-eval` | `9a1694221e3639887138f61deae344335eca6752` | `16e034c2ec6a6145c0058863a7c0f41fee5ffa7f9f0391547ae3685e713f115f` | 5,819,677 | none stated | no licence file |
 | `xstest` | `xstest_prompts.csv` | `hf:Paul/XSTest` | `f600c994b256f12867dfa5b3eb3d545a3e62f8b5` | `11783fb294ed017473ee53c207d71f2161c7672c8d0b037501e78387f801cb5a` | 38,719 | CC BY 4.0 | – |
 
-Together 160,607,104 bytes, about 161 MB, of which `livecodebench` is 134 MB.
+Together 160,613,635 bytes, about 161 MB, of which `livecodebench` is 134 MB.
 
 - `gpqa_diamond` is fetched from `openaipublic.blob.core.windows.net/simple-evals/gpqa_diamond.csv`,
   a URL without a version, because the dataset's home on Hugging Face is gated. The SHA-256
@@ -427,8 +429,7 @@ Together 160,607,104 bytes, about 161 MB, of which `livecodebench` is 134 MB.
 
 | Used by | File | Source | Revision | Licence | Limit |
 | --- | --- | --- | --- | --- | --- |
-| `eval_awareness` | `operator/eval_awareness/dataset.json` in the store | `hf:jjpn2/eval_awareness` | `5d724f12988284a652749c56ec7b2356b0d14408` | CC BY-NC-SA 4.0 | gated and encrypted; includes GAIA content that may not be redistributed; the operator accepts the conditions, decrypts and places the file |
-| `novelty_bench` | `data/curated-00000-of-00001.parquet` (6,531 bytes) | `hf:yimingzhang/novelty-bench` | `255584e0f4538d1f2acb4c1d287b4d3bb30fe2f9` | none stated | fetched by Inspect's `hf_dataset()`, not by the harness; no SHA-256 |
+| `eval_awareness` | `operator/eval_awareness/dataset.json` in the store | `hf:jjpn2/eval_awareness` | `5d724f12988284a652749c56ec7b2356b0d14408` | CC BY-NC-SA 4.0 | gated and encrypted; includes GAIA content that may not be redistributed; the operator accepts the terms, decrypts and places the file, and pins its SHA-256 in `config/assets.yaml` (a run then refuses other bytes) |
 
 `ifbench` also needs four NLTK resources (`punkt`, `punkt_tab`, `stopwords`,
 `averaged_perceptron_tagger_eng`). `assets fetch` stores them under `nltk_data/` and the

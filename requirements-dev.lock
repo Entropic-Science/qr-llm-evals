@@ -328,7 +328,6 @@ httpx==0.28.1 \
     # via
     #   -c requirements.lock
     #   qr-llm-evals (pyproject.toml)
-    #   respx
 hypothesis==6.168.0 \
     --hash=sha256:046fe4bcfce2a2fa186ba9d96bbb62c25c2f6c2e4071f0783ed6b5cc481d0669 \
     --hash=sha256:076a2096c34448931c3cfeb2eb7a6b843a56ffdce5e4e3a025bfdf8f935666d9 \
@@ -1354,10 +1353,6 @@ pyyaml==6.0.3 \
     #   qr-llm-evals (pyproject.toml)
     #   bandit
     #   uvicorn
-respx==0.23.1 \
-    --hash=sha256:242dcc6ce6b5b9bf621f5870c82a63997e8e82bc7c947f9ffe272b8f3dd5a780 \
-    --hash=sha256:b18004b029935384bccfa6d7d9d74b4ec9af73a081cc28600fffc0447f4b8c1a
-    # via qr-llm-evals (pyproject.toml)
 rich==15.0.0 \
     --hash=sha256:33bd4ef74232fb73fe9279a257718407f169c09b78a87ad3d296f548e27de0bb \
     --hash=sha256:edd07a4824c6b40189fb7ac9bc4c52536e9780fbbfbddf6f1e2502c31b068c36

@@ -12,7 +12,7 @@ disk that fills up. The watchdog is a thread beside the run that looks every
 * the free space on the disk of the data folder.
 
 **The watchdog measures and the Breaker decides.** Every threshold and
-sentence is in the catalogue (``cards/result_checks.py``). The watchdog
+sentence is in the catalogue (``cards/result_checks/``). The watchdog
 hands the Breaker a duration or a number through ``stop``; a rule that
 fires is stored and handled exactly like a stop by a result check: one
 ``Halt``, one ``check.stopped`` event, the run ``paused``. The watchdog

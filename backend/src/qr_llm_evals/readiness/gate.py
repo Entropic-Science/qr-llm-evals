@@ -37,7 +37,7 @@ from typing import Final
 
 from qr_llm_evals.cards.arm_roles import QUANTUM_SOURCE, SERVER_DRAWN
 from qr_llm_evals.models.schema import Arm, StudyConfig
-from qr_llm_evals.readiness.engine_sharing import inflight_above_slots
+from qr_llm_evals.readiness.engine_sharing import context_too_short, inflight_above_slots
 from qr_llm_evals.store.schema import ReadinessReport
 
 #: How old the report a run starts under may be. Older than this, the engine
@@ -87,9 +87,9 @@ def blocking(report: ReadinessReport, study: StudyConfig) -> list[str]:
             f"currently_degraded={str(report.entropy.currently_degraded).lower()}), "
             "so the quantum arm would not be drawn from the quantum device"
         )
-    above = inflight_above_slots(report.engine)
-    if above is not None:
-        reasons.append(above)
+    for refusal in (inflight_above_slots(report.engine), context_too_short(report.engine)):
+        if refusal is not None:
+            reasons.append(refusal)
     return reasons
 
 

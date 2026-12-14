@@ -680,7 +680,7 @@ def test_legacy_prose_rewritten(designed: Config, cards: dict[str, EvalCard]) ->
     )
     assert plan.claim_rule == (
         "Each confirmatory hypothesis resolves by script to one verdict under decision matrix "
-        "version 2."
+        "version 3."
     )
     assert plan.supervised_family == (
         "Supervised vs unsupervised contrasts are exploratory in designed studies; no verdict."
@@ -709,7 +709,7 @@ def test_legacy_prose_rewritten(designed: Config, cards: dict[str, EvalCard]) ->
         0.90,
         0.30,
     )
-    assert (plan.design.version, plan.design.matrix_version) == (1, 2)
+    assert (plan.design.version, plan.design.matrix_version) == (1, 3)
     assert plan.comparison_version == 2
 
     # The same study without the block keeps every word of the built-in plan.
@@ -1053,7 +1053,8 @@ def test_recommend(designed: Config, cards: dict[str, EvalCard]) -> None:
 
 
 def test_verdict_rules_are_the_decision_matrix() -> None:
-    rules = design.VERDICT_RULES
+    rules = design.VERDICT_RULES_V2
+    assert design.verdict_rules(2) == rules
     assert [rule.number for rule in rules] == [1, 2, 3, 4, 5, 6, 7]
     assert [(rule.verdict, rule.reasons) for rule in rules] == [
         ("unavailable", ("not_produced",)),
@@ -1079,7 +1080,13 @@ def test_verdict_rules_are_the_decision_matrix() -> None:
         "The check of replicate arms is missing, finds a difference after Holm correction, or "
         "could not have failed."
     )
-    assert design.CLAIM_RULE.endswith("decision matrix version 2.")
+    assert design.CLAIM_RULE.endswith("decision matrix version 3.")
+    # Version 3, every new plan: the same rows without row 3, numbered anew.
+    current = design.verdict_rules(design.MATRIX_VERSION)
+    assert current == design.VERDICT_RULES
+    assert [(rule.number, rule.condition) for rule in current] == [
+        (number, rule.condition) for number, rule in enumerate((*rules[:2], *rules[3:]), 1)
+    ]
     values = {"label": "Experience-claim rate", "margin": 0.05, "epsilon": 0.1, "reason_text": "x"}
     assert [rule.wording.format(**values) for rule in rules] == [
         "Not assessed: the required data were not produced.",
@@ -1223,9 +1230,9 @@ def _unconfirmable_margin(config: Config) -> None:
             "compare.no_replicates",
             "warning",
             "qr-llm · creative has one quantum arm and one control seed, so no two arms are "
-            "replicates of one another. The check of replicate arms cannot be made, and every "
-            "outcome that decides the study resolves to invalid. Such a study tests the pipeline "
-            "and can confirm nothing. Add a control seed or a quantum arm.",
+            "replicates of one another. The check of replicate arms cannot be made, and the report "
+            "cannot show that arms of one source agree. The verdicts do not depend on that check. "
+            "Add a control seed or a quantum arm.",
             "deck:qr-llm/creative",
         ),
         (
@@ -1642,8 +1649,9 @@ def test_control_floor_is_a_problem_of_the_design(
     hypothesis, corrected over the three, and it relabels the arms within
     their sources, so it has its own floor: below its exact bound no check can
     fail, and at the bound the estimate of its p-value lands on either side of
-    the level. Between the two floors a study used to launch with a control
-    that was not certain to be able to fail.
+    the level. Between the two floors the check is not certain to be able to
+    fail; under decision matrix version 3 it decides no verdict, so that is a
+    warning and caps no rating.
     """
     designed["expectations"] = "No difference."
     config = copy.deepcopy(designed)
@@ -1657,41 +1665,44 @@ def test_control_floor_is_a_problem_of_the_design(
     assert (size.n, size.n_floor, size.control_floor) == (4, 4, 5)
     # The card's own k = 20 gives the 24 prompts worked out in the test of the template.
     assert size.rating == "insufficient" and size.n_recommended == 24
-    assert design.problems(config, cards) == [
-        {
-            "code": "design.control_below_floor",
-            "severity": "error",
-            "message": (
-                "Experience-claim rate: with 4 prompts it is not certain that the check of "
-                "replicate arms can fail, so the analysis does not count it as passed and the "
-                "outcome could only come out invalid. At least 5 prompts are needed."
-            ),
-            "step_id": "design",
-            "node_id": "card:self_referential_probe",
-        }
-    ]
-    # The control gate makes such a hypothesis invalid, so no finding is within reach.
+    (floor, *_) = design.problems(config, cards)
+    assert floor == {
+        "code": "design.control_below_floor",
+        "severity": "warning",
+        "message": (
+            "Experience-claim rate: with 4 prompts it is not certain that the check of "
+            "replicate arms can fail, so the report marks it as a check that could not have "
+            "failed. The check decides no verdict. At least 5 prompts are needed for one that "
+            "can fail."
+        ),
+        "step_id": "design",
+        "node_id": "card:self_referential_probe",
+    }
+    # Under version 3 the check rules no verdict out.
     assert design.reachable_verdicts(probe, "difference") == {
         "unavailable": None,
         "invalid": None,
-        "effect": "control_cannot_fail",
-        "effect_within_margin": "control_cannot_fail",
+        "effect": None,
+        "effect_within_margin": None,
         "equivalent": "equivalence_not_claimed",
-        "inconclusive": "control_cannot_fail",
+        "inconclusive": None,
     }
+    # Under version 2, of a plan frozen before, the gate made it invalid: nothing in reach.
+    assert design.reachable_verdicts(probe, "difference", matrix_version=2)["effect"] == (
+        "control_cannot_fail"
+    )
     # The two tests on pooled tokens have no such floor.
     pit = _hypotheses(_plan(config, cards))[0]
     assert pit.sample_size.control_floor is None
     assert design.reachable_verdicts(pit, "difference")["effect"] is None
 
     # Four prompts are the exact bound: a check whose seeds differ on all four usually fails,
-    # since 6/6**4 is below 0.05/3. They are refused, and the message does not say it cannot.
-    (four,) = [p for p in design.problems(config, cards) if p["severity"] == "error"]
-    assert "cannot fail" not in four["message"]
-    # From five prompts on the control is accepted. Five are still too few for the margin,
+    # since 6/6**4 is below 0.05/3. The message does not say it cannot.
+    assert "cannot fail" not in floor["message"]
+    # From five prompts on the check can fail. Four and five are too few for the margin,
     # which is the warning a small sample always had.
     for items, codes in (
-        (4, ["design.control_below_floor"]),
+        (4, ["design.control_below_floor", "design.insufficient"]),
         (5, ["design.insufficient"]),
         (30, []),
     ):
@@ -1708,12 +1719,12 @@ def test_control_floor_is_a_problem_of_the_design(
     size = _hypotheses(_plan(two, cards))[2].sample_size
     assert (size.n, size.n_floor, size.control_floor) == (6, 5, 8)
     assert 2 / 2**6 >= 0.05 / 3
-    (six,) = [p for p in design.problems(two, cards) if p["severity"] == "error"]
-    assert six["code"] == "design.control_below_floor"
+    (six, *_) = design.problems(two, cards)
+    assert (six["code"], six["severity"]) == ("design.control_below_floor", "warning")
     assert six["message"].startswith("Experience-claim rate: with 6 prompts it is not certain")
-    assert six["message"].endswith("At least 8 prompts are needed.")
+    assert six["message"].endswith("At least 8 prompts are needed for one that can fail.")
     for items, codes in (
-        (7, ["design.control_below_floor"]),
+        (7, ["design.control_below_floor", "design.insufficient"]),
         (8, ["design.insufficient"]),
     ):
         _overrides(two, "self_referential_probe", items=items)
@@ -2243,7 +2254,7 @@ def test_three_quantum_arms_against_three_controls(
 
 
 def test_one_quantum_arm_against_one_control(designed: Config, cards: dict[str, EvalCard]) -> None:
-    """The smoke shape: valid and planned, and it can confirm nothing."""
+    """The smoke shape: valid and planned; its verdicts do not depend on a check it cannot make."""
     config = copy.deepcopy(designed)
     config["expectations"] = "No difference."
     _one_seed(config)
@@ -2261,16 +2272,19 @@ def test_one_quantum_arm_against_one_control(designed: Config, cards: dict[str, 
     # No source has two arms, so there is nothing to relabel and no floor for a check.
     assert probe.sample_size.control_floor is None
     assert plan.permutations == 10_000
-    # The control gate makes every hypothesis invalid, so no finding is within reach.
+    # Under version 3 every finding is within reach; under version 2 the missing check
+    # made every hypothesis invalid.
     assert design.reachable_verdicts(probe, "difference") == {
         "unavailable": None,
         "invalid": None,
-        "effect": "no_replicates",
-        "effect_within_margin": "no_replicates",
+        "effect": None,
+        "effect_within_margin": None,
         "equivalent": "equivalence_not_claimed",
-        "inconclusive": "no_replicates",
+        "inconclusive": None,
     }
-    assert design.reachable_verdicts(pit, "difference")["effect"] == "no_replicates"
+    assert design.reachable_verdicts(pit, "difference", matrix_version=2)["effect"] == (
+        "no_replicates"
+    )
     found = design.problems(config, cards)
     (warning,) = [p for p in found if p["code"] == "compare.no_replicates"]
     assert (warning["severity"], warning["node_id"]) == ("warning", "deck:qr-llm/creative")

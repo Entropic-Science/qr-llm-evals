@@ -102,7 +102,9 @@ def test_defaults_load_from_empty_environment() -> None:
     assert isinstance(s, Settings)
     assert s.vllm_origin == "http://127.0.0.1:8000"
     assert s.key_verify == "file"
-    assert s.max_inflight == 3
+    # The decided values (AUDIT-2 A2-005): an env file without the line runs 12 streams
+    # (6 quantum) with research after every person.
+    assert (s.max_inflight, s.priority) == (12, 100)
     assert s.token_log_dir is None
     assert s.bind_port == 8830
 

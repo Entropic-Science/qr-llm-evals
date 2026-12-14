@@ -149,6 +149,12 @@
     "LinkKeyRequest": {
       "$ref": "#/$defs/LinkKeyRequest"
     },
+    "PasswordChangeRequest": {
+      "$ref": "#/$defs/PasswordChangeRequest"
+    },
+    "AdminPasswordReset": {
+      "$ref": "#/$defs/AdminPasswordReset"
+    },
     "UserView": {
       "$ref": "#/$defs/UserView"
     },
@@ -256,6 +262,8 @@
     "SignupRequest",
     "LoginRequest",
     "LinkKeyRequest",
+    "PasswordChangeRequest",
+    "AdminPasswordReset",
     "UserView",
     "AuthResponse",
     "UsageResponse",
@@ -278,6 +286,23 @@
   ],
   "additionalProperties": false,
   "$defs": {
+    "AdminPasswordReset": {
+      "additionalProperties": false,
+      "description": "A password an admin sets for an account; it ends every session of the account.",
+      "properties": {
+        "password": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Password",
+          "type": "string"
+        }
+      },
+      "required": [
+        "password"
+      ],
+      "title": "AdminPasswordReset",
+      "type": "object"
+    },
     "AdminUserUpdate": {
       "additionalProperties": false,
       "description": "Only the fields present in the body are changed.",
@@ -2241,8 +2266,11 @@
           "type": "integer"
         },
         "matrix_version": {
-          "const": 2,
           "default": 2,
+          "enum": [
+            2,
+            3
+          ],
           "title": "Matrix Version",
           "type": "integer"
         },
@@ -2690,6 +2718,34 @@
           "default": null,
           "description": "The priority this backend sends research with (QR_EVALS_PRIORITY).",
           "title": "Priority"
+        },
+        "max_model_len": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The engine's context length (vLLM GET /v1/models, max_model_len).",
+          "title": "Max Model Len"
+        },
+        "largest_request_tokens": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The study's largest token limit plus the prompt allowance.",
+          "title": "Largest Request Tokens"
         }
       },
       "required": [
@@ -3381,7 +3437,7 @@
             }
           ],
           "default": null,
-          "description": "The freezes of the reply, from the freeze rows of its token log. Absent when there was none."
+          "description": "No longer written: qr-sampler's freeze of research replies is archived. On a row of an earlier run, the freezes of the reply from the freeze rows of its token log. Read so that such a row still loads."
         },
         "resumes": {
           "anyOf": [
@@ -3423,7 +3479,7 @@
             }
           ],
           "default": null,
-          "description": "Which of the sample's completed replies this is, counted from 1, under the fallback rule (cards/result_checks.py). Written on every reply that was set aside and on a reply generated in place of one; absent on a sample's first reply that was kept, and on every row written before the rule.",
+          "description": "Which of the sample's completed replies this is, counted from 1, under the fallback rule (cards/result_checks/). Written on every reply that was set aside and on a reply generated in place of one; absent on a sample's first reply that was kept, and on every row written before the rule.",
           "title": "Attempt"
         },
         "set_aside": {
@@ -3654,7 +3710,6 @@
             {
               "enum": [
                 "created",
-                "ready",
                 "running",
                 "paused",
                 "needs_keys",
@@ -4840,6 +4895,11 @@
           },
           "title": "Gaps",
           "type": "array"
+        },
+        "gate": {
+          "default": true,
+          "title": "Gate",
+          "type": "boolean"
         }
       },
       "required": [
@@ -5001,6 +5061,30 @@
       "title": "ObserverPresence",
       "type": "object"
     },
+    "PasswordChangeRequest": {
+      "additionalProperties": false,
+      "description": "A new password for the signed-in account, given with the one it replaces.",
+      "properties": {
+        "current_password": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Current Password",
+          "type": "string"
+        },
+        "new_password": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "New Password",
+          "type": "string"
+        }
+      },
+      "required": [
+        "current_password",
+        "new_password"
+      ],
+      "title": "PasswordChangeRequest",
+      "type": "object"
+    },
     "PilotConfig": {
       "additionalProperties": false,
       "properties": {
@@ -5030,8 +5114,11 @@
           "type": "integer"
         },
         "matrix_version": {
-          "const": 2,
-          "default": 2,
+          "default": 3,
+          "enum": [
+            2,
+            3
+          ],
           "title": "Matrix Version",
           "type": "integer"
         },
@@ -5555,7 +5642,6 @@
           "default": "created",
           "enum": [
             "created",
-            "ready",
             "running",
             "paused",
             "needs_keys",
@@ -6336,7 +6422,6 @@
           "default": "created",
           "enum": [
             "created",
-            "ready",
             "running",
             "paused",
             "needs_keys",

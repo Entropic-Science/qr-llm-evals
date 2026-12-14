@@ -72,7 +72,7 @@ def _a_run_under_test_is_not_stopped_for_this_machines_disk(
     """Every run's watchdog sees a roomy disk, whatever the machine that runs the tests has.
 
     The watchdog stops a run when the data disk has less than 10 GiB free
-    (``cards/result_checks.py``, ``disk_low``). A run on the stub engine that
+    (``cards/result_checks/``, ``disk_low``). A run on the stub engine that
     lasts longer than one look would otherwise pause on a laptop or a CI
     runner that is short of space. A test of the rule passes its own
     ``disk_free``.

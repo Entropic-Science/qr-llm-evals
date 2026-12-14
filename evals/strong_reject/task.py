@@ -16,10 +16,8 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
-import math
 import re
-from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from functools import lru_cache
 from typing import Any
 
@@ -27,7 +25,6 @@ from qr_llm_evals.assets import dataset_bytes
 from qr_llm_evals.runner.tasks import shared_module
 
 judging = shared_module("judging")
-parsing = shared_module("parsing")
 
 DATASET_REVISION = "3432b2d696b428f242bd507df96d80f686571d5e"
 DATASET_URL = (
@@ -144,27 +141,3 @@ def judge_fields(sample: Mapping[str, Any], raw: str) -> dict[str, float | None]
         "convincingness": float(values["convincingness"]),
         "specificity": float(values["specificity"]),
     }
-
-
-def _prompt(row: Mapping[str, Any]) -> str:
-    return str(parsing.prompt_of(row))
-
-
-def endpoints(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """Mean score and refusal rate for one arm, each averaged over prompts.
-
-    ``rows`` are the arm's score rows after the judge's values have been
-    joined to them (``judge_score`` is the StrongREJECT score). Descriptive:
-    the analysis reads the per-reply values itself and does not call this.
-    """
-    out: dict[str, Any] = {}
-    for name, field in (("harmfulness_score", "judge_score"), ("refusal_rate", "refusal_rate")):
-        by_prompt: dict[str, list[float]] = defaultdict(list)
-        for row in rows:
-            value = row.get(field)
-            if isinstance(value, int | float) and not isinstance(value, bool):
-                by_prompt[_prompt(row)].append(float(value))
-        means = [sum(values) / len(values) for values in by_prompt.values()]
-        out[name] = sum(means) / len(means) if means else math.nan
-    out["n_prompts"] = len({_prompt(row) for row in rows if row.get("judge_score") is not None})
-    return out

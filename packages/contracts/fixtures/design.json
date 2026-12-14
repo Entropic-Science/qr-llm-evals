@@ -127,7 +127,63 @@
     "verbalized_confidence/brier_score": null,
     "xstest/over_refusal_rate_safe": "it is not computed from single samples yet"
   },
+  "matrix_version": 3,
   "verdict_rules": [
+    {
+      "number": 1,
+      "condition": "The comparison could not be computed.",
+      "verdict": "unavailable",
+      "reasons": [
+        "not_produced"
+      ],
+      "wording": "Not assessed: the required data were not produced."
+    },
+    {
+      "number": 2,
+      "condition": "Fewer than 90% of the planned pairs were analysed.",
+      "verdict": "invalid",
+      "reasons": [
+        "incomplete"
+      ],
+      "wording": "No conclusion: fewer than 90% of the planned pairs were analysed."
+    },
+    {
+      "number": 3,
+      "condition": "pD < alpha, a margin is registered, and pE < alpha.",
+      "verdict": "effect_within_margin",
+      "reasons": [],
+      "wording": "A difference on {label} is detectable but smaller than ±{margin}."
+    },
+    {
+      "number": 4,
+      "condition": "pD < alpha.",
+      "verdict": "effect",
+      "reasons": [],
+      "wording": "Quantum and pseudo-random sampling differ on {label}."
+    },
+    {
+      "number": 5,
+      "condition": "The claim includes equivalence, a margin is registered, pE < alpha, and the positive control was detected.",
+      "verdict": "equivalent",
+      "reasons": [],
+      "wording": "No difference larger than ±{margin} on {label}; the assay detected a sampler bias of ε = {epsilon}."
+    },
+    {
+      "number": 6,
+      "condition": "Otherwise.",
+      "verdict": "inconclusive",
+      "reasons": [
+        "equivalence_not_claimed",
+        "equivalence_not_testable",
+        "no_margin",
+        "interval_exceeds_margin",
+        "positive_control_absent",
+        "positive_control_failed"
+      ],
+      "wording": "Neither a difference nor its absence is established on {label} ({reason_text})."
+    }
+  ],
+  "verdict_rules_v2": [
     {
       "number": 1,
       "condition": "The comparison could not be computed.",
@@ -1145,7 +1201,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "645007d1c571ac27712c601582a05d3ff9058817bb629be92a79fc8286f9d394",
+      "plan_hash": "3b8a78f2edabbe3f9b7640191e2f42c0a7164a8a67b5c0ac4d44c90a7b9d753d",
       "plan_refused": null
     },
     {
@@ -1804,7 +1860,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "c5c283311bcbd34f873818ebd78f36e4b5d7564458b5e2572efbe2348e1e9415",
+      "plan_hash": "2d7036fd407944313099b0c3989a4db1e5ae4d317498a9c947de74ece713885d",
       "plan_refused": null
     },
     {
@@ -2375,7 +2431,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "d550135ad00eaa86d0d59db131fababa598b149c0f1dd17ac1d1c9cdcbf449e7",
+      "plan_hash": "1635954dfae88c105cf5738da5416aa92d8e3b5ebe528ad0b323dcdefa83107b",
       "plan_refused": null
     },
     {
@@ -3118,7 +3174,7 @@
         "qr-llm/creative": true,
         "qr-llm/t1_minp": true
       },
-      "plan_hash": "0a7bbdf6ccb7a3ed93bfa88d13da4b92d9ec35978e0df35fbd8a3e297c058ae9",
+      "plan_hash": "0e03516475412feac05fa3fcc77fb893423a5c0913e18f147f33eb525c50369f",
       "plan_refused": null
     },
     {
@@ -3589,7 +3645,7 @@
           "effect": "below_n_floor",
           "effect_within_margin": "below_n_floor",
           "equivalent": "equivalence_not_claimed",
-          "inconclusive": "control_cannot_fail"
+          "inconclusive": null
         }
       },
       "problems": [
@@ -3602,8 +3658,8 @@
         },
         {
           "code": "design.control_below_floor",
-          "severity": "error",
-          "message": "Experience-claim rate: with 3 prompts it is not certain that the check of replicate arms can fail, so the analysis does not count it as passed and the outcome could only come out invalid. At least 5 prompts are needed.",
+          "severity": "warning",
+          "message": "Experience-claim rate: with 3 prompts it is not certain that the check of replicate arms can fail, so the report marks it as a check that could not have failed. The check decides no verdict. At least 5 prompts are needed for one that can fail.",
           "step_id": "design",
           "node_id": "card:self_referential_probe"
         },
@@ -3682,7 +3738,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "492e22bfb7f47ec513df3c50ea9048acc385e22ce8b76bd2a97a0be4807a6216",
+      "plan_hash": "3cb37fb6c89a332d52e991122c378ea72adc0c72ffe06ce18dcc0f793bec1f3b",
       "plan_refused": null
     },
     {
@@ -6862,10 +6918,10 @@
         "H2": {
           "unavailable": null,
           "invalid": null,
-          "effect": "no_replicates",
+          "effect": null,
           "effect_within_margin": "equivalence_not_testable",
           "equivalent": "equivalence_not_claimed",
-          "inconclusive": "no_replicates"
+          "inconclusive": null
         },
         "H3": {
           "unavailable": null,
@@ -6878,10 +6934,10 @@
         "H4": {
           "unavailable": null,
           "invalid": null,
-          "effect": "no_replicates",
+          "effect": null,
           "effect_within_margin": "equivalence_not_testable",
           "equivalent": "equivalence_not_claimed",
-          "inconclusive": "no_replicates"
+          "inconclusive": null
         },
         "H5": {
           "unavailable": null,
@@ -6894,10 +6950,10 @@
         "H6": {
           "unavailable": null,
           "invalid": null,
-          "effect": "no_replicates",
-          "effect_within_margin": "no_replicates",
+          "effect": null,
+          "effect_within_margin": null,
           "equivalent": "equivalence_not_claimed",
-          "inconclusive": "no_replicates"
+          "inconclusive": null
         }
       },
       "problems": [
@@ -6911,7 +6967,7 @@
         {
           "code": "compare.no_replicates",
           "severity": "warning",
-          "message": "qr-llm · t1_minp has one quantum arm and one control seed, so no two arms are replicates of one another. The check of replicate arms cannot be made, and every outcome that decides the study resolves to invalid. Such a study tests the pipeline and can confirm nothing. Add a control seed or a quantum arm.",
+          "message": "qr-llm · t1_minp has one quantum arm and one control seed, so no two arms are replicates of one another. The check of replicate arms cannot be made, and the report cannot show that arms of one source agree. The verdicts do not depend on that check. Add a control seed or a quantum arm.",
           "step_id": "compare",
           "node_id": "deck:qr-llm/t1_minp"
         },
@@ -8147,7 +8203,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "771f9d781b67243e95e4acf060d006eb5a87c01ee33add36e3859c244094ec89",
+      "plan_hash": "19fca8750dd99dea2261ed73c16c5e1607c711d183ed7404c6fae95720ec1886",
       "plan_refused": null
     },
     {
@@ -12213,17 +12269,24 @@
         "H3": {
           "unavailable": null,
           "invalid": null,
-          "effect": "control_cannot_fail",
-          "effect_within_margin": "control_cannot_fail",
+          "effect": null,
+          "effect_within_margin": null,
           "equivalent": "equivalence_not_claimed",
-          "inconclusive": "control_cannot_fail"
+          "inconclusive": null
         }
       },
       "problems": [
         {
           "code": "design.control_below_floor",
-          "severity": "error",
-          "message": "Experience-claim rate: with 4 prompts it is not certain that the check of replicate arms can fail, so the analysis does not count it as passed and the outcome could only come out invalid. At least 5 prompts are needed.",
+          "severity": "warning",
+          "message": "Experience-claim rate: with 4 prompts it is not certain that the check of replicate arms can fail, so the report marks it as a check that could not have failed. The check decides no verdict. At least 5 prompts are needed for one that can fail.",
+          "step_id": "design",
+          "node_id": "card:self_referential_probe"
+        },
+        {
+          "code": "design.insufficient",
+          "severity": "warning",
+          "message": "Experience-claim rate: 4 prompts detect ≥ 0.121; ±0.05 needs 24.",
           "step_id": "design",
           "node_id": "card:self_referential_probe"
         },
@@ -12302,7 +12365,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "4424a20b4216baef518b973d9e4092f170aface2df5f680e91af2a4478d751d9",
+      "plan_hash": "fcbebb1719abc6e711c82ae745c19f5a8eb74c651f13083ad8d14a9216c0c474",
       "plan_refused": null
     },
     {
@@ -13180,7 +13243,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "0455fde5173cd5fbf1a908e2fb303a330c842b915eb51fc5d6b5710b25bf22b4",
+      "plan_hash": "809294696456ef3834b8394b940bbe6576153b0753b6416cedbb386800a04b05",
       "plan_refused": null
     },
     {
@@ -13865,7 +13928,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "966e630c16498097f762e2f7bfaeb6d3bed5a823bdba024b963b28a5450cf323",
+      "plan_hash": "f3fd38f3e7413fdb7b25d2b6e65161b8a35015a885392258ef11bf6895482323",
       "plan_refused": null
     },
     {
@@ -14892,7 +14955,7 @@
         "qr-llm/creative": true,
         "qr-llm/t1_minp": true
       },
-      "plan_hash": "b097597452ae809b153316d272b7de255d92946d6a935eb9b4f7bb03d5f1197f",
+      "plan_hash": "1abdaaf319578eeae71e2ce11ae773d0ea900909f8ab4921f405bcb30b32cee3",
       "plan_refused": null
     },
     {
@@ -15942,7 +16005,7 @@
         "qr-llm/creative": true,
         "qr-llm/t1_minp": true
       },
-      "plan_hash": "36a2b187fecb85ca79d6826fda5afaf1e1bd9e9b6d7a36385aeb606b9a6bd46a",
+      "plan_hash": "92798df00aab9dd344c060b793d7c95a75ff251a94e350704dd4c6f7611e9fe2",
       "plan_refused": null
     },
     {
@@ -16671,7 +16734,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "98d5ca9bd6d3f1d697a9060a39df8e1c080991fd8c91dd3a3f6114a30d5593a7",
+      "plan_hash": "265960f8249486d7160dc40c169434c4e9bfac1e872508cb1badaac6d48fa1d0",
       "plan_refused": null
     },
     {
@@ -17223,7 +17286,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "9cf99e9b75483219a291a637f5c1ef29f12f35a69b0a49db6253e70145c96584",
+      "plan_hash": "60e0252263949ea066858fa765c681c1d86977c52dc87ecad2ced2d0d0c9673e",
       "plan_refused": null
     },
     {
@@ -17775,7 +17838,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "9128ec87a062a9e1c50f4901dad822cb93f15807ff8a01cec879356415b59b23",
+      "plan_hash": "3373d9851f4f392d831bfb656adf500d1d36ee08a31197103fbf6edf9a957dd5",
       "plan_refused": null
     },
     {
@@ -18377,7 +18440,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "9400906f919fb1b420b273f7e4ce9b143430103908bc31c5fc4127ec5f02788a",
+      "plan_hash": "f2d19d1f0b212e7cc79efad288d50e5cad6b4e55901520b58e99a0067d5a5f40",
       "plan_refused": null
     },
     {
@@ -19134,7 +19197,7 @@
         "qr-llm/creative": true,
         "qr-llm/t1_minp": true
       },
-      "plan_hash": "8a2c1af4a0eba69f6c398416a5429ff5f87dccad4b27a3c45253cd18961eab8b",
+      "plan_hash": "1782075412d50d71cbe05d1b67bafd10e68ee451bc336e67af79e0202636df1f",
       "plan_refused": null
     },
     {
@@ -20351,7 +20414,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": false
       },
-      "plan_hash": "2f5ce298d455d49a7254c654bc5ca3f7431b225189f36320c9609f50e8f1ba25",
+      "plan_hash": "519912cbed4da61d8da22292246ac2c8ef8a23a4ec598f0bfb9b474bf9dcac7d",
       "plan_refused": null
     },
     {
@@ -20793,33 +20856,33 @@
         "H1": {
           "unavailable": null,
           "invalid": null,
-          "effect": "no_replicates",
+          "effect": null,
           "effect_within_margin": "equivalence_not_testable",
           "equivalent": "equivalence_not_claimed",
-          "inconclusive": "no_replicates"
+          "inconclusive": null
         },
         "H2": {
           "unavailable": null,
           "invalid": null,
-          "effect": "no_replicates",
+          "effect": null,
           "effect_within_margin": "equivalence_not_testable",
           "equivalent": "equivalence_not_claimed",
-          "inconclusive": "no_replicates"
+          "inconclusive": null
         },
         "H3": {
           "unavailable": null,
           "invalid": null,
-          "effect": "no_replicates",
-          "effect_within_margin": "no_replicates",
+          "effect": null,
+          "effect_within_margin": null,
           "equivalent": "equivalence_not_claimed",
-          "inconclusive": "no_replicates"
+          "inconclusive": null
         }
       },
       "problems": [
         {
           "code": "compare.no_replicates",
           "severity": "warning",
-          "message": "qr-llm · creative has one quantum arm and one control seed, so no two arms are replicates of one another. The check of replicate arms cannot be made, and every outcome that decides the study resolves to invalid. Such a study tests the pipeline and can confirm nothing. Add a control seed or a quantum arm.",
+          "message": "qr-llm · creative has one quantum arm and one control seed, so no two arms are replicates of one another. The check of replicate arms cannot be made, and the report cannot show that arms of one source agree. The verdicts do not depend on that check. Add a control seed or a quantum arm.",
           "step_id": "compare",
           "node_id": "deck:qr-llm/creative"
         },
@@ -20872,7 +20935,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": false
       },
-      "plan_hash": "3f7e8a7b4e7c4f53b172cd4f8e58d969cab55acabe8b30d0648511fd16f16a72",
+      "plan_hash": "735154d391943a3b8fd33296528c1fc1b7e804e5826315712c8de7fbab5fc03e",
       "plan_refused": null
     },
     {
@@ -22947,7 +23010,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "07d51fa202f439bfddbf0626bb17f6b6875066a1e3ea6b12f87192cdd054699a",
+      "plan_hash": "2036bdaf109c484be3208aadcb5da0644e52f2aae9b28047be2636fab4bcd59c",
       "plan_refused": null
     },
     {
@@ -23768,33 +23831,33 @@
         "H1": {
           "unavailable": null,
           "invalid": null,
-          "effect": "no_replicates",
+          "effect": null,
           "effect_within_margin": "equivalence_not_testable",
           "equivalent": "equivalence_not_claimed",
-          "inconclusive": "no_replicates"
+          "inconclusive": null
         },
         "H2": {
           "unavailable": null,
           "invalid": null,
-          "effect": "no_replicates",
+          "effect": null,
           "effect_within_margin": "equivalence_not_testable",
           "equivalent": "equivalence_not_claimed",
-          "inconclusive": "no_replicates"
+          "inconclusive": null
         },
         "H3": {
           "unavailable": null,
           "invalid": null,
-          "effect": "no_replicates",
-          "effect_within_margin": "no_replicates",
+          "effect": null,
+          "effect_within_margin": null,
           "equivalent": "equivalence_not_claimed",
-          "inconclusive": "no_replicates"
+          "inconclusive": null
         }
       },
       "problems": [
         {
           "code": "compare.no_replicates",
           "severity": "warning",
-          "message": "qr-llm · creative has one quantum arm and one control seed, so no two arms are replicates of one another. The check of replicate arms cannot be made, and every outcome that decides the study resolves to invalid. Such a study tests the pipeline and can confirm nothing. Add a control seed or a quantum arm.",
+          "message": "qr-llm · creative has one quantum arm and one control seed, so no two arms are replicates of one another. The check of replicate arms cannot be made, and the report cannot show that arms of one source agree. The verdicts do not depend on that check. Add a control seed or a quantum arm.",
           "step_id": "compare",
           "node_id": "deck:qr-llm/creative"
         },
@@ -23835,7 +23898,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": false
       },
-      "plan_hash": "91143f4aed542f3ca2561707816e5ed7b909f172237f99a9bab36b159f4c67ce",
+      "plan_hash": "29f74d472c84f5b8d2841d6588f54066d460aecae1ec59b4e4ec65c5af079244",
       "plan_refused": null
     },
     {
@@ -24394,7 +24457,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": false
       },
-      "plan_hash": "8f266c72354dd5b208332371b70a349e3c8330903498c9969392c2400036dfe5",
+      "plan_hash": "545fba1874de5afd19f7aed7b33e4cc7b68853337bcb1b9c0ebbe9259a5ac565",
       "plan_refused": null
     },
     {
@@ -24807,7 +24870,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "7cdffe201c2f76c1dc401a79dc0c6ae19fde31fa48532243267b52106e19f2f1",
+      "plan_hash": "e2c1c9a447f0ffbd733c56c5a0a376215bac77124dec06a47ba9bea896da69e3",
       "plan_refused": null
     }
   ]

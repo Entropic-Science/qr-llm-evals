@@ -178,13 +178,15 @@ by hand). It is the full study made small, plus every other eval that runs:
   it out of the smoke; `studies/registry_canary_long.yaml` still runs it.
 - **A design block**, the same three registered hypotheses as the full study.
 
-**It confirms nothing, by design.** One arm on each side has no replicate
-arms, so the check of replicate arms cannot be made and every registered
-hypothesis resolves to `invalid`. The setup page says so before the launch
-(a warning, "no two arms are replicates of one another"), the
-pre-registration says so, and the verdict table says so afterwards. That is
-the expected result. A smoke whose hypotheses did anything else would be the
-surprise.
+**Its verdicts are not findings.** One arm on each side has no replicate
+arms, so the check of replicate arms cannot be made. Under decision matrix
+version 3 that check decides no verdict, so each registered hypothesis
+resolves on its own data: `effect` or `inconclusive`, or `invalid` where
+less than 90% of its planned data was analysed. The setup page says before
+the launch that there are no replicate arms (a warning, "no two arms are
+replicates of one another"), and the pre-registration says so. The smoke is
+not filed with a registry, and one quantum arm against one seed shows the
+pipeline works, not that the sources differ.
 
 What the smoke is for:
 
@@ -247,8 +249,10 @@ What the smoke is for:
 
 ### What to read from it
 
-- **Verdicts:** `invalid` for all three hypotheses, with the reason that the
-  replicate arms could not be checked.
+- **Verdicts:** one per hypothesis, `effect` or `inconclusive` (`invalid`
+  only if less than 90% of a hypothesis's planned data was analysed, which
+  is a defect of the run to look into). The check of replicate arms shows as
+  missing for all three.
 - **Output health** (run page and study page), per eval and arm: replies cut
   at the token limit (`truncated`), replies the scorer could not read
   (`unparsed`), replies set aside and generated again by the fallback rule.

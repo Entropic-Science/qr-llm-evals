@@ -1,6 +1,6 @@
 """The "Result checks" section of the designed pre-registration.
 
-The section is printed from the catalogue (``cards/result_checks.py``), so it
+The section is printed from the catalogue (``cards/result_checks/``), so it
 cannot name a flag or a stop rule that does not exist, or leave one out. These
 tests read the rendered document and hold it against the catalogue, the
 store's taint kinds and the analysis's exclusion rule.

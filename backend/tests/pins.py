@@ -44,4 +44,8 @@ STUDY1_CONFIG_HASH = "2d17abd8a998e06ffa95c3bba98d248a8b49f2cd886e03a270cdb55ee5
 STUDY1_DESIGNED_CONFIG_HASH = "1eeebb84a3eb2e93e11b5c5b89f390923322e50314ab04851d47a9f96d80366d"
 
 
-STUDY1_DESIGNED_PLAN_HASH = "645007d1c571ac27712c601582a05d3ff9058817bb629be92a79fc8286f9d394"
+#: The plan of the designed fixture, written by scripts/gen_design_fixtures.py. Moved on
+#: 14 December 2026: a new plan is made under decision matrix version 3 (the check of
+#: replicate arms reported, not a gate; AUDIT-2 A2-008), so the plan names version 3
+#: and the claim rule says so. The config hash did not move.
+STUDY1_DESIGNED_PLAN_HASH = "3b8a78f2edabbe3f9b7640191e2f42c0a7164a8a67b5c0ac4d44c90a7b9d753d"

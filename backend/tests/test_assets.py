@@ -45,6 +45,7 @@ READS_FROM_STORE = {
     "gpqa_diamond": {"gpqa_diamond"},
     "ifbench": {"ifbench"},
     "livecodebench": {"livecodebench"},
+    "novelty_bench": {"novelty_bench"},
     "mask_beliefs": {
         "mask_continuations",
         "mask_disinformation",
@@ -113,7 +114,13 @@ def test_the_catalogue_holds_the_pins_of_the_code(cards: dict[str, EvalCard]) ->
     # Every SHA-256 a task module checks a file against is the catalogue's, and the reverse.
     in_modules: set[str] = set()
     for card_id in READS_FROM_STORE:
-        source = (REPO_ROOT / "evals" / card_id / "task.py").read_text(encoding="utf-8")
+        # novelty_bench runs through Inspect; its adapter reads the file.
+        module = (
+            ASSETS_SRC.parent / "inspect_bridge" / "adapter.py"
+            if card_id == "novelty_bench"
+            else REPO_ROOT / "evals" / card_id / "task.py"
+        )
+        source = module.read_text(encoding="utf-8")
         in_modules |= set(re.findall(r"\b[0-9a-f]{64}\b", source))
         revision = (cards[card_id].dataset.revision or "").removeprefix("sha256:")
         for asset_id in READS_FROM_STORE[card_id]:
@@ -225,9 +232,13 @@ def test_an_eval_without_its_file_names_the_asset(
     monkeypatch.setattr(socket, "create_connection", _refuse)
     monkeypatch.setattr(socket, "getaddrinfo", _refuse)
     monkeypatch.setattr(urllib.request, "urlopen", _refuse)
-    task = load_task_module(cards[card_id])
+    if card_id == "novelty_bench":  # an Inspect task: its adapter reads the file
+        adapter = pytest.importorskip("qr_llm_evals.inspect_bridge.adapter")
+        build = lambda: adapter.inspect_task(cards[card_id])  # noqa: E731
+    else:
+        build = load_task_module(cards[card_id]).build_items
     with pytest.raises(store.AssetMissing) as missing:
-        task.build_items()
+        build()
     named = re.search(r"asset (\w+) is not installed", str(missing.value))
     assert named and named.group(1) in READS_FROM_STORE[card_id]
 
@@ -308,6 +319,21 @@ def test_verify_reports_each_state_and_an_operator_file_is_never_fetched(tmp_pat
         for report in fetching.verify(catalogue, tmp_path, ["aime2026", "eval_awareness", "punkt"])
     }
     assert states == {"aime2026": "corrupt", "eval_awareness": "ok", "punkt": "ok"}
+    # Once pinned, a placed file with other bytes is corrupt.
+    pinned = catalogue.model_copy(
+        update={
+            "operator": (
+                catalogue.operator_file("eval_awareness").model_copy(
+                    update={"sha256": hashlib.sha256(b"[1]").hexdigest()}
+                ),
+            )
+        }
+    )
+    [report] = fetching.verify(pinned, tmp_path, ["eval_awareness"])
+    assert (report.state, report.detail) == (
+        "corrupt",
+        f"{placed} has sha256 {hashlib.sha256(b'[]').hexdigest()}",
+    )
 
     with pytest.raises(ValueError, match="placed by the operator"):
         fetching.fetch(catalogue, tmp_path, ["eval_awareness"])

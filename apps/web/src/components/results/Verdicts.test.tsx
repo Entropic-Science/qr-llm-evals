@@ -65,7 +65,9 @@ describe("the fixtures", () => {
   });
 
   it("carry the sentences the decision matrix writes for rows 1 to 3", () => {
-    const rule = (number: number) => designFixture.verdict_rules.find((entry) => entry.number === number);
+    // The fixture's table is one of a plan frozen under decision matrix version 2, whose row 3 is the check.
+    expect(designedDecisions.matrix_version).toBe(2);
+    const rule = (number: number) => designFixture.verdict_rules_v2.find((entry) => entry.number === number);
     expect(unavailableRow.wording).toBe(rule(1)?.wording);
     expect(incompleteRow.wording).toBe(rule(2)?.wording);
     expect(negativeControlRow.wording).toBe(rule(3)?.wording);
@@ -383,6 +385,11 @@ describe("the negative-control gate", () => {
     expect(one({ passed: false, n_pairs: 0, p_adjusted: null, can_fail: true }, "negative_control")).toBe("This comparison has one arm on each side, so no two arms are replicates of one another and no check could be made. The control is missing.");
   });
 
+  it("says of a check of decision matrix version 3 that it does not change the verdict", () => {
+    const text = negativeControlText({ negative_control: { passed: false, n_pairs: 0, p_adjusted: null, can_fail: true, gate: false }, reason: null }, { alpha: 0.01, precision: 6 }).text;
+    expect(text).toBe("This comparison has one arm on each side, so no two arms are replicates of one another and no check could be made. The control is missing. The check is reported beside the verdict and does not change it.");
+  });
+
   it("lists the gap of every pair with its interval and without a p-value", () => {
     render(<Verdicts table={designedDecisions} />);
     const article = block("Experience-claim rate");
@@ -435,8 +442,8 @@ describe("the words for a verdict", () => {
       expect(values.length, field).toBeGreaterThan(1);
       expect(Object.keys(wording).sort(), `wording for ${field}`).toEqual([...values].sort());
     }
-    // every reason the decision matrix can record is one of them
-    const recorded = designFixture.verdict_rules.flatMap((rule) => rule.reasons);
+    // every reason the decision matrix of either version can record is one of them
+    const recorded = designFixture.verdict_rules_v2.flatMap((rule) => rule.reasons);
     expect([...recorded].sort()).toEqual(enumOf(ROW_SCHEMA.reason).sort());
   });
 
@@ -444,7 +451,7 @@ describe("the words for a verdict", () => {
     const text = (REASON_TEXT as Readonly<Record<string, string | undefined>>)[reason];
     // words, not the code: a clause that reads after "Why invalid:" and takes the full stop the page adds
     expect(text).toMatch(/^[a-z][^_]{15,}[a-z)]$/);
-    const verdict = designFixture.verdict_rules.find((rule) => rule.reasons.includes(reason))?.verdict as DecisionRow["verdict"];
+    const verdict = designFixture.verdict_rules_v2.find((rule) => rule.reasons.includes(reason))?.verdict as DecisionRow["verdict"];
     render(<Verdicts table={decisionsWith([{ ...equivalentRow, verdict, reason: reason as DecisionRow["reason"] }])} />);
     const why = block("Experience-claim rate").querySelector(".results-verdict__reason")?.textContent;
     expect(why).toBe(`Why ${VERDICT_STAMP[verdict].label.toLowerCase()}: ${text}. ${reason}`);

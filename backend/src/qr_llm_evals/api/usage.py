@@ -149,7 +149,8 @@ class UsageRecorder:
         ``run.json``, which lags a host resume and would refuse here.
         """
         live = self._registry.get(run_id)
-        if live is None or live.control.paused:
+        # The judge and group phases spend no engine tokens: nothing to pause.
+        if live is None or live.control.paused or live.control.generation_over:
             return False
         try:
             live.control.pause()

@@ -131,6 +131,7 @@ def _run_store(root: Path, run_id: str = "run1") -> RunStore:
 
 def _config(max_inflight: int = 2) -> RunnerConfig:
     return RunnerConfig(
+        priority=0,
         vllm_origin="http://stub",
         max_inflight=max_inflight,
         repo_root=FIXTURES,

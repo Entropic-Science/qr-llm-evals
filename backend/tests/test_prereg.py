@@ -473,8 +473,14 @@ def test_designed_section_order() -> None:
     assert hypotheses.count("the pooled tokens of prng\\_uniform\\_1, prng\\_uniform\\_7,") == 2
     assert hypotheses.count("- **Comparison:** the mean of qrng\\_unsupervised") == 1
     assert hypotheses.count("the mean of prng\\_uniform\\_1, prng\\_uniform\\_7,") == 1
-    # The three tests that decide a hypothesis are named before the hypotheses.
-    assert "Three tests decide a hypothesis, and nothing else in the analysis decides" in hypotheses
+    # The two tests that decide a hypothesis, and the check that does not, are named
+    # before the hypotheses (decision matrix version 3).
+    assert (
+        "Two tests decide a hypothesis, and nothing else in the analysis decides anything: a "
+        "test of difference, and a test of equivalence where a margin is registered. One check "
+        "that the replicate arms agree is computed and reported beside each verdict, and "
+        "decides nothing."
+    ) in hypotheses
     assert "no hypothesis is about a single quantum arm" in hypotheses
     assert hypotheses.count("; two\\-sided.\n") == 2
     assert hypotheses.count("; one\\-sided, upper tail") == 1
@@ -514,7 +520,8 @@ def test_designed_section_order() -> None:
         "In this study verdict 4 cannot occur, because the following cannot resolve to "
         "equivalent: H1, H2, H3."
     ) in rules
-    assert "and the reason recorded is then negative\\_control\\_cannot\\_fail." in rules
+    assert "negative\\_control\\_cannot\\_fail" not in rules
+    assert "no row of the decision matrix reads it" in rules
     # One check of replicate arms for each of the three hypotheses, and three difference tests.
     assert "over the checks of all hypotheses (3 in this study)" in rules
     assert "over every confirmatory hypothesis (3 in this study)" in rules
@@ -936,14 +943,14 @@ def test_designed_document_states_the_control_floor_and_the_way_out() -> None:
         "is below the level the check must reach; for the paired hypotheses of this study it "
         "is: H3: 5. With fewer prompts it is not certain that arms that differ as much as the "
         "outcome allows would fail the check, so the harness does not accept such a check: it "
-        "counts as a control that could not have failed, and the hypothesis is invalid (row 3)."
+        "counts as a control that could not have failed, and it is reported as such; it decides "
+        "no verdict, so the floor caps no rating. In this study the following plan fewer "
+        "prompts than that, so their check is not certain to be able to fail: H3."
     ) in sizes
-    assert "control cannot fail" not in document
+    assert "control cannot fail" not in document and "check cannot fail" not in document
     assert "would still pass" not in document
-    assert (
-        "In this study the following plan fewer prompts than that and can only resolve to "
-        "invalid: H3."
-    ) in sizes
+    # Decision matrix version 3 has no row for the check.
+    assert "row 3" not in document
     # The floor of the difference test, from the labellings of a prompt.
     assert (
         "has C(q + c, q) labellings of a prompt, so the permutation test on n prompts has no "
@@ -951,19 +958,16 @@ def test_designed_document_states_the_control_floor_and_the_way_out() -> None:
         "paired test cannot reach significance at the first step of the correction, whatever "
         "the effect, on fewer prompts than these: H3: 4."
     ) in sizes
+    # The smallest difference detected is a number: the floor of the check caps nothing.
     assert (
-        "| 4 prompts | insufficient | None: with 4 prompts it is not certain that the "
-        "check of replicate arms can fail, so the analysis does not count it as passed "
-        "and the hypothesis can only resolve to invalid. At least 5 prompts are needed. |"
+        "| 4 prompts | insufficient | 0.121 in the units of the outcome; 14.6% power for a "
+        "difference as large as the margin ±0.05 | 24 |"
     ) in sizes
     hypotheses = _section(document, "Hypotheses")
+    assert "the check of replicate arms is asked for" not in hypotheses
     assert (
-        "effect \\(fewer prompts than the check of replicate arms is asked for, "
-        "so the hypothesis is invalid\\)"
-    ) in hypotheses
-    assert (
-        "A check that is not accepted as one that could have failed also makes the hypothesis "
-        "invalid. That is a check whose paired test had fewer prompts than the floor stated in "
+        "A check that is not accepted as one that could have failed is reported as such. That "
+        "is a check whose paired test had fewer prompts than the floor stated in "
         "the Sample size section, or whose permutation test ran too few permutations to return "
         "a p-value below the corrected level."
     ) in _section(document, "Decision rules")
@@ -1083,34 +1087,30 @@ def test_designed_document_of_three_quantum_arms_and_three_controls() -> None:
     # The plan in the document is the plan that is executed.
     plan = StatisticalPlan.from_config(config, load_cards())
     assert plan.comparison_version == 2 and '"comparison_version":2' in document
-    assert plan.design is not None and plan.design.matrix_version == 2
-    assert "under decision matrix version 2." in rules
+    assert plan.design is not None and plan.design.matrix_version == 3
+    assert "under decision matrix version 3." in rules
 
 
-def test_designed_document_of_one_quantum_arm_and_one_control_says_it_confirms_nothing() -> None:
-    """The shape of the smoke: no replicate arms, so every hypothesis is invalid by design."""
+def test_designed_document_of_one_quantum_arm_and_one_control_says_it_has_no_check() -> None:
+    """The shape of the smoke: no replicate arms, so no check; the verdicts do not need one."""
     document = render(design_case("one_quantum_one_control"))
     summary = _section(document, "Plain-language summary")
     assert (
-        "**This study can confirm nothing.** Every comparison of it has one quantum arm and "
-        "one control."
+        "Every comparison of this study has one quantum arm and one control, so no two arms "
+        "are replicates of one another. The check of replicate arms cannot be made, and the "
+        "report cannot show that arms of one source agree. The verdicts do not depend on that "
+        "check (see Controls).\n"
     ) in summary
-    assert "every hypothesis resolves to invalid (decision rules, row 3)" in summary
-    assert "The study tests the pipeline from registration to report." in summary
+    assert "can confirm nothing" not in document and "row 3" not in document
     rules = _section(document, "Decision rules")
     assert (
         "- **Check of replicate arms:** None. This comparison has one arm on each side, so no "
-        "two arms are replicates of one another"
+        "two arms are replicates of one another and the check cannot be made. The verdicts of "
+        "its hypotheses do not depend on it.\n"
     ) in rules
     assert "- **Pairs of replicate arms:** none\n" in rules
     hypotheses = _section(document, "Hypotheses")
-    assert (
-        hypotheses.count(
-            "effect \\(the comparison has one arm on each side, so the check of replicate "
-            "arms cannot be made and the hypothesis is invalid\\)"
-        )
-        == 3
-    )
+    assert "the check of replicate arms cannot be made" not in hypotheses
     assert "Empty: no comparison of this study has two arms of one source" in document
     # No check, so no floor for one is stated. The schedule says the same as for any study:
     # it depends on no number of arms.
@@ -1121,7 +1121,9 @@ def test_designed_document_of_one_quantum_arm_and_one_control_says_it_confirms_n
         _section(render(design_case("three_quantum_arms")), "Schedule")
     )
     # A study with replicate arms says none of this.
-    assert "can confirm nothing" not in render(designed())
+    assert "replicates of one another. The check" not in _section(
+        render(designed()), "Plain-language summary"
+    )
 
 
 def test_designed_document_of_three_quantum_arms_and_one_control() -> None:

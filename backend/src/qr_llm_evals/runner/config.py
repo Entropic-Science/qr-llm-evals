@@ -14,8 +14,11 @@ class RunnerConfig:
     """The process-level knobs the runner needs (from ``Settings`` + readiness)."""
 
     vllm_origin: str
-    max_inflight: int = 3
-    priority: int = 0
+    #: The streams of a run and the vLLM priority of its requests. No defaults: the
+    #: service passes ``Settings.max_inflight`` and ``Settings.priority`` (12 and 100
+    #: unless the env says otherwise), so no value of this class decides a run.
+    max_inflight: int
+    priority: int
     #: The priority of a supervised session's samples (``QR_EVALS_SESSION_PRIORITY``).
     session_priority: int = 0
     token_log_dir: str | None = None

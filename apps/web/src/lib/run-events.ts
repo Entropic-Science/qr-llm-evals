@@ -24,7 +24,7 @@ function object(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null ? value as Record<string, unknown> : undefined;
 }
 
-const runStates = new Set(["created", "ready", "running", "paused", "needs_keys", "analysing", "complete", "aborted"] as const);
+const runStates = new Set(["created", "running", "paused", "needs_keys", "analysing", "complete", "aborted"] as const);
 type RunState = NonNullable<RunView["run"]["state"]>;
 function isRunState(value: unknown): value is RunState {
   return typeof value === "string" && runStates.has(value as RunState);

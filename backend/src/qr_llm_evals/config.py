@@ -37,7 +37,16 @@ DEFAULT_WATCH_UNITS: tuple[str, ...] = (
 
 #: Per-token ``top_logprobs`` depth requested when nothing is configured. It equals
 #: vLLM's default ``--max-logprobs`` (20), so an unconfigured deployment keeps working.
+#: The study judge when a study names none: the current Claude Haiku. The one
+#: definition; ``models.schema`` and ``client.anthropic_judge`` import it.
+DEFAULT_JUDGE_MODEL = "claude-haiku-5-5"
 DEFAULT_TOP_LOGPROBS: int = 20
+#: The streams of a run (``QR_EVALS_MAX_INFLIGHT``): the decided 12, at most 6 of them
+#: quantum, with the engine at 16 slots so that four stay for people.
+DEFAULT_MAX_INFLIGHT: int = 12
+#: The vLLM priority of research (``QR_EVALS_PRIORITY``): after every person (the chat
+#: sends -100, the API keys -50 to 0). Lower is sooner.
+DEFAULT_PRIORITY: int = 100
 #: Sanity ceiling on the configured depth. Each extra alternative is sent for every
 #: generated token, so the stream grows linearly with it; the engine's own
 #: ``--max-logprobs`` must be raised to at least the configured value.
@@ -165,7 +174,8 @@ class Settings(BaseModel):
         default=0.0,
         ge=0,
         description=(
-            "Longest freeze of a research reply the runner waits out (spec 7.6); 0 = no limit."
+            "Longest wait of a research reply in the engine's queue the runner waits out "
+            "(spec 7.6; the name is kept from the archived freeze); 0 = no limit."
         ),
     )
     shutdown_drain_s: float = Field(
@@ -182,6 +192,14 @@ class Settings(BaseModel):
     data_dir: str
     assets_dir: str = Field(
         description="Datasets and checkpoints the evals read from disk; read-only to a run."
+    )
+    generation_lock: str | None = Field(
+        default=None,
+        description=(
+            "File locked while a run of this instance generates, shared by every instance of "
+            "the backend on one box (the main service and a pilot), so that one run generates "
+            "on the engine at a time. None: this instance is alone."
+        ),
     )
     token_log_dir: str | None = Field(
         default=None,
@@ -309,7 +327,7 @@ def load_settings(env: _Env | None = None) -> Settings:
         key_verify=key_verify,
         keys_file=_env_str(e, "QR_EVALS_KEYS_FILE", "/etc/qr-llm-api/api-keys.json"),
         max_active_runs_per_key=_env_int(e, "QR_EVALS_MAX_ACTIVE_RUNS_PER_KEY", 1),
-        max_inflight=_env_int(e, "QR_EVALS_MAX_INFLIGHT", 3),
+        max_inflight=_env_int(e, "QR_EVALS_MAX_INFLIGHT", DEFAULT_MAX_INFLIGHT),
         judge_concurrency=judge_concurrency,
         signup_enabled=_env_bool(e, "QR_EVALS_SIGNUP_ENABLED", True),
         allow_key_launch=_env_bool(e, "QR_EVALS_ALLOW_KEY_LAUNCH", False),
@@ -318,13 +336,14 @@ def load_settings(env: _Env | None = None) -> Settings:
         price_qrng_output=_env_float(e, "QR_EVALS_PRICE_QRNG_OUTPUT", 80.0),
         price_prng_input=_env_float(e, "QR_EVALS_PRICE_PRNG_INPUT", 5.0),
         price_prng_output=_env_float(e, "QR_EVALS_PRICE_PRNG_OUTPUT", 20.0),
-        priority=_env_int(e, "QR_EVALS_PRIORITY", 0),
+        priority=_env_int(e, "QR_EVALS_PRIORITY", DEFAULT_PRIORITY),
         session_priority=_env_int(e, "QR_EVALS_SESSION_PRIORITY", 0),
         top_logprobs=top_logprobs,
         freeze_max_s=freeze_max_s,
         shutdown_drain_s=shutdown_drain_s,
         data_dir=_env_str(e, "QR_EVALS_DATA_DIR", "/var/lib/qr-llm-evals"),
         assets_dir=_env_str(e, "QR_EVALS_ASSETS_DIR", "/var/lib/qr-llm-evals-assets"),
+        generation_lock=_env_opt(e, "QR_EVALS_GENERATION_LOCK"),
         token_log_dir=_env_opt(e, "QR_EVALS_TOKEN_LOG_DIR"),
         tier2_replay_active=_env_bool(e, "QR_EVALS_TIER2_REPLAY_ACTIVE", False),
         mail_enabled=mail_enabled,

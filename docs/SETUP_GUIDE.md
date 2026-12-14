@@ -669,18 +669,17 @@ time, and the shared cards", section 6). Before a run starts on either, ask
 both: `python -m qr_llm_evals.preflight --runs` under each one's environment.
 
 1. **On the box, start the instance from a release folder.** Its settings are
-   a copy of the service's with four changes; the unit is a template whose
+   the service's with the four lines of `infra/qr-llm-evals-pilot.env.example`
+   appended (port 8831, its own data root, the web app's origin on the
+   operator's machine; the later line wins); the unit is a template whose
    instance name is the release folder (never `current`, which moves at the
    next deploy), and it has no `[Install]` section, so it never starts by
    itself:
 
    ```bash
-   sudo cp -a /etc/qr-llm-evals/qr-llm-evals.env /etc/qr-llm-evals/pilot.env
-   sudoedit /etc/qr-llm-evals/pilot.env
-   #   QR_EVALS_BIND_PORT=8831
-   #   QR_EVALS_DATA_DIR=/var/lib/qr-llm-evals-pilot/data
-   #   QR_EVALS_CORS_ORIGINS=http://localhost:5173
-   #   QR_EVALS_PUBLIC_URL=http://localhost:5173
+   sudo sh -c 'cat /etc/qr-llm-evals/qr-llm-evals.env      /opt/qr-llm-evals/current/infra/qr-llm-evals-pilot.env.example      > /etc/qr-llm-evals/pilot.env'
+   sudo chown root:qr-llm-evals /etc/qr-llm-evals/pilot.env
+   sudo chmod 0640 /etc/qr-llm-evals/pilot.env
    sudo ln -sf /opt/qr-llm-evals/current/infra/qr-llm-evals-pilot@.service /etc/systemd/system/
    sudo systemctl daemon-reload
    ls /opt/qr-llm-evals/releases/              # pick the folder of the commit to try
@@ -1250,18 +1249,17 @@ verdict no outcome can reach), the page reports:
   written into the study file by hand), and a judge that is sent a
   temperature other than 0.
 - **Too few prompts for the control.** An outcome whose eval has fewer
-  prompts than the check of replicate arms is asked for blocks the launch:
-  "with 4 prompts it is not certain that the check of replicate arms can
-  fail, so the analysis does not count it as passed and the outcome could
-  only come out invalid. At least 5 prompts are needed." Where an eval has
-  no more prompts, the warning on its sample size names the repetitions (k)
-  that would make them enough.
+  prompts than the check of replicate arms is asked for gets a warning, which
+  does not block: "with 4 prompts it is not certain that the check of
+  replicate arms can fail, so the report marks it as a check that could not
+  have failed. The check decides no verdict. At least 5 prompts are needed
+  for one that can fail."
 - **No replicate arms.** A comparison with one quantum arm and one control
   seed (a smoke test) has no two arms that should agree, so the check of
-  replicate arms cannot be made and every outcome that decides the study
-  resolves to invalid. The setup says so in a warning and does not block,
-  and the pre-registration states it in its summary. Such a study tests the
-  pipeline. With several quantum arms and one control seed the warning
+  replicate arms cannot be made, and the report cannot show that arms of
+  one source agree; the verdicts do not depend on that check. The setup says
+  so in a warning and does not block, and the pre-registration states it in
+  its summary. With several quantum arms and one control seed the warning
   recommends a second seed.
 - **A token-level outcome with no data planned.** A study that decides on
   one of the two token-level tests and selects no eval with a prompt list of
@@ -1634,6 +1632,15 @@ run for good. When mail is on, the host and the operator get the notice
 "interrupted by a restart" once the backend is up again, for a run that was
 executing when it stopped.
 
+Pause, resume and restart follow one rule: every phase stores each result
+the moment it has it, and a resume asks the stored files what is still to
+do. Generation stores each reply with its token records, score and flags;
+the judge phase one judgement per reply; the group phase one row per group;
+the analysis is computed again from the files. An interruption loses at most
+what was in flight, and a resumed run ends with the files an uninterrupted
+run would have written. A reply that a crash left without its score is
+scored when the run goes on.
+
 A set that was cut is completed in a second sitting, which the schedule
 report lists. To keep that from happening, pause the run first and wait until
 the run page shows it paused. A deploy and a rollback do not restart under a
@@ -1768,14 +1775,10 @@ eval, and the run records how far the engine's
 (`engine_preemptions`, every reply of the engine, people's too). A health
 caution says so. Nothing is excluded or generated again for it.
 
-**The freeze is archived.** qr-sampler keeps its yielding scheduler, which
-holds every research reply back between two tokens while someone chats, off
-unless the engine is started with `--scheduler-cls ...YieldingScheduler` in
-`QR_SCHEDULER_ARGS`; the box does not freeze. Where it runs, a frozen reply is
-waited out the same way (`research_frozen` above 0 on `GET /health/entropy`),
-its generation row keeps `freezes: {count, total_ms}`, and the analysis adds
-`freezes_by_arm` and `headline_without_frozen` (`.\docs\ANALYSIS_PLAN.md`,
-"Freezes").
+**The freeze is archived** in qr-sampler and the harness no longer reads it:
+no `research_frozen`, no freeze rows, no freeze tables. Readiness cautions if
+an engine still reports a freeze on. Do not start the engine with
+`--scheduler-cls`.
 
 ### Cross-repo readiness dependencies
 
@@ -1899,6 +1902,19 @@ log layout moved. Install qr-sampler with `pip install` at every deploy, also
 when it is an editable install: its version string is fixed when it is
 installed, and a stale one would be recorded.
 
+qr-sampler's CI has no vLLM, so its tests of the vLLM adapter and scheduler skip
+there. Before the engine restarts on a new qr-sampler, run them on the box against
+the engine's own vLLM, from the new checkout, with pytest in a side folder so the
+engine's environment is not changed:
+
+```bash
+/opt/vllm-venv/bin/python -m pip install --target /tmp/qrs-testdeps pytest
+cd <the new qr-sampler checkout>
+PYTHONPATH=$PWD/src:/tmp/qrs-testdeps CUDA_VISIBLE_DEVICES=""   /opt/vllm-venv/bin/python -m pytest -p no:cacheprovider --basetemp=/tmp/qrs-pytest tests/test_engines
+```
+
+A failure there is a vLLM the sampler does not fit: do not restart the engine.
+
 When readiness is run again for a run that already has a report (a resume
 after a pause), and the components differ from the ones recorded, the new
 report carries a warning that names the change: the replies before and after
@@ -1954,13 +1970,22 @@ sudo systemctl start qr-llm-evals-backup.service     # take the first one now
 sudo ls -l /var/backups/qr-llm-evals
 ```
 
-Every night at 03:30 it writes two files to `/var/backups/qr-llm-evals`
+Every night at 03:30 it writes these files to `/var/backups/qr-llm-evals`
 (root only) and keeps the newest 60 of each:
 
 - `accounts-<UTC>.sqlite`: a copy taken with SQLite's online backup API, so
   the service keeps running, and checked with `PRAGMA integrity_check`.
-- `etc-<UTC>.tgz`: `/etc/qr-llm-evals` and `/etc/qr-llm-api` (environment
-  files, the tunnel token, key digests).
+  `accounts-pilot-<UTC>.sqlite` (the pilot instance's, when there is one) and
+  `qbert0g-<UTC>.sqlite` (the entropy server's key database) are taken the
+  same way.
+- `etc-<UTC>.tgz`: `/etc/qr-llm-evals`, `/etc/qr-llm-api`, `/etc/qr-server`
+  and `/etc/qbert0g` (environment files, the tunnel token, key digests, the
+  engine's and the entropy server's settings).
+
+It also copies the entropy server's provenance log
+(`/var/lib/qbert0g/provenance.jsonl` and its rotated files, which say which
+device served each draw) into `provenance/`, under the same rule as the runs:
+appended, never cut, nothing removed.
 
 `accounts-latest.sqlite` and `etc-latest.tgz` point at the newest pair. Like
 the watcher, these files are copied, not linked into the release.

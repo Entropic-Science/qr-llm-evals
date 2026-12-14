@@ -7,7 +7,7 @@ import raw from "./checks-fixture.json";
  * `checks-fixture.json` is produced by a script that drives the catalogue's `Breaker` until each stop rule
  * fires and reads `store.health.summarise` back from run folders written with the store. Nothing in it is
  * typed by hand, so a test that passes here passes on sentences and counts the harness really produces.
- * To refresh it after a change to `cards/result_checks.py` or `store/health.py`, run from the repo root:
+ * To refresh it after a change to `cards/result_checks/` or `store/health.py`, run from the repo root:
  *
  *   python scripts/gen_checks_fixture.py
  *

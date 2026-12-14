@@ -8,10 +8,12 @@ each bound to its source contrast (all the quantum arms of the comparison
 against all its controls), the pairs of replicate arms its negative control
 checks and, where one is registered, its biased-sampler positive control.
 
-Three tests decide a hypothesis and nothing else does: the difference test of
-the source contrast, the equivalence test against the registered margin, and
-one check that arms which should be replicates of one another (two seeds of a
-control, two quantum arms) do not differ by more than chance.
+Two tests decide a hypothesis and nothing else does: the difference test of
+the source contrast and the equivalence test against the registered margin.
+One check that arms which should be replicates of one another (two seeds of a
+control, two quantum arms) do not differ by more than chance is computed and
+reported beside each verdict; under decision matrix version 3 it decides
+nothing (under version 2, of a plan frozen before, it was a gate).
 
 Four things are decided here and nowhere else:
 
@@ -19,7 +21,8 @@ Four things are decided here and nowhere else:
 * :func:`recommend` and :func:`recommend_k`: the design, and the repetitions,
   a study gets when the researcher changes nothing;
 * :func:`project`: the statistical plan of a designed study, or a refusal;
-* :data:`VERDICT_RULES` and :func:`reachable_verdicts`: how a hypothesis
+* :data:`VERDICT_RULES` (decision matrix version 3; :data:`VERDICT_RULES_V2`
+  for a plan frozen under version 2) and :func:`reachable_verdicts`: how a hypothesis
   resolves to a verdict, and which verdicts a registered hypothesis can reach.
 
 Two limits of a design are computed here before any data exist, because a
@@ -118,7 +121,7 @@ MARGIN_RULE = (
 MISSING_MARGIN_RULE = "No equivalence claim on an endpoint without a margin fixed at registration."
 CLAIM_RULE = (
     "Each confirmatory hypothesis resolves by script to one verdict under decision matrix "
-    "version 2."
+    "version 3."
 )
 SUPERVISED_FAMILY = (
     "Supervised vs unsupervised contrasts are exploratory in designed studies; no verdict."
@@ -156,38 +159,39 @@ class VerdictRule(BaseModel):
     wording: str
 
 
-#: Decision matrix version 2. ``pD`` and ``pE`` are the Holm-adjusted difference
-#: and equivalence p-values; the prereg prints these rows and the analysis
-#: applies them, so the two cannot drift apart.
-VERDICT_RULES: tuple[VerdictRule, ...] = (
-    VerdictRule(
-        number=1,
-        condition="The comparison could not be computed.",
-        verdict="unavailable",
-        reasons=("not_produced",),
-        wording="Not assessed: the required data were not produced.",
+#: The decision matrix a new plan is made under (``PlanDesign.matrix_version``).
+MATRIX_VERSION: Literal[3] = 3
+
+_UNAVAILABLE = VerdictRule(
+    number=1,
+    condition="The comparison could not be computed.",
+    verdict="unavailable",
+    reasons=("not_produced",),
+    wording="Not assessed: the required data were not produced.",
+)
+_INCOMPLETE = VerdictRule(
+    number=2,
+    condition="Fewer than 90% of the planned pairs were analysed.",
+    verdict="invalid",
+    reasons=("incomplete",),
+    wording="No conclusion: fewer than 90% of the planned pairs were analysed.",
+)
+#: Row 3 of version 2 only: the check of replicate arms as a gate.
+_REPLICATES = VerdictRule(
+    number=3,
+    condition=(
+        "The check of replicate arms is missing, finds a difference after Holm "
+        "correction, or could not have failed."
     ),
-    VerdictRule(
-        number=2,
-        condition="Fewer than 90% of the planned pairs were analysed.",
-        verdict="invalid",
-        reasons=("incomplete",),
-        wording="No conclusion: fewer than 90% of the planned pairs were analysed.",
+    verdict="invalid",
+    reasons=("negative_control", "negative_control_cannot_fail"),
+    wording=(
+        "No conclusion: arms that should be replicates of one another differed (two "
+        "seeds of the pseudo-random generator, or two quantum arms), or the check of "
+        "replicate arms is missing or could not have failed."
     ),
-    VerdictRule(
-        number=3,
-        condition=(
-            "The check of replicate arms is missing, finds a difference after Holm "
-            "correction, or could not have failed."
-        ),
-        verdict="invalid",
-        reasons=("negative_control", "negative_control_cannot_fail"),
-        wording=(
-            "No conclusion: arms that should be replicates of one another differed (two "
-            "seeds of the pseudo-random generator, or two quantum arms), or the check of "
-            "replicate arms is missing or could not have failed."
-        ),
-    ),
+)
+_FINDINGS: tuple[VerdictRule, ...] = (
     VerdictRule(
         number=4,
         condition="pD < alpha, a margin is registered, and pE < alpha.",
@@ -230,6 +234,26 @@ VERDICT_RULES: tuple[VerdictRule, ...] = (
         wording=("Neither a difference nor its absence is established on {label} ({reason_text})."),
     ),
 )
+
+
+def _numbered(rules: Sequence[VerdictRule]) -> tuple[VerdictRule, ...]:
+    return tuple(rule.model_copy(update={"number": i}) for i, rule in enumerate(rules, 1))
+
+
+#: Decision matrix version 2, for a plan frozen under it. ``pD`` and ``pE`` are
+#: the Holm-adjusted difference and equivalence p-values.
+VERDICT_RULES_V2: tuple[VerdictRule, ...] = (_UNAVAILABLE, _INCOMPLETE, _REPLICATES, *_FINDINGS)
+#: Decision matrix version 3, the rows of every new plan: those of version 2
+#: without the check of replicate arms, which is reported and decides nothing.
+#: The prereg prints these rows and the analysis applies them, so the two
+#: cannot drift apart.
+VERDICT_RULES: tuple[VerdictRule, ...] = _numbered((_UNAVAILABLE, _INCOMPLETE, *_FINDINGS))
+
+
+def verdict_rules(matrix_version: int) -> tuple[VerdictRule, ...]:
+    """The rows of a plan's decision matrix, by its ``matrix_version``."""
+    return VERDICT_RULES_V2 if matrix_version == 2 else VERDICT_RULES
+
 
 #: The ``reason_text`` of an inconclusive verdict.
 INCONCLUSIVE_REASON_TEXT: dict[Reason, str] = {
@@ -973,6 +997,7 @@ def project(
         contrasts=legacy.contrasts,
         comparison_version=COMPARISON_VERSION,
         design=PlanDesign(
+            matrix_version=MATRIX_VERSION,
             claim=design["claim"],
             alpha=alpha,
             power=power.POWER,
@@ -999,23 +1024,27 @@ def project(
 # ── verdicts a registered hypothesis can reach ───────────────────────────────
 
 
-def reachable_verdicts(hypothesis: HypothesisPlan, claim: str) -> dict[Verdict, Unreachable | None]:
+def reachable_verdicts(
+    hypothesis: HypothesisPlan, claim: str, *, matrix_version: int = MATRIX_VERSION
+) -> dict[Verdict, Unreachable | None]:
     """Every verdict, with ``None`` if the hypothesis can resolve to it, else why not.
 
     What is ruled out is known at registration: a test without a paired
     difference has no margin, a study that registered no equivalence claim or
     no positive control cannot return ``equivalent``, and too few prompts
-    cannot reach significance at any effect size. A comparison with one arm on
-    each side has no replicate arms to check, and with fewer prompts than the
-    check is asked for (``control_floor``) it could not fail: either way the
-    control gate (row 3) makes the hypothesis invalid, so no finding is within
-    reach; that is the reason given wherever nothing else rules the verdict
-    out.
+    cannot reach significance at any effect size. Under matrix version 2 only,
+    a comparison with one arm on each side has no replicate arms to check, and
+    with fewer prompts than the check is asked for (``control_floor``) it
+    could not fail: either way the control gate (row 3) makes the hypothesis
+    invalid, so no finding is within reach. Under version 3 the check decides
+    nothing and rules nothing out.
     """
     size = hypothesis.sample_size
     below_floor = size.basis != "no_closed_form" and size.n < size.n_floor
     no_control: Unreachable | None = (
-        "no_replicates"
+        None
+        if matrix_version != 2
+        else "no_replicates"
         if not hypothesis.negative_controls
         else "control_cannot_fail"
         if size.control_floor is not None and size.n < size.control_floor
@@ -1121,9 +1150,8 @@ def problems(data: Mapping[str, Any], cards: Mapping[str, EvalCard]) -> list[Pro
                 "warning",
                 f"{_cell_text(cell)} has one quantum arm and one control seed, so no two arms "
                 "are replicates of one another. The check of replicate arms cannot be made, "
-                "and every outcome that decides the study resolves to invalid. Such a study "
-                "tests the pipeline and can confirm nothing. Add a control seed or a quantum "
-                "arm.",
+                "and the report cannot show that arms of one source agree. The verdicts do "
+                "not depend on that check. Add a control seed or a quantum arm.",
                 node,
             )
         elif not all(_seed_pair_possible(found) for found in controls):
@@ -1361,14 +1389,14 @@ def problems(data: Mapping[str, Any], cards: Mapping[str, EvalCard]) -> list[Pro
         if uncontrolled:
             add(
                 "design.control_below_floor",
-                "error",
+                "warning",
                 f"{h.label}: with {size.n} prompts it is not certain that the check of "
-                "replicate arms can fail, so the analysis does not count it as passed and the "
-                f"outcome could only come out invalid. At least {size.control_floor} prompts "
-                "are needed.",
+                "replicate arms can fail, so the report marks it as a check that could not "
+                "have failed. The check decides no verdict. At least "
+                f"{size.control_floor} prompts are needed for one that can fail.",
                 f"card:{h.card_id}",
             )
-        if not below and not uncontrolled and size.rating == "insufficient":
+        if not below and size.rating == "insufficient":
             detects, target = (
                 (f"{size.mde_raw:.3f}", f"±{h.margin:g}")
                 if size.mde_raw is not None and h.margin is not None
@@ -1505,7 +1533,9 @@ __all__ = [
     "RECOMMENDED_CONTROL_SEEDS",
     "RECOMMENDED_CONTROL_SOURCE",
     "SEEDED_CONTROLS",
+    "MATRIX_VERSION",
     "VERDICT_RULES",
+    "VERDICT_RULES_V2",
     "Problem",
     "VerdictRule",
     "card_margin",
@@ -1530,6 +1560,7 @@ __all__ = [
     "problems",
     "project",
     "reachable_verdicts",
+    "verdict_rules",
     "recommend",
     "recommend_k",
     "source_cells",

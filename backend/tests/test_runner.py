@@ -52,7 +52,7 @@ from runner_helpers import (
     _secrets,
     _study,
 )
-from stub_engine import StubEngine, StubJudge
+from stub_engine import StubEngine, StubJudge, ref_of
 
 
 def _wait_until(pred: Callable[[], bool], timeout: float = 10.0) -> None:
@@ -180,7 +180,8 @@ def test_headless_and_subscribed_runs_are_byte_identical(tmp_path: Path) -> None
         rows = headless.store.generations(arm, "stub_free")
         assert len(rows) == PER_ARM_TOTAL
         assert all(r.finish_reason == "stop" for r in rows)
-        assert all(r.request_id == r.sample_ref for r in rows)
+        # The request id is the run id and the sample ref (AUDIT-2 A2-010).
+        assert all(r.request_id == f"{headless.store.run_id}:{r.sample_ref}" for r in rows)
         tier0 = list(headless.store.iter_tier0_rows(arm, "stub_free"))
         assert len(tier0) == sum(r.usage.completion_tokens for r in rows)
     qrng = headless.store.generations("qrng", "stub_free")
@@ -476,18 +477,19 @@ def test_generations_ask_for_the_token_log_and_read_it_back(tmp_path: Path) -> N
         xargs = body["vllm_xargs"]
         assert isinstance(xargs, dict)
         seen.append(xargs)
-        ref = str(xargs["qr_request_id"])
-        assert ref == body["request_id"] and xargs["qr_token_log"] is True
+        assert xargs["qr_request_id"] == body["request_id"] and xargs["qr_token_log"] is True
+        ref = ref_of(body)
         if ref.startswith("qrng/"):  # the engine logs one arm only in this test
             rows = [_log_row(i, first=i == 0) for i in range(engine.n_tokens)]
             lines = [json.dumps(row) for row in (_log_header(xargs), *rows)]
-            (log_dir / (ref.replace("/", "__") + ".jsonl")).write_text(
+            (log_dir / (str(body["request_id"]).replace("/", "__") + ".jsonl")).write_text(
                 "\n".join(lines) + "\n", encoding="utf-8"
             )
 
     engine.on_request = write_log
     rs = _run_store(tmp_path / "data")
     config = RunnerConfig(
+        priority=0,
         vllm_origin="http://stub",
         max_inflight=1,
         allow_shared_streams=True,
@@ -552,7 +554,11 @@ def test_run_json_has_the_counters_while_the_run_generates(tmp_path: Path) -> No
         _cards(),
         rs,
         RunnerConfig(
-            vllm_origin="http://stub", max_inflight=1, repo_root=FIXTURES, allow_shared_streams=True
+            priority=0,
+            vllm_origin="http://stub",
+            max_inflight=1,
+            repo_root=FIXTURES,
+            allow_shared_streams=True,
         ),
         secrets=_secrets(),
         sink=NullEventSink(),
@@ -587,7 +593,11 @@ def test_a_progress_write_keeps_what_another_writer_put_in_run_json(tmp_path: Pa
         _cards(),
         rs,
         RunnerConfig(
-            vllm_origin="http://stub", max_inflight=1, repo_root=FIXTURES, allow_shared_streams=True
+            priority=0,
+            vllm_origin="http://stub",
+            max_inflight=1,
+            repo_root=FIXTURES,
+            allow_shared_streams=True,
         ),
         secrets=_secrets(),
         sink=NullEventSink(),

@@ -171,16 +171,59 @@ def test_deploy_static_safety_contract() -> None:
     assert "env PYTHONPATH" not in script
 
 
-def test_deploy_looks_for_a_run_before_it_builds_and_can_only_check() -> None:
-    script = read("scripts/deploy.sh")
-    look = script.index('FOUND=$(working_runs "$OLD")')
-    build = script.index('mkdir -m 0755 "$RELEASE"')
-    check = script.index("if [[ $CHECK == 1 ]]; then")
-    # A deploy that will be refused is refused before a release is built, and --check
-    # ends before anything is created.
-    assert script.index("lock_deployment") < look < check < build
-    assert script.index("Nothing was changed.") < build
-    assert "--force) FORCE=1 ;;" in script and "--check) CHECK=1 ;;" in script
+#: scripts/rollback.sh as deploy.sh sources it, each step a stub that writes its name.
+_STUB_ROLLBACK = """
+FORCE=${FORCE:-0}
+fail() { echo "$*" >&2; exit 1; }
+step() { echo "$1" >> "$STEPS"; }
+lock_deployment() { step lock; }
+check_mail_secret() { step mail; [[ $MAIL_OK == 1 ]] || fail "refusing: mail"; }
+release_path() { echo "$1"; }
+readlink() { echo "$ROOT/current/infra/qr-llm-evals.service"; }
+working_runs() { step look; echo "$RUNS"; }
+preflight() { step preflight; }
+"""
+
+
+@pytest.mark.parametrize(
+    ("args", "mail_ok", "runs", "steps", "last_line"),
+    [
+        (["--check"], "1", "idle", ["lock", "mail", "look"], "Nothing was changed."),
+        ([], "0", "idle", ["lock", "mail"], "refusing: mail"),
+        ([], "1", "working", ["lock", "mail", "look"], "(docs/SETUP_GUIDE.md, section 3)"),
+    ],
+)
+def test_deploy_refuses_or_only_checks_before_it_builds_a_release(
+    tmp_path: Path, args: list[str], mail_ok: str, runs: str, steps: list[str], last_line: str
+) -> None:
+    """The lock, then the mail check, then the look for a working run; a refusal or
+    --check ends there, before a release folder exists."""
+    (tmp_path / "scripts").mkdir()
+    shutil.copyfile(ROOT / "scripts" / "deploy.sh", tmp_path / "scripts" / "deploy.sh")
+    (tmp_path / "scripts" / "rollback.sh").write_text(_STUB_ROLLBACK, encoding="utf-8")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false"]
+    subprocess.run([*git, "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run([*git, "add", "scripts"], cwd=tmp_path, check=True)
+    subprocess.run([*git, "commit", "-qm", "x"], cwd=tmp_path, check=True)
+    root = tmp_path / "root"
+    (root / "releases").mkdir(parents=True)
+    result = subprocess.run(
+        [bash_binary(), "scripts/deploy.sh", *args],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "ROOT": root.as_posix(),
+            "STEPS": (tmp_path / "steps").as_posix(),
+            "MAIL_OK": mail_ok,
+            "RUNS": runs,
+        },
+    )
+    assert (tmp_path / "steps").read_text(encoding="utf-8").split() == steps
+    assert result.returncode == (0 if args else 1)
+    assert (result.stdout + result.stderr).strip().endswith(last_line)
+    assert list((root / "releases").iterdir()) == []
 
 
 def test_dirty_checkout_refused_before_privileged_work(tmp_path: Path) -> None:
@@ -706,16 +749,6 @@ def test_the_deploy_refuses_mail_whose_password_file_is_set_wrong(
     assert result.stderr.splitlines()[-1].endswith(fix)
 
 
-def test_the_mail_check_comes_before_anything_is_built_or_asked() -> None:
-    script = read("scripts/deploy.sh")
-    assert (
-        script.index("lock_deployment\n")
-        < script.index("check_mail_secret")
-        < script.index('FOUND=$(working_runs "$OLD")')
-        < script.index('mkdir -m 0755 "$RELEASE"')
-    )
-
-
 def test_the_guide_the_template_and_the_reference_agree_on_the_mail_settings() -> None:
     guide = read("docs/SETUP_GUIDE.md")
     template = read("infra/qr-llm-evals.env.example")
@@ -763,6 +796,23 @@ def test_the_pilot_unit_runs_one_named_release_and_cannot_be_enabled() -> None:
     assert "/current" not in service_lines and "qr-llm-evals.env" not in service_lines
 
 
+def test_the_pilot_settings_are_the_services_with_four_lines_appended() -> None:
+    """Audit A2-028: a hand-edited copy could keep port 8830. The guide appends the
+    template to the service's file, and the later line wins."""
+    from qr_llm_evals.config import load_settings
+
+    service = read("infra/qr-llm-evals.env.example")
+    pilot = read("infra/qr-llm-evals-pilot.env.example")
+    env: dict[str, str] = {}
+    for line in [*service.splitlines(), *pilot.splitlines()]:
+        if line and not line.startswith("#") and "=" in line:
+            name, value = line.split("=", 1)
+            env[name] = value
+    settings = load_settings(env)
+    assert (settings.bind_port, settings.data_dir) == (8831, "/var/lib/qr-llm-evals-pilot/data")
+    assert settings.cors_origins == ("http://localhost:5173",)
+
+
 def test_the_pilot_web_script_and_the_guide_name_the_same_two_commands() -> None:
     result = subprocess.run(
         [bash_binary(), "scripts/pilot-web.sh", "--dry-run"],
@@ -780,7 +830,9 @@ def test_the_pilot_web_script_and_the_guide_name_the_same_two_commands() -> None
     guide = read("docs/SETUP_GUIDE.md")
     assert "`ssh -N -L 8831:127.0.0.1:8831 qr`" in guide
     assert "`VITE_API_BASE=http://localhost:8831 pnpm --filter @qr-evals/web dev`" in guide
-    assert "QR_EVALS_CORS_ORIGINS=http://localhost:5173" in guide
+    assert "QR_EVALS_CORS_ORIGINS=http://localhost:5173" in read(
+        "infra/qr-llm-evals-pilot.env.example"
+    )
     # Both processes are stopped whichever ends first.
     script = read("scripts/pilot-web.sh")
     assert "trap stop EXIT INT TERM" in script

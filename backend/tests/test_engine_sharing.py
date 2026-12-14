@@ -33,6 +33,7 @@ from qr_llm_evals.readiness import ReadinessConfig, run_readiness
 from qr_llm_evals.readiness.engine_sharing import (
     PEOPLE_TOKENS,
     cautions,
+    context_too_short,
     inflight_above_slots,
     kv_budget,
     read_engine,
@@ -41,7 +42,7 @@ from qr_llm_evals.readiness.gate import blocking
 from qr_llm_evals.runner.sample import priority_of
 from qr_llm_evals.store.health import summarise
 from qr_llm_evals.store.schema import EngineSettings, ReadinessReport
-from stub_engine import StubEngine
+from stub_engine import StubEngine, ref_of
 
 NOW = datetime(2026, 12, 13, 12, 0, tzinfo=UTC)
 BOX = {"max_num_seqs": 16, "scheduling_policy": "priority", "freeze": False}
@@ -120,6 +121,9 @@ def test_readiness_stores_what_the_engine_reported_and_its_kv_budget(tmp_path: P
         freeze=False,
         max_inflight=12,
         priority=100,
+        # The stub names no context length here; the study's longest request is 32 + 500.
+        max_model_len=None,
+        largest_request_tokens=532,
     )
     assert report.kv_budget is not None and report.kv_budget.capacity_tokens == 246_813
     assert report.warnings == []
@@ -149,6 +153,28 @@ def test_a_limit_above_the_engines_slots_blocks_a_start(tmp_path: Path) -> None:
     )
     assert blocking(at_slots, _study()) == []
     assert inflight_above_slots(None) is None
+
+
+def test_a_request_longer_than_the_engines_context_blocks_a_start(tmp_path: Path) -> None:
+    """AUDIT-2 A2-011: an engine built with a shorter context refuses every such request."""
+    short = _run(
+        StubEngine(n_tokens=4, token_log_dir=tmp_path / "logs", max_model_len=500), tmp_path
+    )
+    assert short.engine is not None
+    longest = short.engine.largest_request_tokens
+    # The stub card's limit of 32 tokens and the prompt allowance of 500.
+    assert (short.engine.max_model_len, longest) == (500, 532)
+    assert blocking(short, _study()) == [
+        f"the study's longest request ({longest} tokens: its largest token limit and a prompt "
+        "of 500) is longer than the engine's context (max_model_len 500), so the engine would "
+        "refuse it. Raise the engine's --max-model-len or lower the eval's token limit"
+    ]
+    # The box's context holds it; an engine that names none is not refused.
+    long_ = _run(
+        StubEngine(n_tokens=4, token_log_dir=tmp_path / "logs", max_model_len=131_072), tmp_path
+    )
+    assert blocking(long_, _study()) == []
+    assert context_too_short(None) is None
 
 
 # ── item 3: the KV budget ────────────────────────────────────────────────────
@@ -208,17 +234,20 @@ class _Clock:
 def test_a_silent_stream_waits_while_the_engine_keeps_requests_waiting() -> None:
     clock = _Clock()
     waiting = [1, 1, 0]
-    watch = IdleWatch(IdleRule(lambda: 0, idle_s=10.0, queue=lambda: waiting.pop(0)), clock=clock)
+    watch = IdleWatch(IdleRule(lambda: waiting.pop(0), idle_s=10.0), clock=clock)
     for _ in range(2):
         clock.now += 10
         watch.on_silence()  # a request waits for a slot: no raise
     clock.now += 10
-    with pytest.raises(EngineIdle, match="nor keeping requests waiting"):
+    with pytest.raises(EngineIdle, match="no request waited in the engine's queue"):
         watch.on_silence()
-    assert watch.frozen_s == 0, "a wait in the queue is not a freeze"
-    bounded = IdleWatch(
-        IdleRule(lambda: 0, idle_s=10.0, freeze_max_s=15.0, queue=lambda: 1), clock=clock
-    )
+    unread = IdleWatch(IdleRule(lambda: None, idle_s=10.0), clock=clock)
+    clock.now += 10
+    unread.on_silence()  # metrics unreadable: one more read timeout
+    clock.now += 10
+    with pytest.raises(EngineIdle, match="metrics could not be read"):
+        unread.on_silence()
+    bounded = IdleWatch(IdleRule(lambda: 1, idle_s=10.0, freeze_max_s=15.0), clock=clock)
     clock.now += 10
     bounded.on_silence()
     clock.now += 10
@@ -236,9 +265,7 @@ BODY: dict[str, Any] = {
 
 
 def _client(engine: StubEngine, idle_s: float = 0.15) -> OpenAIClient:
-    rule = IdleRule(
-        lambda: 0, idle_s=idle_s, queue=EngineQueueProbe("http://stub", transport=engine.transport)
-    )
+    rule = IdleRule(EngineQueueProbe("http://stub", transport=engine.transport), idle_s=idle_s)
     return OpenAIClient("http://stub", timeout=idle_s, transport=engine.transport, idle_rule=rule)
 
 
@@ -264,7 +291,7 @@ def test_resumes_are_counted_per_arm_and_preemptions_over_generation(tmp_path: P
     refs: list[str] = []
 
     def on_request(body: dict[str, Any]) -> None:
-        ref = str(body["request_id"])
+        ref = ref_of(body)
         refs.append(ref)
         if ref.startswith(first) and len([r for r in refs if r.startswith(first)]) == 1:
             engine.resumes[ref] = [2]

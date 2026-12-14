@@ -166,8 +166,6 @@ def test_design_fixture_covers_the_contract(payload: dict[str, Any]) -> None:
     assert reasons >= {
         None,
         "below_n_floor",
-        "control_cannot_fail",
-        "no_replicates",
         "equivalence_not_claimed",
         "equivalence_not_testable",
         "no_margin",
@@ -240,8 +238,8 @@ def test_design_fixture_covers_the_contract(payload: dict[str, Any]) -> None:
         "error"
     ]
     # One control seed is never refused. With one quantum arm the comparison has no
-    # replicate arms: a valid study, a warning, no check and nothing within reach but
-    # invalid. With three quantum arms the check compares those, and a second seed is advised.
+    # replicate arms: a valid study, a warning, no check, and its verdicts do not depend
+    # on one (decision matrix version 3). With three quantum arms the check compares those, and a second seed is advised.
     for name, code, checks, pairs in (
         ("one_quantum_one_control", "compare.no_replicates", 0, 0),
         ("three_quantum_one_control", "compare.too_few_seeds", 3, 3),
@@ -256,7 +254,7 @@ def test_design_fixture_covers_the_contract(payload: dict[str, Any]) -> None:
         assert case["families"]["negative_control"] == checks, name
         assert {len(row["negative_controls"]) for row in case["hypotheses"]} == {pairs}, name
     smoke = cases["one_quantum_one_control"]
-    assert {v["effect"] for v in smoke["reachable_verdicts"].values()} == {"no_replicates"}
+    assert {v["effect"] for v in smoke["reachable_verdicts"].values()} == {None}
     assert {v["invalid"] for v in smoke["reachable_verdicts"].values()} == {None}
     full = cases["three_quantum_arms"]
     assert [(c["kind"], len(c["a"]), len(c["b"])) for c in full["contrasts"]][0] == ("source", 3, 3)

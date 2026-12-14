@@ -28,6 +28,7 @@
 # data. Keep them private and out of any repository. Nothing is ever removed on
 # the box; a download that fails its check is removed here and the script stops.
 set -euo pipefail
+umask 077 # the archives hold the mail password and the key digests
 BOX=${QR_BOX:-qr}
 REMOTE=/var/backups/qr-llm-evals
 fresh=0

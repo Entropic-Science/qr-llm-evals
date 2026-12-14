@@ -18,15 +18,17 @@ make-admin <username>`` on the box.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from fastapi import APIRouter
 
-from qr_llm_evals.accounts import Quota, UnknownUser, UsageTotals, User
+from qr_llm_evals.accounts import InvalidPassword, Quota, UnknownUser, UsageTotals, User
 from qr_llm_evals.api.deps import AdminUser, AppState, State
 from qr_llm_evals.api.errors import ApiError
 from qr_llm_evals.api.routes.auth import user_view
 from qr_llm_evals.api.schema import (
+    AdminPasswordReset,
     AdminUsersResponse,
     AdminUserUpdate,
     AdminUserView,
@@ -120,6 +122,28 @@ async def update_user(
         },
     )
     return _one_view(state, user)
+
+
+@router.post("/admin/users/{user_id}/password", response_model=AdminUserView)
+async def reset_password(
+    user_id: str, body: AdminPasswordReset, admin: AdminUser, state: State
+) -> AdminUserView:
+    """Set a new password for an account and end every session it has.
+
+    For a user who lost a password or thinks it leaked: the admin tells the
+    user the new one by another way, and the user changes it on the account
+    page.
+    """
+    _user(state, user_id)
+    try:
+        await asyncio.to_thread(state.accounts.set_password, user_id, body.password)
+    except InvalidPassword as err:
+        raise ApiError(400, str(err), param="password") from err
+    log.info(
+        "password reset by admin",
+        extra={"event": "admin.password_reset", "admin_id": admin.user_id, "user_id": user_id},
+    )
+    return _one_view(state, state.accounts.get_user(user_id))
 
 
 @router.post("/admin/users/{user_id}/settle", response_model=AdminUserView)

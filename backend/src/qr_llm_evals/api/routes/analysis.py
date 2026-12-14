@@ -261,6 +261,7 @@ def _analyse(state: AppState, live: HostRun, plan: StatisticalPlan) -> None:
     analysis_id = partial.analysis_id(plan.plan_hash, partial=False)
     try:
         _emit(live, analysis_id, "statistics", status="running")
+        _open_groups(state, live)
         actual_id = run_analysis(
             live.run_store.study_dir.path,
             plan,
@@ -344,6 +345,27 @@ def _analyse(state: AppState, live: HostRun, plan: StatisticalPlan) -> None:
         )
 
 
+def _open_groups(state: AppState, live: HostRun) -> None:
+    """Compute the groups that have all their replies and no values yet, before the tables.
+
+    A complete group is never computed again, so this costs nothing on a run
+    whose group phase ended; it fills the groups a run left open (a model that
+    was missing when it judged, a stop) from the web, with no command on the
+    box. A failure is logged: the tables are still worth having without them.
+    """
+    run_id = live.run_store.run_id
+    try:
+        study = state.store.load_study(live.read().study_id)
+        plans = card_plans(live.run_store, study, state.cards, repo_root=state.repo_root)
+        GroupPhase(
+            live.run_store, redact=live.secrets.redact, repo_root=state.repo_root, workers=1
+        ).run(plans)
+    except Exception:  # noqa: BLE001 - the tables are still worth having without the groups
+        log.exception(
+            "group phase before the analysis failed for %s", run_id, extra={"run_id": run_id}
+        )
+
+
 def _partial_worker(state: AppState, live: HostRun, plan: StatisticalPlan) -> None:
     """Compute the partial analysis of a paused or aborted run; the run keeps its state.
 
@@ -356,21 +378,7 @@ def _partial_worker(state: AppState, live: HostRun, plan: StatisticalPlan) -> No
     analysis_id = partial.analysis_id(plan.plan_hash, partial=True)
     try:
         _emit(live, analysis_id, "statistics", status="running", partial=True)
-        try:
-            study = state.store.load_study(run_record.study_id)
-            plans = card_plans(live.run_store, study, state.cards, repo_root=state.repo_root)
-            GroupPhase(
-                live.run_store,
-                redact=live.secrets.redact,
-                repo_root=state.repo_root,
-                workers=1,
-            ).run(plans)
-        except Exception:  # noqa: BLE001 - the tables are still worth having without the groups
-            log.exception(
-                "group phase before the partial analysis failed for %s",
-                run_record.run_id,
-                extra={"run_id": run_record.run_id},
-            )
+        _open_groups(state, live)
         actual_id = run_analysis(live.run_store.study_dir.path, plan, run_id=run_record.run_id)
         _study_report(state, live, actual_id, partial=True)
         _emit(live, actual_id, "complete", status="complete", partial=True)

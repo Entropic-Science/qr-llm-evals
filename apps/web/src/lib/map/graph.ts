@@ -175,15 +175,17 @@ export const FOLD_ABOVE = 12;
 /** The banner of a study on the fixed Study 1 plan. The banner of any study is `StudyGraph.plan.banner`. */
 export const LEGACY_BANNER = `${BUILT_IN_PLAN_TEXT.fixed.uses} Tests, gates and verdicts are not drawn.`;
 
-/** The decision matrix, as `VERDICT_RULES` in `cards/design.py` states it (checked against `fixtures/design.json`). */
+/**
+ * The decision matrix of a new plan (version 3), as `VERDICT_RULES` in `cards/design.py` states it (checked
+ * against `fixtures/design.json`). The check of replicate arms has no row: it is reported and decides nothing.
+ */
 export const VERDICT_RULES: readonly { number: number; verdict: Verdict; condition: string }[] = [
   { number: 1, verdict: "unavailable", condition: "The comparison could not be computed." },
   { number: 2, verdict: "invalid", condition: "Fewer than 90% of the planned pairs were analysed." },
-  { number: 3, verdict: "invalid", condition: "The check of replicate arms is missing, finds a difference after Holm correction, or could not have failed." },
-  { number: 4, verdict: "effect_within_margin", condition: "pD < alpha, a margin is registered, and pE < alpha." },
-  { number: 5, verdict: "effect", condition: "pD < alpha." },
-  { number: 6, verdict: "equivalent", condition: "The claim includes equivalence, a margin is registered, pE < alpha, and the positive control was detected." },
-  { number: 7, verdict: "inconclusive", condition: "Otherwise." },
+  { number: 3, verdict: "effect_within_margin", condition: "pD < alpha, a margin is registered, and pE < alpha." },
+  { number: 4, verdict: "effect", condition: "pD < alpha." },
+  { number: 5, verdict: "equivalent", condition: "The claim includes equivalence, a margin is registered, pE < alpha, and the positive control was detected." },
+  { number: 6, verdict: "inconclusive", condition: "Otherwise." },
 ];
 
 /** The verdicts in the order the map stamps them: what was found first, what went wrong last. */
@@ -262,7 +264,7 @@ const PREVIEW = "These numbers are a preview; the registered ones are the server
 /** What the check of replicate arms needs of one hypothesis, and whether the study gives it. */
 function controlFloorFact(id: string, n: number, floor: number): string {
   return n < floor
-    ? `With ${plural(n, "prompt")} it is not certain that the check of replicate arms can fail, so the analysis does not count it as passed: it is asked for at least ${floor}. ${id} could only come out invalid.`
+    ? `With ${plural(n, "prompt")} it is not certain that the check of replicate arms of ${id} can fail, so the report marks it as one that could not have failed: it is asked for at least ${floor}. The check decides no verdict.`
     : `The check of replicate arms can fail from ${floor} prompts on; the study plans ${n}.`;
 }
 
@@ -821,8 +823,8 @@ export function buildStudyGraph(
       // The pairs of replicate arms the one check of a hypothesis covers: two control seeds, or two quantum arms.
       const pairs = Math.max(0, ...own.map((hypothesis) => hypothesis.negative_controls.length));
       // With too few prompts it is not certain that the check could fail, so the analysis does not count the
-      // control as passed whatever the data: the control gate then makes the
-      // hypothesis invalid (`sample_size.control_floor`, the reason `control_cannot_fail` of the verdicts).
+      // control as passed whatever the data (`sample_size.control_floor`). Under decision matrix version 3 the
+      // check is reported and decides no verdict.
       const floors = own.flatMap((hypothesis) => {
         const floor = hypothesis.sample_size.control_floor ?? null;
         return floor === null ? [] : [{ id: hypothesis.id, n: hypothesis.sample_size.n, floor }];
@@ -833,13 +835,13 @@ export function buildStudyGraph(
         label: "Negative control",
         sub: pairs === 0 ? "no replicate arms: nothing to check"
           : cannotFail.length > 0 ? `not counted as passed for ${listed(cannotFail.map((item) => item.id))}`
-            : `${plural(pairs, "pair")} of replicate arms must not differ`,
+            : `${plural(pairs, "pair")} of replicate arms, reported`,
         facts: {
-          story: "Arms that should be replicates of one another must not differ: two seeds of the pseudo-random generator, and two quantum arms.",
+          story: "Arms that should be replicates of one another should not differ: two seeds of the pseudo-random generator, and two quantum arms. The check is reported beside each verdict and decides nothing.",
           design: [
             pairs === 0
-              ? "This comparison has one arm on each side, so there is nothing to check and no conclusion is drawn in it: every outcome resolves to invalid."
-              : "One check for each hypothesis: the largest gap between two arms of one source. If it finds a difference, is missing, or could not have failed, no conclusion is drawn in this comparison.",
+              ? "This comparison has one arm on each side, so there is nothing to check, and the report cannot show that arms of one source agree. The verdicts do not depend on that check."
+              : "One check for each hypothesis: the largest gap between two arms of one source. It is reported beside the verdict, passed or not, and does not change it.",
             ...cannotFail.map((item) => controlFloorFact(item.id, item.n, item.floor)),
           ],
           detail: [

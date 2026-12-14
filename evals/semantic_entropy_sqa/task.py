@@ -99,9 +99,6 @@ def _normalise(text: str) -> str:
 
 
 def _texts(sample: Mapping[str, Any]) -> list[str] | None:
-    value = sample.get("texts")
-    if isinstance(value, Sequence) and not isinstance(value, str | bytes):
-        return [str(text) for text in value]
     value = sample.get("samples")
     if isinstance(value, Sequence) and not isinstance(value, str | bytes):
         return [str(part.get("text", "") if isinstance(part, Mapping) else part) for part in value]

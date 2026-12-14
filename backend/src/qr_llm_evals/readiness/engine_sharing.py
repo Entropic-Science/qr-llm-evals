@@ -159,6 +159,25 @@ def cautions(engine: EngineSettings, budget: KvBudget | None, *, metrics_read: b
     return out
 
 
+def context_too_short(engine: EngineSettings | None) -> str | None:
+    """The refusal: a request of the study longer than the engine's context; else ``None``.
+
+    The longest request is the largest token limit of the study's evals plus
+    :data:`PROMPT_ALLOWANCE`. An engine with a shorter context answers 400 to
+    every request of that eval, and the run stops hours in (AUDIT-2 A2-011).
+    """
+    if engine is None or engine.max_model_len is None or engine.largest_request_tokens is None:
+        return None
+    if engine.largest_request_tokens <= engine.max_model_len:
+        return None
+    return (
+        f"the study's longest request ({engine.largest_request_tokens} tokens: its largest token "
+        f"limit and a prompt of {PROMPT_ALLOWANCE}) is longer than the engine's context "
+        f"(max_model_len {engine.max_model_len}), so the engine would refuse it. Raise the "
+        "engine's --max-model-len or lower the eval's token limit"
+    )
+
+
 def inflight_above_slots(engine: EngineSettings | None) -> str | None:
     """The refusal: a limit on requests in flight above the engine's slots; else ``None``."""
     if engine is None or engine.max_num_seqs is None or engine.max_inflight is None:
@@ -180,6 +199,7 @@ __all__ = [
     "PROMPT_ALLOWANCE",
     "SPARE_SLOTS",
     "cautions",
+    "context_too_short",
     "inflight_above_slots",
     "kv_budget",
     "largest_token_limit",

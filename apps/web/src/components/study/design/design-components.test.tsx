@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { cards, type HypothesisPlan } from "@qr-evals/contracts";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach } from "vitest";
@@ -51,11 +49,9 @@ describe("verdictReach", () => {
     const [, , small] = draftHypotheses(setCardItems(template, "self_referential_probe", 3), cards);
     const reach = verdictReach(small!, "difference");
     expect(reach.find((entry) => entry.verdict === "effect")).toMatchObject({ reachable: false, reason: "too few prompts to reach significance at any effect size" });
-    // Three prompts are also too few for the check of replicate arms to fail, so the hypothesis could only come out
-    // invalid: no finding is within reach, and neither is 'inconclusive'.
-    expect(reach.find((entry) => entry.verdict === "inconclusive")).toMatchObject({
-      reachable: false, reason: "fewer prompts than the check of replicate arms is asked for, so the hypothesis is invalid",
-    });
+    // Three prompts are also too few for the check of replicate arms to fail. Under decision matrix version 3 the
+    // check decides nothing, so 'inconclusive' stays within reach.
+    expect(reach.find((entry) => entry.verdict === "inconclusive")).toMatchObject({ reachable: true });
     expect(reach.find((entry) => entry.verdict === "invalid")).toMatchObject({ reachable: true });
   });
 });
@@ -211,19 +207,16 @@ describe("SampleSizeTable", () => {
     expect(recommendedWords(probe.sample_size)).toBe(String(probe.sample_size.n_recommended));
   });
 
-  it("says that too few prompts for the check of replicate arms can only end in invalid, in the pre-registration's words", () => {
+  it("says of too few prompts for the check of replicate arms what it says of any sample, as the check decides nothing", () => {
     const few: HypothesisPlan = { ...probe, sample_size: { ...probe.sample_size, n: 8, n_floor: 6, control_floor: 10 } };
-    expect(detectableWords(few)).toBe("None: with 8 prompts it is not certain that the check of replicate arms can fail, so the analysis does not count it as passed and the hypothesis can only resolve to invalid. At least 10 prompts are needed.");
-    expect(sampleSizeWords(few)).toBe("With 8 prompts it is not certain that the check of replicate arms can fail, so the analysis does not count it as passed and the hypothesis can only resolve to invalid. At least 10 prompts are needed.");
-    // The sentence is the pre-registration's (`_detectable` in prereg/render.py), and so is the reason a verdict is out of reach.
-    const render = readFileSync(resolve(process.cwd(), "../../backend/src/qr_llm_evals/prereg/render.py"), "utf-8").replace(/"\s*\n\s*f?"/g, "");
-    expect(render).toContain("None: with {size.n} prompts it is not certain that the check of replicate arms can fail, so the analysis does not count it as passed and the hypothesis can only resolve to invalid. At least {size.control_floor} prompts are needed.");
-    expect(render).toContain(`"${UNREACHABLE_TEXT.control_cannot_fail}"`);
+    // Decision matrix version 3: the floor of the check changes no sentence on the sample size.
+    expect(detectableWords(few)).toBe(detectableWords({ ...few, sample_size: { ...few.sample_size, control_floor: null } }));
+    expect(sampleSizeWords(few)).toBe(sampleSizeWords({ ...few, sample_size: { ...few.sample_size, control_floor: null } }));
+    expect(detectableWords(few)).not.toContain("replicate arms");
     expect(UNREACHABLE_TEXT.control_cannot_fail).toBe(MAP_UNREACHABLE_TEXT.control_cannot_fail);
     expect(`${Object.values(UNREACHABLE_TEXT).join(" ")} ${Object.values(MAP_UNREACHABLE_TEXT).join(" ")}`).not.toMatch(/cannot fail|able to fail/);
-    // The floor of the test itself comes first, and a hypothesis without a control floor is unchanged.
+    // The floor of the test itself comes first.
     expect(detectableWords({ ...few, sample_size: { ...few.sample_size, n: 4 } })).toMatch(/^None: 4 prompts cannot reach significance/);
-    expect(detectableWords({ ...probe, sample_size: { ...probe.sample_size, control_floor: null } })).toBe(detectableWords({ ...probe, sample_size: { ...probe.sample_size, control_floor: 2 } }));
   });
 });
 

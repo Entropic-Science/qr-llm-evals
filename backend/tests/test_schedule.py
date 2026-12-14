@@ -27,7 +27,7 @@ from qr_llm_evals.cards import schedule
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.models.schema import CardSelection, StudyConfig, config_hash
 from qr_llm_evals.store import Run, RunStore, Store
-from stub_engine import Reply, StubEngine
+from stub_engine import Reply, StubEngine, ref_of
 
 A, B = "a" * 64, "b" * 64
 #: sha256("qr-evals-schedule/1:" + "a"*64 + ":" + "b"*64)
@@ -239,9 +239,7 @@ def test_a_sample_left_without_a_reply_is_taken_again_and_its_set_is_listed(
         rs,
         config,
         cards,
-        StubEngine(
-            script=lambda body: Reply(finish=None) if body["request_id"] == broken else None
-        ),
+        StubEngine(script=lambda body: Reply(finish=None) if ref_of(body) == broken else None),
         max_inflight=3,
         clock=_now,
     )

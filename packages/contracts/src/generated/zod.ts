@@ -53,6 +53,8 @@ import WithdrawResponseJson from "../../schema/WithdrawResponse.json";
 import SignupRequestJson from "../../schema/SignupRequest.json";
 import LoginRequestJson from "../../schema/LoginRequest.json";
 import LinkKeyRequestJson from "../../schema/LinkKeyRequest.json";
+import PasswordChangeRequestJson from "../../schema/PasswordChangeRequest.json";
+import AdminPasswordResetJson from "../../schema/AdminPasswordReset.json";
 import UserViewJson from "../../schema/UserView.json";
 import AuthResponseJson from "../../schema/AuthResponse.json";
 import UsageResponseJson from "../../schema/UsageResponse.json";
@@ -123,6 +125,8 @@ export const WithdrawResponseSchema = z.fromJSONSchema(WithdrawResponseJson as u
 export const SignupRequestSchema = z.fromJSONSchema(SignupRequestJson as unknown as Schema) as unknown as z.ZodType<T.SignupRequest>;
 export const LoginRequestSchema = z.fromJSONSchema(LoginRequestJson as unknown as Schema) as unknown as z.ZodType<T.LoginRequest>;
 export const LinkKeyRequestSchema = z.fromJSONSchema(LinkKeyRequestJson as unknown as Schema) as unknown as z.ZodType<T.LinkKeyRequest>;
+export const PasswordChangeRequestSchema = z.fromJSONSchema(PasswordChangeRequestJson as unknown as Schema) as unknown as z.ZodType<T.PasswordChangeRequest>;
+export const AdminPasswordResetSchema = z.fromJSONSchema(AdminPasswordResetJson as unknown as Schema) as unknown as z.ZodType<T.AdminPasswordReset>;
 export const UserViewSchema = z.fromJSONSchema(UserViewJson as unknown as Schema) as unknown as z.ZodType<T.UserView>;
 export const AuthResponseSchema = z.fromJSONSchema(AuthResponseJson as unknown as Schema) as unknown as z.ZodType<T.AuthResponse>;
 export const UsageResponseSchema = z.fromJSONSchema(UsageResponseJson as unknown as Schema) as unknown as z.ZodType<T.UsageResponse>;
@@ -193,6 +197,8 @@ export const schemas = {
   SignupRequest: SignupRequestSchema,
   LoginRequest: LoginRequestSchema,
   LinkKeyRequest: LinkKeyRequestSchema,
+  PasswordChangeRequest: PasswordChangeRequestSchema,
+  AdminPasswordReset: AdminPasswordResetSchema,
   UserView: UserViewSchema,
   AuthResponse: AuthResponseSchema,
   UsageResponse: UsageResponseSchema,

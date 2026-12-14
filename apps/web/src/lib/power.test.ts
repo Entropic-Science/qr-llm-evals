@@ -265,18 +265,13 @@ describe("power: what a rating may say", () => {
     expect(size.rating).toBe("insufficient");
   });
 
-  it("rates anything below the control floor insufficient and never recommends it", () => {
-    // Four prompts can reach significance, but the check of three seeds in a family of three could not fail.
-    const short = rate({ ...PROBE, margin: 0.1, n: 4, k: 30 });
-    expect(short).toMatchObject({ n_floor: 4, control_floor: 5, rating: "insufficient" });
-    expect(short.n_recommended).toBeGreaterThanOrEqual(5);
-    // The old shape: two relabellings of a prompt in a family of nine ask for ten prompts.
+  it("reports the control floor and caps no rating with it", () => {
+    // Decision matrix version 3: the check of replicate arms decides no verdict. Two relabellings of a prompt
+    // in a family of nine ask for ten prompts, and seven to nine are rated on their power alone.
     for (const n of [7, 8, 9]) {
-      const size = rate({ ...PROBE, margin: 0.1, n, k: 30, m_control: 9, arrangements: 2 });
-      expect(size).toMatchObject({ control_floor: 10, rating: "insufficient" });
-      expect(size.n_recommended).toBeGreaterThanOrEqual(10);
+      const size = rate({ ...PROBE, margin: 1.0, n, k: 30, m_control: 9, arrangements: 2 });
+      expect(size).toMatchObject({ n_floor: 4, control_floor: 10, rating: "sufficient", n_recommended: 4 });
     }
-    expect(rate({ ...PROBE, margin: 0.1, n: 10, k: 30, m_control: 9, arrangements: 2 })).toMatchObject({ rating: "sufficient", n_recommended: 10 });
     // A draft without replicate arms has no check and no floor for one.
     expect(rate({ ...PROBE, m_control: 0 }).control_floor).toBeNull();
     expect(rate({ ...PROBE, pooled_seeds: 1, arrangements: 1 }).control_floor).toBeNull();

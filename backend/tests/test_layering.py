@@ -157,32 +157,54 @@ def test_package_imports_side_effect_free() -> None:
 #: Modules that import nothing of the harness, not even ``config`` or another module of their
 #: package, so that any layer may use them (AGENTS.md layering table). For the catalogue of
 #: result checks this is also what keeps a setting away from a threshold (invariant 11): a
-#: module that imports nothing cannot read one.
+#: module that imports nothing cannot read one. A directory is a package whose files import
+#: each other and nothing else of the harness.
 STANDALONE: tuple[tuple[str, ...], ...] = (
     ("cards", "arm_roles.py"),
-    ("cards", "result_checks.py"),
+    ("cards", "result_checks"),
     ("cards", "schedule.py"),
     ("cards", "shelved.py"),
 )
 
 
+#: The prefix of a standalone file that is not in a package: no import name starts with it.
+NO_PACKAGE = "<none>"
+
+
+def _standalone_files() -> list[tuple[tuple[str, ...], str]]:
+    """Each file held to the rule, with the one internal prefix it may import (its own package)."""
+    files: list[tuple[tuple[str, ...], str]] = []
+    for parts in STANDALONE:
+        path = SRC.joinpath(*parts)
+        if path.is_dir():
+            own = ".".join((PACKAGE, *parts))
+            files += [(sub.relative_to(SRC).parts, own) for sub in sorted(path.glob("*.py"))]
+        else:
+            files.append((parts, NO_PACKAGE))
+    return files
+
+
 def test_standalone_modules_import_nothing_internal() -> None:
+    allowed = dict(_standalone_files())
     for rel, target in _iter_module_imports():
-        if rel.parts in STANDALONE:
+        if rel.parts in allowed and not target.startswith(allowed[rel.parts]):
             assert not target.startswith(PACKAGE), f"{rel}: imports internal {target}"
     # A module that was renamed would be held to nothing.
-    assert all(SRC.joinpath(*parts).is_file() for parts in STANDALONE)
+    assert all(SRC.joinpath(*parts).exists() for parts in STANDALONE)
+    assert len(allowed) == 7
 
 
-@pytest.mark.parametrize("parts", STANDALONE, ids=lambda parts: "/".join(parts))
+@pytest.mark.parametrize("parts", [f for f, _ in _standalone_files()], ids=lambda p: "/".join(p))
 def test_a_standalone_module_is_standard_library_only(parts: tuple[str, ...]) -> None:
     import sys
 
+    own = dict(_standalone_files())[parts]
     tree = ast.parse(SRC.joinpath(*parts).read_text(encoding="utf-8"))
     roots = {
         target.split(".")[0]
         for node in ast.walk(tree)
         if isinstance(node, ast.Import | ast.ImportFrom)
         for target in _import_targets(node, [PACKAGE, *parts[:-1]])
+        if not target.startswith(own)
     }
     assert roots <= set(sys.stdlib_module_names) | {"__future__"}, roots

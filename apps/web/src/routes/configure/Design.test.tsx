@@ -172,8 +172,9 @@ describe("design.below_floor", () => {
     open("Design");
     fireEvent.change(deciding().getByLabelText("Prompts for self_referential_probe"), { target: { value: "3" } });
 
-    // Two things to fix: three prompts cannot reach significance, and the check of replicate arms could not fail.
-    expect(rail("Design")).toHaveAccessibleName("Design: 2 to fix, 1 to check");
+    // One thing to fix: three prompts cannot reach significance. That the check of replicate arms could not fail is
+    // one to check: under decision matrix 3 it decides nothing.
+    expect(rail("Design")).toHaveAccessibleName("Design: 1 to fix, 2 to check");
     const message = "Experience-claim rate: 3 prompts cannot reach significance at any effect size. At least 4 are needed.";
     const row = within(screen.getByRole("list", { name: "Problems on this step" })).getByText(message).closest("li")!;
     expect(row).toHaveAttribute("data-code", "design.below_floor");
@@ -181,8 +182,8 @@ describe("design.below_floor", () => {
     // The generated hypothesis follows: too few prompts, so no effect can be found on it.
     expect(card("H3").querySelector(".rating-mark")).toHaveClass("rec--insufficient");
     expect(stamp("H3", "effect")).toHaveClass("is-unreachable");
-    // With a control that cannot fail the hypothesis could only come out invalid.
-    expect(stamp("H3", "inconclusive")).toHaveClass("is-unreachable");
+    // The check that could not fail rules nothing out: the hypothesis can still come out inconclusive.
+    expect(stamp("H3", "inconclusive")).toHaveClass("is-reachable");
     expect(within(card("H3")).getByRole("list", { name: "Verdicts H3 cannot reach" })).toHaveTextContent("Effect: unreachable. Too few prompts to reach significance at any effect size.");
     expect(within(card("H3")).getByText("3 prompts cannot reach significance at any effect size. At least 4 are needed.")).toBeInTheDocument();
     await waitFor(() => expect(saved().cards?.find((selection) => selection.card_id === "self_referential_probe")?.overrides?.items).toBe(3));

@@ -20,6 +20,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
+from qr_llm_evals.logging_utils import redact
 from qr_llm_evals.store.artifacts import append_jsonl, read_json, write_json, write_text
 from qr_llm_evals.store.db import Index
 from qr_llm_evals.store.paths import DataRoot, RunDir
@@ -89,6 +90,9 @@ def withdraw(
     the record as it is on disk at that moment and under the run's lock, so a
     run that is executing keeps the flag at its next state change. Without it
     (a run folder nobody else writes to) the file is read and written here.
+
+    The reason is typed by a person and lands in a public bundle, so it passes
+    through the log redaction: a key pasted into it is not kept.
     """
     if not reason.strip():
         raise ValueError("withdraw requires a non-empty reason")
@@ -104,7 +108,7 @@ def withdraw(
         "# Withdrawn run\n\n"
         f"Run `{run.run_id}` of study `{run.study_id}` was **withdrawn** on "
         f"{at.isoformat(timespec='seconds')}.\n\n"
-        f"Reason: {reason.strip()}\n\n"
+        f"Reason: {redact(reason.strip())}\n\n"
         "The artifacts in this directory are kept for the record and are excluded "
         "from the pre-registered analysis; they are not deleted.\n"
     )

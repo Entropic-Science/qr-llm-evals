@@ -37,6 +37,33 @@ back: no reply waits for a card.
 orchestrator: each writer changes its own fields on the record as it is on
 disk, so the thread of a run and a host action never undo each other.
 
+Storing as it goes, and resume, as one rule. Every phase writes each result
+the moment it has it, and a resume asks the files, never the memory, what is
+still to do. So an interruption at any point (a pause, a stop, a crash, a
+restart) loses at most the work in flight, and a resume ends with the files
+an uninterrupted run would have written:
+
+=============  ===================================  =================================
+phase          stored at once                       what a resume does
+=============  ===================================  =================================
+generation     the reply row, its token frame,      plans the samples without a
+               its score row, its flags; a reply    completed reply; a completed
+               set aside under ``set_aside/``       reply without its score row is
+                                                    scored first (``runner/repair``)
+judge          one judge row per reply, in the      judges the replies without a
+               order of the schedule                judge row, in the same order
+group          one row per group in                 computes the groups that have no
+               ``scores/group.jsonl``               values; never one a second time
+analysis       nothing until it is complete; the    computes it again from the
+               tables are a function of the files   stored files (open groups first)
+=============  ===================================  =================================
+
+The state that a resume starts from: ``paused`` and ``needs_keys`` (by a host
+or a stop; a stop needs its approval) resume with :meth:`RunRegistry.entering`
+and a new readiness check; ``running``, ``analysing`` and every other
+unfinished state left by a restart are made ``paused``, ``needs_keys`` or
+``complete`` by :func:`mark_orphans`. There is no other way back into a run.
+
 Shutdown (:meth:`RunRegistry.close_all`): every run is paused first, so that
 no new reply starts while the replies in flight finish; after the drain
 time the work that is left is ended with ``RunControl.shutdown``, which the
@@ -54,6 +81,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
 
+from qr_llm_evals.file_lock import FileLock
 from qr_llm_evals.keys.secrets import SecretBag
 from qr_llm_evals.readiness.components import note_change
 from qr_llm_evals.runner.control import RunControl, RunControlError
@@ -64,10 +92,15 @@ from qr_llm_evals.store.store import RunStore
 log = logging.getLogger("qr_llm_evals.api.registry")
 
 TERMINAL_STATES: frozenset[str] = frozenset({"complete", "aborted"})
+#: Why a pause is refused once the run has stopped generating.
+PAUSE_AFTER_GENERATION = (
+    "the run has finished generating and is judging or grouping its replies, which a pause "
+    "does not stop; abort it to stop"
+)
 #: States from which ``start`` is accepted: the run was never started.
-STARTABLE: frozenset[str] = frozenset({"created", "ready"})
+STARTABLE: frozenset[str] = frozenset({"created"})
 #: States from which ``resume`` is accepted.
-RESUMABLE: frozenset[str] = frozenset({"paused", "needs_keys", "ready"})
+RESUMABLE: frozenset[str] = frozenset({"paused", "needs_keys"})
 #: How long a shutdown waits for a run's thread once its work has been ended.
 CLOSE_JOIN_S = 10.0
 #: How often a shutdown looks whether the replies in flight have finished.
@@ -305,6 +338,11 @@ class LiveRun:
         run = self.read()
         if run.state != "running":
             raise RunControlError(f"cannot pause a run in state {run.state!r}")
+        # The judge and group phases send nothing more to the engine and are not
+        # paused by a pause (AUDIT-2 A2-014): say so rather than answer a pause that
+        # would do nothing.
+        if self.control.generation_over:
+            raise RunControlError(PAUSE_AFTER_GENERATION)
         self.control.pause()
         return run
 
@@ -447,8 +485,11 @@ class LiveRun:
 class RunRegistry:
     """``run_id -> LiveRun`` for this process."""
 
-    def __init__(self, *, queue_size: int = 2000) -> None:
+    def __init__(self, *, queue_size: int = 2000, host_lock: FileLock | None = None) -> None:
         self._runs: dict[str, LiveRun] = {}
+        #: The lock between instances of the backend on one box (None: this
+        #: process is the only one, as in development and the tests).
+        self.host_lock = host_lock
         self._lock = threading.Lock()
         self._queue_size = queue_size
         #: Held by the one start or resume that is under way in this backend.
@@ -522,11 +563,31 @@ class RunRegistry:
             in_the_way = self.generating(besides=live)
             if in_the_way:
                 raise RunControlError(one_run_at_a_time(in_the_way, action))
+            if self.host_lock is not None:
+                holder = self.host_lock.acquire(f"run {live.run_id}")
+                if holder is not None:
+                    raise RunControlError(another_instance(holder, action))
             with live.entering():
                 yield
         finally:
             self._entering_id = None
             self._entry.release()
+            self.release_host_if_idle()
+
+    def release_host_if_idle(self) -> bool:
+        """Give the lock between instances back when no run of this process generates.
+
+        Asked after every start or resume (a refused one leaves nothing
+        generating) and by the app's housekeeping thread, which sees a run's
+        generation end. ``True`` when the lock is not held afterwards.
+        """
+        lock = self.host_lock
+        if lock is None or not lock.held:
+            return True
+        if self._entering_id is not None or self.generating():
+            return False
+        lock.release()
+        return True
 
     def close_all(self, drain_s: float = 0.0) -> None:
         """Shut every run down: pause them all, wait for the replies in flight, then end them.
@@ -543,6 +604,8 @@ class RunRegistry:
             time.sleep(DRAIN_POLL_S)
         for live in runs:
             _closing_step(live, live.close)
+        if self.host_lock is not None:
+            self.host_lock.release()
 
 
 def _closing_step(live: LiveRun, step: Callable[[], None]) -> None:
@@ -554,6 +617,15 @@ def _closing_step(live: LiveRun, step: Callable[[], None]) -> None:
             live.run_id,
             extra={"event": "run.shutdown_failed", "run_id": live.run_id},
         )
+
+
+def another_instance(holder: str, action: str) -> str:
+    """The sentence that refuses a start or a resume while another instance generates."""
+    return (
+        f"another instance of the backend on this box is generating ({holder}), and one run "
+        f"generates at a time on the engine; {action} this run when that run is paused or its "
+        "generation has ended"
+    )
 
 
 def one_run_at_a_time(run_ids: list[str], action: str) -> str:
@@ -579,7 +651,8 @@ def orphaned(run: Run, at: datetime | None = None) -> Run:
     stop it: it is marked as interrupted at ``at``. A run the backend stopped
     in order carries the mark already.
 
-    A finished run is unchanged. A run that was never started keeps its
+    A finished run is unchanged, and one that was being analysed is
+    ``complete`` again (AUDIT-2 A2-013). A run that was never started keeps its
     state, so that its first start is still one: the orchestrator records the
     schedule and the checks it starts under only then. If it held a key it is
     marked as needing it, and a start is refused until the host supplies it.
@@ -592,6 +665,10 @@ def orphaned(run: Run, at: datetime | None = None) -> Run:
     """
     if run.state in TERMINAL_STATES:
         return run
+    # The analysis is entered from ``complete`` only: generation and judging are
+    # done, and the analysis is asked for again from the page.
+    if run.state == "analysing":
+        return run.model_copy(update={"state": "complete"})
     held = held_keys(run)
     if run.state in STARTABLE:
         return run if run.needs_keys == held else run.model_copy(update={"needs_keys": held})

@@ -124,10 +124,25 @@ def test_the_finish_reasons_of_a_completed_reply_are_written_once() -> None:
             if (
                 len(node.elts) == 2
                 and values == {"stop", "length"}
-                and name != "cards/result_checks.py"
+                and name != "cards/result_checks/catalogue.py"
             ):
                 offenders.append(f"{name}:{node.lineno}")
     assert not offenders, f"a copy of COMPLETED_FINISH_REASONS: {offenders}"
+
+
+def test_the_default_judge_model_is_defined_once() -> None:
+    offenders = [
+        f"{name}:{node.lineno}"
+        for name, tree in _modules()
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign | ast.AnnAssign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "DEFAULT_JUDGE_MODEL"
+            for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
+        )
+        and name != "config.py"
+    ]
+    assert not offenders, f"a copy of DEFAULT_JUDGE_MODEL: {offenders}"
 
 
 # ── the walk over a run's generation rows ────────────────────────────────────

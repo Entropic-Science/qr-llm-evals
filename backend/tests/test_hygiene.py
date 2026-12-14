@@ -11,9 +11,11 @@
 
 from __future__ import annotations
 
+import ast
 import functools
 import re
 import subprocess
+import tomllib
 from pathlib import Path, PurePosixPath
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -95,3 +97,91 @@ def test_no_credential_shaped_strings() -> None:
         text = path.read_text(encoding="utf-8", errors="replace")
         hits.extend(f"{rel}: matches /{rx.pattern}/" for rx in SECRET_PATTERNS if rx.search(text))
     assert not hits, "credential-shaped strings in tracked files:\n" + "\n".join(hits)
+
+
+#: The import name of a declared distribution where the two differ.
+IMPORT_NAME = {"pyyaml": "yaml", "inspect-ai": "inspect_ai", "inspect-evals": "inspect_evals"}
+#: Declared and imported by no line of ours, each for its reason.
+IMPORTED_BY_ANOTHER = {
+    "torch": "imported by sentence-transformers and model_equality_testing, pinned for both",
+    "inspect-evals": "loaded by inspect_ai from the card's task name inspect_evals/novelty_bench",
+}
+#: The task modules whose ``endpoints()`` no code calls and which a document names as such
+#: (docs/EVAL_REQUIREMENTS.md, status "code not called"; mask's card notes).
+UNCALLED_ENDPOINTS = {"mask", "source_guessing", "source_guessing_self_report"}
+
+
+def _our_sources() -> list[Path]:
+    roots = (REPO_ROOT / "backend" / "src", REPO_ROOT / "evals", REPO_ROOT / "scripts")
+    return [path for root in roots for path in sorted(root.rglob("*.py"))]
+
+
+def _imported_names() -> set[str]:
+    names: set[str] = set()
+    for path in _our_sources():
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                names.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                names.add(node.module.split(".")[0])
+            elif (
+                isinstance(node, ast.Call)
+                and getattr(node.func, "attr", None) == "import_module"
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+            ):
+                names.add(str(node.args[0].value).split(".")[0])
+    return names
+
+
+def test_every_declared_package_is_imported() -> None:
+    """A dependency of the package or of an extra that no line imports is dead weight on the box
+    (audit A2-027: statsmodels, vendi-score and respx were declared and never imported)."""
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    extras = {
+        name: deps for name, deps in project["optional-dependencies"].items() if name != "dev"
+    }
+    declared = [*project["dependencies"], *(dep for deps in extras.values() for dep in deps)]
+    imported = _imported_names()
+    unused = []
+    for requirement in declared:
+        dist = re.split(r"[\s\[<>=@;]", requirement, maxsplit=1)[0].lower()
+        module = IMPORT_NAME.get(dist, dist.replace("-", "_"))
+        if dist not in IMPORTED_BY_ANOTHER and module not in imported:
+            unused.append(dist)
+    assert unused == []
+
+
+def test_no_test_file_imports_another_test_file() -> None:
+    """A helper two test files need lives in a helper module (AGENTS.md, "Tests", rule 9)."""
+    importing = []
+    for path in sorted((REPO_ROOT / "backend" / "tests").rglob("test_*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            names = (
+                [alias.name for alias in node.names]
+                if isinstance(node, ast.Import)
+                else [node.module or ""]
+                if isinstance(node, ast.ImportFrom)
+                else []
+            )
+            if any(name.split(".")[-1].startswith("test_") for name in names):
+                importing.append(path.name)
+    assert importing == []
+
+
+def test_a_task_module_has_no_endpoints_function_that_no_code_calls() -> None:
+    """``endpoints()`` of a task module is called by its own ``group_scores()``; one that nothing
+    calls computes an outcome no table shows (audit A2-027)."""
+    uncalled = []
+    for path in sorted((REPO_ROOT / "evals").glob("*/task.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        defined = any(
+            isinstance(node, ast.FunctionDef) and node.name == "endpoints" for node in tree.body
+        )
+        called = any(
+            isinstance(node, ast.Call) and getattr(node.func, "id", None) == "endpoints"
+            for node in ast.walk(tree)
+        )
+        if defined and not called:
+            uncalled.append(path.parent.name)
+    assert sorted(uncalled) == sorted(UNCALLED_ENDPOINTS)

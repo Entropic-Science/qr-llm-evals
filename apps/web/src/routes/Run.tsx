@@ -25,18 +25,6 @@ type Connection = "connecting" | "live" | "reconnecting";
 /** How often the record and the health summary of a run that can still change are read again without an event. */
 const POLL_MS = 30_000;
 
-/**
- * A sample's freezes, by that name: while a person chatted with the engine it held this research reply back between
- * two tokens. A freeze is not a failure, so it is said as what it is, with nothing about the sample's validity.
- */
-export function freezeText(freezes: unknown): string | null {
-  if (typeof freezes !== "object" || freezes === null) return null;
-  const { count, total_ms: totalMs } = freezes as { count?: unknown; total_ms?: unknown };
-  if (typeof count !== "number" || count < 1) return null;
-  const seconds = typeof totalMs === "number" && totalMs >= 0 ? ` (${(totalMs / 1000).toFixed(1)} s)` : "";
-  return `${count === 1 ? "1 freeze" : `${count} freezes`}${seconds}`;
-}
-
 /** One line for an event in the recent-activity list. `flagLabel` gives a flag kind its name from the catalogue. */
 export function eventSummary(event: RunEvent, flagLabel: (kind: string) => string = (kind) => kind.replaceAll("_", " ")): string {
   const data = typeof event.data === "object" && event.data !== null ? event.data as Record<string, unknown> : {};
@@ -45,8 +33,7 @@ export function eventSummary(event: RunEvent, flagLabel: (kind: string) => strin
   if (event.type === "sample.started") return `${String(data.arm_id ?? "arm")} · ${String(data.card_id ?? "card")}`;
   if (event.type === "sample.finished") {
     const flags = flagKindsOfEvent(event.data).map(flagLabel);
-    const frozen = freezeText(data.freezes);
-    return `${String(data.finish_reason ?? "finished")} · ${String(data.tokens ?? "?")} tokens${frozen ? ` · ${frozen}` : ""}${flags.length ? ` · flagged: ${flags.join(", ")}` : ""}`;
+    return `${String(data.finish_reason ?? "finished")} · ${String(data.tokens ?? "?")} tokens${flags.length ? ` · flagged: ${flags.join(", ")}` : ""}`;
   }
   if (event.type === "check.stopped") return `stopped by a check · ${typeof data.sentence === "string" ? data.sentence : "see the notice above"}`;
   if (event.type === "taint") return String(data.kind ?? "integrity warning");

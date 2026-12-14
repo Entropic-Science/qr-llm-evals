@@ -34,6 +34,7 @@ from api_helpers import (
 from qr_llm_evals.api.deps import sha256_hex
 from qr_llm_evals.api.registry import LiveRun, RunRegistry
 from qr_llm_evals.config import Settings, load_settings
+from qr_llm_evals.file_lock import FileLock
 from qr_llm_evals.keys.secrets import SecretBag
 from qr_llm_evals.models.schema import StudyConfig
 from qr_llm_evals.runner import RunControl, RunnerConfig
@@ -148,6 +149,38 @@ def test_a_second_run_is_refused_while_another_generates_and_the_refusal_names_i
         assert first_work[0].started.wait(5) and first.generating
     finally:
         registry.close_all()
+
+
+def test_a_run_of_another_instance_on_the_box_is_in_the_way_until_its_generation_ends(
+    tmp_path: Path,
+) -> None:
+    """The main service and a pilot share one engine: a lock file keeps one run generating."""
+    lock_file = tmp_path / "lock" / "generating.lock"
+    main = RunRegistry(host_lock=FileLock(lock_file, owner="main"))
+    pilot = RunRegistry(host_lock=FileLock(lock_file, owner="pilot"))
+    canary, canary_work = _register(tmp_path, pilot, "run_canary")
+    smoke, smoke_work = _register(tmp_path, main, "run_smoke")
+    try:
+        _enter(pilot, canary, "start")
+        assert canary_work[0].started.wait(5)
+        assert pilot.host_lock is not None and pilot.host_lock.held
+        assert not pilot.release_host_if_idle(), "a generating run keeps the lock"
+
+        with pytest.raises(
+            RunControlError, match="another instance of the backend on this box is generating"
+        ):
+            _enter(main, smoke, "start")
+        assert not smoke_work and smoke.read().state == "created"
+        assert main.host_lock is not None and not main.host_lock.held
+
+        canary_work[0].judge.set()
+        _wait(lambda: not canary.generating)
+        assert pilot.release_host_if_idle() and not pilot.host_lock.held
+        _enter(main, smoke, "start")
+        assert smoke_work[0].started.wait(5) and main.host_lock.held
+    finally:
+        pilot.close_all()
+        main.close_all()
 
 
 def test_a_run_that_is_paused_but_still_has_a_reply_in_flight_is_in_the_way(
@@ -280,6 +313,7 @@ def _smoke_orchestrator(tmp_path: Path, name: str, engine: StubEngine) -> Any:
         {h.CARD: h.card(judged=False)},
         engine,
         runner_config=RunnerConfig(
+            priority=0,
             vllm_origin="http://stub",
             max_inflight=4,
             repo_root=h.FIXTURES,

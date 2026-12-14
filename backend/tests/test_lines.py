@@ -28,7 +28,7 @@ from qr_llm_evals.models.schema import CardSelection, StudyConfig
 from qr_llm_evals.runner import ListEventSink, RunControl, RunnerConfig, StartRefused
 from qr_llm_evals.store import GenerationRow, RunStore
 from runner_helpers import CONTROL, QUANTUM, designed_study
-from stub_engine import StubEngine
+from stub_engine import StubEngine, ref_of
 
 #: Samples of one arm on the stub card: 2 prompts, 2 repetitions, 3 told cells.
 PER_ARM = 12
@@ -40,6 +40,7 @@ def _now() -> datetime:
 
 def _runner(log_dir: Path, max_inflight: int, **over: Any) -> RunnerConfig:
     return RunnerConfig(
+        priority=0,
         vllm_origin="http://stub",
         max_inflight=max_inflight,
         repo_root=h.FIXTURES,
@@ -202,7 +203,9 @@ def test_a_run_from_before_the_schedule_is_not_refused_for_its_limit(tmp_path: P
         config,
         {h.CARD: h.card(judged=False)},
         StubEngine(),
-        runner_config=RunnerConfig(vllm_origin="http://stub", max_inflight=1, repo_root=h.FIXTURES),
+        runner_config=RunnerConfig(
+            priority=0, vllm_origin="http://stub", max_inflight=1, repo_root=h.FIXTURES
+        ),
     )
     # It never went by the schedule: the arms share the one request slot, as they did.
     assert orch.start_refusals() == []
@@ -358,7 +361,9 @@ def test_a_study_without_a_quantum_arm_uses_every_stream_for_its_one_line(tmp_pa
         config,
         {h.CARD: h.card(judged=False)},
         engine,
-        runner_config=RunnerConfig(vllm_origin="http://stub", max_inflight=6, repo_root=h.FIXTURES),
+        runner_config=RunnerConfig(
+            priority=0, vllm_origin="http://stub", max_inflight=6, repo_root=h.FIXTURES
+        ),
     )
     assert orch.line_streams() == {QUANTUM_LINE: 0, PSEUDO_RANDOM_LINE: 6}
     assert list(orch.plan_lines()) == [PSEUDO_RANDOM_LINE]
@@ -531,7 +536,7 @@ def test_a_pause_lets_the_replies_in_flight_finish_and_leaves_nothing_on_the_eng
 
     def no_request_once_paused(body: dict[str, Any]) -> None:
         if rs.read_run().state == "paused":
-            sent_while_paused.append(str(body["request_id"]))
+            sent_while_paused.append(ref_of(body))
 
     engine.on_request = no_request_once_paused
     orch = _orchestrator(rs, config, engine, 12, control=control)

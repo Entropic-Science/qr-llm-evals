@@ -57,6 +57,7 @@ from qr_llm_evals.cards.loader import REPO_ROOT, load_cards
 from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.client.anthropic_judge import JudgeRequest
 from qr_llm_evals.config import Settings
+from qr_llm_evals.file_lock import FileLock
 from qr_llm_evals.inspect_bridge.subprocess_runner import run_inspect_card
 from qr_llm_evals.keys.secrets import SecretBag
 from qr_llm_evals.keys.verify import KeyVerifier, build_verifier
@@ -262,7 +263,13 @@ def create_app(
             notices=the_notices,
         )
     )
-    the_registry = RunRegistry()
+    the_registry = RunRegistry(
+        host_lock=(
+            FileLock(settings.generation_lock, owner=f"the instance at {settings.data_dir}")
+            if settings.generation_lock
+            else None
+        )
+    )
     the_ledger = UsageLedger(
         the_accounts,
         prices=Prices(
@@ -369,6 +376,8 @@ def create_app(
                 for controller in state.sessions.values():
                     controller.presence_changed(now=controller.perf())
                     controller.tick()
+                # A run whose generation ended gives the box back to the other instance.
+                state.registry.release_host_if_idle()
                 await asyncio.sleep(0.5)
 
         timers = asyncio.create_task(session_timers())

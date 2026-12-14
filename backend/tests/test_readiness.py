@@ -143,6 +143,21 @@ def test_entropy_health_unreachable_is_degraded() -> None:
     assert not health.rpc_ok and health.currently_degraded
 
 
+def test_the_entropy_servers_last_refusal_is_quoted_from_wherever_the_sampler_nests_it() -> None:
+    from qr_llm_evals.readiness.check import last_refusal
+    from qr_llm_evals.store.schema import EntropyHealth
+
+    refusal = {"code": "RESOURCE_EXHAUSTED", "message": "81920 bytes over the cap", "at": 1.0}
+    nested = {"sampler": {"primary": {"inner": {"last_refusal": refusal}}, "fallback": {}}}
+    health = EntropyHealth(rpc_ok=True, currently_degraded=False, fallback_count=0, detail=nested)
+    assert last_refusal(health) == (
+        "the entropy server's last refusal: RESOURCE_EXHAUSTED: 81920 bytes over the cap"
+    )
+    clean = {"sampler": {"primary": {"last_refusal": None}}}
+    health = EntropyHealth(rpc_ok=True, currently_degraded=False, fallback_count=0, detail=clean)
+    assert last_refusal(health) is None
+
+
 # ── happy path: the Study 1 arms on a fully capable engine ───────────────────
 
 

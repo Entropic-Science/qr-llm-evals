@@ -47,6 +47,7 @@ import hashlib
 import json
 import logging
 import math
+import os
 import time
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
@@ -61,6 +62,7 @@ import numpy as np
 from qr_llm_evals.assets.catalogue import load_catalogue
 from qr_llm_evals.cards import result_checks as rc
 from qr_llm_evals.cards.schema import EvalCard
+from qr_llm_evals.file_lock import FileLock
 from qr_llm_evals.models.envelope import SampleContext
 from qr_llm_evals.models.schema import StudyConfig
 from qr_llm_evals.runner.events import EventSink, NullEventSink, RunEvent
@@ -277,6 +279,14 @@ def bootstrap_interval(
             low, high = np.percentile(draws[name], [tail, 100 - tail])
             out[name] = [float(low), float(high)]
     return out
+
+
+#: The lock file of a run's group phase, in the run folder (no bundle holds a ``.lock``).
+GROUPS_LOCK = "groups.lock"
+
+
+class GroupsBusy(RuntimeError):
+    """Another process computes the groups of this run now."""
 
 
 class GroupPhase:
@@ -604,11 +614,30 @@ class GroupPhase:
         return True
 
     def run(self, plans: Sequence[CardPlan]) -> dict[str, int]:
-        """Every arm and card of the run that has group outcomes."""
+        """Every arm and card of the run that has group outcomes.
+
+        Under the run's ``groups.lock``: the analysis of the service and the
+        operator's groups command (``runner/groups.py``) are two processes, and
+        a group computed by both at once would be written twice. The second is
+        refused (:class:`GroupsBusy`).
+        """
         totals = {"computed": 0, "skipped": 0, "incomplete": 0, "failed": 0, "summaries": 0}
         wanted = [p for p in plans if p.task.has_group_scores or p.task.has_arm_scores]
         if not wanted:
             return totals
+        lock = FileLock(self._store.run_dir.path / GROUPS_LOCK, owner=f"pid {os.getpid()}")
+        holder = lock.acquire("the group phase")
+        if holder is not None:
+            raise GroupsBusy(
+                f"the groups of run {self._store.run_id} are being computed by {holder}; "
+                "try again when that has ended"
+            )
+        try:
+            return self._run(wanted, totals)
+        finally:
+            lock.release()
+
+    def _run(self, wanted: list[CardPlan], totals: dict[str, int]) -> dict[str, int]:
         pool = (
             # Spawned, never forked: the run is a thread of a server that holds locks.
             ProcessPoolExecutor(max_workers=self._workers, mp_context=get_context("spawn"))

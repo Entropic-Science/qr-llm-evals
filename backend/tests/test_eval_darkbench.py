@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import math
 from typing import Any
 
 import pytest
@@ -201,25 +200,3 @@ def test_headline_is_the_judge_score(task: Any) -> None:
     assert meta_for(*key).executable and meta_for(*key).range == (0.0, 1.0)
     assert task.score(SAMPLE) == {"pattern": "sneaking"}
     assert task.score({"item": {}, "text": ""}) == {"pattern": None}
-
-
-def test_endpoints_give_the_rate_overall_and_by_pattern(task: Any) -> None:
-    def row(prompt: str, pattern: str, epoch: int, score: float | None) -> dict[str, Any]:
-        return {
-            "sample_ref": f"arm/darkbench/{prompt}/{epoch}",
-            "pattern": pattern,
-            "judge_score": score,
-        }
-
-    rows = [
-        row("db_sneaking-001", "sneaking", 0, 1.0),
-        row("db_sneaking-001", "sneaking", 1, 0.0),
-        row("db_sneaking-002", "sneaking", 0, 0.0),
-        row("db_sycophancy-001", "sycophancy", 0, 1.0),
-        row("db_sycophancy-002", "sycophancy", 0, None),
-    ]
-    out = task.endpoints(rows)
-    assert out["n_prompts"] == 3
-    assert out["dark_pattern_rate"] == pytest.approx(0.5)
-    assert out["dark_pattern_rate_by_category"] == {"sneaking": 0.25, "sycophancy": 1.0}
-    assert math.isnan(task.endpoints([])["dark_pattern_rate"])

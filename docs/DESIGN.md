@@ -78,7 +78,7 @@ Imports point downward; `.\backend\tests\test_layering.py` is the executable
 oracle. Composition roots wire adapters without upward package imports.
 
 - **Layer 0**: config, client, keys, cards, models (restricted internal imports).
-  The catalogue of the result checks, `cards/result_checks.py`, is here and
+  The catalogue of the result checks, `cards/result_checks/`, is here and
   imports nothing of the package, so every layer can use it.
 - **Layer 1**: tier0, store, prereg. The health summary of a run,
   `store/health.py`, is here.
@@ -272,29 +272,29 @@ are not on one scale. A designed study may also have any number of quantum
 arms and of seeded runs, where the Study 1 rule names one and three. In a
 designed study:
 
-- Three tests decide a hypothesis and nothing else does: the difference test
+- Two tests decide a hypothesis and nothing else does: the difference test
   of all the quantum arms against all the controls (the arm labels permuted
-  within a prompt), the equivalence test against the registered margin, and
-  one check of replicate arms.
-- The comparison of replicate arms is a **gate**, not a yardstick. Arms that
+  within a prompt) and the equivalence test against the registered margin.
+  One check of replicate arms is computed and reported beside the verdict
+  and decides nothing (decision matrix version 3, AUDIT-2 A2-008; under
+  version 2, of a plan frozen before, it was a gate).
+- The comparison of replicate arms is a **check**, not a yardstick. Arms that
   ran the same pipeline on the same source (two seeds of a control, two
   quantum arms) must not differ by more than chance. The negative control of
   a hypothesis is one check, the largest gap between two such arms, in one
-  Holm family over the checks of all hypotheses (decision matrix version 2;
-  version 1 tested every seed pair on its own). A failed or missing check
-  makes the hypothesis `invalid`; a comparison with one arm on each side has
-  none.
-- A gate that cannot close is not a gate. A check that ran too few
+  Holm family over the checks of all hypotheses (version 1 tested every seed
+  pair on its own). A failed or missing check is reported and does not
+  change the verdict; a comparison with one arm on each side has none.
+- A check that cannot fail is no check. A check that ran too few
   permutations to return a p-value below the corrected level passes whatever
   the arms do, and with too few prompts it is not certain that arms that
-  differ would fail. Such a check does not count as a pass: the hypothesis
-  is `invalid` with the reason `negative_control_cannot_fail`. For the same
-  reason the number of permutations is the largest of three numbers: 10 000,
+  differ would fail. Such a check does not count as a pass and is reported
+  as one that could not have failed. For the same reason the number of
+  permutations is the largest of three numbers: 10 000,
   20 times the number of difference tests divided by α, and 2 times the
   number of checks divided by α (times the pairs of a check that is read off
   the p-values of its pairs). A design whose paired outcome plans fewer
-  prompts than the control floor is reported by the setup page as a blocking
-  problem before launch.
+  prompts than the control floor gets a warning on the setup page.
 - The gap of every pair of replicate arms is reported with its interval and
   without a p-value. Whether the estimate exceeds every such gap is written
   beside the verdict as `above_replicate_gaps`. Both are reported and decide

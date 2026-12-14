@@ -633,6 +633,33 @@ async def _dialog_launch(
     )
 
 
+async def test_launches_and_readiness_checks_share_one_bucket_per_launcher(
+    settings: Settings,
+) -> None:
+    """Both ask the engine or a child process for seconds of work, so both are counted."""
+    h = Harness(settings)
+    h.state.generation_limiter = TokenBucketLimiter(rate_per_s=0.001, burst=1)
+    async with (
+        h.app.router.lifespan_context(h.app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=h.app), base_url="http://test") as c,
+    ):
+        config = _study_dict()
+        checked = await c.post(f"{API}/readiness", json={"config": config}, headers=_auth())
+        assert checked.status_code == 200, checked.text
+        launched = await c.post(
+            f"{API}/runs",
+            json={
+                "config": config,
+                "kind": "pilot",
+                "provider_keys": {"anthropic": ANTHROPIC_SECRET},
+            },
+            headers=_auth(),
+        )
+        err = _assert_envelope(launched, 429, "rate_limit_error")
+        assert err["message"] == "too many launches and readiness checks just now; retry in 1000s"
+        assert launched.headers["Retry-After"] == "1000"
+
+
 @pytest.mark.parametrize("designed", [True, False], ids=["designed", "legacy"])
 async def test_pilot_then_full_run_of_one_study(settings: Settings, designed: bool) -> None:
     """A second launch brings a new readiness report; the study frozen at the first stays.
@@ -1152,16 +1179,20 @@ def test_mark_orphans_only_touches_unfinished_runs() -> None:
             run("d", "aborted"),
             run("e", "paused"),
             run("f", "created", key=False),
+            run("g", "analysing"),
         ],
         written.append,
     )
-    assert flipped == ["a", "c", "e"]
+    assert flipped == ["a", "c", "e", "g"]
     # A run that was never started keeps its state and only asks for its key again
     # (audit D-07); a run that was interrupted is flipped.
     assert [(r.run_id, r.state, r.needs_keys) for r in written] == [
         ("a", "created", True),
         ("c", "needs_keys", True),
         ("e", "needs_keys", True),
+        # Generation and judging were done: the run is complete again, and its
+        # analysis is asked for from the page (AUDIT-2 A2-013).
+        ("g", "complete", False),
     ]
     # Nothing changes the second time.
     assert mark_orphans(written, written.append) == []
@@ -1803,16 +1834,27 @@ def test_merge_deltas_coalesces_same_sample_only() -> None:
 # ── preflight ─────────────────────────────────────────────────────────────────
 
 
-def test_preflight_checks(settings: Settings, tmp_path: Path, keys_file: Path) -> None:
+def test_preflight_checks(
+    settings: Settings, tmp_path: Path, keys_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     checks = {c.name: c for c in preflight.run_checks(settings, engine=False)}
     assert checks["data_dir"].ok and checks["keys"].ok and checks["registry"].ok
     assert "1 entry" in checks["keys"].detail
     keys_file.write_text("[]", encoding="utf-8")
     bad = {c.name: c for c in preflight.run_checks(settings, engine=False)}
     assert not bad["keys"].ok and bad["keys"].fatal
-    unreachable = load_settings({"QR_EVALS_VLLM_ORIGIN": "http://127.0.0.1:9"})
-    engine = preflight.check_engine(unreachable)
-    assert not engine.ok and not engine.fatal
+
+    # An engine that cannot be reached is reported and is not fatal; no socket is opened.
+    def refused(self: httpx.Client, url: str, **_: object) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr(httpx.Client, "get", refused)
+    engine = preflight.check_engine(load_settings({"QR_EVALS_VLLM_ORIGIN": "http://engine"}))
+    assert (engine.ok, engine.fatal, engine.detail) == (
+        False,
+        False,
+        "http://engine/health unreachable: ConnectError",
+    )
 
 
 def test_preflight_refuses_a_relay_password_the_service_cannot_read_or_everyone_can(
@@ -1923,6 +1965,7 @@ async def test_viewed_run_matches_headless_artifacts(
         load_cards(FIXTURES / "evals"),
         rs,
         RunnerConfig(
+            priority=0,
             vllm_origin="http://stub",
             max_inflight=2,
             repo_root=FIXTURES,

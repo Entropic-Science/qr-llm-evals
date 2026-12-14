@@ -24,7 +24,7 @@ from qr_llm_evals.runner import NullEventSink, Orchestrator, RunControl, RunnerC
 from qr_llm_evals.runner.tasks import LoadedTask
 from qr_llm_evals.store import Run, RunStore, Store
 from qr_llm_evals.store.artifacts import iter_jsonl
-from stub_engine import StubEngine, StubJudge
+from stub_engine import StubEngine, StubJudge, ref_of
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
 NOW = datetime(2026, 9, 14, 12, 0, tzinfo=UTC)
@@ -140,14 +140,15 @@ def engine_writes_logs(
     log_dir.mkdir(parents=True, exist_ok=True)
 
     def on_request(body: dict[str, Any]) -> None:
-        ref = str(body["vllm_xargs"]["qr_request_id"])
+        ref = ref_of(body)
         rows = [log_row(i) for i in range(engine.n_tokens)] if rows_for is None else rows_for(ref)
         if rows is None:
             return
         if not (rows and rows[0].get("event") == "header"):
             rows = [log_header(body), *rows]
         lines = "".join(json.dumps(row) + "\n" for row in rows)
-        path = log_dir / (ref.replace("/", "__") + ".jsonl")
+        # The engine names the log after the whole request id, run id included.
+        path = log_dir / (str(body["request_id"]).replace("/", "__") + ".jsonl")
         path.write_text(lines, encoding="utf-8", newline="\n")
 
     engine.on_request = on_request
@@ -155,6 +156,7 @@ def engine_writes_logs(
 
 def log_config(log_dir: Path, max_inflight: int = 1) -> RunnerConfig:
     return RunnerConfig(
+        priority=0,
         vllm_origin="http://stub",
         max_inflight=max_inflight,
         repo_root=FIXTURES,
@@ -229,6 +231,7 @@ def orchestrator(
     # One request at a time is these tests' default, so that requests, stored rows
     # and what the Breaker sees have one order. A real run is refused that limit.
     runner_config = kwargs.pop("runner_config", None) or RunnerConfig(
+        priority=0,
         vllm_origin="http://stub",
         max_inflight=max_inflight,
         repo_root=FIXTURES,

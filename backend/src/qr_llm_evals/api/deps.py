@@ -49,7 +49,7 @@ from qr_llm_evals.api.bundles import BundleCache, BundleDownloads
 from qr_llm_evals.api.errors import ApiError
 from qr_llm_evals.api.guards import AddressResolver, KnownClients, resolve_addresses
 from qr_llm_evals.api.notices import Notices
-from qr_llm_evals.api.ratelimit import TokenBucketLimiter
+from qr_llm_evals.api.ratelimit import RateLimited, TokenBucketLimiter
 from qr_llm_evals.api.registry import LiveRun, OrchestratorFactory, RunRegistry
 from qr_llm_evals.api.reports import IssuedReports, LauncherId
 from qr_llm_evals.api.session_runtime import restore_sessions
@@ -84,6 +84,10 @@ OBSERVER_HEADER = "X-Observer-Id"
 HOST_TOKEN_BYTES = 32
 #: Analyses of one run: three at once, then one every ten minutes.
 ANALYSIS_BURST = 3
+#: Launches and readiness checks per account (or key): ten at once, then one a minute.
+#: Each one asks the engine or a child process for seconds of work.
+GENERATION_REQUEST_BURST = 10
+GENERATION_REQUEST_RATE_PER_S = 1 / 60
 ANALYSIS_RATE_PER_S = 1 / 600
 
 
@@ -134,6 +138,12 @@ class AppState:
     #: Starts of ``POST /runs/{id}/analyse``, per run.
     analysis_limiter: TokenBucketLimiter = field(
         default_factory=lambda: TokenBucketLimiter(ANALYSIS_RATE_PER_S, ANALYSIS_BURST)
+    )
+    #: ``POST /runs`` and ``POST /readiness``, per launcher.
+    generation_limiter: TokenBucketLimiter = field(
+        default_factory=lambda: TokenBucketLimiter(
+            GENERATION_REQUEST_RATE_PER_S, GENERATION_REQUEST_BURST
+        )
     )
     #: The open event streams and their limits.
     streams: EventStreams = field(default_factory=EventStreams)
@@ -284,6 +294,20 @@ def launched_by(owner_id: str | None, key_name: str) -> LauncherId:
 
 def launcher_id(launcher: Launcher) -> LauncherId:
     return launched_by(launcher.owner_id, launcher.quota_id)
+
+
+def take_generation_request(state: AppState, launcher: Launcher) -> None:
+    """Count one launch or readiness check against its launcher; 429 when too many came at once."""
+    who = ":".join(launcher_id(launcher))
+    try:
+        state.generation_limiter.take(who)
+    except RateLimited as err:
+        retry = max(1, int(err.retry_after_s + 0.999))
+        raise ApiError(
+            429,
+            f"too many launches and readiness checks just now; retry in {retry}s",
+            headers={"Retry-After": str(retry)},
+        ) from err
 
 
 def recheck_linked_key(state: AppState, user: User) -> str:

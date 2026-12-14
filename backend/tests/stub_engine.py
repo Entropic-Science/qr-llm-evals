@@ -60,14 +60,9 @@ reports), ``cold_start`` (sliding asked, frozen applied) and ``route_broken``
 carries ``choice_entropy`` (ln 2 for the two equal candidates), as qr-sampler
 writes it; ``choice_entropy=None`` writes rows without it, as older logs are.
 
-Freezes (spec 7.5): ``freezes`` maps a request id to ``(k, seconds)``. The
-stream of that request holds back before token ``k`` for that long, while the
-health route reports ``interactive_active: true`` and ``research_frozen`` (the
-number of requests held back); its token log gets the freeze row
-``{"event": "freeze", "token_index": k, "frozen_ms": ...}`` before token
-``k``'s row, as qr-sampler writes it. ``stalls`` does the same silence without
-a freeze (the health route reports none), and ``health_down`` makes the
-health route answer ``503``.
+Silences: ``stalls`` maps a request id to ``(k, seconds)``; the stream of that
+request is silent before token ``k`` for that long, with nothing waiting in
+the engine's queue. ``health_down`` makes the health route answer ``503``.
 
 Engine sharing: the health route carries the block ``engine`` (``engine``;
 ``None`` for an engine whose qr-sampler is older than the block), and
@@ -263,6 +258,18 @@ def _phi(z: float) -> float:
     return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
 
 
+def ref_of(body: Mapping[str, Any]) -> str:
+    """The sample ref (with its ``@attempt``) a request body was sent for, without the run id."""
+    return _without_run(str(body.get("request_id")))
+
+
+def _without_run(request_id: str) -> str:
+    """The sample ref (with its ``@attempt``) of a request id: the ``<run_id>:`` the harness
+    puts first is cut, so a test names a request by its sample ref and two runs of one
+    study draw the same stub replies."""
+    return request_id.split(":", 1)[1] if ":" in request_id else request_id
+
+
 class StubEngine:
     def __init__(
         self,
@@ -286,7 +293,6 @@ class StubEngine:
         window_draws: int = 4096,
         cold_start: bool = False,
         route_broken: bool = False,
-        freezes: Mapping[str, tuple[int, float]] | None = None,
         stalls: Mapping[str, tuple[int, float]] | None = None,
         health_down: bool = False,
         choice_entropy: float | None = math.log(2),
@@ -299,6 +305,7 @@ class StubEngine:
         kv_blocks: int | None = DEFAULT_KV_BLOCKS,
         block_size: int = 1,
         preemptions: int = 0,
+        max_model_len: int | None = None,
         metrics_down: bool = False,
         queue_waits: Mapping[str, float] | None = None,
         resumes: Mapping[str, Iterable[int]] | None = None,
@@ -328,7 +335,6 @@ class StubEngine:
         self.window_draws = window_draws
         self.cold_start = cold_start
         self.route_broken = route_broken
-        self.freezes = dict(freezes or {})
         self.stalls = dict(stalls or {})
         self.health_down = health_down
         #: The engine's ``/health`` answers 503: the process is there and the engine is not.
@@ -348,6 +354,8 @@ class StubEngine:
         }
         self.engine = dict(engine) if engine is not None else None
         self.kv_blocks = kv_blocks
+        #: The context length ``GET /v1/models`` names; ``None``: the route answers 404.
+        self.max_model_len = max_model_len
         self.block_size = block_size
         #: The engine's ``vllm:num_preemptions_total``; a test raises it to stand for preemptions.
         self.preemptions = preemptions
@@ -356,7 +364,6 @@ class StubEngine:
         self.resumes = {ref: sorted(set(ks)) for ref, ks in (resumes or {}).items()}
         self.waiting_now = 0
         self.metrics_reads = 0
-        self.frozen_now = 0
         self.requests: list[dict[str, Any]] = []
         self.closed_early: set[str] = set()
         self.health_reads = 0
@@ -375,7 +382,8 @@ class StubEngine:
 
     @property
     def request_ids(self) -> list[str]:
-        return [str(b.get("request_id")) for b in self.requests]
+        """The sample ref (with its ``@attempt``) of every request, without the run id."""
+        return [ref_of(b) for b in self.requests]
 
     # ── routing ───────────────────────────────────────────────────────────
 
@@ -389,6 +397,10 @@ class StubEngine:
             return httpx.Response(503 if self.engine_down else 200)
         if request.url.path == "/v1/chat/completions" and request.method == "POST":
             return self._chat(request)
+        if request.url.path == "/v1/models" and self.max_model_len is not None:
+            return httpx.Response(
+                200, json={"data": [{"id": "qr-llm", "max_model_len": self.max_model_len}]}
+            )
         return httpx.Response(404, json={"error": {"message": "not found"}})
 
     def _health(self) -> httpx.Response:
@@ -406,8 +418,6 @@ class StubEngine:
                 "currently_degraded": degraded,
                 "fallback_count": self.fallback_count,
                 "source_type": self.source_type,
-                "interactive_active": self.frozen_now > 0,
-                "research_frozen": self.frozen_now,
             }
             if self.log_version is not None:
                 body["sampler_version"] = self.sampler_version
@@ -439,7 +449,7 @@ class StubEngine:
 
     def _chat(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content.decode("utf-8"))
-        ref = str(body.get("request_id") or _seed_for(body))
+        ref = _without_run(str(body.get("request_id") or _seed_for(body)))
         with self._lock:
             self.requests.append(body)
         problems = self._validate(body)
@@ -573,13 +583,6 @@ class StubEngine:
         malformed = reply is not None and reply.malformed
         pauses: dict[int, Pause] = {}
 
-        def frozen(delta: int) -> Callable[[], None]:
-            def change() -> None:
-                with self._lock:
-                    self.frozen_now += delta
-
-            return change
-
         def nothing() -> None:
             return None
 
@@ -594,11 +597,6 @@ class StubEngine:
                 return change
 
             pauses[first_token] = (wait, queued(1), queued(-1))
-        freeze = self.freezes.get(ref)
-        if freeze is not None:
-            k, seconds = freeze
-            index = first_token + k + (1 if malformed and k > 0 else 0)
-            pauses[index] = (seconds, frozen(1), frozen(-1))
         stall = self.stalls.get(ref)
         if stall is not None:
             k, seconds = stall
@@ -645,19 +643,16 @@ class StubEngine:
             return
         n = self._token_count(body, reply)
         rows = [self.token_row(xargs, i) for i in range(n)]
-        fell_back = self.fallback_tokens.get(str(xargs.get("qr_request_id")), frozenset())
+        fell_back = self.fallback_tokens.get(
+            _without_run(str(xargs.get("qr_request_id"))), frozenset()
+        )
         for row in rows:
             if row["token_index"] in fell_back:
                 row["entropy_is_fallback"] = True
         if fell_back:
             with self._lock:
                 self.fallback_count += sum(1 for row in rows if row["entropy_is_fallback"])
-        freeze = self.freezes.get(str(body.get("request_id")))
-        if freeze is not None:
-            k, seconds = freeze
-            event = {"event": "freeze", "token_index": k, "frozen_ms": int(seconds * 1000)}
-            rows.insert(min(k, len(rows)), event)
-        for k in reversed(self.resumes.get(str(body.get("request_id")), [])):
+        for k in reversed(self.resumes.get(ref_of(body), [])):
             at = next((i for i, row in enumerate(rows) if row.get("token_index") == k), len(rows))
             rows.insert(at, {"event": "resume", "token_index": k})
         if self.log_version is not None:
@@ -699,7 +694,9 @@ class StubEngine:
             if server and self.route_broken:
                 block = keyed_block(seed + 1, index, count)
         else:
-            digest = hashlib.sha256(f"{xargs.get('qr_request_id')}/{index}".encode()).digest()
+            digest = hashlib.sha256(
+                f"{_without_run(str(xargs.get('qr_request_id')))}/{index}".encode()
+            ).digest()
             block = np.random.default_rng(int.from_bytes(digest[:8], "big")).bytes(count)
         mean = float(np.frombuffer(block, dtype=np.uint8).mean())
         reference = str(xargs.get("qr_reference") or "ideal")

@@ -6,7 +6,7 @@ import { SUMMARIES, halt, runView } from "../components/run/checks-fixture";
 import { RECONNECT_MAX_MS } from "../lib/api";
 import { setHostToken } from "../lib/host-token";
 import { clearSession, setSession } from "../lib/session";
-import { eventSummary, freezeText, Run } from "./Run";
+import { eventSummary, Run } from "./Run";
 
 const RUN_ID = "run-fixture";
 /** The session token of the account that launched the fixture run. */
@@ -447,13 +447,6 @@ describe("eventSummary", () => {
     expect(eventSummary({ type: "sample.finished", data: { finish_reason: "stop", tokens: 12, flags: [] } })).toBe("stop · 12 tokens");
     // Without the summary's legend the kind is printed as it is stored, with spaces.
     expect(eventSummary({ type: "sample.finished", data: { finish_reason: "stop", tokens: 0, flags: [{ kind: "empty_output" }] } })).toBe("stop · 0 tokens · flagged: empty output");
-  });
-
-  it("names a sample's freezes as freezes", () => {
-    expect(eventSummary({ type: "sample.finished", data: { finish_reason: "stop", tokens: 12, freezes: { count: 1, total_ms: 3400 } } })).toBe("stop · 12 tokens · 1 freeze (3.4 s)");
-    expect(freezeText({ count: 2, total_ms: 61000 })).toBe("2 freezes (61.0 s)");
-    expect(freezeText(undefined)).toBeNull();
-    expect(freezeText({ count: 0, total_ms: 0 })).toBeNull();
   });
 
   it("prints a stop in the harness's sentence", () => {

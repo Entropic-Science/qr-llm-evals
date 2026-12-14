@@ -22,7 +22,7 @@ threads, driven from the API's event loop.
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from typing import Literal
 
@@ -33,6 +33,27 @@ ControlState = Literal["created", "running", "paused", "aborted"]
 
 class RunControlError(RuntimeError):
     """A control call that is not valid in the current state."""
+
+
+class StartRefused(RunControlError):
+    """The run cannot be generated as its pre-registration says, so it is not started.
+
+    Raised before anything is written: the run keeps its state and can be
+    started again once the reasons are gone. ``reasons`` are complete
+    sentences in the harness's own words.
+    """
+
+    def __init__(self, reasons: Sequence[str]) -> None:
+        self.reasons = list(reasons)
+        super().__init__("the run was not started: " + " ".join(self.reasons))
+
+
+class CheckStopped(RunControlError):
+    """A result check stopped the run while an Inspect card was being generated.
+
+    Raised into the Inspect bridge, which closes its child process and keeps
+    every artifact. The orchestrator turns it into a pause, never an abort.
+    """
 
 
 class RunControl:

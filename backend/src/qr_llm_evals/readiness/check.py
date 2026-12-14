@@ -66,7 +66,7 @@ from qr_llm_evals.cards.arm_roles import QUANTUM_SOURCE
 from qr_llm_evals.cards.loader import load_cards
 from qr_llm_evals.cards.prerequisites import MissingPrerequisite
 from qr_llm_evals.cards.schema import EvalCard
-from qr_llm_evals.client.metrics import fetch_metrics
+from qr_llm_evals.client.metrics import fetch_max_model_len, fetch_metrics
 from qr_llm_evals.client.openai_client import OpenAIClient
 from qr_llm_evals.config import Settings
 from qr_llm_evals.models.envelope import (
@@ -250,6 +250,26 @@ def fetch_entropy_health(
         source_type=None if source is None else str(source),
         detail={k: v for k, v in data.items() if k not in known},
     )
+
+
+def last_refusal(health: EntropyHealth) -> str | None:
+    """The entropy server's last refusal that the engine reports, as one sentence.
+
+    qr-sampler keeps the last ``RESOURCE_EXHAUSTED`` of its gRPC source as
+    ``last_refusal`` somewhere in the sampler's health (nested under the
+    fallback and named wrappers); ``None`` when there is none.
+    """
+    stack: list[Any] = [health.detail]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            found = node.get("last_refusal")
+            if isinstance(found, dict) and found.get("code"):
+                return f"the entropy server's last refusal: {found['code']}: {found.get('message', '')}"
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return None
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
@@ -460,9 +480,16 @@ def run_readiness(
         envelopes[arm.id] = envelope
         result = probe.generate(arm, dry_ctx, request_id=request_id(arm.id, "dry_run"))
         accepted[arm.id] = result.accepted
+        refusal = None if result.accepted else last_refusal(entropy)
         arms[arm.id] = ArmReadiness(
             available=result.accepted,
-            reason=None if result.accepted else result.reason,
+            reason=(
+                None
+                if result.accepted
+                else result.reason
+                if refusal is None
+                else f"{result.reason} ({refusal})"
+            ),
             resolved_qr_args=envelope,
         )
 
@@ -606,10 +633,20 @@ def run_readiness(
         metrics = fetch_metrics(
             config.vllm_origin, transport=transport, timeout=config.health_timeout_s
         )
+        limit = engine_sharing.largest_token_limit(
+            study, cards if cards is not None else load_cards()
+        )
+        engine = engine.model_copy(
+            update={
+                "max_model_len": fetch_max_model_len(
+                    config.vllm_origin, transport=transport, timeout=config.health_timeout_s
+                ),
+                "largest_request_tokens": (
+                    None if limit is None else limit + engine_sharing.PROMPT_ALLOWANCE
+                ),
+            }
+        )
         if metrics is not None and metrics.kv_capacity_tokens() is not None:
-            limit = engine_sharing.largest_token_limit(
-                study, cards if cards is not None else load_cards()
-            )
             budget = engine_sharing.kv_budget(metrics, config.max_inflight, limit)
         sharing = engine_sharing.cautions(engine, budget, metrics_read=metrics is not None)
         for text in sharing:

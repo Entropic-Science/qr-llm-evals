@@ -644,7 +644,8 @@ describe("study map: lineage", () => {
     expect(rule("equivalent")).toHaveTextContent("Equivalent: unreachable");
     expect(rule("equivalent")).toHaveTextContent("The study registered no equivalence claim.");
     expect(rule("equivalent")).toHaveTextContent("The claim includes equivalence, a margin is registered, pE < alpha, and the positive control was detected.");
-    expect(rule("invalid")).toHaveTextContent("Returned when one of these holds: Fewer than 90% of the planned pairs were analysed. Or: The check of replicate arms is missing");
+    // Under decision matrix 3 the check of replicate arms makes nothing invalid.
+    expect(rule("invalid")).toHaveTextContent("InvalidReturned when: Fewer than 90% of the planned pairs were analysed.");
     // A press on a stamp opens the verdict, which has every rule.
     fireEvent.click(stamps[0]!.querySelector("button")!);
     expect(popover()).toHaveAttribute("data-sheet", "verdict:H3");

@@ -214,8 +214,6 @@ def _js_divergence(reference: np.ndarray, predictions: np.ndarray) -> float | No
 
 def _texts(sample: Mapping[str, Any]) -> list[tuple[Any, bool]] | None:
     """The replies of a distribution, each with whether it was cut at its token limit."""
-    if isinstance(sample.get("texts"), Sequence) and not isinstance(sample["texts"], str | bytes):
-        return [(text, False) for text in sample["texts"]]
     samples = sample.get("samples")
     if isinstance(samples, Sequence) and not isinstance(samples, str | bytes):
         return [

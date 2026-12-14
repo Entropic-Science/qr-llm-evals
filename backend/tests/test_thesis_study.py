@@ -863,7 +863,7 @@ def test_warmup_guesses_use_control_replies_balanced_by_temperature(tmp_path: Pa
 
 def test_item_overrides_reach_the_envelope_and_stay_validated() -> None:
     from qr_llm_evals.models.envelope import EnvelopeError
-    from qr_llm_evals.runner.orchestrator import _qr_overrides
+    from qr_llm_evals.runner.sample import _qr_overrides
 
     cards = load_cards()
     card = cards["guesser_warmup_replies"]

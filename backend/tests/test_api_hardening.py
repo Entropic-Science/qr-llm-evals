@@ -22,7 +22,6 @@ from typing import Any
 import httpx
 import pytest
 
-import test_api_studies
 from accounts_helpers import KEY_A, PASSWORD, _app, _error, _settings, _signup
 from api_helpers import API
 from qr_llm_evals.accounts import UsageEvent
@@ -54,6 +53,7 @@ from qr_llm_evals.runner.events import RunEvent, RunEventBus
 from qr_llm_evals.store import Run, Store
 from qr_llm_evals.store.bundle import bundle_state, read_bundle
 from qr_llm_evals.supervised.groups import is_observer_token, new_observer_token, observer_id_for
+from results_helpers import ANALYSIS_WAIT_S, results_app, wait_complete
 from supervised_helpers import CARD_FIXTURES, NOW, ROOT, _study
 
 HOST_TOKEN = "host_secret"
@@ -477,7 +477,7 @@ async def test_parallel_downloads_share_one_build(tmp_path: Path) -> None:
 
 
 async def test_the_bundle_route_serves_the_built_file(tmp_path: Path) -> None:
-    store, run, app = test_api_studies._setup(tmp_path)
+    store, run, app = results_app(tmp_path)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
@@ -500,7 +500,7 @@ async def test_the_bundle_route_serves_the_built_file(tmp_path: Path) -> None:
 
 
 async def test_bundle_downloads_are_rate_limited(tmp_path: Path) -> None:
-    store, run, app = test_api_studies._setup(tmp_path)
+    store, run, app = results_app(tmp_path)
     app.state.qr.limiter = TokenBucketLimiter(rate_per_s=0.001, burst=2)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -520,7 +520,7 @@ async def _analyse(client: httpx.AsyncClient, run_id: str) -> httpx.Response:
 
 
 async def test_analysis_asks_what_a_start_asks_of_the_owner(tmp_path: Path) -> None:
-    store, run, app = test_api_studies._setup(tmp_path)
+    store, run, app = results_app(tmp_path)
     state = app.state.qr
     owner = state.accounts.get_user(run.owner_id)
     async with (
@@ -553,14 +553,14 @@ async def test_analysis_asks_what_a_start_asks_of_the_owner(tmp_path: Path) -> N
 
         started = await _analyse(client, run.run_id)
         assert started.status_code == 202, started.text
-        await test_api_studies._wait_complete(client, run.run_id)
+        await wait_complete(client, run.run_id)
 
 
 async def test_a_partial_analysis_asks_the_account_but_not_the_quota(tmp_path: Path) -> None:
     """A partial analysis of a run that did not complete writes no summary, so nothing of
     it is charged: a spent quota does not hold it back, a disabled account does, and its
     starts count against the same limit as a full analysis."""
-    store, run, app = test_api_studies._setup(tmp_path, state="paused")
+    store, run, app = results_app(tmp_path, state="paused")
     state = app.state.qr
     state.analysis_limiter = TokenBucketLimiter(rate_per_s=0.001, burst=1)
     owner = state.accounts.get_user(run.owner_id)
@@ -590,7 +590,7 @@ async def test_a_partial_analysis_asks_the_account_but_not_the_quota(tmp_path: P
         assert started.status_code == 202, started.text
         assert started.json()["partial"] is True
         live = state.live_run(run.run_id)
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + ANALYSIS_WAIT_S
         while time.monotonic() < deadline and live.partial_analysis_running:
             await asyncio.sleep(0.02)
         assert not live.partial_analysis_running
@@ -601,7 +601,7 @@ async def test_a_partial_analysis_asks_the_account_but_not_the_quota(tmp_path: P
 
 
 async def test_analysis_starts_are_limited_per_run(tmp_path: Path) -> None:
-    store, run, app = test_api_studies._setup(tmp_path)
+    store, run, app = results_app(tmp_path)
     app.state.qr.analysis_limiter = TokenBucketLimiter(rate_per_s=0.001, burst=2)
     async with (
         app.router.lifespan_context(app),
@@ -609,14 +609,14 @@ async def test_analysis_starts_are_limited_per_run(tmp_path: Path) -> None:
     ):
         for _ in range(2):
             assert (await _analyse(client, run.run_id)).status_code == 202
-            await test_api_studies._wait_complete(client, run.run_id)
+            await wait_complete(client, run.run_id)
         limited = await _analyse(client, run.run_id)
         assert limited.status_code == 429 and limited.headers["Retry-After"]
         assert store.run(run.study_id, run.run_id).read_run().state == "complete"
 
 
 async def test_provider_keys_are_dropped_when_the_analysis_has_its_summary(tmp_path: Path) -> None:
-    store, run, app = test_api_studies._setup(tmp_path)
+    store, run, app = results_app(tmp_path)
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
@@ -626,13 +626,13 @@ async def test_provider_keys_are_dropped_when_the_analysis_has_its_summary(tmp_p
         assert live.read().keys_present["anthropic"] is True
         assert (await _analyse(client, run.run_id)).status_code == 202
         # The worker drops the keys before it stores "complete", which is what this waits for.
-        await test_api_studies._wait_complete(client, run.run_id)
+        await wait_complete(client, run.run_id)
         assert live.secrets.get("anthropic") is None
         assert not any(live.read().keys_present.values())
 
 
 async def test_provider_keys_stay_when_the_summary_model_failed(tmp_path: Path) -> None:
-    store, run, app = test_api_studies._setup(tmp_path)
+    store, run, app = results_app(tmp_path)
     app.state.qr.analysis_transport = httpx.MockTransport(lambda _request: httpx.Response(500))
     async with (
         app.router.lifespan_context(app),
@@ -642,7 +642,7 @@ async def test_provider_keys_stay_when_the_summary_model_failed(tmp_path: Path) 
         live.supply_keys({"anthropic": "sk-ant-" + "api03-hardening-0123456789abcdef"})
         assert (await _analyse(client, run.run_id)).status_code == 202
         # The worker decides on the keys before it stores "complete", which is what this waits for.
-        await test_api_studies._wait_complete(client, run.run_id)
+        await wait_complete(client, run.run_id)
         # The host can start the analysis again without typing the key again.
         assert live.secrets.get("anthropic") is not None
 
@@ -794,7 +794,7 @@ def test_the_resolver_finds_this_machine_and_fails_cleanly(
 async def test_a_malformed_run_id_is_not_found_without_a_scan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    store, run, app = test_api_studies._setup(tmp_path)
+    store, run, app = results_app(tmp_path)
 
     def no_scan() -> list[str]:
         raise AssertionError("a malformed run id scanned the studies")

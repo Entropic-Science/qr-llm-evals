@@ -10,7 +10,7 @@ study that would rather pay for long replies than analyse cut ones.
 The safe limit is a rule and not a measurement. Nothing here has checked that
 no reply of an eval reaches it, and a model that thinks before it answers can
 run to any limit. A reply that reaches the limit is still flagged as cut
-(``cards/result_checks.py``), whatever the limit was.
+(``cards/result_checks/``), whatever the limit was.
 
 These facts are kept beside the cards and not on them, for the reason
 ``cards/endpoint_meta.py`` gives: a card snapshot is hashed into every plan, so

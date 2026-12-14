@@ -5,7 +5,7 @@ import { Link, useLocation } from "wouter";
 import { formatBytes, formatTokens, formatUsd, UsageTotalsTable } from "../components/UsageTotalsTable";
 import { downloadUrl } from "../lib/results";
 import { api, ApiError } from "../lib/api";
-import { clearSession, updateSessionUser, useSession, type Session } from "../lib/session";
+import { clearSession, setSession, updateSessionUser, useSession, type Session } from "../lib/session";
 
 const SOURCE_LABELS: Record<string, string> = {
   quantum: "Quantum (QRNG)",
@@ -91,6 +91,34 @@ function LinkedKey({ session }: { session: Session }) {
       <label>Link a different api.entropic.science key<input type="password" autoComplete="off" required placeholder="qrk_…" value={apiKey} onChange={(event) => setApiKey(event.target.value)} /></label>
       {state.message ? <p className={state.kind === "error" ? "prereg-error" : "privacy-note"} role="status">{state.message}</p> : null}
       <div className="auth-form__actions"><button className="button button--secondary" type="submit" disabled={state.kind === "busy" || !apiKey}>Link key</button></div>
+    </form>
+  </section>;
+}
+
+/** A new password, given with the current one. Every other session of the account ends; this one goes on. */
+function Password({ session }: { session: Session }) {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [state, setState] = useState<{ kind: "idle" | "busy" | "ok" | "error"; message: string }>({ kind: "idle", message: "" });
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setState({ kind: "busy", message: "" });
+    try {
+      setSession(await api.changePassword({ current_password: current, new_password: next }, session.token));
+      setCurrent("");
+      setNext("");
+      setState({ kind: "ok", message: "Password changed. You were signed out everywhere else." });
+    } catch (cause) {
+      setState({ kind: "error", message: cause instanceof ApiError ? cause.message : "The request did not reach the server. Try again." });
+    }
+  }
+  return <section className="account-panel" aria-labelledby="account-password">
+    <h2 id="account-password">Password</h2>
+    <form className="field-stack auth-form" onSubmit={(event) => void submit(event)}>
+      <label>Current password<input type="password" autoComplete="current-password" required value={current} onChange={(event) => setCurrent(event.target.value)} /></label>
+      <label>New password<input type="password" autoComplete="new-password" required value={next} onChange={(event) => setNext(event.target.value)} /></label>
+      {state.message ? <p className={state.kind === "error" ? "prereg-error" : "privacy-note"} role="status">{state.message}</p> : null}
+      <div className="auth-form__actions"><button className="button button--secondary" type="submit" disabled={state.kind === "busy" || !current || !next}>Change password</button></div>
     </form>
   </section>;
 }
@@ -211,5 +239,6 @@ export function Account() {
     {storage ? <StoragePanel storage={storage} /> : null}
     <NoticeAddress session={session} />
     <LinkedKey session={session} />
+    <Password session={session} />
   </div>;
 }

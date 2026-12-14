@@ -27,7 +27,7 @@ import httpx
 import pytest
 import zstandard
 
-import test_api_studies
+import results_helpers
 
 # The app with its stub engine and stub judge. It lives in ``test_api.py`` for now; the names
 # are stable because five test modules import them.
@@ -38,6 +38,9 @@ from qr_llm_evals.keys.verify import sha256_hex
 from qr_llm_evals.models.envelope import SampleContext, build_envelope
 from qr_llm_evals.models.schema import Arm, Conditioning, Source
 from qr_llm_evals.store.schema import TaintKind
+from results_helpers import HOST_TOKEN as RESULTS_HOST_TOKEN
+from results_helpers import results_app, wait_complete
+from stub_engine import ref_of
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "qr_llm_evals"
 
@@ -175,7 +178,7 @@ async def test_every_request_of_a_run_carries_the_envelope_the_harness_built(
     arms = {arm.id: arm for arm in study.arms}
     assert len(harness.engine.requests) == 24
     for sent in harness.engine.requests:
-        arm_id, card_id, prompt_id, epoch, *_told = str(sent["request_id"]).split("/")
+        arm_id, card_id, prompt_id, epoch, *_told = ref_of(sent).split("/")
         ctx = SampleContext(
             card_id=card_id,
             prompt_id=prompt_id,
@@ -342,8 +345,8 @@ async def test_a_narrative_with_a_number_of_its_own_is_withheld_by_the_route(
             },
         )
 
-    monkeypatch.setattr(test_api_studies, "_narrative", invents)
-    store, run, app = test_api_studies._setup(tmp_path)
+    monkeypatch.setattr(results_helpers, "_narrative", invents)
+    store, run, app = results_app(tmp_path)
     async with app.router.lifespan_context(app):  # type: ignore[attr-defined]
         live = app.state.qr.live_run(run.run_id)  # type: ignore[attr-defined]
         progress = live.bus.subscribe()
@@ -353,11 +356,11 @@ async def test_a_narrative_with_a_number_of_its_own_is_withheld_by_the_route(
         ) as client:
             started = await client.post(
                 f"/api/runs/{run.run_id}/analyse",
-                headers={"X-Host-Token": test_api_studies.HOST_TOKEN},
+                headers={"X-Host-Token": RESULTS_HOST_TOKEN},
             )
             assert started.status_code == 202, started.text
             analysis_id = started.json()["analysis_id"]
-            await test_api_studies._wait_complete(client, run.run_id)
+            await wait_complete(client, run.run_id)
             index = await client.get(
                 f"/api/studies/{run.study_id}/analysis/{analysis_id}/index",
                 params={"run_id": run.run_id},
@@ -408,14 +411,14 @@ def test_only_the_host_routes_start_or_resume_a_run() -> None:
             node.lineno
             for node in ast.walk(tree)
             if isinstance(node, ast.Call)
-            and ast.unparse(node.func) == "self._set_state"
+            and ast.unparse(node.func) in {"self._set_state", "orch._set_state"}
             and node.args
             and isinstance(node.args[0], ast.Constant)
             and node.args[0].value == "running"
         ]
         if hits and name.startswith("supervised/"):
             session_running[name] = len(hits)
-    assert starts == {"api/registry.py": 1, "runner/orchestrator.py": 1}, starts
+    assert starts == {"api/registry.py": 1, "runner/headless.py": 1}, starts
     assert resumes == {"api/registry.py": 1}, resumes
     assert session_running == {"supervised/session.py": 1}, session_running
 
@@ -501,6 +504,6 @@ def test_the_fallback_rule_is_given_the_tally_and_the_number_of_the_reply_only()
         and isinstance(node.func, ast.Attribute | ast.Name)
         and ast.unparse(node.func).endswith("fallback_verdict")
     ]
-    assert [name for name, _ in calls] == ["runner/orchestrator.py"]
+    assert [name for name, _ in calls] == ["runner/reply.py"]
     (_, call) = calls[0]
     assert [ast.unparse(arg) for arg in call.args] == ["tally", "attempt"] and not call.keywords

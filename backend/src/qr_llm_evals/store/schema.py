@@ -64,9 +64,7 @@ from qr_llm_evals.models.schema import (
 )
 
 RunKind = Literal["pilot", "full"]
-RunState = Literal[
-    "created", "ready", "running", "paused", "needs_keys", "analysing", "complete", "aborted"
-]
+RunState = Literal["created", "running", "paused", "needs_keys", "analysing", "complete", "aborted"]
 TaintKind = Literal["engine_fallback", "qrng_degraded", "stateless_row", "stream_error"]
 ToldCondition = Literal["told_qrng", "told_prng", "told_nothing"]
 #: Which timing window a generation was dispatched in (spec §2.9).
@@ -393,6 +391,16 @@ class EngineSettings(_Record):
         default=None,
         description="The priority this backend sends research with (QR_EVALS_PRIORITY).",
     )
+    max_model_len: int | None = Field(
+        default=None,
+        ge=1,
+        description="The engine's context length (vLLM GET /v1/models, max_model_len).",
+    )
+    largest_request_tokens: int | None = Field(
+        default=None,
+        ge=1,
+        description="The study's largest token limit plus the prompt allowance.",
+    )
 
 
 class KvBudget(_Record):
@@ -611,8 +619,9 @@ class GenerationRow(_Record):
     freezes: Freezes | None = Field(
         default=None,
         description=(
-            "The freezes of the reply, from the freeze rows of its token log. Absent when "
-            "there was none."
+            "No longer written: qr-sampler's freeze of research replies is archived. On a row "
+            "of an earlier run, the freezes of the reply from the freeze rows of its token "
+            "log. Read so that such a row still loads."
         ),
     )
     resumes: int | None = Field(
@@ -640,7 +649,7 @@ class GenerationRow(_Record):
         le=REPLY_ATTEMPTS,
         description=(
             "Which of the sample's completed replies this is, counted from 1, under the "
-            "fallback rule (cards/result_checks.py). Written on every reply that was set "
+            "fallback rule (cards/result_checks/). Written on every reply that was set "
             "aside and on a reply generated in place of one; absent on a sample's first "
             "reply that was kept, and on every row written before the rule."
         ),

@@ -502,11 +502,13 @@ describe("toStudyYaml: the token limit of an eval", () => {
   });
 
   it("writes a study that sets none, or took its limit back, as the file it was before", () => {
-    const before = toStudyYaml(template);
+    // The template sets the measured limits (AUDIT-2 A2-020); taken back, it is a study that sets none.
+    const bare = template.cards.reduce((config, selection) => setCardMaxTokens(config, selection.card_id, null), template);
+    const before = toStudyYaml(bare);
     expect(before).not.toMatch(/^ {6}max_tokens:/m);
-    expect(toStudyYaml(setCardMaxTokens(setCardMaxTokens(template, PROBE, 3200), PROBE, null))).toBe(before);
-    expect(toStudyYaml(setCardMaxTokens(setCardMaxTokens(template, "source_guessing", 256), "source_guessing", null))).toBe(before);
-    expect(fileStateOf(setCardMaxTokens(setCardMaxTokens(template, PROBE, 3200), PROBE, null), fileMarkOf("s.study.yaml", template))).toBe("saved");
+    expect(toStudyYaml(setCardMaxTokens(setCardMaxTokens(bare, PROBE, 3200), PROBE, null))).toBe(before);
+    expect(toStudyYaml(setCardMaxTokens(setCardMaxTokens(bare, "source_guessing", 256), "source_guessing", null))).toBe(before);
+    expect(fileStateOf(setCardMaxTokens(setCardMaxTokens(bare, PROBE, 3200), PROBE, null), fileMarkOf("s.study.yaml", bare))).toBe("saved");
     // Study 1 read by the page and written again is the committed file: reading adds no limit.
     const golden = readFileSync(resolve(fixtures, "study1.study.yaml"), "utf8");
     expect(toStudyYaml(parseStudyConfig(studyOne))).toBe(golden);

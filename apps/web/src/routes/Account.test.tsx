@@ -57,7 +57,8 @@ describe("sign in and sign up", () => {
     fireEvent.change(screen.getByLabelText("Username"), { target: { value: "alice" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct horse battery" } });
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(await screen.findByRole("heading", { level: 1, name: "alice" })).toBeInTheDocument();
+    // The account page is a lazy route: its first import can take seconds under a full parallel run.
+    expect(await screen.findByRole("heading", { level: 1, name: "alice" }, { timeout: 10_000 })).toBeInTheDocument();
     expect(login).toHaveBeenCalledWith({ username: "alice", password: "correct horse battery" });
     expect(getSession()?.user.username).toBe("alice");
     expect(screen.getByRole("link", { name: "alice" })).toHaveAttribute("href", "/account");
@@ -180,6 +181,25 @@ describe("account page", () => {
     expect(await screen.findByText("second-key")).toBeInTheDocument();
     expect(linkKey).toHaveBeenCalledWith({ api_key: "qrk_another" }, session.token);
     expect(screen.getByLabelText("Link a different api.entropic.science key")).toHaveValue("");
+  });
+
+  it("changes the password, keeps the new session, and shows the server's refusal", async () => {
+    const session = setSession(authResponse());
+    vi.spyOn(api, "usage").mockResolvedValue(usage);
+    const change = vi.spyOn(api, "changePassword")
+      .mockRejectedValueOnce(new ApiError("the current password is wrong", 401))
+      .mockResolvedValueOnce({ ...authResponse(), session_token: "qrs_fresh_session" });
+    await renderAt("/account");
+    await screen.findByRole("progressbar");
+    fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "old one" } });
+    fireEvent.change(screen.getByLabelText("New password"), { target: { value: "a new long password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Change password" }));
+    expect(await screen.findByText("the current password is wrong")).toBeInTheDocument();
+    expect(getSession()?.token).toBe(session.token);
+    fireEvent.click(screen.getByRole("button", { name: "Change password" }));
+    expect(await screen.findByText("Password changed. You were signed out everywhere else.")).toBeInTheDocument();
+    expect(change).toHaveBeenLastCalledWith({ current_password: "old one", new_password: "a new long password" }, session.token);
+    expect(getSession()?.token).toBe("qrs_fresh_session");
   });
 
   it("saves the address notices go to, shows the server's refusal, and removes the address again", async () => {

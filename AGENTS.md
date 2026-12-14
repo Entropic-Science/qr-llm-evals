@@ -82,7 +82,7 @@ sample_refs.py              the sample reference <arm>/<card>/<prompt>/<epoch>[/
 records.py                  stored_form: the one reader of OMIT_WHEN_EMPTY. It is what a file holds
                             (store.artifacts.dump_row) and what a pre-registration prints of a readiness
                             report. model_dump() keeps every field, and the API answers with that
-cards/result_checks.py      COMPLETED_FINISH_REASONS, the finish reasons of a completed reply
+cards/result_checks/        COMPLETED_FINISH_REASONS, the finish reasons of a completed reply
 store/artifacts.py          iter_card_dirs and iter_completed_generations: the walk over
                             arms/<arm>/cards/<eval>/ that every reader of a whole run starts from
 ```
@@ -97,7 +97,19 @@ runner/entropy_probe.py     EntropyProbe and EntropyStatus (GET /health/entropy 
 runner/config.py            RunnerConfig, the runner's process-level settings (not config.py, which
                             reads the environment)
 runner/orchestrator.py      the Orchestrator class; it passes the names above on, so
-                            `from qr_llm_evals.runner.orchestrator import RunnerConfig` still works
+                            `from qr_llm_evals.runner.orchestrator import RunnerConfig` still works.
+                            Four modules hold methods of the class moved whole as functions of `orch`
+                            (the class keeps a method of each name that calls it):
+runner/reply.py             one reply: its request, the fallback rule, its token records, its score
+runner/lines.py             the two lines: their arms, streams and order, and the loop of a phase
+runner/check_feed.py        what is fed to the Breaker, and the stop latch
+runner/inspect_dispatch.py  the evals that run through Inspect
+runner/headless.py          run_headless (tests and scripts)
+runner/control.py           StartRefused and CheckStopped, beside RunControlError
+cards/result_checks/        a package: catalogue.py (versions, kinds, rules, thresholds, sentences,
+                            lists), detectors.py, breaker.py; __init__ passes every name on, so
+                            `result_checks.X` still works. Its files import each other and nothing
+                            else of the harness
 analysis/data.py            AnalysisData and load_data: the stored files of a run as the analysis reads
                             them; analysis/endpoints.py computes every table from that object
 prereg/entropy_text.py      the paragraphs of a pre-registration about the draw, the conditioning, the
@@ -106,10 +118,8 @@ prereg/entropy_text.py      the paragraphs of a pre-registration about the draw,
 
 A web test that needs a value of the backend reads a generated contract
 (`packages/contracts/src/generated/constants.json`, the schemas, the
-fixtures), never a `.py` file. One test still reads a sentence of a backend
-source file by its path (`design-components.test.tsx` reads
-`prereg/render.py`), so a move of that sentence can fail the `web` row of the
-gate. Do not add another such read: see "Tests" below.
+fixtures), never a `.py` file. No web test reads a backend source file; do
+not add one: see "Tests" below.
 
 Where the designed-study modules sit:
 
@@ -188,7 +198,7 @@ Where the result-check modules sit (`docs/ANALYSIS_PLAN.md`, "Result checks";
 decision D-16 in `docs/DESIGN.md`):
 
 ```
-cards/result_checks.py      layer 0, standard library only, no internal import: CHECKS_VERSION, the
+cards/result_checks/        layer 0, standard library only, no internal import: CHECKS_VERSION, the
                             flag kinds and stop rules with every threshold and sentence, the lists of
                             evals (PARSE_STATUS_CARDS, JUDGE_ALLOWED_VALUES), the detectors, the judge
                             reader (parse_score) and the Breaker, which decides whether a rule fired
@@ -261,7 +271,7 @@ Where the watchdog and the notices sit (`docs/ANALYSIS_PLAN.md`, "Stop
 rules"; `docs/SETUP_GUIDE.md`, "Notices by mail and the box watchdog"):
 
 ```
-cards/result_checks.py      the watchdog's thresholds and rules (engine_unreachable, no_progress,
+cards/result_checks/        the watchdog's thresholds and rules (engine_unreachable, no_progress,
                             disk_low, two clauses of entropy_degraded) and the Breaker's watch_*
                             methods: the watchdog measures, the Breaker decides
 runner/watchdog.py          layer 2: Watchdog, a thread beside a running run that looks at the engine's
@@ -291,8 +301,8 @@ Where engine sharing sits (`docs/SETUP_GUIDE.md`, "People first";
 client/metrics.py           layer 0: GET /metrics of the engine, five names of vLLM
                             (cache_config_info, num_requests_waiting / running,
                             num_preemptions_total, kv_cache_usage_perc); EngineQueueProbe
-client/idle.py              the idle rule: a silent stream waits while the engine freezes research
-                            (archived) or keeps requests waiting in its queue
+client/idle.py              the idle rule: a silent stream waits while the engine keeps requests
+                            waiting in its queue (the freeze is archived and no longer read)
 readiness/engine_sharing.py layer 2: reads the block engine of GET /health/entropy and the KV cache;
                             one caution sentence each (priority 0 or below, fewer than four spare
                             slots, a queue that is not priority, a freeze, no block, the KV budget);
@@ -377,13 +387,16 @@ of `SERVER_ONLY_RUN_FIELDS`, which no open route serves and no bundle holds).
 
 A study with a `design` or a `conditioning` block is planned and analysed
 under one rule for q quantum arms and c controls (`docs/ANALYSIS_PLAN.md`,
-"Several quantum arms and several controls"; decision matrix version 2). Three
+"Several quantum arms and several controls"; decision matrix version 3). Two
 tests decide a hypothesis and nothing else does: the difference between the
-two sides, equivalence at the registered margin, and one check that replicate
-arms agree. The gap of a single pair is an estimate with its interval. Do not
-add a test of a single arm or pair, and do not assume one quantum arm or two
-controls anywhere: the full study has three and three, its smoke one and one
-(which is valid and resolves every hypothesis to `invalid`).
+two sides and equivalence at the registered margin. One check that replicate
+arms agree is computed and reported beside the verdict and decides nothing
+(`negative_control.gate` false; a plan frozen under version 2 keeps it as row
+3, `VERDICT_RULES_V2`). The gap of a single pair is an estimate with its
+interval. Do not add a test of a single arm or pair, and do not assume one
+quantum arm or two controls anywhere: the full study has three and three, its
+smoke one and one (which is valid, has no check of replicate arms, and resolves
+each hypothesis on its own data).
 
 `apps/web/src/lib/power.ts` and `apps/web/src/lib/design.ts` mirror
 `cards/power.py` and `cards/design.py` so the setup rates a study in the
@@ -515,8 +528,8 @@ package must be side-effect free (no network, no writes, no downloads).
    |---|---|---|
    | `docs/evals.md` | `evals/*.yaml` | `python scripts/gen_evals_doc.py` |
    | `packages/contracts/src/generated/` (types, zod, `endpoint-meta.json`, `token-limits.json`, `shelved.json`, `constants.json`) and `packages/contracts/schema/` | pydantic schemas, `cards/endpoint_meta.py`, `cards/token_limits.py`, `cards/shelved.py`, the registry, and for `constants.json` the modules named in `constants_export()` of the script | `python scripts/export_schemas.py` |
-   | `packages/contracts/fixtures/study1.designed.json`, `power.json`, `design.json` and `backend/tests/fixtures/prereg/golden_designed.md` | `cards/power.py`, `cards/design.py`, `cards/endpoint_meta.py`, `cards/result_checks.py` (the "Result checks" section of the designed pre-registration is printed from it), `prereg/render.py`, `docs/prereg-design-template.md.j2`, the registry | `python scripts/gen_design_fixtures.py` |
-   | `apps/web/src/components/run/checks-fixture.json` (the stops and health summaries the web tests read) | `cards/result_checks.py`, `store/health.py`, `store/schema.py` | `python scripts/gen_checks_fixture.py` |
+   | `packages/contracts/fixtures/study1.designed.json`, `power.json`, `design.json` and `backend/tests/fixtures/prereg/golden_designed.md` | `cards/power.py`, `cards/design.py`, `cards/endpoint_meta.py`, `cards/result_checks/` (the "Result checks" section of the designed pre-registration is printed from it), `prereg/render.py`, `docs/prereg-design-template.md.j2`, the registry | `python scripts/gen_design_fixtures.py` |
+   | `apps/web/src/components/run/checks-fixture.json` (the stops and health summaries the web tests read) | `cards/result_checks/`, `store/health.py`, `store/schema.py` | `python scripts/gen_checks_fixture.py` |
    | `studies/registry_canary.yaml` and `studies/registry_canary_long.yaml` (the acceptance run in two studies: every eval at its smallest size, the three with long reasoning in the second) | `evals/*.yaml`, `cards/token_limits.py` (the measured limits), `scripts/gen_registry_canary.py` | `python scripts/gen_registry_canary.py` |
    | `studies/thesis_prompt_or_physics/smoke.yaml` (the smoke test of the thesis study: one quantum arm and the control on seed 1, every functional eval, the recommended design) | `evals/*.yaml`, `cards/token_limits.py`, `cards/shelved.py`, `cards/design.py` (the recommended design), `models/schema.py` (the default conditioning), `scripts/gen_smoke_study.py` | `python scripts/gen_smoke_study.py` |
    | `studies/thesis_prompt_or_physics/smoke_tenth.yaml` (the same at a tenth of its prompts, the same k: the rehearsal from a clean account) | the sources of `smoke.yaml` | `python scripts/gen_smoke_study.py --scale 0.1` |

@@ -176,8 +176,9 @@ study file is read:
    comparison whose only controls are seeded arms gets a warning that
    recommends the same-route control. A comparison with one quantum arm and
    one control seed is valid and gets the warning `compare.no_replicates`: it
-   has no arms that are replicates of one another, so it can confirm nothing
-   ("Several quantum arms and several controls").
+   has no arms that are replicates of one another, so the check of replicate
+   arms cannot be made; under decision matrix version 3 the verdicts do not
+   depend on it ("Several quantum arms and several controls").
 4. The claim `difference_or_equivalence` requires `sensitivity_epsilon`.
 5. With `sensitivity_epsilon` set, every comparison has exactly one biased arm
    at that ε, and its seed differs from the seed of every seeded control arm
@@ -373,8 +374,10 @@ reports its adjusted p-value as null.
 
 ### Control gates and completeness
 
-Three conditions are checked for each hypothesis before any difference is
-read:
+Three things are checked for each hypothesis. Completeness is a condition
+of the verdict; the negative control is reported beside it and, under
+decision matrix version 3, decides nothing; the positive control is asked for
+by the `equivalent` verdict only:
 
 - **Completeness.** The share of the planned data that the comparison
   analysed must be at least 90%. Both kinds of test count the arm of the
@@ -398,11 +401,15 @@ read:
   blocking problem `design.no_planned_data`. The generations present are
   counted on every told cell, before the test thins them (see "Token-stream
   outcomes").
-- **Negative control.** The check of replicate arms of the hypothesis was
-  computed, its adjusted p-value is not below α, and it could have failed.
-  The check, its statistic and its null distribution are described under
-  "Several quantum arms and several controls". A comparison with one arm on
-  each side has no replicate arms and fails the gate as a missing control.
+- **Negative control (reported, not a gate).** The check of replicate arms
+  of the hypothesis passes when it was computed, its adjusted p-value is not
+  below α, and it could have failed. The check, its statistic and its null
+  distribution are described under "Several quantum arms and several
+  controls". A comparison with one arm on each side has no replicate arms,
+  so its check is missing. Under decision matrix version 3 no row reads the
+  check (`negative_control.gate` is false); under version 2, of a plan frozen
+  before, row 3 did, and a missing, failed or empty check made the hypothesis
+  `invalid`.
 
   A check that cannot fail passes whatever the arms do. The analysis
   therefore counts a check as a pass only when it is accepted as one that
@@ -432,9 +439,9 @@ read:
   on fewer prompts than the floor is counted as one that could not have
   failed, whatever its p-value.
 
-  The reason recorded is `negative_control` when the check is missing or
-  rejects, and `negative_control_cannot_fail` when it was computed, does not
-  reject and could not have failed. The table has `negative_control.can_fail`
+  Under version 2 the reason recorded is `negative_control` when the check
+  is missing or rejects, and `negative_control_cannot_fail` when it was
+  computed, does not reject and could not have failed. The table has `negative_control.can_fail`
   beside `negative_control.passed`, the statistic, the raw and the adjusted
   p-value, and the gap of every pair of replicate arms with its interval
   (`negative_control.gaps`). The gaps are estimates: they have no p-value
@@ -514,22 +521,35 @@ mind.
 ### Decision matrix and verdicts
 
 The rows are tried in order and the first that matches decides
-(`design.VERDICT_RULES`, decision matrix version 2). The pre-registration
-prints the same rows, so the registered rules and the executed rules cannot
-drift apart. Version 1 read every seed pair as a test of its own in row 3;
-version 2 reads one check of replicate arms. A plan registered under version
-1 is refused by this code and is analysed with the release that registered
-it.
+(`design.VERDICT_RULES`, decision matrix version 3, the rows of every new
+plan; `PlanDesign.matrix_version` names the version a plan was registered
+under). The pre-registration prints the same rows, so the registered rules
+and the executed rules cannot drift apart.
 
 | # | Condition | Verdict | Reason recorded |
 |---|---|---|---|
 | 1 | The comparison could not be computed. | `unavailable` | `not_produced` |
 | 2 | Fewer than 90% of the planned data were analysed. | `invalid` | `incomplete` |
-| 3 | The check of replicate arms is missing, finds a difference after Holm correction, or could not have failed. | `invalid` | The first that applies of `negative_control`, `negative_control_cannot_fail`. |
-| 4 | pD < α, a margin is registered, and pE < α. | `effect_within_margin` | none |
-| 5 | pD < α. | `effect` | none |
-| 6 | The claim includes equivalence, a margin is registered, pE < α, and the positive control passed. | `equivalent` | none |
-| 7 | Otherwise. | `inconclusive` | The first that applies of `equivalence_not_claimed`, `equivalence_not_testable`, `no_margin`, `interval_exceeds_margin`, `positive_control_absent`, `positive_control_failed`. |
+| 3 | pD < α, a margin is registered, and pE < α. | `effect_within_margin` | none |
+| 4 | pD < α. | `effect` | none |
+| 5 | The claim includes equivalence, a margin is registered, pE < α, and the positive control passed. | `equivalent` | none |
+| 6 | Otherwise. | `inconclusive` | The first that applies of `equivalence_not_claimed`, `equivalence_not_testable`, `no_margin`, `interval_exceeds_margin`, `positive_control_absent`, `positive_control_failed`. |
+
+The check of replicate arms is computed and reported beside every verdict
+(`negative_control` of a row, with `gate: false`), and no row reads it: a
+failed check warns the reader that something other than the source may have
+moved the outcome, and does not change the verdict. `incomplete` is the only
+reason a hypothesis of a version-3 plan is `invalid`.
+
+Earlier versions. Version 1 read every seed pair as a test of its own in
+row 3, and a plan registered under it is refused by this code and is
+analysed with the release that registered it. Version 2 had a row 3 between
+rows 2 and 3 above: "The check of replicate arms is missing, finds a
+difference after Holm correction, or could not have failed", verdict
+`invalid`, reason the first that applies of `negative_control`,
+`negative_control_cannot_fail`. A plan frozen under version 2 keeps that row
+(`design.VERDICT_RULES_V2`; its check reports `gate: true`), and its
+pre-registration and its analysis say so.
 
 Each verdict has one fixed sentence, filled with the outcome's name, its
 margin and the ε of the positive control, for example "Quantum and
@@ -565,19 +585,15 @@ the setup pages say so for each hypothesis (`design.reachable_verdicts`):
 has no margin (KS, MMD), when no margin is registered, or when there is no
 positive control; `effect_within_margin` without a margin; and `effect` and
 `effect_within_margin` when the eval has fewer prompts than the permutation
-test needs to reach the corrected level at any effect size. A paired
-hypothesis that plans fewer prompts than the check of replicate arms is
-asked for (the control floor above) can only resolve to `invalid` or
-`unavailable`: `effect`, `effect_within_margin`, `equivalent` and
-`inconclusive` are then ruled out with the reason `control_cannot_fail`,
-wherever nothing else already rules the verdict out. The same holds, with
-the reason `no_replicates`, for every hypothesis of a comparison that has
-one arm on each side. The setup reports too few prompts as the
-blocking problem `design.control_below_floor`, and a comparison without
-replicate arms as the warning `compare.no_replicates`, which does not block:
-such a study is run to test the pipeline. The server still builds the
-plan of such a study and launches it; the problem is raised by the setup
-page, and the analysis then resolves the hypothesis to `invalid`.
+test needs to reach the corrected level at any effect size. Under decision
+matrix version 3 the check of replicate arms rules no verdict out. A paired
+hypothesis that plans fewer prompts than the check is asked for (the
+control floor above) gets the warning `design.control_below_floor`, which
+does not block: its check is reported as one that could not have failed. A
+comparison without replicate arms gets the warning `compare.no_replicates`,
+which does not block. (Under version 2 both ruled out every finding, with
+the reasons `control_cannot_fail` and `no_replicates`, and too few prompts
+was a blocking problem.)
 
 ### Study roll-up and what is confirmatory
 
@@ -810,10 +826,12 @@ built-in plan and its bytes. The code is in
 (`label_permutation_test`, `replicate_gap_test`, `paired_estimate`) and
 `.\backend\src\qr_llm_evals\analysis\endpoints.py`.
 
-**The principle: three tests for each registered hypothesis, and nothing else
-decides anything.** One test of a difference, one test of equivalence, one
-check that replicate arms agree. Every other number in a report is an
-estimate with its interval and carries no verdict.
+**The principle: two tests decide each registered hypothesis, and nothing
+else decides anything.** One test of a difference and one test of
+equivalence. One check that replicate arms agree is computed and reported
+beside the verdict, and decides nothing (decision matrix version 3). Every
+other number in a report is an estimate with its interval and carries no
+verdict.
 
 **The arms of a comparison.** A comparison (one model and one sampling
 preset) has q ≥ 1 quantum arms and c ≥ 1 control arms. The quantum arms are
@@ -897,9 +915,10 @@ the smallest of those p-values multiplied by the number of pairs
 (Bonferroni within the check); all pairs have to be computed. It is still
 one check and one p-value for the hypothesis.
 
-The checks of all hypotheses form one Holm family. Row 3 of the decision
-matrix reads the check: computed, not significant after correction, and one
-that could have failed ("Control gates and completeness").
+The checks of all hypotheses form one Holm family. A check passes when it
+was computed, is not significant after correction and could have failed
+("Control gates and completeness"); it is reported beside the verdict, and
+no row of decision matrix version 3 reads it.
 
 **The gaps are estimates.** The comparison rows of the `seed_vs_seed` and
 `quantum_vs_quantum` contrasts carry the gap and its interval and no
@@ -916,11 +935,13 @@ difference between the sources. The setup recommends a second control seed
 (`compare.too_few_seeds`, a warning).
 
 **One arm on each side (the smoke test).** There are no replicate arms and
-no check, so every hypothesis resolves to `invalid` by row 3. The
-pre-registration says so in its summary and under "Verdicts it cannot
-reach", the family of checks is empty, and the setup shows the warning
-`compare.no_replicates`, which does not block. Such a study tests the
-pipeline from registration to report and can confirm nothing.
+no check. Under decision matrix version 3 each hypothesis still resolves to
+a verdict of its own (`effect`, `inconclusive`, or `invalid` where less than
+90% of its planned data was analysed), and the report cannot show that arms
+of one source agree. The pre-registration says so in its summary, the
+family of checks is empty, and the setup shows the warning
+`compare.no_replicates`, which does not block. (Under version 2 such a study
+resolved every hypothesis to `invalid` by row 3.)
 
 **No positive control.** A study without a biased arm cannot resolve to
 `equivalent`, and nothing shows that its outcomes can move with the sampler
@@ -1111,52 +1132,21 @@ records how far the engine's own count of preemptions moved while it
 generated (`engine_preemptions`); a health caution says so. Nothing is
 excluded or generated again for it, and nothing under the analysis reads
 these counts. Readiness reports the engine's slots, queue policy and freeze
-and its KV cache against the study's worst case as cautions, and refuses a
+setting (cautioned if on) and its KV cache against the study's worst case as cautions, and refuses a
 start only when the limit on requests in flight is above the engine's slots
 (`docs/SETUP_GUIDE.md`, "People first").
 
-### Freezes
+### Freezes (archived)
 
-The freeze is archived: the box does not freeze, and what follows holds only
-for an engine started with qr-sampler's yielding scheduler. People come first
-on the shared engine. Every request the harness sends to
-it names its class in `qr_request_class`: `research` for an unsupervised
-sample, `interactive` for a sample of a supervised session window, which a
-person is watching. The class is a log argument like `qr_request_id`: it is
-not part of the envelope, and no hash includes it. While an interactive
-request is generating, an engine that runs qr-sampler's yielding scheduler
-holds every research reply back between two tokens and starts no new one;
-the reply goes on at its next token when the interactive request has
-finished. Every research reply is treated alike, whatever its arm, source or
-card.
-
-A frozen reply is not a failed one. It is not tried again, not tainted, not
-flagged and it trips no stop rule. The runner reads a stream of the engine
-with a read timeout; when the stream has been silent that long, the runner
-asks the engine's `GET /health/entropy`. While it reports
-`research_frozen > 0` the runner keeps waiting (up to
-`QR_EVALS_FREEZE_MAX_S`, no limit by default). The sample ends as a
-`stream_error` only when the engine answers that it holds nothing back, or
-when the route cannot be reached for one more read timeout. The time a reply
-was frozen is taken out of its tokens per second.
-
-The engine writes a freeze row into the reply's token log when it lets the
-reply go on, and the runner records the sample's freezes in its generation
-row (`freezes: {count, total_ms}`, absent when there was none). The run page
-shows them as freezes. The analysis of a run with a `schedule_version` adds
-two tables (`.\backend\src\qr_llm_evals\analysis\freeze_report.py`):
-`freezes_by_arm` (per arm and eval: the completed samples, the samples
-frozen, the freezes, their total and longest time), and
-`headline_without_frozen`, which repeats every contrast of the primary
-endpoints with the frozen samples set aside. That second table is a
-sensitivity result: its p-values are each contrast's own, before any
-correction, and no verdict is read from it. An outcome that is one value
-over several replies of a prompt is left out of it
-(`group_outcomes_left_out`): its value was computed when the run was made,
-with every reply of the group, and the analysis does not score again, so it
-cannot be computed without the frozen replies among them. Nothing is
-excluded from the main analysis because of a freeze, and a run without a
-`schedule_version` has neither table.
+qr-sampler's freeze of research replies while a person chats is archived; no
+engine of this harness runs it, and the harness neither reads the engine's
+`research_frozen` nor writes freezes. Every request still names its class in
+`qr_request_class` (`research` for an unsupervised sample, `interactive` for a
+sample of a supervised session window): a log argument like `qr_request_id`,
+outside the envelope and every hash. A generation row of an earlier run may
+hold `freezes: {count, total_ms}`; it still loads, and nothing reads it. A
+silent stream is waited out only while requests wait in the engine's queue
+(above).
 
 ### A study's own decision report
 
@@ -1411,7 +1401,7 @@ study, with or without a design block. No setting of a study, no eval card and
 no environment variable changes them, so they move no config hash, plan hash
 or card hash. The kinds, the rules, every threshold and every sentence that a
 page or a pre-registration prints about a check are in one module,
-`.\backend\src\qr_llm_evals\cards\result_checks.py`. The sentences below that
+`.\backend\src\qr_llm_evals\cards\result_checks\`. The sentences below that
 name a kind or a rule are that module's own, and
 `.\backend\tests\test_docs_result_checks.py` fails when this section and the
 module disagree. The module's sentences say "card" where this document says
@@ -1605,9 +1595,8 @@ covers:
 - `stream_error`: the generation ended in an error before the reply was
   complete. That is an HTTP error or a transport error, a line of the stream
   that is not valid JSON, or a stream that ended without a finish reason. The
-  row is stored with the finish reason `error` and has no score. A stream the
-  engine froze while a person chatted with it is not one of these (see
-  "Freezes"): it is waited out. The sample
+  row is stored with the finish reason `error` and has no score. A stream
+  that waits in the engine's queue is not one of these: it is waited out. The sample
   has no completed reply, so it is tried again when the run is resumed. An
   attempt that did not complete writes this taint and no other: an entropy
   taint left behind by a failed attempt would go on excluding the sample after
@@ -1702,7 +1691,7 @@ entropy server's cards. When the engine cannot get its bytes in time it draws
 a token from a fallback source and marks the token. This rule says what
 becomes of a reply with such tokens. Its numbers are constants of the harness
 (`FALLBACK_SHARE_PERCENT`, `REPLY_ATTEMPTS` in
-`.\backend\src\qr_llm_evals\cards\result_checks.py`), and the paragraphs
+`.\backend\src\qr_llm_evals\cards\result_checks\`), and the paragraphs
 that follow are that module's own (`FALLBACK_RULE_TEXT`); the pre-registration
 of a study prints the same paragraphs.
 
@@ -2197,7 +2186,7 @@ from `.\docs\prereg-design-template.md.j2`, whose sections "Hypotheses",
 "Decision rules" (with "Controls" and "Study verdict") and "Sample size" come
 before the sections both documents share, and whose section "Result checks"
 follows "Stopping and exclusion rules". That section is printed from the
-catalogue of the checks (`.\backend\src\qr_llm_evals\cards\result_checks.py`),
+catalogue of the checks (`.\backend\src\qr_llm_evals\cards\result_checks\`),
 so a change to a flag kind, a stop rule or a threshold changes the bytes of
 the designed document. The document of a study without a design block has no
 such section. The `template_hash` embedded in a
