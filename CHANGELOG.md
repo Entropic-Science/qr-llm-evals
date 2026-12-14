@@ -20,8 +20,7 @@ All notable changes to this project are documented here. The format follows
     (`constants.json`); the launch dialog says that runs and studies are
     public to anyone with their id; every bundled document, the privacy note
     among them, is in the docs index; a partial study report is marked once.
-  - **Accounts.** Disabling an account pauses its running run at once. A
-    stop's text is cleaned of its own run's keys, not of every run's.
+  - **Accounts.** Disabling an account pauses its running run at once.
   - **Documents.** AGENTS.md, DESIGN.md, the schedule and validation
     docstrings, the env reference and the analysis plan say what the code
     does; the sibling repositories' docs give the engine its 16 slots.
