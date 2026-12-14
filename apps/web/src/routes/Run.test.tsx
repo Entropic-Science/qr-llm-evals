@@ -98,6 +98,15 @@ describe("Run page: who may act", () => {
     expect(new Headers(sent?.[1]?.headers).get("X-Host-Token")).toBeNull();
   });
 
+  it("says the run is pausing while the record is running and the control is paused, and offers only Abort", async () => {
+    setHostToken(RUN_ID, "host-token");
+    served.view = runView({ state: "running" }, { live: true, control_state: "paused" });
+    renderRun();
+    const bar = await screen.findByRole("region", { name: "Host run controls" });
+    expect(within(bar).getAllByRole("button").map((button) => button.textContent)).toEqual(["Abort"]);
+    expect(screen.getByText("Run state").nextSibling).toHaveTextContent("Pausing…");
+  });
+
   it("asks a signed-out visitor to sign in as the launching account, and shows no controls", async () => {
     served.view = runView({ state: "paused" });
     renderRun();

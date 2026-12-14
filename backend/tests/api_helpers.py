@@ -130,17 +130,6 @@ def _auth(key: str = GOOD_KEY) -> dict[str, str]:
     return {"Authorization": f"Bearer {key}"}
 
 
-async def _at_rest(state: AppState, run_id: str, timeout: float = 15.0) -> None:
-    """Wait until no reply of the run is in flight. A run is ``paused`` before the replies
-    under way have ended, and a resume is refused until they have (``check_at_rest``)."""
-    live = state.registry.get(run_id)
-    assert live is not None, f"run {run_id} is not live"
-    deadline = time.monotonic() + timeout
-    while not live.at_rest:
-        assert time.monotonic() < deadline, f"run {run_id} still has replies in flight"
-        await asyncio.sleep(0.01)
-
-
 async def _wait_state(
     client: httpx.AsyncClient, run_id: str, wanted: set[str], timeout: float = 15.0
 ) -> dict[str, Any]:

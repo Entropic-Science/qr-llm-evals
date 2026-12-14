@@ -24,6 +24,7 @@ describe("ControlBar", () => {
   it.each([
     ["created", ["Start", "Abort"]],
     ["ready", ["Start", "Abort"]],
+    ["pausing", ["Abort"]],
     ["paused", ["Resume", "Abort"]],
     ["needs_keys", []],
     ["complete", []],

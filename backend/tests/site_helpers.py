@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 
-from api_helpers import API, Harness, _at_rest, _study_dict, _wait_state
+from api_helpers import API, Harness, _study_dict, _wait_state
 from qr_llm_evals.config import Settings, load_settings
 from qr_llm_evals.keys.verify import sha256_hex
 from stub_engine import StubEngine
@@ -92,11 +92,6 @@ class Site:
         started = await self.control(launched, "start")
         assert started.status_code == 200, started.text
         return await _wait_state(self.c, launched["run_id"], states)
-
-    async def at_rest(self, run_id: str, timeout: float = 15.0) -> None:
-        """Wait until no reply of the run is in flight. A run is ``paused`` before the
-        replies under way have ended, and a resume is refused until they have."""
-        await _at_rest(self.h.state, run_id, timeout)
 
     async def held(self, n: int = 1) -> list[str]:
         """Wait until ``n`` replies of a holding engine are in flight (``StubEngine(hold=True)``)."""

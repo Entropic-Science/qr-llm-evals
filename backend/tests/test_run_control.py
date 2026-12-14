@@ -64,11 +64,10 @@ async def test_the_owners_session_controls_the_run_without_its_host_token(
     slow_site.h.engine.hold = True
 
     assert (await slow_site.control(launched, "start", alice)).status_code == 200
-    await slow_site.held(1)
+    await slow_site.held(2)  # one reply of each of the two streams: none is on its way
     assert (await slow_site.control(launched, "pause", alice)).status_code == 200
     slow_site.h.engine.release_all()
     await _wait_state(slow_site.c, run_id, {"paused"})
-    await slow_site.at_rest(run_id)
     assert (await slow_site.control(launched, "resume", alice)).status_code == 200
     await _wait_state(slow_site.c, run_id, {"running"})
     # An abort needs an admin's approval (test_approvals.py); with one, the owner's session does it.

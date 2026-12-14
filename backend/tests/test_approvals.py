@@ -191,11 +191,10 @@ async def test_a_resume_after_the_users_own_pause_needs_nothing(site: Site) -> N
     launched = await _launched(site, alice)
     site.h.engine.hold = True
     assert (await site.control(launched, "start", alice)).status_code == 200
-    await site.held(1)
+    await site.held(2)  # one reply of each of the two streams: none is on its way
     assert (await site.control(launched, "pause", alice)).status_code == 200, "never gated"
     site.h.engine.release_all()
     await _wait_state(site.c, launched["run_id"], {"paused"})
-    await site.at_rest(launched["run_id"])
     assert (await site.control(launched, "resume", alice)).status_code == 200
 
 

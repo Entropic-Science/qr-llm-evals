@@ -1486,9 +1486,16 @@ class Orchestrator:
         return True
 
     def _announce_paused(self) -> None:
-        # Every stream of both lines comes here on a pause: one of them writes.
+        """Store ``paused`` once no reply of the run is in flight or on its way.
+
+        Every stream of both lines comes here on a pause, and so does every
+        reply that ends while the run is pausing. Until the last of them has
+        ended the record stays ``running`` (the control says ``paused``: the
+        run is pausing), so whatever trusts ``paused`` (a deploy, a partial
+        analysis, a resume) never meets a reply still being written.
+        """
         with self._announce_lock:
-            if self.run_record.state != "paused":
+            if self.run_record.state != "paused" and self.control.quiet:
                 self._set_state("paused")
 
     def _announce_resumed(self) -> None:
@@ -1575,6 +1582,9 @@ class Orchestrator:
                         self.dispatch_hooks.finished(job, outcome)
                 finally:
                     slots.release()
+                    if admitted and self.control.paused:
+                        # The last reply to end under a pause stores it.
+                        self._announce_paused()
             # Not admitted: a supervised sample waits for its session.
             time.sleep(DISPATCH_POLL_S)
         return SampleOutcome(finish_reason="abort", completed=False, aborted=True)

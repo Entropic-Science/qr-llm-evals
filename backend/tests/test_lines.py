@@ -536,9 +536,16 @@ def test_a_pause_lets_the_replies_in_flight_finish_and_leaves_nothing_on_the_eng
     engine.on_request = no_request_once_paused
     orch = _orchestrator(rs, config, engine, 12, control=control)
     thread, result = _run_in_thread(orch)
-    engine.wait_held(12)
+    held = engine.wait_held(12)
     control.pause()
-    # Every stream holds a reply: the run is pausing, not paused.
+    # Eleven of the twelve replies end: the run is pausing, not paused, while one is in flight.
+    for ref in held[:-1]:
+        engine.release(ref)
+
+    def ended() -> int:
+        return len([row for row in _rows(rs, config) if row.finish_reason in ("stop", "length")])
+
+    h.wait_for(lambda: ended() == 11, "eleven replies did not end")
     assert rs.read_run().state == "running" and not control.quiet
     engine.stop_holding()
     h.wait_for(lambda: rs.read_run().state == "paused", "the run did not come to rest")

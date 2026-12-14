@@ -422,7 +422,6 @@ async def test_quota_pauses_the_run_and_blocks_resume_until_raised(tmp_path: Pat
         again = await site.launch(alice)
         assert again.status_code == 403 and "quota" in again.json()["error"]["message"]
 
-        await site.at_rest(launched["run_id"])
         site.h.state.accounts.set_quota(alice_id, None)  # no limit
         resumed = await site.control(launched, "resume")
         assert resumed.status_code == 200, resumed.text
@@ -637,7 +636,6 @@ async def test_disabled_account_cannot_start_and_its_running_run_is_paused(
         assert (await site.control(first, "resume")).status_code == 403
 
         accounts.set_disabled(alice_id, False)
-        await site.at_rest(first["run_id"])
         again = await site.control(first, "resume")
         assert again.status_code == 200, again.text
         await _wait_state(site.c, first["run_id"], {"complete"})
@@ -670,7 +668,6 @@ async def test_a_ledger_failure_pauses_the_run_instead_of_running_unmetered(
         assert on_disk == 2
         assert ledger.totals_by_user() == {}
 
-        await site.at_rest(launched["run_id"])
         again = await site.control(launched, "resume")
         assert again.status_code == 200, again.text
         await _wait_state(site.c, launched["run_id"], {"complete"})

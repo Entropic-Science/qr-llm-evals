@@ -30,7 +30,6 @@ from api_helpers import (
     NOW,
     Harness,
     _assert_envelope,
-    _at_rest,
     _auth,
     _study_dict,
     _wait_state,
@@ -1077,7 +1076,6 @@ async def test_pause_and_resume_via_control(client: httpx.AsyncClient, settings:
             h.engine.stop_holding()
             view = await _wait_state(c, run_id, {"paused"})
             assert view["control_state"] == "paused"
-            await _at_rest(h.state, run_id)
             resumed = await c.post(
                 f"{API}/runs/{run_id}/control", json={"action": "resume"}, headers=host
             )
