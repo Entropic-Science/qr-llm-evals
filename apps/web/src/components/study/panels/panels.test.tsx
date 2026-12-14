@@ -61,6 +61,19 @@ function mount(ids: readonly string[], initial: WizardStudyConfig = studyTemplat
 
 const group = (name: string) => screen.getByRole("group", { name });
 
+
+/** A study with no token limit of its own on any eval: what "Set all to standard" leaves. */
+function atOwnLimits(config: WizardStudyConfig): WizardStudyConfig {
+  return {
+    ...config,
+    cards: config.cards.map((selection) => {
+      if (selection.overrides === undefined || !Object.hasOwn(selection.overrides, "max_tokens")) return selection;
+      const { max_tokens: _limit, ...rest } = selection.overrides;
+      return { ...selection, overrides: rest };
+    }),
+  };
+}
+
 describe("every panel", () => {
   it.each([
     ["the template", studyTemplate],
@@ -621,7 +634,7 @@ describe("the token limits panel", () => {
     expect(preset(PROBE, /^Standard/)).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("sets all evals to safe and all back to standard, which leaves the study as it was", () => {
+  it("sets all evals to safe and all back to standard, which leaves every eval at its own limit", () => {
     const { state } = mount(["token-limits"]);
     const template = studyTemplate();
     const limited = template.cards.map((selection) => selection.card_id).filter((id) => tokenLimits[id] !== undefined);
@@ -631,7 +644,8 @@ describe("the token limits panel", () => {
     expect(state.latest.cards.filter((selection) => hasKey(state.latest, selection.card_id)).map((selection) => selection.card_id)).toEqual(limited);
     expect(table().getAllByRole("button", { name: /^Safe/, pressed: true })).toHaveLength(limited.length);
     fireEvent.click(screen.getByRole("button", { name: "Set all to standard" }));
-    expect(JSON.stringify(state.latest)).toBe(JSON.stringify(template));
+    // The template's measured limits (AUDIT-2 A2-020) go too: standard is the eval's own.
+    expect(JSON.stringify(state.latest)).toBe(JSON.stringify(atOwnLimits(template)));
     expect(table().getAllByRole("button", { name: /^Standard/, pressed: true })).toHaveLength(limited.length);
   });
 
@@ -663,7 +677,7 @@ describe("the token limits panel", () => {
     expect(limitOf(state.latest, "stream_deviation_windows")).toBe(500);
     fireEvent.click(screen.getByRole("button", { name: "Set all to standard" }));
     fireEvent.click(within(row("stream_deviation_windows")).getByRole("button", { name: "Use the card's value" }));
-    expect(JSON.stringify(state.latest)).toBe(JSON.stringify(template));
+    expect(JSON.stringify(state.latest)).toBe(JSON.stringify(atOwnLimits(template)));
     expect(row("stream_deviation_windows")).toBeUndefined();
   });
 
@@ -735,7 +749,8 @@ describe("the conditioning panel", () => {
   it("takes a raw study to AES only when asked, and offers no way back", () => {
     const { state, container } = mount(["conditioning"], raw());
     fireEvent.click(screen.getByRole("button", { name: "Use AES-conditioned entropy" }));
-    expect(state.latest.conditioning).toEqual({ mode: "aes128", key: "00000000000000000000000000000000", discard_bits: 80, draw_bytes: 4800 });
+    // The decided discard and draw, not the raw block's 80 and 4,800 (AUDIT-2 A2-023).
+    expect(state.latest.conditioning).toEqual({ mode: "aes128", key: "00000000000000000000000000000000", discard_bits: 88, draw_bytes: 25_600 });
     expect(screen.queryByRole("note")).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
     expect(container.querySelectorAll('input[type="radio"]')).toHaveLength(0);

@@ -1,4 +1,4 @@
-import { cards } from "@qr-evals/contracts";
+import { cards, tokenLimits } from "@qr-evals/contracts";
 import studyOneJson from "../../../../packages/contracts/fixtures/study1.json";
 import {
   CONFIG_STORAGE_KEY, UNREADABLE_STORAGE_KEY, consumeShareLink, decodeShareConfig, encodeShareConfig, loadConfig, parseStudyConfig,
@@ -29,8 +29,12 @@ function legacyDraft(): WizardStudyConfig {
 describe("a study's token limits, as the page holds them", () => {
   const limitKeys = (config: WizardStudyConfig) => config.cards.filter((selection) => Object.hasOwn(selection.overrides ?? {}, "max_tokens")).map((selection) => selection.card_id);
 
-  it("holds no limit a study does not set, not even as null, so the stored and shared study keeps its bytes", () => {
-    expect(limitKeys(studyTemplate())).toEqual([]);
+  it("starts a new study at each eval's measured limit, and holds no other, not even as null", () => {
+    // The evals whose own limit a run showed too low (`measured` of token-limits.json; AUDIT-2 A2-020).
+    const template = studyTemplate();
+    expect(limitKeys(template)).toEqual(["creative_diversity", "introspection_scales", "altered_state_meq"]);
+    expect(template.cards.filter((selection) => limitKeys(template).includes(selection.card_id)).map((selection) => [selection.card_id, selection.overrides?.max_tokens]))
+      .toEqual(limitKeys(template).map((id) => [id, tokenLimits[id]!.measured]));
     expect(limitKeys(legacyDraft())).toEqual([]);
     const written = { ...legacyDraft(), cards: legacyDraft().cards.map((selection) => ({ ...selection, overrides: { ...selection.overrides, max_tokens: null } })) };
     expect(limitKeys(parseStudyConfig(written)!)).toEqual([]);
@@ -41,7 +45,7 @@ describe("a study's token limits, as the page holds them", () => {
   it("keeps a limit a study sets through the browser's storage and a share link", () => {
     const template = studyTemplate();
     const set: WizardStudyConfig = { ...template, cards: template.cards.map((selection) => (selection.card_id === "novelty_bench" ? { ...selection, overrides: { ...selection.overrides, max_tokens: 2400 } } : selection)) };
-    expect(limitKeys(parseStudyConfig(set)!)).toEqual(["novelty_bench"]);
+    expect(limitKeys(parseStudyConfig(set)!)).toEqual(["novelty_bench", ...limitKeys(template)].sort((a, b) => set.cards.findIndex((c) => c.card_id === a) - set.cards.findIndex((c) => c.card_id === b)));
     const storage = memoryStorage();
     expect(saveConfig(set, storage)).toBe(true);
     expect(readDraft(storage)).toEqual(set);
