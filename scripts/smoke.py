@@ -486,7 +486,7 @@ async def offline_smoke(temporary: Path) -> None:
     config["cards"][-1]["overrides"] = {}
     # In the registry for the designed leg only; the first study does not select it.
     cards["tier0_mmd_hamming"] = load_cards()["tier0_mmd_hamming"]
-    engine = StubEngine(chunk_delay_s=0.01, token_log_dir=temporary / "token-log")
+    engine = StubEngine(token_log_dir=temporary / "token-log")
     store = Store(settings.data_dir)
 
     def narrative(request: httpx.Request) -> httpx.Response:
