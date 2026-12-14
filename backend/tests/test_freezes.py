@@ -278,6 +278,7 @@ def _frozen_run(tmp_path: Path, **runner: Any):
     frozen_ref = h.planned(probe, "qrng")[0].sample_ref
     engine = StubEngine(token_log_dir=log_dir, freezes={frozen_ref: (3, 1.5)})
     config_ = RunnerConfig(
+        priority=0,
         vllm_origin="http://stub",
         max_inflight=3,
         repo_root=h.FIXTURES,

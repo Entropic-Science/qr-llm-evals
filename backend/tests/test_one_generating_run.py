@@ -280,6 +280,7 @@ def _smoke_orchestrator(tmp_path: Path, name: str, engine: StubEngine) -> Any:
         {h.CARD: h.card(judged=False)},
         engine,
         runner_config=RunnerConfig(
+            priority=0,
             vllm_origin="http://stub",
             max_inflight=4,
             repo_root=h.FIXTURES,

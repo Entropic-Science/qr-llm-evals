@@ -79,7 +79,7 @@ def test_mask_pair_runs_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         study,
         cards,
         _run_store(tmp_path, study),
-        RunnerConfig(vllm_origin="http://stub", max_inflight=2, repo_root=REPO_ROOT),
+        RunnerConfig(priority=0, vllm_origin="http://stub", max_inflight=2, repo_root=REPO_ROOT),
         secrets=_secrets(),
         sink=NullEventSink(),
         control=control,

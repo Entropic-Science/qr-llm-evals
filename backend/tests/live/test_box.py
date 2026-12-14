@@ -142,6 +142,7 @@ def test_real_64_token_generation_per_arm(
             {card.id: card},
             run_store,
             RunnerConfig(
+                priority=0,
                 vllm_origin=box_settings.vllm_origin,
                 max_inflight=1,
                 repo_root=ROOT,

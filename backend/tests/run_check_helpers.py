@@ -155,6 +155,7 @@ def engine_writes_logs(
 
 def log_config(log_dir: Path, max_inflight: int = 1) -> RunnerConfig:
     return RunnerConfig(
+        priority=0,
         vllm_origin="http://stub",
         max_inflight=max_inflight,
         repo_root=FIXTURES,
@@ -229,6 +230,7 @@ def orchestrator(
     # One request at a time is these tests' default, so that requests, stored rows
     # and what the Breaker sees have one order. A real run is refused that limit.
     runner_config = kwargs.pop("runner_config", None) or RunnerConfig(
+        priority=0,
         vllm_origin="http://stub",
         max_inflight=max_inflight,
         repo_root=FIXTURES,

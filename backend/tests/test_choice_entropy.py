@@ -150,6 +150,7 @@ def _run(tmp_path: Path, *, choice_entropy: float | None) -> tuple[Any, Any, Any
     log_dir = tmp_path / "token-log"
     engine = StubEngine(token_log_dir=log_dir, choice_entropy=choice_entropy)
     runner = RunnerConfig(
+        priority=0,
         vllm_origin="http://stub",
         max_inflight=3,
         repo_root=h.FIXTURES,

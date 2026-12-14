@@ -435,6 +435,7 @@ def test_the_registry_answers_the_runners_refusal_and_starts_no_thread(tmp_path:
             sink=sink,
             started=False,
             runner_config=RunnerConfig(
+                priority=0,
                 vllm_origin="http://stub",
                 max_inflight=limit,
                 repo_root=h.FIXTURES,

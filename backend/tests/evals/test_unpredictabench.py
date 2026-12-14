@@ -124,7 +124,7 @@ def test_stub_engine_runs_three_items_at_k2_end_to_end(tmp_path: Path) -> None:
         study,
         {"unpredictabench": smoke_card},
         run_store,
-        RunnerConfig(vllm_origin="http://stub", max_inflight=2, repo_root=REPO_ROOT),
+        RunnerConfig(priority=0, vllm_origin="http://stub", max_inflight=2, repo_root=REPO_ROOT),
         transport=engine.transport,
         clock=lambda: NOW,
         perf=lambda: 0.0,

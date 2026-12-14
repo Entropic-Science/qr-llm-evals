@@ -111,6 +111,7 @@ class Harness:
             load_cards(FIXTURES / "evals"),
             run_store,
             RunnerConfig(
+                priority=0,
                 vllm_origin="http://stub",
                 max_inflight=2,
                 repo_root=FIXTURES,

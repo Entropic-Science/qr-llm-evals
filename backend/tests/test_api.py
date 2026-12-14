@@ -1923,6 +1923,7 @@ async def test_viewed_run_matches_headless_artifacts(
         load_cards(FIXTURES / "evals"),
         rs,
         RunnerConfig(
+            priority=0,
             vllm_origin="http://stub",
             max_inflight=2,
             repo_root=FIXTURES,

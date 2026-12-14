@@ -40,6 +40,7 @@ def _now() -> datetime:
 
 def _runner(log_dir: Path, max_inflight: int, **over: Any) -> RunnerConfig:
     return RunnerConfig(
+        priority=0,
         vllm_origin="http://stub",
         max_inflight=max_inflight,
         repo_root=h.FIXTURES,
@@ -202,7 +203,9 @@ def test_a_run_from_before_the_schedule_is_not_refused_for_its_limit(tmp_path: P
         config,
         {h.CARD: h.card(judged=False)},
         StubEngine(),
-        runner_config=RunnerConfig(vllm_origin="http://stub", max_inflight=1, repo_root=h.FIXTURES),
+        runner_config=RunnerConfig(
+            priority=0, vllm_origin="http://stub", max_inflight=1, repo_root=h.FIXTURES
+        ),
     )
     # It never went by the schedule: the arms share the one request slot, as they did.
     assert orch.start_refusals() == []
@@ -358,7 +361,9 @@ def test_a_study_without_a_quantum_arm_uses_every_stream_for_its_one_line(tmp_pa
         config,
         {h.CARD: h.card(judged=False)},
         engine,
-        runner_config=RunnerConfig(vllm_origin="http://stub", max_inflight=6, repo_root=h.FIXTURES),
+        runner_config=RunnerConfig(
+            priority=0, vllm_origin="http://stub", max_inflight=6, repo_root=h.FIXTURES
+        ),
     )
     assert orch.line_streams() == {QUANTUM_LINE: 0, PSEUDO_RANDOM_LINE: 6}
     assert list(orch.plan_lines()) == [PSEUDO_RANDOM_LINE]

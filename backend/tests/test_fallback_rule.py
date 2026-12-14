@@ -53,6 +53,7 @@ def _orchestrator(rs: RunStore, config: StudyConfig, engine: StubEngine, **kwarg
         {h.CARD: the_card},
         engine,
         runner_config=RunnerConfig(
+            priority=0,
             vllm_origin="http://stub",
             max_inflight=4,
             repo_root=h.FIXTURES,
