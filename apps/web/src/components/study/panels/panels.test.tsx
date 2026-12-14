@@ -68,7 +68,8 @@ function atOwnLimits(config: WizardStudyConfig): WizardStudyConfig {
     ...config,
     cards: config.cards.map((selection) => {
       if (selection.overrides === undefined || !Object.hasOwn(selection.overrides, "max_tokens")) return selection;
-      const { max_tokens: _limit, ...rest } = selection.overrides;
+      const rest = { ...selection.overrides };
+      delete rest.max_tokens;
       return { ...selection, overrides: rest };
     }),
   };
