@@ -42,7 +42,7 @@ import { SvgFigure } from "../../components/results/SvgFigure";
 import { TaintBanner } from "../../components/results/TaintBanner";
 import { Verdicts } from "../../components/results/Verdicts";
 import { WithdrawnBanner } from "../../components/results/WithdrawnBanner";
-import { PreregRenderer, preregSectionId } from "../Prereg";
+import { PreregRenderer, preregSectionId } from "../../components/prereg/PreregRenderer";
 import "../../styles/results.css";
 
 /** The table a designed analysis writes its verdicts to (`tables/decisions.json`). */
@@ -50,6 +50,12 @@ const DECISIONS_TABLE = "decisions";
 
 export function Study({ params }: { params: { studyId: string } }) {
   return <StudyPage studyId={params.studyId} page="results" />;
+}
+export function StudyData({ params }: { params: { studyId: string } }) {
+  return <StudyPage studyId={params.studyId} page="data" />;
+}
+export function StudyPrereg({ params }: { params: { studyId: string } }) {
+  return <StudyPage studyId={params.studyId} page="prereg" />;
 }
 export function StudyPage({
   studyId,
