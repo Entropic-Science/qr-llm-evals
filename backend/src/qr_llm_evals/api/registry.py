@@ -64,6 +64,11 @@ from qr_llm_evals.store.store import RunStore
 log = logging.getLogger("qr_llm_evals.api.registry")
 
 TERMINAL_STATES: frozenset[str] = frozenset({"complete", "aborted"})
+#: Why a pause is refused once the run has stopped generating.
+PAUSE_AFTER_GENERATION = (
+    "the run has finished generating and is judging or grouping its replies, which a pause "
+    "does not stop; abort it to stop"
+)
 #: States from which ``start`` is accepted: the run was never started.
 STARTABLE: frozenset[str] = frozenset({"created", "ready"})
 #: States from which ``resume`` is accepted.
@@ -305,6 +310,11 @@ class LiveRun:
         run = self.read()
         if run.state != "running":
             raise RunControlError(f"cannot pause a run in state {run.state!r}")
+        # The judge and group phases send nothing more to the engine and are not
+        # paused by a pause (AUDIT-2 A2-014): say so rather than answer a pause that
+        # would do nothing.
+        if self.control.generation_over:
+            raise RunControlError(PAUSE_AFTER_GENERATION)
         self.control.pause()
         return run
 
