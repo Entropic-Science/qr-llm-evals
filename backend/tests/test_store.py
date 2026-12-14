@@ -19,6 +19,7 @@ import zstandard
 from pydantic import ValidationError
 
 from qr_llm_evals.cards.result_checks import STOP_RULES
+from qr_llm_evals.logging_utils import REDACTED
 from qr_llm_evals.models.schema import StudyConfig, config_hash
 from qr_llm_evals.store import (
     SCHEMA_VERSION,
@@ -451,6 +452,15 @@ def test_run_lifecycle_and_resume_set(store: Store, frozen: str) -> None:
     assert [g.prompt_id for g in resumed.generations("qrng", "creative_diversity")] == ["p1", "p2"]
     assert resumed.progress().by_arm["qrng"].by_card["creative_diversity"].done == 1
     assert store.find_run("run1") is not None and store.find_run("nope") is None
+    # A folder the index has no row for is not looked for on the disk: an unknown
+    # id is answered from the index alone (`python -m qr_llm_evals.store reindex`
+    # brings a lost index back).
+    unindexed = rs.run_dir.path.parent / "run_unindexed"
+    unindexed.mkdir()
+    (unindexed / "run.json").write_text(
+        rs.run_dir.run_json.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    assert store.find_run("run_unindexed") is None
     assert [r.run_id for r in store.list_runs(study_id=frozen)] == ["run1"]
     assert store.index.count_active_runs("jachym") == 1
     assert store.index.count_active_runs("someone_else") == 0
@@ -929,12 +939,14 @@ def test_quarantine_moves_never_deletes(store: Store, frozen: str, tmp_path: Pat
 def test_withdraw_flags_and_banners_but_keeps_artifacts(store: Store, frozen: str) -> None:
     rs = store.create_run(_run(frozen))
     rs.append_generation(_gen("qrng", "p1"))
-    run = store.withdraw("run1", "participant asked", now=NOW)
+    pasted = "sk-ant-api03-pastedbymistake0001"
+    run = store.withdraw("run1", f"participant asked; key {pasted}", now=NOW)
     assert run.withdrawn is True
     assert rs.read_run().withdrawn is True
     assert store.index.get_run("run1")["withdrawn"] is True  # type: ignore[index]
     banner = rs.run_dir.withdrawn_md.read_text(encoding="utf-8")
-    assert "participant asked" in banner and "withdrawn" in banner
+    assert f"Reason: participant asked; key {REDACTED}" + chr(10) in banner
+    assert pasted not in banner and "withdrawn" in banner
     assert rs.arm_card("qrng", "creative_diversity").generations_jsonl.is_file()
     assert store.withdraw("run1", "again").withdrawn is True  # idempotent
     members = read_bundle(store.export_bundle(frozen))
