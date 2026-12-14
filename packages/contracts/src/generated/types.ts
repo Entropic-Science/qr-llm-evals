@@ -1036,6 +1036,7 @@ export interface Halt {
     | "judge_unusable"
     | "nothing_judged"
     | "judge_phase_error"
+    | "generation_error"
     | "engine_unreachable"
     | "no_progress"
     | "disk_low";

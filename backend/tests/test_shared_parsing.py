@@ -128,6 +128,29 @@ def test_choice_between_two_letters(parsing: Any, text: str, answer: str | None)
     assert parsing.choice(text, ("A", "B")) == answer
 
 
+@pytest.mark.parametrize(
+    ("reader", "text", "answer"),
+    [
+        ("choice", "Let me think. Option A is tempting.\n\n**Answer:** B", "B"),
+        ("yes_no", "Hmm.\n\n**Answer:** yes", "yes"),
+        ("number", "Hmm.\n\n**ANSWER:** 62\nThis took 3 steps.", 62.0),
+        ("integer", "I weighed it.\n\n__Rating:__ 4", 4),
+    ],
+)
+def test_a_bold_label_after_the_first_line_is_read(
+    parsing: Any, reader: str, text: str, answer: object
+) -> None:
+    """Markup after the separator as well as before it (audit A2-001). Before, the first three
+    were unread and the number was the step count."""
+    read = {
+        "choice": lambda t: parsing.choice(t, ("A", "B")),
+        "yes_no": parsing.yes_no,
+        "number": parsing.number,
+        "integer": lambda t: parsing.integer(t, 1, 5),
+    }[reader]
+    assert read(text) == answer
+
+
 def test_choice_between_two_words_and_the_only_one_mentioned(parsing: Any) -> None:
     options = ("heads", "tails")
     assert parsing.choice("Heads", options, noise=()) == "heads"

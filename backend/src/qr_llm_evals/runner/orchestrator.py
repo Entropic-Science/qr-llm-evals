@@ -1345,11 +1345,16 @@ class Orchestrator:
         self.progress.flush()
         self._note_preemptions()
         if self._first_error is not None:
-            # An error that came while the work was being ended from outside is that
-            # ending's (an Inspect eval answers an abort with an exception): a
-            # shutdown is stored as a pause here too. Any other error ends the run.
-            self._set_state(self._ended_state() if self.control.aborted else "aborted")
-            raise self._first_error
+            if self.control.aborted:
+                # An error that came while the work was being ended from outside is that
+                # ending's (an Inspect eval answers an abort with an exception): a
+                # shutdown is stored as a pause here too.
+                self._set_state(self._ended_state())
+                raise self._first_error
+            # Any other error stops the run as a check does (``generation_error``): the
+            # replies in flight have finished, everything is stored, and Resume goes on.
+            # The halt names the error's class only; its message may quote a reply.
+            self._note_trip(self._breaker.generation_error(type(self._first_error).__name__))
         if self._needs_keys is not None:
             self._set_state("needs_keys", needs_keys=True)
             return self.run_record

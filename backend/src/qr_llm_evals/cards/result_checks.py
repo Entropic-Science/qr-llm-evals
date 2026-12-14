@@ -52,7 +52,13 @@ from typing import Any, Literal, get_args
 #: and give an unread reply no value, so ``unparsed`` is raised for replies it
 #: was not raised for before, and it reads the ``parse_status`` of eight more
 #: evals (``PARSE_STATUS_CARDS``). No rule, threshold or kind changed.
-CHECKS_VERSION = 6
+#: Version 7: the reader takes a label with markup after its separator
+#: (``**Answer:** B``), so ``unparsed`` is raised for fewer replies;
+#: ``no_progress`` does not count up to ``QUEUE_ALLOWANCE_S`` seconds in which
+#: requests waited in the engine's queue (the freeze allowance it replaces is
+#: gone); and an error the harness did not expect while generating stops the
+#: run (``generation_error``) instead of ending it for good.
+CHECKS_VERSION = 7
 #: Stored on every judge row. The reader is part of the checks, so one number covers both.
 JUDGE_READER_VERSION = CHECKS_VERSION
 
@@ -85,6 +91,7 @@ StopRule = Literal[
     "judge_unusable",
     "nothing_judged",
     "judge_phase_error",
+    "generation_error",
     "engine_unreachable",
     "no_progress",
     "disk_low",
@@ -242,11 +249,11 @@ ENTROPY_WATCH_S = 120
 #: that may be tainted for the entropy source. Looked at once the arm has that many,
 #: so that two samples at the start of a run cannot stop it.
 ENTROPY_SHARE_FRACTION = 0.1
-#: ``no_progress``: seconds every reply being generated may stay without a new token
-#: while the engine is not holding research replies back,
+#: ``no_progress``: seconds every reply being generated may stay without a new token,
 NO_PROGRESS_S = 300
-#: and while it is holding them back for a person who chats (the freeze allowance).
-FREEZE_ALLOWANCE_S = 1800
+#: not counting up to this many seconds of the silence in which requests waited in the
+#: engine's queue (people's requests go first; the research replies wait their turn).
+QUEUE_ALLOWANCE_S = 1800
 #: ``disk_low``: free space on the disk of the data folder, in GiB, below which a run stops.
 DISK_MIN_FREE_GIB = 10
 
@@ -665,6 +672,18 @@ _RULE_SPECS: tuple[RuleSpec, ...] = (
         "this check is never switched off.",
     ),
     RuleSpec(
+        "generation_error",
+        ("generation",),
+        ("run",),
+        "generation failed on an error",
+        "A sample ended on an error the harness did not expect (a full disk, a task module "
+        "that raised on one item) while replies were being generated.",
+        "always_stops",
+        "Every reply already stored is kept, and the replies that were being generated "
+        "finished first. Resume tries every sample that has no completed reply again. If the "
+        "same error comes back the run stops again: this check is never switched off.",
+    ),
+    RuleSpec(
         "engine_unreachable",
         ("generation",),
         ("run",),
@@ -683,8 +702,8 @@ _RULE_SPECS: tuple[RuleSpec, ...] = (
         ("run",),
         "no reply is making progress",
         f"Replies were being generated and none of them received a token for {NO_PROGRESS_S} "
-        "seconds while the engine was not holding research replies back, or for "
-        f"{FREEZE_ALLOWANCE_S} seconds while it was holding them back for a person who chats.",
+        f"seconds, not counting up to {QUEUE_ALLOWANCE_S} seconds of that silence in which "
+        "requests waited in the engine's queue because people's requests go first.",
         "checked_again",
         "Nothing that was generated is lost. A reply that stays silent ends as a failed "
         "generation when the engine closes it or the harness gives it up, and Resume tries "
@@ -790,12 +809,15 @@ _SAW: dict[tuple[str, str], str] = {
     ),
     ("no_progress", "silent"): (
         "{streams} replies were being generated and none of them received a token for "
-        "{seconds} seconds. The engine was not holding research replies back."
+        "{seconds} seconds. No request waited in the engine's queue meanwhile."
     ),
-    ("no_progress", "frozen"): (
+    ("no_progress", "queued"): (
         "{streams} replies were being generated and none of them received a token for "
-        "{seconds} seconds, while the engine reported that it was holding research replies "
-        "back for a person who chats."
+        "{seconds} seconds. Requests waited in the engine's queue for {queued} seconds of "
+        "that silence, of which the check does not count {allowed}."
+    ),
+    ("generation_error", "run"): (
+        "A sample ended on an error the harness did not expect while replies were being generated."
     ),
     ("disk_low", "run"): (
         "The disk that holds the data folder had {free_gib} GiB free, less than the "
@@ -2018,6 +2040,18 @@ class Breaker:
                 "judge_phase_error", "run", "run", None, "judge", {}, {error_class: 1}
             )
 
+    def generation_error(self, error_class: str) -> Trip | None:
+        """A sample raised something unexpected while generating. Always stops; never spent.
+
+        ``error_class`` is the exception's class name, never its message.
+        """
+        with self._lock:
+            if self._trip is not None:
+                return None
+            return self._fire(
+                "generation_error", "run", "run", None, "generation", {}, {error_class: 1}
+            )
+
     # -- the watchdog ------------------------------------------------------
 
     def _watch(
@@ -2054,20 +2088,20 @@ class Breaker:
             return None
         return self._watch("entropy_degraded", "watch", "generation", {"seconds": int(degraded_s)})
 
-    def watch_progress(self, silent_s: float, streams: int, *, frozen: bool) -> Trip | None:
+    def watch_progress(self, silent_s: float, streams: int, *, queued_s: float) -> Trip | None:
         """``streams`` replies are being generated and none got a token for ``silent_s`` seconds.
 
-        ``frozen``: the engine reports that it holds research replies back, so
-        the silence is allowed for ``FREEZE_ALLOWANCE_S``.
+        ``queued_s``: the seconds of that silence in which requests waited in
+        the engine's queue. Up to ``QUEUE_ALLOWANCE_S`` of them are not counted.
         """
-        if streams <= 0 or silent_s < (FREEZE_ALLOWANCE_S if frozen else NO_PROGRESS_S):
+        allowed = min(max(queued_s, 0.0), QUEUE_ALLOWANCE_S)
+        if streams <= 0 or silent_s - allowed < NO_PROGRESS_S:
             return None
-        return self._watch(
-            "no_progress",
-            "frozen" if frozen else "silent",
-            "generation",
-            {"seconds": int(silent_s), "streams": streams},
-        )
+        counts = {"seconds": int(silent_s), "streams": streams}
+        if allowed <= 0:
+            return self._watch("no_progress", "silent", "generation", counts)
+        counts |= {"queued": int(queued_s), "allowed": int(allowed)}
+        return self._watch("no_progress", "queued", "generation", counts)
 
     def watch_disk(self, free_bytes: int, phase: HaltPhase = "generation") -> Trip | None:
         """The disk of the data folder has ``free_bytes`` free."""
@@ -2150,7 +2184,6 @@ __all__ = [
     "FINAL_JUDGE_STATUSES",
     "FLAG_KINDS",
     "FLAG_PHASE",
-    "FREEZE_ALLOWANCE_S",
     "GARBLED_MIN_CHARS",
     "GARBLED_MIN_LENGTH",
     "GARBLED_MIN_SHARE",
@@ -2170,6 +2203,7 @@ __all__ = [
     "NOT_DETECTED",
     "NO_CAUTION_KINDS",
     "NO_PROGRESS_S",
+    "QUEUE_ALLOWANCE_S",
     "ONE_SHOT_CARD_RULES",
     "PARSE_STATUS_CARDS",
     "PARSE_STATUS_NOT_THE_ANALYSED_VALUE",

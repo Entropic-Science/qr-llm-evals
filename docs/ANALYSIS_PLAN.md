@@ -1335,7 +1335,11 @@ a reply") states them for the author of an eval, and tests enforce each.
    and is whole is kept.
 4. **One reader reads every eval's replies**
    (`.\evals\_shared\parsing.py`), so that `**Yes**`, `Answer: Yes` and a
-   reply after a closed reasoning block are read the same way everywhere.
+   reply after a closed reasoning block are read the same way everywhere. A
+   label may carry markup on either side of its separator: `**Answer:** B`
+   at the end of a reasoned reply is read as `B` (from version 7 of the
+   checks; before, such a reply was unread, and a number after it could be
+   read from a later line).
 5. **Every arm of a run gets the same items of a derived eval.** An eval that
    builds its prompts from earlier replies of the run (a belief, a first
    answer) has an item only where every arm has the earlier reply. Which
@@ -1373,7 +1377,7 @@ token records; see "Which evals the checks cover"). What it finds has one of
 three consequences. A **flag** marks a
 sample and changes nothing else. A **taint** leaves the sample out of the
 clean analysis. A **stop** pauses the run until the host, the holder of the
-run's host token, resumes it. This section describes version 6 of the checks
+run's host token, resumes it. This section describes version 7 of the checks
 (`CHECKS_VERSION`). Version 2 differs from version 1 in one rule: the entropy
 rule and the `qrng_degraded` taint watch every arm that draws from the entropy
 server, the quantum arm and its same-route controls alike, so an outage of the
@@ -1395,6 +1399,12 @@ Version 6 changes what the flag `unparsed` is raised for, and no rule,
 threshold or kind: the scorers now report a reply that reached its token
 limit as `truncated` and give a reply they cannot read no value (see "Reading
 a reply"), and the flag reads the `parse_status` of eight more evals.
+Version 7 reads a label with markup after its separator (`**Answer:** B`),
+so `unparsed` is raised for fewer replies; `no_progress` no longer counts up
+to 1800 seconds of a silence in which requests waited in the engine's queue
+(the freeze allowance it replaces is gone); and an error the harness did not
+expect while generating stops the run (`generation_error`) instead of ending
+it for good. No flag kind and no taint changed with it.
 
 The checks are fixed by the harness and are the same for every arm and every
 study, with or without a design block. No setting of a study, no eval card and
@@ -1894,6 +1904,13 @@ host's Resume does after it.
   row already written is kept. Resume starts the judge phase again and asks
   every judgement that has no reply. If the same error comes back the run
   stops again: this check is never switched off.
+- **generation failed on an error** (`generation_error`; scope: the run). A
+  sample ended on an error the harness did not expect (a full disk, a task
+  module that raised on one item) while replies were being generated. *After
+  Resume:* Every reply already stored is kept, and the replies that were being
+  generated finished first. Resume tries every sample that has no completed
+  reply again. If the same error comes back the run stops again: this check is
+  never switched off.
 - **the engine does not answer** (`engine_unreachable`; scope: the run). While
   the run was generating, the engine's health route gave no answer, or an
   error, for 120 seconds without a break. The harness asks every 15 seconds.
@@ -1902,9 +1919,9 @@ host's Resume does after it.
   tries every sample that has no completed reply again. This check is made
   again after Resume.
 - **no reply is making progress** (`no_progress`; scope: the run). Replies
-  were being generated and none of them received a token for 300 seconds while
-  the engine was not holding research replies back, or for 1800 seconds while
-  it was holding them back for a person who chats. *After Resume:* Nothing
+  were being generated and none of them received a token for 300 seconds, not
+  counting up to 1800 seconds of that silence in which requests waited in the
+  engine's queue because people's requests go first. *After Resume:* Nothing
   that was generated is lost. A reply that stays silent ends as a failed
   generation when the engine closes it or the harness gives it up, and Resume
   tries every sample that has no completed reply again. This check is made
@@ -1938,7 +1955,11 @@ sample shows.
   stopped for the entropy check.
 - `no_progress` reads the run's own events: a token that arrived on any reply,
   or a reply that ended, starts the count again. The count also starts when a
-  reply begins after a time in which none was being generated.
+  reply begins after a time in which none was being generated. At each look
+  the watchdog also reads the engine's queue (`vllm:num_requests_waiting`):
+  the time since its last look counts as queued when requests are waiting, and
+  up to 1800 seconds of queued time is taken off the silence. The allowance is
+  a constant of the harness, like every threshold of the checks.
 - The replies that were under way when the watchdog stopped the run are not
   cut off. A reply that stays silent ends when the engine closes it or when
   the harness's own wait for it ends (`QR_EVALS_FREEZE_MAX_S` and the read
@@ -2046,7 +2067,7 @@ Resume after a stop always starts a new pass over the run:
   (`empty_outputs`, `nothing_parsed`, `nothing_judged`) is not applied again
   to the eval it stopped. `unfinished` is not applied again to the part of the
   run it stopped. `judge_rejected` is checked again, and `judge_phase_error`
-  stops the run every time it happens. The watchdog's rules
+  and `generation_error` stop the run every time they happen. The watchdog's rules
   (`engine_unreachable`, `no_progress`, `disk_low`) are checked again, each
   with its count from zero.
 
@@ -2059,7 +2080,7 @@ A run can be stopped more than once, and `halts` keeps every stop in order.
 ### The judge reader
 
 The judge's score is read from its reply by one reader (`parse_score`, reader
-version 6; versions 1 to 5 read replies the same way), for every eval that
+version 7; versions 1 to 6 read replies the same way), for every eval that
 does not read its own judge replies:
 
 1. The last line of the reply that is `SCORE: n` or `SCORE = n`, in any letter

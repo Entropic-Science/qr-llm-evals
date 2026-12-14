@@ -972,18 +972,29 @@ def test_a_stop_reaches_the_inspect_bridge_as_an_error_that_closes_its_child(
         orch.dispatch_inspect(config.arms[0], card, ctx, [{"role": "user", "content": "hi"}])
 
 
-def test_an_inspect_failure_that_is_not_about_a_sample_still_aborts(tmp_path: Path) -> None:
+def test_an_error_while_generating_pauses_the_run_and_a_resume_finishes_it(tmp_path: Path) -> None:
+    """An error the harness did not expect is a stop (``generation_error``), not the end (A2-003)."""
     card = _inspect_card()
     config, cards = h.study(card.id), {card.id: card}
     rs = h.run_store(tmp_path, config)
 
     def broken(runner: Any, arm: Any, selected: Any) -> None:
-        raise RuntimeError("the child could not start")
+        raise RuntimeError("the child could not start: a message that is never stored")
 
-    orch = h.orchestrator(rs, config, cards, StubEngine(), inspect_executor=broken)
-    with pytest.raises(RuntimeError, match="could not start"):
-        orch.run()
-    assert rs.read_run().state == "aborted" and rs.read_run().halts == []
+    run = h.orchestrator(rs, config, cards, StubEngine(), inspect_executor=broken).run()
+    assert run.state == "paused" == rs.read_run().state
+    (halt,) = run.halts
+    assert (halt.rule, halt.phase, halt.causes) == (
+        "generation_error",
+        "generation",
+        {"RuntimeError": 1},
+    )
+    assert "never stored" not in h.run_text(rs)
+
+    again = h.orchestrator(
+        h.reopen(rs), config, cards, StubEngine(), inspect_executor=_inspect_executor
+    )
+    assert again.run().state == "complete"
 
 
 # ── mechanics of a stop ──────────────────────────────────────────────────────

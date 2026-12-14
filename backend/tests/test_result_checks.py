@@ -70,6 +70,7 @@ def test_every_stop_rule_has_the_scope_and_resume_behaviour_the_design_gives_it(
         "judge_unusable": (("run",), ("judge",), "counts_start_again"),
         "nothing_judged": (("card",), ("judge",), "spent_for_the_card"),
         "judge_phase_error": (("run",), ("judge",), "always_stops"),
+        "generation_error": (("run",), ("generation",), "always_stops"),
         # The watchdog's rules: counted over the run, and looked at again after Resume.
         "engine_unreachable": (("run",), ("generation",), "checked_again"),
         "no_progress": (("run",), ("generation",), "checked_again"),
@@ -83,7 +84,7 @@ def test_every_stop_rule_has_the_scope_and_resume_behaviour_the_design_gives_it(
 
 def test_the_thresholds_are_the_ones_the_design_states() -> None:
     """Changing one of these changes what is flagged or stopped: raise CHECKS_VERSION with it."""
-    assert rc.CHECKS_VERSION == 6
+    assert rc.CHECKS_VERSION == 7
     assert rc.JUDGE_READER_VERSION == rc.CHECKS_VERSION
     assert (rc.REPETITION_MAX_UNIT, rc.REPETITION_MIN_COPIES, rc.REPETITION_MIN_CHARS) == (
         200,
@@ -97,7 +98,7 @@ def test_the_thresholds_are_the_ones_the_design_states() -> None:
     assert (rc.ENTROPY_DEGRADED_STREAK, rc.ENTROPY_PROBE_STREAK) == (10, 3)
     assert (rc.ENTROPY_SHARE_FRACTION, rc.ENTROPY_WATCH_S) == (0.1, 120)
     assert (rc.WATCH_INTERVAL_S, rc.ENGINE_UNREACHABLE_S) == (15, 120)
-    assert (rc.NO_PROGRESS_S, rc.FREEZE_ALLOWANCE_S, rc.DISK_MIN_FREE_GIB) == (300, 1800, 10)
+    assert (rc.NO_PROGRESS_S, rc.QUEUE_ALLOWANCE_S, rc.DISK_MIN_FREE_GIB) == (300, 1800, 10)
     assert rc.TIER0_FAILED_STREAK == 10
     assert rc.SCORER_ERRORS_STREAK == 10
     assert (
@@ -1307,8 +1308,9 @@ def test_every_rule_can_fire_and_every_halt_sentence_is_used() -> None:
         )[0],
         Breaker(server_arms=["q"]).watch_entropy(rc.ENTROPY_WATCH_S),
         Breaker().watch_engine(rc.ENGINE_UNREACHABLE_S, "HTTP 503"),
-        Breaker().watch_progress(rc.NO_PROGRESS_S, 2, frozen=False),
-        Breaker().watch_progress(rc.FREEZE_ALLOWANCE_S, 2, frozen=True),
+        Breaker().watch_progress(rc.NO_PROGRESS_S, 2, queued_s=0),
+        Breaker().watch_progress(rc.NO_PROGRESS_S + 60, 2, queued_s=60),
+        Breaker().generation_error("OSError"),
         Breaker().watch_disk(0, "judge"),
     ]
     short = Breaker()

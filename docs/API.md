@@ -379,7 +379,7 @@ hold this record.
 
 | Field | Meaning |
 |---|---|
-| `rule` | The stop rule that fired: `generation_errors`, `entropy_degraded`, `tier0_failed`, `scorer_errors`, `empty_outputs`, `nothing_parsed`, `unfinished`, `judge_rejected`, `judge_unusable`, `nothing_judged`, `judge_phase_error`, or one of the watchdog's: `engine_unreachable`, `no_progress` or `disk_low`. |
+| `rule` | The stop rule that fired: `generation_errors`, `entropy_degraded`, `tier0_failed`, `scorer_errors`, `empty_outputs`, `nothing_parsed`, `unfinished`, `judge_rejected`, `judge_unusable`, `nothing_judged`, `judge_phase_error`, `generation_error`, or one of the watchdog's: `engine_unreachable`, `no_progress` or `disk_low`. |
 | `scope` | What the rule was counted over: `arm`, `card` (an eval), `phase` or `run`. |
 | `scope_id` | The arm id or the eval id for the scopes `arm` and `card`; `null` otherwise. |
 | `phase` | The part of the run that stopped: `preflight` (the one judge request made before the first generation), `generation` or `judge`. |

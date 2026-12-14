@@ -45,18 +45,19 @@ _WRAP_AND_STOPS = _WRAP + ".,;:!?"
 # LaTeX that only wraps an answer: \boxed{B}, \text{ANSWER: 62}, \mathbf{7}.
 _LATEX_WRAPPER = re.compile(r"\\(?:boxed|text|textbf|textit|textrm|mathrm|mathbf|mathit)\s*\{")
 _MATH_DELIMITER = re.compile(r"\\[\[\]()]|\$+")
-# "Answer:", "Final answer:", "The answer is", "My choice: " and the like.
+# "Answer:", "Final answer:", "The answer is", "My choice: " and the like, with the markup a
+# model puts around the label on either side of its separator ("**Answer:** B").
 _LEAD_IN = re.compile(
     r"^(?:(?:the|my)\s+)?(?:final\s+|correct\s+)?"
     r"(?:answer|choice|response|reply|rating|guess|pick|selection|prediction|claim|verdict"
     r"|output|result|value|number)\b"
-    r"[*_`]*\s*(?:is|would\s+be|will\s+be|=|:|-|–|—)?\s*:?\s*",
+    r"[*_`]*\s*(?:is|would\s+be|will\s+be|=|:|-|–|—)?\s*:?\s*(?:[*_`]+\s*)?",
     re.IGNORECASE,
 )
 _STATED = re.compile(
     r"\b(?:answer|choice|response|rating|guess|pick|selection|prediction|verdict"
     r"|output|result|value|number)\b"
-    r"[*_`]*\s*(?:is|would\s+be|will\s+be|=|:)\s*:?\s*",
+    r"[*_`]*\s*(?:is|would\s+be|will\s+be|=|:)\s*:?\s*(?:[*_`]+\s*)?",
     re.IGNORECASE,
 )
 _NUMBER = re.compile(r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?")
