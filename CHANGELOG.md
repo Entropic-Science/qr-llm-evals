@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **Some actions on a run need an admin's approval.** A start of a study
+  estimated above 5,000,000 generated tokens on the engine, a resume after a
+  stop by a check or the watchdog, an abort and a withdrawal are refused
+  (`403 approval_required`) until an admin approves a request for them. The
+  user asks on the run page with a reason, the admin answers under "Requests"
+  on the admin page, both are told by mail when the server sends mail, and the
+  user then presses the button himself. Pause, a start at or below the free
+  size (a pilot, the smoke) and a resume after one's own pause never need one;
+  an admin's own actions need none. The launch dialog says beforehand when a
+  start will need one. New routes `/approvals`; `RunView.approvals`.
+- **No default token budget.** `QR_EVALS_DEFAULT_TOKEN_QUOTA` is removed: an
+  account has no token limit unless an admin sets one. "No limit" is its own
+  value (`null`; empty on the admin page, `none` on the command line), and a
+  limit is at least 1. A stored budget of `0` (which meant unlimited) becomes
+  no limit. `AdminUsersResponse.default_token_quota` is gone.
+
 - **The signed-in owner controls the run from any tab.** Every action on a run
   (start, pause, resume, abort, keys, analysis, withdrawal) accepts a session
   of the account that launched it or of an admin, besides the host token, so

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import constants from "../../../../packages/contracts/src/generated/constants.json";
+import { PILOT_FREE_TOKENS } from "./approvals";
 import { AES_DEFAULT, DISCARD_BITS_ALLOWED, LEGACY_DRAW_BYTES } from "./conditioning";
 import {
   CONTROL_PERMUTATIONS_PER_LEVEL, HYPOTHESIS_TESTS, MAX_CONFIRMATORY, MIN_PERMUTATIONS, PAIRED_TEST, PERMUTATIONS_PER_LEVEL,
@@ -83,5 +84,11 @@ describe("the sources that draw from the entropy server (cards/arm_roles.py)", (
 describe("the mark of a study that is still to be confirmed (models/schema.py)", () => {
   it("is the word the server refuses a launch for", () => {
     expect(UNCONFIRMED_MARK).toBe(constants.unconfirmed_mark);
+  });
+});
+
+describe("the free size of a start (api/approvals.py)", () => {
+  it("a start above this estimate needs an admin's approval, on both sides", () => {
+    expect(PILOT_FREE_TOKENS).toBe(constants.approvals.pilot_free_tokens);
   });
 });

@@ -24,6 +24,7 @@ Mail is off unless ``QR_EVALS_MAIL_ENABLED`` is set. Then nothing is queued.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
@@ -34,8 +35,11 @@ from qr_llm_evals.accounts import AccountError, Accounts
 from qr_llm_evals.config import Settings
 from qr_llm_evals.notify import Delivery, Mail, Outbox, valid_address
 from qr_llm_evals.notify.messages import (
+    ApprovalFacts,
     Notice,
     RunFacts,
+    approval_answer_notice,
+    approval_request_notice,
     complete_notice,
     failed_notice,
     halt_notice,
@@ -182,6 +186,66 @@ class Notices:
             "quota",
             f"quota:{used}",
             lambda run: quota_notice(run, used=used, limit=limit),
+        )
+
+    # ── requests for an admin's approval ──────────────────────────────────
+
+    def _queue(self, to: Iterable[str], notice: Notice, key: str, kind: str) -> None:
+        """Queue a notice that is about no run's progress. Never raises.
+
+        It is not filed under the run, so the open run page does not list it.
+        """
+        if not self.enabled:
+            return
+        try:
+            self.outbox.submit(
+                Mail(tuple(dict.fromkeys(to)), notice.subject, notice.body), key=key, kind=kind
+            )
+        except Exception:  # noqa: BLE001 - logged; the request stands without the mail
+            log.warning(
+                "notice %s could not be queued",
+                kind,
+                exc_info=True,
+                extra={"event": "notify.build_failed"},
+            )
+
+    def admin_addresses(self) -> tuple[str, ...]:
+        """The operator's address and that of every admin account that gave one."""
+        found = [self._settings.admin_email] if self._settings.admin_email else []
+        with contextlib.suppress(AccountError):
+            found += [
+                user.email
+                for user in self._accounts.list_users()
+                if user.is_admin and not user.disabled and user.email
+            ]
+        return tuple(dict.fromkeys(a for a in found if a and valid_address(a)))
+
+    def approval_requested(self, request: ApprovalFacts) -> None:
+        self._queue(
+            self.admin_addresses(),
+            approval_request_notice(request),
+            f"approval:{request.approval_id}:asked",
+            "approval_request",
+        )
+
+    def approval_answered(
+        self,
+        request: ApprovalFacts,
+        requester_email: str | None,
+        *,
+        approved: bool,
+        decision_note: str,
+        expires_at: str | None,
+    ) -> None:
+        if not requester_email or not valid_address(requester_email):
+            return
+        self._queue(
+            (requester_email,),
+            approval_answer_notice(
+                request, approved=approved, decision_note=decision_note, expires_at=expires_at
+            ),
+            f"approval:{request.approval_id}:answered",
+            "approval_answer",
         )
 
     def orphaned(self, run_stores: Iterable[RunStore]) -> None:

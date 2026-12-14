@@ -77,7 +77,7 @@ def _event(user_id: str, **over: Any) -> UsageEvent:
 
 def test_ledger_totals_and_groupings(accounts: Accounts) -> None:
     alice, bob = _user(accounts), _user(accounts, "bob", KEY_B)
-    ledger = UsageLedger(accounts, default_quota=1000)
+    ledger = UsageLedger(accounts)
     assert ledger.totals(alice.user_id).calls == 0
     assert ledger.summary(alice.user_id).by_day == []
 
@@ -121,10 +121,14 @@ def test_ledger_totals_and_groupings(accounts: Accounts) -> None:
     assert by_user[bob.user_id].charged_tokens == 10 and by_user[alice.user_id].calls == 4
 
 
-def test_quota_default_override_and_unlimited(accounts: Accounts) -> None:
+def test_an_account_has_no_limit_until_an_admin_sets_one(accounts: Accounts) -> None:
     alice = _user(accounts)
-    ledger = UsageLedger(accounts, default_quota=200)
+    ledger = UsageLedger(accounts)
     ledger.record(_event(alice.user_id))  # 140 charged
+    quota = ledger.quota(alice)
+    assert (quota.limit, quota.used, quota.remaining, quota.exhausted) == (None, 140, None, False)
+
+    alice = accounts.set_quota(alice.user_id, 200)
     quota = ledger.quota(alice)
     assert (quota.limit, quota.used, quota.remaining, quota.exhausted) == (200, 140, 60, False)
 
@@ -134,13 +138,12 @@ def test_quota_default_override_and_unlimited(accounts: Accounts) -> None:
 
     raised = accounts.set_quota(alice.user_id, 1000)
     assert ledger.quota(raised).remaining == 720
-    unlimited = accounts.set_quota(alice.user_id, 0)
-    quota = ledger.quota(unlimited)
-    assert quota.unlimited and quota.remaining is None and not quota.exhausted
-    back = accounts.set_quota(alice.user_id, None)
-    assert back.token_quota is None and ledger.quota(back).limit == 200
-    with pytest.raises(accounts_service.AccountError):
-        accounts.set_quota(alice.user_id, -1)
+    removed = accounts.set_quota(alice.user_id, None)
+    quota = ledger.quota(removed)
+    assert quota.limit is None and quota.remaining is None and not quota.exhausted
+    # 0 is not "no limit" (as it once was): no limit is a value of its own.
+    with pytest.raises(accounts_service.AccountError, match="at least 1"):
+        accounts.set_quota(alice.user_id, 0)
 
 
 def test_ledger_never_stores_negative_counts(accounts: Accounts) -> None:
@@ -212,6 +215,28 @@ def test_version_1_database_migrates_forward(
     Accounts(path, scrypt_n=FAST_N).close()  # re-opening applies nothing twice
 
 
+def test_a_stored_budget_of_0_becomes_no_limit_and_a_set_one_stays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Before migration 6, 0 meant unlimited and no value meant the default of 2,000,000.
+    There is no default now: both become no limit, and a budget an admin set stays."""
+    path = tmp_path / "accounts.sqlite"
+    with monkeypatch.context() as patch:
+        patch.setattr(accounts_service, "MIGRATIONS", accounts_service.MIGRATIONS[:5])
+        old = Accounts(path, scrypt_n=FAST_N)
+        unlimited, default = _user(old), _user(old, "bob", KEY_B)
+        capped = _user(old, "carol", "qrk_" + "carol_key_0123456789abcdef")
+        old._conn.execute(
+            "UPDATE users SET token_quota = 0 WHERE user_id = ?", (unlimited.user_id,)
+        )
+        old._conn.execute("UPDATE users SET token_quota = 7 WHERE user_id = ?", (capped.user_id,))
+        old.close()
+    new = Accounts(path, scrypt_n=FAST_N)
+    quotas = [new.get_user(u.user_id).token_quota for u in (unlimited, default, capped)]
+    assert quotas == [None, None, 7]
+    new.close()
+
+
 def test_cli_set_quota(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     db = tmp_path / "accounts.sqlite"
     acc = Accounts(db, scrypt_n=FAST_N)
@@ -222,7 +247,7 @@ def test_cli_set_quota(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> No
     check = Accounts(db)
     assert check.get_user(alice.user_id).token_quota == 5000
     check.close()
-    assert accounts_cli.run(["--db", str(db), "set-quota", "alice", "default"]) == 0
+    assert accounts_cli.run(["--db", str(db), "set-quota", "alice", "none"]) == 0
     check = Accounts(db)
     assert check.get_user(alice.user_id).token_quota is None
     check.close()
@@ -304,7 +329,7 @@ async def test_a_run_is_metered_to_its_owner(site: Site) -> None:
     bob, _ = await site.signup("bob", KEY_B)
     empty = await site.usage(alice)
     assert empty["totals"]["calls"] == 0 and empty["quota"]["used"] == 0
-    assert empty["quota"]["limit"] == 2_000_000 and empty["quota"]["exhausted"] is False
+    assert empty["quota"]["limit"] is None and empty["quota"]["exhausted"] is False
 
     launched = (await site.launch(alice)).json()
     await site.run_to(launched, {"complete"})
@@ -316,7 +341,7 @@ async def test_a_run_is_metered_to_its_owner(site: Site) -> None:
     assert gen["own_key_tokens"] == 0
     charged = gen["qrng_input"] + gen["qrng_output"] + gen["prng_input"] + gen["prng_output"]
     assert usage["quota"]["used"] == charged
-    assert usage["quota"]["remaining"] == 2_000_000 - charged
+    assert usage["quota"]["remaining"] is None, "no limit: an admin set none"
     expected_cost = (
         gen["qrng_input"] * 20 + gen["qrng_output"] * 80 + gen["prng_input"] * 5
     ) + gen["prng_output"] * 20
@@ -377,9 +402,9 @@ async def test_operator_key_runs_are_not_metered(tmp_path: Path) -> None:
 
 
 async def test_quota_pauses_the_run_and_blocks_resume_until_raised(tmp_path: Path) -> None:
-    settings = site_settings(tmp_path, QR_EVALS_DEFAULT_TOKEN_QUOTA="1")
-    async with open_site(settings, StubEngine(chunk_delay_s=0.005)) as site:
+    async with open_site(site_settings(tmp_path), StubEngine(chunk_delay_s=0.005)) as site:
         alice, alice_id = await site.signup()
+        site.h.state.accounts.set_quota(alice_id, 1)
         launched = (await site.launch(alice)).json()  # 0 of 1 used: allowed
         view = await site.run_to(launched, {"paused", "complete"})
         assert view["run"]["state"] == "paused", "the first charged sample spends the budget"
@@ -394,7 +419,8 @@ async def test_quota_pauses_the_run_and_blocks_resume_until_raised(tmp_path: Pat
         again = await site.launch(alice)
         assert again.status_code == 403 and "quota" in again.json()["error"]["message"]
 
-        site.h.state.accounts.set_quota(alice_id, 0)  # unlimited
+        await site.at_rest(launched["run_id"])
+        site.h.state.accounts.set_quota(alice_id, None)  # no limit
         resumed = await site.control(launched, "resume")
         assert resumed.status_code == 200, resumed.text
         await _wait_state(site.c, launched["run_id"], {"complete"})
@@ -402,15 +428,16 @@ async def test_quota_pauses_the_run_and_blocks_resume_until_raised(tmp_path: Pat
 
 
 async def test_full_run_is_refused_when_the_estimate_exceeds_the_budget(tmp_path: Path) -> None:
-    async with open_site(site_settings(tmp_path, QR_EVALS_DEFAULT_TOKEN_QUOTA="50")) as site:
+    async with open_site(site_settings(tmp_path)) as site:
         alice, alice_id = await site.signup()
+        site.h.state.accounts.set_quota(alice_id, 50)
         refused = await site.launch(alice, kind="full")
         assert refused.status_code == 403
         message = refused.json()["error"]["message"]
         assert "estimated" in message and "50" in message
         # a pilot only needs a budget that is not already spent
         assert (await site.launch(alice, kind="pilot")).status_code == 201
-        site.h.state.accounts.set_quota(alice_id, 0)
+        site.h.state.accounts.set_quota(alice_id, None)  # no limit: any size
         other = _study_dict(title="Another study")
         assert (await site.launch(alice, kind="full", config=other)).status_code == 201
 
@@ -426,7 +453,7 @@ async def test_admin_routes(site: Site) -> None:
     await site.run_to(launched, {"complete"})
 
     listing = (await site.c.get(f"{API}/admin/users", headers=alice)).json()
-    assert listing["default_token_quota"] == 2_000_000
+    assert "default_token_quota" not in listing, "there is no default budget"
     by_name = {u["user"]["username"]: u for u in listing["users"]}
     assert set(by_name) == {"alice", "bob"}
     assert by_name["alice"]["user"]["is_admin"] is True and by_name["alice"]["totals"]["calls"] == 0
@@ -462,10 +489,11 @@ async def test_admin_routes(site: Site) -> None:
     assert capped.json()["token_quota"] == 10 and capped.json()["quota"]["exhausted"] is True
     assert (await site.launch(bob)).status_code == 403
 
-    # an empty body changes nothing; null puts the quota back on the default
+    # an empty body changes nothing; null removes the limit; 0 is refused
     assert (await site.c.post(url, json={}, headers=alice)).json()["token_quota"] == 10
+    assert (await site.c.post(url, json={"token_quota": 0}, headers=alice)).status_code == 400
     reset = await site.c.post(url, json={"token_quota": None}, headers=alice)
-    assert reset.json()["token_quota"] is None and reset.json()["quota"]["limit"] == 2_000_000
+    assert reset.json()["token_quota"] is None and reset.json()["quota"]["limit"] is None
 
     disabled = await site.c.post(url, json={"disabled": True}, headers=alice)
     assert disabled.json()["disabled"] is True
@@ -476,7 +504,7 @@ async def test_admin_routes(site: Site) -> None:
     me = f"{API}/admin/users/{alice_id}"
     assert (await site.c.post(me, json={"is_admin": False}, headers=alice)).status_code == 409
     assert (await site.c.post(me, json={"disabled": True}, headers=alice)).status_code == 409
-    assert (await site.c.post(me, json={"token_quota": 0}, headers=alice)).status_code == 200
+    assert (await site.c.post(me, json={"token_quota": None}, headers=alice)).status_code == 200
     missing = await site.c.post(f"{API}/admin/users/usr_nope", json={}, headers=alice)
     assert missing.status_code == 404
     negative = await site.c.post(url, json={"token_quota": -1}, headers=alice)
@@ -559,8 +587,9 @@ async def test_custom_models_cannot_point_at_the_engine(site: Site) -> None:
 
 
 async def test_spent_quota_does_not_block_a_study_that_costs_nothing(tmp_path: Path) -> None:
-    async with open_site(site_settings(tmp_path, QR_EVALS_DEFAULT_TOKEN_QUOTA="10")) as site:
+    async with open_site(site_settings(tmp_path)) as site:
         alice, alice_id = await site.signup()
+        site.h.state.accounts.set_quota(alice_id, 10)
         site.h.state.ledger.record(_event(alice_id))  # 140 charged tokens: over the quota
         assert (await site.usage(alice))["quota"]["exhausted"] is True
 

@@ -16,6 +16,7 @@ import { WithdrawForm } from "../components/run/WithdrawForm";
 import { api, isTerminalRunState, openEvents, type RunEvent } from "../lib/api";
 import { runAuth, type RunAuth } from "../lib/host-token";
 import { useSession } from "../lib/session";
+import { approvalFor } from "../lib/approvals";
 import { downloadUrl } from "../lib/results";
 import { listedTaints, reduceRunEvent, runEventState, withServerView, type RunEventState } from "../lib/run-events";
 
@@ -167,13 +168,13 @@ function RunRecord({ runId }: { runId: string }) {
     {run.state === "paused" && view.owner_quota_exhausted ? <div className="run-alert run-alert--warning" role="alert"><strong>Token quota used up</strong><span>The account that launched this run has no tokens left, so the run was paused. It can be resumed once an admin raises the quota.</span></div> : null}
     {run.state === "complete" && run.study_id ? <div className="run-alert run-alert--note" role="note"><strong>Keep your own copy</strong><span>This run is finished. <a className="text-link" href={downloadUrl(run.study_id, "bundle.tar.zst")}>Download its data</a> to your machine, or <a className="text-link" href={downloadUrl(run.study_id, "bundle.tar.zst?parts=slim")}>the same without its token records</a>, which is much smaller; the server is working storage, not an archive.</span>{canControl && !run.withdrawn ? <span>The analysis needs no download: <button type="button" className="text-link" disabled={controlBusy} onClick={() => void analyse()}>Analyse on the server</button> computes the tables there, and the <Link className="text-link" href={`/studies/${encodeURIComponent(run.study_id)}`}>study page</Link> shows them.</span> : null}</div> : null}
     {(run.state === "paused" || run.state === "aborted" || run.state === "needs_keys") && run.study_id && canControl && !run.withdrawn ? <div className="run-alert run-alert--note" role="note"><strong>Look at what is stored</strong><span>This run is {run.state === "needs_keys" ? "waiting for its keys" : run.state} and did not complete. <button type="button" className="text-link" disabled={controlBusy} onClick={() => void analyse()}>Analyse what is stored (partial)</button> computes the tables on the server from the replies stored so far, and the <Link className="text-link" href={`/studies/${encodeURIComponent(run.study_id)}`}>study page</Link> shows them. A partial analysis is not a result of the study: every table and figure of it says so, it confirms nothing, and no summary is written for it. The run keeps its state{run.state === "aborted" ? "" : " and can be resumed afterwards"}.</span></div> : null}
-    {openHalts(run.halts).map((halt) => <StopNotice key={`${halt.rule}-${halt.at}`} runId={runId} halt={halt} state={run.state} needsKeys={needsKeys} canControl={canControl} auth={auth} onKeysSupplied={refreshRecord} />)}
+    {openHalts(run.halts).map((halt) => <StopNotice key={`${halt.rule}-${halt.at}`} runId={runId} halt={halt} state={run.state} needsKeys={needsKeys} canControl={canControl} auth={auth} resumeNeedsApproval={approvalFor(view.approvals, "resume")?.needed === true} onKeysSupplied={refreshRecord} />)}
     {needsKeys ? <NeedsKeys runId={runId} canControl={canControl} auth={auth} onSupplied={refreshRecord} /> : null}
     <NoticeList notices={view.notices} />
     <TaintList taints={liveState ? listedTaints(liveState) : run.taints} />
     {!canControl && !session && !ended ? <p className="run-sign-in"><Link className="text-link" href={`/login?next=${encodeURIComponent(`/runs/${runId}`)}`}>Sign in</Link> as the account that launched this run to pause, resume or analyse it.</p> : null}
-    <ControlBar canControl={canControl} state={run.state} busy={controlBusy} message={controlMessage} onAction={(action) => void control(action)} />
-    {canControl && run.study_id && !run.withdrawn ? <WithdrawForm studyId={run.study_id} runId={runId} auth={auth} onWithdrawn={refreshRecord} /> : null}
+    <ControlBar canControl={canControl} state={run.state} busy={controlBusy} message={controlMessage} onAction={(action) => void control(action)} approvals={view.approvals} runId={runId} bearer={sessionToken} onApprovalChanged={refreshRecord} />
+    {canControl && run.study_id && !run.withdrawn ? <WithdrawForm studyId={run.study_id} runId={runId} auth={auth} approval={approvalFor(view.approvals, "withdraw")} onWithdrawn={refreshRecord} /> : null}
     <div className="run-provenance-strip"><ProvenanceBadge sourceLabel={null} /><span>Source is shown only when an event supplies a verified <code>source_label</code>; this record does not guess from arm names.</span></div>
     <ReadinessPanel readiness={readiness} tier0Source={run.tier0_source} determinismTier={run.determinism_tier} />
     <ProgressGrid progress={run.progress} sourceByArm={liveState?.sourceByArm} />

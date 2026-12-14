@@ -265,7 +265,6 @@ def create_app(
     the_registry = RunRegistry()
     the_ledger = UsageLedger(
         the_accounts,
-        default_quota=settings.default_token_quota,
         prices=Prices(
             qrng_input=settings.price_qrng_input,
             qrng_output=settings.price_qrng_output,

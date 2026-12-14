@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from site_helpers import KEY_B, Site, open_site, site_settings
+from site_helpers import KEY_ADMIN, KEY_B, Site, open_site, site_settings
 from stub_engine import StubEngine
 from test_api import API, _study_dict, _wait_state
 
@@ -33,6 +33,22 @@ async def _launched(site: Site, auth: dict[str, str], **body: Any) -> dict[str, 
     assert resp.status_code == 201, resp.text
     data: dict[str, Any] = resp.json()
     return data
+
+
+async def _approve(site: Site, owner: dict[str, str], run_id: str, action: str) -> None:
+    """An admin approves the owner's request for ``action``."""
+    admin, admin_id = await site.signup("admin", KEY_ADMIN)
+    site.h.state.accounts.set_admin(admin_id, True)
+    asked = await site.c.post(
+        f"{API}/approvals", json={"run_id": run_id, "action": action}, headers=owner
+    )
+    assert asked.status_code == 201, asked.text
+    answered = await site.c.post(
+        f"{API}/approvals/{asked.json()['approval_id']}/decision",
+        json={"decision": "approve"},
+        headers=admin,
+    )
+    assert answered.status_code == 200, answered.text
 
 
 async def _can_control(site: Site, run_id: str, headers: dict[str, str]) -> bool:
@@ -56,6 +72,8 @@ async def test_the_owners_session_controls_the_run_without_its_host_token(
     await slow_site.at_rest(run_id)
     assert (await slow_site.control(launched, "resume", alice)).status_code == 200
     await _wait_state(slow_site.c, run_id, {"running"})
+    # An abort needs an admin's approval (test_approvals.py); with one, the owner's session does it.
+    await _approve(slow_site, alice, run_id, "abort")
     aborted = await slow_site.control(launched, "abort", alice)
     assert aborted.status_code == 200, aborted.text
     assert (await _wait_state(slow_site.c, run_id, {"aborted"}))["run"]["state"] == "aborted"
@@ -130,6 +148,7 @@ async def test_the_owners_session_withdraws_a_run_of_the_study(slow_site: Site) 
 
     by_bob = await slow_site.c.post(url, json={"reason": "not mine"}, headers=bob)
     assert by_bob.status_code == 403
+    await _approve(slow_site, alice, launched["run_id"], "withdraw")
     withdrawn = await slow_site.c.post(url, json={"reason": "a mistake in it"}, headers=alice)
     assert withdrawn.status_code == 200, withdrawn.text
     assert withdrawn.json() == {

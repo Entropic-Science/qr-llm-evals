@@ -7,7 +7,7 @@
     "token_quota": {
       "anyOf": [
         {
-          "minimum": 0,
+          "minimum": 1,
           "type": "integer"
         },
         {
@@ -15,7 +15,7 @@
         }
       ],
       "default": null,
-      "description": "null = back to the default; 0 = unlimited.",
+      "description": "A lifetime budget of at least 1, or null for no limit.",
       "title": "Token Quota"
     },
     "disabled": {

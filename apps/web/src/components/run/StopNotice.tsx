@@ -1,5 +1,6 @@
 import type { Halt } from "@qr-evals/contracts";
 import { useId } from "react";
+import { APPROVAL_TEXT } from "../../lib/approvals";
 import type { RunAuth } from "../../lib/host-token";
 import { KeyForm } from "./KeyForm";
 import { phaseText, scopeText, tally, tallyLabel, timeText } from "./checks";
@@ -43,7 +44,7 @@ const ABORT_TEXT = "Abort ends the run for good. An aborted run cannot be resume
  * The sentence, the tally, the samples and what Resume recovers are read from the halt. What this component
  * adds is where the run stands now and who can act, and for a judge that refuses requests the key form.
  */
-export function StopNotice({ runId, halt, state, needsKeys = false, canControl, auth, onKeysSupplied }: {
+export function StopNotice({ runId, halt, state, needsKeys = false, canControl, auth, resumeNeedsApproval = false, onKeysSupplied }: {
   runId: string;
   halt: Halt;
   state: string | undefined;
@@ -51,6 +52,8 @@ export function StopNotice({ runId, halt, state, needsKeys = false, canControl, 
   /** The server's answer to whether this visitor may act on the run. */
   canControl: boolean;
   auth: RunAuth;
+  /** The server says this visitor's Resume needs an admin's approval first. */
+  resumeNeedsApproval?: boolean;
   onKeysSupplied: () => void;
 }) {
   const titleId = useId();
@@ -67,7 +70,7 @@ export function StopNotice({ runId, halt, state, needsKeys = false, canControl, 
       {samples.length ? <div><dt>Samples the stop names</dt><dd><ul className="stop-notice__samples">{samples.map((ref) => <li key={ref}><code>{ref}</code></li>)}</ul><small>A stop names at most three samples.</small></dd></div> : null}
       {standing === "finishing" ? <div><dt>Now</dt><dd>{FINISHING_TEXT}</dd></div> : null}
       {standing === "paused" || standing === "finishing" || standing === "needs_keys" ? <div><dt>What Resume recovers</dt><dd>{halt.recovery}</dd></div> : null}
-      {standing === "paused" || standing === "needs_keys" ? <div><dt>Who can resume</dt><dd>{whoCanResume(standing, canControl)}</dd></div> : null}
+      {standing === "paused" || standing === "needs_keys" ? <div><dt>Who can resume</dt><dd>{whoCanResume(standing, canControl)}{canControl && resumeNeedsApproval && standing === "paused" ? ` ${APPROVAL_TEXT.stopNeedsApproval}` : ""}</dd></div> : null}
       {standing === "paused" || standing === "finishing" ? <div><dt>Abort</dt><dd>{ABORT_TEXT}</dd></div> : null}
       {standing === "aborted" ? <div><dt>Now</dt><dd>The run was aborted after this stop and before it was resumed. It cannot be resumed. What was stored is kept.</dd></div> : null}
       {standing === "other" ? <div><dt>Now</dt><dd>The run is in the state {state ?? "unknown"}. Its record still lists this stop as not resumed.</dd></div> : null}

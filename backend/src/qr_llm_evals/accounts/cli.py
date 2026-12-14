@@ -9,8 +9,8 @@ opens the same ``<QR_EVALS_DATA_DIR>/accounts.sqlite``::
     make-admin <username>
     revoke-admin <username>
     reset-password <username>    prompts for the new password; signs the user out
-    set-quota <username> <n>     lifetime token budget: a number, 0 = unlimited,
-                                 'default' = follow QR_EVALS_DEFAULT_TOKEN_QUOTA
+    set-quota <username> <n>     lifetime token budget: a whole number of at least 1,
+                                 or 'none' for no limit (an account has none until set)
     balance <username>           what the account owes at the configured prices
     settle <username> [--note]   record that the account paid what it owes now
 
@@ -48,7 +48,7 @@ def _parser() -> argparse.ArgumentParser:
         sub.add_parser(name).add_argument("username")
     quota = sub.add_parser("set-quota")
     quota.add_argument("username")
-    quota.add_argument("tokens", help="a non-negative integer, or 'default'")
+    quota.add_argument("tokens", help="a whole number of at least 1, or 'none' for no limit")
     sub.add_parser("balance").add_argument("username")
     settle = sub.add_parser("settle")
     settle.add_argument("username")
@@ -59,7 +59,6 @@ def _parser() -> argparse.ArgumentParser:
 def _ledger(accounts: Accounts, settings: Settings) -> UsageLedger:
     return UsageLedger(
         accounts,
-        default_quota=settings.default_token_quota,
         prices=Prices(
             qrng_input=settings.price_qrng_input,
             qrng_output=settings.price_qrng_output,
@@ -112,12 +111,12 @@ def run(argv: Sequence[str] | None = None, *, prompt: PasswordPrompt = getpass.g
         elif args.command == "revoke-admin":
             accounts.set_admin(user.user_id, False)
         elif args.command == "set-quota":
-            if args.tokens == "default":
+            if args.tokens == "none":
                 accounts.set_quota(user.user_id, None)
             elif args.tokens.isdigit():
                 accounts.set_quota(user.user_id, int(args.tokens))
             else:
-                raise AccountError("tokens must be a non-negative integer or 'default'")
+                raise AccountError("tokens must be a whole number of at least 1, or 'none'")
         elif args.command == "balance":
             print(f"{user.username}: {_usd(_ledger(accounts, settings).outstanding(user.user_id))}")
             return 0

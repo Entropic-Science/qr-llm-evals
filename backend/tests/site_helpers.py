@@ -23,6 +23,7 @@ from test_api import API, Harness, _study_dict, _wait_state
 
 KEY_A = "qrk_" + "alice_key_0123456789abcdef"
 KEY_B = "qrk_" + "bob_key_0123456789abcdefgh"
+KEY_ADMIN = "qrk_" + "admin_key_0123456789abcdef"
 ANTHROPIC = "sk-ant-" + "api03-usage-secret-0123456789"
 PASSWORD = "correct horse battery"
 
@@ -34,6 +35,7 @@ def site_settings(tmp_path: Path, **extra: str) -> Settings:
             [
                 {"name": "alice", "key_sha256": sha256_hex(KEY_A)},
                 {"name": "bob", "key_sha256": sha256_hex(KEY_B)},
+                {"name": "admin", "key_sha256": sha256_hex(KEY_ADMIN)},
             ]
         ),
         encoding="utf-8",
@@ -119,4 +121,13 @@ async def open_site(settings: Settings, engine: StubEngine | None = None) -> Asy
         yield Site(h, c)
 
 
-__all__ = ["ANTHROPIC", "KEY_A", "KEY_B", "PASSWORD", "Site", "open_site", "site_settings"]
+__all__ = [
+    "ANTHROPIC",
+    "KEY_A",
+    "KEY_ADMIN",
+    "KEY_B",
+    "PASSWORD",
+    "Site",
+    "open_site",
+    "site_settings",
+]

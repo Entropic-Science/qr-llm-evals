@@ -169,10 +169,10 @@ class UsageRecorder:
                     extra={"event": "usage.owner_disabled", "run_id": run_id, "user_id": owner},
                 )
             return
-        if self.ledger.limit_for(user) == 0:
-            return  # unlimited: no need to total the ledger on every row
+        if self.ledger.limit_for(user) is None:
+            return  # no limit: no need to total the ledger on every row
         quota = self.ledger.quota(user)
-        if not quota.exhausted or not self._pause(run_id):
+        if quota.limit is None or not quota.exhausted or not self._pause(run_id):
             return
         live = self._registry.get(run_id)
         if live is not None:

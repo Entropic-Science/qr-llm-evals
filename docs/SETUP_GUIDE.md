@@ -289,17 +289,19 @@ and one linked api.entropic.science key; the account is created at
 and the token-usage ledger live in `/var/lib/qr-llm-evals/accounts.sqlite`,
 which the service creates on first start.
 
-Three settings in `/etc/qr-llm-evals/qr-llm-evals.env` control this:
+Two settings in `/etc/qr-llm-evals/qr-llm-evals.env` control this:
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `QR_EVALS_SIGNUP_ENABLED` | `1` | `0` closes registration; existing accounts still sign in. |
-| `QR_EVALS_DEFAULT_TOKEN_QUOTA` | `2000000` | Lifetime budget of qr-server generation tokens per account. `0` is unlimited. |
 | `QR_EVALS_ALLOW_KEY_LAUNCH` | `0` | `1` lets a bare `qrk_` key launch without an account. Those runs are not metered and bypass quotas, so keep it `0` in production. |
 
-The default quota is the operator's choice. The template ships `2000000`; a
-deployment that should not limit anyone sets `0` and gives individual accounts
-a limit later from the admin page.
+There is no default token budget: an account has no limit until an admin
+sets one for it, on the admin page or with `set-quota` below. "No limit" is
+its own value (empty on the page, `none` on the command line), not a large
+number; a limit is a whole number of tokens, at least 1. (Before December 2026
+a default of 2,000,000 applied to every account and `0` meant unlimited; the
+database migration turns a stored `0` into no limit.)
 
 Each person needs their own api.entropic.science key before they can sign up,
 because one key links to one account. Keys are issued with qr-llm-api's tool,
@@ -332,7 +334,7 @@ secret, except `reset-password`, which prompts for the new one:
 
 ```bash
 ... -m qr_llm_evals.accounts.cli list
-... -m qr_llm_evals.accounts.cli set-quota <username> 5000000   # or 0, or default
+... -m qr_llm_evals.accounts.cli set-quota <username> 5000000   # or none: no limit
 ... -m qr_llm_evals.accounts.cli disable <username>             # also signs them out
 ... -m qr_llm_evals.accounts.cli enable <username>
 ... -m qr_llm_evals.accounts.cli reset-password <username>
@@ -350,6 +352,31 @@ them. A judge or narrative model that is itself served by the engine does
 count. An account with nothing left cannot launch or resume, and a run in
 progress is paused when the budget reaches zero; raise the quota and the host
 can resume it. The quota does not reset on a schedule.
+
+### What needs an admin's approval
+
+Some actions on a run need an admin's approval, which the user asks for on the
+run page and an admin gives on the admin page ("Requests"). The backend
+enforces it (`api/approvals.py`); an admin's own actions need none.
+
+| Action | Needs an approval |
+|---|---|
+| Start a run whose study is estimated above 5,000,000 generated tokens on the engine (`PILOT_FREE_TOKENS`), whatever its kind | yes; the approval is bound to the frozen study (its config hash) and the account, holds 72 hours and covers that study's later starts |
+| Resume a run that a check or the watchdog stopped (an open halt) | yes, each time; a new stop needs a new request |
+| Abort a run, withdraw a run from its study | yes, each time |
+| Pause; resume after the user's own pause, a restart or a key; a start at or below the free size (a pilot, the smoke) | no |
+
+What is gated is the start, not the launch: the user freezes the study and can
+publish its pre-registration before asking. An approval never acts: the user
+presses Start, Resume, Abort or Withdraw afterwards, and a start or a resume
+still makes its readiness check. A request is mailed to `QR_EVALS_ADMIN_EMAIL`
+and to every admin account that gave an address, and the answer to the user,
+when the server sends mail; without mail the pages alone carry it.
+
+Quarantine, accounts, quotas, box settings and deploys stay with admins and
+operators and cannot be requested: accounts and quotas are on the admin page,
+quarantine (`store.quarantine`) and box settings are commands on the box, and
+deploys are the operator's scripts.
 
 What an account owes: the same engine tokens are priced, by default at $20
 per million input and $80 per million output tokens for a quantum arm, and

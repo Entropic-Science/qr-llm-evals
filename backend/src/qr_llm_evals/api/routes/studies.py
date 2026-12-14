@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse
 from qr_llm_evals.analysis import study_module
 from qr_llm_evals.analysis.endpoints import excluded_refs
 from qr_llm_evals.analysis.partial import is_partial_id
+from qr_llm_evals.api.approvals import require_approval, spend
 from qr_llm_evals.api.deps import State, check_actor, run_actor
 from qr_llm_evals.api.errors import ApiError
 from qr_llm_evals.api.ratelimit import enforce
@@ -432,8 +433,10 @@ async def withdraw_study_run(
         check_actor(state, runs[0], authorization, x_host_token)  # raises: 401 or 403
     if len(acting) > 1:
         raise ApiError(409, "run_id is required because these credentials match several runs")
-    target, _actor = acting[0]
+    target, actor = acting[0]
+    approval = require_approval(state, actor, target, "withdraw")
     run = state.store.withdraw(target.run_id, body.reason, now=state.clock())
+    spend(state, approval)
     live = state.registry.get(run.run_id)
     if live is not None:
         live.bus.emit(

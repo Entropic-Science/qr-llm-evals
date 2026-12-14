@@ -2,6 +2,163 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "RunView.json",
   "$defs": {
+    "ApprovalView": {
+      "additionalProperties": false,
+      "description": "A request for an admin's approval and its answer. Served only to the account that\nasked and to admins.",
+      "properties": {
+        "approval_id": {
+          "title": "Approval Id",
+          "type": "string"
+        },
+        "action": {
+          "enum": [
+            "start",
+            "resume",
+            "abort",
+            "withdraw"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "run_id": {
+          "title": "Run Id",
+          "type": "string"
+        },
+        "study_id": {
+          "title": "Study Id",
+          "type": "string"
+        },
+        "study_title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Study Title"
+        },
+        "requester": {
+          "description": "The username of the account that asked.",
+          "title": "Requester",
+          "type": "string"
+        },
+        "note": {
+          "description": "The reason the user gave, redacted of key shapes.",
+          "title": "Note",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "approved",
+            "refused",
+            "cancelled",
+            "used"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "requested_at": {
+          "format": "date-time",
+          "title": "Requested At",
+          "type": "string"
+        },
+        "decided_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Decided At"
+        },
+        "decision_note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Decision Note"
+        },
+        "expires_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Until when an approval can be used (72 hours from it).",
+          "title": "Expires At"
+        },
+        "used_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Used At"
+        },
+        "usable": {
+          "description": "Approved, not used up and not expired, now.",
+          "title": "Usable",
+          "type": "boolean"
+        },
+        "estimate_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For a start: the study's estimated generated tokens on the engine.",
+          "title": "Estimate Tokens"
+        },
+        "stops": {
+          "description": "For a resume: the stops that were open when it was asked (rule@time).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Stops",
+          "type": "array"
+        }
+      },
+      "required": [
+        "approval_id",
+        "action",
+        "run_id",
+        "study_id",
+        "requester",
+        "note",
+        "state",
+        "requested_at",
+        "usable"
+      ],
+      "title": "ApprovalView",
+      "type": "object"
+    },
     "ArmProgress": {
       "additionalProperties": false,
       "properties": {
@@ -1039,6 +1196,72 @@
       "title": "ReadinessReport",
       "type": "object"
     },
+    "RunApproval": {
+      "additionalProperties": false,
+      "description": "For the visitor who asked: whether one gated action on the run needs an approval now.",
+      "properties": {
+        "action": {
+          "enum": [
+            "start",
+            "resume",
+            "abort",
+            "withdraw"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "needed": {
+          "description": "The action needs an admin's approval and none that can be used exists.",
+          "title": "Needed",
+          "type": "boolean"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Why it needs one, when it does.",
+          "title": "Reason"
+        },
+        "approved_until": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An approval covers the action until then.",
+          "title": "Approved Until"
+        },
+        "latest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The newest request for this action on this run."
+        }
+      },
+      "required": [
+        "action",
+        "needed"
+      ],
+      "title": "RunApproval",
+      "type": "object"
+    },
     "Taint": {
       "additionalProperties": false,
       "description": "A sample or window whose quantum claim (or integrity) is compromised.",
@@ -1151,6 +1374,14 @@
       "description": "Whether the request that asked may act on the run: it brought a session of the account that launched the run or of an admin, or the run's host token. False for a visitor; nothing else about the launcher is said.",
       "title": "Can Control",
       "type": "boolean"
+    },
+    "approvals": {
+      "description": "For a visitor who may act on the run: the four actions an admin may have to approve (start, resume, abort, withdraw), each with whether it needs an approval now and the newest request. Empty for a visitor and for an admin, who needs none.",
+      "items": {
+        "$ref": "#/$defs/RunApproval"
+      },
+      "title": "Approvals",
+      "type": "array"
     },
     "notices": {
       "description": "The notices about this run sent by mail since the server started, oldest first. Empty when the server sends no mail.",

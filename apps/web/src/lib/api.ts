@@ -7,6 +7,7 @@ import type {
   SessionControlRequest, SessionControlResponse, SessionJoinRequest, SessionJoinResponse,
   Questionnaire, SessionPresenceRequest, SessionPresenceResponse, SessionQuestionnaireRequest, SessionView,
   StudyConfig, CardItemsResponse, HealthSummary, MyRunsResponse, WithdrawRequest, WithdrawResponse,
+  ApprovalDecision, ApprovalRequest, ApprovalView, ApprovalsResponse,
 } from "@qr-evals/contracts";
 import { CardItemsResponseSchema, HealthSummarySchema } from "@qr-evals/contracts";
 import type { RunAuth } from "./host-token";
@@ -81,6 +82,18 @@ export const api = {
   analyseRun: (runId: string, auth: RunAuth) => apiFetch<AnalyseResponse>(`/api/runs/${encodeURIComponent(runId)}/analyse`, { method: "POST", auth }),
   controlRun: (runId: string, body: RunControlRequest, auth: RunAuth) => apiFetch<RunControlResponse, RunControlRequest>(`/api/runs/${encodeURIComponent(runId)}/control`, { body, auth }),
   supplyKeys: (runId: string, body: RunKeysRequest, auth: RunAuth) => apiFetch<RunKeysResponse, RunKeysRequest>(`/api/runs/${encodeURIComponent(runId)}/keys`, { body, auth }),
+  /** Asks an admin to allow one action on the signed-in account's own run. */
+  requestApproval: (body: ApprovalRequest, bearer: string) => apiFetch<ApprovalView, ApprovalRequest>("/api/approvals", { body, auth: { bearer } }),
+  /** The account's own requests; for an admin, everybody's. */
+  approvals: (bearer: string, filter: { runId?: string; state?: ApprovalView["state"] } = {}) => {
+    const query = new URLSearchParams();
+    if (filter.runId) query.set("run_id", filter.runId);
+    if (filter.state) query.set("state", filter.state);
+    const suffix = query.size ? `?${query.toString()}` : "";
+    return apiFetch<ApprovalsResponse>(`/api/approvals${suffix}`, { auth: { bearer } });
+  },
+  decideApproval: (approvalId: string, body: ApprovalDecision, bearer: string) => apiFetch<ApprovalView, ApprovalDecision>(`/api/approvals/${encodeURIComponent(approvalId)}/decision`, { body, auth: { bearer } }),
+  cancelApproval: (approvalId: string, bearer: string) => apiFetch<ApprovalView>(`/api/approvals/${encodeURIComponent(approvalId)}/cancel`, { method: "POST", auth: { bearer } }),
   /** Withdraws a run from its study: it stays stored and listed, marked withdrawn, and is never analysed again. */
   withdraw: (studyId: string, body: WithdrawRequest, auth: RunAuth) => apiFetch<WithdrawResponse, WithdrawRequest>(`/api/studies/${encodeURIComponent(studyId)}/withdraw`, { body, auth }),
   /** The host observes too: with the observer token this browser already holds, the host keeps the observer ID of the earlier sitting. */

@@ -62,6 +62,9 @@ import AdminUserUpdateJson from "../../schema/AdminUserUpdate.json";
 import SettleRequestJson from "../../schema/SettleRequest.json";
 import StorageResponseJson from "../../schema/StorageResponse.json";
 import MyRunsResponseJson from "../../schema/MyRunsResponse.json";
+import ApprovalRequestJson from "../../schema/ApprovalRequest.json";
+import ApprovalDecisionJson from "../../schema/ApprovalDecision.json";
+import ApprovalsResponseJson from "../../schema/ApprovalsResponse.json";
 import EndpointMetaJson from "../../schema/EndpointMeta.json";
 import TokenLimitJson from "../../schema/TokenLimit.json";
 import CardItemsResponseJson from "../../schema/CardItemsResponse.json";
@@ -129,6 +132,9 @@ export const AdminUserUpdateSchema = z.fromJSONSchema(AdminUserUpdateJson as unk
 export const SettleRequestSchema = z.fromJSONSchema(SettleRequestJson as unknown as Schema) as unknown as z.ZodType<T.SettleRequest>;
 export const StorageResponseSchema = z.fromJSONSchema(StorageResponseJson as unknown as Schema) as unknown as z.ZodType<T.StorageResponse>;
 export const MyRunsResponseSchema = z.fromJSONSchema(MyRunsResponseJson as unknown as Schema) as unknown as z.ZodType<T.MyRunsResponse>;
+export const ApprovalRequestSchema = z.fromJSONSchema(ApprovalRequestJson as unknown as Schema) as unknown as z.ZodType<T.ApprovalRequest>;
+export const ApprovalDecisionSchema = z.fromJSONSchema(ApprovalDecisionJson as unknown as Schema) as unknown as z.ZodType<T.ApprovalDecision>;
+export const ApprovalsResponseSchema = z.fromJSONSchema(ApprovalsResponseJson as unknown as Schema) as unknown as z.ZodType<T.ApprovalsResponse>;
 export const EndpointMetaSchema = z.fromJSONSchema(EndpointMetaJson as unknown as Schema) as unknown as z.ZodType<T.EndpointMeta>;
 export const TokenLimitSchema = z.fromJSONSchema(TokenLimitJson as unknown as Schema) as unknown as z.ZodType<T.TokenLimit>;
 export const CardItemsResponseSchema = z.fromJSONSchema(CardItemsResponseJson as unknown as Schema) as unknown as z.ZodType<T.CardItemsResponse>;
@@ -196,6 +202,9 @@ export const schemas = {
   SettleRequest: SettleRequestSchema,
   StorageResponse: StorageResponseSchema,
   MyRunsResponse: MyRunsResponseSchema,
+  ApprovalRequest: ApprovalRequestSchema,
+  ApprovalDecision: ApprovalDecisionSchema,
+  ApprovalsResponse: ApprovalsResponseSchema,
   EndpointMeta: EndpointMetaSchema,
   TokenLimit: TokenLimitSchema,
   CardItemsResponse: CardItemsResponseSchema,

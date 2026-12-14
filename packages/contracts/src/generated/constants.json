@@ -1,4 +1,7 @@
 {
+  "approvals": {
+    "pilot_free_tokens": 5000000
+  },
   "arm_roles": {
     "quantum_source": "qrng",
     "same_route_controls": [

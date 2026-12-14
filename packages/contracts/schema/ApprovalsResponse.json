@@ -1,0 +1,179 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ApprovalsResponse.json",
+  "$defs": {
+    "ApprovalView": {
+      "additionalProperties": false,
+      "description": "A request for an admin's approval and its answer. Served only to the account that\nasked and to admins.",
+      "properties": {
+        "approval_id": {
+          "title": "Approval Id",
+          "type": "string"
+        },
+        "action": {
+          "enum": [
+            "start",
+            "resume",
+            "abort",
+            "withdraw"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "run_id": {
+          "title": "Run Id",
+          "type": "string"
+        },
+        "study_id": {
+          "title": "Study Id",
+          "type": "string"
+        },
+        "study_title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Study Title"
+        },
+        "requester": {
+          "description": "The username of the account that asked.",
+          "title": "Requester",
+          "type": "string"
+        },
+        "note": {
+          "description": "The reason the user gave, redacted of key shapes.",
+          "title": "Note",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "approved",
+            "refused",
+            "cancelled",
+            "used"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "requested_at": {
+          "format": "date-time",
+          "title": "Requested At",
+          "type": "string"
+        },
+        "decided_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Decided At"
+        },
+        "decision_note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Decision Note"
+        },
+        "expires_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Until when an approval can be used (72 hours from it).",
+          "title": "Expires At"
+        },
+        "used_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Used At"
+        },
+        "usable": {
+          "description": "Approved, not used up and not expired, now.",
+          "title": "Usable",
+          "type": "boolean"
+        },
+        "estimate_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For a start: the study's estimated generated tokens on the engine.",
+          "title": "Estimate Tokens"
+        },
+        "stops": {
+          "description": "For a resume: the stops that were open when it was asked (rule@time).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Stops",
+          "type": "array"
+        }
+      },
+      "required": [
+        "approval_id",
+        "action",
+        "run_id",
+        "study_id",
+        "requester",
+        "note",
+        "state",
+        "requested_at",
+        "usable"
+      ],
+      "title": "ApprovalView",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "approvals": {
+      "description": "Newest first.",
+      "items": {
+        "$ref": "#/$defs/ApprovalView"
+      },
+      "title": "Approvals",
+      "type": "array"
+    }
+  },
+  "required": [
+    "approvals"
+  ],
+  "title": "ApprovalsResponse",
+  "type": "object"
+}

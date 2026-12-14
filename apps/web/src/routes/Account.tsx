@@ -1,4 +1,5 @@
-import type { BillingView, MyRunsResponse, QuotaView, StorageResponse, UsageResponse } from "@qr-evals/contracts";
+import type { ApprovalView, BillingView, MyRunsResponse, QuotaView, StorageResponse, UsageResponse } from "@qr-evals/contracts";
+import { YourRequests } from "../components/approvals/AdminRequests";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation } from "wouter";
 import { formatBytes, formatTokens, formatUsd, UsageTotalsTable } from "../components/UsageTotalsTable";
@@ -20,11 +21,12 @@ const SOURCE_LABELS: Record<string, string> = {
 const KIND_LABELS: Record<string, string> = { generation: "Generation", judge: "Judge", narrative: "Narrative" };
 
 export function QuotaMeter({ quota }: { quota: QuotaView }) {
-  if (quota.limit === 0) return <div className="quota-meter"><p className="quota-meter__figure"><strong>{formatTokens(quota.used)}</strong> tokens used</p><p className="quota-meter__note">This account has no token limit.</p></div>;
-  const share = Math.min(1, quota.used / quota.limit);
+  const limit = quota.limit;
+  if (limit === null) return <div className="quota-meter"><p className="quota-meter__figure"><strong>{formatTokens(quota.used)}</strong> tokens used</p><p className="quota-meter__note">This account has no token limit.</p></div>;
+  const share = Math.min(1, quota.used / limit);
   return <div className={quota.exhausted ? "quota-meter is-exhausted" : "quota-meter"}>
-    <p className="quota-meter__figure"><strong>{formatTokens(quota.used)}</strong> of {formatTokens(quota.limit)} tokens used</p>
-    <div className="quota-meter__track" role="progressbar" aria-label="Token quota used" aria-valuemin={0} aria-valuemax={quota.limit} aria-valuenow={Math.min(quota.used, quota.limit)}><span style={{ width: `${share * 100}%` }} /></div>
+    <p className="quota-meter__figure"><strong>{formatTokens(quota.used)}</strong> of {formatTokens(limit)} tokens used</p>
+    <div className="quota-meter__track" role="progressbar" aria-label="Token quota used" aria-valuemin={0} aria-valuemax={limit} aria-valuenow={Math.min(quota.used, limit)}><span style={{ width: `${share * 100}%` }} /></div>
     <p className="quota-meter__note">{quota.exhausted
       ? "The quota is used up. New runs are refused and running ones are paused until an admin raises it."
       : `${formatTokens(quota.remaining ?? 0)} left. Only tokens on the qr-server engine count; calls on your own provider key, such as the judge, do not.`}</p>
@@ -149,7 +151,7 @@ function Usage({ usage }: { usage: UsageResponse }) {
  * "Your runs": every run of the account, newest first, with where it stands. A run is controlled from its page by
  * the signed-in account that launched it, so a closed tab loses nothing.
  */
-export function YourRuns({ runs }: { runs: MyRunsResponse["runs"] }) {
+export function YourRuns({ runs, requests }: { runs: MyRunsResponse["runs"]; requests: ApprovalView[] }) {
   return <section className="usage-section" id="runs" aria-labelledby="your-runs-title">
     <h2 id="your-runs-title">Your runs</h2>
     {runs.length === 0 ? <p className="usage-empty">You have launched no runs yet.</p> : <table className="data-table">
@@ -163,6 +165,7 @@ export function YourRuns({ runs }: { runs: MyRunsResponse["runs"] }) {
         <td><Link className="text-link" href={`/runs/${encodeURIComponent(run.run_id)}`}><code>{run.run_id}</code></Link></td>
       </tr>)}</tbody>
     </table>}
+    <YourRequests requests={requests} />
   </section>;
 }
 
@@ -172,14 +175,16 @@ export function Account() {
   const [usage, setUsage] = useState<UsageResponse | null>(null);
   const [storage, setStorage] = useState<StorageResponse | null>(null);
   const [runs, setRuns] = useState<MyRunsResponse | null>(null);
+  const [requests, setRequests] = useState<ApprovalView[]>([]);
   const [error, setError] = useState("");
   const token = session?.token;
 
   useEffect(() => {
-    setUsage(null); setStorage(null); setRuns(null); setError("");
+    setUsage(null); setStorage(null); setRuns(null); setRequests([]); setError("");
     if (!token) return;
     let live = true;
     api.myRuns(token).then((value) => { if (live) setRuns(value); }).catch(() => undefined);
+    api.approvals(token).then((value) => { if (live) setRequests(value.approvals); }).catch(() => undefined);
     // The storage read-out is secondary: if it fails the rest of the page still shows.
     api.storage(token).then((value) => { if (live) setStorage(value); }).catch(() => undefined);
     api.usage(token).then((value) => { if (live) setUsage(value); }).catch((cause: unknown) => {
@@ -201,7 +206,7 @@ export function Account() {
   return <div className="account-page">
     <header className="configure-header"><div><div className="page-heading"><p className="eyebrow">Account</p><h1>{session.user.username}</h1></div></div><div className="auth-form__actions">{session.user.is_admin ? <Link className="button button--secondary" href="/admin">All accounts</Link> : null}<button className="button button--secondary" type="button" onClick={() => void signOut(session)}>Sign out</button></div></header>
     {error ? <p className="prereg-error" role="alert">{error}</p> : null}
-    {runs ? <YourRuns runs={runs.runs} /> : null}
+    {runs ? <YourRuns runs={runs.runs} requests={requests} /> : null}
     {usage ? <Usage usage={usage} /> : error ? null : <p className="usage-empty" role="status">Loading usage…</p>}
     {storage ? <StoragePanel storage={storage} /> : null}
     <NoticeAddress session={session} />
