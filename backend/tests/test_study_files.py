@@ -190,8 +190,11 @@ def test_the_tenth_of_the_smoke_is_the_smoke_on_a_tenth_of_its_prompts() -> None
     for small, full in zip(tenth.cards, smoke.cards, strict=True):
         card = cards[full.card_id]
         items = full.overrides.items or card.dataset.items
+        # A hypothesis's own eval keeps the fewest prompts at which its test can reach
+        # significance: 7 = power.n_floor(0.05, 3 hypotheses, 2 labellings of one arm a side).
+        floor = 7 if card.id == "self_referential_probe" else 1
         assert (small.overrides.items or card.dataset.items) == (
-            max(1, math.ceil(items / 10)) if items > 1 else items
+            max(floor, math.ceil(items / 10)) if items > 1 else items
         ), card.id
         assert small.overrides.k == full.overrides.k, card.id
         assert small.overrides.max_tokens == full.overrides.max_tokens, card.id
@@ -283,10 +286,12 @@ def test_the_smoke_sets_the_measured_token_limits() -> None:
     }
 
 
-def test_the_smoke_registers_the_recommended_design() -> None:
-    """One arm on each side has no replicate arms: the setup warns and nothing blocks."""
+@pytest.mark.parametrize("path", [SMOKE, SMOKE_TENTH], ids=lambda p: p.name)
+def test_the_smoke_registers_the_recommended_design(path: Path) -> None:
+    """One arm on each side has no replicate arms: the setup warns and nothing blocks, also
+    at a tenth of the size (the rehearsal's file, launched from the web app)."""
     cards = load_cards()
-    smoke = _study(SMOKE)
+    smoke = _study(path)
     assert smoke.design is not None
     dumped = smoke.model_dump(mode="json")
     without = {key: value for key, value in dumped.items() if key != "design"}

@@ -41,6 +41,9 @@ function Pending({ request, token, onAnswered }: { request: ApprovalView; token:
   </li>;
 }
 
+/** How often the admin page asks for the requests again while it is open. */
+export const REQUESTS_REFRESH_MS = 30_000;
+
 /** The admin page's "Requests": what is waiting for an answer, then what was answered in the last 30 days. */
 export function AdminRequests({ token, onUnauthorized }: { token: string; onUnauthorized: () => void }) {
   const [requests, setRequests] = useState<ApprovalView[] | null>(null);
@@ -52,7 +55,12 @@ export function AdminRequests({ token, onUnauthorized }: { token: string; onUnau
       setError(cause instanceof Error ? cause.message : "The requests could not be loaded.");
     }
   }, [onUnauthorized, token]);
-  useEffect(() => { void load(); }, [load]);
+  // Asked again while the page is open: a request sent after the page loaded shows up without a reload.
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => void load(), REQUESTS_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [load]);
   const since = Date.now() - ANSWERED_DAYS * 24 * 3_600_000;
   const pending = (requests ?? []).filter((request) => request.state === "pending");
   const answered = (requests ?? []).filter((request) => request.state !== "pending" && Date.parse(request.decided_at ?? request.requested_at) >= since);

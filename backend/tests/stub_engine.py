@@ -102,6 +102,8 @@ from typing import Any
 import httpx
 import numpy as np
 
+from qr_llm_evals.tier0.acquire import engine_log_path
+
 #: Per-request ``qr_*`` keys the real plugin accepts (mirror of qr-sampler's allowlist).
 ALLOWED_QR_KEYS: frozenset[str] = frozenset(
     {
@@ -657,10 +659,11 @@ class StubEngine:
             rows.insert(at, {"event": "resume", "token_index": k})
         if self.log_version is not None:
             rows.insert(0, self.header_row(xargs))
-        name = str(xargs.get("qr_request_id") or body.get("request_id")).replace("/", "__")
+        request_id = str(xargs.get("qr_request_id") or body.get("request_id"))
         self.token_log_dir.mkdir(parents=True, exist_ok=True)
         lines = "".join(json.dumps(row) + "\n" for row in rows)
-        (self.token_log_dir / f"{name}.jsonl").write_text(lines, encoding="utf-8", newline="\n")
+        path = engine_log_path(self.token_log_dir, request_id)
+        path.write_text(lines, encoding="utf-8", newline="\n")
 
     def _token_count(self, body: dict[str, Any], reply: Reply | None) -> int:
         if reply is not None and reply.text is not None:

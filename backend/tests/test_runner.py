@@ -40,6 +40,7 @@ from qr_llm_evals.runner.tasks import (
 from qr_llm_evals.store import RunStore, Store
 from qr_llm_evals.store.frames import iter_frames
 from qr_llm_evals.store.schema import ReadinessReport
+from qr_llm_evals.tier0.acquire import engine_log_path
 from runner_helpers import (
     ARMS,
     FIXTURES,
@@ -482,7 +483,7 @@ def test_generations_ask_for_the_token_log_and_read_it_back(tmp_path: Path) -> N
         if ref.startswith("qrng/"):  # the engine logs one arm only in this test
             rows = [_log_row(i, first=i == 0) for i in range(engine.n_tokens)]
             lines = [json.dumps(row) for row in (_log_header(xargs), *rows)]
-            (log_dir / (str(body["request_id"]).replace("/", "__") + ".jsonl")).write_text(
+            engine_log_path(log_dir, str(body["request_id"])).write_text(
                 "\n".join(lines) + "\n", encoding="utf-8"
             )
 

@@ -24,6 +24,7 @@ from qr_llm_evals.runner import NullEventSink, Orchestrator, RunControl, RunnerC
 from qr_llm_evals.runner.tasks import LoadedTask
 from qr_llm_evals.store import Run, RunStore, Store
 from qr_llm_evals.store.artifacts import iter_jsonl
+from qr_llm_evals.tier0.acquire import engine_log_path
 from stub_engine import StubEngine, StubJudge, ref_of
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
@@ -148,7 +149,7 @@ def engine_writes_logs(
             rows = [log_header(body), *rows]
         lines = "".join(json.dumps(row) + "\n" for row in rows)
         # The engine names the log after the whole request id, run id included.
-        path = log_dir / (str(body["request_id"]).replace("/", "__") + ".jsonl")
+        path = engine_log_path(log_dir, str(body["request_id"]))
         path.write_text(lines, encoding="utf-8", newline="\n")
 
     engine.on_request = on_request

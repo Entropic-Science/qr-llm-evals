@@ -35,7 +35,9 @@ Left out: what a headless run on the server cannot make (``LEFT_OUT`` of
 A tenth of it (``--scale 0.1``) is the file of the rehearsal at a tenth of the
 size, ``smoke_tenth.yaml``: the same arms, evals and design block, every eval on a
 tenth of the smoke's prompts (rounded up, at least one) and the same k, because the
-two told x actual evals allow no k below 10.
+two told x actual evals allow no k below 10. An eval a hypothesis is registered on keeps
+the fewest prompts at which its test can reach significance (``power.n_floor``): with
+fewer, the design rules refuse the launch.
 
 Usage::
 
@@ -49,6 +51,7 @@ from __future__ import annotations
 import json
 import math
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -59,7 +62,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gen_registry_canary as canary  # noqa: E402
-from qr_llm_evals.cards import design, load_cards  # noqa: E402
+from qr_llm_evals.cards import design, load_cards, power  # noqa: E402
 from qr_llm_evals.cards.endpoint_meta import meta_for  # noqa: E402
 from qr_llm_evals.cards.schema import EvalCard  # noqa: E402
 from qr_llm_evals.cards.shelved import SHELVED  # noqa: E402
@@ -249,6 +252,20 @@ def study(scale: float = 1.0) -> dict[str, Any]:
     # The design rules read the study as the backend holds it, so it is validated first.
     full = StudyConfig.model_validate(config).model_dump(mode="json")
     config["design"] = design.recommend(full, load_cards())
+    # A smaller file keeps a hypothesis's own prompts at the fewest at which its test can reach
+    # significance at all: below that the design rules refuse the launch (design.below_floor).
+    plan = config["design"]
+    sides = Counter("quantum" if arm["source"] == "qrng" else "control" for arm in config["arms"])
+    floor = power.n_floor(
+        plan["alpha"],
+        len(plan["confirmatory"]),
+        power.labellings(sides["quantum"], sides["control"]),
+    )
+    registered = {h["card_id"] for h in plan["confirmatory"]}
+    for entry in config["cards"]:
+        items = entry.get("overrides", {}).get("items")
+        if entry["card_id"] in registered and items is not None and items < floor:
+            entry["overrides"]["items"] = floor
     StudyConfig.model_validate(config)  # the file is a study the backend accepts as written
     return config
 
@@ -270,8 +287,9 @@ def render(scale: float = 1.0) -> str:
     if scale != 1.0:
         header = (
             f"# At {scale:g} of the smoke's size: every eval on that share of the smoke's prompts\n"
-            "# (rounded up, at least one), the same k, arms and design block: the file of the\n"
-            "# rehearsal of the smoke from a clean account.\n"
+            "# (rounded up, at least one; a hypothesis's own eval keeps the fewest prompts at\n"
+            "# which its test can reach significance), the same k, arms and design block: the\n"
+            "# file of the rehearsal of the smoke from a clean account.\n"
         ) + header
     return header + yaml.safe_dump(config, sort_keys=False, allow_unicode=True, width=100)
 

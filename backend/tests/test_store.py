@@ -466,6 +466,11 @@ def test_run_lifecycle_and_resume_set(store: Store, frozen: str) -> None:
     assert store.index.count_active_runs("someone_else") == 0
     # GET /health counts every unfinished run, and a finished run is not one of them.
     assert store.index.count_active_runs() == 1
+    # A run withdrawn before it started keeps its state and can never run: it does not
+    # count, or its owner could launch nothing more under the limit of one active run.
+    rs.write_run(rs.read_run().model_copy(update={"withdrawn": True}))
+    assert store.index.count_active_runs("jachym") == 0
+    rs.write_run(rs.read_run().model_copy(update={"withdrawn": False}))
     rs.write_run(rs.read_run().model_copy(update={"state": "complete"}))
     assert store.index.count_active_runs() == 0
 
