@@ -488,7 +488,7 @@ A reply with fallback tokens at or below 1% stays in the analysis. It is never l
 
 A reply that has no token records of the engine cannot be read this way. It keeps the older rule: it is tainted when the engine's count of fallbacks rose while it was generated, and it is not generated again.
 
-The rule selects on the entropy path and not on what a reply says. It can still select on length, because a longer reply has more tokens that can fall back, though a share depends on the length far less than a single token would. So the analysis counts, for each arm and by length of the reply, the replies set aside, the samples generated again, the samples excluded and the replies kept with fallback tokens, and estimates with an interval how the share of replies set aside and the share of samples excluded differ between each quantum arm and its control arms (table `fallback_replies`). No verdict reads either table.
+The rule selects on the entropy path and not on what a reply says. It can still select on length, because the share is counted over the reply's own tokens: one fallback token is more than 1% of a 50-token reply and sets it aside, and 0.2% of a 500-token reply, which stays in. So the analysis counts, for each arm and by length of the reply, the replies set aside, the samples generated again, the samples excluded and the replies kept with fallback tokens, and estimates with an interval how the share of replies set aside and the share of samples excluded differ between each quantum arm and its control arms (table `fallback_replies`). No verdict reads either table.
 
 **What stops a run.** A check stops the run when one of the following holds. Each rule is followed by what Resume, the host's action that continues the run, does after it.
 
