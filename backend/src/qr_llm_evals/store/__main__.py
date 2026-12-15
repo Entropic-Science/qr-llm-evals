@@ -53,7 +53,11 @@ def reindex(store: Store) -> tuple[list[str], list[str]]:
     """
     done: list[str] = []
     failed: list[str] = []
+    found_studies: set[str] = set()
+    found_runs: set[str] = set()
     for study_id in store.study_ids():
+        found_studies.add(study_id)
+        found_runs.update(store.root.study(study_id).run_ids())
         try:
             index_study(store, study_id)
         except (OSError, ValueError, KeyError) as err:
@@ -66,6 +70,8 @@ def reindex(store: Store) -> tuple[list[str], list[str]]:
                 failed.append(f"{study_id}/{run_id}: {type(err).__name__}: {err}")
             else:
                 done.append(run_id)
+    # A folder removed from the disk leaves no dead entry in the lists.
+    store.index.forget_absent(found_studies, found_runs)
     return done, failed
 
 

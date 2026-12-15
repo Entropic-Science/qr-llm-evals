@@ -220,6 +220,25 @@ def test_a_restored_run_folder_is_listed_again_after_a_reindex(
         assert [len(store.index.list_taints(run_id)) for run_id in ("run_a", "run_b")] == [1, 1]
 
 
+def test_a_reindex_forgets_the_runs_and_studies_whose_folders_are_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An operator removes old development data from the disk: the lists must not keep it."""
+    study_id, before = _populated(tmp_path / "data")
+    assert len(before) == 2
+    shutil.rmtree(tmp_path / "data" / "studies" / study_id / "runs" / "run_b")
+    monkeypatch.setattr(store_cli, "load_settings", lambda: _settings(tmp_path))
+    assert store_cli.main(["reindex"]) == 0
+    with Store(tmp_path / "data") as store:
+        assert [run.run_id for run in store.list_runs()] == ["run_a"]
+        assert store.index.list_taints("run_b") == []
+    shutil.rmtree(tmp_path / "data" / "studies" / study_id)
+    assert store_cli.main(["reindex"]) == 0
+    with Store(tmp_path / "data") as store:
+        assert store.list_runs() == [] and store.index.get_study(study_id) is None
+    capsys.readouterr()
+
+
 def test_a_run_that_cannot_be_read_is_named_and_the_others_are_indexed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
