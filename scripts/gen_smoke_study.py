@@ -35,7 +35,9 @@ Left out: what a headless run on the server cannot make (``LEFT_OUT`` of
 A tenth of it (``--scale 0.1``) is the file of the rehearsal at a tenth of the
 size, ``smoke_tenth.yaml``: the same arms, evals and design block, every eval on a
 tenth of the smoke's prompts (rounded up, at least one) and the same k, because the
-two told x actual evals allow no k below 10.
+two told x actual evals allow no k below 10. An eval a hypothesis is registered on keeps
+the fewest prompts at which its test can reach significance (``power.n_floor``): with
+fewer, the design rules refuse the launch.
 
 Usage::
 
@@ -285,8 +287,9 @@ def render(scale: float = 1.0) -> str:
     if scale != 1.0:
         header = (
             f"# At {scale:g} of the smoke's size: every eval on that share of the smoke's prompts\n"
-            "# (rounded up, at least one), the same k, arms and design block: the file of the\n"
-            "# rehearsal of the smoke from a clean account.\n"
+            "# (rounded up, at least one; a hypothesis's own eval keeps the fewest prompts at\n"
+            "# which its test can reach significance), the same k, arms and design block: the\n"
+            "# file of the rehearsal of the smoke from a clean account.\n"
         ) + header
     return header + yaml.safe_dump(config, sort_keys=False, allow_unicode=True, width=100)
 
