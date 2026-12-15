@@ -296,15 +296,17 @@ class Index:
 
     def count_active_runs(self, key_name: str | None = None) -> int:
         """Runs that are not finished: those gated by ``key_name`` (launch-gate quota,
-        spec §2.4), or every such run when no name is given (``GET /health``)."""
+        spec §2.4), or every such run when no name is given (``GET /health``). A withdrawn
+        run is finished whatever its state: it can never run again."""
         if key_name is None:
             row = self._one(
-                "SELECT COUNT(*) AS n FROM runs WHERE state NOT IN ('complete', 'aborted')"
+                "SELECT COUNT(*) AS n FROM runs WHERE state NOT IN ('complete', 'aborted') "
+                "AND withdrawn = 0"
             )
         else:
             row = self._one(
                 "SELECT COUNT(*) AS n FROM runs WHERE key_name = ? "
-                "AND state NOT IN ('complete', 'aborted')",
+                "AND state NOT IN ('complete', 'aborted') AND withdrawn = 0",
                 (key_name,),
             )
         return int(row["n"]) if row else 0
