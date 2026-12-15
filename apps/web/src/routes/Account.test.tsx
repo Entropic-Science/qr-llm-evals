@@ -3,6 +3,7 @@ import { cleanup, within, fireEvent, render, screen, waitFor } from "@testing-li
 import { afterEach, beforeAll, vi } from "vitest";
 import { App } from "../App";
 import { api, ApiError } from "../lib/api";
+import { REQUESTS_REFRESH_MS } from "../components/approvals/AdminRequests";
 import { clearSession, getSession, SESSION_STORAGE_KEY, setSession } from "../lib/session";
 import { authResponse } from "../lib/session-fixture";
 import { preloadPages } from "./page-test-kit";
@@ -361,6 +362,24 @@ describe("admin page", () => {
     fireEvent.click(within(facts).getByRole("button", { name: "Approve" }));
     await waitFor(() => expect(decide).toHaveBeenCalledWith("apr_1", { decision: "approve", note: "go ahead" }, admin.session_token));
     expect(await screen.findByRole("link", { name: /Requests/ })).toHaveAttribute("href", "/admin#requests");
+  });
+
+  it("asks for the requests again while the page is open, so a new one shows without a reload", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      setSession(admin);
+      vi.spyOn(api, "adminUsers").mockResolvedValue(listing);
+      const waiting = { approval_id: "apr_2", action: "resume" as const, run_id: "run_1", study_id: "s_1", study_title: "Smoke", requester: "taran", note: "the engine is back", state: "pending" as const, requested_at: "2026-12-15T09:00:00Z", usable: false, estimate_tokens: null, stops: [] };
+      const asked = vi.spyOn(api, "approvals").mockClear().mockResolvedValue({ approvals: [] });
+      await renderAt("/admin");
+      const section = (await screen.findByRole("heading", { name: "Requests" })).closest("section")!;
+      expect(await within(section).findByText("No request is waiting.")).toBeInTheDocument();
+      asked.mockResolvedValue({ approvals: [waiting] });
+      await vi.advanceTimersByTimeAsync(REQUESTS_REFRESH_MS);
+      expect(await within(section).findByText("the engine is back")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("signs out when an admin change is rejected as unauthenticated", async () => {
