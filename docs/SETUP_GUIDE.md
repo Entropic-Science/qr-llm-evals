@@ -539,8 +539,10 @@ the launch dialog and `thesis_launch.py` show it before a run is created.
 
 The acceptance run is two studies, generated from the registry
 (`python scripts/gen_registry_canary.py`). Each takes its evals at two prompts
-and the lowest k their outcomes allow, on three arms (the quantum arm and two
-same-route controls):
+(one prompt for the seven evals shown on the stub engine to keep every outcome
+at one) and the lowest k their outcomes allow, on two arms: the quantum arm and
+one same-route control. With one arm on each side there are no replicate arms,
+so the analysis has no replicate check; the canary needs none:
 
 - `studies/registry_canary.yaml`: every eval but the three with long
   reasoning. Run it first.
@@ -555,11 +557,11 @@ session, and `eval_awareness` needs a gated file that is not on the server. Each
 file names them with the reason.
 
 Run both as pilots after a deploy that changed an eval, a scorer, the asset
-store or an optional package. The planner puts each part at about half a
-million generated tokens over the three arms, and at about an hour and a half
-of generation for each part at eight requests in flight (13.9 tokens a second
-per stream, as the box measured for eight streams; `--max-inflight` gives the
-figure for another limit). Size them first:
+store or an optional package. The planner puts each part at about 0.35 million
+generated tokens over the two arms and about 0.7 hours of generation at twelve
+requests in flight (11.8 tokens a second per stream, the box's measured curve;
+`--max-inflight` gives the figure for another limit), and the main part at
+about 560 judge calls. Size them first:
 
 ```bash
 python studies/thesis_prompt_or_physics/battery/plan_costs.py estimate     studies/registry_canary.yaml studies/registry_canary_long.yaml

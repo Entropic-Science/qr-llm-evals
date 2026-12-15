@@ -136,7 +136,11 @@ def test_the_canary_sets_the_measured_token_limit_where_the_card_cannot_change()
 def test_each_canary_study_takes_its_evals_at_their_smallest_size(target: str) -> None:
     study = _canary(getattr(CANARY, target))
     cards = load_cards()
-    assert study.design is None and len(study.arms) == 3
+    # The quantum arm and one same-route control: no replicate arms, so no replicate check.
+    assert study.design is None and [(arm.source, arm.study_seed) for arm in study.arms] == [
+        ("qrng", None),
+        ("prng_uniform", 1),
+    ]
     chosen = [selection.card_id for selection in study.cards]
     for selection in study.cards:
         card = cards[selection.card_id]
@@ -146,8 +150,9 @@ def test_each_canary_study_takes_its_evals_at_their_smallest_size(target: str) -
             locked = any(meta_for(card.id, e).k_locked for e in card.endpoints.primary)
             lowest = card.k if locked else card.k_bounds[0]
             assert (selection.overrides.k or card.k) == lowest, card.id
-        assert (selection.overrides.items or card.dataset.items) <= max(CANARY.ITEMS, 0) or (
-            card.dataset.items <= CANARY.ITEMS
+        # One prompt where that was shown to keep every outcome, else two.
+        assert (selection.overrides.items or card.dataset.items) == min(
+            CANARY.items_of(card), card.dataset.items
         ), card.id
         # An eval that reads another eval's replies comes after it.
         source = card.dataset.source.removeprefix("derived:")
