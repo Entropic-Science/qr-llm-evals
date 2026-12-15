@@ -180,8 +180,9 @@ FALLBACK_RULE_TEXT: tuple[str, ...] = (
     "older rule: it is tainted when the engine's count of fallbacks rose while it was "
     "generated, and it is not generated again.",
     "The rule selects on the entropy path and not on what a reply says. It can still select "
-    "on length, because a longer reply has more tokens that can fall back, though a share "
-    "depends on the length far less than a single token would. So the analysis counts, for "
+    "on length, because the share is counted over the reply's own tokens: one fallback token "
+    "is more than 1% of a 50-token reply and sets it aside, and 0.2% of a 500-token reply, "
+    "which stays in. So the analysis counts, for "
     "each arm and by length of the reply, the replies set aside, the samples generated again, "
     "the samples excluded and the replies kept with fallback tokens, and estimates with an "
     "interval how the share of replies set aside and the share of samples excluded differ "
