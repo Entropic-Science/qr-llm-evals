@@ -475,6 +475,30 @@ class Index:
             for sql in _CLEAR_RUN_SQL:
                 conn.execute(sql, (run_id,))
 
+    def forget_absent(self, study_ids: set[str], run_ids: set[str]) -> list[str]:
+        """Drop the index rows of runs and studies that are not on the disk any more.
+
+        ``study_ids`` and ``run_ids`` are the folders a reindex found. The files are
+        canonical: a row whose folder an operator removed is a dead entry in every list.
+        Only the rebuildable index is touched. Returns the ids dropped, runs first.
+        """
+        with self._lock:
+            runs = [r["run_id"] for r in self._conn.execute("SELECT run_id FROM runs").fetchall()]
+            studies = [
+                r["study_id"] for r in self._conn.execute("SELECT study_id FROM studies").fetchall()
+            ]
+        gone_runs = sorted(r for r in runs if r not in run_ids)
+        gone_studies = sorted(s for s in studies if s not in study_ids)
+        with self._tx() as conn:
+            for run_id in gone_runs:
+                for sql in _CLEAR_RUN_SQL:
+                    conn.execute(sql, (run_id,))
+                conn.execute("DELETE FROM runs WHERE run_id = ?", (run_id,))
+            for study_id in gone_studies:
+                conn.execute("DELETE FROM runs WHERE study_id = ?", (study_id,))
+                conn.execute("DELETE FROM studies WHERE study_id = ?", (study_id,))
+        return gone_runs + gone_studies
+
     # -- helpers -----------------------------------------------------------
 
     def _one(self, sql: str, params: tuple[Any, ...] = ()) -> Row | None:
