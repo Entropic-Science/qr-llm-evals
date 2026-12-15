@@ -493,7 +493,9 @@ describe("the measure panels", () => {
   it("says of a shelved eval that no run can make it, does not offer it, and lets a study that names it take it out", () => {
     // The template does not name it: nothing to untick, and the box cannot be ticked.
     const first = mount(["evals"]);
-    const box = () => screen.getByRole("checkbox", { name: /^target_hit_ranking/ });
+    // Looked for in its own category: a query over the whole checklist computes the name of every box.
+    const section = () => document.querySelector<HTMLElement>("section[aria-label='Experimental']")!;
+    const box = () => within(section()).getByRole("checkbox", { name: /^target_hit_ranking/ });
     expect(box()).not.toBeChecked();
     expect(box()).toBeDisabled();
     const entry = box().closest("label")!;
@@ -501,7 +503,8 @@ describe("the measure panels", () => {
     expect(within(entry).getByRole("note")).toHaveTextContent(/^Shelved: no run can produce its outcomes, because it has no generation of its own/);
     expect(within(entry).queryByText("Can decide a study")).toBeNull();
     // An eval that runs has no such note.
-    expect(within(screen.getByRole("checkbox", { name: /^novelty_bench/ }).closest("label")!).queryByRole("note")).toBeNull();
+    const creativity = document.querySelector<HTMLElement>("section[aria-label='Creativity and diversity']")!;
+    expect(within(within(creativity).getByRole("checkbox", { name: /^novelty_bench/ }).closest("label")!).queryByRole("note")).toBeNull();
     first.unmount();
     // A study file may still name it (the archived Study 1 does): it is shown ticked and can be removed.
     const template = studyTemplate();
