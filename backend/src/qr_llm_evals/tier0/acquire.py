@@ -56,6 +56,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -111,8 +112,15 @@ class ApiToken:
 
 
 def engine_log_path(log_dir: Path, request_id: str) -> Path:
-    """``QR_TOKEN_LOG_DIR/<request_id>.jsonl`` with ``/`` in the id made filesystem-safe."""
+    """``QR_TOKEN_LOG_DIR/<request_id>.jsonl`` with ``/`` in the id made filesystem-safe.
+
+    qr-sampler names the file the same way (``logging/token_log.py``). On Windows, where only
+    the stub engine of the tests writes these files, ``:`` is mapped too: there it would name a
+    stream of the file before it, and NTFS refuses some such names.
+    """
     safe = request_id.replace("/", "__")
+    if os.name == "nt":
+        safe = safe.replace(":", "__")
     return log_dir / f"{safe}.jsonl"
 
 

@@ -5,6 +5,7 @@ shift / seed-vs-seed null, and the T4-l window join."""
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -161,6 +162,15 @@ def test_parse_engine_log_rejects_gaps_and_non_dep1_lines(tmp_path: Path) -> Non
     assert acquire.engine_log_path(tmp_path, SAMPLE_REF).name == (
         "qrng__creative_diversity__p001__0.jsonl"
     )
+    # The id the runner sends carries the run id before a ':'. qr-sampler keeps it on the box;
+    # on Windows (the stub engine only) it would name an NTFS stream, which refuses some names.
+    colon = "run_1:prng_uniform_7/sentience_statements/s01/2"
+    assert acquire.engine_log_path(tmp_path, colon).name == (
+        "run_1__prng_uniform_7__sentience_statements__s01__2.jsonl"
+        if os.name == "nt"
+        else "run_1:prng_uniform_7__sentience_statements__s01__2.jsonl"
+    )
+    acquire.engine_log_path(tmp_path, colon).write_text("{}\n", encoding="utf-8")
 
 
 # ── availability matrix ─────────────────────────────────────────────────────
