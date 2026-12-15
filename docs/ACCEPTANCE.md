@@ -4,6 +4,35 @@
 S28 remains InProgress until the mandatory smoke and full gate pass. Automated
 checks do not substitute for the study lead's manual or scientific sign-off.
 
+## Scripted rehearsal of the web app — 2026-12-15
+
+What a researcher does in the web app, on the stub engine, in one command:
+
+```powershell
+$env:QR_EVALS_ASSETS_DIR = 'C:\path\to\assets'   # python -m qr_llm_evals.assets --root <dir> fetch
+.\.venv\Scripts\python.exe .\scripts\rehearsal\rehearse.py   # --keep, --hold
+```
+
+It needs `pnpm` and the `agent-browser` CLI (`npm install -g agent-browser`), and
+starts its own backend (`scripts/rehearsal/server.py`: the production app on the
+stub engine, an empty data folder, a free port) and the web app's dev server. As a
+researcher who is not an admin, with an admin in a second browser, it walks: sign-up;
+"Load study file"; Review & launch with the judge key; readiness; Start with no
+approval (below 5,000,000 tokens); Pause; Resume from a new tab; a stop rule fired
+on purpose, the resume asked for, approved by the admin and pressed, for every
+stop; the judge and group phases; Analyse on the server; the study page (verdicts,
+the study's decision report and figures, the registration texts) and the bundle,
+opened and checked; an abort and a withdrawal, each after an approval; and a start
+above the free size that shows no Start until an admin approved it. Its studies
+are cut at runtime from `studies/thesis_prompt_or_physics/smoke_tenth.yaml` and
+`smoke.yaml` (`derived_studies`); the whole tenth on the stub stops on 18 evals
+whose scorers cannot read the stub's words.
+
+Passed on 2026-12-15 in 256 s on Windows. It found and this branch fixed: a
+`smoke_tenth.yaml` the design rules refused to launch (its hypothesis eval at 3
+prompts), the admin's list of requests not refreshing while open, and a withdrawn
+run that kept counting as active (its owner could launch nothing more).
+
 ## Several quantum arms and several controls — 2026-12-13
 
 **Automated coverage only; nothing here is accepted.** A study with a
