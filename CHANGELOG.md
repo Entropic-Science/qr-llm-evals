@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **Found by the scripted rehearsal (Phase 5).**
+  - A withdrawn run no longer counts as an active run, so its owner can launch
+    again and `/health` reports `active_runs` truly.
+  - The admin's list of requests asks the server again every 30 seconds while it
+    is open; a request sent after the page loaded shows without a reload.
+  - `smoke_tenth.yaml` keeps its hypothesis eval at the 7 prompts its test needs;
+    at 3 the design rules refused its launch.
+  - The registry canary runs on two arms (the quantum arm and one control) and
+    takes one prompt for the seven evals shown to keep every outcome at one:
+    about 1.4 hours instead of 2.8.
+  - `scripts/rehearsal/rehearse.py`: the web app walked end to end on the stub
+    engine in one command.
+
 - **Audit fixes (package A3 of AUDIT-2: the researcher's view and the documents).**
   - **Eval categories.** Every eval has one category (capabilities, coding,
     alignment, safety, awareness and self-report, creativity and diversity,
