@@ -16,9 +16,11 @@ removed. Two operations exist instead:
 from __future__ import annotations
 
 import shutil
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
+from qr_llm_evals.logging_utils import redact
 from qr_llm_evals.store.artifacts import append_jsonl, read_json, write_json, write_text
 from qr_llm_evals.store.db import Index
 from qr_llm_evals.store.paths import DataRoot, RunDir
@@ -63,26 +65,50 @@ def quarantine(root: DataRoot, path: Path, reason: str, *, now: datetime | None 
     return dest
 
 
+#: Changes ``run.json`` under the run's lock (``RunStore.update_run``).
+UpdateRun = Callable[[Callable[[Run], Run]], Run]
+
+
+def _mark_withdrawn(run: Run) -> Run:
+    return run if run.withdrawn else run.model_copy(update={"withdrawn": True})
+
+
 def withdraw(
-    run_dir: RunDir, reason: str, *, index: Index | None = None, now: datetime | None = None
+    run_dir: RunDir,
+    reason: str,
+    *,
+    index: Index | None = None,
+    now: datetime | None = None,
+    update: UpdateRun | None = None,
 ) -> Run:
     """Mark a run withdrawn: ``run.json`` (+ index) flag and a ``WITHDRAWN.md`` banner.
 
     Idempotent. The run's artifacts are untouched and remain part of the
     study bundle; consumers render the banner (spec §4.5).
+
+    ``update`` is the run store's ``update_run``. With it the flag is set on
+    the record as it is on disk at that moment and under the run's lock, so a
+    run that is executing keeps the flag at its next state change. Without it
+    (a run folder nobody else writes to) the file is read and written here.
+
+    The reason is typed by a person and lands in a public bundle, so it passes
+    through the log redaction: a key pasted into it is not kept.
     """
     if not reason.strip():
         raise ValueError("withdraw requires a non-empty reason")
-    run = Run.model_validate(read_json(run_dir.run_json))
     at = now or datetime.now(UTC)
-    if not run.withdrawn:
-        run = run.model_copy(update={"withdrawn": True})
-        write_json(run_dir.run_json, run)
+    if update is not None:
+        run = update(_mark_withdrawn)
+    else:
+        run = Run.model_validate(read_json(run_dir.run_json))
+        if not run.withdrawn:
+            run = _mark_withdrawn(run)
+            write_json(run_dir.run_json, run)
     banner = (
         "# Withdrawn run\n\n"
         f"Run `{run.run_id}` of study `{run.study_id}` was **withdrawn** on "
         f"{at.isoformat(timespec='seconds')}.\n\n"
-        f"Reason: {reason.strip()}\n\n"
+        f"Reason: {redact(reason.strip())}\n\n"
         "The artifacts in this directory are kept for the record and are excluded "
         "from the pre-registered analysis; they are not deleted.\n"
     )

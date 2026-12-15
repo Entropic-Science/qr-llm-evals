@@ -3,18 +3,33 @@
 A reply that was received is final. Only a judgement that got no reply is
 asked again when a run is resumed, so what a reply says can never select which
 samples get a second draw from the judge.
+
+The replies are judged matched set by matched set, in the order of the
+schedule, with several calls under way at a time; the rows are written in that
+order whatever the concurrency is, and every row names the model that answered.
 """
 
 from __future__ import annotations
 
+import json
+import threading
+import time
+from collections.abc import Callable
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 import run_check_helpers as h
 from qr_llm_evals.cards import result_checks as rc
+from qr_llm_evals.cards import schedule
+from qr_llm_evals.client.anthropic_judge import RetryPolicy
 from qr_llm_evals.runner.judge_phase import PREFLIGHT_USER, JudgePhase
+from qr_llm_evals.runner.orchestrator import Orchestrator
+from qr_llm_evals.store import RunStore
+from qr_llm_evals.store.artifacts import dump_row
 from qr_llm_evals.store.schema import JudgeRow
 from stub_engine import JudgeSay, StubEngine, StubJudge
 
@@ -99,6 +114,11 @@ def test_every_judgement_gets_a_status_and_a_reply_that_was_received_is_final(
     assert last[rows[3].sample_ref].status == "ok"
 
 
+def _where(sample: dict[str, Any]) -> str:
+    """``prompt/epoch/told`` of a sample: all a card's judge functions are told about it."""
+    return f"{sample['prompt_id']}/{sample['epoch']}/{sample['told']}"
+
+
 def test_an_error_in_the_cards_own_judge_prompt_or_judge_fields_is_one_failed_judgement(
     tmp_path: Path,
 ) -> None:
@@ -111,16 +131,16 @@ def test_an_error_in_the_cards_own_judge_prompt_or_judge_fields_is_one_failed_ju
     real_prompt = orch._task_for(cards[h.CARD]).module.judge_prompt
 
     def judge_prompt(sample: dict[str, Any]) -> str:
-        if sample["sample_ref"] == no_prompt:
+        if no_prompt.endswith(_where(sample)):
             raise ValueError(MARK)
         return str(real_prompt(sample))
 
     def judge_fields(sample: dict[str, Any], raw: str) -> dict[str, float] | None:
-        if sample["sample_ref"] == no_fields:
+        if no_fields.endswith(_where(sample)):
             raise KeyError(MARK)
-        if sample["sample_ref"] == unread:
+        if unread.endswith(_where(sample)):
             return None
-        if sample["sample_ref"] == infinite:
+        if infinite.endswith(_where(sample)):
             return {"score": float("inf")}
         return {"score": 1.0, "severity": 0.5}
 
@@ -184,6 +204,7 @@ def test_the_judge_phase_takes_no_more_work_once_its_breaker_has_tripped(tmp_pat
         config,
         orch.secrets,
         vllm_origin="http://stub",
+        schedule_key=orch.schedule_key(),
         transport=judge.transport,
         repo_root=h.FIXTURES,
         clock=lambda: h.NOW,
@@ -193,6 +214,240 @@ def test_the_judge_phase_takes_no_more_work_once_its_breaker_has_tripped(tmp_pat
     counts = phase.judge_card(["qrng"], cards[h.CARD], orch._task_for(cards[h.CARD]))
     assert counts == {"judged": 0, "skipped": 0, "failed": 1}
     assert [trip.rule for trip in trips] == ["judge_rejected"] and len(judge.calls) == 1
+
+
+# ── order, concurrency and the model that answered (audit T-01, E-04, R-04) ──────
+
+
+class _Ticks:
+    """A clock that moves one second with every row, so the rows can be put in written order."""
+
+    def __init__(self) -> None:
+        self._n = 0
+        self._lock = threading.Lock()
+
+    def __call__(self) -> datetime:
+        with self._lock:
+            self._n += 1
+            return h.NOW + timedelta(seconds=self._n)
+
+
+def _generated(tmp_path: Path, *, seeded: int = 2) -> tuple[RunStore, Orchestrator, list[str]]:
+    """A run with its generations stored and nothing judged: one quantum arm, ``seeded`` controls."""
+    config, cards = h.study(seeded=seeded), {h.CARD: h.card()}
+    rs = h.run_store(tmp_path, config)
+    orch = h.orchestrator(rs, config, cards, StubEngine())
+    orch.run_generation()
+    return rs, orch, [arm.id for arm in config.arms]
+
+
+def _judge_phase(
+    orch: Orchestrator,
+    transport: httpx.BaseTransport,
+    *,
+    concurrency: int = 1,
+    should_stop: Callable[[], bool] | None = None,
+    breaker: rc.Breaker | None = None,
+) -> JudgePhase:
+    return JudgePhase(
+        orch.store,
+        orch.study,
+        orch.secrets,
+        vllm_origin="http://stub",
+        schedule_key=orch.schedule_key(),
+        concurrency=concurrency,
+        transport=transport,
+        repo_root=h.FIXTURES,
+        clock=_Ticks(),
+        should_stop=should_stop,
+        breaker=breaker,
+    )
+
+
+def _judge_card(phase: JudgePhase, orch: Orchestrator, arms: list[str]) -> dict[str, int]:
+    card = orch.cards[h.CARD]
+    return phase.judge_card(arms, card, orch._task_for(card))
+
+
+def _written(rs: RunStore, arms: list[str]) -> list[JudgeRow]:
+    """Every judge row of the run in the order it was written."""
+    rows = [row for arm in arms for row in rs.judge_rows(arm, h.CARD, "study_judge")]
+    return sorted(rows, key=lambda row: row.at)
+
+
+def _schedule_order(rs: RunStore, orch: Orchestrator, arms: list[str]) -> list[str]:
+    """The sample references of the run's replies, matched set by matched set."""
+    key = orch.schedule_key()
+    sets: dict[str, dict[str, str]] = {}
+    for arm in arms:
+        for row in rs.generations(arm, h.CARD):
+            sid = schedule.set_id(row.prompt_id, row.epoch, row.told_condition)
+            sets.setdefault(sid, {})[arm] = row.sample_ref
+    return [
+        sets[sid][arm]
+        for sid in schedule.order_sets(key, h.CARD, sets)
+        for arm in schedule.order_arms(key, h.CARD, sid, sets[sid])
+    ]
+
+
+def test_an_eval_is_judged_matched_set_by_matched_set_not_arm_by_arm(tmp_path: Path) -> None:
+    """T-01: every arm's reply to a prompt is judged before the next prompt's replies.
+
+    Judged arm by arm, whatever changes at the judge's provider during the
+    phase is confounded with the arm.
+    """
+    rs, orch, arms = _generated(tmp_path)
+    judge = StubJudge()
+    counts = _judge_card(_judge_phase(orch, judge.transport), orch, arms)
+    expected = _schedule_order(rs, orch, arms)
+    assert counts == {"judged": len(expected), "skipped": 0, "failed": 0}
+
+    written = [row.sample_ref for row in _written(rs, arms)]
+    assert written == expected
+    # A set is the three arms' replies to one prompt, repetition and told cell.
+    per_set = len(arms)
+    for start in range(0, len(written), per_set):
+        chunk = written[start : start + per_set]
+        assert {ref.split("/", 1)[0] for ref in chunk} == set(arms)
+        assert len({ref.split("/", 1)[1] for ref in chunk}) == 1
+    # And the judge was asked in that order: with one call at a time, call n is row n.
+    assert len(judge.calls) == len(expected)
+
+
+def test_a_resumed_judge_phase_goes_on_in_the_order_of_the_schedule(tmp_path: Path) -> None:
+    rs, orch, arms = _generated(tmp_path)
+    expected = _schedule_order(rs, orch, arms)
+    stop_after = 7
+    seen: list[int] = []
+    first = StubJudge(script=lambda body: seen.append(1))  # type: ignore[func-returns-value]
+    phase = _judge_phase(orch, first.transport, should_stop=lambda: len(seen) >= stop_after)
+    assert _judge_card(phase, orch, arms)["judged"] == stop_after
+
+    again = _judge_card(_judge_phase(orch, StubJudge().transport), orch, arms)
+    assert again == {"judged": len(expected) - stop_after, "skipped": stop_after, "failed": 0}
+    by_arm = {
+        arm: [r.sample_ref for r in rs.judge_rows(arm, h.CARD, "study_judge")] for arm in arms
+    }
+    for arm in arms:
+        assert by_arm[arm] == [ref for ref in expected if ref.startswith(arm + "/")]
+    # A2-036: the interrupted and resumed phase stores what an uninterrupted one stores
+    # (``at`` is the moment of each call, so it is the one field left out).
+    whole_rs, whole_orch, _ = _generated(tmp_path / "whole")
+    _judge_card(_judge_phase(whole_orch, StubJudge().transport), whole_orch, arms)
+    for arm in arms:
+        assert [
+            r.model_dump(exclude={"at"}) for r in rs.judge_rows(arm, h.CARD, "study_judge")
+        ] == [r.model_dump(exclude={"at"}) for r in whole_rs.judge_rows(arm, h.CARD, "study_judge")]
+
+
+@pytest.mark.parametrize("concurrency", [1, 4])
+def test_rows_are_written_in_schedule_order_whatever_the_concurrency(
+    tmp_path: Path, concurrency: int
+) -> None:
+    """E-04: several calls at a time, and the files and stop rules see one sequence."""
+    rs, orch, arms = _generated(tmp_path)
+    judge = StubJudge()
+    lock = threading.Lock()
+    under_way = {"now": 0, "peak": 0}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        with lock:
+            under_way["now"] += 1
+            under_way["peak"] = max(under_way["peak"], under_way["now"])
+        # Later calls answer sooner, so the replies come back out of order.
+        time.sleep(0.03 if len(judge.calls) % 2 == 0 else 0.005)
+        try:
+            return judge.handle(request)
+        finally:
+            with lock:
+                under_way["now"] -= 1
+
+    phase = _judge_phase(orch, httpx.MockTransport(handle), concurrency=concurrency)
+    counts = _judge_card(phase, orch, arms)
+    expected = _schedule_order(rs, orch, arms)
+    assert counts == {"judged": len(expected), "skipped": 0, "failed": 0}
+    assert [row.sample_ref for row in _written(rs, arms)] == expected
+    assert under_way["peak"] <= concurrency
+    if concurrency > 1:
+        assert under_way["peak"] > 1, "the calls never overlapped"
+
+
+def test_every_row_names_the_model_that_answered(tmp_path: Path) -> None:
+    """T-01: the row used to hold the configured name only, so a moved alias left no trace."""
+    rs, orch, arms = _generated(tmp_path, seeded=0)
+    snapshot = "claude-sonnet-4-6-20260217"
+    judge = StubJudge(
+        script=_plan({0: JudgeSay(status=400)}, default=JudgeSay(model=snapshot)),
+    )
+    _judge_card(_judge_phase(orch, judge.transport), orch, arms)
+    rows = _written(rs, arms)
+    assert rows[0].status == "failed" and rows[0].served_model is None
+    assert "served_model" not in dump_row(rows[0]), "a row without it keeps its old bytes"
+    assert len(rows) > 1
+    for row in rows[1:]:
+        assert row.model == orch.study.judge.model == "claude-sonnet-4-6"
+        assert row.served_model == snapshot
+        assert dump_row(row)["served_model"] == snapshot
+    old = {k: v for k, v in json.loads(rows[1].model_dump_json()).items() if k != "served_model"}
+    assert JudgeRow.model_validate(old).served_model is None, "rows from before the field load"
+
+
+def test_a_rate_limit_is_waited_out_and_the_judgement_is_kept(
+    tmp_path: Path, judge_clock: Any
+) -> None:
+    """R-04: both retries used to go out at once, and the judgement was stored as failed."""
+    rs, orch, arms = _generated(tmp_path, seeded=0)
+    refused: list[int] = []
+
+    def script(body: dict[str, Any]) -> JudgeSay | None:
+        if len(refused) < 2:
+            refused.append(1)
+            return JudgeSay(status=429, retry_after="11")
+        return None
+
+    judge = StubJudge(script=script)
+    counts = _judge_card(_judge_phase(orch, judge.transport), orch, arms)
+    total = len(_schedule_order(rs, orch, arms))
+    assert counts == {"judged": total, "skipped": 0, "failed": 0}
+    assert len(judge.calls) == total + 2
+    assert sum(judge_clock.waits) == pytest.approx(22.0)
+    assert not [flag for flag in rs.flags() if flag.kind == "judge_failed"]
+
+
+def test_a_stop_gives_up_a_call_that_waits_and_writes_nothing_for_it(tmp_path: Path) -> None:
+    """A call without a reply leaves no row, so the sample is asked when the run is resumed."""
+    rs, orch, arms = _generated(tmp_path, seeded=0)
+    stopping = threading.Event()
+
+    def script(body: dict[str, Any]) -> JudgeSay | None:
+        stopping.set()  # the host aborts while the judge is refusing
+        return JudgeSay(status=429, retry_after="30")
+
+    judge = StubJudge(script=script)
+    breaker = rc.Breaker()
+    phase = _judge_phase(orch, judge.transport, should_stop=stopping.is_set, breaker=breaker)
+    assert _judge_card(phase, orch, arms) == {"judged": 0, "skipped": 0, "failed": 0}
+    assert len(judge.calls) == 1, "no attempt after the stop"
+    assert _written(rs, arms) == [] and list(rs.flags()) == []
+    assert breaker.tripped is None
+
+    resumed = _judge_card(_judge_phase(orch, StubJudge().transport), orch, arms)
+    assert resumed["judged"] == len(_schedule_order(rs, orch, arms)) and resumed["failed"] == 0
+
+
+def test_a_failing_judge_is_asked_as_often_as_the_policy_says_and_then_stored_as_failed(
+    tmp_path: Path, judge_clock: Any
+) -> None:
+    rs, orch, arms = _generated(tmp_path, seeded=0)
+    judge = StubJudge(script=_plan({0: JudgeSay(status=503)}, default=JudgeSay()))
+    counts = _judge_card(_judge_phase(orch, judge.transport), orch, arms)
+    assert counts["failed"] == 1
+    policy = RetryPolicy()
+    # Waited in short steps, so that a stop is noticed; the sum is what the policy says.
+    patience = sum(policy.backoff_s(n) for n in range(policy.max_retries))
+    assert sum(judge_clock.waits) == pytest.approx(patience)
+    assert len(judge.calls) == len(_schedule_order(rs, orch, arms)) + policy.max_retries
+    assert _written(rs, arms)[0].status == "failed"
 
 
 HUGE_JSON = '{"score": 1' + "0" * 400 + "}"

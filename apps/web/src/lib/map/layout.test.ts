@@ -1,4 +1,4 @@
-import { studyOneTemplate } from "../config-store";
+import { studyTemplate } from "../config-store";
 import { STATIONS, visible, type StudyGraph } from "./graph";
 import {
   COLUMN_W, GAP, GHOST_H, HEADER_GAP, HEADER_H, LANE_GAP, LANE_LABEL_H, NODE_SIZE, OPEN_SIZE, STATION_X, layoutGraph, sizeOf,
@@ -126,8 +126,8 @@ describe("map layout: constants", () => {
   });
 });
 
-describe("map layout: the Study 1 template", () => {
-  const { graph } = build(studyOneTemplate());
+describe("map layout: the template", () => {
+  const { graph } = build(studyTemplate());
   const layout = layoutGraph(graph);
 
   it("is sound at every tier, folded and unfolded", () => {
@@ -166,14 +166,14 @@ describe("map layout: the Study 1 template", () => {
     const outcomes = ["experience_claim_rate", "semantic_entropy", "vendi_embed", "told_main_effect"].map((name) => box(open, `endpoint:self_referential_probe/${name}`));
     expect(outcomes.map((item) => item.y - card.y)).toEqual([0, 72, 144, 216]);
     // The next row starts under the taller of the eval and its outcomes.
-    expect(box(open, "group:tier1").y).toBe(card.y + 4 * 56 + 3 * GAP + GAP);
-    expect(box(layout, "group:tier1").y).toBe(box(layout, "card:self_referential_probe").y + 96 + GAP);
+    expect(box(open, "group:capabilities").y).toBe(card.y + 4 * 56 + 3 * GAP + GAP);
+    expect(box(layout, "group:capabilities").y).toBe(box(layout, "card:self_referential_probe").y + 96 + GAP);
   });
 
   it("gives the same numbers for the same input", () => {
     for (const tier of TIERS) {
       for (const expanded of [NONE, new Set(["tier0", `deck:${LANE}`]), new Set(expandableIds(graph))]) {
-        const again = layoutGraph(build(structuredClone(studyOneTemplate())).graph, new Set(expanded), tier);
+        const again = layoutGraph(build(structuredClone(studyTemplate())).graph, new Set(expanded), tier);
         expect(JSON.stringify(layoutGraph(graph, expanded, tier))).toBe(JSON.stringify(again));
       }
     }
@@ -195,7 +195,7 @@ describe("map layout: the Study 1 template", () => {
 
   it("leads the arrow keys along the flow", () => {
     expect(layout.neighbors["study"]).toMatchObject({ right: "arm:qrng_unsupervised" });
-    expect(layout.neighbors["card:self_referential_probe"]).toMatchObject({ right: "endpoint:self_referential_probe/experience_claim_rate", up: "card:tier0_mmd_hamming", down: "group:tier1" });
+    expect(layout.neighbors["card:self_referential_probe"]).toMatchObject({ right: "endpoint:self_referential_probe/experience_claim_rate", up: "card:tier0_mmd_hamming", down: "group:capabilities" });
     expect(layout.neighbors["test:H1"]).toMatchObject({ down: "test:H2", right: `gate:neg:${LANE}` });
     expect(layout.neighbors["verdict:H2"]).toMatchObject({ up: "verdict:H1", down: "verdict:H3" });
   });
@@ -203,9 +203,9 @@ describe("map layout: the Study 1 template", () => {
 
 describe("map layout: what the story zoom draws", () => {
   it("does not grow with the evals that are unfolded, which the story leaves out", () => {
-    const { graph } = build(studyOneTemplate());
+    const { graph } = build(studyTemplate());
     const folded = layoutGraph(graph);
-    const unfolded = layoutGraph(graph, new Set(["group:tier1", "group:tier4"]));
+    const unfolded = layoutGraph(graph, new Set(["group:capabilities", "group:alignment", "group:awareness", "group:creativity", "group:experimental"]));
     expect(unfolded.bounds.h).toBeGreaterThan(folded.bounds.h * 2);
     expect(unfolded.storyBounds).toEqual(folded.storyBounds);
     expect(folded.storyBounds.y).toBe(-(HEADER_H + HEADER_GAP));
@@ -260,7 +260,7 @@ describe("map layout: every study of the design fixture", () => {
   });
 
   it("lays out a study with no arm and no eval", () => {
-    const config = structuredClone(studyOneTemplate());
+    const config = structuredClone(studyTemplate());
     config.arms = [];
     config.cards = [];
     // The design still names three evals; they are drawn as placeholders above the invitation.
@@ -280,7 +280,7 @@ describe("map layout: every study of the design fixture", () => {
 
 describe("map layout: unfolding a node", () => {
   const cases = [
-    ["template", build(studyOneTemplate()).graph] as const,
+    ["template", build(studyTemplate()).graph] as const,
     ...["study1_legacy", "two_cells", "equivalence_claim", "draft_not_eligible", "too_many_tests"].map((name) => [name, build(fixtureCase(name).config).graph] as const),
   ];
 
@@ -326,7 +326,7 @@ describe("map layout: unfolding a node", () => {
   });
 
   it("puts what was folded back exactly where it was", () => {
-    const { graph } = build(studyOneTemplate());
+    const { graph } = build(studyTemplate());
     const before = layoutGraph(graph);
     layoutGraph(graph, new Set(expandableIds(graph)));
     expect(layoutGraph(graph)).toEqual(before);

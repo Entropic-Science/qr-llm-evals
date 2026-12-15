@@ -5,13 +5,18 @@
     <root>/
     ├── index.sqlite                      the SQLite index (rebuildable; never exported)
     ├── _quarantine/<date>/…              invalidated artifacts, moved never deleted
+    ├── _cache/bundles/<study_id>/…       built bundles (derived; rebuilt when a study changes)
     └── studies/<study_id>/
         ├── study.json · prereg.md · prereg.sha256 · expectations.md · LICENSE-data · README.md
         └── runs/<run_id>/
-            ├── run.json · readiness.json · taints.jsonl
+            ├── run.json · readiness.json · readiness_log.jsonl · taints.jsonl
             ├── flags.jsonl                    what the result checks flagged; never an exclusion
             ├── run-order.json                 designed studies: the full runs before this one
-            ├── arms/<arm_id>/cards/<card_id>/{generations.jsonl, tier0.jsonl, judge/, scores/, inspect/}
+            ├── arms/<arm_id>/cards/<card_id>/{generations.jsonl, tier0.jsonl.zst, judge/, scores/, inspect/}
+            │       │   tier0.jsonl.zst: the token records, JSON lines in zstd frames (store/frames.py);
+            │       │   a run made before December 2026 has a plain tier0.jsonl instead, or both
+            │       └── set_aside/{generations.jsonl, tier0.jsonl.zst}   replies the fallback rule set
+            │           aside; kept, and read by no analysis except the report that counts them
             ├── sessions/<session_id>.json · questionnaires.jsonl · observers.jsonl
             └── analysis/<analysis_id>/{plan.json, tables/, figures/, narrative.md, manifest.json}
 
@@ -25,9 +30,19 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from qr_llm_evals.cards.result_checks import FALLBACK_SET_ASIDE_DIR
+
 INDEX_DB_NAME = "index.sqlite"
 STUDIES_DIR = "studies"
 QUARANTINE_DIR = "_quarantine"
+CACHE_DIR = "_cache"
+#: The token records of an arm's eval: JSON lines in zstd frames (``store/frames.py``),
+#: and the plain file of a run made before the frames. A reader looks for both.
+TOKEN_FRAMES_NAME = "tier0.jsonl.zst"  # nosec B105 - a file name
+TOKEN_ROWS_NAME = "tier0.jsonl"  # nosec B105 - a file name
+TOKEN_FILE_NAMES = (TOKEN_ROWS_NAME, TOKEN_FRAMES_NAME)
+#: Under an arm and card folder: the replies the fallback rule set aside.
+SET_ASIDE_DIR = FALLBACK_SET_ASIDE_DIR
 
 _SEGMENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
@@ -50,8 +65,32 @@ class ArmCardDir:
         return self.path / "generations.jsonl"
 
     @property
+    def tier0_frames(self) -> Path:
+        """The token records: JSON lines in zstd frames (``store/frames.py``). Written here."""
+        return self.path / TOKEN_FRAMES_NAME
+
+    @property
     def tier0_jsonl(self) -> Path:
-        return self.path / "tier0.jsonl"
+        """The plain token records of a run made before the frames. Read, never written."""
+        return self.path / TOKEN_ROWS_NAME
+
+    @property
+    def set_aside_dir(self) -> Path:
+        """Replies the fallback rule set aside, with their token records.
+
+        They are kept in files of their own, so that every reader of
+        ``generations.jsonl`` and of the token records finds one reply for a
+        sample without having to know about attempts.
+        """
+        return self.path / SET_ASIDE_DIR
+
+    @property
+    def set_aside_generations_jsonl(self) -> Path:
+        return self.set_aside_dir / "generations.jsonl"
+
+    @property
+    def set_aside_tier0_frames(self) -> Path:
+        return self.set_aside_dir / TOKEN_FRAMES_NAME
 
     @property
     def judge_dir(self) -> Path:
@@ -88,6 +127,11 @@ class RunDir:
     @property
     def readiness_json(self) -> Path:
         return self.path / "readiness.json"
+
+    @property
+    def readiness_log_jsonl(self) -> Path:
+        """Every readiness check made for the run, also one that refused the start."""
+        return self.path / "readiness_log.jsonl"
 
     @property
     def request_settings_json(self) -> Path:
@@ -173,6 +217,11 @@ class StudyDir:
         return self.path / "LICENSE-data"
 
     @property
+    def registration_md(self) -> Path:
+        """The registration text of a study with a decision module, written at its freeze."""
+        return self.path / "registration.md"
+
+    @property
     def readme_md(self) -> Path:
         return self.path / "README.md"
 
@@ -207,6 +256,11 @@ class DataRoot:
     def quarantine_dir(self) -> Path:
         return self.path / QUARANTINE_DIR
 
+    @property
+    def bundle_cache_dir(self) -> Path:
+        """Built bundles, outside ``studies/`` so that no bundle holds one."""
+        return self.path / CACHE_DIR / "bundles"
+
     def study(self, study_id: str) -> StudyDir:
         return StudyDir(self.studies_dir / safe_segment(study_id, what="study_id"))
 
@@ -225,8 +279,10 @@ class DataRoot:
 
 
 __all__ = [
+    "CACHE_DIR",
     "INDEX_DB_NAME",
     "QUARANTINE_DIR",
+    "SET_ASIDE_DIR",
     "STUDIES_DIR",
     "ArmCardDir",
     "DataRoot",

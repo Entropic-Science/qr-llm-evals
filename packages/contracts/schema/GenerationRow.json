@@ -201,6 +201,21 @@
           "default": null,
           "description": "The distinct cards or controls that served the sample's tokens, in order of first use, from the engine's token log. Absent when the log names none.",
           "title": "Entropy Devices"
+        },
+        "fallback_share": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The share of the reply's tokens that were not drawn from the arm's entropy source, from the reply's own token records: `engine_fallback_delta` over the number of those records. Absent when every token was drawn from the source, when the reply has no token records of the engine, and on rows written before the fallback rule.",
+          "title": "Fallback Share"
         }
       },
       "required": [
@@ -446,7 +461,63 @@
         }
       ],
       "default": null,
-      "description": "The freezes of the reply, from the freeze rows of its token log. Absent when there was none."
+      "description": "No longer written: qr-sampler's freeze of research replies is archived. On a row of an earlier run, the freezes of the reply from the freeze rows of its token log. Read so that such a row still loads."
+    },
+    "resumes": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "How often the engine preempted the reply and added it again (the resume rows of its token log): its KV cache ran out. The tokens are kept and the sampler state was rebuilt. Counted, never a rule. Absent when there was none.",
+      "title": "Resumes"
+    },
+    "card_wait_ms": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "No longer written. On a row of a run under schedule version 1: milliseconds the reply, or its wave of a matched set, stood in line for a free card of the entropy server, when at most two replies of quantum arms were in flight. Since version 2 no reply waits for a card and no row carries the field.",
+      "title": "Card Wait Ms"
+    },
+    "attempt": {
+      "anyOf": [
+        {
+          "maximum": 3,
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Which of the sample's completed replies this is, counted from 1, under the fallback rule (cards/result_checks/). Written on every reply that was set aside and on a reply generated in place of one; absent on a sample's first reply that was kept, and on every row written before the rule.",
+      "title": "Attempt"
+    },
+    "set_aside": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "True on a reply the fallback rule set aside: more than the rule's share of its tokens were not drawn from the arm's source, and the sample was generated again on its arm. Such a row is a line of set_aside/generations.jsonl, never of generations.jsonl, and is in no analysis. Absent on every other row.",
+      "title": "Set Aside"
     }
   },
   "required": [

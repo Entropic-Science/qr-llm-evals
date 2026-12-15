@@ -169,7 +169,7 @@ function MoreMenu() {
         {canSaveAs ? null : <small>This browser saves a study file as a download; it decides where the file goes.</small>}
       </li>
       <li role="none">
-        <button type="button" role="menuitem" onClick={() => { close(true); startFromTemplate(); }}>Start from Study 1 template</button>
+        <button type="button" role="menuitem" onClick={() => { close(true); startFromTemplate(); }}>Start from the template</button>
       </li>
       <li role="none">
         <button type="button" role="menuitem" disabled={share === null} onClick={() => void copyShareLink()}>Copy share link</button>

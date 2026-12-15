@@ -16,7 +16,13 @@ Invariants enforced here (AGENTS.md invariant 1):
   the QRNG arm and the seeded arm could sample through different pipelines,
   and a token could draw another number of bytes than the study states. The
   draw size belongs to the study (:func:`sample_count`): the block's
-  ``draw_bytes`` (4,800 by default), and 10,000 for a study without the block.
+  ``draw_bytes`` (25,600 by default), and 10,000 for a study without the block.
+* **A study with a conditioning block pins the byte's standard deviation**
+  (``qr_population_std``, :data:`UNIFORM_BYTE_STD`), the value of one uniform
+  byte. The engine's default was 0.39% too small until December 2026, and a
+  default can change again: the pin makes the amplifier the registered one on
+  any engine. A study without the block sends no such key and keeps its bytes
+  (:func:`byte_std`).
 * **The sampling pins belong to the study too** (:func:`sampling_pins`):
   ``creative`` carries the top-p guard (:data:`CREATIVE_GUARD`) only in a study
   without the block; a study with the block samples ``creative`` without a cut.
@@ -36,7 +42,8 @@ Invariants enforced here (AGENTS.md invariant 1):
   ``qr_bias_epsilon`` hook (DEP-2), so a ``prng_epsilon`` arm shifts the
   z-score amplifier's reference mean instead (:func:`bent_population_mean`):
   every ``u`` becomes ``Φ(z + ε)``, as if the bytes averaged ``ε`` standard
-  errors above 127.5. Same bytes, same amplifier, same selector.
+  errors above 127.5. Same bytes, same amplifier, same selector. The standard
+  error is the one the study's own amplifier has (:func:`sample_mean_se`).
 * **Greedy consults no randomness.** On qr lanes ``qr_fixed_temperature: 0``
   is *not* greedy (the one-hot force ignores vLLM ``temperature``); greedy is
   ``qr_bypass: true`` + ``temperature: 0`` and is refused on ``source=qrng``.
@@ -47,14 +54,13 @@ compared live by ``backend/tests/test_envelope.py`` (``@pytest.mark.live``).
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
 from qr_llm_evals.config import DEFAULT_TOP_LOGPROBS, MAX_TOP_LOGPROBS
+from qr_llm_evals.hashing import canonical_json, sha256_hex
 from qr_llm_evals.models.providers import UNKNOWN_PROFILE, ProviderProfile
 from qr_llm_evals.models.schema import (
     CONDITIONED_SOURCES,
@@ -89,12 +95,22 @@ DETERMINISTIC_ENVELOPE: Final[dict[str, Any]] = {
     "qr_zscore_calibration_samples": 0,
 }
 
-#: SOURCE: qr-sampler ``src/qr_sampler/config/model.py`` defaults
-#: (``population_mean``, ``population_std``): the z-score amplifier's
-#: reference mean and standard deviation of one byte. The harness sends the
-#: reference mean only to bend an epsilon arm.
+#: SOURCE: qr-sampler ``src/qr_sampler/config/model.py`` ``UNIFORM_BYTE_MEAN``:
+#: the z-score amplifier's reference mean, the mean of one uniform byte. The
+#: harness sends a reference mean only to bend an epsilon arm.
 POPULATION_MEAN: Final[float] = 127.5
-POPULATION_STD: Final[float] = 73.61215932167728
+#: SOURCE: qr-sampler ``config/model.py`` ``UNIFORM_BYTE_STD``: the standard
+#: deviation of one byte drawn uniformly from 0..255, ``sqrt((256**2 - 1) / 12)``.
+#: A study with a conditioning block pins it on every arm. The digits are
+#: qr-sampler's, so the pin equals the engine's default and a raw arm with a
+#: server reference, which may not move the baseline, still accepts it.
+UNIFORM_BYTE_STD: Final[float] = 73.90027063549903
+#: ``255 / sqrt(12)``, the standard deviation of a continuous uniform on
+#: [0, 255]: qr-sampler's default until December 2026, and so what every study
+#: without a conditioning block was sampled with. Such a study sends no
+#: standard deviation; the harness bends its epsilon arm with this value, as it
+#: always did. It is 0.39% too small for a byte.
+LEGACY_BYTE_STD: Final[float] = 73.61215932167728
 #: Bytes drawn per token by a study without a conditioning block (it keeps its
 #: bytes, AGENTS.md invariant 9).
 LEGACY_SAMPLE_COUNT: Final[int] = 10_000
@@ -108,9 +124,31 @@ def sample_count(conditioning: Conditioning | None) -> int:
     return LEGACY_SAMPLE_COUNT if conditioning is None else conditioning.draw_bytes
 
 
-def sample_mean_se(count: int) -> float:
-    """Standard error of one token's byte mean at ``count`` bytes, ``POPULATION_STD / sqrt(count)``."""
-    return POPULATION_STD / math.sqrt(count)
+def byte_std(conditioning: Conditioning | None) -> float:
+    """The standard deviation of one byte the amplifier of such a study compares with.
+
+    :data:`UNIFORM_BYTE_STD` for a study with a conditioning block, which pins
+    it; :data:`LEGACY_BYTE_STD` for a study without the block, which sends none.
+    """
+    return LEGACY_BYTE_STD if conditioning is None else UNIFORM_BYTE_STD
+
+
+def sample_mean_se(conditioning: Conditioning | None) -> float:
+    """Standard error of one token's byte mean in a study with this conditioning.
+
+    ``byte_std / sqrt(sample_count)``, both the study's own.
+    """
+    return byte_std(conditioning) / math.sqrt(sample_count(conditioning))
+
+
+def envelope_se(envelope: Mapping[str, Any]) -> float:
+    """The standard error the amplifier has under ``envelope``, read from its pins.
+
+    The inverse of what :func:`build_envelope` wrote: an envelope without
+    ``qr_population_std`` is a study's without a conditioning block.
+    """
+    std = float(envelope.get("qr_population_std", LEGACY_BYTE_STD))
+    return std / math.sqrt(int(envelope["qr_sample_count"]))
 
 
 def amplifier_pins(conditioning: Conditioning | None) -> dict[str, Any]:
@@ -118,20 +156,26 @@ def amplifier_pins(conditioning: Conditioning | None) -> dict[str, Any]:
 
     Including the QRNG arm, so all arms share one pipeline up to the source
     and :func:`bent_population_mean` bends by the standard error the engine
-    really has.
+    really has. A study with a conditioning block also pins the byte's
+    standard deviation (:data:`UNIFORM_BYTE_STD`).
     """
-    return {**DETERMINISTIC_ENVELOPE, "qr_sample_count": sample_count(conditioning)}
+    pins = {**DETERMINISTIC_ENVELOPE, "qr_sample_count": sample_count(conditioning)}
+    if conditioning is not None:
+        pins["qr_population_std"] = UNIFORM_BYTE_STD
+    return pins
 
 
-def bent_population_mean(epsilon: float, count: int) -> float:
-    """Reference mean that turns every ``u = Φ(z)`` into ``Φ(z + epsilon)`` at a draw of ``count`` bytes.
+def bent_population_mean(epsilon: float, conditioning: Conditioning | None) -> float:
+    """Reference mean that turns every ``u = Φ(z)`` into ``Φ(z + epsilon)`` in such a study.
 
     The amplifier computes ``z = (M − μ0) / SE``; lowering ``μ0`` by
     ``epsilon · SE`` adds ``epsilon`` to every ``z``. The bend is meaning-blind
     and identical for every token, which is what a biased device would do. It
     is defined in standard errors, so it means the same at every draw size.
+    ``SE`` is the study's (:func:`sample_mean_se`): its draw size, and the
+    standard deviation its amplifier compares with.
     """
-    return POPULATION_MEAN - float(epsilon) * sample_mean_se(count)
+    return POPULATION_MEAN - float(epsilon) * sample_mean_se(conditioning)
 
 
 #: SOURCE: qr-llm-research ``client/qr_args.py`` ``REFUSED_QR_KEYS`` /
@@ -369,11 +413,21 @@ def validate_overrides(overrides: Mapping[str, Any] | None) -> dict[str, Any]:
     return out
 
 
-def request_seed(arm: Arm, ctx: SampleContext) -> int | None:
-    """The derived per-request seed for seeded arms, else ``None`` (D-6)."""
+def request_seed(
+    arm: Arm, ctx: SampleContext, conditioning: Conditioning | None = None
+) -> int | None:
+    """The derived per-request seed for seeded arms, else ``None`` (D-6).
+
+    In a study with a ``conditioning`` block the told condition of the sample
+    is part of the key, so the told cells of a prompt are separate draws on a
+    seeded arm as they are on the quantum arm (``models/seeds.py``). A sample
+    without a told condition, and every sample of a study without the block,
+    keeps the key of four fields.
+    """
     if arm.study_seed is None:
         return None
-    return derive_seed(arm.study_seed, ctx.card_id, ctx.prompt_id, ctx.epoch)
+    told = ctx.told_condition if conditioning is not None else None
+    return derive_seed(arm.study_seed, ctx.card_id, ctx.prompt_id, ctx.epoch, told or None)
 
 
 def build_envelope(
@@ -385,9 +439,10 @@ def build_envelope(
 ) -> dict[str, Any]:
     """The ``vllm_xargs`` dict for one generation on a qr-llm target.
 
-    Key order is fixed (source, preset, sampling pins, seed, amplifier pins
-    ending with the draw size, bent reference mean, conditioning, card
-    overrides) so the JSON bytes are reproducible; tests pin them.
+    Key order is fixed (source, preset, sampling pins, seed, the amplifier
+    triple, the draw size, the byte's standard deviation in a study with a
+    conditioning block, bent reference mean, conditioning, card overrides) so
+    the JSON bytes are reproducible; tests pin them.
     ``conditioning`` is the study's (:func:`conditioning_xargs`).
     """
     if arm.source == "provider":
@@ -405,7 +460,7 @@ def build_envelope(
     envelope: dict[str, Any] = {"qr_entropy_source_type": SOURCE_TYPES[arm.source]}
     envelope["qr_preset"] = preset
     envelope.update(pins)
-    seed = request_seed(arm, ctx)
+    seed = request_seed(arm, ctx, conditioning)
     if seed is not None:
         envelope["qr_seed"] = seed
     envelope.update(amplifier_pins(conditioning))
@@ -413,7 +468,7 @@ def build_envelope(
         # The engine has no epsilon hook (DEP-2); the bend is the amplifier's reference
         # mean, a per-request field. The arm stays `unavailable` until readiness sees it accepted.
         envelope["qr_population_mean"] = bent_population_mean(
-            float(arm.epsilon or 0.0), sample_count(conditioning)
+            float(arm.epsilon or 0.0), conditioning
         )
     envelope.update(conditioning_xargs(arm, conditioning))
     envelope.update(extra)
@@ -430,6 +485,23 @@ def token_log_xargs(request_id: str) -> dict[str, Any]:
     is what the pre-registration and the provenance record pin.
     """
     return {"qr_token_log": True, "qr_request_id": request_id}  # nosec B105 - flags, no secret
+
+
+def attempt_request_id(sample_ref: str, attempt: int, *, run_id: str) -> str:
+    """The request id of a sample's ``attempt``-th completed reply, counted from 1.
+
+    ``<run_id>:<sample_ref>`` for the first. The engine names the reply's token
+    log after it, so no run reads a log another run left under the same sample
+    ref (two studies share arm ids, and old logs are never cleaned; AUDIT-2
+    A2-010). A reply generated in place of one the fallback rule set aside gets
+    ``@`` and its number: its token log is a file of its own, so the records of
+    the reply before stay where they are, and the harness cannot take them for
+    this reply's. The join key of the stored rows is the sample ref alone.
+    """
+    if attempt < 1:
+        raise ValueError(f"attempt must be >= 1, got {attempt}")
+    ref = sample_ref if attempt == 1 else f"{sample_ref}@{attempt}"
+    return f"{run_id}:{ref}"
 
 
 def reply_id_xargs(request_id: str) -> dict[str, Any]:
@@ -459,12 +531,12 @@ def request_class_xargs(request_class: str) -> dict[str, Any]:
 
 def envelope_json(envelope: Mapping[str, Any]) -> str:
     """Canonical bytes (sorted keys, no whitespace) — what :func:`envelope_hash` hashes."""
-    return json.dumps(dict(envelope), sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return canonical_json(dict(envelope), ensure_ascii=True)
 
 
 def envelope_hash(envelope: Mapping[str, Any]) -> str:
     """``sha256(envelope_json)``; stored in ``Provenance.envelope_hash``."""
-    return hashlib.sha256(envelope_json(envelope).encode("utf-8")).hexdigest()
+    return sha256_hex(envelope_json(envelope))
 
 
 def pipeline_signature(envelope: Mapping[str, Any]) -> dict[str, Any]:
@@ -507,7 +579,7 @@ def _provider_sampling(
     for key, value in provider_sampling(arm.sampling, conditioning).items():
         if profile.accepts(key):
             body[key] = value
-    seed = request_seed(arm, ctx)
+    seed = request_seed(arm, ctx, conditioning)
     if seed is not None and profile.accepts("seed"):
         body["seed"] = seed
     if profile.wants_logprobs:
@@ -531,6 +603,7 @@ def build_request_body(
     token_log: bool = False,
     conditioning: Conditioning | None = None,
     request_class: str = "research",
+    request_id: str | None = None,
 ) -> dict[str, Any]:
     """The full chat-completions body (spec §2.2 common body).
 
@@ -544,6 +617,11 @@ def build_request_body(
     (:func:`token_log_xargs`); a greedy arm bypasses the sampler and has none.
     ``request_class`` goes to every qr-llm request (:func:`request_class_xargs`):
     ``research`` unless a person watches the sample.
+    ``request_id`` replaces the sample's join key as the id of the request, of
+    its token log and of the reply at the entropy server: a sample that is
+    generated again in one run sends another id each time
+    (:func:`attempt_request_id`), so no reply is read from the log of an
+    earlier one. It is a log argument and changes neither the envelope nor a seed.
     """
     if arm.model != model.id:
         raise EnvelopeError(f"arm {arm.id!r} targets {arm.model!r}, got model {model.id!r}")
@@ -561,22 +639,23 @@ def build_request_body(
         if arm.source == "provider":
             raise EnvelopeError(f"arm {arm.id!r}: source 'provider' is not a qr-llm source")
         envelope = build_envelope(arm, ctx, overrides, conditioning=conditioning)
+        sent_id = request_id if request_id is not None else ctx.sample_ref(arm.id)
         if arm.sampling == "greedy":
             body["temperature"] = 0.0
         if token_log and arm.sampling != "greedy":
-            envelope = {**envelope, **token_log_xargs(ctx.sample_ref(arm.id))}
+            envelope = {**envelope, **token_log_xargs(sent_id)}
         else:
             # The reply's identity (spec 6.1): the entropy server keeps one card
             # per reply by it. Like the log flag it is not configuration, so it
             # stays outside the envelope and every hash.
-            envelope = {**envelope, **reply_id_xargs(ctx.sample_ref(arm.id))}
+            envelope = {**envelope, **reply_id_xargs(sent_id)}
         envelope = {**envelope, **request_class_xargs(request_class)}
         body.update(
             {
                 "logprobs": True,
                 "top_logprobs": depth,
                 "chat_template_kwargs": {"enable_thinking": ctx.thinking},
-                "request_id": ctx.sample_ref(arm.id),
+                "request_id": sent_id,
                 "vllm_xargs": envelope,
                 "priority": priority,
             }
@@ -597,10 +676,10 @@ __all__ = [
     "DETERMINISTIC_ENVELOPE",
     "EQUIVALENCE_KEYS",
     "GREEDY_QRNG_REASON",
+    "LEGACY_BYTE_STD",
     "LEGACY_SAMPLE_COUNT",
     "MAX_TOP_LOGPROBS",
     "POPULATION_MEAN",
-    "POPULATION_STD",
     "PROVIDER_SAMPLING",
     "REQUEST_CLASSES",
     "REFUSED_QR_KEYS",
@@ -610,16 +689,20 @@ __all__ = [
     "SOURCE_TYPES",
     "STANDARD_SAMPLE_COUNT",
     "TOP_LOGPROBS",
+    "UNIFORM_BYTE_STD",
     "EnvelopeError",
     "SampleContext",
     "amplifier_pins",
+    "attempt_request_id",
     "bent_population_mean",
     "build_envelope",
     "build_request_body",
+    "byte_std",
     "check_top_logprobs",
     "conditioning_xargs",
     "envelope_hash",
     "envelope_json",
+    "envelope_se",
     "equivalence_violations",
     "on_raw_path",
     "request_class_xargs",

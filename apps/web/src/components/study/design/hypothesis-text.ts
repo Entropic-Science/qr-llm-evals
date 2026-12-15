@@ -80,23 +80,11 @@ export const RATING_IS_NOT_A_VERDICT = "A rating is not a verdict and changes no
 /** The power every sample size is rated at, as the page prints it. */
 export const POWER_TEXT = percent(POWER);
 
-/** Whether the hypothesis has fewer prompts than its seed-against-seed control is asked for (`control_floor`). */
-function belowControlFloor(size: SampleSize): boolean {
-  const floor = size.control_floor ?? null;
-  return floor !== null && size.n < floor;
-}
-
-/** What too few prompts for the control mean, in the pre-registration's words (`_detectable`). */
-function controlFloorWords(size: SampleSize): string {
-  return `with ${size.n} prompts it is not certain that the seed-against-seed control can fail, so the analysis does not count it as passed and the hypothesis can only resolve to invalid. At least ${size.control_floor ?? 0} prompts are needed.`;
-}
-
 /** The smallest difference the planned prompts detect at the rated power, as a sentence. */
 export function detectableWords(hypothesis: Pick<HypothesisPlan, "margin" | "sample_size">): string {
   const size = hypothesis.sample_size;
   if (size.basis === "no_closed_form") return NO_CLOSED_FORM;
   if (size.n < size.n_floor) return `None: ${size.n} prompts cannot reach significance at any effect size. At least ${size.n_floor} are needed.`;
-  if (belowControlFloor(size)) return `None: ${controlFloorWords(size)}`;
   if (size.mde_raw !== null && size.power_at_margin !== null && hypothesis.margin !== null) {
     return `${size.mde_raw.toFixed(3)} in the units of the outcome; ${percent(size.power_at_margin, 1)} power for a difference as large as the margin ±${formatG(hypothesis.margin)}.`;
   }
@@ -109,7 +97,6 @@ export function sampleSizeWords(hypothesis: Pick<HypothesisPlan, "margin" | "sam
   const size = hypothesis.sample_size;
   if (size.basis === "no_closed_form") return NO_CLOSED_FORM;
   if (size.n < size.n_floor) return `${size.n} prompts cannot reach significance at any effect size. At least ${size.n_floor} are needed.`;
-  if (belowControlFloor(size)) { const words = controlFloorWords(size); return words.charAt(0).toUpperCase() + words.slice(1); }
   if (size.mde_raw !== null && size.power_at_margin !== null && hypothesis.margin !== null) {
     return `${size.n} prompts detect a difference of ${size.mde_raw.toFixed(3)} or more with ${POWER_TEXT} power. A difference as large as the margin ±${formatG(hypothesis.margin)} is detected with ${percent(size.power_at_margin, 1)} power.`;
   }

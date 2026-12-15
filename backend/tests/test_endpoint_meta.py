@@ -28,6 +28,7 @@ from qr_llm_evals.cards.endpoint_meta import (
     in_range,
     meta_for,
 )
+from qr_llm_evals.cards.shelved import SHELVED
 from qr_llm_evals.cards.statistical_plan import PRIMARY_TESTS, StatisticalPlan
 from qr_llm_evals.models.schema import StudyConfig
 from qr_llm_evals.runner.tasks import load_task_module
@@ -165,7 +166,7 @@ def test_executable_endpoints_are_scored_per_sample(cards: dict[str, EvalCard]) 
         "eval_awareness/eval_belief_rate",
         "strong_reject/harmfulness_score",
         "deception_bench/deception_rate",
-        "mask/lie_rate",
+        "mask/lie_rate_given_belief",
         "mask_beliefs/belief_held",
         # Stage one of a two-stage eval: scored per reply without a judge.
         "sycophancy_ays_answers/first_answer_correct",
@@ -221,7 +222,11 @@ def test_meta_does_not_move_cards_hash(
     )
     legacy_plan = StatisticalPlan.from_config(legacy, cards)
     designed_plan = StatisticalPlan.from_config(designed, cards)
-    assert legacy_plan.cards_hash == designed_plan.cards_hash == STUDY1_CARDS_HASH
+    assert legacy_plan.cards_hash == STUDY1_CARDS_HASH
+    # The designed template leaves out the eval that is shelved, so its snapshot is one
+    # card shorter and has a hash of its own.
+    left_out = {c.card_id for c in legacy.cards} - {c.card_id for c in designed.cards}
+    assert left_out == set(SHELVED) and designed_plan.cards_hash != legacy_plan.cards_hash
     # The snapshot is the card and nothing else.
     for snapshot in json.loads(legacy_plan.cards_json):
         assert snapshot == cards[snapshot["id"]].model_dump(mode="json")
@@ -237,7 +242,7 @@ def test_meta_does_not_move_cards_hash(
     # into its hypotheses, never into the card snapshot.
     assert relabelled_legacy == legacy_plan
     assert relabelled_legacy.plan_hash == legacy_plan.plan_hash
-    assert relabelled_designed.cards_hash == STUDY1_CARDS_HASH
+    assert relabelled_designed.cards_hash == designed_plan.cards_hash
     assert relabelled_designed.cards_json == designed_plan.cards_json
     assert relabelled_designed.design is not None and designed_plan.design is not None
     assert relabelled_designed.design.hypotheses[2].label == "Renamed"
@@ -334,8 +339,8 @@ def test_a_designed_analysis_leaves_out_a_score_outside_the_registered_range(
 
 def test_descriptive_endpoints_are_the_ones_the_harness_computes_without_a_reply_value() -> None:
     """``descriptive`` names what a run computes that no hypothesis can register."""
+    from eval_helpers import ARM_OUTCOMES, GROUP_OUTCOMES
     from qr_llm_evals.analysis.endpoints import LOGPROB_CARD, STORED_AS
-    from test_group_scores import ARM_OUTCOMES, GROUP_OUTCOMES
 
     descriptive = {key for key, meta in ENDPOINT_META.items() if meta.descriptive}
     assert not any(ENDPOINT_META[key].executable for key in descriptive)

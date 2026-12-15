@@ -131,38 +131,6 @@
       "title": "Arm",
       "type": "object"
     },
-    "ArmReadiness": {
-      "additionalProperties": false,
-      "properties": {
-        "available": {
-          "title": "Available",
-          "type": "boolean"
-        },
-        "reason": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Reason"
-        },
-        "resolved_qr_args": {
-          "additionalProperties": true,
-          "description": "The qr_* envelope the engine accepted for this arm.",
-          "title": "Resolved Qr Args",
-          "type": "object"
-        }
-      },
-      "required": [
-        "available"
-      ],
-      "title": "ArmReadiness",
-      "type": "object"
-    },
     "CardOverrides": {
       "additionalProperties": false,
       "description": "Frozen per-card overrides, applied within the card's declared bounds.",
@@ -252,13 +220,13 @@
           "type": "string"
         },
         "discard_bits": {
-          "default": 80,
+          "default": 88,
           "description": "Bits thrown away of each 128-bit block: one of [64, 72, 80, 88, 96, 104, 112, 120].",
           "title": "Discard Bits",
           "type": "integer"
         },
         "draw_bytes": {
-          "default": 4800,
+          "default": 25600,
           "description": "Bytes the amplifier draws per token (qr_sample_count).",
           "minimum": 1,
           "title": "Draw Bytes",
@@ -404,49 +372,6 @@
       "title": "EndpointRef",
       "type": "object"
     },
-    "EntropyHealth": {
-      "additionalProperties": false,
-      "description": "Snapshot of ``GET /health/entropy`` (spec §2.7 step 1).",
-      "properties": {
-        "rpc_ok": {
-          "title": "Rpc Ok",
-          "type": "boolean"
-        },
-        "currently_degraded": {
-          "title": "Currently Degraded",
-          "type": "boolean"
-        },
-        "fallback_count": {
-          "minimum": 0,
-          "title": "Fallback Count",
-          "type": "integer"
-        },
-        "source_type": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Source Type"
-        },
-        "detail": {
-          "additionalProperties": true,
-          "title": "Detail",
-          "type": "object"
-        }
-      },
-      "required": [
-        "rpc_ok",
-        "currently_degraded",
-        "fallback_count"
-      ],
-      "title": "EntropyHealth",
-      "type": "object"
-    },
     "EstimateAssumptions": {
       "additionalProperties": false,
       "description": "Mirror of ``cards.estimates.EstimateAssumptions`` (layer-0 rule forbids the import).",
@@ -493,6 +418,7 @@
         },
         "model": {
           "default": "claude-haiku-5-5",
+          "description": "The exact model id sent with every judge call. A study with a design or a conditioning block must name one that cannot move: a dated snapshot (-YYYYMMDD) or an id the provider publishes as fixed.",
           "minLength": 1,
           "title": "Model",
           "type": "string"
@@ -577,58 +503,6 @@
       "title": "MarginDecl",
       "type": "object"
     },
-    "MissingPrerequisite": {
-      "additionalProperties": false,
-      "description": "One piece an eval needs that this machine does not have.",
-      "properties": {
-        "card": {
-          "description": "The eval that needs it.",
-          "title": "Card",
-          "type": "string"
-        },
-        "kind": {
-          "enum": [
-            "dataset",
-            "operator_file",
-            "nltk_data",
-            "checkpoint",
-            "package",
-            "sandbox"
-          ],
-          "title": "Kind",
-          "type": "string"
-        },
-        "name": {
-          "description": "The asset id, the module name or the socket path.",
-          "title": "Name",
-          "type": "string"
-        },
-        "needed_for": {
-          "description": "prompts: a run stops when it reaches the eval. scores: the eval generates and every score is empty. group_scores: the replies are scored one by one, and the outcomes over several replies wait until the piece is there.",
-          "enum": [
-            "prompts",
-            "scores",
-            "group_scores"
-          ],
-          "title": "Needed For",
-          "type": "string"
-        },
-        "fix": {
-          "description": "What the operator does about it, in one sentence.",
-          "title": "Fix",
-          "type": "string"
-        }
-      },
-      "required": [
-        "card",
-        "kind",
-        "name",
-        "needed_for",
-        "fix"
-      ],
-      "title": "MissingPrerequisite",
-      "type": "object"
-    },
     "ModelRef": {
       "additionalProperties": false,
       "description": "A model the study talks to; ``served_name`` is the exact wire string.",
@@ -701,148 +575,6 @@
         }
       },
       "title": "PilotConfig",
-      "type": "object"
-    },
-    "ReadinessCheck": {
-      "additionalProperties": false,
-      "description": "One check of the entropy server's route, for one arm (spec 9.3).\n\nA check that fails makes its arm unavailable with the same text as reason.",
-      "properties": {
-        "name": {
-          "enum": [
-            "server_control",
-            "same_route_equivalence",
-            "route_test",
-            "raw_reference",
-            "conditioning_applied"
-          ],
-          "title": "Name",
-          "type": "string"
-        },
-        "arm_id": {
-          "maxLength": 64,
-          "minLength": 1,
-          "pattern": "^[a-z0-9_]+$",
-          "title": "Arm Id",
-          "type": "string"
-        },
-        "ok": {
-          "title": "Ok",
-          "type": "boolean"
-        },
-        "detail": {
-          "maxLength": 4000,
-          "title": "Detail",
-          "type": "string"
-        }
-      },
-      "required": [
-        "name",
-        "arm_id",
-        "ok",
-        "detail"
-      ],
-      "title": "ReadinessCheck",
-      "type": "object"
-    },
-    "ReadinessReport": {
-      "additionalProperties": false,
-      "description": "Result of ``POST /api/readiness`` (spec §2.7).",
-      "properties": {
-        "at": {
-          "format": "date-time",
-          "title": "At",
-          "type": "string"
-        },
-        "entropy": {
-          "$ref": "#/$defs/EntropyHealth"
-        },
-        "arms": {
-          "patternProperties": {
-            "^[a-z0-9_]+$": {
-              "$ref": "#/$defs/ArmReadiness"
-            }
-          },
-          "propertyNames": {
-            "maxLength": 64,
-            "minLength": 1
-          },
-          "title": "Arms",
-          "type": "object"
-        },
-        "equivalence_ok": {
-          "description": "All qr-llm arms differ only in entropy source / seed / epsilon.",
-          "title": "Equivalence Ok",
-          "type": "boolean"
-        },
-        "determinism_tier": {
-          "enum": [
-            "none",
-            "sampling_deterministic",
-            "serialized_replay",
-            "load_invariant"
-          ],
-          "title": "Determinism Tier",
-          "type": "string"
-        },
-        "tier0_source": {
-          "enum": [
-            "engine_log",
-            "api_logprobs"
-          ],
-          "title": "Tier0 Source",
-          "type": "string"
-        },
-        "epsilon_supported": {
-          "title": "Epsilon Supported",
-          "type": "boolean"
-        },
-        "measured_tps": {
-          "anyOf": [
-            {
-              "exclusiveMinimum": 0,
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Measured Tps"
-        },
-        "checks": {
-          "description": "Checks of the entropy server's route; absent when the study needs none.",
-          "items": {
-            "$ref": "#/$defs/ReadinessCheck"
-          },
-          "title": "Checks",
-          "type": "array"
-        },
-        "warnings": {
-          "description": "Findings that leave every arm available.",
-          "items": {
-            "type": "string"
-          },
-          "title": "Warnings",
-          "type": "array"
-        },
-        "prerequisites": {
-          "description": "What the selected evals need and this machine does not have: a dataset file, an optional package, the sandbox service. Empty when nothing is missing.",
-          "items": {
-            "$ref": "#/$defs/MissingPrerequisite"
-          },
-          "title": "Prerequisites",
-          "type": "array"
-        }
-      },
-      "required": [
-        "at",
-        "entropy",
-        "equivalence_ok",
-        "determinism_tier",
-        "tier0_source",
-        "epsilon_supported"
-      ],
-      "title": "ReadinessReport",
       "type": "object"
     },
     "SettingsByDisplay": {
@@ -952,6 +684,18 @@
           "default": null,
           "description": "Entropy conditioning of the arms that draw from the entropy server. Absent on studies from before the field (they ran on raw bytes); never serialized as null."
         },
+        "decision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StudyDecision"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The study's own decision report: a module of studies/ and its constants. Absent on a study that has none; never serialized as null."
+        },
         "judge": {
           "$ref": "#/$defs/JudgeSpec"
         },
@@ -1010,9 +754,32 @@
       "title": "StudyConfig",
       "type": "object"
     },
+    "StudyDecision": {
+      "additionalProperties": false,
+      "description": "The decision report a study computes beside the harness's own analysis.\n\n``module`` names a folder of ``studies/`` that holds a ``study_module.py``\n(:mod:`qr_llm_evals.analysis.study_module` says what that file offers).\n``settings`` are the module's constants: the thresholds its decision rules\nuse. They are frozen with the study, so the config hash fixes them, and\nthe module reads them from the frozen study and from nowhere else. The\nharness does not know what they mean; the module checks them when the\nstudy is launched, and a study whose module refuses them is not frozen.",
+      "properties": {
+        "module": {
+          "pattern": "^[a-z][a-z0-9_]{0,63}$",
+          "title": "Module",
+          "type": "string"
+        },
+        "settings": {
+          "additionalProperties": true,
+          "description": "The module's constants, as plain JSON. Checked by the module at launch.",
+          "title": "Settings",
+          "type": "object"
+        }
+      },
+      "required": [
+        "module",
+        "settings"
+      ],
+      "title": "StudyDecision",
+      "type": "object"
+    },
     "StudyDesign": {
       "additionalProperties": false,
-      "description": "What the study claims and tests, declared by the researcher before launch.\n\nWithout this block the analysis plan is the built-in Study 1 plan. With it,\nthe plan is projected from these declarations: the confirmatory endpoints,\nthe significance level, whether the absence of an effect may be claimed, and\nthe biased-sampler level that has to be detected for that claim to stand.\nWhether an endpoint can carry a confirmatory test is a property of its card\nand is checked where the plan is built; this layer cannot see the cards.",
+      "description": "What the study claims and tests, declared by the researcher before launch.\n\nWithout this block the analysis plan is the built-in one: the Study 1 plan,\nand in a study with a ``conditioning`` block that plan with all the quantum\narms of a comparison held against all its controls. With this block,\nthe plan is projected from these declarations: the confirmatory endpoints,\nthe significance level, whether the absence of an effect may be claimed, and\nthe biased-sampler level that has to be detected for that claim to stand.\nWhether an endpoint can carry a confirmatory test is a property of its card\nand is checked where the plan is built; this layer cannot see the cards.",
       "properties": {
         "version": {
           "const": 1,
@@ -1153,16 +920,19 @@
     "config": {
       "$ref": "#/$defs/StudyConfig"
     },
-    "readiness": {
+    "readiness_id": {
       "anyOf": [
         {
-          "$ref": "#/$defs/ReadinessReport"
+          "pattern": "^rdy_[0-9a-f]{32}$",
+          "type": "string"
         },
         {
           "type": "null"
         }
       ],
-      "default": null
+      "default": null,
+      "description": "The report of POST /readiness to launch with: the one the host read and whose pre-registration the host exported. Left out, the server makes a readiness check of its own for this launch. A report is never taken from the request.",
+      "title": "Readiness Id"
     },
     "kind": {
       "default": "full",
@@ -1191,6 +961,7 @@
       "additionalProperties": {
         "anyOf": [
           {
+            "maxLength": 512,
             "type": "string"
           },
           {
@@ -1199,6 +970,13 @@
         ]
       },
       "description": "BYO keys (openai, anthropic, custom); memory only.",
+      "propertyNames": {
+        "enum": [
+          "openai",
+          "anthropic",
+          "custom"
+        ]
+      },
       "title": "Provider Keys",
       "type": "object"
     }

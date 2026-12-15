@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "MyRunsResponse.json",
+  "$defs": {
+    "MyRunView": {
+      "additionalProperties": false,
+      "description": "One run of the signed-in account, for \"Your runs\" on the account page.",
+      "properties": {
+        "run_id": {
+          "title": "Run Id",
+          "type": "string"
+        },
+        "study_id": {
+          "title": "Study Id",
+          "type": "string"
+        },
+        "study_title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "None when the frozen study cannot be read.",
+          "title": "Study Title"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "state": {
+          "title": "State",
+          "type": "string"
+        },
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "withdrawn": {
+          "default": false,
+          "title": "Withdrawn",
+          "type": "boolean"
+        },
+        "open_stops": {
+          "description": "Stops by a check or the watchdog that were not resumed yet.",
+          "minimum": 0,
+          "title": "Open Stops",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "run_id",
+        "study_id",
+        "study_title",
+        "kind",
+        "state",
+        "created_at",
+        "open_stops"
+      ],
+      "title": "MyRunView",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "runs": {
+      "description": "Newest first.",
+      "items": {
+        "$ref": "#/$defs/MyRunView"
+      },
+      "title": "Runs",
+      "type": "array"
+    }
+  },
+  "required": [
+    "runs"
+  ],
+  "title": "MyRunsResponse",
+  "type": "object"
+}

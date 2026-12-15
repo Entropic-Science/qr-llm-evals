@@ -152,17 +152,59 @@ def fetch_dataset(
     raise RuntimeError(f"asset {asset.id} could not be fetched: {last}")
 
 
+#: Files of a checkpoint repository that nothing in the harness loads. The checkpoints
+#: run on PyTorch, through sentence-transformers and transformers; a repository also
+#: publishes its weights for ONNX, OpenVINO, TensorFlow, Flax and Rust, several times
+#: the size of the one format that is read (8.4 GB against 2.4 GB for the three
+#: checkpoints of the catalogue).
+UNUSED_WEIGHTS: tuple[str, ...] = (
+    "onnx/*",
+    "openvino/*",
+    "coreml/*",
+    "*.onnx",
+    "*.h5",
+    "*.msgpack",
+    "*.ot",
+    "*.tflite",
+    "*.mlmodel",
+)
+#: The two PyTorch weight files. The loaders read the first where a repository has it.
+SAFETENSORS_WEIGHTS = "model.safetensors"
+PICKLE_WEIGHTS = "pytorch_model.bin"
+
+
+def skipped_files(repo_files: Iterable[str]) -> list[str]:
+    """Patterns of the files of a checkpoint repository that are not stored.
+
+    ``repo_files`` are the paths of the repository at the pinned revision. The
+    pickled weights are skipped only where the repository also has the
+    safetensors file, which is then the one the loaders read.
+    """
+    patterns = list(UNUSED_WEIGHTS)
+    if SAFETENSORS_WEIGHTS in set(repo_files):
+        patterns.append(PICKLE_WEIGHTS)
+    return patterns
+
+
 def fetch_model(asset: ModelAsset, root: Path) -> str:
-    """Store one checkpoint at its pinned revision."""
+    """Store one checkpoint at its pinned revision, in the format the harness loads."""
     try:
-        from huggingface_hub import snapshot_download  # noqa: PLC0415 - optional dependency
+        from huggingface_hub import (  # noqa: PLC0415 - optional dependency
+            list_repo_files,
+            snapshot_download,
+        )
     except ImportError as error:
         raise RuntimeError(
             f"asset {asset.id} needs huggingface_hub, which comes with the [metrics] extra"
         ) from error
     path = store.model_dir(asset.repo, asset.revision, root=root)
     path.mkdir(parents=True, exist_ok=True)
-    snapshot_download(repo_id=asset.repo, revision=asset.revision, local_dir=str(path))
+    snapshot_download(
+        repo_id=asset.repo,
+        revision=asset.revision,
+        local_dir=str(path),
+        ignore_patterns=skipped_files(list_repo_files(asset.repo, revision=asset.revision)),
+    )
     files = {
         file.relative_to(path).as_posix(): _sha256_file(file)
         for file in sorted(path.rglob("*"))
@@ -221,7 +263,12 @@ def _model_state(asset: ModelAsset, root: Path) -> tuple[State, str]:
 
 def _operator_state(asset: OperatorAsset, root: Path) -> tuple[State, str]:
     path = root / "operator" / Path(*asset.path.split("/"))
-    return ("ok", "") if path.is_file() else ("not placed", str(path))
+    if not path.is_file():
+        return "not placed", str(path)
+    if asset.sha256 is None:
+        return "ok", "no SHA-256 pinned in config/assets.yaml"
+    digest = _sha256_file(path)
+    return ("ok", "") if digest == asset.sha256 else ("corrupt", f"{path} has sha256 {digest}")
 
 
 def verify(catalogue: Catalogue, root: Path, ids: Iterable[str] | None = None) -> list[Report]:
@@ -283,4 +330,13 @@ def fetch(
     return done
 
 
-__all__ = ["Report", "fetch", "fetch_dataset", "fetch_model", "fetch_nltk", "verify"]
+__all__ = [
+    "UNUSED_WEIGHTS",
+    "Report",
+    "fetch",
+    "fetch_dataset",
+    "fetch_model",
+    "fetch_nltk",
+    "skipped_files",
+    "verify",
+]

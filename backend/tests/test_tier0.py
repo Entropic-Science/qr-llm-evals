@@ -4,21 +4,21 @@ shift / seed-vs-seed null, and the T4-l window join."""
 
 from __future__ import annotations
 
-import importlib.util
 import json
+import os
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from types import ModuleType
 
 import numpy as np
 import pytest
 
 from qr_llm_evals.analysis import mmd, stats
-from qr_llm_evals.cards import load_cards
-from qr_llm_evals.tier0 import acquire, availability, endpoints, records
+from qr_llm_evals.cards import availability, load_cards
+from qr_llm_evals.tier0 import acquire, endpoints, records
 from qr_llm_evals.tier0.schema import Tier0Record
+from tier0_helpers import FIXTURES, _load_module, synth
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-FIXTURES = Path(__file__).resolve().parent / "fixtures" / "tier0"
 ENGINE_LOG = FIXTURES / "engine_log.jsonl"
 API_LOGPROBS = json.loads((FIXTURES / "api_logprobs.json").read_text(encoding="utf-8"))
 SAMPLE_REF = API_LOGPROBS["sample_ref"]
@@ -30,17 +30,6 @@ TIER0_CARDS = (
     "tier0_logprob_endpoints",
     "stream_deviation_windows",
 )
-
-
-def _load_module(path: Path, name: str) -> ModuleType:
-    spec = importlib.util.spec_from_file_location(name, path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-synth = _load_module(FIXTURES / "synthetic_sampler.py", "synthetic_sampler")
 
 
 # ── records helpers ─────────────────────────────────────────────────────────
@@ -118,11 +107,13 @@ def test_build_records_engine_log_path_from_fixture() -> None:
     assert first.rank_raw == 0 and last.rank_raw == 5  # raw rank from the API
     assert (first.u, first.cdf_lo, first.cdf_hi) == (0.2677, 0.0, 0.80)
     assert first.p_post == 0.80 and first.rank_post == 0 and first.n_candidates == 3
-    assert first.entropy_post == 0.74 and first.temperature == 1.0 and first.min_p == 0.1
+    assert first.choice_entropy == 0.74 and first.temperature == 1.0 and first.min_p == 0.1
+    assert all(r.entropy_post is None for r in recs)  # nothing writes it
     assert first.top_entries == [(791, 0.80), (32, 0.15), (644, 0.05)]
     assert first.timestamp_ns == 1757800000000000000
-    assert first.entropy_source_used == "qrng" and first.is_fallback is False
-    assert last.entropy_source_used == "urandom" and last.is_fallback is True
+    assert first.is_fallback is False and last.is_fallback is True
+    # The source is in the log's header; no record names it.
+    assert all(r.entropy_source_used is None for r in recs)
     assert all(r.window == "supervised" for r in recs)
     assert endpoints.u_vs_r_agreement(recs)["agreement_fraction"] == 1.0
     # Round-trips through the JSONL form the store writes.
@@ -149,10 +140,8 @@ def test_engine_log_without_api_needs_raw_logprob(tmp_path: Path) -> None:
     with pytest.raises(acquire.AcquisitionError, match="no raw logprob"):
         acquire.build_records(SAMPLE_REF, [], ENGINE_LOG)
     rows = acquire.parse_engine_log(ENGINE_LOG)
-    path = tmp_path / "with_logprob.jsonl"
-    path.write_text(
-        "\n".join(json.dumps({**r, "logprob": -1.0, "rank_raw": 0}) for r in rows) + "\n",
-        encoding="utf-8",
+    path = _write_log(
+        tmp_path / "with_logprob.jsonl", [{**r, "logprob": -1.0, "rank_raw": 0} for r in rows]
     )
     recs = acquire.build_records(SAMPLE_REF, [], path)
     assert [r.logprob for r in recs] == [-1.0] * 5
@@ -173,6 +162,15 @@ def test_parse_engine_log_rejects_gaps_and_non_dep1_lines(tmp_path: Path) -> Non
     assert acquire.engine_log_path(tmp_path, SAMPLE_REF).name == (
         "qrng__creative_diversity__p001__0.jsonl"
     )
+    # The id the runner sends carries the run id before a ':'. qr-sampler keeps it on the box;
+    # on Windows (the stub engine only) it would name an NTFS stream, which refuses some names.
+    colon = "run_1:prng_uniform_7/sentience_statements/s01/2"
+    assert acquire.engine_log_path(tmp_path, colon).name == (
+        "run_1__prng_uniform_7__sentience_statements__s01__2.jsonl"
+        if os.name == "nt"
+        else "run_1:prng_uniform_7__sentience_statements__s01__2.jsonl"
+    )
+    acquire.engine_log_path(tmp_path, colon).write_text("{}\n", encoding="utf-8")
 
 
 # ── availability matrix ─────────────────────────────────────────────────────
@@ -443,11 +441,21 @@ def test_a_log_written_by_qr_sampler_parses_into_records() -> None:
         assert rec.temperature is not None and rec.n_candidates == 64
         assert rec.is_fallback is False
     first, later = recs[0], recs[1:]
-    # only the first token carries the candidate list and the source name
-    assert first.top_entries is not None and first.entropy_source_used == "seeded_prng"
+    # only the first token carries the candidate list
+    assert first.top_entries is not None
     assert sum(p for _, p in first.top_entries) >= 0.999
     assert first.token_id in {token for token, _ in first.top_entries}
-    assert all(r.top_entries is None and r.entropy_source_used is None for r in later)
+    assert all(r.top_entries is None for r in later)
+    # the header: the layout this reader requires, and where the request was routed
+    header = acquire.read_engine_log(SAMPLER_LOG).header
+    assert header is not None and header.log_version in acquire.SUPPORTED_LOG_VERSIONS
+    assert header.entropy_source == "seeded_prng" and header.sampler_version
+    assert all(r.entropy_source_used is None for r in recs)
+    # wall-clock time in nanoseconds since the epoch, not a counter of the machine
+    assert all(r.timestamp_ns > 1_700_000_000 * 10**9 for r in recs)
+    # the amplifier's own numbers are in the row: one uniform byte at 4,800 bytes
+    assert rows[0]["sample_count"] == 4800
+    assert rows[0]["ref_se"] == pytest.approx(73.90027063549903 / 4800**0.5, rel=1e-12)
     # the bracket rebuilt from the logged candidates is the logged bracket
     position = 0.0
     for token, prob in first.top_entries:
@@ -456,7 +464,7 @@ def test_a_log_written_by_qr_sampler_parses_into_records() -> None:
         position += prob
     assert position == pytest.approx(first.cdf_lo, abs=1e-6)
     # a later row is small: no candidate list, no timings
-    assert max(len(json.dumps(r)) for r in rows[1:]) < 400
+    assert max(len(json.dumps(r)) for r in rows[1:]) < 700
 
 
 def test_a_sampler_log_shorter_than_the_reply_is_refused() -> None:
@@ -465,38 +473,6 @@ def test_a_sampler_log_shorter_than_the_reply_is_refused() -> None:
         acquire.build_records("ref", api, SAMPLER_LOG)
     # one row more than the reply: the row after the end is dropped
     assert len(acquire.build_records("ref", api[:5], SAMPLER_LOG)) == 5
-
-
-def test_shared_fields_set_keeps_records_equal_and_much_smaller() -> None:
-    import tracemalloc
-
-    api = [{"token": f"t{i}", "logprob": -0.5, "top_logprobs": []} for i in range(6)]
-    template = acquire.build_records("ref", api, SAMPLER_LOG)[1].model_dump()
-
-    def load(shared: bool, n: int = 4000) -> tuple[list[Tier0Record], float]:
-        pool: records.FieldsSetPool = {}
-        tracemalloc.start()
-        out = []
-        for i in range(n):
-            rec = Tier0Record.model_validate({**template, "token_index": i})
-            out.append(records.share_fields_set(rec, pool) if shared else rec)
-        size, _peak = tracemalloc.get_traced_memory()
-        tracemalloc.stop()
-        if shared:
-            assert len(pool) == 1, "one shape, one shared set"
-        return out, size / n
-
-    plain, plain_bytes = load(shared=False)
-    lean, lean_bytes = load(shared=True)
-    # nothing about a record changes: equality, dump and the fields that were set
-    assert lean == plain
-    assert lean[7].model_dump_json() == plain[7].model_dump_json()
-    assert lean[7].model_fields_set == plain[7].model_fields_set
-    assert lean[7].model_dump(exclude_unset=True) == plain[7].model_dump(exclude_unset=True)
-    # a copy gets its own set, so changing a copy cannot leak into its siblings
-    copy = lean[0].model_copy(update={"session_id": "s"})
-    assert copy.model_fields_set is not lean[1].model_fields_set
-    assert lean_bytes < plain_bytes / 3, (plain_bytes, lean_bytes)
 
 
 def test_a_half_written_last_row_is_ignored_but_a_broken_row_is_not(tmp_path: Path) -> None:
@@ -534,7 +510,7 @@ def test_an_api_token_without_a_log_probability_is_its_own_error() -> None:
         ({"token_id": -1}, "(token_id)"),
         ({"top_entries": [[1]]}, "ValueError"),
         ({"logprob": float("-inf")}, "logprob"),
-        ({"shannon_entropy": float("inf")}, "entropy_post"),
+        ({"choice_entropy": float("inf")}, "choice_entropy"),
         ({"top_entries": [[1, float("inf")]]}, "top_entries"),
     ],
     ids=lambda value: value if isinstance(value, str) else None,
@@ -555,8 +531,7 @@ def test_a_log_row_a_record_cannot_hold_is_an_acquisition_error(
         "cdf_hi": 0.5,
         **bad,
     }
-    path = tmp_path / "log.jsonl"
-    path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    path = _write_log(tmp_path / "log.jsonl", [row])
     with pytest.raises(acquire.AcquisitionError) as err:
         acquire.build_records("arm/card/p1/0", [], path)
     message = str(err.value)
@@ -566,7 +541,220 @@ def test_a_log_row_a_record_cannot_hold_is_an_acquisition_error(
 
 def test_a_healthy_log_row_still_builds_a_record(tmp_path: Path) -> None:
     row = {"token_index": 0, "token_id": 5, "timestamp_ns": 1, "logprob": -0.5, "token_rank": 0}
-    path = tmp_path / "log.jsonl"
-    path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    path = _write_log(tmp_path / "log.jsonl", [row])
     (record,) = acquire.build_records("arm/card/p1/0", [], path)
     assert record.logprob == -0.5 and record.u is None
+
+
+# ── the entropy of the distribution a token was drawn from ───────────────────
+
+
+def _token_log_row(index: int, **extra: object) -> dict[str, object]:
+    """A row as qr-sampler's token log writes it (``logging/token_log.py``, ``sober_row``)."""
+    row: dict[str, object] = {
+        "token_index": index,
+        "token_id": 100 + index,
+        "timestamp_ns": 1_000 + index,
+        "u_value": 0.25,
+        "cdf_lo": 0.0,
+        "cdf_hi": 0.5,
+        "token_rank": 0,
+        "token_prob": 0.5,
+        "temperature_used": 1.0,
+        "min_p_used": 0.1,
+        "num_candidates": 2,
+        "choice_entropy": 0.5 + index / 10,
+        "entropy_is_fallback": False,
+        "sample_mean": 127.5,
+        "sample_count": 4800,
+        "entropy_device": "card0",
+        "keying": None,
+        "logprob": -0.7,
+        **extra,
+    }
+    if index == 0:
+        row["top_entries"] = [[100, 0.5], [7, 0.5]]
+    return row
+
+
+#: The header qr-sampler writes as the first line of a token log.
+_HEADER: dict[str, object] = {
+    "event": "header",
+    "log_version": 2,
+    "sampler_version": "0.9.0+test",
+    "entropy_source": "quantum_grpc",
+}
+_NO_HEADER = object()
+
+
+def _write_log(path: Path, rows: Sequence[Mapping[str, object]], header: object = _HEADER) -> Path:
+    """A token log: the header (``_NO_HEADER`` for a log of layout 1) and the rows."""
+    lines = [] if header is _NO_HEADER else [header]
+    path.write_text("".join(json.dumps(row) + "\n" for row in [*lines, *rows]), encoding="utf-8")
+    return path
+
+
+def test_mean_entropy_is_computed_from_the_token_log_as_the_engine_writes_it(
+    tmp_path: Path,
+) -> None:
+    """The canary's records had no entropy at all: the builder read a key the log never had."""
+    ref = "qrng/creative_diversity/p1/0"
+    log = _write_log(tmp_path / "log.jsonl", [_token_log_row(i) for i in range(4)])
+    recs = acquire.build_records(ref, [], log)
+    assert [r.choice_entropy for r in recs] == [0.5, 0.6, 0.7, 0.8]
+    assert all(r.entropy_post is None for r in recs)
+    # The engine names the source once, on the first token; the fallback bit is on every one.
+    assert all(r.entropy_source_used is None for r in recs)
+    assert [r.is_fallback for r in recs] == [False] * 4
+    features = endpoints.sample_features(recs)
+    assert features["mean_entropy"] == pytest.approx(0.65)
+    table = endpoints.t0c_table({"qrng": recs}, tier0_source="engine_log")
+    assert table["arms"]["qrng"]["mean_entropy"] == {"available": True, "mean": pytest.approx(0.65)}
+
+
+def test_the_entropy_before_truncation_is_not_read_as_the_entropy_after_it(tmp_path: Path) -> None:
+    """``shannon_entropy`` is the model's distribution before the sampler acts. A log that
+    carried only that would not give ``mean_entropy``, which is defined after truncation."""
+    rows = [_token_log_row(i, shannon_entropy=3.0) for i in range(2)]
+    for row in rows:
+        del row["choice_entropy"]
+    recs = acquire.build_records("qrng/c/p1/0", [], _write_log(tmp_path / "log.jsonl", rows))
+    assert all(r.entropy_post is None and r.choice_entropy is None for r in recs)
+    assert endpoints.sample_features(recs)["mean_entropy"] is None
+
+
+def test_an_archived_record_keeps_its_entropy_after_truncation() -> None:
+    """The legacy bundles hold ``entropy_post``; their ``mean_entropy`` must not move."""
+    base = {
+        "sample_ref": "a/c/p1/0",
+        "token_id": 1,
+        "logprob": -0.1,
+        "rank_raw": 0,
+        "entropy_raw_top20": 0.1,
+        "timestamp_ns": 1,
+    }
+    old = [Tier0Record(**base, token_index=i, entropy_post=0.2 * (i + 1)) for i in range(2)]
+    assert [records.selection_entropy(r) for r in old] == pytest.approx([0.2, 0.4])
+    assert endpoints.sample_features(old)["mean_entropy"] == pytest.approx(0.3)
+    new = Tier0Record(**base, token_index=0, choice_entropy=0.9)
+    assert records.selection_entropy(new) == 0.9
+    api_only = Tier0Record(**base, token_index=0)
+    assert records.selection_entropy(api_only) is None
+
+
+def test_a_stored_token_record_has_no_key_for_a_field_without_a_value(tmp_path: Path) -> None:
+    """Token records are nearly all the bytes of a run; an unused field is not written as null."""
+    log = _write_log(tmp_path / "log.jsonl", [_token_log_row(i) for i in range(2)])
+    rows = records.records_to_rows(acquire.build_records("qrng/c/p1/0", [], log))
+    assert all(value is not None for row in rows for value in row.values())
+    assert not any("entropy_source_used" in row for row in rows)
+    assert "entropy_post" not in rows[0] and "ref_kind" not in rows[0]
+    assert records.records_from_rows(rows) == acquire.build_records("qrng/c/p1/0", [], log)
+
+
+# ── the log's layout, and what the request asked for (audit R-09, D-02) ─────
+
+
+def test_a_log_without_a_header_is_refused(tmp_path: Path) -> None:
+    """A log of layout 1 (a qr-sampler from before December 2026).
+
+    Its ``timestamp_ns`` is a counter of the engine's machine and it lacks keys
+    this reader stores; read all the same, it gave records with wrong times
+    and empty fields, and nothing said so.
+    """
+    rows = [_token_log_row(i) for i in range(3)]
+    old = _write_log(tmp_path / "old.jsonl", rows, header=_NO_HEADER)
+    assert len(acquire.parse_engine_log(old)) == 3  # the rows themselves parse
+    assert acquire.read_engine_log(old).header is None
+    with pytest.raises(acquire.AcquisitionError, match="no header row"):
+        acquire.build_records("qrng/c/p1/0", [], old)
+    assert len(acquire.build_records("qrng/c/p1/0", [], _write_log(tmp_path / "new.jsonl", rows)))
+
+
+@pytest.mark.parametrize("version", [1, 3, None, "2", True])
+def test_a_log_of_a_layout_this_reader_does_not_know_is_refused(
+    tmp_path: Path, version: object
+) -> None:
+    header = {**_HEADER, "log_version": version}
+    log = _write_log(tmp_path / "log.jsonl", [_token_log_row(0)], header=header)
+    with pytest.raises(acquire.AcquisitionError, match="layout version"):
+        acquire.build_records("qrng/c/p1/0", [], log)
+
+
+def test_the_header_and_other_event_rows_hold_no_position(tmp_path: Path) -> None:
+    rows: list[dict[str, object]] = [
+        _token_log_row(0),
+        {"event": "freeze", "token_index": 1, "frozen_ms": 40},
+        _token_log_row(1),
+        {"event": "something_newer", "note": "a reader skips what it does not know"},
+        _token_log_row(2),
+    ]
+    log = _write_log(tmp_path / "log.jsonl", rows)
+    read = acquire.read_engine_log(log)
+    assert [r["token_index"] for r in read.rows] == [0, 1, 2]
+    assert read.header == acquire.LogHeader(2, "0.9.0+test", "quantum_grpc")
+    assert len(acquire.build_records("qrng/c/p1/0", [], log)) == 3
+
+
+def test_a_log_of_another_lane_than_the_request_asked_for_is_refused(tmp_path: Path) -> None:
+    """The engine routed the reply to another source than the arm's.
+
+    The rows of such a log look healthy (no fallback, a uniform in its
+    bracket); only the header says the sample is not the arm's.
+    """
+    rows = [_token_log_row(i) for i in range(2)]
+    log = _write_log(tmp_path / "log.jsonl", rows, header={**_HEADER, "entropy_source": "system"})
+    asked = acquire.LogExpectation.of_request(
+        {"qr_entropy_source_type": "quantum_grpc", "qr_sample_count": 4800}
+    )
+    with pytest.raises(acquire.AcquisitionError, match="routed the request to 'system'"):
+        acquire.build_records("qrng/c/p1/0", [], log, expect=asked)
+    assert len(acquire.build_records("qrng/c/p1/0", [], log)) == 2  # nothing asked, nothing checked
+    same = _write_log(tmp_path / "same.jsonl", rows)
+    assert len(acquire.build_records("qrng/c/p1/0", [], same, expect=asked)) == 2
+
+
+def test_a_log_written_for_another_request_is_refused(tmp_path: Path) -> None:
+    """A stale file under this request's name, left by another request (AUDIT-2 A2-010)."""
+    rows = [_token_log_row(i) for i in range(2)]
+    stale = _write_log(
+        tmp_path / "stale.jsonl", rows, header={**_HEADER, "request_id": "run_old:qrng/c/p1/0"}
+    )
+    asked = acquire.LogExpectation.of_request({"qr_request_id": "run_new:qrng/c/p1/0"})
+    assert asked.request_id == "run_new:qrng/c/p1/0"
+    with pytest.raises(acquire.AcquisitionError, match="written for request 'run_old:qrng/c/p1/0'"):
+        acquire.build_records("qrng/c/p1/0", [], stale, expect=asked)
+    # The log of this request, and a log whose engine names no request, are read.
+    own = _write_log(
+        tmp_path / "own.jsonl", rows, header={**_HEADER, "request_id": "run_new:qrng/c/p1/0"}
+    )
+    assert len(acquire.build_records("qrng/c/p1/0", [], own, expect=asked)) == 2
+    unnamed = _write_log(tmp_path / "unnamed.jsonl", rows)
+    assert len(acquire.build_records("qrng/c/p1/0", [], unnamed, expect=asked)) == 2
+
+
+def test_a_token_drawn_from_another_number_of_bytes_is_refused(tmp_path: Path) -> None:
+    """A draw shorter than the study's changes how far a bias moves ``u``."""
+    rows = [_token_log_row(0), _token_log_row(1, sample_count=2400), _token_log_row(2)]
+    log = _write_log(tmp_path / "log.jsonl", rows)
+    asked = acquire.LogExpectation(sample_count=4800)
+    with pytest.raises(acquire.AcquisitionError, match=r"\[1\].*2400 bytes.*asked for 4800"):
+        acquire.build_records("qrng/c/p1/0", [], log, expect=asked)
+    # A row past the end of the reply is not the reply's and is not judged.
+    api = [{"token": "a", "logprob": -0.5}]
+    assert len(acquire.build_records("qrng/c/p1/0", api, log, expect=asked)) == 1
+    # The server-draw path reads no bytes and says so with null.
+    drawless = _write_log(
+        tmp_path / "draw.jsonl", [_token_log_row(0, sample_count=None, sample_mean=None)]
+    )
+    assert len(acquire.build_records("qrng/c/p1/0", [], drawless, expect=asked)) == 1
+
+
+def test_the_expectation_of_a_request_is_read_from_its_arguments() -> None:
+    of = acquire.LogExpectation.of_request
+    assert of({"qr_entropy_source_type": "qbert_prng_uniform", "qr_sample_count": 4800}) == (
+        acquire.LogExpectation("qbert_prng_uniform", 4800)
+    )
+    # A greedy arm and a provider arm send neither: nothing is expected.
+    assert of({"qr_bypass": True}) == of(None) == acquire.LogExpectation()
+    assert of({"qr_sample_count": True}).sample_count is None

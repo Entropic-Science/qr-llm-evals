@@ -1,8 +1,10 @@
 #!/usr/bin/env python
 """Lock and launch the thesis study from a terminal.
 
-The web wizard can load this study too (the "Load study file" button). This
-script does the same steps in a way that is easy to repeat and to check, and
+The web app does every step of a study (the "Load study file" button on the
+setup page, then readiness, the pre-registration, the launch and the run
+page), and a researcher needs nothing else. This script is the operator's
+tool: it does the same steps in a way that is easy to repeat and to check, and
 keeps what was registered in one folder:
 
     # 1. readiness, then the pre-registration and its four hashes, saved to a folder
@@ -14,9 +16,8 @@ keeps what was registered in one folder:
     # 3. the full run: refuses unless the study still matches the locked hashes
     python studies/thesis_prompt_or_physics/thesis_launch.py launch --lock registration/ --start
 
-    # a smoke test: a small study file as a pilot run, on its control arms only
-    # (--with-quantum keeps the quantum arms on)
-    python studies/thesis_prompt_or_physics/thesis_launch.py --study battery/smoke_core.yaml smoke --start
+    # the smoke test: smoke.yaml of this folder, both arms, as a full run
+    python studies/thesis_prompt_or_physics/thesis_launch.py smoke --start
 
     # start, pause, resume or abort a run with the host token file a launch wrote
     python studies/thesis_prompt_or_physics/thesis_launch.py control --token-file <run_id>.host-token pause
@@ -25,15 +26,28 @@ keeps what was registered in one folder:
 ``plan.json`` and ``hashes.json`` (``config_hash``, ``plan_hash``,
 ``prereg_hash``, ``settings_sha256``). Those four hashes are what gets
 registered; ``thesis_report.py register`` turns the folder into the text to
-file. ``launch`` sends the locked configuration and the locked readiness
-report, so the server freezes the same pre-registration, and it stops if the
-study file, the settings file or the registry changed since the lock.
+file. ``launch`` stops if the study file, the settings file or the registry
+changed since the lock.
+
+The readiness report and the two documents. A run starts under a readiness
+report the server made itself, at most 30 minutes before the launch; the
+server takes none from a request. A lock is made days before the full run, so
+the locked ``prereg.md`` is rendered without a readiness report, and
+``readiness.json`` is only the record of the check ``lock`` made. ``launch``
+makes the check again and launches with that report, and the server freezes
+the locked document with the report of the launch added. ``launch`` saves that
+frozen document as ``prereg.frozen.md`` with its hash in ``frozen.json``. The
+locked ``prereg_hash`` is therefore the hash of the document without its
+readiness section, and the hash of the frozen document is the other one.
 
 The arms are the study file's own. Which of them are quantum is read from each arm's
 source (``qrng``, the one quantum source of ``cards/arm_roles.py``); the script names no
-arm. Readiness prints the entropy server's checks of each arm (the route test among them),
-and an arm readiness leaves unavailable stops ``lock``, ``pilot`` and ``smoke`` unless
-``--force`` is given.
+arm. Readiness prints the entropy server's checks of each arm (the route test among them).
+What the server itself would refuse a launch for (an arm that is not available, arms that
+do not share one pipeline, no engine token log for an arm that draws from the entropy
+server, an entropy source that is not healthy) stops ``lock``, ``pilot``, ``smoke`` and
+``launch``, and no option overrides it. ``--force`` overrides only what the script adds:
+something an eval needs that is missing on the server.
 
 Secrets are never arguments. The account password and the Anthropic judge key
 are asked for at the prompt, or read from the files named by
@@ -49,6 +63,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import hashlib
 import json
 import os
 import sys
@@ -61,8 +76,12 @@ import yaml
 HERE = Path(__file__).resolve().parent
 DEFAULT_API = "https://evals-api.entropic.science"
 DEFAULT_STUDY = HERE / "study.yaml"
+#: The one smoke file: every functional eval on one quantum arm and one control.
+DEFAULT_SMOKE = HERE / "smoke.yaml"
 DEFAULT_SETTINGS = HERE / "settings.json"
-PLACEHOLDERS = ("REPLACE_WITH_", "FILL-IN-BEFORE-REGISTRATION", "PIN_")
+#: What a template still has to have replaced. The last one marks a part nobody has
+#: confirmed yet (``models/schema.UNCONFIRMED_MARK``); the server refuses a launch for it.
+PLACEHOLDERS = ("REPLACE_WITH_", "FILL-IN-BEFORE-REGISTRATION", "PIN_", "TO_BE_CONFIRMED")
 HASH_KEYS = ("config_hash", "plan_hash", "prereg_hash", "settings_sha256")
 #: The quantum source (``cards/arm_roles.py`` ``QUANTUM_SOURCE``); every other arm is a control.
 QUANTUM_SOURCE = "qrng"
@@ -86,7 +105,7 @@ def load_study(path: Path) -> dict[str, Any]:
 
 
 def placeholders_in(config: dict[str, Any]) -> list[str]:
-    """Template placeholders still in the study (author, contact, settings hash)."""
+    """Template placeholders still in the study (author, contact, settings hash, an open part)."""
     text = json.dumps(config)
     left = [marker for marker in PLACEHOLDERS if marker in text]
     # The raw arms' reference is registered only once both cards are characterised:
@@ -101,11 +120,18 @@ def placeholders_in(config: dict[str, Any]) -> list[str]:
     return left
 
 
-def settings_sha256(path: Path) -> str:
+def settings_sha256(path: Path, config: dict[str, Any] | None = None) -> str:
+    """The hash of the decision constants: those of the study's ``decision`` block when
+    ``config`` has one (they are frozen with the study), else those of the settings file."""
     sys.path.insert(0, str(HERE))
-    from thesis import load_settings  # the study's own module; not part of the package
+    # the study's own module; not part of the package
+    from thesis import load_settings, registered_settings
 
-    return str(load_settings(path).sha256)
+    try:
+        registered = None if config is None else registered_settings(config)
+    except ValueError as err:
+        raise LaunchError(f"the study's decision block cannot be registered: {err}") from err
+    return str((registered or load_settings(path)).sha256)
 
 
 def quantum_arms(config: dict[str, Any]) -> list[str]:
@@ -121,6 +147,10 @@ def controls_only(config: dict[str, Any], reason: str) -> dict[str, Any]:
             arm["availability"] = "unavailable"
             arm["unavailable_reason"] = reason
     pilot["pilot"] = {**(pilot.get("pilot") or {}), "enabled": True}
+    # A design block registers a comparison of quantum arms with controls. With every
+    # quantum arm switched off there is none, and the server refuses such a design: a
+    # pilot on the controls registers nothing.
+    pilot.pop("design", None)
     return pilot
 
 
@@ -169,27 +199,36 @@ class Api:
         self.headers = {"Authorization": f"Bearer {data['session_token']}"}
 
     def readiness(self, config: dict[str, Any]) -> dict[str, Any]:
+        """The server's readiness check: ``{report_id, expires_at, report, blocking}``."""
         body = {"config": config, "throughput_probe": False}
-        report: dict[str, Any] = self._send("POST", "/readiness", json=body, headers=self.headers)
-        return report
+        issued: dict[str, Any] = self._send("POST", "/readiness", json=body, headers=self.headers)
+        return issued
 
     def prereg(self, config: dict[str, Any], readiness: dict[str, Any] | None) -> dict[str, Any]:
         body = {"config": config, "readiness": readiness}
         rendered: dict[str, Any] = self._send("POST", "/prereg/render", json=body)
         return rendered
 
+    def frozen_prereg(self, study_id: str) -> str:
+        """The pre-registration the server froze for the study."""
+        response = self.client.get(f"{self.base}/studies/{study_id}/prereg.md")
+        if response.status_code >= 400:
+            raise LaunchError(f"GET /studies/{study_id}/prereg.md answered {response.status_code}")
+        return response.text
+
     def launch(
         self,
         config: dict[str, Any],
-        readiness: dict[str, Any] | None,
+        readiness_id: str,
         *,
         kind: str,
         prereg_hash: str | None,
         judge_key: str,
     ) -> dict[str, Any]:
+        """Launch with the readiness report the server keeps under ``readiness_id``."""
         body: dict[str, Any] = {
             "config": config,
-            "readiness": readiness,
+            "readiness_id": readiness_id,
             "kind": kind,
             "provider_keys": {"anthropic": judge_key},
         }
@@ -244,16 +283,19 @@ def describe_readiness(report: dict[str, Any]) -> list[str]:
     return lines
 
 
-def readiness_problems(
-    report: dict[str, Any], *, need_token_log: bool, config: dict[str, Any] | None = None
-) -> list[str]:
+def readiness_problems(report: dict[str, Any], *, need_token_log: bool) -> list[str]:
+    """What the script holds against a report beyond what the server refuses for.
+
+    The server refuses a launch for an arm that is not ready, for arms that do not share
+    one pipeline, and for a missing engine token log when an arm draws from the entropy
+    server (``blocking`` of the readiness answer; :func:`check_ready` stops for those).
+    This adds the token log for a study that has no such arm, because the sampler check
+    reads it, and what the selected evals lack on the server.
+    """
     problems = []
-    if not report.get("equivalence_ok"):
-        problems.append("the arms differ in more than the entropy source")
     if need_token_log and report.get("tier0_source") != "engine_log":
         problems.append(
-            "the engine token log is not available, so the sampler check (H0) and the "
-            "first-word test (H4) could not be run"
+            "the engine token log is not available, so the sampler check (H0) could not be run"
         )
     # What the selected evals need on the server and it does not have (a dataset file, an
     # optional package, the sandbox). A run would stop at such an eval or store it unscored.
@@ -268,19 +310,27 @@ def readiness_problems(
             f"{piece.get('card')} lacks {piece.get('kind', '').replace('_', ' ')} "
             f"{piece.get('name')} ({effect}): {piece.get('fix')}"
         )
-    if config is not None:
-        # Every arm the file runs must be ready: an arm readiness leaves out would silently
-        # drop from the study, and with it a contrast or a check.
-        states = report.get("arms") or {}
-        wanted = [
-            arm["id"]
-            for arm in config.get("arms", [])
-            if (arm.get("availability") or "available") == "available"
-        ]
-        not_ready = [a for a in wanted if not (states.get(a) or {}).get("available")]
-        if not_ready:
-            problems.append("arms not ready: " + ", ".join(not_ready))
     return problems
+
+
+def check_ready(
+    api: Api, config: dict[str, Any], *, need_token_log: bool, force: bool, what: str
+) -> dict[str, Any]:
+    """Make the readiness check, print it, and stop unless the study may be launched.
+
+    Returns the server's answer (``report_id``, ``report``). What the server would refuse
+    the launch for always stops; ``force`` overrides only the script's own findings.
+    """
+    issued = api.readiness(config)
+    report: dict[str, Any] = issued["report"]
+    print("\n".join(describe_readiness(report)))
+    refused = issued.get("blocking") or []
+    if refused:
+        raise LaunchError(f"not ready to {what}; the server would refuse: " + "; ".join(refused))
+    problems = readiness_problems(report, need_token_log=need_token_log)
+    if problems and not force:
+        raise LaunchError(f"not ready to {what}: " + "; ".join(problems) + " (--force overrides)")
+    return issued
 
 
 def write_json(path: Path, data: Any) -> None:
@@ -303,22 +353,22 @@ def cmd_lock(api: Api, args: argparse.Namespace) -> int:
     if left and not args.allow_placeholders:
         raise LaunchError(
             f"{args.study.name} still has template placeholders ({', '.join(left)}); fill in the "
-            "author, the contact, the settings hash and the raw reference first (runbook)"
+            "author, the contact, the settings hash and the raw reference, and confirm what is "
+            "marked as to be confirmed, first (runbook)"
         )
-    settings_hash = settings_sha256(args.settings)
-    if settings_hash not in json.dumps(config) and not args.allow_placeholders:
+    settings_hash = settings_sha256(args.settings, config)
+    # A study with a decision block holds its constants; one without names their hash.
+    in_study = config.get("decision") is not None
+    if not in_study and settings_hash not in json.dumps(config) and not args.allow_placeholders:
         raise LaunchError(
             f"the settings hash {settings_hash} is not written into the study's expectations; "
             "the decision constants would not be part of the registration (runbook, step 3)"
         )
     print("Checking readiness…")
-    readiness = api.readiness(config)
-    print("\n".join(describe_readiness(readiness)))
-    problems = readiness_problems(readiness, need_token_log=True, config=config)
-    if problems and not args.force:
-        raise LaunchError("not ready to lock: " + "; ".join(problems) + " (--force overrides)")
+    issued = check_ready(api, config, need_token_log=True, force=args.force, what="lock")
 
-    rendered = api.prereg(config, readiness)
+    # Without the report: the lock outlives it, and the launch brings its own.
+    rendered = api.prereg(config, None)
     hashes = {
         "config_hash": rendered["config_hash"],
         "plan_hash": rendered["plan_hash"],
@@ -328,7 +378,7 @@ def cmd_lock(api: Api, args: argparse.Namespace) -> int:
     out: Path = args.out
     out.mkdir(parents=True, exist_ok=True)
     write_json(out / "config.json", config)
-    write_json(out / "readiness.json", readiness)
+    write_json(out / "readiness.json", issued["report"])
     write_json(out / "plan.json", rendered["plan"])
     write_json(out / "hashes.json", hashes)
     (out / "prereg.md").write_text(rendered["markdown"], encoding="utf-8", newline="\n")
@@ -342,48 +392,40 @@ def cmd_lock(api: Api, args: argparse.Namespace) -> int:
 def cmd_pilot(api: Api, args: argparse.Namespace) -> int:
     config = pilot_config(load_study(args.study))
     print("Checking readiness for the pilot (quantum arms switched off)…")
-    readiness = api.readiness(config)
-    print("\n".join(describe_readiness(readiness)))
-    problems = readiness_problems(readiness, need_token_log=False, config=config)
-    if problems and not args.force:
-        raise LaunchError("not ready: " + "; ".join(problems) + " (--force overrides)")
+    issued = check_ready(api, config, need_token_log=False, force=args.force, what="launch")
     judge_key = read_secret(args.judge_key_file, "Anthropic judge key: ")
-    launched = api.launch(config, readiness, kind="pilot", prereg_hash=None, judge_key=judge_key)
+    launched = api.launch(
+        config, issued["report_id"], kind="pilot", prereg_hash=None, judge_key=judge_key
+    )
     return _after_launch(api, args, launched, args.out)
 
 
 def cmd_smoke(api: Api, args: argparse.Namespace) -> int:
-    """A smoke test: a small study file run as a pilot, on its control arms only.
+    """The smoke test: the smoke file, launched as the web app launches a study.
 
-    A pilot run is never confirmatory and needs no lock, which is what a smoke test is. The
-    quantum arms are switched off, so no quantum number exists before the lock; the smoke run
-    of the runbook reads the control arms' replies for coherence. ``--with-quantum`` keeps
-    them on (the reports then seal the quantum comparisons). The thesis template itself is
-    refused: its pilot is ``pilot``.
+    Every arm of the file runs, the quantum arm included, and the run is a full run under
+    a frozen pre-registration: the smoke rehearses the full study, so it is launched the
+    way the full study is. The hash sent with the launch is that of the document rendered
+    with the readiness report of this launch, as the web app sends it. The thesis template
+    itself is refused: its smoke file is ``smoke.yaml``, the default of this command.
     """
     if args.study.resolve() == DEFAULT_STUDY.resolve():
         raise LaunchError(
-            "the thesis study itself is not a smoke test; pass --study with a smoke file "
-            "(studies/thesis_prompt_or_physics/battery/smoke_*.yaml)"
+            "the thesis study itself is not a smoke test; its smoke file is "
+            f"{DEFAULT_SMOKE.name} in the same folder, the default of this command"
         )
     config = load_study(args.study)
-    if args.with_quantum:
-        config["pilot"] = {**(config.get("pilot") or {}), "enabled": True}
-        print("Checking readiness for the smoke test (quantum arms included)…")
-    else:
-        config = controls_only(config, "smoke test: control arms only (thesis runbook)")
-        if not any(
-            (arm.get("availability") or "available") == "available" for arm in config["arms"]
-        ):
-            raise LaunchError(f"{args.study.name} has no control arm to run")
-        print("Checking readiness for the smoke test (control arms only)…")
-    readiness = api.readiness(config)
-    print("\n".join(describe_readiness(readiness)))
-    problems = readiness_problems(readiness, need_token_log=True, config=config)
-    if problems and not args.force:
-        raise LaunchError("not ready: " + "; ".join(problems) + " (--force overrides)")
+    print("Checking readiness for the smoke test…")
+    issued = check_ready(api, config, need_token_log=True, force=args.force, what="launch")
     judge_key = read_secret(args.judge_key_file, "Anthropic judge key: ")
-    launched = api.launch(config, readiness, kind="pilot", prereg_hash=None, judge_key=judge_key)
+    rendered = api.prereg(config, issued["report"])
+    launched = api.launch(
+        config,
+        issued["report_id"],
+        kind="full",
+        prereg_hash=rendered["prereg_hash"],
+        judge_key=judge_key,
+    )
     return _after_launch(api, args, launched, args.out)
 
 
@@ -402,7 +444,6 @@ def cmd_launch(api: Api, args: argparse.Namespace) -> int:
     try:
         locked = json.loads((lock / "hashes.json").read_text(encoding="utf-8"))
         config = json.loads((lock / "config.json").read_text(encoding="utf-8"))
-        readiness = json.loads((lock / "readiness.json").read_text(encoding="utf-8"))
     except FileNotFoundError as err:
         raise LaunchError(f"{lock} is not a lock folder ({err.filename} is missing)") from err
 
@@ -412,7 +453,11 @@ def cmd_launch(api: Api, args: argparse.Namespace) -> int:
             f"{args.study} differs from the locked {lock / 'config.json'}: the study changed "
             "after it was locked. Lock (and register) again, or restore the study file."
         )
-    now = {**api.prereg(config, readiness), "settings_sha256": settings_sha256(args.settings)}
+    # The locked document was rendered without a readiness report, so this one is too.
+    now = {
+        **api.prereg(config, None),
+        "settings_sha256": settings_sha256(args.settings, config),
+    }
     changed = [key for key in HASH_KEYS if now[key] != locked.get(key)]
     if changed:
         detail = "; ".join(f"{key} is {now[key]}, locked {locked.get(key)}" for key in changed)
@@ -424,18 +469,41 @@ def cmd_launch(api: Api, args: argparse.Namespace) -> int:
     for key in HASH_KEYS:
         print(f"  {key}: {locked[key]}")
 
+    # The run starts under a readiness report made now; the one of the lock is too old.
+    print("\nChecking readiness for the full run…")
+    issued = check_ready(api, config, need_token_log=True, force=args.force, what="launch")
     judge_key = read_secret(args.judge_key_file, "Anthropic judge key: ")
     launched = api.launch(
-        config, readiness, kind="full", prereg_hash=locked["prereg_hash"], judge_key=judge_key
+        config,
+        issued["report_id"],
+        kind="full",
+        prereg_hash=locked["prereg_hash"],
+        judge_key=judge_key,
     )
     if launched.get("prereg_stale"):
         # The run exists but was not started; say so loudly and leave it idle.
         token_file = save_host_token(lock, launched)
         raise LaunchError(
-            f"run {launched['run_id']} was created but the server froze a different "
-            f"pre-registration than the locked one. It was NOT started. Abort it from the web "
+            f"run {launched['run_id']} was created but the server froze a pre-registration "
+            f"of another study than the locked one. It was NOT started. Abort it from the web "
             f"page (host token in {token_file}) and find out what changed."
         )
+    # What the server froze: the locked document with the readiness report of this launch.
+    frozen = api.frozen_prereg(launched["study_id"])
+    (lock / "prereg.frozen.md").write_bytes(frozen.encode("utf-8"))
+    frozen_hash = hashlib.sha256(frozen.encode("utf-8")).hexdigest()
+    write_json(
+        lock / "frozen.json",
+        {
+            "study_id": launched["study_id"],
+            "run_id": launched["run_id"],
+            "frozen_prereg_hash": frozen_hash,
+            "locked_prereg_hash": locked["prereg_hash"],
+            "readiness_at": issued["report"].get("at"),
+        },
+    )
+    print("The server froze the locked document with this launch's readiness report added.")
+    print(f"  SHA-256 of the frozen document ({lock / 'prereg.frozen.md'}) is {frozen_hash}")
     return _after_launch(api, args, launched, lock)
 
 
@@ -461,7 +529,11 @@ def parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     top.add_argument("--api", default=DEFAULT_API, help=f"API origin (default {DEFAULT_API})")
-    top.add_argument("--study", type=Path, default=DEFAULT_STUDY, help="study file (YAML)")
+    top.add_argument(
+        "--study",
+        type=Path,
+        help=f"study file (YAML); default {DEFAULT_STUDY.name}, and {DEFAULT_SMOKE.name} for 'smoke'",
+    )
     top.add_argument("--settings", type=Path, default=DEFAULT_SETTINGS, help="thesis settings file")
     top.add_argument("--username", help="account name (asked for when omitted)")
     top.add_argument("--password-file", type=Path, help="file holding the account password")
@@ -469,7 +541,11 @@ def parser() -> argparse.ArgumentParser:
 
     lock = sub.add_parser("lock", help="readiness, pre-registration and the four hashes")
     lock.add_argument("--out", type=Path, required=True, help="folder to write the lock into")
-    lock.add_argument("--force", action="store_true", help="lock although readiness has problems")
+    lock.add_argument(
+        "--force",
+        action="store_true",
+        help="lock although an eval lacks something on the server",
+    )
     lock.add_argument(
         "--allow-placeholders",
         action="store_true",
@@ -477,12 +553,7 @@ def parser() -> argparse.ArgumentParser:
     )
 
     pilot = sub.add_parser("pilot", help="launch the pilot with the quantum arms switched off")
-    smoke = sub.add_parser("smoke", help="launch a smoke-test file as a pilot, control arms only")
-    smoke.add_argument(
-        "--with-quantum",
-        action="store_true",
-        help="keep the quantum arms on (the reports seal the quantum comparisons)",
-    )
+    smoke = sub.add_parser("smoke", help="launch the smoke file as a full run, every arm")
     launch = sub.add_parser("launch", help="launch the full run from a lock folder")
     launch.add_argument("--lock", type=Path, required=True, help="folder written by 'lock'")
     for command in (pilot, smoke, launch):
@@ -492,8 +563,11 @@ def parser() -> argparse.ArgumentParser:
         command.add_argument(
             "--out", type=Path, default=Path("."), help="folder for the host token file"
         )
+    for command in (pilot, smoke, launch):
         command.add_argument(
-            "--force", action="store_true", help="launch although readiness has problems"
+            "--force",
+            action="store_true",
+            help="launch although an eval lacks something on the server",
         )
 
     control = sub.add_parser("control", help="start, pause, resume or abort a run")
@@ -507,6 +581,8 @@ def parser() -> argparse.ArgumentParser:
 
 def run(argv: list[str] | None = None, *, client: httpx.Client | None = None) -> int:
     args = parser().parse_args(argv)
+    if args.study is None:
+        args.study = DEFAULT_SMOKE if args.command == "smoke" else DEFAULT_STUDY
     own = client is None
     http = client or httpx.Client(timeout=httpx.Timeout(600, connect=15))
     try:

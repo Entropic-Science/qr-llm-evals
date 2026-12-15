@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 import { api, ApiError } from "../../lib/api";
-import { CONFIG_STORAGE_KEY, decodeShareConfig, encodeShareConfig, studyOneTemplate } from "../../lib/config-store";
+import { CONFIG_STORAGE_KEY, decodeShareConfig, encodeShareConfig, studyTemplate } from "../../lib/config-store";
 import { FILE_MARK_STORAGE_KEY, STUDY_FILE_ACCEPT, fileMarkOf, readFileMark, studyFileName, toStudyYaml, writeFileMark } from "../../lib/study-file";
 import { useStudy } from "../../routes/configure/StudyContext";
 import { BarHarness, blobText, captureDownloads, fakeSavePicker, pinnedTemplate, resetBrowser, smallStudy, storeDraft, storedDraft } from "./study-test-kit";
@@ -35,7 +35,7 @@ function Probe() {
   </div>;
 }
 
-function renderBar(config = studyOneTemplate()) {
+function renderBar(config = studyTemplate()) {
   storeDraft(config);
   return render(<BarHarness><Probe /></BarHarness>);
 }
@@ -43,7 +43,7 @@ function renderBar(config = studyOneTemplate()) {
 describe("study bar", () => {
   it("shows the title, how the study stands, the view, the file state and the file actions", () => {
     renderBar();
-    expect(bar().getByRole("button", { name: `Edit the title of ${studyOneTemplate().title}` })).toBeInTheDocument();
+    expect(bar().getByRole("button", { name: `Edit the title of ${studyTemplate().title}` })).toBeInTheDocument();
     expect(pill()).toHaveTextContent("1 thing to fix");
     expect(within(bar().getByRole("radiogroup", { name: "Configuration view" })).getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["Steps", "Map"]);
     expect(bar().getByRole("status")).toHaveTextContent("Not saved to a file yet");
@@ -97,8 +97,8 @@ describe("validity pill", () => {
     expect(pill()).toHaveTextContent("Ready · 1 to check");
   });
 
-  it("does not say plain Ready of the Study 1 template with its contact filled in: the document it would freeze opens with validity warnings", () => {
-    renderBar({ ...studyOneTemplate(), expectations: "A difference on the probe." });
+  it("does not say plain Ready of the template with its contact filled in: the document it would freeze opens with validity warnings", () => {
+    renderBar({ ...studyTemplate(), expectations: "A difference on the probe." });
     fireEvent.click(screen.getByRole("button", { name: "Edit the contact" }));
     // No model checkpoint and no hashes of the session assets: two warnings, and the pill is not the check mark.
     expect(pill()).toHaveClass("validity-pill--check");
@@ -154,7 +154,7 @@ describe("view switch", () => {
 describe("file state and saving", () => {
   it("saves the study as it stands, problems and all, and says where it went", async () => {
     const downloads = captureDownloads();
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     renderBar(config);
     const name = studyFileName(config.title);
     fireEvent.click(bar().getByRole("button", { name: "Save study file" }));
@@ -172,7 +172,7 @@ describe("file state and saving", () => {
   it("reads Changed since the file after an edit, and Downloaded again after the next save", async () => {
     const downloads = captureDownloads();
     renderBar();
-    const name = studyFileName(studyOneTemplate().title);
+    const name = studyFileName(studyTemplate().title);
     fireEvent.click(bar().getByRole("button", { name: "Save study file" }));
     await waitFor(() => expect(fileState()).toHaveAttribute("data-file-state", "saved"));
     fireEvent.click(screen.getByRole("button", { name: "Edit the contact" }));
@@ -187,7 +187,7 @@ describe("file state and saving", () => {
   it("writes the file itself where the browser has a save dialog, and says Saved to the name that was picked only once the file is closed", async () => {
     const downloads = captureDownloads();
     const picker = fakeSavePicker("pick", "my thesis study.study.yaml");
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     renderBar(config);
     fireEvent.click(bar().getByRole("button", { name: "Save study file" }));
     await waitFor(() => expect(fileState()).toHaveTextContent("Saved to my thesis study.study.yaml · 1 thing to fix"));
@@ -235,7 +235,7 @@ describe("file state and saving", () => {
     // The study has work in no file: replacing it asks first, and "Save current study first" with the dialog
     // closed again keeps both the question and the study.
     fireEvent.click(bar().getByRole("button", { name: "More" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Start from Study 1 template" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Start from the template" }));
     const dialog = within(screen.getByRole("dialog", { name: "Replace the study you are editing?" }));
     expect(dialog.getByText(/asks where to save it, writes the file, checks that the file will load back and then replaces the study\. If you close that dialog, or the file will not load back, nothing is replaced\./)).toBeInTheDocument();
     fireEvent.click(dialog.getByRole("button", { name: "Save current study first" }));
@@ -257,7 +257,7 @@ describe("file state and saving", () => {
     const downloads = captureDownloads();
     renderBar({ ...pinnedTemplate(), contact: "lab@example.org" });
     fireEvent.click(screen.getByRole("button", { name: "Clear the title" }));
-    const startOver = () => { fireEvent.click(bar().getByRole("button", { name: "More" })); fireEvent.click(screen.getByRole("menuitem", { name: "Start from Study 1 template" })); };
+    const startOver = () => { fireEvent.click(bar().getByRole("button", { name: "More" })); fireEvent.click(screen.getByRole("menuitem", { name: "Start from the template" })); };
     const question = () => screen.queryByRole("dialog", { name: "Replace the study you are editing?" });
     startOver();
     // What the page's own check knows it says before anything is saved.
@@ -296,7 +296,7 @@ describe("file state and saving", () => {
     renderBar({ ...pinnedTemplate(), contact: "lab@example.org" });
     const parse = vi.spyOn(api, "parseConfig").mockResolvedValue({ config: { ...pinnedTemplate(), contact: "lab@example.org" }, config_hash: "c".repeat(64), unknown_cards: [] });
     fireEvent.click(bar().getByRole("button", { name: "More" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Start from Study 1 template" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Start from the template" }));
     const question = () => screen.queryByRole("dialog", { name: "Replace the study you are editing?" });
     // Nothing is said beforehand about a study the page can hold.
     expect(within(question()!).queryByRole("alert")).toBeNull();
@@ -394,7 +394,7 @@ describe("file state and saving", () => {
       fireEvent.click(screen.getByRole("button", { name: "Clear the title" }));
       vi.spyOn(api, "parseConfig").mockRejectedValue(refusal);
       fireEvent.click(bar().getByRole("button", { name: "More" }));
-      fireEvent.click(screen.getByRole("menuitem", { name: "Start from Study 1 template" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Start from the template" }));
       const question = () => within(screen.getByRole("dialog", { name: "Replace the study you are editing?" }));
       expect(question().getByText(/“Save current study first” does not ask where to save it: it checks that a file of the study will load back, writes it to picked\.study\.yaml, the file of your last save, and then replaces the study\. If the file would not load back, nothing is written and nothing is replaced\. If picked\.study\.yaml can no longer be written, it asks where to save instead\./)).toBeInTheDocument();
       expect(question().queryByText(/asks where to save it, writes the file/)).toBeNull();
@@ -411,7 +411,7 @@ describe("file state and saving", () => {
       fireEvent.click(screen.getByRole("button", { name: "Edit the contact" }));
       vi.spyOn(api, "parseConfig").mockResolvedValue({ config: good, config_hash: "c".repeat(64), unknown_cards: [] });
       fireEvent.click(bar().getByRole("button", { name: "More" }));
-      fireEvent.click(screen.getByRole("menuitem", { name: "Start from Study 1 template" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Start from the template" }));
       fireEvent.click(within(screen.getByRole("dialog", { name: "Replace the study you are editing?" })).getByRole("button", { name: "Save current study first" }));
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       expect(file(picker).written).toHaveLength(2);
@@ -569,7 +569,7 @@ describe("another tab of the setup", () => {
 
     // Replacing the study now asks: the work of the other tab is in no file.
     fireEvent.click(bar().getByRole("button", { name: "More" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Start from Study 1 template" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Start from the template" }));
     expect(screen.getByRole("dialog", { name: "Replace the study you are editing?" })).toBeInTheDocument();
   });
 
@@ -598,7 +598,7 @@ describe("More menu", () => {
     fireEvent.click(toggle());
     expect(toggle()).toHaveAttribute("aria-expanded", "true");
     const menu = within(screen.getByRole("menu", { name: "More study actions" }));
-    expect(menu.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Load study file", "Save", "Save as…", "Start from Study 1 template", "Copy share link"]);
+    expect(menu.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Load study file", "Save", "Save as…", "Start from the template", "Copy share link"]);
     // Without a save dialog in the browser, "Save as" cannot ask where: the menu says what it does instead.
     expect(menu.getByText("This browser saves a study file as a download; it decides where the file goes.")).toBeInTheDocument();
     fireEvent.keyDown(menu.getByRole("menuitem", { name: "Copy share link" }), { key: "Escape" });
@@ -671,21 +671,21 @@ describe("More menu", () => {
     writeFileMark(fileMarkOf("small.study.yaml", config));
     render(<BarHarness><Probe /></BarHarness>);
     fireEvent.click(toggle());
-    fireEvent.click(screen.getByRole("menuitem", { name: "Start from Study 1 template" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Start from the template" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(bar().getByRole("button", { name: `Edit the title of ${studyOneTemplate().title}` })).toBeInTheDocument();
+    expect(bar().getByRole("button", { name: `Edit the title of ${studyTemplate().title}` })).toBeInTheDocument();
     // The template is no file's study.
     expect(fileState()).toHaveTextContent("Not saved to a file yet");
     expect(readFileMark()).toBeNull();
-    expect(screen.getByText("The Study 1 template is loaded. It is not saved to a file yet.")).toBeInTheDocument();
+    expect(screen.getByText("The template is loaded. It is not saved to a file yet.")).toBeInTheDocument();
   });
 
   it("asks before the template replaces work that is in no file, and Cancel keeps the study", () => {
     renderBar(smallStudy());
     fireEvent.click(toggle());
-    fireEvent.click(screen.getByRole("menuitem", { name: "Start from Study 1 template" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Start from the template" }));
     const ask = within(screen.getByRole("dialog", { name: "Replace the study you are editing?" }));
-    expect(ask.getByText(/The Study 1 template is ready to take its place\. The study you are editing is not saved to a file\./)).toBeInTheDocument();
+    expect(ask.getByText(/The template is ready to take its place\. The study you are editing is not saved to a file\./)).toBeInTheDocument();
     fireEvent.click(ask.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(storedDraft().title).toBe("A small study");

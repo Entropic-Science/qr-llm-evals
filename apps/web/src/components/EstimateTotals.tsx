@@ -1,5 +1,6 @@
 import type { SelectionEstimate } from "@qr-evals/contracts";
 import type { Rec } from "../lib/recommendations";
+import { BUILT_IN_PLAN_TEXT } from "../lib/study-plan";
 import { RecChip } from "./RecChip";
 
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 2 });
@@ -15,8 +16,10 @@ export interface EvidenceOutcome {
 
 /** What the design would register, as the browser computes it. The registered numbers are the server's. */
 export interface EvidencePreview {
-  /** False for a study on the built-in plan: it declares no outcomes, so nothing is rated. */
+  /** False for a study without a design block: it declares no outcomes, so nothing is rated. */
   designed: boolean;
+  /** Why nothing is rated, for a study without a design block: `notRated` of its plan (`lib/study-plan`). */
+  notRated?: string;
   hypotheses: number;
   comparisons: number;
   outcomes: readonly EvidenceOutcome[];
@@ -40,11 +43,11 @@ interface EstimateTotalsProps {
 }
 
 function Evidence({ evidence, onOpenSetting }: { evidence: EvidencePreview; onOpenSetting: ((rec: Rec) => void) | undefined }) {
-  const { designed, hypotheses, comparisons, outcomes, families } = evidence;
+  const { designed, notRated, hypotheses, comparisons, outcomes, families } = evidence;
   return <section className="evidence-preview" aria-label="Evidence preview">
     <p className="eyebrow">Evidence · preview</p>
     {!designed
-      ? <p className="evidence-preview__note">This draft uses the fixed Study 1 plan, so no sample size is rated here.</p>
+      ? <p className="evidence-preview__note">{notRated ?? BUILT_IN_PLAN_TEXT.fixed.notRated}</p>
       : <>
         <dl>
           <div><dt>Hypotheses</dt><dd>{hypotheses} <small>({outcomes.length} {outcomes.length === 1 ? "outcome" : "outcomes"} × {comparisons} {comparisons === 1 ? "comparison" : "comparisons"})</small></dd></div>
@@ -59,7 +62,7 @@ function Evidence({ evidence, onOpenSetting }: { evidence: EvidencePreview; onOp
         <dl>
           <div><dt>Tests for a difference</dt><dd>m = {families.difference}</dd></div>
           <div><dt>Tests for equivalence</dt><dd>m = {families.equivalence}</dd></div>
-          <div><dt>Negative-control tests</dt><dd>m = {families.negative_control}</dd></div>
+          <div><dt>Checks of replicate arms</dt><dd>m = {families.negative_control}</dd></div>
         </dl>
         <p className="evidence-preview__note">{FAMILIES_NOTE}</p>
         <p className="evidence-preview__note">Computed in this browser as a preview. The registered numbers are the server's.</p>

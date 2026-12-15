@@ -23,17 +23,18 @@ from typing import Any
 import numpy as np
 import pytest
 
-from qr_llm_evals.analysis.stats import holm_bonferroni, paired_permutation_test
 from qr_llm_evals.cards import power
-from qr_llm_evals.cards.design import plan_permutations
-from qr_llm_evals.cards.design_schema import FamilySizes, SampleSize
+from qr_llm_evals.cards.design_schema import SampleSize
 
 ALPHAS = (0.05, 0.01, 0.005)
 FAMILIES = (1, 3, 8, 32)
 
-#: Study 1's self-referential probe as designed: 30 prompts, k = 24 (the eval's
-#: own is 20, a study may set up to 30), three told cells, three control seeds,
-#: a family of three difference tests and nine seed-pair tests, the card's ±0.05.
+#: Study 1's self-referential probe in a study without a conditioning block:
+#: 30 prompts, k = 24 (the eval's own is 20, a study may set up to 30), three
+#: told cells that share a seed on a seeded run, one quantum arm against three
+#: control seeds, a family of three difference tests, the card's ±0.05. The
+#: check of replicate arms is rated as a family of nine tests with two
+#: relabellings of a prompt each, which is the shape of a pair of seeds.
 PROBE: dict[str, Any] = {
     "level": "sample",
     "range": (0.0, 1.0),
@@ -67,11 +68,13 @@ def test_worked_example_probe_is_sufficient() -> None:
     assert power.power_at(0.05, sd, 30, 0.05, 3) == pytest.approx(0.814, abs=5e-4)
     assert power.prompts_needed(0.05 / sd, 0.05, 3) == 30
     assert power.n_floor(0.05, 3) == 7
+    # One quantum arm and three controls have four labellings of a prompt.
+    assert power.n_floor(0.05, 3, power.labellings(1, 3)) == 4
 
     size = _rate()
     assert size.model_dump() == {
         "n": 30,
-        "n_floor": 7,
+        "n_floor": 4,
         "control_floor": 10,
         "mde_standardized": pytest.approx(0.590737224359, abs=1e-12),
         "sd_bound": pytest.approx(0.083333333333, abs=1e-12),
@@ -154,11 +157,11 @@ def test_floor_values() -> None:
 
 
 def test_control_floor_values() -> None:
-    # Three outcomes and three seeds: nine seed-pair tests at 0.05.
-    # 2/2**9 = 0.0039 < 0.05/9 = 0.0056 <= 2/2**8, and one prompt more for the estimate.
+    # A family of nine at 0.05: 2/2**9 = 0.0039 < 0.05/9 = 0.0056 <= 2/2**8, and one
+    # prompt more for the estimate.
     assert power.n_floor(0.05, 9) == 9
     assert power.control_floor(0.05, 9) == 10
-    assert power.control_floor(0.05, 30) == 12  # five seeds, three outcomes
+    assert power.control_floor(0.05, 30) == 12
     assert power.control_floor(0.01, 24) == 14
     assert power.control_floor(0.005, 160) == 17
     for alpha, family in itertools.product(ALPHAS, (1, 9, 30, 160, 480)):
@@ -166,67 +169,6 @@ def test_control_floor_values() -> None:
         # Half the corrected level is within reach at the floor, not one prompt below.
         assert 2 / 2**floor < alpha / (2 * family)
         assert 2 / 2 ** (floor - 1) >= alpha / (2 * family)
-
-
-#: Analysis seeds the control is tried under: the p-value is a Monte Carlo estimate.
-ANALYSIS_SEEDS = range(20)
-
-
-@pytest.mark.parametrize(
-    ("alpha", "m", "seeds"),
-    [
-        (0.05, 3, 3),
-        (0.05, 3, 5),
-        (0.01, 8, 3),
-        (0.005, 16, 5),
-        (0.005, 3, 3),
-        (0.05, 1, 2),
-        (0.005, 3, 5),
-        (0.005, 3, 7),
-    ],
-)
-def test_a_seed_pair_can_fail_at_the_control_floor(alpha: float, m: int, seeds: int) -> None:
-    """From the control floor on, the test that runs fails a pair that differs on every prompt.
-
-    Two seeds that differ on every prompt in the same direction are the
-    strongest result a sign-flip test can see. The p-value is the Monte Carlo
-    estimate the analysis computes, with the plan's own permutation count,
-    tried under twenty analysis seeds. At the floor the exact p-value is at
-    most half the level a pair must reach, and the estimate scatters around
-    it: the pair fails in all the analyses where the plan has permutations to
-    spare, and in about half to three quarters of them where five or more
-    control seeds leave the seed pairs only twice their number over alpha.
-    Three prompts further up it fails in every one. Two prompts below the
-    floor the exact p-value is not below the level, and the pair fails only
-    when the estimate is lucky. That is why the floor is the fewest prompts
-    the harness accepts, and why nothing says that a control below it cannot
-    fail or that a control at it always does.
-    """
-    family = m * math.comb(seeds, 2)
-    permutations = plan_permutations(
-        FamilySizes(difference=m, equivalence=0, negative_control=family), alpha
-    )
-
-    def failing(prompts: int) -> int:
-        """In how many of the analyses the pair fails the control."""
-        ones, zeros = np.ones(prompts), np.zeros(prompts)
-        count = 0
-        for seed in ANALYSIS_SEEDS:
-            result = paired_permutation_test(
-                ones, zeros, np.arange(prompts), n_permutations=permutations, seed=seed
-            )
-            # The first step of the correction: every other pair at p = 1.
-            adjusted = holm_bonferroni([result["p_value"], *([1.0] * (family - 1))])[0]
-            count += adjusted < alpha
-        return count
-
-    floor = power.control_floor(alpha, family)
-    assert 2 / 2**floor < alpha / (2 * family)
-    at_floor = failing(floor)
-    assert at_floor >= len(ANALYSIS_SEEDS) // 3
-    assert failing(floor + 3) == len(ANALYSIS_SEEDS)
-    assert 2 / 2 ** (floor - 2) >= alpha / family
-    assert failing(floor - 2) < min(at_floor, len(ANALYSIS_SEEDS) / 2)
 
 
 def test_token_stream_tests_are_never_rated() -> None:
@@ -242,15 +184,18 @@ def test_token_stream_tests_are_never_rated() -> None:
 
 
 def test_below_the_floor_is_insufficient_whatever_the_margin() -> None:
-    assert _rate(n=7).n_floor == 7
+    assert _rate(n=7).n_floor == 4
     for margin in (0.05, 0.1, None):
-        assert _rate(n=6, margin=margin).rating == "insufficient"
+        assert _rate(n=3, margin=margin).rating == "insufficient"
     # A margin as wide as the whole range would be detected with certainty,
-    # and still six prompts cannot produce a p-value below alpha / 3.
-    wide = _rate(n=6, margin=1.0)
+    # and still three prompts cannot produce a p-value below alpha / 3:
+    # 2 / 4**3 is 0.031.
+    wide = _rate(n=3, margin=1.0, m_control=0)
     assert wide.power_at_margin == pytest.approx(1.0)
     assert wide.rating == "insufficient"
-    assert wide.n_floor == 7
+    assert wide.n_floor == 4
+    # One arm on each side is the sign flip and its floor of seven.
+    assert _rate(n=6, margin=1.0, pooled_seeds=1, m_control=0).n_floor == 7
     # No prompts planned (a card whose items are only known at run time).
     empty = _rate(n=0, dataset_items=0)
     assert empty.rating == "insufficient" and empty.mde_standardized is None
@@ -258,28 +203,22 @@ def test_below_the_floor_is_insufficient_whatever_the_margin() -> None:
     assert empty.k_recommended is None
 
 
-def test_below_the_control_floor_is_insufficient_and_never_recommended() -> None:
-    """Seven to nine prompts reach significance, but no seed pair among nine could fail.
+def test_the_control_floor_is_reported_and_caps_no_rating() -> None:
+    """Seven to nine prompts reach significance, and no check of replicate arms could fail.
 
-    The hypothesis could then only come out invalid, so the rating does not
-    call such a number sufficient and the recommendation does not name it,
-    however wide the margin.
+    Under decision matrix version 3 that check decides no verdict, so its floor
+    is reported and neither the rating nor the recommendation is held to it.
     """
     wide = {"margin": 1.0}
     for n in (7, 8, 9):
         size = _rate(n=n, **wide)
         assert size.power_at_margin == pytest.approx(1.0)
-        assert (size.n_floor, size.control_floor, size.rating) == (7, 10, "insufficient")
-    at_floor = _rate(n=10, **wide)
-    assert at_floor.rating == "sufficient"
-    assert at_floor.n_recommended == at_floor.control_floor == 10
-    # A larger seed-pair family raises the floor; none at all leaves only the test's own.
+        assert (size.n_floor, size.control_floor, size.rating) == (4, 10, "sufficient")
+        # The floor of the difference test alone is the fewest prompts recommended.
+        assert size.n_recommended == 4
+    # A larger family of checks raises the floor; none at all leaves none.
     assert _rate(m_control=30).control_floor == 12
-    no_pairs = _rate(n=7, m_control=0, **wide)
-    assert no_pairs.control_floor is None
-    assert (no_pairs.rating, no_pairs.n_recommended) == ("sufficient", 7)
-    # The standardized rating obeys the same floor.
-    assert _rate(margin=None, n=9).rating == "insufficient"
+    assert _rate(n=7, m_control=0, **wide).control_floor is None
 
 
 def test_rating_ladder_with_a_margin() -> None:
@@ -328,7 +267,7 @@ def test_recommended_prompts_are_the_smallest_sufficient(alpha: float, m: int) -
         size = _rate(alpha=alpha, m=m, m_e=m, margin=margin, dataset_items=10**6)
         recommended = size.n_recommended
         assert recommended is not None and size.control_floor is not None
-        least = max(size.n_floor, size.control_floor)
+        least = size.n_floor
         assert recommended >= least
         at = _rate(alpha=alpha, m=m, m_e=m, margin=margin, n=recommended)
         assert at.rating == "sufficient"
@@ -369,7 +308,9 @@ def test_recommended_repetitions_are_the_fewest_that_make_the_prompts_enough() -
 
 
 def test_a_larger_family_or_a_stricter_level_needs_more_prompts() -> None:
-    assert _rate(alpha=0.005, m=32, m_e=32).n_floor == 14
+    # 2 / 4**n below 0.005 / 32 from seven prompts on; the sign flip needs fourteen.
+    assert _rate(alpha=0.005, m=32, m_e=32).n_floor == 7
+    assert power.n_floor(0.005, 32) == 14
     sizes = [_rate(alpha=alpha, m=m, m_e=1) for alpha in ALPHAS for m in FAMILIES]
     for a, b in itertools.pairwise(sizes[:4]):  # alpha 0.05, m growing
         assert a.mde_standardized is not None and b.mde_standardized is not None
@@ -463,3 +404,76 @@ def test_registered_numbers_are_rounded() -> None:
         ):
             value = getattr(size, name)
             assert value is None or value == round(value, power.PRECISION), name
+
+
+# ── several quantum arms and several controls ────────────────────────────────
+
+
+def test_labellings_and_arrangements_of_a_prompt() -> None:
+    assert [power.labellings(q, c) for q, c in ((1, 1), (1, 2), (1, 3), (3, 3), (2, 5))] == [
+        2,
+        3,
+        4,
+        20,
+        21,
+    ]
+    assert power.arrangements([3, 3]) == 36
+    assert power.arrangements([1, 3]) == 6
+    # No source with two arms: nothing to relabel, and nothing to check.
+    assert power.arrangements([1, 1]) == power.arrangements([]) == 1
+
+
+@pytest.mark.parametrize("alpha", ALPHAS)
+@pytest.mark.parametrize("m", [1, 3, 8, 16, 32, 100, 640])
+def test_the_floor_of_one_arm_on_each_side_is_the_sign_flip_floor(alpha: float, m: int) -> None:
+    """Counting relabellings gives the closed form the floor always had."""
+    assert power.n_floor(alpha, m) == math.floor(1 + math.log2(m / alpha)) + 1
+    assert power.control_floor(alpha, m) == power.n_floor(alpha, m) + 1
+
+
+@pytest.mark.parametrize(("q", "c"), [(1, 1), (1, 2), (1, 3), (2, 2), (3, 3), (3, 1)])
+@pytest.mark.parametrize("m", [1, 3, 8])
+def test_floors_are_the_fewest_prompts_at_which_the_exact_p_is_below_the_level(
+    q: int, c: int, m: int
+) -> None:
+    alpha = 0.05
+    labellings = power.labellings(q, c)
+    floor = power.n_floor(alpha, m, labellings)
+    assert 2 / labellings**floor < alpha / m <= 2 / labellings ** (floor - 1)
+    ways = power.arrangements([q, c])
+    if ways >= 2:
+        check = power.control_floor(alpha, m, ways)
+        # One prompt above the fewest at which ways**(1 - n) is below the level.
+        assert float(ways) ** (2 - check) < alpha / m <= float(ways) ** (3 - check)
+
+
+def test_floors_of_the_study_and_of_its_smoke() -> None:
+    """Three quantum arms and three controls; one of each."""
+    full = _rate(quantum_arms=3, control_told_cells=3, m_control=3, arrangements=36, k=20)
+    assert (full.n_floor, full.control_floor) == (2, 4)
+    smoke = _rate(pooled_seeds=1, m_control=0, arrangements=1, k=20)
+    assert (smoke.n_floor, smoke.control_floor) == (7, None)
+    # A check is registered and the comparison has nothing to relabel: no floor either.
+    assert _rate(pooled_seeds=1, m_control=3, arrangements=1).control_floor is None
+
+
+def test_the_variance_bound_counts_the_arms_of_both_sides() -> None:
+    """(range / 2) * sqrt(1 / (k * told * q) + 1 / (k * told_c * c))."""
+    one = power.sd_bound(0.0, 1.0, "sample", 20, 3, 3, 1, 3)
+    assert one == pytest.approx(0.5 * math.sqrt(1 / 60 + 1 / 180))
+    three = power.sd_bound(0.0, 1.0, "sample", 20, 3, 3, 3, 3)
+    assert three == pytest.approx(0.5 * math.sqrt(1 / 180 + 1 / 180))
+    assert three < one < power.sd_bound(0.0, 1.0, "sample", 20, 3, 3)
+    # Told cells that share a seed on the control side count once, whatever the quantum side.
+    assert power.sd_bound(0.0, 1.0, "sample", 20, 3, 3, 3, 1) == pytest.approx(
+        0.5 * math.sqrt(1 / 180 + 1 / 60)
+    )
+    # A value per prompt group has no repetitions to count: only the arms.
+    assert power.sd_bound(0.0, 1.0, "prompt_group", 20, 3, 3, 3, 3) == pytest.approx(
+        0.5 * math.sqrt(1 / 3 + 1 / 3)
+    )
+    # With the told cell in a control's seed the probe's own k = 20 is enough.
+    conditioned = _rate(k=20, control_told_cells=3, m_control=3, arrangements=6)
+    assert (conditioned.rating, conditioned.k_recommended) == ("sufficient", 20)
+    assert conditioned.power_at_margin == pytest.approx(0.8998, abs=5e-4)
+    assert _rate(k=20).rating == "marginal"

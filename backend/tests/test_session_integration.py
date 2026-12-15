@@ -15,20 +15,25 @@ from fastapi import FastAPI
 from qr_llm_evals.api import create_app
 from qr_llm_evals.api.app import default_orchestrator_factory
 from qr_llm_evals.api.deps import sha256_hex
+from qr_llm_evals.api.session_runtime import SessionDispatch
 from qr_llm_evals.cards import load_cards
-from qr_llm_evals.config import load_settings
+from qr_llm_evals.config import Settings, load_settings
 from qr_llm_evals.keys.secrets import SecretBag
 from qr_llm_evals.runner.control import RunControl
 from qr_llm_evals.runner.events import NullEventSink
 from qr_llm_evals.runner.orchestrator import Orchestrator
+from qr_llm_evals.runner.sample import SampleJob
+from qr_llm_evals.runner.watchdog import Watched
 from qr_llm_evals.store import Run, RunStore, Store
-from qr_llm_evals.store.artifacts import iter_jsonl
+from qr_llm_evals.supervised.groups import observer_id_for
 from qr_llm_evals.supervised.session import SessionController
 from stub_engine import StubEngine
-from test_supervised import CARD_FIXTURES, NOW, ROOT, _study
+from supervised_helpers import CARD_FIXTURES, NOW, ROOT, _study
 
 HOST = {"X-Host-Token": "integration_host"}
-OBSERVER = {"X-Observer-Id": "host"}
+#: The host's observer token: presented when a session is created, so the host keeps one id.
+OBSERVER = {"X-Observer-Token": "obst_" + "h" * 43}
+HOST_OBSERVER_ID = observer_id_for(OBSERVER["X-Observer-Token"])
 PRE = {"influence_belief": 4, "calmness": 3, "focus": 3}
 POST = {"meaningful_coincidence": 1, "unusual_relevance": 1, "surprise": 1}
 
@@ -38,6 +43,31 @@ async def eventually(predicate: Callable[[], bool]) -> None:
     while not predicate():
         assert time.monotonic() < deadline, "production worker did not reach expected state"
         await asyncio.sleep(0.01)
+
+
+#: How often the runner has asked for a supervised sample and been told to wait.
+REFUSALS = [0]
+
+
+@pytest.fixture(autouse=True)
+def _count_refusals(monkeypatch: pytest.MonkeyPatch) -> None:
+    REFUSALS[0] = 0
+    admit = SessionDispatch.admit
+
+    def counted(self: SessionDispatch, job: SampleJob) -> object:
+        tags = admit(self, job)
+        if tags is None:
+            REFUSALS[0] += 1
+        return tags
+
+    monkeypatch.setattr(SessionDispatch, "admit", counted)
+
+
+async def refused_twice_more() -> None:
+    """The runner has asked twice more for a supervised sample and was told to wait,
+    so a request it would send now would have been sent (instead of a sleep)."""
+    seen = REFUSALS[0]
+    await eventually(lambda: REFUSALS[0] >= seen + 2)
 
 
 @dataclass
@@ -56,7 +86,7 @@ class Harness:
     async def session(self, *, display: str = "single") -> SessionController:
         response = await self.client.post(
             "/api/runs/run/sessions",
-            headers=HOST,
+            headers={**HOST, **OBSERVER},
             json={"display": display, "intention": "Observe the synthetic sequence"},
         )
         assert response.status_code == 201, response.text
@@ -81,7 +111,22 @@ class Harness:
         assert response.status_code == expected, response.text
 
     def supervised_requests(self) -> list[str]:
-        return [ref for ref in self.engine.request_ids if ref.startswith("qrng_supervised/")]
+        """The samples of the supervised arm; the draw of a sitting's target is not one."""
+        return [
+            ref
+            for ref in self.engine.request_ids
+            if ref.startswith("qrng_supervised/") and "/target_draws/" not in ref
+        ]
+
+
+def _checking_engine(settings: Settings) -> StubEngine:
+    """The engine the readiness check and the target draws reach: the stub without its delay.
+
+    The run's own engine answers slowly on purpose, so that a test can act while a reply
+    is being generated; a readiness check on it would take seconds.
+    """
+    assert settings.token_log_dir is not None
+    return StubEngine(token_log_dir=Path(settings.token_log_dir))
 
 
 @pytest.fixture
@@ -92,6 +137,9 @@ async def harness(tmp_path: Path) -> AsyncIterator[Harness]:
             "QR_EVALS_DATA_DIR": str(tmp_path / "data"),
             "QR_EVALS_VLLM_ORIGIN": "http://stub",
             "QR_EVALS_MAX_INFLIGHT": "3",
+            # The stub engine writes its token logs here: a run with a quantum arm
+            # starts only when the engine's token log is there.
+            "QR_EVALS_TOKEN_LOG_DIR": str(tmp_path / "token-log"),
         }
     )
     store = Store(settings.data_dir)
@@ -104,7 +152,7 @@ async def harness(tmp_path: Path) -> AsyncIterator[Harness]:
         }
     )
     cards = {card.id: card}
-    engine = StubEngine(chunk_delay_s=0.01)
+    engine = StubEngine(token_log_dir=tmp_path / "token-log")
     factory = default_orchestrator_factory(
         settings,
         store,
@@ -112,7 +160,13 @@ async def harness(tmp_path: Path) -> AsyncIterator[Harness]:
         repo_root=ROOT,
         transport=engine.transport,
     )
-    app = create_app(settings, store=store, cards=cards, orchestrator_factory=factory)
+    app = create_app(
+        settings,
+        store=store,
+        cards=cards,
+        orchestrator_factory=factory,
+        readiness_transport=_checking_engine(settings).transport,
+    )
     async with app.router.lifespan_context(app):
         study = _study()
         control_arm = study.arms[0].model_copy(
@@ -130,7 +184,7 @@ async def harness(tmp_path: Path) -> AsyncIterator[Harness]:
                 run_id="run",
                 study_id=frozen.study_id,
                 kind="pilot",
-                state="ready",
+                state="created",
                 created_at=NOW,
                 key_name="test",
                 host_token_hash=sha256_hex(HOST["X-Host-Token"]),
@@ -157,7 +211,7 @@ async def test_production_dispatch_boundaries_and_multi_sitting_resume(
     first = await h.session()
     await h.session_control(first, "start", 409)
     await h.answer(first, "pre")
-    await asyncio.sleep(0.1)
+    await refused_twice_more()
     assert not h.supervised_requests(), "pre submission is not a host start"
     await h.session_control(first, "start")
     await eventually(lambda: bool(h.supervised_requests()))
@@ -171,18 +225,22 @@ async def test_production_dispatch_boundaries_and_multi_sitting_resume(
         # admission here, not the elapsed-time tick. Keep the observer present.
         cutoff = first._session_start_perf + first.record.target_s - 0.001
         first.perf = lambda: cutoff
-        first.presence.heartbeat("host", "Host", cutoff)
+        first.presence.heartbeat(HOST_OBSERVER_ID, "Host", cutoff)
     await eventually(lambda: first.state == "break")
     if boundary == "natural":
         assert first.record.overrun_s < 0
     assert first.estimator.expected_gen_s("stub_free") != initial_estimate
     refs = h.supervised_requests()
     assert 0 < len(refs) < 12
-    await asyncio.sleep(0.2)
+    if boundary == "pause":
+        control = h.app.state.qr.live_run("run").control
+        await eventually(lambda: control.paused and control.quiet)
+    else:
+        await refused_twice_more()
     assert h.supervised_requests() == refs
     if boundary == "pause":
         await h.run_control("resume")
-        await asyncio.sleep(0.1)
+        await refused_twice_more()
         assert h.supervised_requests() == refs, "run resume bypassed session boundary"
     first.tick(now=first.perf() + 10000)
     assert first.state == "break"
@@ -194,7 +252,7 @@ async def test_production_dispatch_boundaries_and_multi_sitting_resume(
     await h.answer(second, "pre")
     await h.session_control(second, "resume", 409)
     await h.answer(first, "post")
-    await asyncio.sleep(0.1)
+    await refused_twice_more()
     assert h.supervised_requests() == refs
     await h.session_control(second, "resume")
     await eventually(lambda: h.run_store.read_run().state == "complete")
@@ -203,7 +261,7 @@ async def test_production_dispatch_boundaries_and_multi_sitting_resume(
     rows = list(h.run_store.generations("qrng_supervised", "stub_free"))
     assert {row.session_id for row in rows} == {first.session_id, second.session_id}
     assert all(row.window == "supervised" for row in rows)
-    tier0 = list(iter_jsonl(h.run_store.arm_card("qrng_supervised", "stub_free").tier0_jsonl))
+    tier0 = list(h.run_store.iter_tier0_rows("qrng_supervised", "stub_free"))
     by_ref = {row.sample_ref: row for row in rows}
     assert tier0 and all(
         record["window"] == "supervised"
@@ -244,7 +302,7 @@ async def test_no_host_or_post_gate_bypass(harness: Harness) -> None:
     assert response.status_code == 409
 
     # Expired host presence cannot turn the pre gate into an empty-set success.
-    first.presence.mark_left("host", time.monotonic())
+    first.presence.mark_left(HOST_OBSERVER_ID, time.monotonic())
     await h.session_control(first, "start", 409)
     response = await h.client.post(
         "/api/runs/run/sessions", headers=HOST, json={"display": "single", "intention": "bypass"}
@@ -258,7 +316,10 @@ async def test_inspect_uses_same_admission_completion_and_resume_path(harness: H
     await h.answer(controller, "pre")
     control = RunControl()
     control.start()
-    orch = h.app.state.qr.orchestrator_factory(h.run_store, SecretBag(), control, NullEventSink())
+    # The factory gives the orchestrator together with its watchdog (runner/watchdog.py).
+    built = h.app.state.qr.orchestrator_factory(h.run_store, SecretBag(), control, NullEventSink())
+    assert isinstance(built, Watched)
+    orch = built.orchestrator
     assert isinstance(orch, Orchestrator)
     job = orch.plan_arm(orch.study.arms[0])[0]
     messages = job.task.build_messages(job.item, job.told)
@@ -266,7 +327,7 @@ async def test_inspect_uses_same_admission_completion_and_resume_path(harness: H
         asyncio.to_thread(orch.dispatch_inspect, job.arm, job.card, job.ctx, messages)
     )
     try:
-        await asyncio.sleep(0.15)
+        await refused_twice_more()
         assert not h.engine.requests
         await h.session_control(controller, "start")
         await eventually(lambda: bool(h.supervised_requests()))
@@ -302,33 +363,35 @@ async def test_runtime_timers_and_late_observer_pre_gate(harness: Harness) -> No
     assert controller.state == "ready" and not h.engine.requests
     await h.answer(controller, "pre")
     await h.session_control(controller, "start")
-    h.engine.chunk_delay_s = 0.03
+    h.engine.hold = True
     await h.run_control("start")
-    await eventually(lambda: bool(h.supervised_requests()))
+    await asyncio.to_thread(h.engine.wait_held, 1)
     path = f"/api/sessions/{controller.session_id}"
     response = await h.client.post(
         path + "/join",
         json={
             "join_code": controller.join_code,
             "display_name": "Late observer",
-            "observer_id": "late",
             "consent": True,
         },
     )
     assert response.status_code == 201, response.text
+    late = {"X-Observer-Token": response.json()["observer_token"]}
+    h.engine.release_all()
     await eventually(lambda: bool(h.run_store.completed_refs("qrng_supervised", "stub_free")))
     count = len(h.supervised_requests())
-    await asyncio.sleep(0.2)
-    assert len(h.supervised_requests()) == count, "late observer's missing pre was ignored"
+    # The late observer has no pre questionnaire: no slot is given to a reply.
+    assert controller.claim_slot("stub_free") is None, "late observer's missing pre was ignored"
     response = await h.client.post(
         path + "/questionnaire",
-        headers={"X-Observer-Id": "late"},
+        headers=late,
         json={"phase": "pre", "answers": PRE},
     )
     assert response.status_code == 200, response.text
     await eventually(lambda: len(h.supervised_requests()) > count)
     assert any(len(w.observers_present) == 2 for w in controller.record.windows)
     await h.run_control("abort")
+    h.engine.stop_holding()
     await eventually(lambda: not h.app.state.qr.registry.get("run").thread_alive)
 
 
@@ -339,18 +402,27 @@ async def test_tiled_dispatch_caps_shared_slots_and_drains_real_jobs(harness: Ha
     await h.session_control(controller, "start")
     control = RunControl()
     control.start()
-    orch = h.app.state.qr.orchestrator_factory(h.run_store, SecretBag(), control, NullEventSink())
+    # The factory gives the orchestrator together with its watchdog (runner/watchdog.py).
+    built = h.app.state.qr.orchestrator_factory(h.run_store, SecretBag(), control, NullEventSink())
+    assert isinstance(built, Watched)
+    orch = built.orchestrator
     assert isinstance(orch, Orchestrator)
     jobs = orch.plan_arm(orch.study.arms[0])[:4]
-    h.engine.chunk_delay_s = 0.04
+    h.engine.hold = True
     pending = [asyncio.create_task(asyncio.to_thread(orch.dispatch, job)) for job in jobs]
     try:
-        await eventually(lambda: len(h.supervised_requests()) >= 2)
+        # The quantum line has one stream of the two: the replies go one after the other.
+        (first,) = await asyncio.to_thread(h.engine.wait_held, 1)
+        h.engine.release(first)
+        await eventually(lambda: len(h.supervised_requests()) == 2 and len(h.engine.held) == 1)
         assert len(h.supervised_requests()) == controller.streams == 2
+        # The two replies end once the stop is asked for: the stop waits for them.
+        h.engine.release_when(lambda: controller.state != "running")
         await h.session_control(controller, "stop_at_boundary")
-        assert controller.state == "boundary_pending"
+        assert controller.state in ("boundary_pending", "break")
         await eventually(lambda: controller.state == "break")
-        await asyncio.sleep(0.15)
+        # In the break no slot is given: the two other jobs wait.
+        assert controller.claim_slot("stub_free") is None
         assert len(h.supervised_requests()) == 2
         rows = list(h.run_store.generations("qrng_supervised", "stub_free"))
         assert len(rows) == 2 and all(row.finish_reason == "stop" for row in rows)
@@ -379,7 +451,11 @@ async def test_restart_restores_post_gates_not_running_state_and_skips_paid_samp
         state.settings, state.store, state.cards, repo_root=ROOT, transport=h.engine.transport
     )
     recovered_app = create_app(
-        state.settings, store=state.store, cards=state.cards, orchestrator_factory=factory
+        state.settings,
+        store=state.store,
+        cards=state.cards,
+        orchestrator_factory=factory,
+        readiness_transport=_checking_engine(state.settings).transport,
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=recovered_app), base_url="http://recovered"
@@ -396,7 +472,7 @@ async def test_restart_restores_post_gates_not_running_state_and_skips_paid_samp
         assert all(window.end is not None for window in old.record.windows)
         await recovered.run_control("resume")
         count = len(h.supervised_requests())
-        await asyncio.sleep(0.15)
+        await refused_twice_more()
         assert len(h.supervised_requests()) == count
         second = await recovered.session()
         assert second.record.index == first.record.index + 1

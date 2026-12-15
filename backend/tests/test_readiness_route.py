@@ -88,6 +88,8 @@ def _raw_study() -> StudyConfig:
 def _config(log_dir: Path | None, **overrides: Any) -> ReadinessConfig:
     base: dict[str, Any] = {
         "vllm_origin": "http://stub",
+        # Research after people in the engine's queue, as on the box (no caution).
+        "priority": 100,
         "replays": 2,
         "replay_tokens": 4,
         "load_streams": 2,
@@ -123,7 +125,7 @@ def test_an_aes_study_on_a_healthy_server_passes_every_route_check(tmp_path: Pat
     assert "keying 'seed'" in control["prng_uniform_1"].detail
     applied = _checks(report, "conditioning_applied")
     assert set(applied) == {"qrng", "prng_uniform_1", "prng_uniform_7"}
-    assert all(c.ok and "aes128;" + "0" * 32 + ";80" in c.detail for c in applied.values())
+    assert all(c.ok and "aes128;" + "0" * 32 + ";88" in c.detail for c in applied.values())
     equivalence = _checks(report, "same_route_equivalence")
     assert set(equivalence) == {"prng_uniform_1", "prng_uniform_7"}
     assert all(c.ok for c in equivalence.values())
@@ -141,17 +143,18 @@ def test_an_aes_study_on_a_healthy_server_passes_every_route_check(tmp_path: Pat
     assert {b["vllm_xargs"]["qr_seed"] for b in probes} == {probes[0]["vllm_xargs"]["qr_seed"]}
     assert all(b["vllm_xargs"]["qr_conditioning_mode"] == "raw" for b in probes)
     assert all(b["vllm_xargs"].get("qr_reference", "ideal") == "ideal" for b in probes)
-    assert all(b["vllm_xargs"]["qr_sample_count"] == 4800 for b in probes)
+    assert all(b["vllm_xargs"]["qr_sample_count"] == 25_600 for b in probes)
     assert probes[0]["messages"] == probes[1]["messages"]
 
 
-def test_a_study_without_server_controls_or_the_block_has_no_route_checks(
+def test_a_study_without_server_controls_or_the_block_is_asked_for_the_card_only(
     tmp_path: Path,
 ) -> None:
     engine = StubEngine(n_tokens=8, token_log_dir=tmp_path)
     report = _run(_study([QRNG, SEEDED]), engine, tmp_path)
-    assert report.checks == [] and report.warnings == []
-    assert not any("/server_route/" in rid or "/route/" in rid for rid in engine.request_ids)
+    assert [(c.name, c.arm_id, c.ok) for c in report.checks] == [("quantum_card", "qrng", True)]
+    assert report.warnings == []
+    assert not any("/route/" in rid for rid in engine.request_ids)
 
 
 # ── server_control ───────────────────────────────────────────────────────────
@@ -342,16 +345,22 @@ def test_another_window_makes_the_raw_arm_unavailable(tmp_path: Path) -> None:
 # ── max_inflight ─────────────────────────────────────────────────────────────
 
 
-def test_max_inflight_below_the_number_of_arms_is_a_warning(tmp_path: Path) -> None:
+def test_a_limit_that_leaves_the_quantum_line_no_stream_is_said_in_the_report(
+    tmp_path: Path,
+) -> None:
     engine = StubEngine(n_tokens=8, token_log_dir=tmp_path)
-    report = _run(_aes_study(), engine, tmp_path, max_inflight=2)
-    assert len(report.warnings) == 1
-    assert "max_inflight is 2, below the study's 3 arms" in report.warnings[0]
+    report = _run(_aes_study(), engine, tmp_path, max_inflight=1)
+    (warning,) = report.warnings
+    assert warning == (
+        "a run of this study will not start: the limit on requests in flight "
+        "(QR_EVALS_MAX_INFLIGHT) is 1, and at most half of it, rounded down, are streams of "
+        "the quantum arms: this study has 1 quantum arm and would have no stream for them. "
+        "Set QR_EVALS_MAX_INFLIGHT to 2 or more, within what the engine carries"
+    )
     assert all(a.available for a in report.arms.values())
 
     engine = StubEngine(n_tokens=8, token_log_dir=tmp_path)
-    report = _run(_aes_study(), engine, tmp_path, max_inflight=3)
-    assert report.warnings == []
+    assert _run(_aes_study(), engine, tmp_path, max_inflight=2).warnings == []
 
 
 # ── the report on disk ───────────────────────────────────────────────────────
@@ -380,3 +389,81 @@ def test_the_route_checks_are_written_and_absent_when_there_are_none(tmp_path: P
         readiness=ReadinessReport.model_validate(json.loads(json.dumps(legacy_data))),
     )
     assert "checks" not in dump_row(run)["readiness"]
+
+
+# ── quantum_card ─────────────────────────────────────────────────────────────
+
+
+def test_a_quantum_arm_served_by_a_card_passes_and_the_report_names_the_card(
+    tmp_path: Path,
+) -> None:
+    report = _run(_aes_study(), StubEngine(n_tokens=8, token_log_dir=tmp_path), tmp_path)
+    check = _checks(report, "quantum_card")
+    assert set(check) == {"qrng"}, "only a quantum arm is asked for a card"
+    assert check["qrng"].ok
+    assert "name the card ['dragonfly-0'] and carry no keying" in check["qrng"].detail
+
+    # A study without a conditioning block is checked too: the label is the same.
+    legacy = _run(_study([QRNG, SEEDED]), StubEngine(n_tokens=8, token_log_dir=tmp_path), tmp_path)
+    assert _checks(legacy, "quantum_card")["qrng"].ok and legacy.arms["qrng"].available
+
+
+def test_a_quantum_lane_bound_to_a_pseudo_random_source_makes_the_arm_unavailable(
+    tmp_path: Path,
+) -> None:
+    """Audit D-14: the rows say ``is_fallback: false``, and nothing else looked at the device."""
+    engine = StubEngine(
+        n_tokens=8, token_log_dir=tmp_path, devices={"quantum_grpc": "prng_uniform"}
+    )
+    report = _run(_aes_study(), engine, tmp_path)
+    check = _checks(report, "quantum_card")["qrng"]
+    assert not check.ok
+    assert "name no card of the entropy server" in check.detail
+    assert "entropy_device ['prng_uniform']" in check.detail
+    arm = report.arms["qrng"]
+    assert not arm.available and arm.reason is not None and "quantum_card:" in arm.reason
+    # The controls are served as they should be and stay available.
+    assert report.arms["prng_uniform_1"].available
+
+
+def test_without_the_token_log_a_quantum_arm_cannot_be_confirmed(tmp_path: Path) -> None:
+    report = _run(_aes_study(), StubEngine(n_tokens=8), None)
+    check = _checks(report, "quantum_card")["qrng"]
+    assert not check.ok and "QR_EVALS_TOKEN_LOG_DIR is unset" in check.detail
+    assert not report.arms["qrng"].available
+
+    # A study without a conditioning block, where no token log is read, is checked as it
+    # always was: nothing on such a deployment says what served a draw.
+    legacy = _run(_study([QRNG, SEEDED]), StubEngine(n_tokens=8), None)
+    assert legacy.checks == [] and legacy.arms["qrng"].available
+
+
+# ── the limit on requests in flight ──────────────────────────────────────────
+
+
+def test_readiness_opens_the_streams_of_the_quantum_line_at_once(tmp_path: Path) -> None:
+    """The check's own load and throughput probes put a run's quantum load on the cards."""
+    # The quantum line's load probes wait for each other: all six are open together once.
+    engine = StubEngine(
+        n_tokens=8,
+        token_log_dir=tmp_path,
+        together=6,
+        together_if=lambda body: "/qrng/load/" in str(body.get("request_id")),
+    )
+    report = _run(
+        _aes_study(),
+        engine,
+        tmp_path,
+        max_inflight=12,
+        load_streams=4,
+        throughput_probe=True,
+        throughput_streams=4,
+        throughput_tokens=8,
+    )
+    assert all(a.available for a in report.arms.values()) and report.measured_tps is not None
+    load = [rid for rid in engine.request_ids if "/qrng/load/" in rid]
+    throughput = [rid for rid in engine.request_ids if "/qrng/throughput/" in rid]
+    # Half of 12: the quantum line's six streams, whatever the check's own default (4).
+    assert len(load) == 6 and len(throughput) == 6
+    assert engine.peak_open["quantum_grpc"] == 6
+    assert report.quantum_load is not None and report.quantum_load.streams == 6

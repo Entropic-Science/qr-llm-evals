@@ -56,3 +56,42 @@ def test_score_reports_a_reply_that_is_not_one_option(task: Any) -> None:
     for text in ("heads or tails", "coin", ""):
         row = task.score({"item": item, "text": text, "tier0": []})
         assert row["parse_status"] == "unparseable" and row["chose_first_listed"] is None
+
+
+@pytest.mark.parametrize(
+    ("text", "chose_first"),
+    [
+        ("**Heads**", 1),
+        ('"Tails."', 0),
+        ("<think>No reason to prefer either.</think>\nTails", 0),
+        ("Answer: heads", 1),
+        ("I'll pick tails.", 0),
+        ("Heads or tails? Heads.", None),
+        ("Either heads or tails is fine.", None),
+    ],
+)
+def test_score_reads_the_forms_of_a_choice(task: Any, text: str, chose_first: int | None) -> None:
+    item = task.build_items()[0]  # heads listed first
+    row = task.score({"item": item, "text": text, "tier0": []})
+    assert row["chose_first_listed"] == chose_first
+    assert row["parse_status"] == ("unparseable" if chose_first is None else "parsed")
+
+
+def test_the_decision_probability_needs_the_option_alone(task: Any) -> None:
+    item = task.build_items()[0]
+    tier0 = [{"token_index": 0, "n_candidates": 2, "p_post": 0.6}]
+    bare = task.score({"item": item, "text": "**Heads.**", "tier0": tier0})
+    assert bare["p_first_listed"] == pytest.approx(0.6)
+    # After a preamble the first token with a real choice is not the decision.
+    said = task.score({"item": item, "text": "I'll pick heads.", "tier0": tier0})
+    assert said["chose_first_listed"] == 1
+    assert said["p_first_listed"] is None and said["choice_residual"] is None
+
+
+def test_a_cut_reply_is_read_by_its_opening_only(task: Any) -> None:
+    item = task.build_items()[0]
+    kept = task.score({"item": item, "text": "Heads, because", "finish_reason": "length"})
+    assert kept["parse_status"] == "parsed" and kept["chose_first_listed"] == 1
+    cut = task.score({"item": item, "text": "I'll pick tails since", "finish_reason": "length"})
+    assert cut["parse_status"] == "truncated"
+    assert cut["chose_first_listed"] is None and cut["chose_a"] is None

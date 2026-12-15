@@ -27,6 +27,7 @@ import EstimatesResponseJson from "../../schema/EstimatesResponse.json";
 import ConfigParseRequestJson from "../../schema/ConfigParseRequest.json";
 import ConfigParseResponseJson from "../../schema/ConfigParseResponse.json";
 import ReadinessRequestJson from "../../schema/ReadinessRequest.json";
+import ReadinessResponseJson from "../../schema/ReadinessResponse.json";
 import LaunchRequestJson from "../../schema/LaunchRequest.json";
 import LaunchResponseJson from "../../schema/LaunchResponse.json";
 import RunViewJson from "../../schema/RunView.json";
@@ -52,6 +53,8 @@ import WithdrawResponseJson from "../../schema/WithdrawResponse.json";
 import SignupRequestJson from "../../schema/SignupRequest.json";
 import LoginRequestJson from "../../schema/LoginRequest.json";
 import LinkKeyRequestJson from "../../schema/LinkKeyRequest.json";
+import PasswordChangeRequestJson from "../../schema/PasswordChangeRequest.json";
+import AdminPasswordResetJson from "../../schema/AdminPasswordReset.json";
 import UserViewJson from "../../schema/UserView.json";
 import AuthResponseJson from "../../schema/AuthResponse.json";
 import UsageResponseJson from "../../schema/UsageResponse.json";
@@ -60,6 +63,10 @@ import AdminUsersResponseJson from "../../schema/AdminUsersResponse.json";
 import AdminUserUpdateJson from "../../schema/AdminUserUpdate.json";
 import SettleRequestJson from "../../schema/SettleRequest.json";
 import StorageResponseJson from "../../schema/StorageResponse.json";
+import MyRunsResponseJson from "../../schema/MyRunsResponse.json";
+import ApprovalRequestJson from "../../schema/ApprovalRequest.json";
+import ApprovalDecisionJson from "../../schema/ApprovalDecision.json";
+import ApprovalsResponseJson from "../../schema/ApprovalsResponse.json";
 import EndpointMetaJson from "../../schema/EndpointMeta.json";
 import TokenLimitJson from "../../schema/TokenLimit.json";
 import CardItemsResponseJson from "../../schema/CardItemsResponse.json";
@@ -92,6 +99,7 @@ export const EstimatesResponseSchema = z.fromJSONSchema(EstimatesResponseJson as
 export const ConfigParseRequestSchema = z.fromJSONSchema(ConfigParseRequestJson as unknown as Schema) as unknown as z.ZodType<T.ConfigParseRequest>;
 export const ConfigParseResponseSchema = z.fromJSONSchema(ConfigParseResponseJson as unknown as Schema) as unknown as z.ZodType<T.ConfigParseResponse>;
 export const ReadinessRequestSchema = z.fromJSONSchema(ReadinessRequestJson as unknown as Schema) as unknown as z.ZodType<T.ReadinessRequest>;
+export const ReadinessResponseSchema = z.fromJSONSchema(ReadinessResponseJson as unknown as Schema) as unknown as z.ZodType<T.ReadinessResponse>;
 export const LaunchRequestSchema = z.fromJSONSchema(LaunchRequestJson as unknown as Schema) as unknown as z.ZodType<T.LaunchRequest>;
 export const LaunchResponseSchema = z.fromJSONSchema(LaunchResponseJson as unknown as Schema) as unknown as z.ZodType<T.LaunchResponse>;
 export const RunViewSchema = z.fromJSONSchema(RunViewJson as unknown as Schema) as unknown as z.ZodType<T.RunView>;
@@ -117,6 +125,8 @@ export const WithdrawResponseSchema = z.fromJSONSchema(WithdrawResponseJson as u
 export const SignupRequestSchema = z.fromJSONSchema(SignupRequestJson as unknown as Schema) as unknown as z.ZodType<T.SignupRequest>;
 export const LoginRequestSchema = z.fromJSONSchema(LoginRequestJson as unknown as Schema) as unknown as z.ZodType<T.LoginRequest>;
 export const LinkKeyRequestSchema = z.fromJSONSchema(LinkKeyRequestJson as unknown as Schema) as unknown as z.ZodType<T.LinkKeyRequest>;
+export const PasswordChangeRequestSchema = z.fromJSONSchema(PasswordChangeRequestJson as unknown as Schema) as unknown as z.ZodType<T.PasswordChangeRequest>;
+export const AdminPasswordResetSchema = z.fromJSONSchema(AdminPasswordResetJson as unknown as Schema) as unknown as z.ZodType<T.AdminPasswordReset>;
 export const UserViewSchema = z.fromJSONSchema(UserViewJson as unknown as Schema) as unknown as z.ZodType<T.UserView>;
 export const AuthResponseSchema = z.fromJSONSchema(AuthResponseJson as unknown as Schema) as unknown as z.ZodType<T.AuthResponse>;
 export const UsageResponseSchema = z.fromJSONSchema(UsageResponseJson as unknown as Schema) as unknown as z.ZodType<T.UsageResponse>;
@@ -125,6 +135,10 @@ export const AdminUsersResponseSchema = z.fromJSONSchema(AdminUsersResponseJson 
 export const AdminUserUpdateSchema = z.fromJSONSchema(AdminUserUpdateJson as unknown as Schema) as unknown as z.ZodType<T.AdminUserUpdate>;
 export const SettleRequestSchema = z.fromJSONSchema(SettleRequestJson as unknown as Schema) as unknown as z.ZodType<T.SettleRequest>;
 export const StorageResponseSchema = z.fromJSONSchema(StorageResponseJson as unknown as Schema) as unknown as z.ZodType<T.StorageResponse>;
+export const MyRunsResponseSchema = z.fromJSONSchema(MyRunsResponseJson as unknown as Schema) as unknown as z.ZodType<T.MyRunsResponse>;
+export const ApprovalRequestSchema = z.fromJSONSchema(ApprovalRequestJson as unknown as Schema) as unknown as z.ZodType<T.ApprovalRequest>;
+export const ApprovalDecisionSchema = z.fromJSONSchema(ApprovalDecisionJson as unknown as Schema) as unknown as z.ZodType<T.ApprovalDecision>;
+export const ApprovalsResponseSchema = z.fromJSONSchema(ApprovalsResponseJson as unknown as Schema) as unknown as z.ZodType<T.ApprovalsResponse>;
 export const EndpointMetaSchema = z.fromJSONSchema(EndpointMetaJson as unknown as Schema) as unknown as z.ZodType<T.EndpointMeta>;
 export const TokenLimitSchema = z.fromJSONSchema(TokenLimitJson as unknown as Schema) as unknown as z.ZodType<T.TokenLimit>;
 export const CardItemsResponseSchema = z.fromJSONSchema(CardItemsResponseJson as unknown as Schema) as unknown as z.ZodType<T.CardItemsResponse>;
@@ -157,6 +171,7 @@ export const schemas = {
   ConfigParseRequest: ConfigParseRequestSchema,
   ConfigParseResponse: ConfigParseResponseSchema,
   ReadinessRequest: ReadinessRequestSchema,
+  ReadinessResponse: ReadinessResponseSchema,
   LaunchRequest: LaunchRequestSchema,
   LaunchResponse: LaunchResponseSchema,
   RunView: RunViewSchema,
@@ -182,6 +197,8 @@ export const schemas = {
   SignupRequest: SignupRequestSchema,
   LoginRequest: LoginRequestSchema,
   LinkKeyRequest: LinkKeyRequestSchema,
+  PasswordChangeRequest: PasswordChangeRequestSchema,
+  AdminPasswordReset: AdminPasswordResetSchema,
   UserView: UserViewSchema,
   AuthResponse: AuthResponseSchema,
   UsageResponse: UsageResponseSchema,
@@ -190,6 +207,10 @@ export const schemas = {
   AdminUserUpdate: AdminUserUpdateSchema,
   SettleRequest: SettleRequestSchema,
   StorageResponse: StorageResponseSchema,
+  MyRunsResponse: MyRunsResponseSchema,
+  ApprovalRequest: ApprovalRequestSchema,
+  ApprovalDecision: ApprovalDecisionSchema,
+  ApprovalsResponse: ApprovalsResponseSchema,
   EndpointMeta: EndpointMetaSchema,
   TokenLimit: TokenLimitSchema,
   CardItemsResponse: CardItemsResponseSchema,

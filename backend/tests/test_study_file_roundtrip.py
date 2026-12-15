@@ -26,6 +26,11 @@ import httpx
 import pytest
 import yaml
 
+from pins import (
+    STUDY1_CONFIG_HASH,
+    STUDY1_DESIGNED_CONFIG_HASH,
+    STUDY1_DESIGNED_PLAN_HASH,
+)
 from qr_llm_evals.api.app import create_app
 from qr_llm_evals.api.ratelimit import TokenBucketLimiter
 from qr_llm_evals.api.schema import LaunchRequest
@@ -33,11 +38,6 @@ from qr_llm_evals.cards import load_cards
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.config import load_settings
 from qr_llm_evals.models.schema import StudyConfig, config_hash, read_draft
-from test_schemas import (
-    STUDY1_CONFIG_HASH,
-    STUDY1_DESIGNED_CONFIG_HASH,
-    STUDY1_DESIGNED_PLAN_HASH,
-)
 
 FIXTURES = Path(__file__).resolve().parents[2] / "packages" / "contracts" / "fixtures"
 HEADER = "# Study file for evals.entropic.science\n"

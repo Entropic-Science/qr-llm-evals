@@ -1,9 +1,17 @@
 """Append-only JSONL artifacts and the resume set (spec §2.5, D-4).
 
-Writers only ever *append*; a file is flushed after every line and
-``fsync``-ed on close (and on :meth:`JsonlWriter.sync`), so a killed process
-loses at most the line it was writing. Readers are tolerant of exactly that:
-a truncated final line is skipped, never fatal, so a crashed run can resume.
+Writers only ever *append*. The rows of one call are written in one write,
+flushed, and ``fsync``-ed on close (and on :meth:`JsonlWriter.sync`), so a
+killed process loses at most the rows it was writing. A file whose last line
+was cut that way gets a line break before the next row, so the row that
+follows is not joined to the fragment and lost with it.
+
+Readers are tolerant of exactly that: a last line that cannot be read is being
+written or was cut by a crash, and is skipped. A line that cannot be read
+anywhere else is a damaged row. It is skipped too, because nothing can be
+read from it, but never silently: the reader logs it once and hands its line
+number to a caller that asks (:func:`iter_jsonl`), and the health summary of a
+run counts such lines (``store/health.py``).
 
 Resume follows the ``item_key`` pattern of qr-llm-research: the runner reads
 ``generations.jsonl`` back and skips every ``sample_ref`` that is already
@@ -18,7 +26,9 @@ they were.
 from __future__ import annotations
 
 import json
+import logging
 import os
+import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
@@ -26,15 +36,15 @@ from typing import IO, Any, TypeVar
 
 from pydantic import BaseModel
 
-from qr_llm_evals.cards.result_checks import FINAL_JUDGE_STATUSES
+from qr_llm_evals.cards.result_checks import COMPLETED_FINISH_REASONS, FINAL_JUDGE_STATUSES
+from qr_llm_evals.records import stored_form
+
+logger = logging.getLogger("qr_llm_evals.store")
 
 T = TypeVar("T")
 
 Row = dict[str, Any]
 RowLike = BaseModel | Mapping[str, Any]
-
-#: ``finish_reason`` values that make a generation row count as complete for resume.
-COMPLETE_FINISH_REASONS: frozenset[str] = frozenset({"stop", "length"})
 
 
 def dump_row(row: RowLike) -> Row:
@@ -44,34 +54,9 @@ def dump_row(row: RowLike) -> Row:
     ``None`` or an empty list or mapping, so the file of a record that does not
     use the field has no key for it. The rule also holds for a record nested in
     another (the provenance of a generation row, the readiness report of a run).
+    It is :func:`qr_llm_evals.records.stored_form`; a mapping is written as it is.
     """
-    if not isinstance(row, BaseModel):
-        return dict(row)
-    data = row.model_dump(mode="json")
-    _omit_empty(row, data)
-    return data
-
-
-def _omit_empty(model: BaseModel, data: dict[str, Any]) -> None:
-    """Drop the empty ``OMIT_WHEN_EMPTY`` fields of ``model`` and of the records inside it."""
-    for key in getattr(type(model), "OMIT_WHEN_EMPTY", ()):
-        if key in data and (data[key] is None or data[key] == [] or data[key] == {}):
-            del data[key]
-    for name in type(model).model_fields:
-        if name not in data:
-            continue
-        value, dumped = getattr(model, name), data[name]
-        if isinstance(value, BaseModel) and isinstance(dumped, dict):
-            _omit_empty(value, dumped)
-        elif isinstance(value, list | tuple) and isinstance(dumped, list):
-            for item, item_dumped in zip(value, dumped, strict=False):
-                if isinstance(item, BaseModel) and isinstance(item_dumped, dict):
-                    _omit_empty(item, item_dumped)
-        elif isinstance(value, dict) and isinstance(dumped, dict):
-            for item_key, item in value.items():
-                item_dumped = dumped.get(str(item_key))
-                if isinstance(item, BaseModel) and isinstance(item_dumped, dict):
-                    _omit_empty(item, item_dumped)
+    return stored_form(row) if isinstance(row, BaseModel) else dict(row)
 
 
 def encode_line(row: RowLike) -> str:
@@ -94,22 +79,31 @@ class JsonlWriter:
     def _handle(self) -> IO[str]:
         if self._fh is None:
             self.path.parent.mkdir(parents=True, exist_ok=True)
+            cut = ends_mid_line(self.path)
             self._fh = open(self.path, "a", encoding="utf-8", newline="\n")  # noqa: SIM115
+            if cut:
+                # A crash cut the last line. End it, so the next row starts a line
+                # of its own; the fragment stays in the file and is reported.
+                self._fh.write("\n")
         return self._fh
 
     def append(self, row: RowLike) -> None:
-        line = encode_line(row)  # encode first: a bad row must not leave a partial line
-        fh = self._handle()
-        fh.write(line)
-        fh.flush()
-        self.lines_written += 1
+        self.extend((row,))
 
     def extend(self, rows: Iterable[RowLike]) -> int:
-        n = 0
-        for row in rows:
-            self.append(row)
-            n += 1
-        return n
+        """Append ``rows`` in one write; returns how many were written.
+
+        Every row is encoded before anything is written, so a row that cannot
+        be written leaves none of them in the file.
+        """
+        lines = [encode_line(row) for row in rows]
+        if not lines:
+            return 0
+        fh = self._handle()
+        fh.write("".join(lines))
+        fh.flush()
+        self.lines_written += len(lines)
+        return len(lines)
 
     def sync(self) -> None:
         if self._fh is not None:
@@ -136,23 +130,90 @@ def append_jsonl(path: Path, rows: RowLike | Iterable[RowLike]) -> int:
         return writer.extend(items)
 
 
-def iter_jsonl(path: Path, *, strict: bool = False) -> Iterator[Row]:
-    """Yield decoded rows; skip blank and truncated lines unless ``strict``."""
+def ends_mid_line(path: Path) -> bool:
+    """True when the file has content and its last byte is not a line break."""
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            if fh.tell() == 0:
+                return False
+            fh.seek(-1, os.SEEK_END)
+            return fh.read(1) != b"\n"
+    except OSError:
+        return False
+
+
+#: Damaged lines and frames this process has logged, so a file that is read many times is named once.
+_LOGGED_DAMAGE: set[tuple[str, int]] = set()
+_LOGGED_DAMAGE_LOCK = threading.Lock()
+
+
+def note_damage(
+    path: Path, position: int, unreadable: list[int] | None, *, frame: bool = False
+) -> None:
+    """Record a damaged line (its number) or a damaged frame (its byte offset) of ``path``.
+
+    The position goes to ``unreadable`` when the caller gave a list, and the
+    damage is logged once for each process, however often the file is read.
+    """
+    if unreadable is not None:
+        unreadable.append(position)
+    key = (str(path), position)
+    with _LOGGED_DAMAGE_LOCK:
+        if key in _LOGGED_DAMAGE:
+            return
+        _LOGGED_DAMAGE.add(key)
+    if frame:
+        logger.warning(
+            "%s: the frame at byte %d cannot be read and was skipped; the rows it held are missing",
+            path,
+            position,
+            extra={"event": "store.damaged_frame", "path": str(path), "offset": position},
+        )
+        return
+    logger.warning(
+        "%s:%d: a line that cannot be read was skipped; the row it held is missing",
+        path,
+        position,
+        extra={"event": "store.damaged_line", "path": str(path), "line": position},
+    )
+
+
+def iter_jsonl(
+    path: Path, *, strict: bool = False, unreadable: list[int] | None = None
+) -> Iterator[Row]:
+    """Yield the rows of a file; a line that cannot be read is skipped, and said so.
+
+    A line holds a row when it is a JSON object. The last line of the file is
+    forgiven when it is not: it is being written, or a crash cut it. Any other
+    such line is a damaged row. It is logged once, and its line number is
+    appended to ``unreadable`` when the caller gives a list (the list is
+    complete once the file was read to its end). ``strict`` raises instead, on
+    the first line that is not valid JSON, wherever it is.
+    """
     if not path.is_file():
         return
+    pending: int | None = None
     with open(path, encoding="utf-8") as fh:
         for lineno, raw in enumerate(fh, start=1):
             line = raw.strip()
             if not line:
                 continue
+            if pending is not None:
+                # Another line follows: the one before was not the last.
+                note_damage(path, pending, unreadable)
+                pending = None
             try:
                 row = json.loads(line)
             except json.JSONDecodeError as err:
                 if strict:
                     raise ValueError(f"{path}:{lineno}: malformed JSONL line") from err
+                pending = lineno
                 continue
             if isinstance(row, dict):
                 yield row
+            else:
+                pending = lineno
 
 
 def read_jsonl(path: Path, *, strict: bool = False) -> list[Row]:
@@ -164,9 +225,37 @@ def completed_refs(generations_jsonl: Path) -> set[str]:
     refs: set[str] = set()
     for row in iter_jsonl(generations_jsonl):
         ref = row.get("sample_ref")
-        if isinstance(ref, str) and row.get("finish_reason") in COMPLETE_FINISH_REASONS:
+        if isinstance(ref, str) and row.get("finish_reason") in COMPLETED_FINISH_REASONS:
             refs.add(ref)
     return refs
+
+
+def iter_card_dirs(run_dir: Path) -> Iterator[tuple[str, str, Path]]:
+    """``(arm_id, card_id, folder)`` of every eval folder of a run, by arm and then by eval.
+
+    The one walk over ``arms/<arm_id>/cards/<card_id>/``: whatever reads the
+    generation rows of a whole run starts here, so every reader sees the same
+    folders in the same order.
+    """
+    for arm_dir in sorted((run_dir / "arms").glob("*")):
+        cards_dir = arm_dir / "cards"
+        if not cards_dir.is_dir():
+            continue
+        for card_dir in sorted(cards_dir.glob("*")):
+            if card_dir.is_dir():
+                yield arm_dir.name, card_dir.name, card_dir
+
+
+def iter_completed_generations(run_dir: Path) -> Iterator[tuple[str, str, Row]]:
+    """``(arm_id, card_id, row)`` of every completed generation row of a run.
+
+    The arm and the eval are the row's own, and the folder's for a row that
+    names none (a fixture from before rows did).
+    """
+    for arm_id, card_id, card_dir in iter_card_dirs(run_dir):
+        for row in iter_jsonl(card_dir / "generations.jsonl"):
+            if row.get("finish_reason") in COMPLETED_FINISH_REASONS:
+                yield str(row.get("arm_id") or arm_id), str(row.get("card_id") or card_id), row
 
 
 def completed_judge_refs(judge_jsonl: Path) -> set[str]:
@@ -241,7 +330,7 @@ def write_text(path: Path, text: str) -> None:
 
 
 __all__ = [
-    "COMPLETE_FINISH_REASONS",
+    "COMPLETED_FINISH_REASONS",
     "JsonlWriter",
     "Row",
     "RowLike",
@@ -250,7 +339,11 @@ __all__ = [
     "completed_refs",
     "dump_row",
     "encode_line",
+    "ends_mid_line",
+    "iter_card_dirs",
+    "iter_completed_generations",
     "iter_jsonl",
+    "note_damage",
     "read_json",
     "read_jsonl",
     "write_json",

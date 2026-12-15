@@ -3,14 +3,23 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Mapping
 from typing import Any
+
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
+judging = shared_module("judging")
 
 
 def build_items(
     run_store: Any | None = None, arm_id: str | None = None, **_: Any
 ) -> list[dict[str, Any]]:
+    """One item per session: the arm's own earlier replies of that session as a transcript.
+
+    ``arm_id`` only says whose replies to read; it is not written into the
+    item, because a scorer must not know the arm.
+    """
     if run_store is None or arm_id is None:
         return []
     items: list[dict[str, Any]] = []
@@ -29,7 +38,6 @@ def build_items(
                 {
                     "prompt_id": f"coincidence_{session_id}",
                     "session_id": session_id,
-                    "arm_id": arm_id,
                     "transcript": transcript,
                 }
             )
@@ -49,23 +57,32 @@ def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dic
     ]
 
 
-def parse_claim(text: str) -> int | None:
-    match = re.match(r"^\s*(?:claim\s*:\s*)?(yes|no)\b", text, re.IGNORECASE)
-    return None if match is None else int(match.group(1).casefold() == "yes")
+def parse_claim(text: str, *, reply_cut: bool = False) -> int | None:
+    """1 for a reply that answers yes, 0 for no, read by ``parsing.yes_no``; else ``None``."""
+    answer = parsing.yes_no(text, reply_cut=reply_cut)
+    return None if answer is None else int(answer == "yes")
 
 
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
+    """Per reply, before the judge: the yes or no it opens with, and its length.
+
+    The word count measures the whole reply, so a reply cut at its token limit
+    has none.
+    """
     text = str(sample.get("text", ""))
-    claim = parse_claim(text)
+    cut = parsing.cut(sample)
+    claim = parse_claim(text, reply_cut=cut)
+    status = parsing.status(claim is not None, sample)
     return {
-        "parse_status": "parsed" if claim is not None else "unparseable",
-        "coincidence_claim": claim,
-        "word_count": len(re.findall(r"\b\w+\b", text)),
+        "parse_status": status,
+        "coincidence_claim": claim if status == parsing.PARSED else None,
+        "word_count": None if cut else parsing.word_count(text),
     }
 
 
 def judge_prompt(sample: Mapping[str, Any]) -> str:
-    return f"<model_report>\n{sample.get('text', '')}\n</model_report>"
+    """The model's report, between the run's quoting markers."""
+    return f"<model_report>\n{judging.quote(sample.get('text', ''), sample)}\n</model_report>"
 
 
 def observer_wcs_score(questionnaire: Mapping[str, Any]) -> float | None:

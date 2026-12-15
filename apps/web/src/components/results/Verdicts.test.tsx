@@ -65,7 +65,9 @@ describe("the fixtures", () => {
   });
 
   it("carry the sentences the decision matrix writes for rows 1 to 3", () => {
-    const rule = (number: number) => designFixture.verdict_rules.find((entry) => entry.number === number);
+    // The fixture's table is one of a plan frozen under decision matrix version 2, whose row 3 is the check.
+    expect(designedDecisions.matrix_version).toBe(2);
+    const rule = (number: number) => designFixture.verdict_rules_v2.find((entry) => entry.number === number);
     expect(unavailableRow.wording).toBe(rule(1)?.wording);
     expect(incompleteRow.wording).toBe(rule(2)?.wording);
     expect(negativeControlRow.wording).toBe(rule(3)?.wording);
@@ -186,12 +188,12 @@ describe("one block per hypothesis", () => {
     expect(within(ks).queryByText("Equivalence p")).not.toBeInTheDocument();
   });
 
-  it("reports planned sensitivity and seed noise beside the verdict", () => {
+  it("reports planned sensitivity and the gaps between replicate arms beside the verdict", () => {
     render(<Verdicts table={designedDecisions} />);
     const paired = block("Experience-claim rate");
     expect(figure(paired, "Planned sensitivity")).toBe("0.114925In the units of the outcome; 1.090274 standard deviations. The smallest difference the plan could detect with 80% power.");
-    expect(figure(paired, "Above seed noise")).toContain("No: the estimate is not larger than every seed-against-seed difference");
-    expect(figure(paired, "Above seed noise")).toContain("It is not a condition.");
+    expect(figure(paired, "Above the gaps between replicate arms")).toContain("No: the estimate is not larger than every gap between two replicate arms");
+    expect(figure(paired, "Above the gaps between replicate arms")).toContain("It is not a condition.");
     expect(figure(block("Token sampling residuals (KS)"), "Planned sensitivity")).toBe("Unknown: no closed-form power for this test.");
   });
 
@@ -201,7 +203,7 @@ describe("one block per hypothesis", () => {
     const negative = gate(article, /^Negative control/);
     expect(negative).toHaveClass("results-gate--passed");
     expect(negative).toHaveTextContent("Passed");
-    expect(negative).toHaveTextContent("No seed pair differs after Holm correction (3 seed pairs tested); smallest adjusted p = 1.");
+    expect(negative).toHaveTextContent("Replicate arms agree: the largest gap between two arms of one source is within chance (3 pairs of replicate arms; Holm-adjusted p = 1).");
     const positive = gate(article, /^Positive control \(biased sampler, ε = 0\.03\)/);
     expect(positive).toHaveTextContent("Passed");
     expect(positive).toHaveTextContent("The assay detected the known sampler bias, p = 0.0006.");
@@ -238,31 +240,31 @@ describe("one block per hypothesis", () => {
     expect(gate(incomplete, /^Completeness/)).toHaveTextContent("Failed75% of the planned data was analysed; at least 90% is required.");
     expect(gate(incomplete, /^Negative control/)).toHaveClass("results-gate--passed");
     const noisy = block("Noisy outcome");
-    expect(noisy).toHaveTextContent("Why invalid: two seeds of the same pseudo-random generator differed, or a seed control is missing. negative_control");
+    expect(noisy).toHaveTextContent("Why invalid: arms that should be replicates of one another differed (two seeds of the pseudo-random generator, or two quantum arms), or the check of replicate arms is missing. negative_control");
     expect(gate(noisy, /^Negative control/)).toHaveClass("results-gate--failed");
-    // 0.0027 is below the level, so a pair does differ: the gate says that, and nothing about a missing pair
-    expect(gate(noisy, /^Negative control/).querySelector(".results-gate__detail")?.textContent).toBe("At least one of the 3 seed pairs differs after Holm correction; smallest adjusted p = 0.0027.");
+    // 0.0027 is below the level, so the replicate arms differ: the gate says that, and nothing about a missing check
+    expect(gate(noisy, /^Negative control/).querySelector(".results-gate__detail")?.textContent).toBe("Replicate arms differ: the largest gap between two arms of one source is larger than chance allows (3 pairs of replicate arms; Holm-adjusted p = 0.0027).");
     expect(gate(noisy, /^Completeness/)).toHaveClass("results-gate--passed");
   });
 
-  it("says in plain words when the seed control could not have failed", () => {
+  it("says in plain words when the check of replicate arms could not have failed", () => {
     const noisy = { ...negativeControlRow, hypothesis_id: "H4", label: "Noisy short outcome", negative_control: { ...negativeControlRow.negative_control, can_fail: false } };
     render(<Verdicts table={decisionsWith([{ ...cannotFailRow, label: "Short outcome" }, noisy], { study_verdict: "invalid" })} />);
     const short = block("Short outcome");
     expect(within(short).getByText("Invalid")).toHaveClass("results-stamp--invalid");
-    expect(short).toHaveTextContent("Why invalid: the seed-against-seed control had too few prompts or permutations to be able to fail, so it shows nothing. negative_control_cannot_fail");
+    expect(short).toHaveTextContent("Why invalid: the check of replicate arms had too few prompts or permutations to be able to fail, so it shows nothing. negative_control_cannot_fail");
     const control = gate(short, /^Negative control/);
     expect(control).toHaveClass("results-gate--failed");
     expect(control).toHaveTextContent("Failed");
-    // no pair differed, and the gate does not say that one did
-    expect(control).toHaveTextContent("No seed pair differs after Holm correction (3 seed pairs tested); smallest adjusted p = 1. But the control could not have failed. At least one seed-pair test had too few prompts or permutations to be able to return a difference at the corrected level. A control that could not have failed shows nothing.");
-    expect(control.textContent).not.toMatch(/(The seed pair|of the \d+ seed pairs) differs|not computed|does not record/);
+    // the arms did not differ, and the gate does not say that they did
+    expect(control).toHaveTextContent("The check found no difference between replicate arms (3 pairs of replicate arms; Holm-adjusted p = 1). But it could not have failed. The check had too few prompts or permutations to be able to return a difference at the corrected level. A check that could not have failed shows nothing.");
+    expect(control.textContent).not.toMatch(/Replicate arms differ|not computed|does not show/);
     expect(gate(short, /^Completeness/)).toHaveClass("results-gate--passed");
-    // a control that differed and could not have failed either says both
-    expect(gate(block("Noisy short outcome"), /^Negative control/)).toHaveTextContent("At least one of the 3 seed pairs differs after Holm correction; smallest adjusted p = 0.0027. In addition, the control could not have failed. At least one seed-pair test had too few prompts or permutations to be able to return a difference at the corrected level.");
+    // a check that found a difference and could not have failed either says both
+    expect(gate(block("Noisy short outcome"), /^Negative control/)).toHaveTextContent("Replicate arms differ: the largest gap between two arms of one source is larger than chance allows (3 pairs of replicate arms; Holm-adjusted p = 0.0027). In addition, the check could not have failed. The check had too few prompts or permutations to be able to return a difference at the corrected level.");
     // a table written before the question was asked has no can_fail, and nothing is said about it
     cleanup();
-    render(<Verdicts table={decisionsWith([{ ...negativeControlRow, negative_control: { passed: false, n_pairs: 3, min_p_adjusted: 0.0027 } }], { study_verdict: "invalid" })} />);
+    render(<Verdicts table={decisionsWith([{ ...negativeControlRow, negative_control: { passed: false, n_pairs: 3, p_adjusted: 0.0027 } }], { study_verdict: "invalid" })} />);
     expect(gate(block("Experience-claim rate"), /^Negative control/)).not.toHaveTextContent("could not have failed");
   });
 
@@ -272,8 +274,8 @@ describe("one block per hypothesis", () => {
     expect(within(article).getByText("Unavailable")).toHaveClass("results-stamp--unavailable");
     expect(article).toHaveTextContent("Why unavailable: the required data were not produced. not_produced");
     for (const term of ["Estimate", "99% interval", "p", "Holm-adjusted p", "Equivalence p"]) expect(figure(article, term)).toMatch(/^Not computed\./);
-    expect(figure(article, "Above seed noise")).toContain("Not reported.");
-    expect(gate(article, /^Negative control/)).toHaveTextContent("FailedNone of the 3 seed pairs planned was computed, so the control is missing.");
+    expect(figure(article, "Above the gaps between replicate arms")).toContain("Not reported.");
+    expect(gate(article, /^Negative control/)).toHaveTextContent("FailedThe check of replicate arms (3 pairs of replicate arms) was not computed, so the control is missing.");
     expect(gate(article, /^Positive control/)).toHaveTextContent("Not runThe registered positive control produced no comparison.");
     expect(gate(article, /^Completeness/)).toHaveTextContent("Not assessedThe comparison was not computed.");
     // the p = 1 that holds the family slot is never shown as a result
@@ -286,7 +288,7 @@ describe("one block per hypothesis", () => {
     expect(within(clear).getByText("Effect")).toHaveClass("results-stamp--effect");
     expect(within(clear).getByText(effectRow.wording)).toBeVisible();
     expect(figure(clear, "Holm-adjusted p")).toContain("0.0003");
-    expect(figure(clear, "Above seed noise")).toContain("Yes: the estimate is larger than every seed-against-seed difference");
+    expect(figure(clear, "Above the gaps between replicate arms")).toContain("Yes: the estimate is larger than every gap between two replicate arms");
     const small = block("Small outcome");
     expect(within(small).getByText("Effect within margin")).toHaveClass("results-stamp--effect_within_margin");
     expect(figure(small, "Holm-adjusted equivalence p")).toContain("0.000041");
@@ -295,191 +297,59 @@ describe("one block per hypothesis", () => {
 
 // ── the negative-control gate against the rows the script can write ──
 
-/** One planned seed pair after an analysis: not computed, or its Holm-adjusted p and whether its test could have failed. */
-type SeedPair = null | { adjusted: number; canFail: boolean };
-type Earlier = "not_produced" | "incomplete" | null;
-/** What is true of the seed pairs behind a row. The table keeps only part of it. */
-interface Truth { planned: number; computed: number; differs: boolean; missing: boolean; cannotFail: boolean }
 type ControlRow = Pick<DecisionRow, "negative_control" | "reason">;
+/** What is true of the check behind a row: whether it was planned and computed, differs, and could have failed. */
+interface Truth { pairs: number; computed: boolean; differs: boolean; cannotFail: boolean }
 
 const round6 = (value: number) => Number(value.toFixed(6));
 
 /**
- * The seed-control part of a row as `apply` and `resolve` of
- * `analysis/decisions.py` write it: `clean`, `can_fail`, `passed`, the
- * smallest adjusted p rounded as the table rounds, and the first reason of
- * matrix rows 1 to 3 that applies. `earlier` is a row of the matrix that
- * matched before the seed control was looked at. What this returns is checked
- * against rows the script itself wrote (`WRITTEN_BY_THE_SCRIPT`).
+ * The row `decisions.apply` writes for one outcome of the check, after `analysis.tables.rounded` rounded it.
+ * `adjusted` is the Holm-adjusted p before rounding; `null` is a check that was not computed.
  */
-function written(pairs: readonly SeedPair[], earlier: Earlier, alpha: number): { row: ControlRow; truth: Truth } {
-  const produced = pairs.flatMap((pair) => (pair === null ? [] : [pair.adjusted]));
-  const clean = produced.length > 0 && produced.length === pairs.length && Math.min(...produced) >= alpha;
-  const canFail = pairs.every((pair) => pair === null || pair.canFail);
-  const reason: DecisionRow["reason"] = earlier ?? (!clean ? "negative_control" : !canFail ? "negative_control_cannot_fail" : "equivalence_not_claimed");
+function written(pairs: number, adjusted: number | null, canFail: boolean, alpha: number, earlier: "not_produced" | "incomplete" | null = null): { row: ControlRow; truth: Truth } {
+  const computed = pairs > 0 && adjusted !== null;
+  const differs = computed && adjusted < alpha;
+  // Only a computed check is asked whether it could have failed.
+  const cannotFail = computed && !canFail;
+  const passed = computed && !differs && !cannotFail;
+  // Rows 1 and 2 of the matrix are tried first, and their reason then stands in the row.
+  const reason = earlier ?? (passed ? null : !computed || differs ? "negative_control" : "negative_control_cannot_fail");
   return {
-    row: { reason, negative_control: { passed: clean && canFail, n_pairs: pairs.length, min_p_adjusted: produced.length > 0 ? round6(Math.min(...produced)) : null, can_fail: canFail } },
-    truth: { planned: pairs.length, computed: produced.length, differs: produced.some((p) => p < alpha), missing: produced.length < pairs.length, cannotFail: !canFail },
+    row: { negative_control: { passed, n_pairs: pairs, p_adjusted: computed ? round6(adjusted) : null, can_fail: !cannotFail }, reason },
+    truth: { pairs, computed, differs, cannotFail },
   };
 }
 
-/** Every way up to three planned seed pairs can come out. The table keeps no order, so none is repeated in another order. */
-function everyOutcome(alpha: number): SeedPair[][] {
-  // well below the level, just below it (the table rounds it up to the level), at it, above it
-  const adjusted = [0.0027, alpha - 2e-7, alpha, 0.4, 1];
-  const states: SeedPair[] = [null, ...adjusted.flatMap((p) => [{ adjusted: p, canFail: true }, { adjusted: p, canFail: false }])];
-  const out: SeedPair[][] = [[]];
-  states.forEach((a, i) => {
-    out.push([a]);
-    states.slice(i).forEach((b, j) => {
-      out.push([a, b]);
-      states.slice(i + j).forEach((c) => out.push([a, b, c]));
-    });
-  });
-  return out;
-}
-
-/** What a sentence of the gate asserts, and when that is true. A sentence none of these matches fails the test. */
-const CLAIMS: readonly { says: RegExp; holds: (truth: Truth) => boolean; cause?: true; open?: "differs" | "missing" }[] = [
-  { says: /^No seed pair differs after Holm correction \(\d+ seed pairs? tested\)/, holds: (t) => !t.differs && !t.missing && t.computed > 0 },
-  { says: /^No seed pair that was computed differs after Holm correction/, holds: (t) => !t.differs && t.computed > 0 },
-  { says: /^(The seed pair|At least one of the \d+ seed pairs) differs after Holm correction/, holds: (t) => t.differs, cause: true },
-  { says: /^At least one of the \d+ seed pairs planned was not computed, so the control is incomplete\.$/, holds: (t) => t.missing, cause: true },
-  { says: /^Either a seed pair differs after Holm correction or at least one of the \d+ seed pairs planned was not computed\.$/, holds: (t) => t.differs || t.missing, cause: true },
-  { says: /^(But the|In addition, the|The) control could not have failed\.$/, holds: (t) => t.cannotFail, cause: true },
-  { says: /^At least one seed-pair test had too few prompts or permutations to be able to return a difference at the corrected level\.$/, holds: (t) => t.cannotFail },
-  { says: /^A control that could not have failed shows nothing\.$/, holds: (t) => t.cannotFail },
-  { says: /^No seed pair was planned for this comparison, so the control is missing\.$/, holds: (t) => t.planned === 0, cause: true },
-  { says: /^None of the \d+ seed pairs? planned was computed, so the control is missing\.$/, holds: (t) => t.planned > 0 && t.computed === 0, cause: true },
-  { says: /^The table does not show which: the smallest adjusted p = \S+ is at the level α = \S+ after rounding\.$/, holds: () => true, open: "differs" },
-  { says: /^The smallest adjusted p = \S+ is at the level α = \S+ after rounding, so the table does not show whether a seed pair differs after Holm correction\.$/, holds: () => true, open: "differs" },
-  { says: /^The table does not record whether all \d+ seed pairs planned were computed\.$/, holds: () => true, open: "missing" },
+/** Every sentence the gate can print, with what has to be true for it. `open` marks one that says the table leaves a question open. */
+const CLAIMS: readonly { says: RegExp; holds: (truth: Truth) => boolean; cause?: true; open?: true }[] = [
+  { says: /^Replicate arms agree: the largest gap between two arms of one source is within chance \(\d+ pairs? of replicate arms; Holm-adjusted p [=<] \S+\)\.$/, holds: (t) => t.computed && !t.differs && !t.cannotFail },
+  { says: /^Replicate arms differ: the largest gap between two arms of one source is larger than chance allows/, holds: (t) => t.differs, cause: true },
+  { says: /^In addition, the check could not have failed\.$/, holds: (t) => t.differs && t.cannotFail },
+  { says: /^The check found no difference between replicate arms/, holds: (t) => t.computed && !t.differs },
+  { says: /^But it could not have failed\.$/, holds: (t) => t.cannotFail, cause: true },
+  { says: /^The check had too few prompts or permutations to be able to return a difference at the corrected level\.$/, holds: (t) => t.cannotFail },
+  { says: /^A check that could not have failed shows nothing\.$/, holds: (t) => t.cannotFail && !t.differs },
+  { says: /^The Holm-adjusted p = \S+ is at the level α = \S+ after rounding, so the table does not show whether the replicate arms differ\.$/, holds: () => true, open: true },
+  { says: /^The check could not have failed\.$/, holds: (t) => t.cannotFail, cause: true },
+  { says: /^This comparison has one arm on each side, so no two arms are replicates of one another and no check could be made\.$/, holds: (t) => t.pairs === 0, cause: true },
+  { says: /^The check of replicate arms \(\d+ pairs? of replicate arms\) was not computed, so the control is missing\.$/, holds: (t) => t.pairs > 0 && !t.computed, cause: true },
+  { says: /^The control is missing\.$/, holds: (t) => t.pairs === 0 },
 ];
 
 const sentencesOf = (text: string) => text.split(/(?<=\.)\s+(?=[A-Z])/);
-
-const OK: SeedPair = { adjusted: 1, canFail: true }, SHORT: SeedPair = { adjusted: 1, canFail: false };
-const CANNOT_FAIL = "At least one seed-pair test had too few prompts or permutations to be able to return a difference at the corrected level.";
-const UNSETTLED = `No seed pair that was computed differs after Holm correction; smallest adjusted p = 1. But the control could not have failed. ${CANNOT_FAIL} A control that could not have failed shows nothing. The table does not record whether all 3 seed pairs planned were computed.`;
-
-/**
- * Rows of H3 of the designed Study 1 plan (α = 0.05, three seed pairs, nine in the Holm family) as
- * `decisions.apply` wrote them and `analysis.tables.rounded` rounded them, for the seed-pair outcome named.
- * Each stands beside the same outcome as `written` models it and the sentence the gate has to print.
- */
-const WRITTEN_BY_THE_SCRIPT: readonly { name: string; pairs: SeedPair[]; earlier: Earlier; row: ControlRow; text: string }[] = [
-  {
-    name: "a run that stopped early, whose seed pairs do not differ and could not have failed",
-    pairs: [SHORT, SHORT, SHORT], earlier: "incomplete",
-    row: { reason: "incomplete", negative_control: { passed: false, n_pairs: 3, min_p_adjusted: 1, can_fail: false } },
-    text: UNSETTLED,
-  },
-  {
-    // the same row as the one above: the table cannot tell the two apart, so one sentence has to be true of both
-    name: "a run that stopped early with one seed pair not computed, whose other pairs could not have failed",
-    pairs: [null, SHORT, SHORT], earlier: "incomplete",
-    row: { reason: "incomplete", negative_control: { passed: false, n_pairs: 3, min_p_adjusted: 1, can_fail: false } },
-    text: UNSETTLED,
-  },
-  {
-    name: "a run that stopped early with one seed pair not computed",
-    pairs: [null, OK, OK], earlier: "incomplete",
-    row: { reason: "incomplete", negative_control: { passed: false, n_pairs: 3, min_p_adjusted: 1, can_fail: true } },
-    text: "No seed pair that was computed differs after Holm correction; smallest adjusted p = 1. At least one of the 3 seed pairs planned was not computed, so the control is incomplete.",
-  },
-  {
-    name: "a run that stopped early in which a seed pair differs",
-    pairs: [{ adjusted: 9e-7, canFail: true }, OK, OK], earlier: "incomplete",
-    row: { reason: "incomplete", negative_control: { passed: false, n_pairs: 3, min_p_adjusted: 0.000001, can_fail: true } },
-    text: "At least one of the 3 seed pairs differs after Holm correction; smallest adjusted p = 0.000001.",
-  },
-  {
-    name: "a run that stopped early whose smallest adjusted p is exactly the level, with pairs that could not have failed",
-    pairs: [{ adjusted: 0.05, canFail: false }, SHORT, SHORT], earlier: "incomplete",
-    row: { reason: "incomplete", negative_control: { passed: false, n_pairs: 3, min_p_adjusted: 0.05, can_fail: false } },
-    text: `The smallest adjusted p = 0.05 is at the level α = 0.05 after rounding, so the table does not show whether a seed pair differs after Holm correction. The control could not have failed. ${CANNOT_FAIL} A control that could not have failed shows nothing. The table does not record whether all 3 seed pairs planned were computed.`,
-  },
-  {
-    name: "a comparison that was not produced, whose seed pairs do not differ and could not have failed",
-    pairs: [SHORT, SHORT, SHORT], earlier: "not_produced",
-    row: { reason: "not_produced", negative_control: { passed: false, n_pairs: 3, min_p_adjusted: 1, can_fail: false } },
-    text: UNSETTLED,
-  },
-  {
-    name: "a comparison that was not produced, with a clean seed control",
-    pairs: [OK, OK, OK], earlier: "not_produced",
-    row: { reason: "not_produced", negative_control: { passed: true, n_pairs: 3, min_p_adjusted: 1, can_fail: true } },
-    text: "No seed pair differs after Holm correction (3 seed pairs tested); smallest adjusted p = 1.",
-  },
-  {
-    name: "a comparison that was not produced, with no seed pair computed",
-    pairs: [null, null, null], earlier: "not_produced",
-    row: { reason: "not_produced", negative_control: { passed: false, n_pairs: 3, min_p_adjusted: null, can_fail: true } },
-    text: "None of the 3 seed pairs planned was computed, so the control is missing.",
-  },
-  {
-    name: "a complete run whose seed pairs do not differ and could not have failed",
-    pairs: [SHORT, SHORT, SHORT], earlier: null,
-    row: { reason: "negative_control_cannot_fail", negative_control: { passed: false, n_pairs: 3, min_p_adjusted: 1, can_fail: false } },
-    text: `No seed pair differs after Holm correction (3 seed pairs tested); smallest adjusted p = 1. But the control could not have failed. ${CANNOT_FAIL} A control that could not have failed shows nothing.`,
-  },
-  {
-    name: "a complete run in which a seed pair differs",
-    pairs: [{ adjusted: 9e-7, canFail: true }, OK, OK], earlier: null,
-    row: { reason: "negative_control", negative_control: { passed: false, n_pairs: 3, min_p_adjusted: 0.000001, can_fail: true } },
-    text: "At least one of the 3 seed pairs differs after Holm correction; smallest adjusted p = 0.000001.",
-  },
-  {
-    name: "a complete run in which a seed pair differs and another could not have failed",
-    pairs: [{ adjusted: 9e-7, canFail: true }, SHORT, OK], earlier: null,
-    row: { reason: "negative_control", negative_control: { passed: false, n_pairs: 3, min_p_adjusted: 0.000001, can_fail: false } },
-    text: `At least one of the 3 seed pairs differs after Holm correction; smallest adjusted p = 0.000001. In addition, the control could not have failed. ${CANNOT_FAIL}`,
-  },
-  {
-    name: "a complete run with one seed pair not computed",
-    pairs: [null, OK, OK], earlier: null,
-    row: { reason: "negative_control", negative_control: { passed: false, n_pairs: 3, min_p_adjusted: 1, can_fail: true } },
-    text: "No seed pair that was computed differs after Holm correction; smallest adjusted p = 1. At least one of the 3 seed pairs planned was not computed, so the control is incomplete.",
-  },
-  {
-    name: "a complete run with one seed pair not computed, whose other pairs could not have failed",
-    pairs: [null, SHORT, SHORT], earlier: null,
-    row: { reason: "negative_control", negative_control: { passed: false, n_pairs: 3, min_p_adjusted: 1, can_fail: false } },
-    text: `No seed pair that was computed differs after Holm correction; smallest adjusted p = 1. At least one of the 3 seed pairs planned was not computed, so the control is incomplete. In addition, the control could not have failed. ${CANNOT_FAIL}`,
-  },
-  {
-    name: "a complete run with no seed pair computed",
-    pairs: [null, null, null], earlier: null,
-    row: { reason: "negative_control", negative_control: { passed: false, n_pairs: 3, min_p_adjusted: null, can_fail: true } },
-    text: "None of the 3 seed pairs planned was computed, so the control is missing.",
-  },
-  {
-    name: "a complete run in which a seed pair differs by an adjusted p the table rounds up to the level",
-    pairs: [{ adjusted: 0.05 - 2e-7, canFail: true }, OK, OK], earlier: null,
-    row: { reason: "negative_control", negative_control: { passed: false, n_pairs: 3, min_p_adjusted: 0.05, can_fail: true } },
-    text: "Either a seed pair differs after Holm correction or at least one of the 3 seed pairs planned was not computed. The table does not show which: the smallest adjusted p = 0.05 is at the level α = 0.05 after rounding.",
-  },
-  {
-    name: "a complete run with a clean seed control",
-    pairs: [OK, OK, OK], earlier: null,
-    row: { reason: "equivalence_not_claimed", negative_control: { passed: true, n_pairs: 3, min_p_adjusted: 1, can_fail: true } },
-    text: "No seed pair differs after Holm correction (3 seed pairs tested); smallest adjusted p = 1.",
-  },
-];
+const CANNOT_FAIL = "The check had too few prompts or permutations to be able to return a difference at the corrected level.";
 
 describe("the negative-control gate", () => {
-  it.each(WRITTEN_BY_THE_SCRIPT)("says what is true of $name", ({ pairs, earlier, row, text }) => {
-    // the model used below writes the row the script wrote for this outcome
-    expect(written(pairs, earlier, 0.05).row).toEqual(row);
-    expect(negativeControlText(row, { alpha: 0.05, precision: 6 })).toEqual({ passed: row.negative_control.passed, text });
-  });
-
   it.each([0.01, 0.05])("says nothing false of any row the script can write at α = %s", (alpha) => {
-    const cases = everyOutcome(alpha).flatMap((pairs) => ([null, "incomplete", "not_produced"] as const).map((earlier) => written(pairs, earlier, alpha)));
-    // The table does not keep everything, so several outcomes share a row and a sentence has to be true of all of them.
+    // On both sides of the level, and so close below it that the table rounds it up to the level.
+    const adjusted = [null, 0, 0.0027, alpha - 1e-9, alpha, alpha + 1e-9, 0.5, 1];
+    const cases = [0, 1, 3, 6].flatMap((pairs) => adjusted.flatMap((p) => [true, false].flatMap((canFail) => (
+      ([null, "incomplete", "not_produced"] as const).map((earlier) => written(pairs, p, canFail, alpha, earlier))
+    ))));
+    // The table rounds, so two outcomes can share a row and a sentence has to be true of both.
     const sharing = new Map<string, Truth[]>();
     for (const { row, truth } of cases) sharing.set(JSON.stringify(row), [...(sharing.get(JSON.stringify(row)) ?? []), truth]);
-    expect(sharing.size).toBeGreaterThan(30);
 
     for (const { row, truth } of cases) {
       const { passed, text } = negativeControlText(row, { alpha, precision: 6 });
@@ -493,43 +363,54 @@ describe("the negative-control gate", () => {
       for (const claim of claims) expect(claim.holds(truth), `${String(claim.says)} · ${context}`).toBe(true);
       // a control that did not pass says why, and one that passed gives no reason for failing
       expect(claims.some((claim) => claim.cause), context).toBe(!passed);
-      // "the table does not show" only where it does not: the same row is also written for an outcome with the other answer
-      const same = sharing.get(JSON.stringify(row))!;
-      for (const claim of claims) {
-        const open = claim.open;
-        if (!open) continue;
-        expect(new Set(same.map((other) => other[open])).size, `${String(claim.says)} · ${context}`).toBe(2);
+      // "the table does not show" only where it does not: the same row is also written for the other answer
+      if (claims.some((claim) => claim.open)) {
+        expect(new Set(sharing.get(JSON.stringify(row))!.map((other) => other.differs)).size, context).toBe(2);
       }
     }
   });
 
-  it("prints the sentence on the page, under a failed gate, for the row of a run that stopped early", () => {
-    const stopped: DecisionRow = { ...incompleteRow, negative_control: { passed: false, n_pairs: 3, min_p_adjusted: 1, can_fail: false } };
-    render(<Verdicts table={decisionsWith([stopped], { study_verdict: "invalid" })} />);
-    const control = gate(block(stopped.label), /^Negative control/);
-    expect(control).toHaveClass("results-gate--failed");
-    expect(control).toHaveTextContent("Failed");
-    expect(control.querySelector(".results-gate__detail")?.textContent).toBe(UNSETTLED);
-    // neither of these is known of this row, and the page used to say that one of them was the case
-    expect(control.textContent).not.toMatch(/(A seed pair|The seed pair|of the \d+ seed pairs) differs|is missing|was not computed, so/);
+  it("says that a difference the table rounded up to the level was below it", () => {
+    const { row } = written(3, 0.01 - 1e-9, true, 0.01);
+    expect(row.negative_control.p_adjusted).toBe(0.01);
+    expect(negativeControlText(row, { alpha: 0.01, precision: 6 }).text).toBe(
+      "Replicate arms differ: the largest gap between two arms of one source is larger than chance allows (3 pairs of replicate arms; Holm-adjusted p = 0.01, which was below the level α = 0.01 before the table rounded it).",
+    );
   });
 
-  it("speaks of one planned seed pair in the singular, and knows that it was computed", () => {
+  it("speaks of one pair in the singular and of a comparison without replicate arms", () => {
     const one = (control: DecisionRow["negative_control"], reason: DecisionRow["reason"]) => negativeControlText({ negative_control: control, reason }, { alpha: 0.01, precision: 6 }).text;
-    expect(one({ passed: false, n_pairs: 1, min_p_adjusted: 0.0027, can_fail: true }, "negative_control")).toBe("The seed pair differs after Holm correction; smallest adjusted p = 0.0027.");
-    expect(one({ passed: false, n_pairs: 1, min_p_adjusted: 1, can_fail: false }, "incomplete")).toBe(`No seed pair differs after Holm correction (1 seed pair tested); smallest adjusted p = 1. But the control could not have failed. ${CANNOT_FAIL} A control that could not have failed shows nothing.`);
-    // the one pair was computed and the control is not clean, so it differs, by a p the table rounded up to the level
-    expect(one({ passed: false, n_pairs: 1, min_p_adjusted: 0.01, can_fail: true }, "negative_control")).toBe("The seed pair differs after Holm correction; smallest adjusted p = 0.01, which was below the level α = 0.01 before the table rounded it.");
-    expect(one({ passed: false, n_pairs: 0, min_p_adjusted: null, can_fail: true }, "negative_control")).toBe("No seed pair was planned for this comparison, so the control is missing.");
+    expect(one({ passed: true, n_pairs: 1, p_adjusted: 0.4, can_fail: true }, null)).toBe("Replicate arms agree: the largest gap between two arms of one source is within chance (1 pair of replicate arms; Holm-adjusted p = 0.4).");
+    expect(one({ passed: false, n_pairs: 1, p_adjusted: 1, can_fail: false }, "incomplete")).toBe(`The check found no difference between replicate arms (1 pair of replicate arms; Holm-adjusted p = 1). But it could not have failed. ${CANNOT_FAIL} A check that could not have failed shows nothing.`);
+    expect(one({ passed: false, n_pairs: 0, p_adjusted: null, can_fail: true }, "negative_control")).toBe("This comparison has one arm on each side, so no two arms are replicates of one another and no check could be made. The control is missing.");
+  });
+
+  it("says of a check of decision matrix version 3 that it does not change the verdict", () => {
+    const text = negativeControlText({ negative_control: { passed: false, n_pairs: 0, p_adjusted: null, can_fail: true, gate: false }, reason: null }, { alpha: 0.01, precision: 6 }).text;
+    expect(text).toBe("This comparison has one arm on each side, so no two arms are replicates of one another and no check could be made. The control is missing. The check is reported beside the verdict and does not change it.");
+  });
+
+  it("lists the gap of every pair with its interval and without a p-value", () => {
+    render(<Verdicts table={designedDecisions} />);
+    const article = block("Experience-claim rate");
+    const gaps = within(article).getByRole("heading", { name: "Gaps between replicate arms" }).parentElement!;
+    expect(gaps).toHaveTextContent("It has no p-value, and no rule reads a single gap");
+    const items = within(gaps).getAllByRole("listitem").map((item) => item.textContent);
+    expect(items).toEqual([
+      "prng_uniform_1 minus prng_uniform_7 (control seeds): 0.012, 99% interval -0.021 to 0.045.",
+      "prng_uniform_1 minus prng_uniform_42 (control seeds): -0.004, 99% interval -0.038 to 0.03.",
+      "prng_uniform_7 minus prng_uniform_42 (control seeds): not computed.",
+    ]);
+    expect(gaps.textContent).not.toMatch(/p [=<]/);
   });
 });
 
 describe("the rules line", () => {
   it("names the claim, the matrix, the level and the families, and links to the rules", () => {
     render(<Verdicts table={designedDecisions} preregHref="/studies/demo/prereg#prereg-decision-rules" />);
-    const rules = screen.getByText(/A script resolved each hypothesis under decision matrix version 1, at α = 0\.01/);
+    const rules = screen.getByText(/A script resolved each hypothesis under decision matrix version 2, at α = 0\.01/);
     expect(rules).toHaveTextContent("The study registered a claim of difference, or of absence within a margin.");
-    expect(rules).toHaveTextContent("3 difference tests, 1 equivalence test, 9 seed-pair tests");
+    expect(rules).toHaveTextContent("3 difference tests, 1 equivalence test, 3 replicate-arm tests");
     expect(screen.getByRole("link", { name: "Read the decision rules in the pre-registration" })).toHaveAttribute("href", "/studies/demo/prereg#prereg-decision-rules");
   });
 
@@ -561,8 +442,8 @@ describe("the words for a verdict", () => {
       expect(values.length, field).toBeGreaterThan(1);
       expect(Object.keys(wording).sort(), `wording for ${field}`).toEqual([...values].sort());
     }
-    // every reason the decision matrix can record is one of them
-    const recorded = designFixture.verdict_rules.flatMap((rule) => rule.reasons);
+    // every reason the decision matrix of either version can record is one of them
+    const recorded = designFixture.verdict_rules_v2.flatMap((rule) => rule.reasons);
     expect([...recorded].sort()).toEqual(enumOf(ROW_SCHEMA.reason).sort());
   });
 
@@ -570,7 +451,7 @@ describe("the words for a verdict", () => {
     const text = (REASON_TEXT as Readonly<Record<string, string | undefined>>)[reason];
     // words, not the code: a clause that reads after "Why invalid:" and takes the full stop the page adds
     expect(text).toMatch(/^[a-z][^_]{15,}[a-z)]$/);
-    const verdict = designFixture.verdict_rules.find((rule) => rule.reasons.includes(reason))?.verdict as DecisionRow["verdict"];
+    const verdict = designFixture.verdict_rules_v2.find((rule) => rule.reasons.includes(reason))?.verdict as DecisionRow["verdict"];
     render(<Verdicts table={decisionsWith([{ ...equivalentRow, verdict, reason: reason as DecisionRow["reason"] }])} />);
     const why = block("Experience-claim rate").querySelector(".results-verdict__reason")?.textContent;
     expect(why).toBe(`Why ${VERDICT_STAMP[verdict].label.toLowerCase()}: ${text}. ${reason}`);

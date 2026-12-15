@@ -50,7 +50,7 @@ export const STEPS: readonly StepDef[] = [
     id: "compare",
     label: "Compare",
     heading: "What is compared",
-    intro: "Choose the models and sampling presets to compare. In each comparison one quantum arm is set against the mean of several seeded pseudo-random control runs.",
+    intro: "Choose the models and sampling presets to compare. In each comparison the quantum arms are set against the seeded pseudo-random control runs: the mean of one side against the mean of the other.",
     panels: () => [comparisonPanel, conditioningPanel],
     shown: always,
     problems: (all) => problemsFor("compare", all),
@@ -71,7 +71,7 @@ export const STEPS: readonly StepDef[] = [
     label: "Design",
     heading: "What would count as a finding",
     intro: "Say, before any data exist, what would count as a finding. Each choice starts at its recommended value and is written into the pre-registration.",
-    // A study on the built-in plan has nothing to set but the way out of it, and what the researcher expects.
+    // A study without a design block has nothing to set but the way to one, and what the researcher expects.
     panels: (config) => (designed(config)
       ? [claimPanel, outcomesPanel, alphaPanel, promptsPanel, positiveControlPanel, marginsPanel, expectationsPanel]
       : [claimPanel, expectationsPanel]),

@@ -30,7 +30,6 @@ keep field names stable and add a CHANGELOG entry when they change.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from collections.abc import Mapping
@@ -47,6 +46,9 @@ from pydantic import (
     model_serializer,
     model_validator,
 )
+
+from qr_llm_evals import hashing
+from qr_llm_evals.config import DEFAULT_JUDGE_MODEL
 
 # ── shared identifiers and enums ─────────────────────────────────────────────
 
@@ -108,6 +110,8 @@ SOURCE_LABELS: dict[str, str] = {
 #: serving them). SOURCE: qr-sampler ``src/qr_sampler/config/conditioning.py``
 #: ``CONDITIONING_MODES``, ``DISCARD_BITS_ALLOWED``, ``DEFAULT_KEY``,
 #: ``DEFAULT_DISCARD_BITS`` and Qbert0G ``qbert0g.config`` (the same names).
+#: The allowed values and the key are the stack's; the default discard is this
+#: repo's own (below).
 #: ``aes128``: every 16-byte raw block is encrypted on its own with AES-128
 #: under a public key and the first ``(128 - discard_bits) / 8`` bytes of the
 #: result are served. ``raw``: the measured bytes, untouched.
@@ -123,11 +127,17 @@ AES_BLOCK_BYTES = 16
 #: Bits of each block that may be thrown away: whole bytes, at least half.
 DISCARD_BITS_ALLOWED: tuple[int, ...] = (64, 72, 80, 88, 96, 104, 112, 120)
 DEFAULT_CONDITIONING_KEY = "0" * 32
-DEFAULT_DISCARD_BITS = 80
-#: Bytes the amplifier draws per token in a study with a conditioning block
-#: (800 blocks at the default discard). A study without the block draws
-#: ``models/envelope.LEGACY_SAMPLE_COUNT``.
-STANDARD_DRAW_BYTES = 4800
+#: What a new study discards: 88 bits, so 40 of every 128 are served (5 bytes
+#: of each block). The measured min-entropy of a 16-byte raw block is about 89
+#: bits on both cards, and half of it must cover the bits served. qr-sampler,
+#: Qbert0G, the API and the chat keep 80 as their process default; a study
+#: sends its own discard with every request, so their default never reaches one.
+DEFAULT_DISCARD_BITS = 88
+#: Bytes the amplifier draws per token in a study with a conditioning block that
+#: names no size: 5,120 blocks at the default discard, 81,920 raw bytes. The size
+#: measured on the box for 12 streams, half of them quantum (13 December 2026). A
+#: study without the block draws ``models/envelope.LEGACY_SAMPLE_COUNT``.
+STANDARD_DRAW_BYTES = 25_600
 #: The refusal texts every repo of the stack shares (spec 2.1).
 HALF_RULE_MESSAGE = (
     "Bits discarded must be a whole number of bytes between 64 and 120. Serving more "
@@ -390,7 +400,7 @@ class Conditioning(_Strict):
 
     @property
     def kept_bytes(self) -> int:
-        """Bytes served of each 16-byte block (6 at the default)."""
+        """Bytes served of each 16-byte block (5 at the default)."""
         return AES_BLOCK_BYTES - self.discard_bits // 8
 
     @property
@@ -400,7 +410,7 @@ class Conditioning(_Strict):
     def raw_bytes_read(self, served: int | None = None) -> int:
         """Raw device bytes read to serve ``served`` bytes (default: one token's draw).
 
-        12,800 for the standard 4,800-byte draw at the default discard; the
+        81,920 for the standard 25,600-byte draw at the default discard; the
         draw itself on the raw path.
         """
         n = self.draw_bytes if served is None else served
@@ -453,9 +463,40 @@ class CardSelection(_Strict):
     overrides: CardOverrides = Field(default_factory=CardOverrides)
 
 
-#: The study judge when a study names none: the current Claude Haiku.
-DEFAULT_JUDGE_MODEL = "claude-haiku-5-5"
 JudgeThinking = Literal["disabled", "model_default"]
+
+#: Claude model ids that name one model for good. Anthropic publishes these
+#: without a date, and no second name moves between them. An id that is not
+#: here and has no date may be an alias that the provider points at a newer
+#: snapshot one day (``claude-haiku-4-5`` is one: its snapshot is
+#: ``claude-haiku-4-5-20251001``). Add an id only when the provider's model
+#: list gives it as the full id.
+FIXED_JUDGE_MODELS: frozenset[str] = frozenset(
+    {
+        "claude-haiku-5-5",
+        "claude-sonnet-4-6",
+        "claude-sonnet-5",
+        "claude-sonnet-5-5",
+        "claude-opus-4-6",
+        "claude-opus-4-7",
+        "claude-opus-4-8",
+        "claude-opus-5",
+        "claude-opus-5-5",
+        "claude-fable-5",
+        "claude-fable-5-1",
+        "claude-fable-5-2",
+        "claude-mythos-5",
+        "claude-mythos-5-1",
+        "claude-mythos-5-2",
+    }
+)
+#: A dated snapshot ends with the day it was cut: ``-YYYYMMDD``.
+_DATED_MODEL_RE = re.compile(r"-20\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$")
+
+
+def judge_model_pinned(model: str) -> bool:
+    """True when ``model`` names one model for good: a dated snapshot or a fixed id."""
+    return model in FIXED_JUDGE_MODELS or _DATED_MODEL_RE.search(model) is not None
 
 
 class JudgeSpec(_Strict):
@@ -467,7 +508,15 @@ class JudgeSpec(_Strict):
     """
 
     provider: Literal["anthropic"] = "anthropic"
-    model: str = Field(default=DEFAULT_JUDGE_MODEL, min_length=1)
+    model: str = Field(
+        default=DEFAULT_JUDGE_MODEL,
+        min_length=1,
+        description=(
+            "The exact model id sent with every judge call. A study with a design or a "
+            "conditioning block must name one that cannot move: a dated snapshot "
+            "(-YYYYMMDD) or an id the provider publishes as fixed."
+        ),
+    )
     temperature: float | None = Field(
         default=None,
         ge=0,
@@ -567,7 +616,9 @@ class MarginDecl(EndpointRef):
 class StudyDesign(_Strict):
     """What the study claims and tests, declared by the researcher before launch.
 
-    Without this block the analysis plan is the built-in Study 1 plan. With it,
+    Without this block the analysis plan is the built-in one: the Study 1 plan,
+    and in a study with a ``conditioning`` block that plan with all the quantum
+    arms of a comparison held against all its controls. With this block,
     the plan is projected from these declarations: the confirmatory endpoints,
     the significance level, whether the absence of an effect may be claimed, and
     the biased-sampler level that has to be detected for that claim to stand.
@@ -607,6 +658,46 @@ class StudyDesign(_Strict):
         return value
 
 
+# ── a study's own decision report ────────────────────────────────────────────
+
+#: A decision module is a folder of ``studies/`` in the deployed repository; a
+#: study names it by the folder's name and nothing else, so no path can be given.
+DecisionModuleId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
+#: The constants of a decision block, as canonical JSON, may take this many bytes.
+DECISION_SETTINGS_MAX_BYTES = 16_384
+
+
+class StudyDecision(_Strict):
+    """The decision report a study computes beside the harness's own analysis.
+
+    ``module`` names a folder of ``studies/`` that holds a ``study_module.py``
+    (:mod:`qr_llm_evals.analysis.study_module` says what that file offers).
+    ``settings`` are the module's constants: the thresholds its decision rules
+    use. They are frozen with the study, so the config hash fixes them, and
+    the module reads them from the frozen study and from nowhere else. The
+    harness does not know what they mean; the module checks them when the
+    study is launched, and a study whose module refuses them is not frozen.
+    """
+
+    module: DecisionModuleId
+    settings: dict[str, Any] = Field(
+        description="The module's constants, as plain JSON. Checked by the module at launch."
+    )
+
+    @field_validator("settings")
+    @classmethod
+    def _plain_json(cls, value: dict[str, Any]) -> dict[str, Any]:
+        try:
+            text = hashing.canonical_json(value)
+        except (TypeError, ValueError) as err:
+            raise ValueError(f"decision.settings must be plain JSON: {err}") from err
+        if len(text.encode("utf-8")) > DECISION_SETTINGS_MAX_BYTES:
+            raise ValueError(
+                f"decision.settings is larger than {DECISION_SETTINGS_MAX_BYTES} bytes"
+            )
+        return value
+
+
 # ── §4.1 StudyConfig ─────────────────────────────────────────────────────────
 
 
@@ -631,6 +722,13 @@ class StudyConfig(_Strict):
         description=(
             "Entropy conditioning of the arms that draw from the entropy server. Absent "
             "on studies from before the field (they ran on raw bytes); never serialized as null."
+        ),
+    )
+    decision: StudyDecision | None = Field(
+        default=None,
+        description=(
+            "The study's own decision report: a module of studies/ and its constants. "
+            "Absent on a study that has none; never serialized as null."
         ),
     )
     judge: JudgeSpec
@@ -669,8 +767,25 @@ class StudyConfig(_Strict):
             if arm.study_seed is not None and arm.study_seed not in self.seeds:
                 problems.append(f"arm {arm.id!r} study_seed {arm.study_seed} not in seeds")
         problems.extend(self._conditioning_problems())
+        problems.extend(self._judge_problems())
         _settle(problems, info)
         return self
+
+    def _judge_problems(self) -> list[str]:
+        """A study with a design or a conditioning block names a judge model that cannot move.
+
+        A study without either block is from before the rule and keeps what it names.
+        """
+        if self.design is None and self.conditioning is None:
+            return []
+        if judge_model_pinned(self.judge.model):
+            return []
+        return [
+            f"judge.model {self.judge.model!r} is not a pinned model id: name a dated "
+            "snapshot (an id that ends in -YYYYMMDD) or an id the provider publishes as "
+            f"fixed ({', '.join(sorted(FIXED_JUDGE_MODELS))}), so that every reply of the "
+            "study is judged by the same model"
+        ]
 
     def raw_arms(self) -> list[Arm]:
         """The arms that draw raw bytes from the entropy server in a study with the block.
@@ -790,12 +905,6 @@ class StudyConfig(_Strict):
         for model, sampling in cells:
             cell = f"cell {model}/{sampling}"
             arms = [a for a in self.arms if a.model == model and a.sampling == sampling]
-            quantum = [a.id for a in arms if compared(a, "qrng")]
-            if len(quantum) != 1:
-                problems.append(
-                    f"{cell}: exactly one available unsupervised qrng arm is required, "
-                    f"found {quantum}"
-                )
             paths = sorted(
                 {path(a) for a in arms if a.source == "qrng" and a.availability == "available"}
             )
@@ -808,12 +917,18 @@ class StudyConfig(_Strict):
             kinds: dict[str, list[int | None]] = {}
             for control in controls(baseline, arms) if baseline is not None else []:
                 kinds.setdefault(control.source, []).append(control.study_seed)
-            if not any(len(s) >= 2 and len(set(s)) == len(s) for s in kinds.values()):
-                found = [seed for s in kinds.values() for seed in s]
+            # Any number of quantum arms and of controls, at least one of each. Two
+            # controls on one seed would be one reply twice, not two replicates.
+            found = [seed for s in kinds.values() for seed in s]
+            if not found:
                 problems.append(
-                    f"{cell}: at least two available unsupervised control arms of one kind on "
-                    f"the quantum arm's path with distinct seeds are required, found seeds "
-                    f"{found}"
+                    f"{cell}: at least one available unsupervised control arm on the quantum "
+                    "arms' path is required"
+                )
+            elif any(len(set(s)) != len(s) for s in kinds.values()):
+                problems.append(
+                    f"{cell}: control arms of one kind on the quantum arms' path must run on "
+                    f"distinct seeds, found seeds {found}"
                 )
             if epsilon is None:
                 continue
@@ -859,6 +974,8 @@ class StudyConfig(_Strict):
             data.pop("design", None)
         if data.get("conditioning") is None:
             data.pop("conditioning", None)
+        if data.get("decision") is None:
+            data.pop("decision", None)
         return data
 
 
@@ -872,14 +989,31 @@ def canonical_json(obj: BaseModel | Mapping[str, Any]) -> str:
     :func:`config_hash` hashes and what ``study.json`` stores.
     """
     data = obj.model_dump(mode="json") if isinstance(obj, BaseModel) else dict(obj)
-    return json.dumps(
-        data, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
-    )
+    return hashing.canonical_json(data)
 
 
 def config_hash(obj: BaseModel | Mapping[str, Any]) -> str:
     """``sha256(canonical_json(obj))`` as lowercase hex."""
-    return hashlib.sha256(canonical_json(obj).encode("utf-8")).hexdigest()
+    return hashing.sha256_hex(canonical_json(obj))
+
+
+#: The mark of a study whose content somebody still has to confirm. A template
+#: writes it into the text of the part that is open (the thesis study names its
+#: evals and sizes this way). A study is frozen at its first launch, so a launch
+#: is refused while the mark is anywhere in the study; reading, rendering and
+#: estimating such a study stay possible. ``apps/web/src/lib/problems.ts``
+#: repeats the word and a test there reads it from this file.
+UNCONFIRMED_MARK = "TO_BE_CONFIRMED"
+
+
+def unconfirmed_fields(config: StudyConfig) -> list[str]:
+    """The top-level keys of ``config`` whose value holds :data:`UNCONFIRMED_MARK`, in file order."""
+    dumped = config.model_dump(mode="json")
+    return [
+        key
+        for key, value in dumped.items()
+        if UNCONFIRMED_MARK in json.dumps(value, ensure_ascii=False)
+    ]
 
 
 def read_draft(raw: Any) -> tuple[StudyConfig, list[str]]:
@@ -933,6 +1067,7 @@ __all__ = [
     "SEEDED_SOURCES",
     "OPTIONALLY_SEEDED_SOURCES",
     "SOURCE_LABELS",
+    "UNCONFIRMED_MARK",
     "Arm",
     "ArmId",
     "Availability",
@@ -946,8 +1081,10 @@ __all__ = [
     "EndpointRef",
     "EstimateAssumptions",
     "DEFAULT_JUDGE_MODEL",
+    "FIXED_JUDGE_MODELS",
     "JudgeSpec",
     "JudgeThinking",
+    "judge_model_pinned",
     "MarginDecl",
     "ModelFamily",
     "ModelId",
@@ -961,6 +1098,7 @@ __all__ = [
     "Source",
     "SourceLabel",
     "StudyConfig",
+    "StudyDecision",
     "StudyDesign",
     "StudyTemplate",
     "SupervisedConfig",
@@ -968,4 +1106,5 @@ __all__ = [
     "Tier0Source",
     "canonical_json",
     "config_hash",
+    "unconfirmed_fields",
 ]

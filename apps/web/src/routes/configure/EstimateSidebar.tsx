@@ -4,6 +4,7 @@ import { EstimateTotals, type EvidencePreview } from "../../components/EstimateT
 import { draftHypotheses, familySizes, metaFor, sourceCells } from "../../lib/design";
 import { estimateSelection } from "../../lib/estimates";
 import { recFor, type Rec } from "../../lib/recommendations";
+import { builtInPlanText } from "../../lib/study-plan";
 import { useStudy } from "./StudyContext";
 
 /**
@@ -35,8 +36,10 @@ export function EstimateSidebar() {
   const evidence = useMemo<EvidencePreview>(() => {
     const hypotheses = draftHypotheses(config, cards);
     const design = config.design;
+    const plan = builtInPlanText(config);
     return {
       designed: design !== null && design !== undefined,
+      ...(plan === null ? {} : { notRated: plan.notRated }),
       hypotheses: hypotheses.length,
       comparisons: sourceCells(config).length,
       outcomes: (design?.confirmatory ?? []).map((ref) => ({

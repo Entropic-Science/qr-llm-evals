@@ -6,6 +6,7 @@ Entry points:
 * ``store.schema`` - the run-time records (``Run``, ``GenerationRow``, ...).
 * ``store.paths`` - the bundle layout as typed path helpers.
 * ``store.artifacts`` - append-only JSONL writers and ``completed_refs()``.
+* ``store.frames`` - the token records: JSON lines in zstd frames (``tier0.jsonl.zst``).
 * ``store.bundle`` - ``write_frozen_study()`` and the ``tar.zst`` exporter.
 * ``store.health`` - ``summarise()``: what a run folder holds, per arm and card.
 * ``store.quarantine`` - ``quarantine()`` / ``withdraw()``; nothing is ever deleted.
@@ -43,6 +44,7 @@ from qr_llm_evals.store.schema import (
     JudgeRow,
     Progress,
     Provenance,
+    PublicRun,
     ReadinessCheck,
     ReadinessCheckName,
     ReadinessReport,
@@ -65,6 +67,7 @@ __all__ = [
     "JudgeRow",
     "Progress",
     "Provenance",
+    "PublicRun",
     "ReadinessCheck",
     "ReadinessCheckName",
     "ReadinessReport",

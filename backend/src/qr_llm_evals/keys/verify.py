@@ -25,7 +25,6 @@ Both expose ``verify`` (sync) and ``averify`` (async, for the FastAPI dependency
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import json
 import logging
@@ -37,6 +36,7 @@ from typing import Any, Protocol, runtime_checkable
 import httpx
 
 from qr_llm_evals.config import Settings
+from qr_llm_evals.hashing import sha256_hex
 
 log = logging.getLogger(__name__)
 
@@ -70,10 +70,6 @@ class KeyIdentity:
     def quota_id(self) -> str:
         """The per-key quota bucket: the name when known, else the fingerprint."""
         return self.key_name or self.key_fingerprint
-
-
-def sha256_hex(secret: str) -> str:
-    return hashlib.sha256(secret.encode("utf-8")).hexdigest()
 
 
 def fingerprint(secret: str) -> str:

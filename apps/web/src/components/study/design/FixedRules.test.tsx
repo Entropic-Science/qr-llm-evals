@@ -1,17 +1,17 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { cards } from "@qr-evals/contracts";
 import { cleanup, render, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { studyOneTemplate } from "../../../lib/config-store";
-import { getDocSlugs } from "../../../lib/markdown";
+import flagSchema from "../../../../../../packages/contracts/schema/ResultFlag.json";
+import { RULES, SUMMARIES } from "../../run/checks-fixture";
+import { studyTemplate } from "../../../lib/config-store";
+import { getDocSlugs } from "../../../lib/docs";
 import { rate } from "../../../lib/recommendations";
 import { FixedRules, RESULT_CHECKS_DOC, RESULT_CHECKS_TEXT, fixedRules } from "./FixedRules";
 
 afterEach(cleanup);
 
 describe("FixedRules: result checks", () => {
-  const recs = rate(studyOneTemplate(), cards);
+  const recs = rate(studyTemplate(), cards);
 
   it("says in one sentence what the harness checks, and links to the analysis plan", () => {
     const { container } = render(<FixedRules recs={recs} />);
@@ -40,28 +40,31 @@ describe("FixedRules: result checks", () => {
 
   it("names no flag kind and no stop rule: the setup lists none", () => {
     const { container } = render(<FixedRules recs={recs} />);
-    const catalogue = readFileSync(resolve(process.cwd(), "../../backend/src/qr_llm_evals/cards/result_checks.py"), "utf-8");
-    // The identifiers of the kinds and rules. One-word kinds are left out: "repetition" is also an ordinary word of this list.
-    const names = [...catalogue.matchAll(/^ {4}"([a-z0-9]+_[a-z0-9_]+)",$/gm)].map((match) => match[1]!);
-    expect(names).toContain("empty_output");
-    expect(names).toContain("judge_phase_error");
-    for (const name of names) expect(container.textContent).not.toContain(name);
+    const kinds = flagSchema.properties.kind.enum;
+    expect(kinds).toContain("empty_output");
+    expect(RULES).toContain("judge_phase_error");
+    // As whole words: "repetition" is a kind and also an ordinary word, which the list does not use.
+    const words = (container.textContent ?? "").split(/[^a-z0-9_]+/i);
+    expect(words.length).toBeGreaterThan(20);
+    for (const name of [...kinds, ...RULES]) expect(words, name).not.toContain(name);
     // Nor by label: the sentence stays general.
-    for (const label of ["empty reply", "ends in a loop", "damaged characters", "no judge reply"]) {
-      expect(catalogue).toContain(`"${label}"`);
-      expect(container.textContent).not.toContain(label);
-    }
+    const labels = SUMMARIES.complete.flag_kinds.map((flag) => flag.label);
+    expect(labels).toContain("empty reply");
+    for (const label of labels) expect(container.textContent, label).not.toContain(label);
   });
 
   it("links to a document the app really shows", () => {
     expect(getDocSlugs().map((slug) => `/docs/${slug}`)).toContain(RESULT_CHECKS_DOC);
   });
 
-  it("claims only what the catalogue says the checks do", () => {
-    const catalogue = readFileSync(resolve(process.cwd(), "../../backend/src/qr_llm_evals/cards/result_checks.py"), "utf-8");
-    // Flags are not exclusions, a stop is a pause, and replies, scores and judgements each have flag kinds.
-    expect(catalogue).toContain("**A flag is not an exclusion.**");
-    expect(catalogue).toContain("**A stop is a pause.**");
-    expect(catalogue).toContain('FlagPhase = Literal["generation", "tier0", "score", "judge"]');
+  it("speaks of every phase a flag can be raised in", () => {
+    const { container } = render(<FixedRules recs={recs} />);
+    const row = container.querySelector('[data-path="fixed.result_checks"]') as HTMLElement;
+    // The token records belong to a reply, so a flag of the tier0 phase is about a reply too.
+    const word: Record<string, string> = { generation: "reply", tier0: "reply", score: "score", judge: "judgement" };
+    for (const phase of flagSchema.properties.phase.enum) {
+      expect(word[phase], `no word for the phase ${phase}`).toBeDefined();
+      expect(row.textContent, phase).toContain(word[phase]);
+    }
   });
 });

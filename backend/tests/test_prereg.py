@@ -14,7 +14,6 @@ import yaml
 from pydantic import ValidationError
 
 from qr_llm_evals.analysis.decisions import NOT_CONFIRMATORY_PREFIX
-from qr_llm_evals.analysis.plan import StatisticalPlan, plan_hash
 from qr_llm_evals.api import create_app
 from qr_llm_evals.api.ratelimit import TokenBucketLimiter
 from qr_llm_evals.cards import load_cards
@@ -22,6 +21,7 @@ from qr_llm_evals.cards.design import INCONCLUSIVE_REASON_TEXT, VERDICT_RULES
 from qr_llm_evals.cards.design_schema import StudyVerdict
 from qr_llm_evals.cards.endpoint_meta import ENDPOINT_META
 from qr_llm_evals.cards.loader import REPO_ROOT
+from qr_llm_evals.cards.statistical_plan import StatisticalPlan, plan_hash
 from qr_llm_evals.config import load_settings
 from qr_llm_evals.models.envelope import sample_count
 from qr_llm_evals.models.schema import StudyConfig, config_hash
@@ -308,21 +308,29 @@ async def test_route_open_rate_limited_and_export_launch_hash_parity(tmp_path: P
             "QR_EVALS_KEYS_FILE": str(keys),
         }
     )
+    config = small_study()
+    # The server's own readiness check, and its clock at the moment of that check: the
+    # launch takes the report from the server by its id, never from the request.
+    checked = readiness(config, "engine_log")
     app = create_app(
         settings,
         cards=load_cards(FIXTURES / "registry/evals"),
         repo_root=FIXTURES / "registry",
         limiter=TokenBucketLimiter(burst=1, rate_per_s=0.001, clock=lambda: 0.0),
+        readiness_checker=lambda study, check_config: checked,
     )
-    config = small_study()
-    body = {
-        "config": config.model_dump(mode="json"),
-        "readiness": readiness(config).model_dump(mode="json"),
-    }
+    app.state.qr.clock = lambda: checked.at
+    auth = {"Authorization": f"Bearer {key}"}
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
     ):
+        issued = await client.post(
+            "/api/readiness", json={"config": config.model_dump(mode="json")}, headers=auth
+        )
+        assert issued.status_code == 200, issued.text
+        assert issued.json()["report"] == checked.model_dump(mode="json")
+        body = {"config": config.model_dump(mode="json"), "readiness": issued.json()["report"]}
         response = await client.post("/api/prereg/render", json=body)
         assert response.status_code == 200, response.text
         exported = response.json()
@@ -334,11 +342,12 @@ async def test_route_open_rate_limited_and_export_launch_hash_parity(tmp_path: P
         launched = await client.post(
             "/api/runs",
             json={
-                **body,
+                "config": body["config"],
+                "readiness_id": issued.json()["report_id"],
                 "prereg_hash": exported["prereg_hash"],
                 "provider_keys": {"anthropic": "sk-ant-" + "api03-prereg-judge-0123456789"},
             },
-            headers={"Authorization": f"Bearer {key}"},
+            headers=auth,
         )
         assert launched.status_code == 201, launched.text
         assert launched.json()["prereg_stale"] is False
@@ -459,9 +468,20 @@ def test_designed_section_order() -> None:
             f"- **Outcome:** endpoint {_design_text(hypothesis.endpoint)} of eval card "
             f"{_design_text(hypothesis.card_id)}.\n"
         ) in hypotheses
-    assert hypotheses.count("- **Comparison:** qrng\\_unsupervised (quantum) against ") == 3
+    assert hypotheses.count(" qrng\\_unsupervised (quantum) against ") == 3
+    assert hypotheses.count("- **Comparison:** the pooled tokens of qrng\\_unsupervised") == 2
     assert hypotheses.count("the pooled tokens of prng\\_uniform\\_1, prng\\_uniform\\_7,") == 2
-    assert hypotheses.count("the per\\-prompt mean of prng\\_uniform\\_1, prng\\_uniform\\_7,") == 1
+    assert hypotheses.count("- **Comparison:** the mean of qrng\\_unsupervised") == 1
+    assert hypotheses.count("the mean of prng\\_uniform\\_1, prng\\_uniform\\_7,") == 1
+    # The two tests that decide a hypothesis, and the check that does not, are named
+    # before the hypotheses (decision matrix version 3).
+    assert (
+        "Two tests decide a hypothesis, and nothing else in the analysis decides anything: a "
+        "test of difference, and a test of equivalence where a margin is registered. One check "
+        "that the replicate arms agree is computed and reported beside each verdict, and "
+        "decides nothing."
+    ) in hypotheses
+    assert "no hypothesis is about a single quantum arm" in hypotheses
     assert hypotheses.count("; two\\-sided.\n") == 2
     assert hypotheses.count("; one\\-sided, upper tail") == 1
     assert "Kolmogorov–Smirnov" in hypotheses and "maximum mean discrepancy" in hypotheses
@@ -500,8 +520,16 @@ def test_designed_section_order() -> None:
         "In this study verdict 4 cannot occur, because the following cannot resolve to "
         "equivalent: H1, H2, H3."
     ) in rules
-    assert "and the reason recorded is then negative\\_control\\_cannot\\_fail." in rules
-    assert "(9 in all)" in rules and "(3 in this study)" in rules
+    assert "negative\\_control\\_cannot\\_fail" not in rules
+    assert "no row of the decision matrix reads it" in rules
+    # One check of replicate arms for each of the three hypotheses, and three difference tests.
+    assert "over the checks of all hypotheses (3 in this study)" in rules
+    assert "over every confirmatory hypothesis (3 in this study)" in rules
+    assert (
+        "- **Check of replicate arms:** One check for each hypothesis, over 3 pairs of control "
+        "seeds. The comparison has one quantum arm, so no quantum arm is checked against "
+        "another.\n"
+    ) in rules
 
     # Sample sizes: a rating per hypothesis, and what the numbers do not promise.
     sizes = _section(document, "Sample size")
@@ -509,15 +537,14 @@ def test_designed_section_order() -> None:
     assert [_columns(line) for line in table] == [7, 7, 7]
     assert [line.split(" | ")[4] for line in table] == ["unknown", "unknown", "sufficient"]
     assert sizes.count("Unknown: no closed-form power for this test.") == 2
-    # At k = 24, with the told cells of a seeded run counted once: all 30 prompts are needed.
-    assert "| 30 prompts | sufficient | 0.049 in the units of the outcome; 81.4% power" in sizes
-    assert table[2].endswith(" | 30 |")
-    assert "counts the told cells of a seeded run as one value" in sizes
-    # The control has a floor of its own, stated with the family it is corrected over.
-    assert (
-        "It is corrected over 9 tests, so a seed pair fails only at a p-value below α / 9."
-    ) in sizes
-    assert "a seed pair of a paired test on fewer than 10 prompts counts as a control" in sizes
+    # At the eval's own k = 20, with the told cell in a control's seed: 24 prompts would do.
+    assert "| 30 prompts | sufficient | 0.044 in the units of the outcome; 90.0% power" in sizes
+    assert table[2].endswith(" | 24 |")
+    assert "every reply of a control arm as a draw of its own seed" in sizes
+    assert "counts the told cells of a seeded run as one value" not in sizes
+    # The check has a floor of its own, stated with the family it is corrected over.
+    assert "It is corrected over 3 checks, so it fails only at a p-value below α / 3." in sizes
+    assert "for the paired hypotheses of this study it is: H3: 5." in sizes
     assert "Every paired hypothesis of this study plans at least that many." in sizes
     # What the two tests on pooled tokens cannot say.
     assert "The following are tests on pooled tokens: H1, H2." in sizes
@@ -533,14 +560,18 @@ def test_designed_section_order() -> None:
     assert "- **Equivalence test of H3:** " in fixed
     assert "In this study that is 3 tests, one per hypothesis." in fixed
     assert "Holm–Bonferroni over 1 test, one per hypothesis" in fixed
-    assert "Holm–Bonferroni over 9 tests: every seed" in fixed
+    assert "Holm–Bonferroni over 3 tests: one check of replicate arms for each" in fixed
+    assert "- **Gaps between replicate arms:** The gap between every two arms of one" in fixed
+    assert "without a p\\-value. It is an estimate; no rule reads it." in fixed
     assert "- **Confidence intervals:** 95% for the mean difference" in fixed
     assert (
         "10000 permutations per permutation test. That is the largest of three numbers: 10000; "
         "20 times the number of difference tests divided by α, so that the smallest p\\-value a "
         "difference test can return is at most a twentieth of its corrected level; and 2 times "
-        "the number of seed\\-pair tests divided by α, so that the smallest p\\-value a "
-        "seed\\-pair test can return is at most half of its corrected level."
+        "the number of checks of replicate arms divided by α \\(times the number of its pairs "
+        "for the check of an MMD hypothesis, which is read off the p\\-values of its pairs\\), "
+        "so that the smallest p\\-value a check can return is at most half of its corrected "
+        "level."
     ) in fixed
     assert "analysis random seed 42." in fixed
     assert _design_text(expected.margin_rule) in fixed
@@ -586,7 +617,7 @@ def test_designed_controls_claims_and_levels() -> None:
 
     # Too few prompts: said where the sample size is rated, and on the hypothesis.
     document = render(design_case("below_floor"))
-    assert "| insufficient | None: 6 prompts cannot reach significance" in document
+    assert "| insufficient | None: 3 prompts cannot reach significance" in document
     assert "effect \\(too few prompts to reach significance at any effect size\\)" in document
 
     # A stricter level moves the intervals, the permutations and every sentence
@@ -595,13 +626,17 @@ def test_designed_controls_claims_and_levels() -> None:
     data["design"]["alpha"] = 0.005
     config = StudyConfig.model_validate(data)
     plan = StatisticalPlan.from_config(config, load_cards())
-    # Six hypotheses: 20 x 6 / 0.005. The twelve seed pairs (three and one, for three
-    # outcomes) ask for 2 x 12 / 0.005 = 4 800, which that covers.
+    # Six hypotheses: 20 x 6 / 0.005. Their six checks of replicate arms (the MMD ones
+    # over three pairs at most) ask for 2 x 6 x 3 / 0.005 = 7 200, which that covers.
     assert plan.permutations == 24000
     document = render(config)
     assert "6 confirmatory hypotheses: 3 outcomes, tested in 2 model and sampling" in document
     assert "- **alpha** is 0.005, the significance level of the study.\n" in document
-    assert "99.5% for the mean difference of a paired test; 99% for an equivalence" in document
+    assert (
+        "99.5% for the mean difference of a paired test and for the gap between two replicate "
+        "arms, from the t distribution with a standard error clustered by prompt; 99% for an "
+        "equivalence test."
+    ) in document
     assert "24000 permutations per permutation test" in document
     rules = _section(document, "Decision rules")
     assert "**qr\\-llm · creative** (H1, H3, H5)\n" in rules
@@ -839,10 +874,11 @@ def test_designed_document_says_what_the_design_cannot_conclude() -> None:
         "so whether the control will be detected is not rated. Where it is not detected, the "
         "hypothesis is inconclusive, not equivalent."
     ) in rules
-    # One seeded run of k = 24 against three, at the uncorrected level, on 30 prompts: 0.060.
+    # One seeded run of k = 20 against three, at the uncorrected level, on 30 prompts:
+    # 0.5 * sqrt(1/20 + 1/60) x 2.801585 / sqrt(30) = 0.066.
     # MEQ-30 (k = 10, 50 prompts): 0.5 * sqrt(1/10 + 1/30) x 2.801585 / sqrt(50) = 0.072.
     assert (
-        "- **Shift the positive control must produce:** H3: by at least 0.060; "
+        "- **Shift the positive control must produce:** H3: by at least 0.066; "
         "H4: by at least 0.072\n"
     ) in rules
     sizes = _section(document, "Sample size")
@@ -862,70 +898,286 @@ def test_designed_document_says_what_the_design_cannot_conclude() -> None:
     assert "verdict 4 cannot occur" not in document
     assert "tests on pooled tokens" not in _section(document, "Sample size")
 
-    # The arms are interleaved, except on an Inspect eval, and the document says what that
-    # leaves open.
+    # The arms are not interleaved in time, and the document says what that leaves open.
     limits = _section(render(designed()), "Validity limits")
-    assert "the arms are interleaved in matched sets" in limits
-    assert "Evals that run through Inspect are not interleaved, so for them a drift" in limits
+    assert "The arms are not interleaved in time." in limits
+    assert "the quantum arms share one line of samples and the other arms another" in limits
+    assert "at most half of the requests in flight are quantum replies" in limits
+    assert (
+        "The two sources are not sent at the same moments: the lines are balanced in order, "
+        "not in time, and a quantum reply and its control of the same prompt may start "
+        "minutes or hours apart."
+    ) in limits
+    assert (
+        "A slow change of the engine or of the entropy source during the run is therefore "
+        "not cancelled within a matched set by design"
+    ) in limits
+    assert "is not separated from the difference between the sources" in limits
+    assert "The time report states how far apart the two lines ran; no result is corrected" in (
+        limits
+    )
+    for gone in ("interleaved in matched sets", "waves", "card-drawing replies at a time"):
+        assert gone not in limits, gone
+    # What the check of replicate arms cannot see.
+    assert "it does not see a cause that acts on every arm of a source alike" in limits
+    # A study without a positive control says what that leaves unproven.
+    assert (
+        "Without a positive control nothing shows that the outcomes of this study can move "
+        "with the sampler at all"
+    ) in _section(render(designed()), "Decision rules")
 
 
 def test_designed_document_states_the_control_floor_and_the_way_out() -> None:
-    # Eight prompts: enough for the difference test, fewer than the control is asked for.
+    # Four prompts: enough for the difference test, fewer than the check is asked for.
     document = render(design_case("control_below_floor"))
     sizes = _section(document, "Sample size")
-    # The document says what is true one prompt below the floor too: the control is not
+    # The document says what is true one prompt below the floor too: the check is not
     # certain to be able to fail, and the analysis does not take it. It does not say that
-    # the control cannot fail.
+    # the check cannot fail.
     assert (
-        "It is corrected over 9 tests, so a seed pair fails only at a p-value below α / 9. A "
-        "paired test on n prompts has no exact p-value below 2 / 2ⁿ. From 10 prompts on, that "
-        "smallest p-value is at most half the level a seed pair must reach. With fewer prompts "
-        "it is not certain that two seeds that differ as much as the outcome allows would fail "
-        "the control, so the harness does not accept such a control: a seed pair of a paired "
-        "test on fewer than 10 prompts counts as a control that could not have failed, and the "
-        "hypothesis is invalid (row 3)."
+        "The check of replicate arms has a floor of its own. It is corrected over 3 checks, so "
+        "it fails only at a p-value below α / 3. The arms of a prompt can be relabelled within "
+        "their sources in q! · c! ways, and the same relabelling of every prompt leaves the "
+        "largest gap as it is, so on n prompts the check has no exact p-value below "
+        "(q! · c!)¹⁻ⁿ. The floor is one prompt above the fewest at which that smallest p-value "
+        "is below the level the check must reach; for the paired hypotheses of this study it "
+        "is: H3: 5. With fewer prompts it is not certain that arms that differ as much as the "
+        "outcome allows would fail the check, so the harness does not accept such a check: it "
+        "counts as a control that could not have failed, and it is reported as such; it decides "
+        "no verdict, so the floor caps no rating. In this study the following plan fewer "
+        "prompts than that, so their check is not certain to be able to fail: H3."
     ) in sizes
-    assert "control cannot fail" not in document
+    assert "control cannot fail" not in document and "check cannot fail" not in document
     assert "would still pass" not in document
+    # Decision matrix version 3 has no row for the check.
+    assert "row 3" not in document
+    # The floor of the difference test, from the labellings of a prompt.
     assert (
-        "In this study the following plan fewer prompts than that and can only resolve to "
-        "invalid: H3."
+        "has C(q + c, q) labellings of a prompt, so the permutation test on n prompts has no "
+        "two-sided p-value below 2 / C(q + c, q)ⁿ. With 3 difference tests at α = 0.05, a "
+        "paired test cannot reach significance at the first step of the correction, whatever "
+        "the effect, on fewer prompts than these: H3: 4."
     ) in sizes
+    # The smallest difference detected is a number: the floor of the check caps nothing.
     assert (
-        "| 8 prompts | insufficient | None: with 8 prompts it is not certain that the "
-        "seed\\-against\\-seed control can fail, so the analysis does not count it as passed "
-        "and the hypothesis can only resolve to invalid. At least 10 prompts are needed. |"
+        "| 4 prompts | insufficient | 0.121 in the units of the outcome; 14.6% power for a "
+        "difference as large as the margin ±0.05 | 24 |"
     ) in sizes
     hypotheses = _section(document, "Hypotheses")
+    assert "the check of replicate arms is asked for" not in hypotheses
     assert (
-        "effect \\(fewer prompts than the seed\\-against\\-seed control is asked for, "
-        "so the hypothesis is invalid\\)"
-    ) in hypotheses
-    assert (
-        "So does a control that is not accepted as one that could have failed. That is a seed "
-        "pair whose paired test had fewer prompts than the floor stated in the Sample size "
-        "section, or whose permutation test ran too few permutations to return a p-value below "
-        "the corrected level."
+        "A check that is not accepted as one that could have failed is reported as such. That "
+        "is a check whose paired test had fewer prompts than the floor stated in "
+        "the Sample size section, or whose permutation test ran too few permutations to return "
+        "a p-value below the corrected level."
     ) in _section(document, "Decision rules")
-    # Seven seeds at alpha 0.005: the seed pairs decide the permutations, 2 x 63 / 0.005.
+    # Seven seeds at alpha 0.005: the check of the MMD hypothesis, read off its 21 pair
+    # p-values, decides the permutations: 2 x 3 x 21 / 0.005. There are still three checks.
     document = render(design_case("seven_seeds"))
     assert "25200 permutations per permutation test. That is the largest of" in document
-    assert "It is corrected over 63 tests" in _section(document, "Sample size")
+    assert "It is corrected over 3 checks" in _section(document, "Sample size")
     # Five seeds at the same level: the difference tests decide them, 20 x 3 / 0.005.
     document = render(design_case("five_seeds_alpha_0_005"))
     assert "12000 permutations per permutation test. That is the largest of" in document
-    assert "Holm–Bonferroni over 30 tests: every seed" in document
+    assert (
+        "Holm–Bonferroni over 3 tests: one check of replicate arms for each hypothesis whose "
+        "comparison has replicate arms."
+    ) in document
 
-    # Where the eval has no more prompts, the table names the repetitions that would do,
-    # or says that none within the eval's bounds does.
+    # Where the eval has no more prompts, the table names the repetitions that would do.
     sizes = _section(render(design_case("fewer_repetitions")), "Sample size")
     assert (
-        "| 81, more than the dataset of the eval holds. With k = 27, its 30 prompts are enough |"
+        "| 54, more than the dataset of the eval holds. With k = 20, its 30 prompts are enough |"
     ) in sizes
     assert (
-        "| 101, more than the dataset of the eval holds. No number of repetitions the eval "
+        "| 61, more than the dataset of the eval holds. With k = 21, its 30 prompts are enough |"
+    ) in sizes
+    # Or it says that none within the eval's bounds does: a study without a conditioning
+    # block counts a control's told cells once, and six tests at 0.005 on two control
+    # seeds ask for more repetitions than the probe allows.
+    data = design_case("fewer_repetitions").model_dump(mode="json")
+    data["design"]["alpha"] = 0.005
+    data.pop("conditioning")
+    for arm in data["arms"]:
+        if arm["source"] == "prng_uniform":
+            arm["source"] = "prng_seeded"
+    sizes = _section(render(StudyConfig.model_validate(data)), "Sample size")
+    assert (
+        "more than the dataset of the eval holds. No number of repetitions the eval "
         "allows makes its 30 prompts enough |"
     ) in sizes
+    assert "count the told cells of a seeded run as one value" not in sizes
+    assert "counts the told cells of a seeded run as one value" in sizes
+
+
+def _without_key(schedule_text: str) -> str:
+    """The Schedule section without the study's own schedule key."""
+    return re.sub(r"for this study it is `[0-9a-f]{64}`", "", schedule_text)
+
+
+def test_designed_document_of_three_quantum_arms_and_three_controls() -> None:
+    """The shape of the full study: one comparison of six arms, one check, arms side by side."""
+    config = design_case("three_quantum_arms")
+    document = render(config)
+    hypotheses = _section(document, "Hypotheses")
+    assert (
+        "quantum sampling \\(3 runs\\) differs from seeded pseudo\\-random sampling "
+        "\\(3 runs\\); each side is the per\\-prompt mean of its runs"
+    ) in hypotheses
+    assert (
+        "- **Comparison:** the mean of qrng\\_unsupervised, qrng\\_unsupervised\\_2, "
+        "qrng\\_unsupervised\\_3 (quantum) against the mean of prng\\_uniform\\_1, "
+        "prng\\_uniform\\_7, prng\\_uniform\\_42 (seeded pseudo-random).\n"
+    ) in hypotheses
+    rules = _section(document, "Decision rules")
+    assert (
+        "- **Check of replicate arms:** One check for each hypothesis, over 3 pairs of quantum "
+        "arms and 3 pairs of control seeds.\n"
+    ) in rules
+    assert "qrng\\_unsupervised vs qrng\\_unsupervised\\_2; " in rules
+    assert "the largest gap between two arms of the same source, over both sources" in rules
+    assert "The gap of every pair of replicate arms is reported beside the check" in rules
+    assert "after Holm–Bonferroni correction over the checks of all hypotheses (3 in" in rules
+    sizes = _section(document, "Sample size")
+    assert "on fewer prompts than these: H3: 2." in sizes and "it is: H3: 4." in sizes
+    # The told cell is part of a control's seed, and the bound says so with both sides alike.
+    assert "the variance bound counts them alike on both sides" in sizes
+    assert "(range / 2) · √(1 / (k · told cells · q) + 1 / (k · told cells · c))" in sizes
+    # The schedule: two lines, at most half of the streams quantum, cards shared.
+    schedule_text = _section(document, "Schedule")
+    assert schedule_text.startswith(
+        "\n## Schedule\n\nThe arms of this study are not interleaved in time. A run has two "
+        "lines of samples. The quantum line holds the samples of the arms that draw from a card "
+        "of the entropy server; the pseudo-random line holds the samples of every other arm."
+    )
+    assert (
+        "Of the harness's limit on requests in flight at most half, rounded down, are streams "
+        "of the quantum line, and the others are streams of the pseudo-random line"
+    ) in schedule_text
+    assert "No reply waits for a reply of the other source" in schedule_text
+    assert "It is the unit of the analysis" in schedule_text
+    assert "and it is not a unit of time" in schedule_text
+    assert (
+        "Replies of quantum arms share the cards of the entropy server. The harness holds no "
+        "reply back for a card."
+    ) in schedule_text
+    # The limit of validity of decision point 6, with what limits it.
+    assert (
+        "What this does not hold equal: the two sources are not sent at the same moments. The "
+        "lines are balanced in order, not in time: a quantum reply and its control of the same "
+        "prompt may start minutes or hours apart"
+    ) in schedule_text
+    assert (
+        "A slow change of the engine or of a card during the run is therefore not cancelled "
+        "within a set by design."
+    ) in schedule_text
+    assert (
+        "the random draws of a seeded control are fixed by its seed, whatever the load or the "
+        "hour; and every draw of a quantum arm on the conditioned path is AES-conditioned."
+    ) in schedule_text
+    assert "This is a limit of validity. It is not tested" in schedule_text
+    assert "per line the largest number of its replies in flight at one moment" in schedule_text
+    assert "the difference between the mean start of its quantum arms and of its other arms" in (
+        schedule_text
+    )
+    assert "Every arm has the same number of streams" not in document
+    # Nothing of the set dispatch is left in the document.
+    for gone in ("wave", "started together", "card of its own", "At most 2 replies"):
+        assert gone not in document, gone
+    # The plan in the document is the plan that is executed.
+    plan = StatisticalPlan.from_config(config, load_cards())
+    assert plan.comparison_version == 2 and '"comparison_version":2' in document
+    assert plan.design is not None and plan.design.matrix_version == 3
+    assert "under decision matrix version 3." in rules
+
+
+def test_designed_document_of_one_quantum_arm_and_one_control_says_it_has_no_check() -> None:
+    """The shape of the smoke: no replicate arms, so no check; the verdicts do not need one."""
+    document = render(design_case("one_quantum_one_control"))
+    summary = _section(document, "Plain-language summary")
+    assert (
+        "Every comparison of this study has one quantum arm and one control, so no two arms "
+        "are replicates of one another. The check of replicate arms cannot be made, and the "
+        "report cannot show that arms of one source agree. The verdicts do not depend on that "
+        "check (see Controls).\n"
+    ) in summary
+    assert "can confirm nothing" not in document and "row 3" not in document
+    rules = _section(document, "Decision rules")
+    assert (
+        "- **Check of replicate arms:** None. This comparison has one arm on each side, so no "
+        "two arms are replicates of one another and the check cannot be made. The verdicts of "
+        "its hypotheses do not depend on it.\n"
+    ) in rules
+    assert "- **Pairs of replicate arms:** none\n" in rules
+    hypotheses = _section(document, "Hypotheses")
+    assert "the check of replicate arms cannot be made" not in hypotheses
+    assert "Empty: no comparison of this study has two arms of one source" in document
+    # No check, so no floor for one is stated. The schedule says the same as for any study:
+    # it depends on no number of arms.
+    assert "The check of replicate arms has a floor of its own" not in document
+    schedule_text = _section(document, "Schedule")
+    assert "The arms of this study are not interleaved in time." in schedule_text
+    assert _without_key(schedule_text) == _without_key(
+        _section(render(design_case("three_quantum_arms")), "Schedule")
+    )
+    # A study with replicate arms says none of this.
+    assert "replicates of one another. The check" not in _section(
+        render(designed()), "Plain-language summary"
+    )
+
+
+def test_designed_document_of_three_quantum_arms_and_one_control() -> None:
+    document = render(design_case("three_quantum_one_control"))
+    assert "can confirm nothing" not in document
+    rules = _section(document, "Decision rules")
+    assert (
+        "- **Check of replicate arms:** One check for each hypothesis, over 3 pairs of quantum "
+        "arms. The comparison has no two control seeds, so no seed is checked against another: "
+        "a difference that comes from the seed of its one control is not separated from the "
+        "difference between the sources.\n"
+    ) in rules
+    # Three quantum arms and one control run in the same two lines as any arms: the one
+    # control has the pseudo-random line to itself.
+    schedule_text = _section(document, "Schedule")
+    assert "at most half, rounded down, are streams of the quantum line" in schedule_text
+    assert "start late" not in schedule_text
+
+
+def test_the_schedule_names_the_conditioning_only_where_the_study_has_it() -> None:
+    limit = "; and every draw of a quantum arm on the conditioned path is AES-conditioned."
+    assert limit in _section(render(designed()), "Schedule")
+    data = designed_data()
+    data.pop("conditioning")
+    for arm in data["arms"]:
+        arm.pop("entropy", None)
+    try:
+        without = StudyConfig.model_validate(data)
+    except ValueError:
+        pytest.skip("the designed fixture cannot be read without its conditioning block")
+    plain = _section(render(without), "Schedule")
+    assert limit not in plain
+    assert "are fixed by its seed, whatever the load or the hour. The time report" in plain
+
+
+def test_designed_document_prints_the_discard_of_the_study_s_own_block() -> None:
+    """No number of the conditioning is written into the template (decision: discard 88)."""
+    data = designed_data()
+    data["conditioning"]["discard_bits"] = 88
+    document = render(StudyConfig.model_validate(data))
+    paragraph = next(p for p in document.split("\n\n") if p.startswith("Entropy conditioning"))
+    assert "serves the first 40 bits (5 bytes) of each result and discards the last 88 bits" in (
+        paragraph
+    )
+    # 25,600 bytes drawn for a token are 5,120 blocks of 5 kept bytes: 81,920 raw bytes read.
+    assert (
+        "Each token draws 25,600 bytes, so 5,120 blocks, 81,920 raw bytes, are read from the card"
+    ) in paragraph
+    other = designed_data()
+    other["conditioning"]["discard_bits"] = 80
+    other["conditioning"]["draw_bytes"] = 4800  # 25,600 is no whole number of 6-byte blocks
+    assert "serves the first 48 bits (6 bytes) of each result and discards the last 80 bits" in (
+        render(StudyConfig.model_validate(other))
+    )
 
 
 def test_designed_document_says_when_a_hypothesis_plans_no_data() -> None:
@@ -956,7 +1208,7 @@ def test_a_designed_document_states_the_draw_size_the_envelopes_send(with_block:
         data.pop("conditioning")
     study = StudyConfig.model_validate(data)
     count = sample_count(study.conditioning)
-    assert count == (4800 if with_block else 10_000)
+    assert count == (25_600 if with_block else 10_000)
     document = render(study)
     arms = _section(document, "Arms and equivalence")
     assert f"draw size (`{count}` entropy bytes per token)" in arms
@@ -1000,13 +1252,15 @@ def test_a_designed_document_states_the_conditioning_the_study_carries() -> None
     arms = _section(aes, "Arms and equivalence")
     assert "Entropy conditioning: AES-128." in arms
     assert "under the key `00000000000000000000000000000000`" in arms
-    assert "serves the first 48 bits (6 bytes) of each result and discards the last 80 bits" in arms
-    assert "Each token draws 4,800 bytes, so 12,800 raw bytes are read from the card" in arms
-    assert "`aes128;00000000000000000000000000000000;80`" in arms
+    assert "serves the first 40 bits (5 bytes) of each result and discards the last 88 bits" in arms
+    assert (
+        "Each token draws 25,600 bytes, so 5,120 blocks, 81,920 raw bytes, are read from the card"
+    ) in arms
+    assert "`aes128;00000000000000000000000000000000;88`" in arms
     # The four things the ANU extractor does that this one does not.
     for absent in ("no chaining", "no key renewal", "no secret", "no dropping of the top bits"):
         assert absent in arms
-    assert '"qr_conditioning_discard_bits":80' in aes
+    assert '"qr_conditioning_discard_bits":88' in aes
     assert "Raw path" not in arms
 
     other = renderer.render(
@@ -1024,7 +1278,7 @@ def test_a_designed_document_states_the_conditioning_the_study_carries() -> None
     assert (
         "serves the first 64 bits (8 bytes) of each result and discards the last 64 bits" in other
     )
-    assert "so 9,600 raw bytes are read" in other
+    assert "so 600 blocks, 9,600 raw bytes, are read" in other
 
     raw_block = {
         "mode": "raw",

@@ -288,10 +288,11 @@ async def designed_leg(
         all(row["wording"].startswith("Not confirmatory: ") for row in rows),
         "a pilot verdict is worded as a confirmatory one",
     )
-    # The stub engine leaves no engine token log, so the PIT comparison is not produced.
+    # The stub engine writes the engine's token log, as a study with a quantum arm needs,
+    # so the PIT comparison is computed from it.
     require(
-        (rows[0]["verdict"], rows[0]["reason"]) == ("unavailable", "not_produced"),
-        "PIT verdict claimed data the stub cannot produce",
+        (rows[0]["verdict"], rows[0]["reason"]) == ("inconclusive", "equivalence_not_claimed"),
+        "the PIT comparison was not computed from the engine's token log",
     )
     require(
         not any("significant_at_05" in payload.decode("utf-8") for payload in originals.values()),
@@ -334,22 +335,22 @@ async def full_runs_leg(
     of the unpacked copy, and must still say what the server said.
     """
     analysed: list[tuple[str, str, dict[str, bytes]]] = []
-    frozen_hash = prereg["prereg_hash"]
+    # The frozen document carries the readiness report of the launch that froze it, so
+    # its hash is the server's and not that of the document rendered before the launch.
+    frozen_hash = store.study(study_id).prereg_sha256.read_text(encoding="utf-8").split()[0]
+    require(frozen_hash != prereg["prereg_hash"], "the frozen prereg has no readiness report")
     for day in (2, 3):
         # One after the other: the second is created when the first is finished.
-        # Launched the way the launch dialog does it: with the readiness report
-        # of that day, and the hash of the document rendered with it. That
-        # document is not the frozen one, and the study takes the run all the same.
-        report = {
-            "at": f"2026-10-0{day}T09:00:00Z",
-            "entropy": {"rpc_ok": True, "currently_degraded": False, "fallback_count": 0},
-            "equivalence_ok": True,
-            "determinism_tier": "none",
-            "tier0_source": "api_logprobs",
-            "epsilon_supported": False,
-        }
+        # Launched the way the launch dialog does it: a readiness check of that
+        # day, the hash of the document rendered with its report, and the id of
+        # the report. That document is not the frozen one, and the study takes
+        # the run all the same.
+        issued = checked(await client.post("/api/readiness", json={"config": config}, headers=auth))
+        require(not issued["blocking"], f"readiness refuses run {day}: {issued['blocking']}")
         rendered = checked(
-            await client.post("/api/prereg/render", json={"config": config, "readiness": report})
+            await client.post(
+                "/api/prereg/render", json={"config": config, "readiness": issued["report"]}
+            )
         )
         require(rendered["prereg_hash"] != frozen_hash, "the readiness report is not in the prereg")
         launched = checked(
@@ -359,7 +360,7 @@ async def full_runs_leg(
                 json={
                     "config": config,
                     "kind": "full",
-                    "readiness": report,
+                    "readiness_id": issued["report_id"],
                     "prereg_hash": rendered["prereg_hash"],
                 },
             ),
@@ -449,7 +450,12 @@ async def offline_smoke(temporary: Path) -> None:
             "QR_EVALS_DATA_DIR": str(temporary / "data"),
             "QR_EVALS_KEYS_FILE": str(keys_path),
             "QR_EVALS_VLLM_ORIGIN": "http://stub",
-            "QR_EVALS_MAX_INFLIGHT": "1",
+            # What one matched set of the five arms needs: the three seeded arms and
+            # the two quantum arms, one for each card. A run is not started below it.
+            "QR_EVALS_MAX_INFLIGHT": "5",
+            # The stub engine writes its token logs here. A study with a quantum arm is
+            # refused without the engine's token log, here as on the server.
+            "QR_EVALS_TOKEN_LOG_DIR": str(temporary / "token-log"),
         }
     )
     original = load_cards(ROOT / "backend/tests/fixtures/registry/evals")["stub_free"]
@@ -480,7 +486,7 @@ async def offline_smoke(temporary: Path) -> None:
     config["cards"][-1]["overrides"] = {}
     # In the registry for the designed leg only; the first study does not select it.
     cards["tier0_mmd_hamming"] = load_cards()["tier0_mmd_hamming"]
-    engine = StubEngine(chunk_delay_s=0.01)
+    engine = StubEngine(token_log_dir=temporary / "token-log")
     store = Store(settings.data_dir)
 
     def narrative(request: httpx.Request) -> httpx.Response:
@@ -545,15 +551,22 @@ async def offline_smoke(temporary: Path) -> None:
                 ),
                 status,
             )
-        readiness = checked(
-            await client.post("/api/readiness", json={"config": config}, headers=auth)
-        )
+        issued = checked(await client.post("/api/readiness", json={"config": config}, headers=auth))
+        readiness = issued["report"]
         require(readiness["equivalence_ok"], "sampler equivalence failed")
         require(readiness["entropy"]["rpc_ok"], "entropy readiness failed")
         require(all(arm["available"] for arm in readiness["arms"].values()), "arm unavailable")
         require(len(readiness["arms"]) == 5, "not all five arms checked")
-        require(
-            readiness["tier0_source"] == "api_logprobs", "stub must not claim engine token logs"
+        require(readiness["tier0_source"] == "engine_log", "the stub's token logs were not found")
+        require(not issued["blocking"], f"readiness refuses the study: {issued['blocking']}")
+        # A report in the request is not taken: the server goes by its own copy only.
+        checked(
+            await client.post(
+                "/api/runs",
+                headers=auth,
+                json={"config": config, "kind": "pilot", "readiness": readiness},
+            ),
+            400,
         )
         print(
             "PASS health, cards, key gate 201/401/403 pending launch, five-arm readiness",
@@ -570,7 +583,7 @@ async def offline_smoke(temporary: Path) -> None:
                 json={
                     "config": config,
                     "kind": "pilot",
-                    "readiness": readiness,
+                    "readiness_id": issued["report_id"],
                     "prereg_hash": prereg["prereg_hash"],
                 },
             ),
@@ -584,11 +597,13 @@ async def offline_smoke(temporary: Path) -> None:
             not (store.study(study_id).path / PLAN_FILE).exists(),
             "plan archived at launch for a study without a design block",
         )
-        # Readiness persistence is exercised through the real route.
-        checked(
-            await client.post(
-                "/api/readiness", headers=auth, json={"config": config, "run_id": run_id}
-            )
+        # The run goes by the server's copy of the report the launch named.
+        view = checked(await client.get(f"/api/runs/{run_id}"))
+        require(view["readiness"]["at"] == readiness["at"], "the run lost its readiness report")
+        require(view["run"]["tier0_source"] == "engine_log", "the run has no token-log source")
+        require(
+            not {"key_name", "host_token_hash", "keys_present", "owner_id"} & set(view["run"]),
+            "the open run view shows server-only fields",
         )
         session = checked(
             await client.post(
@@ -597,7 +612,6 @@ async def offline_smoke(temporary: Path) -> None:
                 json={
                     "display": "single",
                     "intention": "Observe clearly; synthetic smoke only.",
-                    "host_observer_id": "smoke_observer",
                     "host_display_name": "Synthetic observer",
                 },
             ),
@@ -611,7 +625,20 @@ async def offline_smoke(temporary: Path) -> None:
             409,
         )
         checked(await client.post(session_base + "/control", json={"action": "start"}), 401)
-        observer = {"X-Observer-Id": "smoke_observer"}
+        # The host observes with the token the session answered with; the id alone opens nothing.
+        observer = {"X-Observer-Token": session["observer_token"]}
+        host_observer_id = session["session"]["host_observer_id"]
+        checked(
+            await client.post(
+                session_base + "/questionnaire",
+                headers={"X-Observer-Id": host_observer_id},
+                json={
+                    "phase": "pre",
+                    "answers": {"influence_belief": 4, "calmness": 3, "focus": 3},
+                },
+            ),
+            401,
+        )
         checked(
             await client.post(
                 session_base + "/questionnaire",
@@ -631,7 +658,13 @@ async def offline_smoke(temporary: Path) -> None:
         supervised_arm = next(a["id"] for a in config["arms"] if a["observer_mode"] == "supervised")
 
         def supervised_refs() -> list[str]:
-            return [ref for ref in engine.request_ids if ref.startswith(supervised_arm + "/")]
+            # The samples of the supervised arm. The one-token draws of a sitting's
+            # target come from the same arm and are made when the sitting is created.
+            return [
+                ref
+                for ref in engine.request_ids
+                if ref.startswith(supervised_arm + "/") and "/target_draws/" not in ref
+            ]
 
         await asyncio.sleep(0.1)
         require(not supervised_refs(), "supervised dispatch bypassed session start")
@@ -660,17 +693,20 @@ async def offline_smoke(temporary: Path) -> None:
         next_session = checked(
             await client.post(
                 f"/api/runs/{run_id}/sessions",
-                headers=host,
+                headers={**host, **observer},
                 json={
                     "display": "single",
                     "intention": "Observe clearly; second synthetic sitting.",
-                    "host_observer_id": "smoke_observer",
                     "host_display_name": "Synthetic observer",
                 },
             ),
             201,
         )
         next_id = next_session["session"]["session_id"]
+        require(
+            next_session["session"]["host_observer_id"] == host_observer_id,
+            "the host's observer token did not keep its observer id in the next sitting",
+        )
         next_base = f"/api/sessions/{next_id}"
         checked(
             await client.post(
@@ -723,7 +759,7 @@ async def offline_smoke(temporary: Path) -> None:
                     "dishonest source label",
                 )
                 require(
-                    run_store.arm_card(arm["id"], card_id).tier0_jsonl.stat().st_size > 0,
+                    run_store.arm_card(arm["id"], card_id).tier0_frames.stat().st_size > 0,
                     "Tier 0 missing",
                 )
                 if arm["observer_mode"] == "supervised" and not all(

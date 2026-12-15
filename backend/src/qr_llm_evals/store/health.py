@@ -23,12 +23,14 @@ Layer 1: imports ``cards`` and ``models`` only, and reads raw rows.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from pathlib import Path
 from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from qr_llm_evals.cards.result_checks import (
     CAUTION_SHARE,
+    FALLBACK_SHARE_MAX,
     FINAL_JUDGE_STATUSES,
     FLAG_KINDS,
     FlagKind,
@@ -36,9 +38,16 @@ from qr_llm_evals.cards.result_checks import (
     stored_judge_status,
 )
 from qr_llm_evals.models.schema import ArmId, CardId, StudyConfig
-from qr_llm_evals.store.artifacts import COMPLETE_FINISH_REASONS, iter_jsonl, read_json
+from qr_llm_evals.sample_refs import cell_of
+from qr_llm_evals.store.artifacts import (
+    COMPLETED_FINISH_REASONS,
+    iter_card_dirs,
+    iter_jsonl,
+    read_json,
+)
 from qr_llm_evals.store.bundle import load_frozen_study
-from qr_llm_evals.store.paths import RunDir
+from qr_llm_evals.store.exclusion import fallback_share_of
+from qr_llm_evals.store.paths import SET_ASIDE_DIR, RunDir
 from qr_llm_evals.store.schema import Halt, Progress, Run, RunState, TaintKind
 from qr_llm_evals.store.store import RunStore
 
@@ -90,7 +99,14 @@ def _taint_key(kind: str) -> str:
     return kind if kind in _TAINT_KINDS else "other"
 
 
-CautionKind = Literal["flag_share", "run_not_complete", "open_halt", "reader_versions"]
+CautionKind = Literal[
+    "flag_share",
+    "run_not_complete",
+    "open_halt",
+    "reader_versions",
+    "unreadable_lines",
+    "engine_preemptions",
+]
 
 
 class _Model(BaseModel):
@@ -141,6 +157,50 @@ class CellHealth(_Model):
     )
     judgements: dict[JudgementKey, int] = Field(
         description="Samples by what became of their judgement; the latest row of a sample counts.",
+    )
+    set_aside: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Completed replies the fallback rule set aside: more than its share of their "
+            "tokens were not drawn from the arm's entropy source. They are kept in files of "
+            "their own and are in no analysis."
+        ),
+    )
+    generated_again: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Samples whose reply was generated in place of one that was set aside "
+            "(the reply's `attempt` is above 1)."
+        ),
+    )
+    fallback_kept: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Completed samples whose reply has fallback tokens at or below the rule's share. "
+            "They stay in the analysis, are never labelled quantum, and the analysis has a "
+            "table without them."
+        ),
+    )
+    max_fallback_share: float | None = Field(
+        default=None,
+        gt=0,
+        le=1,
+        description=(
+            "The largest fallback share among the replies counted in `fallback_kept`; "
+            "empty when there is none."
+        ),
+    )
+    resumed: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Completed samples whose reply the engine preempted and added again (a resume "
+            "row in its token log: the KV cache ran out). Counted, never a rule: they stay "
+            "in the analysis."
+        ),
     )
 
 
@@ -207,16 +267,18 @@ class _Cell:
     def __init__(self) -> None:
         self.completed: set[str] = set()
         self.tried: set[str] = set()
+        #: Replies the fallback rule set aside (a sample can have two).
+        self.set_aside = 0
+        #: Samples whose stored reply was generated in place of one set aside.
+        self.generated_again: set[str] = set()
+        #: Sample -> fallback share of its stored reply, when it has one.
+        self.fallback_share: dict[str, float] = {}
+        #: Completed samples whose reply the engine preempted and added again.
+        self.resumed: set[str] = set()
         self.taints: dict[str, set[str]] = {}
         self.flags: dict[str, set[str]] = {}
         #: The latest judge row of each sample, as (status key, reply received).
         self.judged: dict[str, tuple[str, bool]] = {}
-
-
-def _cell_of(sample_ref: str) -> tuple[str, str] | None:
-    """``(arm_id, card_id)`` of ``<arm_id>/<card_id>/<prompt_id>/<epoch>[/<told>]``."""
-    parts = sample_ref.split("/")
-    return (parts[0], parts[1]) if len(parts) >= 4 and parts[0] and parts[1] else None
 
 
 def _judgement_key(row: Mapping[str, Any]) -> str:
@@ -227,29 +289,52 @@ def _judgement_key(row: Mapping[str, Any]) -> str:
 
 def _read_cells(
     run_dir: RunDir, read_flags: bool
-) -> tuple[dict[tuple[str, str], _Cell], dict[int | None, int]]:
+) -> tuple[dict[tuple[str, str], _Cell], dict[int | None, int], dict[str, int]]:
     cells: dict[tuple[str, str], _Cell] = {}
     #: reader version -> judge rows whose reply was read with it
     readers: dict[int | None, int] = {}
+    #: file, as a path within the run folder -> lines of it that cannot be read
+    damaged: dict[str, int] = {}
 
     def cell(arm_id: str, card_id: str) -> _Cell:
         return cells.setdefault((arm_id, card_id), _Cell())
 
+    def rows(path: Path) -> Iterable[dict[str, Any]]:
+        """The rows of ``path``; its damaged lines are counted when it was read to the end."""
+        unreadable: list[int] = []
+        yield from iter_jsonl(path, unreadable=unreadable)
+        if unreadable:
+            damaged[path.relative_to(run_dir.path).as_posix()] = len(unreadable)
+
     if run_dir.arms_dir.is_dir():
-        for card_path in sorted(run_dir.arms_dir.glob("*/cards/*")):
-            if not card_path.is_dir():
-                continue
-            arm_id, card_id = card_path.parents[1].name, card_path.name
+        for arm_id, card_id, card_path in iter_card_dirs(run_dir.path):
             here = cell(arm_id, card_id)
-            for row in iter_jsonl(card_path / "generations.jsonl"):
+            for row in rows(card_path / "generations.jsonl"):
                 ref = row.get("sample_ref")
                 if not isinstance(ref, str):
                     continue
                 here.tried.add(ref)
-                if row.get("finish_reason") in COMPLETE_FINISH_REASONS:
+                if row.get("finish_reason") in COMPLETED_FINISH_REASONS:
                     here.completed.add(ref)
+                    attempt = row.get("attempt")
+                    if isinstance(attempt, int) and attempt > 1:
+                        here.generated_again.add(ref)
+                    share = fallback_share_of(row)
+                    if share is not None:
+                        here.fallback_share[ref] = share
+                    resumes = row.get("resumes")
+                    if isinstance(resumes, int) and resumes > 0:
+                        here.resumed.add(ref)
+            for row in rows(card_path / SET_ASIDE_DIR / "generations.jsonl"):
+                if isinstance(row.get("sample_ref"), str):
+                    here.set_aside += 1
+            # A score row holds no count of this summary; the file is read for
+            # the lines of it that cannot be.
+            for score_path in sorted((card_path / "scores").glob("*.jsonl")):
+                for _ in rows(score_path):
+                    pass
             for judge_path in sorted((card_path / "judge").glob("*.jsonl")):
-                for row in iter_jsonl(judge_path):
+                for row in rows(judge_path):
                     ref = row.get("sample_ref")
                     if not isinstance(ref, str):
                         continue
@@ -261,16 +346,16 @@ def _read_cells(
                         version = version if isinstance(version, int) else None
                         readers[version] = readers.get(version, 0) + 1
 
-    for row in iter_jsonl(run_dir.taints_jsonl):
+    for row in rows(run_dir.taints_jsonl):
         ref, kind = row.get("sample_ref"), row.get("kind")
         if not isinstance(ref, str) or not isinstance(kind, str):
             continue
-        where = _cell_of(ref)
+        where = cell_of(ref)
         if where is not None:
             cell(*where).taints.setdefault(_taint_key(kind), set()).add(ref)
 
     if read_flags:
-        for row in iter_jsonl(run_dir.flags_jsonl):
+        for row in rows(run_dir.flags_jsonl):
             ref, kind = row.get("sample_ref"), row.get("kind")
             flag_arm, flag_card = row.get("arm_id"), row.get("card_id")
             if (
@@ -280,7 +365,24 @@ def _read_cells(
                 and isinstance(flag_card, str)
             ):
                 cell(flag_arm, flag_card).flags.setdefault(str(kind), set()).add(ref)
-    return cells, readers
+    return cells, readers, damaged
+
+
+def _damage_caution(damaged: Mapping[str, int]) -> Caution | None:
+    """Lines that cannot be read hold rows that are missing everywhere: say how many, and where."""
+    if not damaged:
+        return None
+    total = sum(damaged.values())
+    parts = ", ".join(f"{name} ({count})" for name, count in sorted(damaged.items()))
+    lines = "1 line" if total == 1 else f"{total} lines"
+    verb = "was" if total == 1 else "were"
+    held = "the row it held is" if total == 1 else "the rows they held are"
+    return _plain_caution(
+        "unreadable_lines",
+        f"{lines} of this run's files cannot be read and {verb} skipped, so {held} missing "
+        f"from these counts and from every analysis: {parts}. A last line that is still "
+        "being written is not counted, and the token records are not read for this summary.",
+    )
 
 
 def _run_taints(run_dir: RunDir) -> tuple[dict[str, int], int]:
@@ -402,6 +504,22 @@ def _reader_caution(readers: Mapping[int | None, int]) -> Caution | None:
     )
 
 
+def _preemption_caution(run: Run, resumed: int) -> Caution | None:
+    """The engine preempted replies while the run generated: a count, never a rule."""
+    moved = run.engine_preemptions or 0
+    if moved <= 0 and resumed <= 0:
+        return None
+    return _plain_caution(
+        "engine_preemptions",
+        f"The engine preempted replies while this run generated: its count "
+        f"(vllm:num_preemptions_total, every reply of the engine, people's too) moved by "
+        f"{moved}, and {resumed} completed sample{'s' if resumed != 1 else ''} of this run "
+        f"{'have' if resumed != 1 else 'has'} a resume row in {'their' if resumed != 1 else 'its'} "
+        "token log. The engine's KV cache ran out; such a reply keeps its tokens and its "
+        "sampler state was rebuilt. Nothing was excluded or generated again for it.",
+    )
+
+
 # ── the summary ───────────────────────────────────────────────────────────────
 
 
@@ -428,7 +546,7 @@ def summarise_run_dir(
             raw = {**raw, "state": _STAND_IN_STATE}
     run = Run.model_validate(raw)
     checked = run.checks_version is not None
-    cells, readers = _read_cells(run_dir, read_flags=checked)
+    cells, readers, damaged = _read_cells(run_dir, read_flags=checked)
     planned = _planned([run.progress] if progress is None else [run.progress, progress])
     order = _ordered([*cells, *planned], study)
     for key in order:
@@ -441,6 +559,11 @@ def summarise_run_dir(
         judgements: dict[str, int] = {}
         for status, _ in here.judged.values():
             judgements[status] = judgements.get(status, 0) + 1
+        # A share above the rule's is the reply of a sample that was excluded
+        # after its last attempt: it is counted with the engine_fallback taint.
+        kept_shares = [
+            share for share in here.fallback_share.values() if share <= FALLBACK_SHARE_MAX
+        ]
         cell_rows.append(
             CellHealth.model_validate(
                 {
@@ -457,6 +580,11 @@ def summarise_run_dir(
                         else None
                     ),
                     "judgements": dict(sorted(judgements.items())),
+                    "set_aside": here.set_aside,
+                    "generated_again": len(here.generated_again),
+                    "fallback_kept": len(kept_shares),
+                    "max_fallback_share": max(kept_shares, default=None),
+                    "resumed": len(here.resumed),
                 }
             )
         )
@@ -482,6 +610,12 @@ def summarise_run_dir(
     reader_caution = _reader_caution(readers)
     if reader_caution is not None:
         cautions.append(reader_caution)
+    damage_caution = _damage_caution(damaged)
+    if damage_caution is not None:
+        cautions.append(damage_caution)
+    preempted = _preemption_caution(run, sum(row.resumed for row in cell_rows))
+    if preempted is not None:
+        cautions.append(preempted)
 
     taints, tainted_samples = _run_taints(run_dir)
     return HealthSummary.model_validate(

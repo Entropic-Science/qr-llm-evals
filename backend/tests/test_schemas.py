@@ -26,21 +26,28 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
+from pins import STUDY1_CONFIG_HASH, STUDY1_DESIGNED_CONFIG_HASH, STUDY1_DESIGNED_PLAN_HASH
 from qr_llm_evals.api.schema import PreregRenderRequest
 from qr_llm_evals.cards import EstimateAssumptions as CardsEstimateAssumptions
 from qr_llm_evals.cards import load_cards
 from qr_llm_evals.cards.design import recommend, recommend_k
+from qr_llm_evals.cards.shelved import SHELVED
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.models.schema import (
     ALPHA_LEVELS,
+    DEFAULT_JUDGE_MODEL,
+    FIXED_JUDGE_MODELS,
     Arm,
     EstimateAssumptions,
     StudyConfig,
     StudyDesign,
     canonical_json,
     config_hash,
+    judge_model_pinned,
+    read_draft,
 )
 from qr_llm_evals.store.schema import Provenance, Run, Taint
 from qr_llm_evals.supervised.schema import Session, Window
@@ -51,33 +58,6 @@ CONTRACTS = REPO_ROOT / "packages" / "contracts"
 FIXTURE = CONTRACTS / "fixtures" / "study1.json"
 DESIGNED_FIXTURE = CONTRACTS / "fixtures" / "study1.designed.json"
 
-#: Pinned vectors. If you changed the fixture or the canonicalisation on
-#: purpose, recompute with ``config_hash(StudyConfig.model_validate(fixture))``.
-STUDY1_CONFIG_HASH = "2d17abd8a998e06ffa95c3bba98d248a8b49f2cd886e03a270cdb55ee5d9c4e7"
-#: The designed Study 1 template, written by ``scripts/gen_design_fixtures.py``.
-#: The plan hash moves with anything a designed study registers (hypotheses,
-#: sample sizes, the wording of its rules), so a change there is a decision.
-#:
-#: Both moved when the variance bound stopped counting the told cells of a
-#: seeded run as independent values. The config: the template now runs the
-#: self-referential probe at k = 24, the fewest repetitions at which its 30
-#: prompts are still rated sufficient (at the card's k = 20 they are marginal).
-#: The plan: the probe's sample size under the corrected bound, the two new
-#: sample-size fields (``control_floor``, ``k_recommended``) and the planned
-#: generations that follow from k = 24.
-#:
-#: Both moved again when the template gained the AES-128 conditioning block a
-#: new study is made with (zero key, 80 bits discarded, 4,800-byte draw). The
-#: config: the block itself. The plan: it names the config hash.
-#:
-#: Both moved again when the template's three seeded control arms became
-#: same-route controls (``prng_uniform_1``, ``_7``, ``_42``, the same seeds):
-#: the recommended comparison draws its controls by the quantum arm's own call.
-#: The config: the arms. The plan: its contrasts name the new arm ids, and it
-#: names the config hash. With the seeded arms back (the ``in_engine_controls``
-#: case of ``design.json``), the plan hash is the previous one.
-STUDY1_DESIGNED_CONFIG_HASH = "f51d56edcc5edc9e295faa5b371bf79371126b53ef767117380870ddf73318e6"
-STUDY1_DESIGNED_PLAN_HASH = "3caea80299fec8e8c8b5e79f63fd103d3c84728310e19d72f1a75a789684bfd6"
 VECTOR_IN: dict[str, Any] = {"b": 1, "a": [1.5, "é", None, True], "c": {"z": 0, "y": "x"}}
 VECTOR_CANONICAL = '{"a":[1.5,"é",null,true],"b":1,"c":{"y":"x","z":0}}'
 VECTOR_HASH = "4f803db5b8386ed36f104e25faf1c1573685235b2ebc255251526df9ded94836"
@@ -222,6 +202,64 @@ def _designed(study1_raw: dict[str, Any], **design: Any) -> dict[str, Any]:
     return raw
 
 
+# ── the judge model of a study with a design or a conditioning block (audit T-01) ──
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "claude-haiku-5-5",  # published as a fixed id: no dated snapshot exists
+        "claude-sonnet-5-5",
+        "claude-haiku-4-5-20251001",  # a dated snapshot
+        "some-future-model-20270131",
+    ],
+)
+def test_a_pinned_judge_model_is_accepted(study1_raw: dict[str, Any], model: str) -> None:
+    assert judge_model_pinned(model)
+    for raw in (_designed(study1_raw), {**study1_raw, "conditioning": {}}):
+        raw["judge"] = {**raw["judge"], "model": model}
+        assert StudyConfig.model_validate(raw).judge.model == model
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "claude-haiku-4-5",  # an alias: the provider can point it at a newer snapshot
+        "claude-sonnet-4-5",
+        "claude-haiku-latest",
+        "claude-haiku-5-5-20261301",  # not a date
+        "claude-haiku-5-5-2026",
+    ],
+)
+def test_a_judge_model_that_can_move_is_refused_in_a_designed_or_conditioned_study(
+    study1_raw: dict[str, Any], model: str
+) -> None:
+    """The judge phase takes hours: a name that moves would judge the arms with two models."""
+    assert not judge_model_pinned(model)
+    for raw in (_designed(study1_raw), {**study1_raw, "conditioning": {}}):
+        raw["judge"] = {**raw["judge"], "model": model}
+        with pytest.raises(ValidationError, match="is not a pinned model id"):
+            StudyConfig.model_validate(raw)
+        # A draft loads with the problem named, as with every rule that spans fields.
+        draft, problems = read_draft(raw)
+        assert draft.judge.model == model
+        assert [p for p in problems if "is not a pinned model id" in p]
+
+    # A study without either block is from before the rule and keeps what it names.
+    legacy = {**study1_raw, "judge": {**study1_raw["judge"], "model": model}}
+    assert StudyConfig.model_validate(legacy).judge.model == model
+
+
+def test_the_default_judge_and_every_study_file_name_a_pinned_model() -> None:
+    assert judge_model_pinned(DEFAULT_JUDGE_MODEL)
+    assert DEFAULT_JUDGE_MODEL in FIXED_JUDGE_MODELS
+    named = {
+        path.name: yaml.safe_load(path.read_text(encoding="utf-8"))["judge"]["model"]
+        for path in sorted((REPO_ROOT / "studies").glob("*.yaml"))
+    }
+    assert named and all(judge_model_pinned(model) for model in named.values()), named
+
+
 def _arm_by_id(raw: dict[str, Any], arm_id: str) -> dict[str, Any]:
     return next(a for a in raw["arms"] if a["id"] == arm_id)  # type: ignore[no-any-return]
 
@@ -354,6 +392,7 @@ def test_design_roundtrip(study1: StudyConfig, study1_raw: dict[str, Any]) -> No
         {
             **legacy_plan.model_dump(mode="json"),
             "design": _plan_design(0.01),
+            "comparison_version": 2,
             "alpha": 0.01,
             "ci_level": 0.99,
             "pilot_quantile": None,
@@ -363,6 +402,24 @@ def test_design_roundtrip(study1: StudyConfig, study1_raw: dict[str, Any]) -> No
     dumped = plan.model_dump(mode="json")
     assert dumped["design"]["hypotheses"][0]["id"] == "H1"
     assert "pilot_quantile" not in dumped
+    # A designed plan names the comparison rule and the decision matrix it was built
+    # under. A plan of the built-in rule has neither key, so its bytes are what they were.
+    assert (dumped["comparison_version"], dumped["design"]["matrix_version"]) == (2, 3)
+    assert "comparison_version" not in legacy_plan.model_dump(mode="json")
+    assert "comparison_version" not in legacy_plan.canonical_json()
+    with pytest.raises(ValidationError, match="names the comparison rule"):
+        StatisticalPlan.model_validate(
+            {key: value for key, value in dumped.items() if key != "comparison_version"}
+        )
+    # A plan registered under decision matrix 1 read every seed pair as a test of its
+    # own. It is refused, not silently decided by the rules of a later version; a plan
+    # frozen under version 2 reads back as one.
+    frozen = {**dumped, "design": {**dumped["design"], "matrix_version": 2}}
+    frozen_design = StatisticalPlan.model_validate(frozen).design
+    assert frozen_design is not None and frozen_design.matrix_version == 2
+    older = {**dumped, "design": {**dumped["design"], "matrix_version": 1}}
+    with pytest.raises(ValidationError, match="matrix_version"):
+        StatisticalPlan.model_validate(older)
     # Written without the key, the quantile must read back as none, not as the
     # legacy 0.95: otherwise the archived plan would no longer hash to itself.
     reloaded = StatisticalPlan.model_validate_json(plan.canonical_json())
@@ -376,6 +433,7 @@ def test_design_roundtrip(study1: StudyConfig, study1_raw: dict[str, Any]) -> No
         endpoints=plan.endpoints,
         contrasts=plan.contrasts,
         design=plan.design,
+        comparison_version=2,
         alpha=0.01,
         ci_level=0.99,
         permutations=10_000,
@@ -391,6 +449,38 @@ def _two_quantum_arms(raw: dict[str, Any]) -> None:
 def _one_seed_left(raw: dict[str, Any]) -> None:
     for arm_id in ("prng_seed_7", "prng_seed_42"):
         _arm_by_id(raw, arm_id).update(availability="unavailable", unavailable_reason="off")
+
+
+def _no_control_left(raw: dict[str, Any]) -> None:
+    for arm_id in ("prng_seed_1", "prng_seed_7", "prng_seed_42"):
+        _arm_by_id(raw, arm_id).update(availability="unavailable", unavailable_reason="off")
+
+
+@pytest.mark.parametrize("change", [_two_quantum_arms, _one_seed_left])
+def test_a_design_takes_any_number_of_quantum_arms_and_of_control_seeds(
+    study1_raw: dict[str, Any], change: Any
+) -> None:
+    """Several quantum arms are replicates of one side; one control seed is enough to run.
+
+    Both were refused while the plan assumed one quantum arm and tested every
+    seed pair. A comparison without replicate arms is valid and can confirm
+    nothing, which its pre-registration states (``compare.no_replicates``).
+    """
+    raw = _designed(study1_raw)
+    change(raw)
+    config = StudyConfig.model_validate(raw)
+    plan = StatisticalPlan.from_config(config, load_cards())
+    assert plan.design is not None and plan.comparison_version == 2
+    source = [c for c in plan.contrasts if c.kind == "source"]
+    assert len(source) == 1
+    if change is _two_quantum_arms:
+        assert source[0].a == ("qrng_supervised", "qrng_unsupervised")
+        assert [c.kind for c in plan.contrasts].count("quantum_vs_quantum") == 1
+        assert all(len(h.negative_controls) == 4 for h in plan.design.hypotheses)
+    else:
+        assert source[0].b == ("prng_seed_1",)
+        assert all(h.negative_controls == () for h in plan.design.hypotheses)
+        assert plan.design.families.negative_control == 0
 
 
 def _no_quantum_arm(raw: dict[str, Any]) -> None:
@@ -441,12 +531,11 @@ def _second_epsilon_arm(raw: dict[str, Any]) -> None:
             "requires design.sensitivity_epsilon",
         ),
         ({}, _no_quantum_arm, "at least one \\(model, sampling\\) cell"),
-        ({}, _two_quantum_arms, "exactly one available unsupervised qrng arm"),
-        ({}, _one_seed_left, "at least two available unsupervised control arms of one kind"),
+        ({}, _no_control_left, "at least one available unsupervised control arm"),
         (
             {},
             lambda d: _arm_by_id(d, "prng_seed_7").__setitem__("study_seed", 1),
-            "distinct seeds are required, found seeds \\[1, 1, 42\\]",
+            "must run on distinct seeds, found seeds \\[1, 1, 42\\]",
         ),
         ({"sensitivity_epsilon": 0.1}, None, "exactly one prng_epsilon arm at epsilon 0.1"),
         (
@@ -510,11 +599,13 @@ def test_study1_designed_hash_pinned(study1: StudyConfig, study1_raw: dict[str, 
     assert StudyConfig.model_validate(json.loads(canonical_json(designed))) == designed
 
     # It is Study 1 with a design block, the biased arm on a seed of its own, the
-    # recommended repetitions for the one eval whose own k leaves its prompts
-    # too few (the probe: k = 24 where its card says 20), and the AES-128
-    # conditioning block of a new study, and same-route controls on Study 1's
-    # three seeds in place of its seeded arms. Nothing else differs, and the
-    # legacy fixture is the file it always was.
+    # AES-128 conditioning block of a new study, same-route controls on Study 1's
+    # three seeds in place of its seeded arms, and without the eval that is
+    # shelved. Nothing else differs,
+    # and the legacy fixture is the file it always was. No repetitions are
+    # changed: with the conditioning block the told cell is part of a control's
+    # seed, so the probe's own k = 20 carries its 30 prompts (without the block
+    # it would need 24).
     expected = _designed(study1_raw, **raw["design"])
     for arm in expected["arms"]:
         if arm["source"] == "prng_seeded":
@@ -522,14 +613,18 @@ def test_study1_designed_hash_pinned(study1: StudyConfig, study1_raw: dict[str, 
     expected["conditioning"] = {
         "mode": "aes128",
         "key": "00000000000000000000000000000000",
-        "discard_bits": 80,
-        "draw_bytes": 4800,
+        "discard_bits": 88,
+        "draw_bytes": 25_600,
     }
+    assert [c["card_id"] for c in expected["cards"] if c["card_id"] in SHELVED] == [
+        "target_hit_ranking"
+    ]
+    expected["cards"] = [c for c in expected["cards"] if c["card_id"] not in SHELVED]
     probe = next(c for c in expected["cards"] if c["card_id"] == PROBE["card_id"])
     assert probe["overrides"] == {"k": None, "items": None}
-    probe["overrides"]["k"] = 24
     assert raw == expected
-    assert recommend_k(raw, load_cards()) == {PROBE["card_id"]: 24}
+    assert recommend_k(raw, load_cards()) == {}
+    assert recommend_k({**raw, "conditioning": None}, load_cards()) == {PROBE["card_id"]: 24}
     assert raw["seeds"] == [1, 7, 42, 1001]
     assert _arm_by_id(raw, "prng_epsilon_003")["study_seed"] == 1001
     assert config_hash(study1) == STUDY1_CONFIG_HASH
@@ -537,8 +632,10 @@ def test_study1_designed_hash_pinned(study1: StudyConfig, study1_raw: dict[str, 
     plan = StatisticalPlan.from_config(designed, load_cards())
     assert plan.config_hash == STUDY1_DESIGNED_CONFIG_HASH
     assert plan.plan_hash == STUDY1_DESIGNED_PLAN_HASH
-    # The same cards as the legacy study, so the same card snapshot.
-    assert plan.cards_hash == StatisticalPlan.from_config(study1, load_cards()).cards_hash
+    # The legacy study's cards without the shelved one, so another card snapshot.
+    legacy_plan = StatisticalPlan.from_config(study1, load_cards())
+    assert plan.cards_hash != legacy_plan.cards_hash
+    assert {c.card_id for c in study1.cards} - {c.card_id for c in designed.cards} == set(SHELVED)
     assert plan.design is not None
     assert [(h.card_id, h.endpoint) for h in plan.design.hypotheses] == [
         (ref["card_id"], ref["endpoint"]) for ref in (PIT, MMD, PROBE)
@@ -737,8 +834,8 @@ def test_a_study_without_conditioning_keeps_its_bytes_and_hash(study1_raw: dict[
     assert aes.model_dump(mode="json")["conditioning"] == {
         "mode": "aes128",
         "key": "00000000000000000000000000000000",
-        "discard_bits": 80,
-        "draw_bytes": 4800,
+        "discard_bits": 88,
+        "draw_bytes": 25_600,
     }
     assert config_hash(aes) != config_hash(study)
     assert StudyConfig.model_validate_json(aes.model_dump_json()) == aes

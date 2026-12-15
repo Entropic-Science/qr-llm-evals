@@ -25,9 +25,10 @@ Tier 0 records compare too.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Final
+from typing import Any, Final
 
 from qr_llm_evals.models.envelope import SampleContext
 from qr_llm_evals.models.schema import Arm, DeterminismTier
@@ -50,6 +51,9 @@ class ReplayOutcome:
     solo_identical: bool | None
     load_identical: bool | None
     detail: str
+    #: The QRNG streams that ran beside the replay, accepted or not; empty when
+    #: the phase was not measured.
+    load: tuple[ProbeResult, ...] = ()
 
 
 def replays_identical(results: list[ProbeResult]) -> bool:
@@ -96,17 +100,24 @@ def replay_under_load(
     max_tokens: int,
     load_streams: int = DEFAULT_LOAD_STREAMS,
     load_tokens: int = DEFAULT_LOAD_TOKENS,
+    load_xargs: Mapping[str, Any] | None = None,
 ) -> tuple[list[ProbeResult], list[ProbeResult]]:
     """``replays`` generations of the seeded context while ``load_streams`` QRNG streams run.
 
-    Returns ``(replays, load_results)``; load failures are logged, not fatal.
+    ``load_xargs`` are added to the load streams only (the check asks for
+    their token logs with it, to read which card served each). Returns
+    ``(replays, load_results)``; load failures are logged, not fatal.
     """
     ctx = probe_context(REPLAY_PROMPT_ID, max_tokens=max_tokens)
     load_ctx = probe_context("load", max_tokens=load_tokens)
     with ThreadPoolExecutor(max_workers=load_streams + replays) as pool:
         load_futures = [
             pool.submit(
-                probe.generate, load_arm, load_ctx, request_id=request_id(load_arm.id, "load", i)
+                probe.generate,
+                load_arm,
+                load_ctx,
+                request_id=request_id(load_arm.id, "load", i),
+                extra_xargs=load_xargs,
             )
             for i in range(load_streams)
         ]
@@ -129,6 +140,7 @@ def measure_determinism(
     load_streams: int = DEFAULT_LOAD_STREAMS,
     load_tokens: int = DEFAULT_LOAD_TOKENS,
     tier2_replay_active: bool = False,
+    load_xargs: Mapping[str, Any] | None = None,
 ) -> ReplayOutcome:
     """Spec §2.7 step 4. ``seeded_arm`` None ⇒ nothing to replay ⇒ ``none``.
 
@@ -163,7 +175,7 @@ def measure_determinism(
             None,
             f"{len(solo)} solo replays identical; no accepted QRNG arm to generate load",
         )
-    under, _load = replay_under_load(
+    under, load = replay_under_load(
         probe,
         seeded_arm,
         load_arm,
@@ -171,6 +183,7 @@ def measure_determinism(
         max_tokens=replay_tokens,
         load_streams=load_streams,
         load_tokens=load_tokens,
+        load_xargs=load_xargs,
     )
     load_ok = replays_identical(under)
     tier = resolve_tier(True, load_ok, tier2_replay_active=False)
@@ -179,7 +192,7 @@ def measure_determinism(
         f"{len(solo)} solo replays identical; {len(under)} replays under {load_streams} "
         f"concurrent QRNG streams {verdict}"
     )
-    return ReplayOutcome(tier, True, load_ok, detail)
+    return ReplayOutcome(tier, True, load_ok, detail, tuple(load))
 
 
 __all__ = [

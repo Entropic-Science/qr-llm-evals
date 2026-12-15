@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -11,23 +10,27 @@ from typing import Any
 import httpx
 import pytest
 
+from api_helpers import API, _study_dict, _wait_state
 from qr_llm_evals.accounts import Accounts, Prices, UnknownUser, UsageEvent, UsageLedger
 from qr_llm_evals.accounts import cli as accounts_cli
 from qr_llm_evals.accounts import service as accounts_service
 from qr_llm_evals.accounts.usage import MICRO
 from qr_llm_evals.api.usage import UsageRecorder
-from qr_llm_evals.config import Settings, load_settings
 from qr_llm_evals.keys.verify import sha256_hex
 from qr_llm_evals.store import Store
 from qr_llm_evals.store.schema import JudgeRow, Usage
 from qr_llm_evals.store.store import UsageNote
+from site_helpers import (
+    ANTHROPIC,
+    KEY_A,
+    KEY_B,
+    PASSWORD,
+    Site,
+    open_site,
+    site_settings,
+)
 from stub_engine import StubEngine
-from test_api import API, Harness, _study_dict, _wait_state
 
-KEY_A = "qrk_" + "alice_key_0123456789abcdef"
-KEY_B = "qrk_" + "bob_key_0123456789abcdefgh"
-ANTHROPIC = "sk-ant-" + "api03-usage-secret-0123456789"
-PASSWORD = "correct horse battery"
 FAST_N = 2**4
 T0 = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
 SAMPLES = 2 * 2 * 2 * 3  # 2 arms × 2 items × k 2 × 3 told cells (the stub_free pilot)
@@ -74,7 +77,7 @@ def _event(user_id: str, **over: Any) -> UsageEvent:
 
 def test_ledger_totals_and_groupings(accounts: Accounts) -> None:
     alice, bob = _user(accounts), _user(accounts, "bob", KEY_B)
-    ledger = UsageLedger(accounts, default_quota=1000)
+    ledger = UsageLedger(accounts)
     assert ledger.totals(alice.user_id).calls == 0
     assert ledger.summary(alice.user_id).by_day == []
 
@@ -118,10 +121,14 @@ def test_ledger_totals_and_groupings(accounts: Accounts) -> None:
     assert by_user[bob.user_id].charged_tokens == 10 and by_user[alice.user_id].calls == 4
 
 
-def test_quota_default_override_and_unlimited(accounts: Accounts) -> None:
+def test_an_account_has_no_limit_until_an_admin_sets_one(accounts: Accounts) -> None:
     alice = _user(accounts)
-    ledger = UsageLedger(accounts, default_quota=200)
+    ledger = UsageLedger(accounts)
     ledger.record(_event(alice.user_id))  # 140 charged
+    quota = ledger.quota(alice)
+    assert (quota.limit, quota.used, quota.remaining, quota.exhausted) == (None, 140, None, False)
+
+    alice = accounts.set_quota(alice.user_id, 200)
     quota = ledger.quota(alice)
     assert (quota.limit, quota.used, quota.remaining, quota.exhausted) == (200, 140, 60, False)
 
@@ -131,13 +138,12 @@ def test_quota_default_override_and_unlimited(accounts: Accounts) -> None:
 
     raised = accounts.set_quota(alice.user_id, 1000)
     assert ledger.quota(raised).remaining == 720
-    unlimited = accounts.set_quota(alice.user_id, 0)
-    quota = ledger.quota(unlimited)
-    assert quota.unlimited and quota.remaining is None and not quota.exhausted
-    back = accounts.set_quota(alice.user_id, None)
-    assert back.token_quota is None and ledger.quota(back).limit == 200
-    with pytest.raises(accounts_service.AccountError):
-        accounts.set_quota(alice.user_id, -1)
+    removed = accounts.set_quota(alice.user_id, None)
+    quota = ledger.quota(removed)
+    assert quota.limit is None and quota.remaining is None and not quota.exhausted
+    # 0 is not "no limit" (as it once was): no limit is a value of its own.
+    with pytest.raises(accounts_service.AccountError, match="at least 1"):
+        accounts.set_quota(alice.user_id, 0)
 
 
 def test_ledger_never_stores_negative_counts(accounts: Accounts) -> None:
@@ -209,6 +215,28 @@ def test_version_1_database_migrates_forward(
     Accounts(path, scrypt_n=FAST_N).close()  # re-opening applies nothing twice
 
 
+def test_a_stored_budget_of_0_becomes_no_limit_and_a_set_one_stays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Before migration 6, 0 meant unlimited and no value meant the default of 2,000,000.
+    There is no default now: both become no limit, and a budget an admin set stays."""
+    path = tmp_path / "accounts.sqlite"
+    with monkeypatch.context() as patch:
+        patch.setattr(accounts_service, "MIGRATIONS", accounts_service.MIGRATIONS[:5])
+        old = Accounts(path, scrypt_n=FAST_N)
+        unlimited, default = _user(old), _user(old, "bob", KEY_B)
+        capped = _user(old, "carol", "qrk_" + "carol_key_0123456789abcdef")
+        old._conn.execute(
+            "UPDATE users SET token_quota = 0 WHERE user_id = ?", (unlimited.user_id,)
+        )
+        old._conn.execute("UPDATE users SET token_quota = 7 WHERE user_id = ?", (capped.user_id,))
+        old.close()
+    new = Accounts(path, scrypt_n=FAST_N)
+    quotas = [new.get_user(u.user_id).token_quota for u in (unlimited, default, capped)]
+    assert quotas == [None, None, 7]
+    new.close()
+
+
 def test_cli_set_quota(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     db = tmp_path / "accounts.sqlite"
     acc = Accounts(db, scrypt_n=FAST_N)
@@ -219,7 +247,7 @@ def test_cli_set_quota(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> No
     check = Accounts(db)
     assert check.get_user(alice.user_id).token_quota == 5000
     check.close()
-    assert accounts_cli.run(["--db", str(db), "set-quota", "alice", "default"]) == 0
+    assert accounts_cli.run(["--db", str(db), "set-quota", "alice", "none"]) == 0
     check = Accounts(db)
     assert check.get_user(alice.user_id).token_quota is None
     check.close()
@@ -286,87 +314,9 @@ def test_judge_row_usage_defaults_for_rows_written_before_it_existed() -> None:
 # ── HTTP ──────────────────────────────────────────────────────────────────────
 
 
-def _settings(tmp_path: Path, **extra: str) -> Settings:
-    import json
-
-    keys_file = tmp_path / "api-keys.json"
-    keys_file.write_text(
-        json.dumps(
-            [
-                {"name": "alice", "key_sha256": sha256_hex(KEY_A)},
-                {"name": "bob", "key_sha256": sha256_hex(KEY_B)},
-            ]
-        ),
-        encoding="utf-8",
-    )
-    return load_settings(
-        {
-            "QR_EVALS_DATA_DIR": str(tmp_path / "data"),
-            "QR_EVALS_KEYS_FILE": str(keys_file),
-            "QR_EVALS_MAX_ACTIVE_RUNS_PER_KEY": "5",
-            "QR_EVALS_MAX_INFLIGHT": "2",
-            "QR_EVALS_VLLM_ORIGIN": "http://stub",
-            **extra,
-        }
-    )
-
-
-class Site:
-    """A running app, a client, and helpers for signed-in users."""
-
-    def __init__(self, harness: Harness, client: httpx.AsyncClient) -> None:
-        self.h = harness
-        self.c = client
-
-    async def signup(self, name: str = "alice", key: str = KEY_A) -> tuple[dict[str, str], str]:
-        resp = await self.c.post(
-            f"{API}/auth/signup", json={"username": name, "password": PASSWORD, "api_key": key}
-        )
-        assert resp.status_code == 201, resp.text
-        data = resp.json()
-        return {"Authorization": f"Bearer {data['session_token']}"}, data["user"]["user_id"]
-
-    async def launch(self, auth: dict[str, str], **body: Any) -> httpx.Response:
-        payload = {
-            "config": _study_dict(),
-            "kind": "pilot",
-            "provider_keys": {"anthropic": ANTHROPIC},
-            **body,
-        }
-        return await self.c.post(f"{API}/runs", json=payload, headers=auth)
-
-    async def control(self, launched: dict[str, Any], action: str) -> httpx.Response:
-        return await self.c.post(
-            f"{API}/runs/{launched['run_id']}/control",
-            json={"action": action},
-            headers={"X-Host-Token": launched["host_token"]},
-        )
-
-    async def run_to(self, launched: dict[str, Any], states: set[str]) -> dict[str, Any]:
-        started = await self.control(launched, "start")
-        assert started.status_code == 200, started.text
-        return await _wait_state(self.c, launched["run_id"], states)
-
-    async def usage(self, auth: dict[str, str]) -> dict[str, Any]:
-        resp = await self.c.get(f"{API}/me/usage", headers=auth)
-        assert resp.status_code == 200, resp.text
-        data: dict[str, Any] = resp.json()
-        return data
-
-
-@asynccontextmanager
-async def _site(settings: Settings, engine: StubEngine | None = None) -> AsyncIterator[Site]:
-    h = Harness(settings, engine=engine)
-    async with (
-        h.app.router.lifespan_context(h.app),
-        httpx.AsyncClient(transport=httpx.ASGITransport(app=h.app), base_url="http://test") as c,
-    ):
-        yield Site(h, c)
-
-
 @pytest.fixture
 async def site(tmp_path: Path) -> AsyncIterator[Site]:
-    async with _site(_settings(tmp_path)) as s:
+    async with open_site(site_settings(tmp_path)) as s:
         yield s
 
 
@@ -379,7 +329,7 @@ async def test_a_run_is_metered_to_its_owner(site: Site) -> None:
     bob, _ = await site.signup("bob", KEY_B)
     empty = await site.usage(alice)
     assert empty["totals"]["calls"] == 0 and empty["quota"]["used"] == 0
-    assert empty["quota"]["limit"] == 2_000_000 and empty["quota"]["exhausted"] is False
+    assert empty["quota"]["limit"] is None and empty["quota"]["exhausted"] is False
 
     launched = (await site.launch(alice)).json()
     await site.run_to(launched, {"complete"})
@@ -391,7 +341,7 @@ async def test_a_run_is_metered_to_its_owner(site: Site) -> None:
     assert gen["own_key_tokens"] == 0
     charged = gen["qrng_input"] + gen["qrng_output"] + gen["prng_input"] + gen["prng_output"]
     assert usage["quota"]["used"] == charged
-    assert usage["quota"]["remaining"] == 2_000_000 - charged
+    assert usage["quota"]["remaining"] is None, "no limit: an admin set none"
     expected_cost = (
         gen["qrng_input"] * 20 + gen["qrng_output"] * 80 + gen["prng_input"] * 5
     ) + gen["prng_output"] * 20
@@ -431,25 +381,18 @@ async def test_a_run_is_metered_to_its_owner(site: Site) -> None:
     }
     assert (await site.c.get(f"{API}/me/storage")).status_code == 401
 
+    # the judge's tokens are recorded and not charged: the judge runs on the owner's own key
+    judge = _kinds(usage)["judge"]
+    assert judge["calls"] > 0 and judge["cost_microusd"] == 0
+    assert judge["own_key_tokens"] == 15 * judge["calls"]
+
     # nobody else is charged for it
     assert (await site.usage(bob))["totals"]["calls"] == 0
     assert site.h.state.usage.owner_of(launched["run_id"]) == alice_id
 
 
-async def test_judge_tokens_are_recorded_but_not_charged(site: Site) -> None:
-    alice, _ = await site.signup()
-    launched = (await site.launch(alice)).json()
-    await site.run_to(launched, {"complete"})
-    kinds = _kinds(await site.usage(alice))
-    if "judge" not in kinds:
-        pytest.skip("the stub_free pilot has no LLM-judged card")
-    judge = kinds["judge"]
-    assert judge["calls"] > 0 and judge["cost_microusd"] == 0
-    assert judge["own_key_tokens"] == 15 * judge["calls"]
-
-
 async def test_operator_key_runs_are_not_metered(tmp_path: Path) -> None:
-    async with _site(_settings(tmp_path, QR_EVALS_ALLOW_KEY_LAUNCH="1")) as site:
+    async with open_site(site_settings(tmp_path, QR_EVALS_ALLOW_KEY_LAUNCH="1")) as site:
         alice, _ = await site.signup()
         resp = await site.launch({"Authorization": f"Bearer {KEY_B}"})
         assert resp.status_code == 201, resp.text
@@ -459,24 +402,27 @@ async def test_operator_key_runs_are_not_metered(tmp_path: Path) -> None:
 
 
 async def test_quota_pauses_the_run_and_blocks_resume_until_raised(tmp_path: Path) -> None:
-    settings = _settings(tmp_path, QR_EVALS_DEFAULT_TOKEN_QUOTA="1")
-    async with _site(settings, StubEngine(chunk_delay_s=0.005)) as site:
+    async with open_site(site_settings(tmp_path), StubEngine(hold=True)) as site:
         alice, alice_id = await site.signup()
+        site.h.state.accounts.set_quota(alice_id, 1)
         launched = (await site.launch(alice)).json()  # 0 of 1 used: allowed
-        view = await site.run_to(launched, {"paused", "complete"})
+        assert (await site.control(launched, "start")).status_code == 200
+        await site.held(2)  # one reply of each of the two streams
+        site.h.engine.stop_holding()
+        view = await _wait_state(site.c, launched["run_id"], {"paused"})
         assert view["run"]["state"] == "paused", "the first charged sample spends the budget"
 
         usage = await site.usage(alice)
         assert usage["quota"]["exhausted"] is True and usage["quota"]["remaining"] == 0
-        done_at_pause = _kinds(usage)["generation"]["calls"]
-        assert 0 < done_at_pause < SAMPLES
+        # The two replies in flight ended and were charged; nothing was sent after them.
+        assert _kinds(usage)["generation"]["calls"] == 2
 
         refused = await site.control(launched, "resume")
         assert refused.status_code == 403 and "quota" in refused.json()["error"]["message"]
         again = await site.launch(alice)
         assert again.status_code == 403 and "quota" in again.json()["error"]["message"]
 
-        site.h.state.accounts.set_quota(alice_id, 0)  # unlimited
+        site.h.state.accounts.set_quota(alice_id, None)  # no limit
         resumed = await site.control(launched, "resume")
         assert resumed.status_code == 200, resumed.text
         await _wait_state(site.c, launched["run_id"], {"complete"})
@@ -484,15 +430,16 @@ async def test_quota_pauses_the_run_and_blocks_resume_until_raised(tmp_path: Pat
 
 
 async def test_full_run_is_refused_when_the_estimate_exceeds_the_budget(tmp_path: Path) -> None:
-    async with _site(_settings(tmp_path, QR_EVALS_DEFAULT_TOKEN_QUOTA="50")) as site:
+    async with open_site(site_settings(tmp_path)) as site:
         alice, alice_id = await site.signup()
+        site.h.state.accounts.set_quota(alice_id, 50)
         refused = await site.launch(alice, kind="full")
         assert refused.status_code == 403
         message = refused.json()["error"]["message"]
         assert "estimated" in message and "50" in message
         # a pilot only needs a budget that is not already spent
         assert (await site.launch(alice, kind="pilot")).status_code == 201
-        site.h.state.accounts.set_quota(alice_id, 0)
+        site.h.state.accounts.set_quota(alice_id, None)  # no limit: any size
         other = _study_dict(title="Another study")
         assert (await site.launch(alice, kind="full", config=other)).status_code == 201
 
@@ -508,7 +455,7 @@ async def test_admin_routes(site: Site) -> None:
     await site.run_to(launched, {"complete"})
 
     listing = (await site.c.get(f"{API}/admin/users", headers=alice)).json()
-    assert listing["default_token_quota"] == 2_000_000
+    assert "default_token_quota" not in listing, "there is no default budget"
     by_name = {u["user"]["username"]: u for u in listing["users"]}
     assert set(by_name) == {"alice", "bob"}
     assert by_name["alice"]["user"]["is_admin"] is True and by_name["alice"]["totals"]["calls"] == 0
@@ -544,10 +491,11 @@ async def test_admin_routes(site: Site) -> None:
     assert capped.json()["token_quota"] == 10 and capped.json()["quota"]["exhausted"] is True
     assert (await site.launch(bob)).status_code == 403
 
-    # an empty body changes nothing; null puts the quota back on the default
+    # an empty body changes nothing; null removes the limit; 0 is refused
     assert (await site.c.post(url, json={}, headers=alice)).json()["token_quota"] == 10
+    assert (await site.c.post(url, json={"token_quota": 0}, headers=alice)).status_code == 400
     reset = await site.c.post(url, json={"token_quota": None}, headers=alice)
-    assert reset.json()["token_quota"] is None and reset.json()["quota"]["limit"] == 2_000_000
+    assert reset.json()["token_quota"] is None and reset.json()["quota"]["limit"] is None
 
     disabled = await site.c.post(url, json={"disabled": True}, headers=alice)
     assert disabled.json()["disabled"] is True
@@ -558,7 +506,7 @@ async def test_admin_routes(site: Site) -> None:
     me = f"{API}/admin/users/{alice_id}"
     assert (await site.c.post(me, json={"is_admin": False}, headers=alice)).status_code == 409
     assert (await site.c.post(me, json={"disabled": True}, headers=alice)).status_code == 409
-    assert (await site.c.post(me, json={"token_quota": 0}, headers=alice)).status_code == 200
+    assert (await site.c.post(me, json={"token_quota": None}, headers=alice)).status_code == 200
     missing = await site.c.post(f"{API}/admin/users/usr_nope", json={}, headers=alice)
     assert missing.status_code == 404
     negative = await site.c.post(url, json={"token_quota": -1}, headers=alice)
@@ -605,31 +553,45 @@ def _external_study(model: dict[str, str], **over: Any) -> dict[str, Any]:
     )
 
 
-@pytest.mark.parametrize(
-    "base_url",
-    [
-        "http://stub",  # the engine origin in these tests
-        "http://127.0.0.1:8000/v1",
-        "https://127.0.0.1:8000/v1",
-        "https://localhost/v1",
-        "https://engine.internal/v1",
-        "https://10.0.0.5/v1",
-        "https://[::1]/v1",
-        "http://llm.example.org/v1",  # public, but not https
-    ],
-)
-async def test_custom_models_cannot_point_at_the_engine(site: Site, base_url: str) -> None:
+_NOT_HTTPS = "a custom base URL must start with https://"
+_PRIVATE = "a custom base URL cannot point at this machine or a private network"
+_OWN_ENGINE = "a custom base URL cannot be this service's own engine"
+
+#: One address for each way a custom model could reach the shared engine unmetered, with the
+#: sentence of the rule that refuses it (``api/gates.py``).
+CUSTOM_URLS_REFUSED = [
+    ("http://stub", _NOT_HTTPS),  # the engine origin in these tests, over http
+    ("http://127.0.0.1:8000/v1", _NOT_HTTPS),
+    ("http://llm.example.org/v1", _NOT_HTTPS),  # public, but not https
+    ("https://stub/v1", _OWN_ENGINE),  # the engine's own host, over https
+    ("https://localhost/v1", _PRIVATE),
+    ("https://engine.internal/v1", _PRIVATE),
+    ("https://127.0.0.1:8000/v1", _OWN_ENGINE),  # the host of the service's edge origin
+    ("https://10.0.0.5/v1", _PRIVATE),
+    ("https://[::1]/v1", _PRIVATE),
+]
+
+
+async def test_custom_models_cannot_point_at_the_engine(site: Site) -> None:
     alice, _ = await site.signup()
-    refused = await site.launch(alice, config=_external_study(_custom(base_url)))
-    assert refused.status_code == 400, refused.text
-    assert refused.json()["error"]["param"] == "config.models"
-    as_narrative = await site.launch(alice, config=_study_dict(narrative_model=_custom(base_url)))
-    assert as_narrative.status_code == 400, as_narrative.text
+    assert site.h.state.settings.vllm_origin == "http://stub"
+    for base_url, sentence in CUSTOM_URLS_REFUSED:
+        model = _custom(base_url)
+        refused = await site.launch(alice, config=_external_study(model))
+        assert refused.status_code == 400, (base_url, refused.text)
+        error = refused.json()["error"]
+        assert error["param"] == "config.models", base_url
+        assert error["message"] == f"model {model['id']!r}: {sentence}", base_url
+        as_narrative = await site.launch(alice, config=_study_dict(narrative_model=model))
+        assert as_narrative.status_code == 400, (base_url, as_narrative.text)
+        assert as_narrative.json()["error"]["message"].endswith(sentence), base_url
+    assert site.h.engine.requests == []
 
 
 async def test_spent_quota_does_not_block_a_study_that_costs_nothing(tmp_path: Path) -> None:
-    async with _site(_settings(tmp_path, QR_EVALS_DEFAULT_TOKEN_QUOTA="10")) as site:
+    async with open_site(site_settings(tmp_path)) as site:
         alice, alice_id = await site.signup()
+        site.h.state.accounts.set_quota(alice_id, 10)
         site.h.state.ledger.record(_event(alice_id))  # 140 charged tokens: over the quota
         assert (await site.usage(alice))["quota"]["exhausted"] is True
 
@@ -640,17 +602,19 @@ async def test_spent_quota_does_not_block_a_study_that_costs_nothing(tmp_path: P
         )
         assert readiness.status_code == 403 and "quota" in readiness.json()["error"]["message"]
 
+        # The host of a custom model is looked up; a test asks no real name server.
+        site.h.state.resolve_host = lambda _host: ["93.184.216.34"]
         external = _external_study(_custom("https://llm.example.org/v1"))
         free = await site.launch(alice, config=external)
         assert free.status_code == 201, free.text
         view = (await site.c.get(f"{API}/runs/{free.json()['run_id']}")).json()
-        assert view["owner_quota_exhausted"] is True and view["run"]["owner_id"] is None
+        assert view["owner_quota_exhausted"] is True and "owner_id" not in view["run"]
 
 
 async def test_disabled_account_cannot_start_and_its_running_run_is_paused(
     tmp_path: Path,
 ) -> None:
-    async with _site(_settings(tmp_path), StubEngine(chunk_delay_s=0.005)) as site:
+    async with open_site(site_settings(tmp_path), StubEngine()) as site:
         alice, alice_id = await site.signup()
         accounts = site.h.state.accounts
 
@@ -661,23 +625,43 @@ async def test_disabled_account_cannot_start_and_its_running_run_is_paused(
         assert site.h.engine.requests == []
 
         accounts.set_disabled(alice_id, False)
+        site.h.engine.hold = True
         started = await site.control(first, "start")
         assert started.status_code == 200, started.text
-        await _wait_state(site.c, first["run_id"], {"running"})
+        await site.held(2)
         accounts.set_disabled(alice_id, True)
-        view = await _wait_state(site.c, first["run_id"], {"paused", "complete"})
+        site.h.engine.stop_holding()
+        view = await _wait_state(site.c, first["run_id"], {"paused"})
         assert view["run"]["state"] == "paused", "the next persisted sample pauses the run"
         assert (await site.control(first, "resume")).status_code == 403
 
         accounts.set_disabled(alice_id, False)
-        assert (await site.control(first, "resume")).status_code == 200
+        again = await site.control(first, "resume")
+        assert again.status_code == 200, again.text
         await _wait_state(site.c, first["run_id"], {"complete"})
+
+
+async def test_an_admin_who_disables_an_account_pauses_its_running_run_at_once(
+    tmp_path: Path,
+) -> None:
+    async with open_site(site_settings(tmp_path), StubEngine(hold=True)) as site:
+        alice, alice_id = await site.signup()
+        bob, bob_id = await site.signup("bob", KEY_B)
+        site.h.state.accounts.set_admin(alice_id, True)
+        launched = (await site.launch(bob)).json()
+        assert (await site.control(launched, "start")).status_code == 200
+        await site.held(2)  # two replies in flight, none stored: no usage row yet
+        url = f"{API}/admin/users/{bob_id}"
+        assert (await site.c.post(url, json={"disabled": True}, headers=alice)).status_code == 200
+        live = site.h.state.registry.get(launched["run_id"])
+        assert live is not None and live.control.paused is True
+        site.h.engine.stop_holding()
 
 
 async def test_a_ledger_failure_pauses_the_run_instead_of_running_unmetered(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async with _site(_settings(tmp_path), StubEngine(chunk_delay_s=0.005)) as site:
+    async with open_site(site_settings(tmp_path), StubEngine(hold=True)) as site:
         alice, _ = await site.signup()
         launched = (await site.launch(alice)).json()
         ledger = site.h.state.ledger
@@ -687,7 +671,10 @@ async def test_a_ledger_failure_pauses_the_run_instead_of_running_unmetered(
                 raise RuntimeError("database is locked")
 
             patch.setattr(ledger, "record", down)
-            view = await site.run_to(launched, {"paused", "complete"})
+            assert (await site.control(launched, "start")).status_code == 200
+            await site.held(2)  # one reply of each of the two streams
+            site.h.engine.stop_holding()
+            view = await _wait_state(site.c, launched["run_id"], {"paused"})
             assert view["run"]["state"] == "paused"
         # every generated row is still on disk even though none was recorded
         run_store = site.h.store.find_run(launched["run_id"])
@@ -695,10 +682,11 @@ async def test_a_ledger_failure_pauses_the_run_instead_of_running_unmetered(
         on_disk = sum(
             len(list(run_store.generations(arm, "stub_free"))) for arm in ("qrng", "prng_seed_7")
         )
-        assert 0 < on_disk < SAMPLES
+        assert on_disk == 2
         assert ledger.totals_by_user() == {}
 
-        assert (await site.control(launched, "resume")).status_code == 200
+        again = await site.control(launched, "resume")
+        assert again.status_code == 200, again.text
         await _wait_state(site.c, launched["run_id"], {"complete"})
         assert _kinds(await site.usage(alice))["generation"]["calls"] == SAMPLES - on_disk
 
@@ -745,7 +733,8 @@ def test_a_failed_migration_rolls_back_and_can_be_retried(
     tables = {r["name"] for r in acc._conn.execute("SELECT name FROM sqlite_master")}
     assert "half_done" not in tables and "usage_events" in tables
     versions = [r["version"] for r in acc._conn.execute("SELECT version FROM schema_migrations")]
-    assert sorted(versions) == [1, 2, 3]
+    # every real migration, whatever their number is today
+    assert sorted(versions) == [version for version, _ in good] and len(good) >= 4
     acc.close()
 
 

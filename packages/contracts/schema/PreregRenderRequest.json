@@ -232,6 +232,70 @@
       "title": "CardSelection",
       "type": "object"
     },
+    "Components": {
+      "additionalProperties": false,
+      "description": "What the harness ran against: the sampler in the engine and its entropy server.\n\nRead from the engine's ``GET /health/entropy`` at readiness, after the\nprobes have drawn. A value the engine did not report is ``None``; an older\nqr-sampler reports none of them.",
+      "properties": {
+        "sampler_version": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The qr-sampler installed in the engine.",
+          "title": "Sampler Version"
+        },
+        "token_log_version": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Layout version of the token logs that sampler writes.",
+          "title": "Token Log Version"
+        },
+        "entropy_server_version": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The entropy server (Qbert0G) as it named itself in its latest answer.",
+          "title": "Entropy Server Version"
+        },
+        "entropy_api_level": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The entropy server's contract level; 2 is the draw context of a reply.",
+          "title": "Entropy Api Level"
+        }
+      },
+      "title": "Components",
+      "type": "object"
+    },
     "Conditioning": {
       "additionalProperties": false,
       "description": "How entropy-server bytes reach every arm that draws them (spec 2.1, 3.6).\n\n``aes128`` (the default of a new study): the server reads fresh raw bytes,\ncuts them into 16-byte blocks, encrypts every block on its own with\nAES-128 under ``key`` and serves the first ``16 - discard_bits / 8`` bytes\nof each result. No chaining, no key renewal, no secret: the key is public.\n``raw`` serves the measured bytes untouched; the AES parameters are then\nunused and keep their defaults.\n\n``draw_bytes`` is what the amplifier draws per token, on both paths.\n``reference``, ``window_draws``, ``fingerprints`` and ``card`` describe the\nraw path (spec 5) and are allowed only in a study that has a raw arm;\nthey are never serialized as null, so a study without them keeps its bytes.",
@@ -252,13 +316,13 @@
           "type": "string"
         },
         "discard_bits": {
-          "default": 80,
+          "default": 88,
           "description": "Bits thrown away of each 128-bit block: one of [64, 72, 80, 88, 96, 104, 112, 120].",
           "title": "Discard Bits",
           "type": "integer"
         },
         "draw_bytes": {
-          "default": 4800,
+          "default": 25600,
           "description": "Bytes the amplifier draws per token (qr_sample_count).",
           "minimum": 1,
           "title": "Draw Bytes",
@@ -404,6 +468,118 @@
       "title": "EndpointRef",
       "type": "object"
     },
+    "EngineSettings": {
+      "additionalProperties": false,
+      "description": "How the engine shares itself, as it reported at readiness, beside the harness's own numbers.\n\nRead from the block ``engine`` of the engine's ``GET /health/entropy``\n(qr-sampler writes it when the engine is built). A value the engine did not\nreport is ``None``; ``reported`` is false when the block was absent.",
+      "properties": {
+        "reported": {
+          "description": "The engine sent the block `engine`.",
+          "title": "Reported",
+          "type": "boolean"
+        },
+        "max_num_seqs": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Replies the engine runs at once (its slots).",
+          "title": "Max Num Seqs"
+        },
+        "scheduling_policy": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How the engine orders the requests that wait.",
+          "title": "Scheduling Policy"
+        },
+        "freeze": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The engine freezes research replies for people's (archived).",
+          "title": "Freeze"
+        },
+        "max_inflight": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "This backend's limit on requests in flight (QR_EVALS_MAX_INFLIGHT).",
+          "title": "Max Inflight"
+        },
+        "priority": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The priority this backend sends research with (QR_EVALS_PRIORITY).",
+          "title": "Priority"
+        },
+        "max_model_len": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The engine's context length (vLLM GET /v1/models, max_model_len).",
+          "title": "Max Model Len"
+        },
+        "largest_request_tokens": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The study's largest token limit plus the prompt allowance.",
+          "title": "Largest Request Tokens"
+        }
+      },
+      "required": [
+        "reported"
+      ],
+      "title": "EngineSettings",
+      "type": "object"
+    },
     "EntropyHealth": {
       "additionalProperties": false,
       "description": "Snapshot of ``GET /health/entropy`` (spec §2.7 step 1).",
@@ -493,6 +669,7 @@
         },
         "model": {
           "default": "claude-haiku-5-5",
+          "description": "The exact model id sent with every judge call. A study with a design or a conditioning block must name one that cannot move: a dated snapshot (-YYYYMMDD) or an id the provider publishes as fixed.",
           "minLength": 1,
           "title": "Model",
           "type": "string"
@@ -545,6 +722,56 @@
         }
       },
       "title": "JudgeSpec",
+      "type": "object"
+    },
+    "KvBudget": {
+      "additionalProperties": false,
+      "description": "The engine's KV cache against a study's worst case (engine sharing, item 3).\n\nThe worst case is every stream of the study at the largest token limit of\nits evals, with a prompt of ``prompt_allowance`` tokens, at once.",
+      "properties": {
+        "capacity_tokens": {
+          "description": "num_gpu_blocks x block_size of vllm:cache_config_info.",
+          "minimum": 1,
+          "title": "Capacity Tokens",
+          "type": "integer"
+        },
+        "streams": {
+          "description": "The study's requests in flight.",
+          "minimum": 1,
+          "title": "Streams",
+          "type": "integer"
+        },
+        "largest_token_limit": {
+          "description": "The largest token limit of its evals.",
+          "minimum": 1,
+          "title": "Largest Token Limit",
+          "type": "integer"
+        },
+        "prompt_allowance": {
+          "description": "Tokens allowed for a prompt (an assumption).",
+          "minimum": 0,
+          "title": "Prompt Allowance",
+          "type": "integer"
+        },
+        "worst_case_tokens": {
+          "minimum": 0,
+          "title": "Worst Case Tokens",
+          "type": "integer"
+        },
+        "left_tokens": {
+          "description": "Capacity minus the worst case; below 0 it does not fit.",
+          "title": "Left Tokens",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "capacity_tokens",
+        "streams",
+        "largest_token_limit",
+        "prompt_allowance",
+        "worst_case_tokens",
+        "left_tokens"
+      ],
+      "title": "KvBudget",
       "type": "object"
     },
     "MarginDecl": {
@@ -703,6 +930,52 @@
       "title": "PilotConfig",
       "type": "object"
     },
+    "QuantumLoad": {
+      "additionalProperties": false,
+      "description": "The quantum replies a readiness check generated at once, and how they were served.\n\nAs many as a run of the study has in flight on its quantum arms: half of\nthe limit on requests in flight, rounded down\n(``cards/schedule.quantum_streams``), at the study's draw size. They run\nbeside the seeded replays of the determinism step. ``cards`` is the\nnumber of those replies each card served, so it says how many quantum\nreplies share a card during a run.",
+      "properties": {
+        "streams": {
+          "description": "Quantum replies generated at the same time: the streams of a run's quantum line, half of the limit on requests in flight.",
+          "minimum": 1,
+          "title": "Streams",
+          "type": "integer"
+        },
+        "completed": {
+          "description": "How many of them completed.",
+          "minimum": 0,
+          "title": "Completed",
+          "type": "integer"
+        },
+        "cards": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "Per card of the entropy server, how many of the replies it served, read from their token logs. Empty when the engine's token log was not read.",
+          "title": "Cards",
+          "type": "object"
+        },
+        "tokens": {
+          "default": 0,
+          "description": "Token rows of those logs that say where they were drawn.",
+          "minimum": 0,
+          "title": "Tokens",
+          "type": "integer"
+        },
+        "fallback_tokens": {
+          "default": 0,
+          "description": "How many of those tokens the engine drew from its fallback source.",
+          "minimum": 0,
+          "title": "Fallback Tokens",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "streams",
+        "completed"
+      ],
+      "title": "QuantumLoad",
+      "type": "object"
+    },
     "ReadinessCheck": {
       "additionalProperties": false,
       "description": "One check of the entropy server's route, for one arm (spec 9.3).\n\nA check that fails makes its arm unavailable with the same text as reason.",
@@ -713,7 +986,8 @@
             "same_route_equivalence",
             "route_test",
             "raw_reference",
-            "conditioning_applied"
+            "conditioning_applied",
+            "quantum_card"
           ],
           "title": "Name",
           "type": "string"
@@ -832,6 +1106,54 @@
           },
           "title": "Prerequisites",
           "type": "array"
+        },
+        "components": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Components"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The versions of the sampler and of the entropy server the check ran against. Absent on a report made before the harness read them."
+        },
+        "quantum_load": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuantumLoad"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The quantum replies the check generated at once, as many as a run of the study has in flight, and the cards that served them. Absent for a study without a quantum arm on the engine, where the load was not measured, and on a report made before the harness recorded it."
+        },
+        "engine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EngineSettings"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The engine's slots, queue policy and freeze as it reported them, with this backend's limit and priority. Absent for a study without an arm on the engine and on a report made before the harness read them."
+        },
+        "kv_budget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KvBudget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The engine's KV cache against the study's worst case. Absent when the engine's metrics did not report the cache, and on a report made before the harness read it."
         }
       },
       "required": [
@@ -952,6 +1274,18 @@
           "default": null,
           "description": "Entropy conditioning of the arms that draw from the entropy server. Absent on studies from before the field (they ran on raw bytes); never serialized as null."
         },
+        "decision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StudyDecision"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The study's own decision report: a module of studies/ and its constants. Absent on a study that has none; never serialized as null."
+        },
         "judge": {
           "$ref": "#/$defs/JudgeSpec"
         },
@@ -1010,9 +1344,32 @@
       "title": "StudyConfig",
       "type": "object"
     },
+    "StudyDecision": {
+      "additionalProperties": false,
+      "description": "The decision report a study computes beside the harness's own analysis.\n\n``module`` names a folder of ``studies/`` that holds a ``study_module.py``\n(:mod:`qr_llm_evals.analysis.study_module` says what that file offers).\n``settings`` are the module's constants: the thresholds its decision rules\nuse. They are frozen with the study, so the config hash fixes them, and\nthe module reads them from the frozen study and from nowhere else. The\nharness does not know what they mean; the module checks them when the\nstudy is launched, and a study whose module refuses them is not frozen.",
+      "properties": {
+        "module": {
+          "pattern": "^[a-z][a-z0-9_]{0,63}$",
+          "title": "Module",
+          "type": "string"
+        },
+        "settings": {
+          "additionalProperties": true,
+          "description": "The module's constants, as plain JSON. Checked by the module at launch.",
+          "title": "Settings",
+          "type": "object"
+        }
+      },
+      "required": [
+        "module",
+        "settings"
+      ],
+      "title": "StudyDecision",
+      "type": "object"
+    },
     "StudyDesign": {
       "additionalProperties": false,
-      "description": "What the study claims and tests, declared by the researcher before launch.\n\nWithout this block the analysis plan is the built-in Study 1 plan. With it,\nthe plan is projected from these declarations: the confirmatory endpoints,\nthe significance level, whether the absence of an effect may be claimed, and\nthe biased-sampler level that has to be detected for that claim to stand.\nWhether an endpoint can carry a confirmatory test is a property of its card\nand is checked where the plan is built; this layer cannot see the cards.",
+      "description": "What the study claims and tests, declared by the researcher before launch.\n\nWithout this block the analysis plan is the built-in one: the Study 1 plan,\nand in a study with a ``conditioning`` block that plan with all the quantum\narms of a comparison held against all its controls. With this block,\nthe plan is projected from these declarations: the confirmatory endpoints,\nthe significance level, whether the absence of an effect may be claimed, and\nthe biased-sampler level that has to be detected for that claim to stand.\nWhether an endpoint can carry a confirmatory test is a property of its card\nand is checked where the plan is built; this layer cannot see the cards.",
       "properties": {
         "version": {
           "const": 1,

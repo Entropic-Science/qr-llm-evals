@@ -2,7 +2,7 @@ import type { Arm, EvalCard, HypothesisPlan, SampleSize } from "@qr-evals/contra
 import { recommendedRepetitions } from "./config-edits";
 import type { WizardStudyConfig } from "./config-store";
 import {
-  cardMargin, cellControls, draftHypotheses, followsControlRecommendation, familySizes, formatG, laneKey, marginRefusal, metaFor, planPermutations,
+  cardMargin, cellComparison, checkPairs, draftHypotheses, followsControlRecommendation, familySizes, formatG, laneKey, marginRefusal, metaFor, planPermutations,
   recommendDesign, sourceCells, type Cell,
 } from "./design";
 import { MARGIN_CAP_FRACTION, MARGIN_FLOOR_FRACTION, MIN_COMPLETENESS, POWER, REFERENCE_EFFECT } from "./power";
@@ -64,7 +64,7 @@ const CLAIM_TEXT: Record<string, string> = {
   difference_or_equivalence: "A difference, or its absence within a margin",
 };
 const TEST_TEXT: Record<HypothesisPlan["test"], string> = {
-  paired_permutation: "Paired sign-flip test",
+  paired_permutation: "Permutation of the arm labels within a prompt",
   ks_two_sample: "Two-sample KS test",
   mmd_hamming_permutation: "MMD permutation test",
 };
@@ -96,14 +96,6 @@ function evidence(hypothesis: HypothesisPlan, m: number, alpha: number, prompts:
   const short = size.reachable === false ? `; this eval has ${prompts}.` : ".";
   if (size.n < size.n_floor) {
     return { have: `${plural(size.n, "prompt")} cannot reach significance at any effect size.`, need: `At least ${size.n_floor} are needed${short}`, basis };
-  }
-  const controlFloor = size.control_floor ?? null;
-  if (controlFloor !== null && size.n < controlFloor) {
-    return {
-      have: `With ${plural(size.n, "prompt")} it is not certain that the seed-against-seed control can fail, so the analysis does not count it as passed and the outcome could only come out invalid.`,
-      need: `At least ${controlFloor} are needed${short}`,
-      basis,
-    };
   }
   // Where the eval has no more prompts, repetitions are the way to make the ones it has enough.
   const kRecommended = size.k_recommended ?? null;
@@ -192,18 +184,25 @@ function cardRecs(config: WizardStudyConfig, cards: readonly EvalCard[], registr
 function seedRecs(config: WizardStudyConfig, cells: readonly Cell[]): Rec[] {
   // Two same-route controls on distinct seeds are recommended (R58a, `RECOMMENDED_CONTROL_SEEDS` of
   // `cards/design.py`): they share the quantum arm's call, and their pair is the noise floor of the seed.
-  const rec = (count: number, follows: boolean, nodeId: string): Rec => ({
+  // One control seed is a study that can run: with several quantum arms the check compares those, and with one
+  // quantum arm there is no check and the study says that it confirms nothing. Neither is refused.
+  const rec = (count: number, quantum: number, follows: boolean, nodeId: string): Rec => ({
     path: "roster.seeds", label: "Control seeds", value: plural(count, "seed"), recommended: `${RECOMMENDED_CONTROL_SEEDS} same-route`,
-    state: count < 2 ? "invalid" : follows ? "recommended" : "custom",
+    state: count < 1 ? "invalid" : follows ? "recommended" : "custom",
     have: `${plural(count, "pseudo-random control run")} per comparison${follows ? ", same-route" : ""}.`,
-    need: count < 2 ? "Each comparison needs at least 2." : `${plural((count * (count - 1)) / 2, "seed pair")} for the negative control.`,
-    basis: "Their mean is the comparison side; pairs of them are the negative control. Same-route controls draw by the quantum arm's own call, so the two sides differ in the source and the seed alone.",
+    need: count < 1 ? "Each comparison needs at least 1."
+      : count === 1 ? (quantum >= 2
+        ? "With one seed no two seeds are checked against one another; the check compares the quantum arms only. Two are recommended."
+        : "With one seed and one quantum arm there are no replicate arms: no check can be made, and every outcome that decides the study resolves to invalid. Two are recommended.")
+        : `${plural((count * (count - 1)) / 2, "seed pair")} in the check of replicate arms.`,
+    basis: "Their mean is the control side; pairs of them are replicate arms, which the negative control checks. Same-route controls draw by a quantum arm's own call, so the two sides differ in the source and the seed alone.",
     stepId: "compare", nodeId,
   });
-  if (cells.length === 0) return [rec(0, false, "study")];
+  if (cells.length === 0) return [rec(0, 0, false, "study")];
   return cells.map((cell) => {
-    const seeds = cellControls(config, cell).map((arm) => arm.study_seed ?? null);
-    return rec(new Set(seeds).size, followsControlRecommendation(config, cell), `deck:${laneKey(cell)}`);
+    const [quantum, controls] = cellComparison(config, cell);
+    const seeds = controls.map((arm) => arm.study_seed ?? null);
+    return rec(new Set(seeds).size, quantum.length, followsControlRecommendation(config, cell), `deck:${laneKey(cell)}`);
   });
 }
 
@@ -302,7 +301,7 @@ function designRecs(config: WizardStudyConfig, cards: readonly EvalCard[], regis
     fixed("fixed.correction", "Correction", `Holm · m = ${m}`, "family", "Holm across outcomes × comparisons.", "Members that produce no data keep their slot."),
     fixed("fixed.ci_level", "Confidence level", percent(1 - alpha), "family", "1 − α.", "Follows the false-finding rate."),
     fixed("fixed.power", "Power", percent(POWER), "family", "Sample sizes are rated at this power.", "Worst-case variance; true power may be lower."),
-    fixed("fixed.permutations", "Permutations", String(planPermutations(familySizes(hypotheses), alpha)), "family", "Per test, with analysis seed 42.", "The largest of three numbers: 10 000, 20 × the difference tests ÷ α, and 2 × the seed-pair controls ÷ α."),
+    fixed("fixed.permutations", "Permutations", String(planPermutations(familySizes(hypotheses), alpha, checkPairs(hypotheses))), "family", "Per test, with analysis seed 42.", "The largest of three numbers: 10 000, 20 × the difference tests ÷ α, and 2 × the checks of replicate arms ÷ α (times its pairs for the check of an MMD outcome)."),
     fixed("fixed.completeness", "Completeness", `≥ ${percent(MIN_COMPLETENESS)}`, "gate:completeness", "Share of planned pairs that must be analysed.", "Below it the outcome is invalid, not inconclusive."),
   );
   return recs;
@@ -320,8 +319,24 @@ export function throughAmplifier(arm: Arm): boolean {
  */
 function armRecs(arms: readonly Arm[]): Rec[] {
   const locked = { recommended: null, state: "locked", need: "Not editable.", stepId: "compare" } as const;
+  // The most unobserved quantum arms any comparison has: what a roster writes into each of them.
+  const perCell = new Map<string, number>();
+  for (const arm of arms) {
+    if (arm.source !== "qrng" || (arm.observer_mode ?? "unsupervised") !== "unsupervised") continue;
+    const cell = JSON.stringify([arm.model, arm.sampling]);
+    perCell.set(cell, (perCell.get(cell) ?? 0) + 1);
+  }
+  const quantum = Math.max(1, ...perCell.values());
   return [
-    { ...locked, path: "roster.quantum", label: "Quantum arm", value: "1 per comparison", have: "One arm per comparison draws fresh quantum randomness for every token.", basis: "A comparison has exactly one.", nodeId: "study" },
+    {
+      path: "roster.quantum", label: "Quantum arms", value: `${quantum} per comparison`, recommended: null, state: "custom",
+      have: quantum === 1
+        ? "One arm per comparison draws fresh quantum randomness for every token."
+        : `${quantum} arms per comparison draw fresh quantum randomness for every token. They are replicates of one another.`,
+      need: "The quantum arms share one line of replies and the controls another, each line in the registered order of prompts; at most half of the requests in flight are quantum replies. The replies of the quantum arms share the entropy server's cards.",
+      basis: "The mean of the quantum arms is the quantum side of a comparison; pairs of them are replicate arms, which the negative control checks.",
+      stepId: "compare", nodeId: "study",
+    },
     ...arms.filter(throughAmplifier).map((arm): Rec => ({
       ...locked, path: "fixed.envelope", label: "Sampling envelope", value: "pinned",
       have: arm.source === "prng_epsilon"

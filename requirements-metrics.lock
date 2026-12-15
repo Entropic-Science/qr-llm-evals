@@ -1,5 +1,5 @@
 # Runtime pins plus the dependencies of the [metrics] extra (torch, transformers,
-# sentence-transformers, vendi-score: the text metrics of creative_diversity,
+# sentence-transformers, huggingface_hub: the text metrics of creative_diversity,
 # semantic_entropy_sqa and sage_consistency) for the qr-server box
 # (Linux x86_64, Python 3.11) with hashes. Every pin shared with requirements.lock or with
 # another requirements-<extra>.lock is the same version, so scripts/deploy.sh can install
@@ -17,7 +17,7 @@ annotated-doc==0.0.5 \
     --hash=sha256:c7e58ce09192557605d8bbd92836d7e1d520ac9580096042c0bfd197efacf1bb
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   fastapi
     #   typer
 annotated-types==0.8.0 \
@@ -25,14 +25,14 @@ annotated-types==0.8.0 \
     --hash=sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   pydantic
 anyio==4.15.1 \
     --hash=sha256:6152fdbbf9a77fdec97731721bebf7c4c44f7c29b424b0065826173efc7ed101 \
     --hash=sha256:9f28306018cbd6d329e64a36d58256edff76dd996fe423bc957326e578b82a94
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   httpx
     #   httpx2
     #   starlette
@@ -42,7 +42,7 @@ certifi==2026.7.22 \
     --hash=sha256:741e2c3b351ddf169a738da9f2c048608ff7f2c5cc02f1ebc6b118bb090d5d55
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   httpcore
     #   httpx
 click==8.5.0 \
@@ -50,14 +50,14 @@ click==8.5.0 \
     --hash=sha256:ba0d2089de75ea0310e2dde03160e6ca10009947fb95a182f9b54021bb272e34
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   huggingface-hub
     #   uvicorn
 cloudpickle==3.1.3 \
     --hash=sha256:1654f4f18e416447210a63c5c25a135d65a292156aa5fa519dfa4baf7726dddb \
     --hash=sha256:cbe9fde14429a5db009ea05ce94e5182cf998c97b96918d50c10f73f9c2f4f33
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   joblib
 contourpy==1.3.3 \
     --hash=sha256:023b44101dfe49d7d53932be418477dba359649246075c996866106da069af69 \
@@ -133,26 +133,26 @@ contourpy==1.3.3 \
     --hash=sha256:fd914713266421b7536de2bfa8181aa8c699432b6763a0ea64195ebe28bff6a9 \
     --hash=sha256:fde6c716d51c04b1c25d0b90364d0be954624a0ee9d60e23e850e8d48353d07a
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   matplotlib
 cycler==0.12.1 \
     --hash=sha256:85cef7cff222d8644161529808465972e51340599459b8ac3ccbac5a854e0d30 \
     --hash=sha256:88bb128f02ba341da8ef447245a9e138fae777f6a23943da4540077d3601eb1c
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   matplotlib
 fastapi==0.141.1 \
     --hash=sha256:bfb91aa2d334c61cb35ba9a116fc123b3d3df31640b801cf57a7a78ec3f603b3 \
     --hash=sha256:e8822fc40db1e1858054d7a949a888695bc9bdce70139178e33bd2871a453ca1
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   qr-llm-evals (pyproject.toml)
 filelock==4.5.1 \
     --hash=sha256:12898bdcbcf55f9e8aaca891edb9d8005cec14e6526e5f8e76d35046e168d405 \
     --hash=sha256:45cc800b5371a30a688357e39462584ea36dfacc1409aa6e9fc384de395922aa
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   huggingface-hub
     #   torch
 fonttools==4.68.0 \
@@ -222,13 +222,13 @@ fonttools==4.68.0 \
     --hash=sha256:fe80d05dd85e6ac58d0cd4fa10ddb96252a6f1046ee0fd00cd1d48f0c25921ac \
     --hash=sha256:fedc183bdbc3fdbfbdca26e0e04566d089cbb404712509a4e824608e9304cc77
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   matplotlib
 fsspec==2026.6.0 \
     --hash=sha256:02e0b71817df9b2169dc30a16832045764def1191b43dcff5bb85bdee212d2a1 \
     --hash=sha256:f5bac145310fe30e16e1471bd6840b2d990d609e872251d7e674241822abf01a
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   huggingface-hub
     #   torch
 h11==0.16.0 \
@@ -236,7 +236,7 @@ h11==0.16.0 \
     --hash=sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   httpcore
     #   httpcore2
     #   uvicorn
@@ -259,20 +259,20 @@ hf-xet==1.8.2 \
     --hash=sha256:de1e99bcb0bc925132bb535c6277e64b9e806cc81d66b209d03ecbdc883b0eab \
     --hash=sha256:f0fda47ce4f11d968dfa6a89656fd46ca49309177578964136b32df517673219
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   huggingface-hub
 httpcore==1.0.9 \
     --hash=sha256:2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55 \
     --hash=sha256:6e34463af53fd2ab5d807f399a9b45ea31c3dfa2276f15a2c3f00afff6e176e8
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   httpx
 httpcore2==2.18.1 \
     --hash=sha256:102fedc5041ea203b7776445c5a3a41566d8225b030a4bb33cd9c7486645cd5e \
     --hash=sha256:7efa2a2bb6ee1c499859276252e65083b7ac434f9781a96c9a6d7178b9eec252
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   httpx2
 httptools==0.8.0 \
     --hash=sha256:0770728beb05094c809b98e814edff5fef69d26ad7d21185f2f6d5884a0ba683 \
@@ -327,26 +327,27 @@ httptools==0.8.0 \
     --hash=sha256:fe2a4c95aeba2209434e7b31172da572846cae8ca0bf1e7013e61b99fbbf5e72
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   uvicorn
 httpx==0.28.1 \
     --hash=sha256:75e98c5f16b0f35b567856f597f06ff2270a374470a5c2392242528e3e3e42fc \
     --hash=sha256:d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   qr-llm-evals (pyproject.toml)
 httpx2==2.18.1 \
     --hash=sha256:72412b3d2491b60287ed0d261b197e3b1b884212a2054925cc486a8f3d878372 \
     --hash=sha256:f88c9d269efd0b6ee4a8e646a58d2729e91deca8573c99b735de5c9623cb58d6
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   huggingface-hub
 huggingface-hub==2.7.0 \
     --hash=sha256:25ba03433b07d6283d9e2e44dec70dc81995018c2800d72653dcb2ec2a2f8ad6 \
     --hash=sha256:b26eb4d291078cb7dfa29f7673e58c9656e2f6cdefb6af7ea409b2e372e52e4c
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
+    #   qr-llm-evals (pyproject.toml)
     #   kernels
     #   sentence-transformers
     #   tokenizers
@@ -356,7 +357,7 @@ idna==3.19 \
     --hash=sha256:815e7be7a7806d54abb586dc943addc79e8b2ee16915059658cbeff4b1b43bf4
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   anyio
     #   httpx
     #   httpx2
@@ -365,14 +366,14 @@ jinja2==3.1.6 \
     --hash=sha256:85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   qr-llm-evals (pyproject.toml)
     #   torch
 joblib==1.6.0 \
     --hash=sha256:2ccc96785b12046c08fd6d55839c12857831b54a3c1673ffadd2f04bfc4eda03 \
     --hash=sha256:3dbbf9f6e4b592a2357b854608e980fe6390d131d7a82f011a377ef2ebef7aba
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   scikit-learn
 kernels==0.19.1 \
     --hash=sha256:09c8bc3cc5f4a7fb959bcfc2a2e0010360474f1fa6009dcf53c1084192365ba5 \
@@ -429,7 +430,7 @@ kernels==0.19.1 \
     --hash=sha256:f908c9e84c567850bcf14e8e9ee800c5596792c85f672a89470fe7c226d0883f \
     --hash=sha256:fb3ca2bcdf783e52cacc9b129cdd0e5ea8ebf3fd58b733c09a4370e7e703ecf6
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   transformers
 kiwisolver==1.5.1 \
     --hash=sha256:007a5553dfc4f4e8d184f588a0200e2cd4b63a59cc8796df3c39909e679dc7a0 \
@@ -574,13 +575,13 @@ kiwisolver==1.5.1 \
     --hash=sha256:fc271a6f0a2126958f4090e5507b9da5848927dae331f8f763bd4aa642b3d2cd \
     --hash=sha256:febcce10f2bcdbb80b4ea919238a6a4ac13dbc4c7cadbe8d5d75c3682f8b5404
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   matplotlib
 markdown-it-py==4.3.0 \
     --hash=sha256:7aa1511a46c39138de78d9eba92ce47e63124d8003fc98b3a351909e04239efa \
     --hash=sha256:91a58fa5b72c71a40cf7177250fd767480d7a2bb3ac426ccfb76fb90305fdaaa
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   rich
 markupsafe==3.0.3 \
     --hash=sha256:0303439a41979d9e74d18ff5e2dd8c43ed6c6001fd40e5bf2e43f7bd9bbc523f \
@@ -674,7 +675,7 @@ markupsafe==3.0.3 \
     --hash=sha256:fed51ac40f757d41b7c48425901843666a6677e3e8eb0abcff09e4ba6e664f50
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   jinja2
 matplotlib==3.11.2 \
     --hash=sha256:01dc8eaaab5a9fce9ff615eca82345728f289e4715b186ee10c6d85272fc26bb \
@@ -731,31 +732,31 @@ matplotlib==3.11.2 \
     --hash=sha256:f2ac30cf5eb5dff1b584627ae0b0e1186551a4f69ae3c75073911da497a29170 \
     --hash=sha256:fea03cf56568cc1cba08b470be6a0559e71c3a5b688d54b7179bb35ba23d0821
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   model-equality-testing
 mdurl==0.1.2 \
     --hash=sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8 \
     --hash=sha256:bb413d29f5eea38f31dd4754dd7377d4465116fb207585f97bf925588687c1ba
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   markdown-it-py
 mpmath==1.3.0 \
     --hash=sha256:7a28eb2a9774d00c7bc92411c19a89209d5da7c4c9a9e227be8330a23a25b91f \
     --hash=sha256:a0b2b9fe80bbcd81a6647ff13108738cfb482d481d826cc0e02f5b35e5c88d2c
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   sympy
 narwhals==2.29.0 \
     --hash=sha256:1c69b3dc30240f6e848c5a673cafc86affa44184ecce721e25b7194663ad10dc \
     --hash=sha256:eb19c877d9a705300bcc9414499a07b32a52db703369414e57e474ca5fc63c42
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   scikit-learn
 networkx==3.6.1 \
     --hash=sha256:26b7c357accc0c8cde558ad486283728b65b6a95d85ee1cd66bafab4c8168509 \
     --hash=sha256:d47fbf302e7d9cbbb9e2555a0d267983d2aa476bac30e90dfbe5669bd57f3762
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   torch
 numpy==2.4.6 \
     --hash=sha256:001fbb8e08d942dd57599e781f2472269ee7f2755fae407b4f67b2f0b17da3f1 \
@@ -832,7 +833,7 @@ numpy==2.4.6 \
     --hash=sha256:f74a575920ab21fe304421a3fc28793d82e299cae9eccb37084e9fc7f3617c20
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   qr-llm-evals (pyproject.toml)
     #   contourpy
     #   matplotlib
@@ -841,12 +842,11 @@ numpy==2.4.6 \
     #   scipy
     #   sentence-transformers
     #   transformers
-    #   vendi-score
 packaging==26.3 \
     --hash=sha256:94edc256424af38762eb31306eed28beb9f0efc50a8837492c9d6fd6004aed79 \
     --hash=sha256:d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   huggingface-hub
     #   kernels
     #   matplotlib
@@ -936,14 +936,14 @@ pillow==13.0.0 \
     --hash=sha256:ff3fe9eb621fbb9db4c4be33ab946f6bac5f98ab50ca8d3260503653656c961b \
     --hash=sha256:ffea6b2986a797c84b6d1d27d4f43e0b83c73fc16281a930891cd237cf0d08fe
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   matplotlib
 pydantic==2.13.5 \
     --hash=sha256:346a034f080da3755d8e9cb5e00e8b07de1d39e4f6e2c87d8ab7cafa0b269a73 \
     --hash=sha256:51a9c5f7b2f8e636f04c6cada605d9b6a3bf1348fdf945a3d8869b19bba0ee08
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   qr-llm-evals (pyproject.toml)
     #   fastapi
     #   typer
@@ -1070,32 +1070,32 @@ pydantic-core==2.46.5 \
     --hash=sha256:ff218293c9c806138dca139765e3b067621be52bcd93cdc14c7711be7ddc90a9
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   pydantic
 pygments==2.21.0 \
     --hash=sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9 \
     --hash=sha256:610ca751c9bc2492b38eb9a38a7fbc93edbbb2d7182edaf34e66ae493dee5c8c
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   rich
 pyparsing==3.3.3 \
     --hash=sha256:928ae7e20211f3b6f3915a72f06a0cfd29ab9d24279dd6346b6b1a7146397d36 \
     --hash=sha256:ece8c00a69cf01b45d0b1dedabb469c90d8caf996d4fda40f147627a122849a4
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   matplotlib
 python-dateutil==2.9.0.post0 \
     --hash=sha256:37dd54208da7e1cd875388217d5e00ebd4179249f90fb72437e91a35459a0ad3 \
     --hash=sha256:a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   matplotlib
 python-dotenv==1.2.3 \
     --hash=sha256:904552145e8bfed22162c09dab1c2b9b54fefa7b23ba780f4f26ca0316b0f0d9 \
     --hash=sha256:a20a594dabeaa385725aa239d5244871c143ecb356add8a20fcf23773a6c3a35
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   uvicorn
 pyyaml==6.0.3 \
     --hash=sha256:00c4bdeba853cc34e7dd471f16b4114f4162dc03e6b7afcc2128711f0eca823c \
@@ -1173,7 +1173,7 @@ pyyaml==6.0.3 \
     --hash=sha256:fc09d0aa354569bc501d4e787133afc08552722d3ab34836a80547331bb5d4a0
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   qr-llm-evals (pyproject.toml)
     #   huggingface-hub
     #   kernels
@@ -1295,13 +1295,13 @@ regex==2026.12.10 \
     --hash=sha256:fdc511eee291e796b3892d0e6678466edbf90afbb097cfa94f05dd6a47ab2503 \
     --hash=sha256:fe9d973f07ab998eefee30356585e80ce31519852c406219c70e847314019582
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   transformers
 rich==15.0.0 \
     --hash=sha256:33bd4ef74232fb73fe9279a257718407f169c09b78a87ad3d296f548e27de0bb \
     --hash=sha256:edd07a4824c6b40189fb7ac9bc4c52536e9780fbbfbddf6f1e2502c31b068c36
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   typer
 safetensors==0.8.0 \
     --hash=sha256:040070828e36dc8e122178bbbd5830ff9e97920affb84cbe0f46442497bed358 \
@@ -1322,7 +1322,7 @@ safetensors==0.8.0 \
     --hash=sha256:fcdd41ec4628fee5799f807c73c353629130fbd942aa23d83c623dd6c9d52d78 \
     --hash=sha256:fd6f3f93c9a0a7cc2788ee63fb763353d4bd2e89b0751bc78fcf7dda00bea774
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   transformers
 scikit-learn==1.9.1 \
     --hash=sha256:09f4d73049cd63575157f6b1060e06a8c83a4bd3488dbfaeedf35ccba7aad712 \
@@ -1369,9 +1369,8 @@ scikit-learn==1.9.1 \
     --hash=sha256:e5d7b18a5b9dca241a74695f3275fa4c895a9dadc72b3d8df5fa9d1083c9b83e \
     --hash=sha256:ffbcbbbb44202fbe9bc64bced25a145759adb9ef010b3d37a8064958ac13df2a
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   sentence-transformers
-    #   vendi-score
 scipy==1.17.1 \
     --hash=sha256:010f4333c96c9bb1a4516269e33cb5917b08ef2166d5556ca2fd9f082a9e6ea0 \
     --hash=sha256:02ae3b274fde71c5e92ac4d54bc06c42d80e399fec704383dcd99b301df37458 \
@@ -1436,53 +1435,52 @@ scipy==1.17.1 \
     --hash=sha256:fcb310ddb270a06114bb64bbe53c94926b943f5b7f0842194d585c65eb4edd76
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   qr-llm-evals (pyproject.toml)
     #   scikit-learn
     #   sentence-transformers
-    #   vendi-score
 sentence-transformers==6.3.0 \
     --hash=sha256:a19acbf76a958817136ee4e89f90b483255d77f3dc9a7309814f7600592c450e \
     --hash=sha256:fb89d876edb6cb3a82b7a90f74bd7eb1118412ffabe56b249bd1884d35e705db
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   qr-llm-evals (pyproject.toml)
 setuptools==84.2.1 \
     --hash=sha256:3ff8b3b5492a0aa66960f4419365a86b84e013070d4313e4d4a6894f5d64d6bc \
     --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   torch
 shellingham==1.5.4 \
     --hash=sha256:7ecfff8f2fd72616f7481040475a65b2bf8af90a56c89140852d1120324e8686 \
     --hash=sha256:8dbca0739d487e5bd35ab3ca4b36e11c4078f3a234bfce294b0a0291363404de
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   typer
 six==1.17.0 \
     --hash=sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274 \
     --hash=sha256:ff70335d468e7eb6ec65b95b99d3a2836546063f63acc5171de367e834932a81
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   python-dateutil
 starlette==1.6.0 \
     --hash=sha256:a86dd39d14bb45f85a3d18525215a9ef0cfd1f192ac793220e72598c90335f0c \
     --hash=sha256:d4e3ac5e546444960c710297a3c9fc3f7ebae1b7e963f3d36173b49da535be9b
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   fastapi
 sympy==1.14.0 \
     --hash=sha256:d3d3fe8df1e5a0b42f0e7bdf50541697dbe7d23746e894990c030e2b05e72517 \
     --hash=sha256:e091cc3e99d2141a0ba2847328f5479b05d94a6635cb96148ccb3f34671bd8f5
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   torch
 threadpoolctl==3.8.0 \
     --hash=sha256:01080674ad7ac6182429c918a79de92da789bb448acc02fc0b620b1abd6b6137 \
     --hash=sha256:f1b49c82704d50f13ffae019c727b0fa4f6791a58f48f06a09c45face1be66da
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   scikit-learn
 tokenizers==0.23.3 \
     --hash=sha256:114e2b55ed177179d59f4ab98200a4471e11e78f9e4b5a922d146740f96fcf52 \
@@ -1510,14 +1508,14 @@ tokenizers==0.23.3 \
     --hash=sha256:ec82e80e65a862275b97c3d90b7a523df8d9519ee48aeb4e9625b2cc909274e0 \
     --hash=sha256:efa3d7318406b4d115dce61ad5061953f1f44b128e79c020ce4615d763e23b6e
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   sentence-transformers
     #   transformers
 tomlkit==0.15.3 \
     --hash=sha256:a83ce6de3b648e68dd9b50aabadad749ba823eb58b1d026f3c0a283c4767a9c1 \
     --hash=sha256:b3c3020ec1a4bd469d12e31fb4da938e7f6ba758cdbec3fd9047db63120eaf81
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   kernels
 torch==2.15.0+cpu \
     --hash=sha256:01bdc7d291e3f6b5c03cf72d8a1718a5012d9fad5f380e67b563b0a76592055a \
@@ -1550,7 +1548,7 @@ torch==2.15.0+cpu \
     --hash=sha256:f089c94912c955269a20e5fee6b6a371209b610849c9ece26e908a748d87a723 \
     --hash=sha256:fe17318e964a6eb4b1380fd6dcd5405264af3e54b10bce7abcce5fa701a3f049
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   qr-llm-evals (pyproject.toml)
     #   model-equality-testing
     #   sentence-transformers
@@ -1558,7 +1556,7 @@ tqdm==4.70.1 \
     --hash=sha256:c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73 \
     --hash=sha256:cefd0eca11b2a37a3aee776544d4f4ae913f02688135b5556b8788dfa474afc4
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   huggingface-hub
     #   sentence-transformers
     #   transformers
@@ -1566,28 +1564,28 @@ transformers==5.27.1 \
     --hash=sha256:856be8089a0902c0f5e4fdeadd1b45ce214d91b1a4ade4fb7ad99d262e4e0c4f \
     --hash=sha256:fa82934c056b7cbec8f5db14b2a9ed6ea80ca9e61594f35e434ce208ed5f3ca8
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   qr-llm-evals (pyproject.toml)
     #   sentence-transformers
 truststore==0.10.5 \
     --hash=sha256:30d36967ccaded5cbb38d602c433f53600036c79d502f4533a49b60a03bbefcd \
     --hash=sha256:9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   httpcore2
     #   httpx2
 typer==0.29.3 \
     --hash=sha256:1fd37275046faecc86caa2e0e313978c10db71533fc0fe1a48f4e03a60efc23c \
     --hash=sha256:8189a53bb9684dc551e0b61e71904b323214884f2eb14bfe71aa859ae980d10a
     # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   transformers
 typing-extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 \
     --hash=sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   anyio
     #   fastapi
     #   httpx2
@@ -1603,7 +1601,7 @@ typing-inspection==0.4.4 \
     --hash=sha256:65b8397ba37ccbce054456aaccddfc91e6e3083c92824df348d96ca832f3f147
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   fastapi
     #   pydantic
 uvicorn==0.52.4 \
@@ -1611,7 +1609,7 @@ uvicorn==0.52.4 \
     --hash=sha256:f86e41a149d7d05a9969337e3946a9c171c06a5d42680896daaba624aeac8da1
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   qr-llm-evals (pyproject.toml)
 uvloop==0.22.1 \
     --hash=sha256:017bd46f9e7b78e81606329d07141d3da446f8798c6baeec124260e22c262772 \
@@ -1665,13 +1663,8 @@ uvloop==0.22.1 \
     --hash=sha256:fe94b4564e865d968414598eea1a6de60adba0c040ba4ed05ac1300de402cd42
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   uvicorn
-vendi-score==0.0.3 \
-    --hash=sha256:7b133fd293d63038aea032b2933c68a7040991ee91d9b953fb6b1ede43526c53
-    # via
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
-    #   qr-llm-evals (pyproject.toml)
 watchfiles==1.2.0 \
     --hash=sha256:01859b11fd9fbca670f4d5da00fbac282cfea9bd67a2125d8b2833a3b5617ea9 \
     --hash=sha256:01ea8d66f0693b9b60a6541c8d10263091ca9a9060d242f3c1f3143f9aad2c98 \
@@ -1782,7 +1775,7 @@ watchfiles==1.2.0 \
     --hash=sha256:fff610d7bb2256a317bb1e96f0d7862c7aa8076733ee5df0fd41bbe76a24a4f4
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   uvicorn
 websockets==17.1 \
     --hash=sha256:0014eaff8ad5b3b43feda2279f9d34bf2eaae040720b9fbbb55944b10f40b14d \
@@ -1935,7 +1928,7 @@ websockets==17.1 \
     --hash=sha256:ff3e2ba7a9f0a110b0555452e9b5a03a34e11662544e01beea15f144b48ba7b7
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   uvicorn
 zstandard==0.25.0 \
     --hash=sha256:011d388c76b11a0c165374ce660ce2c8efa8e5d87f34996aa80f9c0816698b64 \
@@ -2039,5 +2032,5 @@ zstandard==0.25.0 \
     --hash=sha256:ffef5a74088f1e09947aecf91011136665152e0b4b359c42be3373897fb39b01
     # via
     #   -c requirements.lock
-    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpsjzwpqr1/together.lock
+    #   -c C:/Users/jfibi/AppData/Local/Temp/tmpt6f_k9vn/together.lock
     #   qr-llm-evals (pyproject.toml)

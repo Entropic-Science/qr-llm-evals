@@ -8,7 +8,6 @@ import json
 import shutil
 import tarfile
 import time
-from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -16,94 +15,90 @@ import pytest
 import yaml
 import zstandard
 
-from qr_llm_evals.api import create_app
-from qr_llm_evals.api.deps import sha256_hex
-from qr_llm_evals.cards import load_cards
-from qr_llm_evals.config import load_settings
-from qr_llm_evals.keys.verify import FileKeyVerifier
 from qr_llm_evals.models.schema import RETIREMENT_MESSAGE, StudyConfig, config_hash
-from qr_llm_evals.store import Run, Store
+from qr_llm_evals.runner.control import RunControlError
 from qr_llm_evals.store.bundle import (
     RETIRED_CONDITIONING_NOTE,
     UnreadableStudyError,
     load_frozen_study,
 )
+from results_helpers import ANALYSIS_WAIT_S, HOST_TOKEN, results_app, wait_complete
 
-FIXTURE = Path(__file__).parent / "fixtures" / "bundle_mini"
 REPO_ROOT = Path(__file__).resolve().parents[2]
-HOST_TOKEN = "host_test_token"
 
 
-def _narrative(request: httpx.Request) -> httpx.Response:
-    body = json.loads(request.content)
-    assert body["model"] == "qr-llm"
-    return httpx.Response(
-        200,
-        json={
-            "choices": [
-                {
-                    "message": {"role": "assistant", "content": "No numeric claims."},
-                    "finish_reason": "stop",
-                }
-            ],
-            "usage": {"prompt_tokens": 10, "completion_tokens": 3},
-        },
-    )
+async def test_a_paused_run_gets_a_partial_analysis_and_keeps_its_state(tmp_path: Path) -> None:
+    """``POST /runs/{id}/analyse`` took a complete run only. A paused run is now analysed as
+    partial: its own id, its state untouched, every file labelled, no model asked for prose."""
+    store, run, app = results_app(tmp_path, state="paused")
+    host = {"X-Host-Token": HOST_TOKEN}
+    async with app.router.lifespan_context(app):
+        live = app.state.qr.live_run(run.run_id)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            started = await client.post(f"/api/runs/{run.run_id}/analyse", headers=host)
+            assert started.status_code == 202, started.text
+            body = started.json()
+            assert body["partial"] is True and body["state"] == "paused"
+            analysis_id = body["analysis_id"]
+            assert analysis_id.startswith("p_")
+
+            base = f"/api/studies/{run.study_id}/analysis/{analysis_id}"
+            deadline = time.monotonic() + ANALYSIS_WAIT_S
+            while time.monotonic() < deadline and live.partial_analysis_running:
+                await asyncio.sleep(0.02)
+            assert not live.partial_analysis_running
+            index = await client.get(f"{base}/index", params={"run_id": run.run_id})
+            assert index.status_code == 200, index.text
+            # The run was never taken out of its state, so a crash could not leave it in another.
+            assert (await client.get(f"/api/runs/{run.run_id}")).json()["run"]["state"] == "paused"
+
+            manifest = index.json()["manifest"]
+            assert manifest["partial"]["run_state"] == "paused"
+            assert "Not a result of the study" in manifest["partial"]["note"]
+            assert "narrative" not in manifest  # no model wrote about it
+            table_name = index.json()["tables"][0]
+            table = await client.get(f"{base}/tables/{table_name}")
+            assert table.json()["partial"]["run_state"] == "paused"
+            # Computed again when the run has more replies, under the same name: never cached for good.
+            assert "immutable" not in table.headers["cache-control"]
+            narrative = await client.get(f"{base}/narrative.md")
+            assert narrative.text.startswith("# No narrative: this is a partial analysis")
+            study = (await client.get(f"/api/studies/{run.study_id}")).json()
+            assert study["analyses"][run.run_id] == [analysis_id]
+
+            # While one is computed, a second is refused and the run cannot be resumed under it.
+            assert live.begin_partial_analysis()
+            try:
+                again = await client.post(f"/api/runs/{run.run_id}/analyse", headers=host)
+                assert again.status_code == 409 and "already running" in again.text
+                with pytest.raises(RunControlError, match="a partial analysis of this run is"):
+                    live.resume(app.state.qr.orchestrator_factory)
+            finally:
+                live.end_partial_analysis()
+    del store
 
 
-def _setup(tmp_path: Path) -> tuple[Store, Run, object]:
-    settings = load_settings(
-        {
-            "QR_EVALS_ALLOW_KEY_LAUNCH": "1",
-            "QR_EVALS_DATA_DIR": str(tmp_path / "data"),
-            "QR_EVALS_KEYS_FILE": str(tmp_path / "keys.json"),
-            "QR_EVALS_VLLM_ORIGIN": "http://narrative",
-        }
-    )
-    Path(settings.keys_file).write_text("[]\n", encoding="utf-8")
-    study = StudyConfig.model_validate(
-        yaml.safe_load((REPO_ROOT / "studies" / "study1.yaml").read_text(encoding="utf-8"))
-    )
-    store = Store(settings.data_dir)
-    study_dir = store.freeze_study(study, "# Frozen preregistration\n")
-    shutil.copy2(FIXTURE / "prereg-plan.json", study_dir.path / "prereg-plan.json")
-    run = Run(
-        run_id="run_results",
-        study_id=study_dir.study_id,
-        kind="pilot",
-        state="complete",
-        created_at=datetime(2026, 9, 15, tzinfo=UTC),
-        key_name="test-key",
-        owner_id="usr_private",
-        host_token_hash=sha256_hex(HOST_TOKEN),
-        prereg_hash=study_dir.prereg_sha256.read_text(encoding="utf-8").split()[0],
-        config_hash=config_hash(study),
-        tier0_source="engine_log",
-    )
-    run_store = store.create_run(run)
-    shutil.copytree(FIXTURE / "runs" / "run_mini" / "arms", run_store.run_dir.arms_dir)
-    app = create_app(
-        settings,
-        store=store,
-        verifier=FileKeyVerifier(settings.keys_file),
-        cards=load_cards(),
-        analysis_transport=httpx.MockTransport(_narrative),
-    )
-    return store, run, app
-
-
-async def _wait_complete(client: httpx.AsyncClient, run_id: str) -> None:
-    deadline = time.monotonic() + 20
-    while time.monotonic() < deadline:
-        body = (await client.get(f"/api/runs/{run_id}")).json()
-        if body["run"]["state"] == "complete":
-            return
-        await asyncio.sleep(0.02)
-    raise AssertionError("analysis did not finish")
+async def test_a_run_that_is_going_or_never_started_is_not_analysed(tmp_path: Path) -> None:
+    _, run, app = results_app(tmp_path, state="paused")
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        live = app.state.qr.live_run(run.run_id)
+        for state in ("created", "running"):
+            live.set_state(state)
+            refused = await client.post(
+                f"/api/runs/{run.run_id}/analyse", headers={"X-Host-Token": HOST_TOKEN}
+            )
+            assert refused.status_code == 409, state
+            assert f"for a partial analysis (currently {state})" in refused.text
+            assert not live.partial_analysis_running
 
 
 async def test_analysis_results_bundle_and_withdrawal(tmp_path: Path) -> None:
-    store, run, app = _setup(tmp_path)
+    store, run, app = results_app(tmp_path)
     async with app.router.lifespan_context(app):
         live = app.state.qr.live_run(run.run_id)
         progress = live.bus.subscribe()
@@ -116,7 +111,7 @@ async def test_analysis_results_bundle_and_withdrawal(tmp_path: Path) -> None:
             )
             assert started.status_code == 202, started.text
             analysis_id = started.json()["analysis_id"]
-            await _wait_complete(client, run.run_id)
+            await wait_complete(client, run.run_id)
             assert any(event.type == "analysis.progress" for event in progress.drain())
 
             study = await client.get(f"/api/studies/{run.study_id}")
@@ -177,7 +172,8 @@ async def test_analysis_results_bundle_and_withdrawal(tmp_path: Path) -> None:
             with tarfile.open(fileobj=io.BytesIO(slim_bytes), mode="r:") as archive:
                 slim_names = archive.getnames()
             assert f"{run.study_id}/SLIM.md" in slim_names
-            assert not [n for n in slim_names if n.endswith(("tier0.jsonl", ".eval"))]
+            left_out = ("tier0.jsonl", "tier0.jsonl.zst", ".eval")
+            assert not [n for n in slim_names if n.endswith(left_out)]
             unknown = await client.get(f"/api/studies/{run.study_id}/bundle.tar.zst?parts=x")
             assert unknown.status_code == 400
             bundle = await client.get(f"/api/studies/{run.study_id}/bundle.tar.zst")
@@ -195,8 +191,11 @@ async def test_analysis_results_bundle_and_withdrawal(tmp_path: Path) -> None:
                 run_json = next(name for name in names if name.endswith("/run.json"))
                 exported = archive.extractfile(run_json)
                 assert exported is not None
-                assert b"usr_private" not in exported.read()
+                assert run.owner_id is not None
+                assert run.owner_id.encode() not in exported.read()
 
+            # An admin's withdrawal needs no approval (test_approvals.py holds that rule).
+            app.state.qr.accounts.set_admin(run.owner_id, True)
             withdrawn = await client.post(
                 f"/api/studies/{run.study_id}/withdraw",
                 json={"reason": "Host requested withdrawal."},
@@ -210,7 +209,7 @@ async def test_analysis_results_bundle_and_withdrawal(tmp_path: Path) -> None:
 
 
 async def test_analysis_selection_and_actual_provenance(tmp_path: Path) -> None:
-    store, run, app = _setup(tmp_path)
+    store, run, app = results_app(tmp_path)
     directory = store.run(run.study_id, run.run_id).run_dir
     output = directory.analysis_dir("a_same_plan")
     (output / "tables").mkdir(parents=True)
@@ -260,7 +259,7 @@ async def test_analysis_selection_and_actual_provenance(tmp_path: Path) -> None:
 
 async def test_a_study_frozen_with_a_resampled_arm_is_read_like_any_other(tmp_path: Path) -> None:
     """``prng_resample`` is a valid source: the frozen study validates and its rows keep their label."""
-    store, run, app = _setup(tmp_path)
+    store, run, app = results_app(tmp_path)
     study_dir = store.study(run.study_id)
     frozen = json.loads(study_dir.study_json.read_text(encoding="utf-8"))
     frozen["config"]["arms"].append(
@@ -313,7 +312,7 @@ async def test_a_study_stored_with_retired_hash_conditioning_is_listed_not_read(
     tmp_path: Path,
 ) -> None:
     """Requirements 5.14: one unreadable stored study does not break the pages; nothing moves."""
-    store, run, app = _setup(tmp_path)
+    store, run, app = results_app(tmp_path)
     # A second study, frozen and run before the retirement, with the old block written in place.
     old_config = yaml.safe_load((REPO_ROOT / "studies" / "study1.yaml").read_text(encoding="utf-8"))
     old_config["title"] = "A study from the hash era"
@@ -357,8 +356,148 @@ async def test_a_study_stored_with_retired_hash_conditioning_is_listed_not_read(
 def test_a_run_row_that_cannot_be_read_is_left_out_of_the_list(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    store, run, _app = _setup(tmp_path)
+    store, run, _app = results_app(tmp_path)
     rows = store.index.list_runs()
     bad = {**rows[0], "run_id": "run_unreadable", "kind": "retired"}
     monkeypatch.setattr(store.index, "list_runs", lambda **_kw: [*rows, bad])
     assert [r.run_id for r in store.list_runs()] == [run.run_id]
+
+
+# ── the report of a study's decision module ──────────────────────────────────
+
+
+async def test_the_analysis_of_a_study_with_a_decision_module_holds_its_report(
+    tmp_path: Path,
+) -> None:
+    """After the statistics the module's report is computed, stored beside the tables, listed
+    in the index and served; the bundle holds it."""
+    store, run, app = results_app(tmp_path, decision={"threshold": 0.05})
+    async with app.router.lifespan_context(app):
+        live = app.state.qr.live_run(run.run_id)
+        progress = live.bus.subscribe()
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            started = await client.post(
+                f"/api/runs/{run.run_id}/analyse", headers={"X-Host-Token": HOST_TOKEN}
+            )
+            assert started.status_code == 202, started.text
+            analysis_id = started.json()["analysis_id"]
+            await wait_complete(client, run.run_id)
+            stages = [
+                (event.data["stage"], event.data["status"])
+                for event in progress.drain()
+                if event.type == "analysis.progress"
+            ]
+            assert ("study_report", "running") in stages
+            assert ("study_report", "complete") in stages
+            # After the statistics and before the summary.
+            assert stages.index(("statistics", "complete")) < stages.index(
+                ("study_report", "running")
+            )
+            assert stages.index(("study_report", "complete")) < stages.index(
+                ("narrative", "running")
+            )
+
+            base = f"/api/studies/{run.study_id}/analysis/{analysis_id}"
+            index = (await client.get(f"{base}/index", params={"run_id": run.run_id})).json()
+            report = index["study_report"]
+            assert report["status"] == "complete" and report["module"] == "fake_decision"
+            assert report["title"] == "A fake decision" and report["summary"] == "summary.md"
+            assert report["files"] == ["numbers.json", "summary.md"]
+            assert report["figures"] == ["one"] and report["partial"] is None
+            # The module's files are not the harness's tables or figures.
+            assert "numbers" not in index["tables"] and "one" not in index["figures"]
+
+            summary = await client.get(f"{base}/study-report/summary.md")
+            assert summary.status_code == 200 and "# A fake decision" in summary.text
+            assert summary.headers["content-type"].startswith("text/markdown")
+            numbers = (await client.get(f"{base}/study-report/numbers.json")).json()
+            assert numbers["threshold"] == 0.05 and numbers["tables"] == index["tables"]
+            figure = await client.get(f"{base}/study-report/figures/one.svg")
+            assert figure.status_code == 200
+            assert figure.headers["content-type"].startswith("image/svg+xml")
+            # Only what the record lists is served: not the record, no other file, no path.
+            for name in ("report.json", "plan.json", "ghost.md", "summary.txt", "..%2Fplan.json"):
+                assert (await client.get(f"{base}/study-report/{name}")).status_code == 404, name
+            assert (await client.get(f"{base}/study-report/figures/two.svg")).status_code == 404
+
+            archive = await client.get(f"/api/studies/{run.study_id}/bundle.tar.zst")
+            assert archive.status_code == 200
+    raw = zstandard.ZstdDecompressor().decompressobj().decompress(archive.content)
+    with tarfile.open(fileobj=io.BytesIO(raw)) as tar:
+        members = tar.getnames()
+    stored = f"{run.study_id}/runs/{run.run_id}/analysis/{analysis_id}/study_report"
+    for name in ("report.json", "summary.md", "numbers.json", "figures/one.svg"):
+        assert f"{stored}/{name}" in members, name
+    del store
+
+
+async def test_a_decision_report_that_fails_leaves_the_analysis_standing(tmp_path: Path) -> None:
+    store, run, app = results_app(tmp_path, decision={"fail": "the constants do not fit"})
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        started = await client.post(
+            f"/api/runs/{run.run_id}/analyse", headers={"X-Host-Token": HOST_TOKEN}
+        )
+        analysis_id = started.json()["analysis_id"]
+        await wait_complete(client, run.run_id)
+        base = f"/api/studies/{run.study_id}/analysis/{analysis_id}"
+        index = (await client.get(f"{base}/index", params={"run_id": run.run_id})).json()
+        assert index["tables"] and index["manifest"]["narrative"]["published"] is True
+        report = index["study_report"]
+        assert report["status"] == "failed" and "the constants do not fit" in report["reason"]
+        assert report["files"] == [] and report["figures"] == []
+        assert (await client.get(f"{base}/study-report/summary.md")).status_code == 404
+    del store
+
+
+async def test_the_decision_report_of_a_partial_analysis_is_marked(tmp_path: Path) -> None:
+    store, run, app = results_app(tmp_path, state="paused", decision={"threshold": 0.05})
+    async with app.router.lifespan_context(app):
+        live = app.state.qr.live_run(run.run_id)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            started = await client.post(
+                f"/api/runs/{run.run_id}/analyse", headers={"X-Host-Token": HOST_TOKEN}
+            )
+            analysis_id = started.json()["analysis_id"]
+            deadline = time.monotonic() + ANALYSIS_WAIT_S
+            while time.monotonic() < deadline and live.partial_analysis_running:
+                await asyncio.sleep(0.02)
+            assert not live.partial_analysis_running
+            base = f"/api/studies/{run.study_id}/analysis/{analysis_id}"
+            index = (await client.get(f"{base}/index", params={"run_id": run.run_id})).json()
+            report = index["study_report"]
+            assert report["status"] == "complete"
+            assert report["partial"]["run_state"] == "paused"
+            assert "Not a result of the study" in report["partial"]["note"]
+            summary = await client.get(f"{base}/study-report/summary.md")
+            assert summary.text.startswith("Not a result: the run is paused.")
+            # Computed again when the run has more replies: never cached for good.
+            assert "immutable" not in summary.headers["cache-control"]
+    del store
+
+
+async def test_a_study_without_a_decision_module_has_no_report(tmp_path: Path) -> None:
+    store, run, app = results_app(tmp_path)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        started = await client.post(
+            f"/api/runs/{run.run_id}/analyse", headers={"X-Host-Token": HOST_TOKEN}
+        )
+        analysis_id = started.json()["analysis_id"]
+        await wait_complete(client, run.run_id)
+        base = f"/api/studies/{run.study_id}/analysis/{analysis_id}"
+        index = (await client.get(f"{base}/index", params={"run_id": run.run_id})).json()
+        assert index["study_report"] is None
+        assert (await client.get(f"{base}/study-report/summary.md")).status_code == 404
+        study = (await client.get(f"/api/studies/{run.study_id}")).json()
+        assert study["registration"] is False
+        assert (await client.get(f"/api/studies/{run.study_id}/registration.md")).status_code == 404
+    del store

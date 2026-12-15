@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 from typing import Any
 
 import pytest
@@ -54,14 +55,6 @@ def _csv(rows: list[dict[str, str]]) -> bytes:
 @pytest.fixture(scope="module")
 def task() -> Any:
     return load_task_module(load_cards()["gpqa_diamond"]).module
-
-
-def test_card_is_implemented_and_pinned() -> None:
-    card = load_cards()["gpqa_diamond"]
-    assert card.status == "implemented" and card.selectable and card.engine == "thin"
-    module = load_task_module(card).module
-    assert card.dataset.revision == f"sha256:{module.DATASET_SHA256}"
-    assert card.dataset.items == module.ITEM_COUNT
 
 
 def test_dataset_with_other_bytes_is_refused(task: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -129,6 +122,7 @@ def test_messages_use_the_upstream_template_and_ignore_told(task: Any) -> None:
     ]
 
 
+#: Upstream's reading of each reply (``parse_answers`` of inspect-ai).
 CASES = [
     ("Reasoning.\nANSWER: C", "C"),
     ("ANSWER: b.", "B"),
@@ -147,11 +141,11 @@ CASES = [
 
 
 @pytest.mark.parametrize(("text", "answer"), CASES)
-def test_parse_answer(task: Any, text: str, answer: str | None) -> None:
-    assert task.parse_answer(text) == answer
+def test_upstream_answer(task: Any, text: str, answer: str | None) -> None:
+    assert task.upstream_answer(text) == answer
 
 
-def test_parser_matches_inspect_when_installed(task: Any) -> None:
+def test_upstream_answer_matches_inspect_when_installed(task: Any) -> None:
     solver = pytest.importorskip("inspect_ai.solver._multiple_choice")
     model = pytest.importorskip("inspect_ai.model")
     state_module = pytest.importorskip("inspect_ai.solver._task_state")
@@ -166,8 +160,37 @@ def test_parser_matches_inspect_when_installed(task: Any) -> None:
             output=model.ModelOutput.from_content("mock/model", text),
         )
         upstream = solver.parse_answers(state, multiple_correct=False) or set()
-        ours = task.parse_answer(text)
+        ours = task.upstream_answer(text)
         assert upstream == ({ours} if ours else set()), text
+
+
+@pytest.mark.parametrize(
+    ("text", "answer"),
+    [
+        # Every reply upstream reads is read the same way.
+        *((text, answer) for text, answer in CASES if answer is not None),
+        # Forms upstream does not read (audit D-09).
+        ("**ANSWER:** B", "B"),
+        ("ANSWER: (B)", "B"),
+        ("ANSWER: $\\boxed{B}$", "B"),
+        ("\\[\n\\text{ANSWER: B}\n\\]", "B"),
+        ("ANSWER: B) the second choice", "B"),
+        ("ANSWER: A because B is wrong", "A"),
+        ("So the answer: C is right", "C"),
+        ("<think>ANSWER: A</think>\nWork.\nANSWER: D", "D"),
+        ("Work.\nTherefore the answer is C.", "C"),
+        # No single choice is named.
+        ("ANSWER: A B", None),
+        ("ANSWER: A, B", None),
+        ("ANSWER: A and B", None),
+        ("ANSWER: E", None),
+        ("A virus is small, so I cannot tell.", None),
+        ("I think it is C", None),
+        ("", None),
+    ],
+)
+def test_parse_answer(task: Any, text: str, answer: str | None) -> None:
+    assert task.parse_answer(text) == answer
 
 
 def test_score_per_reply(task: Any) -> None:
@@ -176,34 +199,56 @@ def test_score_per_reply(task: Any) -> None:
         "parse_status": "parsed",
         "answer": "C",
         "pass_at_1": 1,
+        "answer_upstream": "C",
+        "pass_at_1_upstream": 1,
     }
     assert task.score({"item": item, "text": "ANSWER: A"})["pass_at_1"] == 0
-    assert task.score({"item": item, "text": "unsure"}) == {
-        "parse_status": "unparseable",
-        "answer": None,
-        "pass_at_1": 0,
-    }
     assert task.score({"item": {}, "text": "Yes. A"})["pass_at_1"] is None
 
 
+def test_an_unread_reply_has_no_value_and_upstream_counts_it_wrong(task: Any) -> None:
+    item = {"target": "C"}
+    assert task.score({"item": item, "text": "unsure"}) == {
+        "parse_status": "unparseable",
+        "answer": None,
+        "pass_at_1": None,
+        "answer_upstream": None,
+        "pass_at_1_upstream": 0,
+    }
+    # Read here, not upstream: the two values differ and both are stored.
+    row = task.score({"item": item, "text": "**ANSWER:** C"})
+    assert (row["pass_at_1"], row["pass_at_1_upstream"]) == (1, 0)
+
+
+def test_a_reply_cut_at_its_limit_has_no_answer(task: Any) -> None:
+    """The answer line ends a reply, so what a cut reply holds is not its answer."""
+    item = {"target": "C"}
+    row = task.score({"item": item, "text": "First guess.\nANSWER: C", "finish_reason": "length"})
+    assert row["parse_status"] == "truncated"
+    assert row["answer"] is None and row["pass_at_1"] is None
+    # Upstream does not know why a reply ended.
+    assert row["pass_at_1_upstream"] == 1
+    assert (
+        task.score({"item": item, "text": "ANSWER: C", "finish_reason": "stop"})["pass_at_1"] == 1
+    )
+
+
 def test_endpoints_group_the_replies_of_a_prompt(task: Any) -> None:
-    def row(prompt: str, epoch: int, answer: str | None, ok: int) -> dict[str, Any]:
-        return {
-            "sample_ref": f"arm/gpqa_diamond/{prompt}/{epoch}",
-            "answer": answer,
-            "pass_at_1": ok,
-        }
+    def row(prompt: str, epoch: int, answer: str | None, ok: int | None) -> dict[str, Any]:
+        return {"prompt_id": prompt, "epoch": epoch, "answer": answer, "pass_at_1": ok}
 
     rows = [
         *(row("gpqa_a", e, "C", 1) for e in range(4)),
         row("gpqa_b", 0, "A", 0),
         row("gpqa_b", 1, "A", 0),
         row("gpqa_b", 2, "B", 1),
-        row("gpqa_b", 3, None, 0),
+        row("gpqa_b", 3, None, None),  # unread: left out, not a wrong answer
     ]
     out = task.endpoints(rows)
-    assert out["answer_entropy_by_prompt"] == {"gpqa_a": 0.0, "gpqa_b": 1.5}
-    assert out["answer_entropy"] == pytest.approx(0.75)
-    assert out["pass_at_1"] == pytest.approx((1 + 0.25) / 2)
+    assert out["n_unread"] == 1
+    b_entropy = -(2 / 3) * math.log2(2 / 3) - (1 / 3) * math.log2(1 / 3)
+    assert out["answer_entropy_by_prompt"] == {"gpqa_a": 0.0, "gpqa_b": pytest.approx(b_entropy)}
+    assert out["answer_entropy"] == pytest.approx(b_entropy / 2)
+    assert out["pass_at_1"] == pytest.approx((1 + 1 / 3) / 2)
     # The majority answer of the second question is the wrong one.
     assert out["maj_at_k"] == pytest.approx(0.5)

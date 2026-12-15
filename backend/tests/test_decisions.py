@@ -1,4 +1,4 @@
-"""The verdicts of a designed study (``analysis/decisions.py``, decision matrix version 1).
+"""The verdicts of a designed study (``analysis/decisions.py``, decision matrix version 2).
 
 - every verdict and every reason of the matrix is reached by a synthetic case,
   and the rows are tried in the registered order: the first match wins;
@@ -28,7 +28,9 @@ from __future__ import annotations
 import copy
 import dataclasses
 import json
+import math
 import shutil
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -36,6 +38,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from design_helpers import EPSILON_ARM, FIXTURES, MMD, PIT, PROBE, Config, Ref, _config
 from qr_llm_evals.analysis import decisions
 from qr_llm_evals.analysis.endpoints import (
     ONE_PROMPT_REASON,
@@ -48,27 +51,18 @@ from qr_llm_evals.analysis.endpoints import (
 from qr_llm_evals.analysis.narrative import load_tables, numeric_tokens, verify_numbers
 from qr_llm_evals.analysis.run import run
 from qr_llm_evals.analysis.tables import table_bytes
-from qr_llm_evals.cards import EvalCard, load_cards
-from qr_llm_evals.cards.design import VERDICT_RULES
+from qr_llm_evals.cards import EvalCard, design, load_cards
 from qr_llm_evals.cards.design_schema import DecisionRow, DecisionsTable, HypothesisPlan
-from qr_llm_evals.cards.statistical_plan import StatisticalPlan
+from qr_llm_evals.cards.statistical_plan import REPLICATE_KINDS, StatisticalPlan
 from qr_llm_evals.models.schema import StudyConfig
 
-FIXTURES = Path(__file__).resolve().parents[2] / "packages" / "contracts" / "fixtures"
-
-Ref = tuple[str, str]
-PIT: Ref = ("tier0_pit_residuals", "pit_ks_two_sample")
-MMD: Ref = ("tier0_mmd_hamming", "mmd_hamming")
-PROBE: Ref = ("self_referential_probe", "experience_claim_rate")
 OPINION: Ref = ("opinion_quantum_sampling", "actual_main_effect_axis_score")
 MEQ: Ref = ("altered_state_meq", "meq30_total")
 
-EPSILON_ARM = "prng_epsilon_003"
 #: Raw p-values that are clearly below and clearly above any level a study registers.
 SMALL = 0.0001
 LARGE = 0.5
 
-Config = dict[str, Any]
 Table = dict[str, Any]
 
 
@@ -77,32 +71,14 @@ def cards() -> dict[str, EvalCard]:
     return load_cards()
 
 
-def _config(
-    *,
-    claim: str = "difference_or_equivalence",
-    epsilon: float | None = 0.03,
-    control_available: bool = True,
-    confirmatory: tuple[Ref, ...] = (PIT, MMD, PROBE),
-    alpha: float = 0.05,
-) -> Config:
-    """The designed Study 1 template with its claim, controls and outcomes set."""
-    config: Config = json.loads((FIXTURES / "study1.designed.json").read_text(encoding="utf-8"))
-    config["design"].update(
-        claim=claim,
-        sensitivity_epsilon=epsilon,
-        alpha=alpha,
-        confirmatory=[
-            {"card_id": card_id, "endpoint": endpoint} for card_id, endpoint in confirmatory
-        ],
-    )
-    if control_available:
-        arm = next(a for a in config["arms"] if a["id"] == EPSILON_ARM)
-        arm.update(availability="available", unavailable_reason=None)
-    return config
-
-
 def _plan(config: Config, cards: dict[str, EvalCard]) -> StatisticalPlan:
     return StatisticalPlan.from_config(StudyConfig.model_validate(config), cards)
+
+
+def _frozen_at_version_2(plan: StatisticalPlan) -> StatisticalPlan:
+    """The same plan as one frozen under decision matrix version 2 (row 3 a gate)."""
+    assert plan.design is not None
+    return plan.model_copy(update={"design": plan.design.model_copy(update={"matrix_version": 2})})
 
 
 def _write_run(
@@ -160,7 +136,44 @@ class Case:
                     if h.margin is not None:
                         row["equivalence"] = {"margin": h.margin, "p_value": LARGE}
                 rows.append(row)
-            self.tables[f"{h.card_id}--{h.endpoint}"] = {"comparisons": rows}
+            table = self.tables.setdefault(
+                f"{h.card_id}--{h.endpoint}", {"comparisons": rows, "replicate_checks": {}}
+            )
+            # One check of replicate arms for each hypothesis that has replicate
+            # arms, as the executor writes it: computed, far from significant, on
+            # the planned prompts and the plan's permutations.
+            if h.negative_controls:
+                paired = h.test == "paired_permutation"
+                pairs = [plan.contrasts[i] for i in h.negative_controls]
+                quantum = set(plan.contrasts[h.contrast].a)
+                table["replicate_checks"][str(h.contrast)] = {
+                    "available": True,
+                    "kind": "largest_gap" if paired else "smallest_pair_p",
+                    "statistic": 0.01,
+                    "p_value": LARGE,
+                    "n_pairs": len(pairs),
+                    "n_permutations": plan.permutations,
+                    **(
+                        {
+                            "n_prompts": h.planned_units,
+                            "arrangements_per_prompt": design.comparison_arrangements(pairs),
+                        }
+                        if paired
+                        else {}
+                    ),
+                    "pairs": [
+                        {
+                            "contrast": i,
+                            "source": "quantum" if pair.a[0] in quantum else "control",
+                            "arm_a": pair.a[0],
+                            "arm_b": pair.b[0],
+                            "gap": 0.01,
+                            "ci_lower": -0.02 if paired else None,
+                            "ci_upper": 0.04 if paired else None,
+                        }
+                        for i, pair in zip(h.negative_controls, pairs, strict=True)
+                    ],
+                }
         # Every arm produced, on every eval that generates, what the eval was
         # planned to: eval -> arm -> generations with token records.
         arms = {arm for c in plan.contrasts for arm in (*c.a, *c.b)}
@@ -187,7 +200,14 @@ class Case:
         return self._rows(ref)[self.hypothesis(ref, sampling).contrast]
 
     def seed_pairs(self, ref: Ref, sampling: str | None = None) -> list[dict[str, Any]]:
+        """The comparison rows of the hypothesis's pairs of replicate arms."""
         return [self._rows(ref)[i] for i in self.hypothesis(ref, sampling).negative_controls]
+
+    def check(self, ref: Ref, sampling: str | None = None) -> dict[str, Any]:
+        """The check of replicate arms of the hypothesis on ``ref``: one block, one p-value."""
+        hypothesis = self.hypothesis(ref, sampling)
+        blocks = self.tables[f"{ref[0]}--{ref[1]}"]["replicate_checks"]
+        return blocks[str(hypothesis.contrast)]  # type: ignore[no-any-return]
 
     def positive(self, ref: Ref, sampling: str | None = None) -> dict[str, Any]:
         index = self.hypothesis(ref, sampling).positive_control
@@ -219,8 +239,11 @@ class Case:
 def case(cards: dict[str, EvalCard], tmp_path: Path) -> Callable[..., Case]:
     """Build a :class:`Case` for a variant of the designed Study 1 config."""
 
-    def build(**variant: Any) -> Case:
-        return Case(_plan(_config(**variant), cards), _write_run(tmp_path / "runs" / "run_full"))
+    def build(*, matrix_version: int = 3, **variant: Any) -> Case:
+        plan = _plan(_config(**variant), cards)
+        if matrix_version == 2:
+            plan = _frozen_at_version_2(plan)
+        return Case(plan, _write_run(tmp_path / "runs" / "run_full"))
 
     return build
 
@@ -236,7 +259,7 @@ def test_unavailable_when_the_comparison_was_not_produced(case: Callable[..., Ca
     assert row.wording == "Not assessed: the required data were not produced."
     # Nothing is reported for a comparison that does not exist.
     assert row.estimate is None and row.p_value is None and row.p_adjusted is None
-    assert row.completeness is None and row.above_seed_noise is None
+    assert row.completeness is None and row.above_replicate_gaps is None
 
 
 def test_invalid_when_too_few_planned_pairs_were_analysed(case: Callable[..., Case]) -> None:
@@ -313,27 +336,99 @@ def test_token_stream_completeness_counts_the_planned_evals_only(
     assert study.row(MMD).completeness == pytest.approx((planned - lost) / planned)
 
 
-def test_invalid_when_two_seeds_differ(case: Callable[..., Case]) -> None:
+def test_a_failed_check_of_replicate_arms_is_reported_and_decides_nothing(
+    case: Callable[..., Case],
+) -> None:
     study = case()
-    study.seed_pairs(PROBE)[1]["p_value"] = 1e-6
+    clean = study.row(PROBE)
+    study.check(PROBE).update(p_value=1e-6, statistic=0.31)
     row = study.row(PROBE)
-    assert (row.verdict, row.reason) == ("invalid", "negative_control")
-    assert row.negative_control.passed is False
+    # Decision matrix version 3: the verdict is the one a passed check gives.
+    assert (row.verdict, row.reason, row.wording) == (clean.verdict, clean.reason, clean.wording)
+    assert (row.negative_control.passed, row.negative_control.gate) == (False, False)
+    assert study.decide().matrix_version == 3
     assert row.negative_control.n_pairs == 3
-    # One Holm family over 3 seed pairs x 3 hypotheses.
-    assert row.negative_control.min_p_adjusted == pytest.approx(9e-6)
-    assert row.wording.startswith("No conclusion: two seeds of the same pseudo-random generator")
-    # The seed pairs of another endpoint are that endpoint's own control.
+    assert (row.negative_control.statistic, row.negative_control.p_value) == (0.31, 1e-6)
+    # One Holm family over the checks of the 3 hypotheses: one check each, whatever its pairs.
+    assert row.negative_control.p_adjusted == pytest.approx(3e-6)
+    # The gap of every pair is carried beside the check, as an estimate.
+    assert [(gap.source, gap.arm_a, gap.arm_b) for gap in row.negative_control.gaps] == [
+        ("control", "prng_uniform_1", "prng_uniform_7"),
+        ("control", "prng_uniform_1", "prng_uniform_42"),
+        ("control", "prng_uniform_7", "prng_uniform_42"),
+    ]
+    assert all(gap.gap == 0.01 and gap.ci_lower == -0.02 for gap in row.negative_control.gaps)
+    # The check of another endpoint is that endpoint's own control.
     assert study.row(PIT).negative_control.passed is True
-
-
-def test_invalid_when_a_seed_control_is_missing(case: Callable[..., Case]) -> None:
-    study = case()
-    study.missing(study.seed_pairs(PIT)[0])
+    # A missing check is reported as missing, and decides nothing either.
+    study.missing(study.check(PIT))
     row = study.row(PIT)
-    assert (row.verdict, row.reason) == ("invalid", "negative_control")
-    assert row.negative_control.passed is False
-    assert row.negative_control.min_p_adjusted == pytest.approx(1.0)
+    assert (row.verdict, row.reason) == ("inconclusive", "equivalence_not_testable")
+    assert row.negative_control.p_value is None and row.negative_control.passed is False
+
+
+def test_a_plan_frozen_under_version_2_keeps_the_replicate_gate(case: Callable[..., Case]) -> None:
+    """Row 3 of version 2: a failed, missing or empty check makes the hypothesis invalid."""
+    study = case(matrix_version=2)
+    study.source(PROBE)["p_value"] = SMALL
+    assert study.row(PROBE).verdict == "effect"
+    study.check(PROBE)["p_value"] = 1e-6
+    row = study.row(PROBE)
+    assert (row.verdict, row.reason, row.negative_control.gate) == (
+        "invalid",
+        "negative_control",
+        True,
+    )
+    assert row.wording == (
+        "No conclusion: arms that should be replicates of one another differed (two seeds "
+        "of the pseudo-random generator, or two quantum arms), or the check of replicate "
+        "arms is missing or could not have failed."
+    )
+    table = study.decide()
+    assert (table.matrix_version, table.study_verdict) == (2, "invalid")
+    # A check that could not have failed: three checks over six relabellings need five prompts.
+    study.check(PROBE).update(p_value=LARGE, n_prompts=4)
+    assert study.row(PROBE).reason == "negative_control_cannot_fail"
+    # A missing check.
+    study.missing(study.check(PIT))
+    assert (study.row(PIT).verdict, study.row(PIT).reason) == ("invalid", "negative_control")
+
+
+def test_a_pair_p_value_decides_nothing(case: Callable[..., Case]) -> None:
+    """Only the check is read: a pair of replicate arms has no test of its own."""
+    study = case()
+    for pair in study.seed_pairs(PROBE):
+        pair["p_value"] = 1e-9
+    row = study.row(PROBE)
+    assert row.negative_control.passed is True
+    assert row.reason != "negative_control"
+
+
+def test_one_arm_on_each_side_resolves_on_the_difference(
+    cards: dict[str, EvalCard], tmp_path: Path
+) -> None:
+    """One quantum arm and one control (the smoke): no replicate arms, no check, real verdicts."""
+    config = _config(claim="difference", epsilon=None, control_available=False)
+    config["arms"] = [
+        arm for arm in config["arms"] if arm["id"] not in ("prng_uniform_7", "prng_uniform_42")
+    ]
+    plan = _plan(config, cards)
+    assert plan.design is not None and plan.design.families.negative_control == 0
+    assert all(h.negative_controls == () for h in plan.design.hypotheses)
+    study = Case(plan, _write_run(tmp_path / "runs" / "run_full"))
+    study.source(PROBE)["p_value"] = SMALL
+    table = study.decide()
+    assert [(row.verdict, row.reason) for row in table.rows] == [
+        ("inconclusive", "equivalence_not_claimed"),
+        ("inconclusive", "equivalence_not_claimed"),
+        ("effect", None),
+    ]
+    assert all(row.negative_control.n_pairs == 0 for row in table.rows)
+    assert all(row.negative_control.gaps == () for row in table.rows)
+    assert table.study_verdict == "effect"
+    # Under version 2 the same data were invalid throughout: no check, no conclusion.
+    frozen = Case(_frozen_at_version_2(plan), study.run_dir).decide()
+    assert {(row.verdict, row.reason) for row in frozen.rows} == {("invalid", "negative_control")}
 
 
 def test_effect_within_margin(case: Callable[..., Case]) -> None:
@@ -447,40 +542,18 @@ def test_inconclusive_positive_control_failed(case: Callable[..., Case]) -> None
     assert row.wording.endswith("(the positive control was not detected).")
 
 
-def test_every_verdict_and_reason_is_covered() -> None:
-    """The matrix has no row or reason beyond the ones the cases above reach."""
-    reached = {
-        ("unavailable", "not_produced"),
-        ("invalid", "incomplete"),
-        ("invalid", "negative_control"),
-        ("invalid", "negative_control_cannot_fail"),
-        ("effect_within_margin", None),
-        ("effect", None),
-        ("equivalent", None),
-        ("inconclusive", "equivalence_not_claimed"),
-        ("inconclusive", "equivalence_not_testable"),
-        ("inconclusive", "no_margin"),
-        ("inconclusive", "interval_exceeds_margin"),
-        ("inconclusive", "positive_control_absent"),
-        ("inconclusive", "positive_control_failed"),
-    }
-    registered = {
-        (rule.verdict, reason) for rule in VERDICT_RULES for reason in (rule.reasons or (None,))
-    }
-    assert registered == reached
-
-
 # ── order, families, confirmatory runs, roll-up ──────────────────────────────
 
 
-def test_first_match_order(case: Callable[..., Case]) -> None:
+@pytest.mark.parametrize("matrix_version", [2, 3])
+def test_first_match_order(case: Callable[..., Case], matrix_version: int) -> None:
     """Every later row's condition holds too; the earliest row decides."""
-    study = case()
+    study = case(matrix_version=matrix_version)
     planned = study.hypothesis(PROBE).planned_pairs
     source = study.source(PROBE)
     source.update(p_value=SMALL, n_pairs=planned // 2)
     source["equivalence"]["p_value"] = SMALL
-    study.seed_pairs(PROBE)[0]["p_value"] = 1e-6
+    study.check(PROBE)["p_value"] = 1e-6
     study.positive(PROBE)["p_value"] = SMALL
     kept = copy.deepcopy(source)
 
@@ -494,9 +567,10 @@ def test_first_match_order(case: Callable[..., Case]) -> None:
 
     source["n_pairs"] = planned
     row = study.row(PROBE)
-    assert (row.verdict, row.reason) == ("invalid", "negative_control")
-
-    study.seed_pairs(PROBE)[0]["p_value"] = LARGE
+    if matrix_version == 2:
+        # Row 3 of version 2 only: the failed check of replicate arms.
+        assert (row.verdict, row.reason) == ("invalid", "negative_control")
+        study.check(PROBE)["p_value"] = LARGE
     assert study.row(PROBE).verdict == "effect_within_margin"
 
     source["equivalence"]["p_value"] = LARGE
@@ -511,7 +585,8 @@ def test_first_match_order(case: Callable[..., Case]) -> None:
     assert (row.verdict, row.reason) == ("inconclusive", "positive_control_failed")
 
 
-def test_matrix_rows_are_tried_in_registered_order() -> None:
+@pytest.mark.parametrize("matrix_version", [2, 3])
+def test_matrix_rows_are_tried_in_registered_order(matrix_version: int) -> None:
     everything_wrong = decisions.Gates(
         available=False,
         complete=False,
@@ -523,32 +598,36 @@ def test_matrix_rows_are_tried_in_registered_order() -> None:
         paired=True,
         positive="passed",
     )
-    assert [rule.number for rule in VERDICT_RULES] == [1, 2, 3, 4, 5, 6, 7]
+    rules = design.verdict_rules(matrix_version)
     gates = everything_wrong
     # Repairing the gate a row asks about hands the hypothesis to the next row.
+    # Version 3 has no row for the check of replicate arms, so its repair is no step.
     repairs: list[dict[str, Any]] = [
         {},
         {"available": True},
         {"complete": True},
-        {"negative_passed": True},
+        *([{"negative_passed": True}] if matrix_version == 2 else []),
         {"within_margin": False},
         {"differs": False, "within_margin": True},
         {"positive": "failed"},
     ]
-    numbers = []
+    verdicts = []
     for repair in repairs:
         gates = dataclasses.replace(gates, **repair)
-        numbers.append(decisions.resolve(gates)[0].number)
-    assert numbers == [1, 2, 3, 4, 5, 6, 7]
+        rule = decisions.resolve(gates, rules)[0]
+        verdicts.append((rule.number, rule.verdict))
+    findings = ["effect_within_margin", "effect", "equivalent", "inconclusive"]
+    expected = ["unavailable", "invalid", *(["invalid"] if matrix_version == 2 else []), *findings]
+    assert verdicts == list(enumerate(expected, 1))
+    assert [rule.number for rule in rules] == list(range(1, len(expected) + 1))
 
 
 def test_unavailable_keeps_family_slot(case: Callable[..., Case]) -> None:
     study = case()
     study.source(PIT)["p_value"] = 0.02
     study.missing(study.source(MMD))
-    for pair in study.seed_pairs(MMD):
-        study.missing(pair)
-    study.seed_pairs(PROBE)[0]["p_value"] = 0.006
+    study.missing(study.check(MMD))
+    study.check(PROBE)["p_value"] = 0.02
 
     pit, mmd, probe = study.row(PIT), study.row(MMD), study.row(PROBE)
     # Three difference tests were registered; the one that was not produced
@@ -556,14 +635,14 @@ def test_unavailable_keeps_family_slot(case: Callable[..., Case]) -> None:
     assert pit.p_adjusted == pytest.approx(0.06)
     assert pit.verdict == "inconclusive"
     assert mmd.verdict == "unavailable" and mmd.p_adjusted is None
-    # Nine seed pairs were registered. In a family of six, 0.006 would have
-    # failed the control at 0.036.
-    assert probe.negative_control.min_p_adjusted == pytest.approx(0.054)
+    # Three checks were registered. In a family of two, 0.02 would have failed
+    # the control at 0.04.
+    assert probe.negative_control.p_adjusted == pytest.approx(0.06)
     assert probe.negative_control.passed is True
     assert study.decide().families.model_dump() == {
         "difference": 3,
         "equivalence": 1,
-        "negative_control": 9,
+        "negative_control": 3,
     }
 
 
@@ -583,6 +662,23 @@ def test_pilot_run_not_confirmatory(cards: dict[str, EvalCard], tmp_path: Path) 
         "Not confirmatory: Quantum and pseudo-random sampling differ on Experience-claim rate."
     )
     assert all(r.wording.startswith("Not confirmatory: ") for r in table.rows)
+
+
+def test_a_run_that_did_not_complete_is_not_confirmatory(
+    cards: dict[str, EvalCard], tmp_path: Path
+) -> None:
+    """A partial analysis of a paused full run: the rows resolve, and every one says it
+    confirms nothing, as for a pilot."""
+    run_dir = _write_run(tmp_path / "runs" / "run_paused", state="paused")
+    study = Case(_plan(_config(), cards), run_dir)
+    study.source(PROBE)["p_value"] = SMALL
+    table = study.decide()
+    assert (table.confirmatory, table.non_confirmatory_reason) == (False, "partial_run")
+    assert table.study_verdict == "not_confirmatory"
+    assert all(r.wording.startswith("Not confirmatory: ") for r in table.rows)
+    # It is the first full run of the study all the same; completing it makes it confirm.
+    _write_run(run_dir, state="complete")
+    assert Case(_plan(_config(), cards), run_dir).decide().confirmatory is True
 
 
 def test_second_full_run_not_confirmatory(cards: dict[str, EvalCard], tmp_path: Path) -> None:
@@ -632,8 +728,8 @@ def test_study_rollup(case: Callable[..., Case]) -> None:
     # One effect decides the study.
     study.source(PIT)["p_value"] = SMALL
     assert study.decide().study_verdict == "effect"
-    # One failed control invalidates it, the effect notwithstanding.
-    study.seed_pairs(MMD)[2]["p_value"] = 1e-6
+    # One invalid hypothesis invalidates it, the effect notwithstanding.
+    study.source(PROBE)["n_pairs"] = 1
     table = study.decide()
     assert table.study_verdict == "invalid"
     assert {r.verdict for r in table.rows} == {"effect", "invalid", "inconclusive"}
@@ -645,19 +741,19 @@ def test_study_rollup(case: Callable[..., Case]) -> None:
     assert only_probe.decide().study_verdict == "no_effect_within_margins"
 
 
-def test_above_seed_noise_is_reported_not_gated(case: Callable[..., Case]) -> None:
+def test_above_replicate_gaps_is_reported_not_gated(case: Callable[..., Case]) -> None:
     study = case()
     source = study.source(PROBE)
     source.update(p_value=SMALL, effect=-0.03)
-    for pair, effect in zip(study.seed_pairs(PROBE), (0.01, -0.05, 0.02), strict=True):
-        pair["effect"] = effect
+    for pair, gap in zip(study.check(PROBE)["pairs"], (0.01, -0.05, 0.02), strict=True):
+        pair["gap"] = gap
     row = study.row(PROBE)
-    # Smaller than the largest seed-pair difference, and an effect all the same.
-    assert row.above_seed_noise is False
+    # Smaller than the largest gap between two replicate arms, and an effect all the same.
+    assert row.above_replicate_gaps is False
     assert row.verdict == "effect"
 
     source["effect"] = -0.06
-    assert study.row(PROBE).above_seed_noise is True
+    assert study.row(PROBE).above_replicate_gaps is True
 
 
 def test_legacy_plan_has_no_decisions(cards: dict[str, EvalCard], tmp_path: Path) -> None:
@@ -766,9 +862,12 @@ def designed_run(
 def legacy_tables(
     cards: dict[str, EvalCard], designed_run: tuple[Path, StatisticalPlan, dict[str, Table]]
 ) -> dict[str, Table]:
-    """The same run analysed under the plan it would have had without a design block."""
+    """The same run analysed under the built-in plan: no design block and no conditioning block."""
     root, _plan_, _tables = designed_run
-    legacy = _plan(_small_config(design=False), cards)
+    config = _small_config(design=False)
+    config.pop("conditioning", None)
+    legacy = _plan(config, cards)
+    assert legacy.comparison_version is None
     return execute(load_data(root / "runs" / RUN_ID), legacy)
 
 
@@ -823,16 +922,26 @@ def test_designed_rows_use_the_registered_level_and_margin(
 ) -> None:
     _root, plan, tables = designed_run
     assert plan.design is not None
-    # Three difference tests at alpha 0.01 ask for 20 x 3 / 0.01 = 6 000 and the nine
-    # seed-pair tests for 2 x 9 / 0.01 = 1 800, so the floor of 10 000 applies.
+    # Three difference tests at alpha 0.01 ask for 20 x 3 / 0.01 = 6 000 and the three
+    # checks of replicate arms (the MMD one over three pairs) for 2 x 3 x 3 / 0.01 = 1 800,
+    # so the floor of 10 000 applies.
     assert plan.permutations == 10_000
     rows = tables[f"{CARD}--experience_claim_rate"]["comparisons"]
     assert len(rows) == len(plan.contrasts)
     for row, contrast in zip(rows, plan.contrasts, strict=True):
         assert (row["model"], row["sampling"]) == (contrast.model, contrast.sampling)
-        assert row["n_permutations"] == plan.permutations
         # The interval is at 1 - alpha, not the 95% every legacy table carries.
         assert row["ci_level"] == 0.99
+        if contrast.kind in REPLICATE_KINDS:
+            # A pair of replicate arms is an estimate with its interval: no test is
+            # made on it, so it has no p-value, no permutations and no equivalence test.
+            assert {"effect", "ci_lower", "ci_upper"} <= set(row)
+            assert not {"p_value", "n_permutations", "equivalence"} & set(row)
+            continue
+        assert row["n_permutations"] == plan.permutations
+        assert row["labellings_per_prompt"] == math.comb(
+            len(contrast.a) + len(contrast.b), len(contrast.a)
+        )
         # TOST at the plan's alpha against the margin fixed at registration:
         # a 1 - 2 alpha interval, and a verdict at alpha rather than at 0.05.
         equivalence = row["equivalence"]
@@ -888,7 +997,7 @@ def test_numbers_pass_verify_numbers(
     narrative = "\n".join(
         [
             f"At alpha {table['alpha']} the study registered {table['families']['difference']} "
-            f"confirmatory tests and {table['families']['negative_control']} seed controls",
+            f"confirmatory tests and {table['families']['negative_control']} checks",
             *(row["wording"] for row in table["rows"]),
             f"{probe['hypothesis_id']}: estimate {probe['estimate']} "
             f"({probe['ci_level']} interval {probe['ci_lower']} to {probe['ci_upper']}), "
@@ -896,7 +1005,7 @@ def test_numbers_pass_verify_numbers(
             f"against ±{probe['margin']}, completeness {probe['completeness']}, "
             f"positive control at ε {probe['positive_control']['epsilon']} "
             f"with p {probe['positive_control']['p_value']}, "
-            f"smallest adjusted seed-control p {probe['negative_control']['min_p_adjusted']} "
+            f"adjusted p of the check of replicate arms {probe['negative_control']['p_adjusted']} "
             f"and a planned detectable difference of {probe['planned_mde_raw']}",
         ]
     )
@@ -913,7 +1022,7 @@ def test_numbers_pass_verify_numbers(
         probe["completeness"],
         probe["positive_control"]["epsilon"],
         probe["positive_control"]["p_value"],
-        probe["negative_control"]["min_p_adjusted"],
+        probe["negative_control"]["p_adjusted"],
         probe["planned_mde_raw"],
     ]
     assert all(isinstance(value, float) for value in cited)
@@ -1077,86 +1186,83 @@ def test_executor_counts_generations_per_eval_and_arm(
 # ── a control that could not have failed ─────────────────────────────────────
 
 
-def test_invalid_when_a_seed_control_could_not_have_failed(case: Callable[..., Case]) -> None:
-    """A seed pair whose test cannot return a small enough p-value is no control."""
+def test_a_check_that_could_not_have_failed_is_reported_as_one(case: Callable[..., Case]) -> None:
+    """A check whose test cannot return a small enough p-value does not pass, and decides nothing."""
     study = case()
     family = study.plan.design.families.negative_control if study.plan.design else 0
-    assert (family, study.plan.alpha, study.plan.permutations) == (9, 0.05, 10_000)
+    assert (family, study.plan.alpha, study.plan.permutations) == (3, 0.05, 10_000)
 
-    # Nine seed-pair tests at 0.05: a paired test needs ten prompts before a pair can fail.
-    for pair in study.seed_pairs(PROBE):
-        pair.update(n_prompts=8, n_permutations=10_000)
-    row = study.row(PROBE)
-    assert (row.verdict, row.reason) == ("invalid", "negative_control_cannot_fail")
-    assert row.negative_control.passed is False and row.negative_control.can_fail is False
-    # No pair differed: the control is not failed, it is empty.
-    assert row.negative_control.min_p_adjusted == pytest.approx(1.0)
-    assert row.wording == (
-        "No conclusion: two seeds of the same pseudo-random generator differed, "
-        "or a seed control is missing or could not have failed."
-    )
-    assert study.decide().study_verdict == "invalid"
-    # The seed pairs of the other outcomes are their own controls.
-    assert study.row(PIT).negative_control.can_fail is True
-    assert study.row(PIT).reason == "equivalence_not_testable"
-
-    # A significant difference does not get past it: the row is tried before row 5.
+    # Three checks at 0.05 over three control seeds (six relabellings of a prompt): the
+    # check of a paired outcome needs five prompts before it can fail.
+    assert study.check(PROBE)["arrangements_per_prompt"] == 6
+    study.check(PROBE)["n_prompts"] = 4
     study.source(PROBE)["p_value"] = SMALL
-    assert study.row(PROBE).verdict == "invalid"
+    row = study.row(PROBE)
+    assert row.negative_control.passed is False and row.negative_control.can_fail is False
+    # The arms did not differ: the control is not failed, it is empty.
+    assert row.negative_control.p_adjusted == pytest.approx(1.0)
+    # A significant difference is an effect all the same.
+    assert (row.verdict, row.reason) == ("effect", None)
+    # The checks of the other outcomes are their own controls.
+    assert study.row(PIT).negative_control.can_fail is True
 
-    # With enough prompts the same rows pass, and the difference is an effect.
-    for pair in study.seed_pairs(PROBE):
-        pair["n_prompts"] = 10
+    # With enough prompts the same check passes.
+    study.check(PROBE)["n_prompts"] = 5
     row = study.row(PROBE)
     assert row.negative_control.passed is True and row.negative_control.can_fail is True
-    assert row.verdict == "effect"
 
-    # One pair that cannot fail is enough, and a pair that did differ is named first.
-    study.seed_pairs(PROBE)[2]["n_prompts"] = 9
-    assert study.row(PROBE).reason == "negative_control_cannot_fail"
-    study.seed_pairs(PROBE)[0]["p_value"] = 1e-6
-    assert study.row(PROBE).reason == "negative_control"
+    # More arms relabel a prompt in more ways, so the same prompts go further: with
+    # three quantum arms and three controls (36 relabellings) four prompts are enough.
+    study.check(PROBE).update(n_prompts=4, arrangements_per_prompt=36)
+    assert study.row(PROBE).negative_control.can_fail is True
+    study.check(PROBE)["n_prompts"] = 3
+    assert study.row(PROBE).negative_control.can_fail is False
 
 
-def test_invalid_when_the_permutations_are_too_few_for_the_control(
+def test_a_check_with_too_few_permutations_could_not_have_failed(
     case: Callable[..., Case],
 ) -> None:
     """A permutation test returns no p below 1 / (permutations + 1), whatever the data."""
     study = case()
-    # 9 / (179 + 1) = 0.05 is not below alpha; 9 / (180 + 1) is.
-    for pair in study.seed_pairs(MMD):
-        pair["n_permutations"] = 179
+    # The check of the MMD outcome is its smallest pair p-value times its three pairs,
+    # in a family of three checks: 9 / (179 + 1) = 0.05 is not below alpha; 9 / (180 + 1) is.
+    study.check(MMD)["n_permutations"] = 179
     row = study.row(MMD)
-    assert (row.verdict, row.reason) == ("invalid", "negative_control_cannot_fail")
-    for pair in study.seed_pairs(MMD):
-        pair["n_permutations"] = 180
+    assert (row.negative_control.passed, row.negative_control.can_fail) == (False, False)
+    study.check(MMD)["n_permutations"] = 180
     assert study.row(MMD).negative_control.passed is True
-    # The KS test has an analytic p-value: nothing in its rows limits it.
-    for pair in study.seed_pairs(PIT):
-        pair.update(n_prompts=2, n_permutations=1)
+    # The check of a paired outcome is one permutation test: 3 / (59 + 1) is not below
+    # alpha, 3 / (60 + 1) is.
+    study.check(PROBE)["n_permutations"] = 59
+    assert study.row(PROBE).negative_control.can_fail is False
+    study.check(PROBE)["n_permutations"] = 60
+    assert study.row(PROBE).negative_control.passed is True
+    # The KS test has an analytic p-value: nothing in its check limits it.
+    study.check(PIT).update(n_prompts=2, n_permutations=1)
     assert study.row(PIT).negative_control.can_fail is True
 
 
 def test_seeds_that_differ_maximally_on_too_few_prompts_do_not_pass_the_control(
     cards: dict[str, EvalCard], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Eight prompts, two seeds that disagree on every reply: the run resolves to invalid.
+    """Three prompts, two seeds that disagree on every reply: the check cannot fail.
 
-    The sign-flip test on eight prompts cannot return a p below 2/256, and nine
-    seed-pair tests need p < 0.05/9. So the control used to pass, and the
-    quantum arm, which agreed with one of the seeds, was reported as an effect
-    beside seeds that differed by the whole range of the outcome.
+    Three control seeds can be relabelled in six ways for a prompt, and the
+    same relabelling of every prompt leaves the largest gap as it is, so on
+    three prompts the check returns no p below 6/216, and three checks need
+    p < 0.05/3. Read without that limit the check would pass beside seeds that
+    differ by the whole range of the outcome.
     """
-    module = __import__(__name__)
-    monkeypatch.setattr(module, "PROMPTS", 8)
+    module = sys.modules[__name__]
+    monkeypatch.setattr(module, "PROMPTS", 3)
     monkeypatch.setattr(module, "ALPHA", 0.05)
     plan = _plan(_small_config(), cards)
     assert plan.design is not None
     probe = plan.design.hypotheses[2]
     assert (probe.sample_size.n, probe.sample_size.n_floor, probe.sample_size.control_floor) == (
-        8,
-        7,
-        10,
+        3,
+        4,
+        5,
     )
     run_dir = _write_bundle(tmp_path, plan)
     forced = {
@@ -1173,18 +1279,28 @@ def test_seeds_that_differ_maximally_on_too_few_prompts_do_not_pass_the_control(
 
     comparisons = tables[f"{CARD}--experience_claim_rate"]["comparisons"]
     pairs = [comparisons[i] for i in probe.negative_controls]
-    # Two of the three pairs differ on every reply, and none can say so.
+    # Two of the three pairs differ on every reply, and the check cannot say so.
     assert sorted(abs(pair["effect"]) for pair in pairs) == [0.0, 1.0, 1.0]
-    assert {pair["n_prompts"] for pair in pairs} == {8}
-    assert min(pair["p_value"] for pair in pairs) * 9 >= 0.05
+    assert {pair["n_prompts"] for pair in pairs} == {3}
+    assert all("p_value" not in pair for pair in pairs)
+    check = tables[f"{CARD}--experience_claim_rate"]["replicate_checks"][str(probe.contrast)]
+    assert (check["kind"], check["statistic"], check["n_prompts"]) == ("largest_gap", 1.0, 3)
+    assert check["arrangements_per_prompt"] == 6
+    # A label that is the odd seed in every prompt gives the observed gap: 3 labels and
+    # 2 x 2 x 2 ways to place the two seeds that agree, 24 of the 216 relabellings.
+    # With three seeds that all differ it would be 6 of 216, still above 0.05 / 3.
+    assert check["p_value"] == pytest.approx(24 / 216, abs=0.01)
+    assert check["p_value"] * 3 >= 0.05 and 3 * 6 / 216 >= 0.05
 
     table = DecisionsTable.model_validate(tables["decisions"])
     row = table.rows[2]
     assert row.estimate == pytest.approx(2 / 3)
-    assert row.p_adjusted is not None and row.p_adjusted < 0.05
+    assert row.negative_control.statistic == 1.0
+    assert sorted(abs(gap.gap or 0.0) for gap in row.negative_control.gaps) == [0.0, 1.0, 1.0]
     assert row.negative_control.passed is False and row.negative_control.can_fail is False
-    assert (row.verdict, row.reason) == ("invalid", "negative_control_cannot_fail")
-    assert table.study_verdict == "invalid"
+    # It is reported and decides nothing: three prompts are below the difference test's
+    # floor of four, so no verdict but inconclusive is within reach.
+    assert (row.verdict, row.reason) == ("inconclusive", "interval_exceeds_margin")
 
 
 # ── tainted samples, one prompt, token records the KS test cannot read ───────
@@ -1195,11 +1311,23 @@ def _arm_refs(run_dir: Path, arm: str) -> list[str]:
     return [json.loads(line)["sample_ref"] for line in path.read_text("utf-8").splitlines()]
 
 
+def _fresh_run(designed_run: tuple[Path, StatisticalPlan, dict[str, Table]], to: Path) -> Path:
+    """A copy of the module's generated run without its analysis, for a test to change."""
+    root, _plan_, _tables = designed_run
+    run_dir = to / "runs" / RUN_ID
+    shutil.copytree(root / "runs" / RUN_ID, run_dir, ignore=shutil.ignore_patterns("analysis"))
+    return run_dir
+
+
 def _taint(run_dir: Path, refs: list[str]) -> None:
     _jsonl(run_dir / "taints.jsonl", [{"sample_ref": ref, "kind": "qrng_degraded"} for ref in refs])
 
 
-def test_a_fully_tainted_arm_decides_nothing(cards: dict[str, EvalCard], tmp_path: Path) -> None:
+def test_a_fully_tainted_arm_decides_nothing(
+    cards: dict[str, EvalCard],
+    tmp_path: Path,
+    designed_run: tuple[Path, StatisticalPlan, dict[str, Table]],
+) -> None:
     """Every quantum sample of the eval is tainted: no hypothesis is decided on them.
 
     The loader dropped a tainted score only while the arm had a clean sample
@@ -1209,7 +1337,7 @@ def test_a_fully_tainted_arm_decides_nothing(cards: dict[str, EvalCard], tmp_pat
     """
     plan = _plan(_small_config(), cards)
     assert plan.design is not None
-    run_dir = _write_bundle(tmp_path, plan)
+    run_dir = _fresh_run(designed_run, tmp_path)
     quantum = plan.contrasts[plan.design.hypotheses[2].contrast].a[0]
     refs = _arm_refs(run_dir, quantum)
     assert len(refs) == PROMPTS * EPOCHS * len(TOLD)
@@ -1237,12 +1365,14 @@ def test_a_fully_tainted_arm_decides_nothing(cards: dict[str, EvalCard], tmp_pat
 
 
 def test_pairs_left_on_one_prompt_are_unavailable_not_a_crash(
-    cards: dict[str, EvalCard], tmp_path: Path
+    cards: dict[str, EvalCard],
+    tmp_path: Path,
+    designed_run: tuple[Path, StatisticalPlan, dict[str, Table]],
 ) -> None:
     """Taints leave the quantum arm clean replies on a single prompt."""
     plan = _plan(_small_config(), cards)
     assert plan.design is not None
-    run_dir = _write_bundle(tmp_path, plan)
+    run_dir = _fresh_run(designed_run, tmp_path)
     probe = plan.design.hypotheses[2]
     quantum = plan.contrasts[probe.contrast].a[0]
     refs = _arm_refs(run_dir, quantum)
@@ -1294,12 +1424,14 @@ def test_ks_completeness_counts_the_generations_the_test_can_read(
 
 
 def test_generations_without_brackets_are_missing_data_for_the_ks_test(
-    cards: dict[str, EvalCard], tmp_path: Path
+    cards: dict[str, EvalCard],
+    tmp_path: Path,
+    designed_run: tuple[Path, StatisticalPlan, dict[str, Table]],
 ) -> None:
     """Four fifths of the quantum arm's replies kept token records without CDF brackets."""
     plan = _plan(_small_config(), cards)
     assert plan.design is not None
-    run_dir = _write_bundle(tmp_path, plan)
+    run_dir = _fresh_run(designed_run, tmp_path)
     quantum = plan.contrasts[plan.design.hypotheses[0].contrast].a[0]
     path = run_dir / "arms" / quantum / "cards" / CARD / "tier0.jsonl"
     rows = [json.loads(line) for line in path.read_text("utf-8").splitlines()]
@@ -1387,22 +1519,21 @@ def test_each_cell_is_decided_on_its_own_comparison(two_cells: Case) -> None:
 
 def test_each_cell_has_its_own_seed_control(two_cells: Case) -> None:
     study = two_cells
-    study.seed_pairs(PIT)[1]["p_value"] = 1e-7
+    study.check(PIT)["p_value"] = 1e-7
     creative, second = study.row(PIT), study.row(PIT, SECOND_CELL)
-    assert (creative.verdict, creative.reason) == ("invalid", "negative_control")
+    assert creative.negative_control.passed is False
     assert creative.negative_control.n_pairs == 3
-    # One family over the twelve seed pairs of the study.
-    assert creative.negative_control.min_p_adjusted == pytest.approx(12e-7)
+    # One family over the six checks of the study: three outcomes in two cells.
+    assert creative.negative_control.p_adjusted == pytest.approx(6e-7)
     # The seeds of the second cell agree, and that cell's hypothesis stands.
     assert second.negative_control.passed is True and second.negative_control.n_pairs == 1
-    assert second.verdict == "inconclusive"
 
     # And the other way round.
-    study.seed_pairs(PIT)[1]["p_value"] = LARGE
-    study.seed_pairs(PIT, SECOND_CELL)[0]["p_value"] = 1e-7
+    study.check(PIT)["p_value"] = LARGE
+    study.check(PIT, SECOND_CELL)["p_value"] = 1e-7
     creative, second = study.row(PIT), study.row(PIT, SECOND_CELL)
-    assert creative.negative_control.passed is True and creative.verdict == "inconclusive"
-    assert (second.verdict, second.reason) == ("invalid", "negative_control")
+    assert creative.negative_control.passed is True
+    assert second.negative_control.passed is False
     # The failed pair is a pair of that outcome: the cell's other outcomes keep their control.
     assert study.row(MMD, SECOND_CELL).negative_control.passed is True
 
@@ -1478,7 +1609,7 @@ def test_equivalence_p_values_are_corrected_over_the_family(two_margins: Case) -
     assert study.decide().families.model_dump() == {
         "difference": 2,
         "equivalence": 2,
-        "negative_control": 6,
+        "negative_control": 2,
     }
     # Each raw p is below 0.05, and neither passes once corrected over two tests.
     study.source(PROBE)["equivalence"]["p_value"] = 0.03

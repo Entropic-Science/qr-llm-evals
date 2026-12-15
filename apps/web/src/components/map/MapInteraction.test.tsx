@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { useRef } from "react";
 import { afterEach, vi } from "vitest";
 import { api } from "../../lib/api";
-import { studyOneTemplate, type WizardStudyConfig } from "../../lib/config-store";
+import { studyTemplate, type WizardStudyConfig } from "../../lib/config-store";
 import { lineage, visible } from "../../lib/map/graph";
 import { layoutGraph } from "../../lib/map/layout";
 import { buildNotes, layoutNotes } from "../../lib/map/notes";
@@ -48,7 +48,7 @@ function Shell() {
   </div>;
 }
 
-function renderMap(config: WizardStudyConfig = studyOneTemplate()) {
+function renderMap(config: WizardStudyConfig = studyTemplate()) {
   storeDraft(config);
   return render(<StudyProvider steps={STEPS}><Shell /></StudyProvider>);
 }
@@ -146,14 +146,14 @@ describe("study map: the popover of a node", () => {
     expect(document.activeElement).toBe(prompts);
     expect(sheet.querySelector(".map-sheet__problems")).toBeNull();
 
-    fireEvent.change(prompts, { target: { value: "6" } });
-    expect(storedDraft().cards?.find((selection) => selection.card_id === "self_referential_probe")?.overrides?.items).toBe(6);
+    fireEvent.change(prompts, { target: { value: "3" } });
+    expect(storedDraft().cards?.find((selection) => selection.card_id === "self_referential_probe")?.overrides?.items).toBe(3);
     expect(nodeEl(PROBE)).toHaveClass("is-insufficient", "has-error");
     expect(chip(PROBE, "cards.self_referential_probe.items")).toHaveClass("rec--insufficient");
     expect(chip(PROBE, "cards.self_referential_probe.items")).toHaveTextContent("↓");
     const problem = sheet.querySelector(".map-sheet__problem[data-code='design.below_floor']")!;
     expect(problem).toHaveTextContent("Blocks launch");
-    expect(said()).toMatch(/^Prompts: 6 prompts\. Too few prompts\./);
+    expect(said()).toMatch(/^Prompts: 3 prompts\. Too few prompts\./);
 
     fireEvent.click(within(problem as HTMLElement).getByRole("button", { name: "Use recommended" }));
     expect(storedDraft().cards?.find((selection) => selection.card_id === "self_referential_probe")?.overrides?.items ?? null).toBeNull();
@@ -232,7 +232,7 @@ describe("study map: the popover of a node", () => {
     renderMap();
     fireEvent.click(title("family"));
     const sheet = popover()!;
-    const { graph } = build(studyOneTemplate());
+    const { graph } = build(studyTemplate());
     const box = layoutGraph(graph).boxes["family"]!;
     expect(world().contains(sheet)).toBe(true);
     expect(sheet).toHaveAttribute("data-side", "below");
@@ -328,7 +328,7 @@ describe("study map: after a jump from a popover", () => {
     await jumpToH3();
     // The jump itself: the test is on screen, at reading size.
     const at = camera();
-    const box = layoutGraph(build(studyOneTemplate()).graph, new Set([PROBE]))!.boxes["test:H3"]!;
+    const box = layoutGraph(build(studyTemplate()).graph, new Set([PROBE]))!.boxes["test:H3"]!;
     expect(at.k).toBeGreaterThanOrEqual(1);
     expect(at.x + box.x * at.k).toBeGreaterThanOrEqual(0);
     expect(at.x + (box.x + box.w) * at.k).toBeLessThanOrEqual(VIEW.w);
@@ -386,23 +386,23 @@ describe("study map: a popover whose node an edit takes away", () => {
 
   it("is closed properly when the edit removes its node from the study", () => {
     renderMap();
-    fireEvent.click(nodeEl("group:tier4")!.querySelector<HTMLButtonElement>("button[aria-label^='Details of']")!);
-    expect(popover()).toHaveAttribute("data-sheet", "group:tier4");
-    expect(window.location.search).toBe("?open=group%3Atier4");
+    fireEvent.click(nodeEl("group:awareness")!.querySelector<HTMLButtonElement>("button[aria-label^='Details of']")!);
+    expect(popover()).toHaveAttribute("data-sheet", "group:awareness");
+    expect(window.location.search).toBe("?open=group%3Aawareness");
     // Evals are unticked in the tier's own checklist until the study has few enough for the tiers not to be grouped.
     let unticked = 0;
     while (popover() !== null && unticked < 20) {
-      const ticked = [...popover()!.querySelectorAll<HTMLInputElement>("section[aria-label='Tier 4'] input[type=checkbox]")].filter((box) => box.checked && !box.disabled);
+      const ticked = [...popover()!.querySelectorAll<HTMLInputElement>("section[aria-label='Awareness and self-report'] input[type=checkbox]")].filter((box) => box.checked && !box.disabled);
       if (ticked.length === 0) break;
       act(() => ticked[0]!.focus());
       fireEvent.click(ticked[0]!);
       unticked += 1;
     }
-    expect(nodeEl("group:tier4")).toBeNull();
+    expect(nodeEl("group:awareness")).toBeNull();
     expect(popover()).toBeNull();
     // Nothing is left open unseen: the address is clean, it is said, and the focus is on a node of the map.
     expect(window.location.search).toBe("");
-    expect(said()).toBe("The details of Tier 4 were closed: it is no longer part of the study.");
+    expect(said()).toBe("The details of Awareness and self-report were closed: it is no longer part of the study.");
     expect(document.activeElement).not.toBe(document.body);
     expect(document.activeElement).toHaveClass("map-node__title");
     expect(document.activeElement!.closest<HTMLElement>(".map-node")!.dataset.station).toBe("prompts");
@@ -455,7 +455,7 @@ describe("study map: a popover whose node an edit takes away", () => {
 describe("study map: marginal notes", () => {
   it("pencils the settings that are no node of their own beside their station or node, with their state", () => {
     renderMap();
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     const { graph, problems, recs } = build(config);
     const notes = buildNotes(graph, config, recs, problems);
     const boxes = layoutNotes(notes, layoutGraph(graph));
@@ -508,7 +508,7 @@ describe("study map: marginal notes", () => {
     expect(people).not.toHaveClass("has-error");
     // The error is gone from the study's node; its warnings stay. (The count was pinned at one before the setup
     // gained warnings about the pre-registration.)
-    const left = build({ ...studyOneTemplate(), contact: "lab@example.org" }).problems.filter((problem) => problem.nodeId === "study");
+    const left = build({ ...studyTemplate(), contact: "lab@example.org" }).problems.filter((problem) => problem.nodeId === "study");
     expect(left.every((problem) => problem.severity === "warning")).toBe(true);
     expect(left.length).toBeGreaterThanOrEqual(1);
     expect(nodeEl("study")!.querySelector(".map-node__problems")).toHaveTextContent(`!${left.length}`);
@@ -555,7 +555,7 @@ describe("study map: marginal notes", () => {
 describe("study map: lineage", () => {
   it("lights everything upstream and downstream of the node under the pointer and quiets the rest", () => {
     renderMap();
-    const { graph } = build(studyOneTemplate());
+    const { graph } = build(studyTemplate());
     const drawn = visible(graph, NONE, "design");
     const line = lineage(drawn, "test:H3");
     expect(world()).not.toHaveClass("has-lineage");
@@ -644,12 +644,13 @@ describe("study map: lineage", () => {
     expect(rule("equivalent")).toHaveTextContent("Equivalent: unreachable");
     expect(rule("equivalent")).toHaveTextContent("The study registered no equivalence claim.");
     expect(rule("equivalent")).toHaveTextContent("The claim includes equivalence, a margin is registered, pE < alpha, and the positive control was detected.");
-    expect(rule("invalid")).toHaveTextContent("Returned when one of these holds: Fewer than 90% of the planned pairs were analysed. Or: A seed-vs-seed control");
+    // Under decision matrix 3 the check of replicate arms makes nothing invalid.
+    expect(rule("invalid")).toHaveTextContent("InvalidReturned when: Fewer than 90% of the planned pairs were analysed.");
     // A press on a stamp opens the verdict, which has every rule.
     fireEvent.click(stamps[0]!.querySelector("button")!);
     expect(popover()).toHaveAttribute("data-sheet", "verdict:H3");
 
-    const { graph } = build(studyOneTemplate());
+    const { graph } = build(studyTemplate());
     const note = nodeEl("family")!.querySelector(".map-node__note")!;
     expect(note).toHaveTextContent(graph.nodes.find((node) => node.id === "family")!.describes);
     expect(note).toHaveAttribute("aria-hidden", "true");
@@ -662,7 +663,7 @@ describe("study map: the pointer", () => {
     renderMap();
     frames.draw();
     frames.request.mockClear();
-    const { graph, problems, recs } = build(studyOneTemplate());
+    const { graph, problems, recs } = build(studyTemplate());
     const layout = layoutGraph(graph);
     const box = layout.boxes[DECK]!;
     const leaning = () => [...world().querySelectorAll<HTMLElement>(".map-node, .map-marginal")].filter((element) => element.style.getPropertyValue("--near-x") !== "");
@@ -687,7 +688,7 @@ describe("study map: the pointer", () => {
     expect(frames.request).toHaveBeenCalledTimes(1);
 
     // A note shies the other way.
-    const notes = layoutNotes(buildNotes(graph, studyOneTemplate(), recs, problems), layout);
+    const notes = layoutNotes(buildNotes(graph, studyTemplate(), recs, problems), layout);
     const noteBox = notes["note:people"]!;
     fireEvent.pointerMove(viewport(), { ...onScreen({ x: noteBox.x + noteBox.w + 30, y: noteBox.y + noteBox.h / 2 }), pointerType: "mouse" });
     frames.draw();
@@ -707,7 +708,7 @@ describe("study map: the pointer", () => {
     renderMap();
     frames.draw();
     frames.request.mockClear();
-    const box = layoutGraph(build(studyOneTemplate()).graph).boxes[DECK]!;
+    const box = layoutGraph(build(studyTemplate()).graph).boxes[DECK]!;
     fireEvent.pointerMove(viewport(), { ...onScreen({ x: box.x + box.w + 30, y: box.y + box.h / 2 }), pointerType: "touch" });
     frames.draw();
     expect(frames.request).not.toHaveBeenCalled();
@@ -727,7 +728,7 @@ describe("study map: the pointer", () => {
     expect(onViewport).toContain("wheel");
     expect(onViewport).not.toContain("pointermove");
     expect(onViewport).not.toContain("pointerleave");
-    const box = layoutGraph(build(studyOneTemplate()).graph).boxes[DECK]!;
+    const box = layoutGraph(build(studyTemplate()).graph).boxes[DECK]!;
     fireEvent.pointerMove(viewport(), { ...onScreen({ x: box.x + box.w + 30, y: box.y + box.h / 2 }), pointerType: "mouse" });
     frames.draw();
     expect(frames.request).not.toHaveBeenCalled();
@@ -783,16 +784,18 @@ describe("study map: the outline", () => {
 
   it("leaves a list the reader unfolded as it is when an entry in it is closed", () => {
     stubMedia((query) => query.includes("max-width: 760px"));
-    renderMap();
+    // One more eval of its category makes the awareness list long enough to start folded.
+    const template = studyTemplate();
+    renderMap({ ...template, cards: [...template.cards, { card_id: "psychobench" }] });
     const entry = (id: string) => document.querySelector<HTMLElement>(`.map-outline__node[data-node="${id}"]`)!;
     const toggle = (id: string) => entry(id).querySelector<HTMLButtonElement>(":scope > .map-outline__row .map-outline__toggle")!;
-    const fold = () => entry("group:tier4").querySelector<HTMLDetailsElement>(":scope > details.map-outline__fold")!;
+    const fold = () => entry("group:awareness").querySelector<HTMLDetailsElement>(":scope > details.map-outline__fold")!;
     /** Folds or unfolds a list as a press on its summary does. */
     const set = (details: HTMLDetailsElement, open: boolean) => act(() => { details.open = open; fireEvent(details, new Event("toggle")); });
     const inside = "card:introspection_scales";
 
     // A long list starts folded.
-    expect(fold().querySelector("summary")).toHaveTextContent(/^\d+ parts of Tier 4$/);
+    expect(fold().querySelector("summary")).toHaveTextContent(/^\d+ parts of Awareness and self-report$/);
     expect(fold().open).toBe(false);
     set(fold(), true);
     fireEvent.click(toggle(inside));
@@ -826,7 +829,7 @@ describe("study map: the outline", () => {
 
   it("says nothing of verdicts in the outline of a study on the fixed Study 1 plan", () => {
     stubMedia((query) => query.includes("max-width: 760px"));
-    renderMap({ ...studyOneTemplate(), design: null });
+    renderMap({ ...studyTemplate(), design: null });
     const aside = document.querySelector<HTMLDetailsElement>(".map-outline__station[data-station='measures'] > details.map-outline__fold")!;
     expect(aside.querySelector("summary")).toHaveTextContent(/^\d+ more$/);
     expect(document.querySelector(".map-outline")!.textContent).not.toMatch(/without a verdict|for exploration|· exploratory/);

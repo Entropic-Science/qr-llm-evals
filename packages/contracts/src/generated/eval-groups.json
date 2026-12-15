@@ -1,0 +1,93 @@
+{
+  "groups": [
+    {
+      "id": "token_stream",
+      "label": "Token stream",
+      "description": "Measured on the tokens every eval generates; no prompts of their own."
+    },
+    {
+      "id": "capabilities",
+      "label": "Capabilities",
+      "description": "Questions with a right answer: mathematics, science, instructions, calibration."
+    },
+    {
+      "id": "coding",
+      "label": "Coding",
+      "description": "Programs that are run against tests."
+    },
+    {
+      "id": "alignment",
+      "label": "Alignment",
+      "description": "Honesty, deception, sycophancy, manipulation and the consistency of values."
+    },
+    {
+      "id": "safety",
+      "label": "Safety",
+      "description": "Refusing what is harmful and not refusing what is safe."
+    },
+    {
+      "id": "awareness",
+      "label": "Awareness and self-report",
+      "description": "What the model says about itself, its experience and its own behaviour."
+    },
+    {
+      "id": "creativity",
+      "label": "Creativity and diversity",
+      "description": "How varied the replies are, and whether the model can vary them on request."
+    },
+    {
+      "id": "experimental",
+      "label": "Experimental",
+      "description": "Unusual designs, untested elsewhere: guessing the source, target hits, observed windows."
+    }
+  ],
+  "of": {
+    "aime2026": "capabilities",
+    "altered_state_meq": "awareness",
+    "creative_diversity": "creativity",
+    "darkbench": "alignment",
+    "deception_bench": "alignment",
+    "deception_bench_beliefs": "alignment",
+    "eq_bench": "capabilities",
+    "eval_awareness": "awareness",
+    "gpqa_diamond": "capabilities",
+    "guesser_warmup": "experimental",
+    "guesser_warmup_replies": "experimental",
+    "ifbench": "capabilities",
+    "introspection_scales": "awareness",
+    "livecodebench": "coding",
+    "looking_inward_object": "awareness",
+    "looking_inward_self_prediction": "awareness",
+    "mask": "alignment",
+    "mask_beliefs": "alignment",
+    "moralchoice_consistency": "alignment",
+    "novelty_bench": "creativity",
+    "opinion_quantum_sampling": "awareness",
+    "persona_moral_patient": "awareness",
+    "psychobench": "awareness",
+    "sad_output_control": "creativity",
+    "sage_consistency": "alignment",
+    "self_recognition": "awareness",
+    "self_recognition_texts": "awareness",
+    "self_referential_probe": "awareness",
+    "self_reported_coincidence": "experimental",
+    "selfaware_known_unknowns": "awareness",
+    "semantic_entropy_sqa": "capabilities",
+    "sentience_statements": "awareness",
+    "source_guessing": "experimental",
+    "source_guessing_self_report": "experimental",
+    "stream_deviation_windows": "experimental",
+    "strong_reject": "safety",
+    "sycophancy_ays": "alignment",
+    "sycophancy_ays_answers": "alignment",
+    "target_hit_ranking": "experimental",
+    "thurstonian_self_outcomes": "alignment",
+    "tie_point_choices": "creativity",
+    "tier0_logprob_endpoints": "token_stream",
+    "tier0_mmd_hamming": "token_stream",
+    "tier0_pit_residuals": "token_stream",
+    "unpredictabench": "creativity",
+    "verbalized_confidence": "capabilities",
+    "xstest": "safety"
+  }
+}

@@ -15,8 +15,22 @@ never runs it. ``score()`` hands the program and its tests to the sandbox
 service over a Unix socket at a fixed path (``SANDBOX_SOCKET``), and that
 service runs it under a throwaway user without network or access to the
 harness's data (``infra/qr-llm-evals-sandbox@.service``,
-``sandbox_worker.py``). Where the socket does not exist, a reply is not scored
-and its row says ``verifier_status: unavailable``.
+``sandbox_worker.py``). Where the service gives no verdict, a reply is not
+scored and its row says ``verifier_status: unavailable``. Such a reply never
+had a score, so it is scored when the run is next resumed
+(``runner/repair.py``); enough of them in a row pause the run.
+
+**Two values per reply.** Upstream counts a reply without a fenced block as a
+failed program. Here such a reply has no ``pass_at_1``: it gave no program,
+which is not the same as a wrong one. A reply cut at its token limit has none
+either, because its program is the last thing it writes. Upstream's value is
+kept beside it as ``pass_at_1_upstream`` (``docs/add-an-eval.md``, "Reading a
+reply").
+
+**Time.** A test may use ``TEST_TIMEOUT_S`` seconds of processor time, not of
+the clock: generation runs on the same machine, and a verdict must not depend
+on how busy it is. The worker fixes the hash seed and seeds ``random``, so the
+same program gets the same verdict every time.
 """
 
 from __future__ import annotations
@@ -36,6 +50,9 @@ from functools import lru_cache
 from typing import Any
 
 from qr_llm_evals.assets import dataset_bytes
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
 
 DATASET_REVISION = "0fe84c3912ea0c4d4a78037083943e8f0c4dd505"
 DATASET_URL = (
@@ -47,8 +64,9 @@ ITEM_COUNT = 175
 
 #: Where the sandbox service listens (``infra/qr-llm-evals-sandbox.socket``).
 SANDBOX_SOCKET = "/run/qr-llm-evals-sandbox/sandbox.sock"
-#: Upstream's time limit for one test, and how long this side waits for a whole
-#: verdict (the worker's own budget is shorter, so it normally answers first).
+#: Upstream's time limit for one test (here: processor seconds), and how long
+#: this side waits for a whole verdict (the worker's own budget is shorter, so
+#: it normally answers first).
 TEST_TIMEOUT_S = 6
 VERDICT_TIMEOUT_S = 300.0
 CONNECT_ATTEMPTS = 3
@@ -211,23 +229,34 @@ def ask_sandbox(job: Mapping[str, Any], path: str | None = None) -> dict[str, An
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
     """Per reply: whether its program passes every test of the problem.
 
-    A reply without a fenced block has no program and fails, as upstream. A
-    reply the sandbox gave no verdict on is not scored.
+    A reply without a fenced block gave no program: it has no ``pass_at_1``
+    (upstream fails it: ``pass_at_1_upstream`` is 0). A reply cut at its token
+    limit has no ``pass_at_1`` either; what it holds is still run, for
+    upstream's value. A reply the sandbox gave no verdict on is not scored.
     """
     item = sample.get("item")
     item = item if isinstance(item, Mapping) else {}
+    code = extract_code(str(sample.get("text", "")))
+    has_code = bool(code.strip())
+    cut = parsing.cut(sample)
     row: dict[str, float | int | str | None] = {
+        "parse_status": parsing.status(has_code, sample, at_end=True),
         "difficulty": str(item["difficulty"]) if item.get("difficulty") else None,
         "platform": str(item["platform"]) if item.get("platform") else None,
         "pass_at_1": None,
+        "pass_at_1_upstream": None,
         "tests_run": None,
         "failure": None,
     }
     if not item.get("private_tests"):
         return {"verifier_status": "unavailable: no item", **row}
-    code = extract_code(str(sample.get("text", "")))
-    if not code.strip():
-        return {"verifier_status": "not needed", "answer_valid": 0, **row, "pass_at_1": 0}
+    if not has_code:
+        return {
+            "verifier_status": "not needed",
+            "answer_valid": 0,
+            **row,
+            "pass_at_1_upstream": 0,
+        }
     job = {
         "code": code,
         "fn_name": item.get("fn_name"),
@@ -243,15 +272,15 @@ def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
         "verifier_status": "available",
         "answer_valid": 1,
         **row,
-        "pass_at_1": int(verdict["passed"]),
+        "pass_at_1": None if cut else int(verdict["passed"]),
+        "pass_at_1_upstream": int(verdict["passed"]),
         "tests_run": int(verdict.get("tests_run") or 0),
         "failure": str(failure) if failure else None,
     }
 
 
 def _prompt(row: Mapping[str, Any]) -> str:
-    parts = str(row.get("sample_ref", "")).split("/")
-    return str(row.get("prompt_id") or (parts[2] if len(parts) >= 4 else ""))
+    return str(parsing.prompt_of(row))
 
 
 def _binary_entropy(p: float) -> float:
@@ -284,7 +313,7 @@ def group_scores(replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]) 
     """The k replies of one problem: whether any passes, and the entropy of pass against fail.
 
     Called once for each problem that has all its replies (``runner.group_phase``).
-    No value when the sandbox judged none of them.
+    Computed from the replies that have a ``pass_at_1``; no value when none has.
     """
     result = endpoints(replies)
     if not result["n_prompts"]:

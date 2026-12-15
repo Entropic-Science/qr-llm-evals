@@ -22,7 +22,8 @@ from qr_llm_evals.analysis.endpoints import AnalysisData, _per_arm_block, load_d
 from qr_llm_evals.cards import load_cards
 from qr_llm_evals.cards.loader import REPO_ROOT
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
-from qr_llm_evals.models.schema import StudyConfig
+from qr_llm_evals.file_lock import FileLock
+from qr_llm_evals.models.schema import CardSelection, StudyConfig
 from qr_llm_evals.runner import group_phase
 from qr_llm_evals.runner.group_phase import (
     BOOTSTRAP_RESAMPLES,
@@ -38,8 +39,8 @@ from qr_llm_evals.runner.group_phase import (
 from qr_llm_evals.runner.orchestrator import Orchestrator
 from qr_llm_evals.runner.tasks import load_task_module
 from qr_llm_evals.store.schema import Taint
+from runner_helpers import ARMS, NOW, _orchestrator, _run_store
 from stub_engine import StubEngine
-from test_runner import ARMS, NOW, _orchestrator, _run_store
 
 CARD = "stub_free"
 TOLDS = 3
@@ -237,6 +238,23 @@ def test_a_per_arm_value_is_stored_with_its_interval_and_reaches_the_table(tmp_p
     assert _per_arm_block(data, other, plan.model_copy(update={"contrasts": [contrast]})) is None
 
 
+def test_an_arm_without_a_reply_gets_no_summary_file(tmp_path: Path) -> None:
+    """The canary run was paused before two evals had started, and each of their arms got a
+    ``group_summary.json`` that said zero replies and no values."""
+    orch = _orchestrator(_run_store(tmp_path), StubEngine())
+    module = orch._task_for(orch.cards[CARD]).module
+    module.arm_scores = _mean_words
+    try:
+        assert orch.run_groups()["summaries"] == 0
+        assert not list(orch.store.run_dir.path.rglob(GROUP_SUMMARY_FILE))
+        # Once the replies exist the file is written, as before.
+        orch.run_generation()
+        assert orch.run_groups()["summaries"] == len(ARMS)
+        assert len(list(orch.store.run_dir.path.rglob(GROUP_SUMMARY_FILE))) == len(ARMS)
+    finally:
+        del module.arm_scores
+
+
 def test_without_the_flag_a_per_arm_value_has_no_interval(tmp_path: Path) -> None:
     orch = _run(tmp_path, arm_scores=_mean_words)
     orch.run_groups()
@@ -308,9 +326,20 @@ def test_the_operator_command_computes_the_open_groups_of_a_complete_run(tmp_pat
     orch = _orchestrator(_run_store(tmp_path), StubEngine())
     store = Store(tmp_path)
     run_id = orch.store.run_id
-    # A run that is not complete is refused, and so is one that does not exist.
+    # A run that is still to start or still going is refused, and so is one that does not exist.
     code, line = groups.run_groups(store, run_id)
-    assert code == groups.EXIT_REFUSED and "only a complete run" in line
+    assert code == groups.EXIT_REFUSED
+    assert line.endswith(
+        "is created; only a run at rest is taken (complete, paused, needs_keys, aborted)"
+    )
+    for going in ("running", "analysing"):
+        orch.store.write_run(orch.store.read_run().model_copy(update={"state": going}))
+        assert groups.run_groups(store, run_id)[0] == groups.EXIT_REFUSED
+    # A paused or aborted run is taken: a partial analysis reads the groups that are complete.
+    for at_rest in ("paused", "needs_keys", "aborted"):
+        orch.store.write_run(orch.store.read_run().model_copy(update={"state": at_rest}))
+        assert groups.run_groups(store, run_id)[0] == groups.EXIT_OK
+    orch.store.write_run(orch.store.read_run().model_copy(update={"state": "created"}))
     assert groups.run_groups(store, "nope")[0] == groups.EXIT_REFUSED
     assert groups.main([]) == groups.EXIT_REFUSED
 
@@ -325,4 +354,74 @@ def test_the_operator_command_computes_the_open_groups_of_a_complete_run(tmp_pat
     assert [(plan.arm_id, plan.k, len(plan.items), len(plan.tolds)) for plan in plans] == [
         (arm, EPOCHS, PROMPTS, TOLDS) for arm in ARMS
     ]
+    # The service's analysis holds the run's group lock: the command is refused, writes nothing.
+    held = FileLock(orch.store.run_dir.path / group_phase.GROUPS_LOCK, owner="the service")
+    assert held.acquire("the group phase") is None
+    try:
+        with pytest.raises(group_phase.GroupsBusy, match="being computed by the group phase of"):
+            GroupPhase(orch.store).run(plans)
+        assert not any(orch.store.run_dir.path.rglob("group.jsonl"))
+    finally:
+        held.release()
     assert GroupPhase(orch.store).run(plans)["computed"] == len(ARMS) * PROMPTS * TOLDS
+
+
+def test_an_eval_whose_items_cannot_be_built_does_not_cost_the_others_their_groups(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """One eval's dataset file is missing on this machine: the other evals are still planned."""
+    orch = _orchestrator(_run_store(tmp_path), StubEngine())
+    assert orch.run().state == "complete"
+    base = orch.cards[CARD]
+    broken = base.model_copy(update={"id": "stub_broken"})
+    cards = {CARD: base, broken.id: broken}
+    study = orch.study.model_copy(
+        update={"cards": [CardSelection(card_id=broken.id), CardSelection(card_id=CARD)]}
+    )
+    task = orch._task_for(base)
+    task.module.group_scores = _words
+
+    def task_for(card: Any) -> Any:
+        if card.id == broken.id:
+            raise FileNotFoundError("/srv/assets/stub_broken/prompts.jsonl")
+        return task
+
+    with caplog.at_level("WARNING", logger=group_phase.__name__):
+        plans = group_phase.card_plans(orch.store, study, cards, task_for=task_for)
+    assert {plan.card.id for plan in plans} == {CARD} and len(plans) == len(ARMS)
+    (record,) = [r for r in caplog.records if getattr(r, "event", "") == "group.plan_failed"]
+    assert record.card_id == broken.id
+    # The log names the class of the fault and never a path of the machine.
+    assert "FileNotFoundError" in record.getMessage() and "/srv/" not in record.getMessage()
+
+
+def test_the_groups_that_miss_a_reply_are_noted_in_one_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A partial analysis of a large study finds thousands of open groups: a file sync for
+    each of them took minutes, and nothing was computed in that time."""
+    orch = _orchestrator(_run_store(tmp_path), StubEngine())
+    cards = orch.cards
+    task = orch._task_for(cards[CARD])
+    task.module.group_scores = _words
+    # Nothing was generated: every group of every arm misses all its replies.
+    plans = group_phase.card_plans(orch.store, orch.study, cards, task_for=lambda card: task)
+    writes: list[int] = []
+    real = group_phase.append_jsonl
+
+    def counting(path: Path, rows: Any) -> int:
+        writes.append(len(rows) if isinstance(rows, list) else 1)
+        return real(path, rows)
+
+    monkeypatch.setattr(group_phase, "append_jsonl", counting)
+    counts = GroupPhase(orch.store).run(plans)
+    per_arm = PROMPTS * TOLDS
+    assert counts["incomplete"] == len(ARMS) * per_arm and counts["computed"] == 0
+    assert writes == [per_arm] * len(ARMS), "one write for each arm's eval"
+    rows = [row for arm in ARMS for row in _group_rows(orch, arm)]
+    assert len(rows) == len(ARMS) * per_arm
+    assert {row[group_phase.INCOMPLETE_FIELD] for row in rows} == {f"0 of {EPOCHS} replies"}
+    # A second pass finds the same reasons stored and writes nothing.
+    writes.clear()
+    assert GroupPhase(orch.store).run(plans)["incomplete"] == len(ARMS) * per_arm
+    assert writes == []

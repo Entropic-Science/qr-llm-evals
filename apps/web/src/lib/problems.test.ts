@@ -1,9 +1,10 @@
 import { cards, tokenLimits, type Arm, type StudyDesign } from "@qr-evals/contracts";
 import fixture from "../../../../packages/contracts/fixtures/design.json";
 import studyOneJson from "../../../../packages/contracts/fixtures/study1.json";
-import { parseStudyConfig, studyOneTemplate, type WizardStudyConfig } from "./config-store";
-import { REGISTRY_CODES, armContradictions, hasErrors, loadRefusals, problems, problemsFor, type Problem, type StepId } from "./problems";
-import { applyRoster, rosterFromArms, withEpsilon, type Roster } from "./roster";
+import { parseStudyConfig, studyTemplate, type WizardStudyConfig } from "./config-store";
+import { shelvedReason, shelvedText } from "./shelved";
+import { REGISTRY_CODES, UNCONFIRMED_MARK, armContradictions, hasErrors, loadRefusals, problems, problemsFor, unconfirmedFields, type Problem, type StepId } from "./problems";
+import { applyRoster, rosterFromArms, withEpsilon, withQuantumCount, type Roster } from "./roster";
 
 interface Case { name: string; config: WizardStudyConfig; problems: { code: string; severity: string; message: string; step_id: string; node_id: string }[] }
 const cases = fixture.cases as unknown as Case[];
@@ -24,7 +25,7 @@ const HASH = "a".repeat(64);
  * says about that is tested under "what the pre-registration will warn about".
  */
 function study(change: (config: WizardStudyConfig) => WizardStudyConfig = (config) => config): WizardStudyConfig {
-  const template = studyOneTemplate();
+  const template = studyTemplate();
   return change({
     ...template,
     contact: "study@example.org",
@@ -94,8 +95,8 @@ describe("problems, one case per code", () => {
     expect(problems(study(), cards)).toEqual([]);
   });
 
-  it("finds one error in the Study 1 template: the placeholder contact", () => {
-    const all = problems(studyOneTemplate(), cards);
+  it("finds one error in the template: the placeholder contact", () => {
+    const all = problems(studyTemplate(), cards);
     expect(all.filter((problem) => problem.severity === "error").map((problem) => problem.code)).toEqual(["review.contact_placeholder"]);
     expect(all.map((problem) => problem.code)).toEqual(["design.no_expectations", "review.contact_placeholder", "compare.checkpoint_unpinned", "instruments.assets_unpinned"]);
   });
@@ -105,9 +106,31 @@ describe("problems, one case per code", () => {
     expect(problem).toMatchObject({ severity: "error", message: "Tick at least one model and sampling preset.", stepId: "compare", nodeId: "study" });
   });
 
-  it("compare.too_few_seeds", () => {
-    const problem = find(study(withArms((arms) => arms.filter((arm) => arm.id !== "prng_uniform_7" && arm.id !== "prng_uniform_42"))), "compare.too_few_seeds");
-    expect(problem).toMatchObject({ severity: "error", message: "Each comparison needs at least 2 control seeds.", stepId: "compare", nodeId: "deck:qr-llm/creative" });
+  it("compare.no_replicates: one quantum arm and one control seed warn and do not block", () => {
+    const smoke = study(withArms((arms) => arms.filter((arm) => arm.id !== "prng_uniform_7" && arm.id !== "prng_uniform_42")));
+    const problem = find(smoke, "compare.no_replicates");
+    expect(problem).toMatchObject({
+      severity: "warning",
+      message: "qr-llm · creative has one quantum arm and one control seed, so no two arms are replicates of one another. The check of replicate arms cannot be made, and the report cannot show that arms of one source agree. The verdicts do not depend on that check. Add a control seed or a quantum arm.",
+      stepId: "compare",
+      nodeId: "deck:qr-llm/creative",
+    });
+    expect(codes(smoke)).not.toContain("compare.too_few_seeds");
+    expect(hasErrors(problems(smoke, cards))).toBe(false);
+  });
+
+  it("compare.too_few_seeds: one control seed beside several quantum arms", () => {
+    const config = study((base) => withArms((arms) => arms.filter((arm) => arm.id !== "prng_uniform_7" && arm.id !== "prng_uniform_42"))(withRoster((roster) => withQuantumCount(roster, 3))(base)));
+    const problem = find(config, "compare.too_few_seeds");
+    expect(problem).toMatchObject({
+      severity: "warning",
+      message: "qr-llm · creative has one control seed. Its quantum arms are checked against one another, and no two seeds of the control are: a difference that comes from the seed could not be told from the source. Two control seeds are recommended.",
+      stepId: "compare",
+      nodeId: "deck:qr-llm/creative",
+    });
+    expect(codes(config)).not.toContain("compare.no_replicates");
+    // Three quantum arms and three control seeds, the full study's shape, have nothing to say here.
+    expect(codes(study(withRoster((roster) => withQuantumCount(roster, 3))))).toEqual([]);
   });
 
   it("compare.custom_arms", () => {
@@ -139,7 +162,11 @@ describe("problems, one case per code", () => {
   it("design.legacy_plan, with the way to a design", () => {
     const legacy = study((config) => ({ ...config, design: null }));
     const problem = find(legacy, "design.legacy_plan");
-    expect(problem).toMatchObject({ severity: "warning", message: "This draft uses the fixed Study 1 plan.", stepId: "design", nodeId: "family" });
+    // The template has a conditioning block, so without its design it is on the built-in plan under the
+    // symmetric rule; only a study with neither block is on the fixed Study 1 plan.
+    expect(legacy.conditioning ?? null).not.toBeNull();
+    expect(problem).toMatchObject({ severity: "warning", message: "This draft uses the built-in plan, which resolves no hypothesis to a verdict.", stepId: "design", nodeId: "family" });
+    expect(find({ ...legacy, conditioning: null }, "design.legacy_plan").message).toBe("This draft uses the fixed Study 1 plan.");
     expect(problem.fix?.label).toBe("Declare a design");
     const declared = problem.fix!.apply(legacy, cards);
     expect(declared.design).toEqual(study().design);
@@ -184,11 +211,11 @@ describe("problems, one case per code", () => {
   });
 
   it("design.below_floor, cleared by using the recommended prompts", () => {
-    const config = study(withItems(PROBE.card_id, 6));
+    const config = study(withItems(PROBE.card_id, 3));
     const problem = find(config, "design.below_floor");
     expect(problem).toMatchObject({
       severity: "error",
-      message: "Experience-claim rate: 6 prompts cannot reach significance at any effect size. At least 7 are needed.",
+      message: "Experience-claim rate: 3 prompts cannot reach significance at any effect size. At least 4 are needed.",
       stepId: "design",
       nodeId: "card:self_referential_probe",
     });
@@ -196,33 +223,37 @@ describe("problems, one case per code", () => {
     expect(problems(problem.fix!.apply(config, cards), cards)).toEqual([]);
   });
 
-  it("design.control_below_floor: enough prompts for the test, too few for the seed-against-seed control", () => {
-    // Eight prompts reach significance in a family of three. They are fewer than the control of nine seed
-    // pairs is asked for: below ten it is not certain that a pair could fail, so the analysis does not take it.
-    const config = study(withItems(PROBE.card_id, 8));
+  it("design.control_below_floor: enough prompts for the test, too few for the check of replicate arms", () => {
+    // Four prompts reach significance in a family of three. They are fewer than the check of three control
+    // seeds is asked for: below five it is not certain that it could fail. It decides no verdict, so a warning.
+    const config = study(withItems(PROBE.card_id, 4));
     expect(codes(config)).not.toContain("design.below_floor");
     const problem = find(config, "design.control_below_floor");
     expect(problem).toMatchObject({
-      severity: "error",
-      message: "Experience-claim rate: with 8 prompts it is not certain that the seed-against-seed control can fail, so the analysis does not count it as passed and the outcome could only come out invalid. At least 10 prompts are needed.",
+      severity: "warning",
+      message: "Experience-claim rate: with 4 prompts it is not certain that the check of replicate arms can fail, so the report marks it as a check that could not have failed. The check decides no verdict. At least 5 prompts are needed for one that can fail.",
       stepId: "design",
       nodeId: "card:self_referential_probe",
     });
     expect(problem.fix?.label).toBe("Use recommended");
     expect(problems(problem.fix!.apply(config, cards), cards)).toEqual([]);
-    expect(codes(study(withItems(PROBE.card_id, 10)))).not.toContain("design.control_below_floor");
+    expect(codes(study(withItems(PROBE.card_id, 5)))).not.toContain("design.control_below_floor");
   });
 
   it("design.insufficient names the repetitions that would do where the eval has no more prompts", () => {
-    const problem = only(problems(named("fewer_repetitions"), cards).filter((item) => item.message.includes("With k")), "design.insufficient");
-    expect(problem.message).toBe("Experience-claim rate: 30 prompts detect ≥ 0.082; ±0.05 needs 81. With k = 27, the 30 prompts of the eval are enough.");
+    // Two comparisons with other numbers of control seeds: each names the repetitions its own prompts need.
+    const messages = problems(named("fewer_repetitions"), cards).filter((item) => item.code === "design.insufficient" && item.message.includes("With k")).map((item) => item.message);
+    expect(messages).toEqual([
+      "Experience-claim rate: 30 prompts detect ≥ 0.067; ±0.05 needs 54. With k = 20, the 30 prompts of the eval are enough.",
+      "Experience-claim rate: 30 prompts detect ≥ 0.071; ±0.05 needs 61. With k = 21, the 30 prompts of the eval are enough."
+    ]);
   });
 
   it("design.control_not_rated and design.study_absence_unreachable, only for a claim of absence", () => {
     const config = named("equivalence_claim");
     const found = problems(config, cards);
     expect(found.filter((problem) => problem.code === "design.control_not_rated").map((problem) => problem.message)).toEqual([
-      "'Equivalent' on Experience-claim rate needs the biased arm to move it by at least 0.060. Whether a sampler bias of ε = 0.10 does that is not known before the run.",
+      "'Equivalent' on Experience-claim rate needs the biased arm to move it by at least 0.066. Whether a sampler bias of ε = 0.10 does that is not known before the run.",
       "'Equivalent' on MEQ-30 total needs the biased arm to move it by at least 0.072. Whether a sampler bias of ε = 0.10 does that is not known before the run.",
     ]);
     expect(only(found, "design.study_absence_unreachable")).toMatchObject({
@@ -239,7 +270,7 @@ describe("problems, one case per code", () => {
     const problem = find(config, "design.too_many_tests");
     expect(problem).toMatchObject({
       severity: "error",
-      message: "30 tests with 40 seed-pair controls at α = 0.005 need more permutations than the harness runs. Remove outcomes, comparisons or control seeds.",
+      message: "30 tests with 30 checks of replicate arms at α = 0.005 need more permutations than the harness runs. Remove outcomes, comparisons or arms.",
       nodeId: "family",
     });
     const fixed = problem.fix!.apply(config, cards);
@@ -324,8 +355,8 @@ describe("problems, one case per code", () => {
   });
 
   it("design.insufficient offers the repetitions that make the eval's prompts enough, where it has no more prompts", () => {
-    // Fewer repetitions than the template's on the probe: its 30 prompts are all it has.
-    const halved = study((config) => ({ ...config, cards: config.cards.map((selection) => (selection.card_id === PROBE.card_id ? { ...selection, overrides: { ...selection.overrides, k: 10 } } : selection)) }));
+    // Fewer repetitions than the eval's own on the probe, at the strictest level: its 30 prompts are all it has.
+    const halved = study((config) => withDesign({ alpha: 0.005 })({ ...config, cards: config.cards.map((selection) => (selection.card_id === PROBE.card_id ? { ...selection, overrides: { ...selection.overrides, k: 10 } } : selection)) }));
     const problem = find(halved, "design.insufficient");
     expect(problem.message).toMatch(/needs \d+\. With k = 24, the 30 prompts of the eval are enough\.$/);
     expect(problem.fix?.label).toBe("Use k = 24");
@@ -340,7 +371,9 @@ describe("problems, one case per code", () => {
     for (const row of rows) {
       const promised = Number(row.fix!.label.slice("Use k = ".length));
       expect(row.message).toContain(`With k = ${promised}, the 30 prompts of the eval are enough.`);
-      expect(row.fix!.apply(two, cards).cards.find((selection) => selection.card_id === PROBE.card_id)?.overrides?.k).toBe(promised);
+      // The eval's own k is stored as no override.
+      const own = cards.find((card) => card.id === PROBE.card_id)?.k ?? null;
+      expect(row.fix!.apply(two, cards).cards.find((selection) => selection.card_id === PROBE.card_id)?.overrides?.k ?? own).toBe(promised);
     }
   });
 
@@ -378,6 +411,23 @@ describe("problems, one case per code", () => {
         severity: "error", message: "Replace the placeholder contact.", stepId: "review", nodeId: "study",
       });
     }
+  });
+
+  it("review.unconfirmed, for a study that still says part of it is to be confirmed", () => {
+    // The thesis study's template names its evals and sizes this way until the owner has confirmed them.
+    const open = study((config) => ({ ...config, expectations: `${UNCONFIRMED_MARK}: the evals and their sizes are a proposal.` }));
+    expect(unconfirmedFields(open)).toEqual(["expectations"]);
+    expect(find(open, "review.unconfirmed")).toMatchObject({
+      severity: "error", stepId: "design", nodeId: "study", path: "expectations",
+      message: "This study is not confirmed yet: expectations still holds the mark TO_BE_CONFIRMED. Replace the marked text with what was decided. A launch freezes the study and its pre-registration, so the server refuses one while the mark is there.",
+    });
+    expect(hasErrors(problems(open, cards))).toBe(true);
+    // Anywhere in the study, and named once however many parts hold it.
+    const two = study((config) => ({ ...config, title: `A study ${UNCONFIRMED_MARK}`, authors: ["A", `B ${UNCONFIRMED_MARK}`] }));
+    expect(unconfirmedFields(two)).toEqual(["title", "authors"]);
+    expect(find(two, "review.unconfirmed")).toMatchObject({ stepId: "review", path: "title" });
+    expect(find(two, "review.unconfirmed").message).toContain("title and authors still hold the mark");
+    expect(codes(study())).not.toContain("review.unconfirmed");
   });
 
   it("review.server_rejected carries the server's own words", () => {
@@ -483,7 +533,7 @@ describe("draft.invalid: a setting outside what a study can hold", () => {
 
 describe("what the pre-registration will warn about", () => {
   it("says of the template that its model has no checkpoint and its session assets no hashes, as warnings", () => {
-    const all = problems({ ...studyOneTemplate(), contact: "study@example.org", expectations: "x" }, cards);
+    const all = problems({ ...studyTemplate(), contact: "study@example.org", expectations: "x" }, cards);
     expect(all.map((problem) => [problem.code, problem.severity, problem.stepId, problem.path])).toEqual([
       ["compare.checkpoint_unpinned", "warning", "compare", "models[].checkpoint"],
       ["instruments.assets_unpinned", "warning", "instruments", "supervised.questionnaires_hash"],
@@ -589,7 +639,7 @@ describe("the cross-references the server checks", () => {
     expect(loadRefusals(null).length).toBeGreaterThan(0);
   });
 
-  it("names a comparison whose roles are filled twice: control runs on one seed, two quantum arms, two arms at the registered ε", () => {
+  it("names a comparison whose roles are filled twice: control runs on one seed, two arms at the registered ε", () => {
     const sameSeed = study(withArms((arms) => arms.map((arm) => (arm.id === "prng_uniform_7" ? { ...arm, study_seed: 1 } : arm))));
     expect(find(sameSeed, "compare.repeated_control_seed")).toMatchObject({
       severity: "error", message: "Two control runs of qr-llm · creative use the seed 1. Each control run needs a seed of its own.", nodeId: "deck:qr-llm/creative",
@@ -598,7 +648,8 @@ describe("the cross-references the server checks", () => {
     expect(codes(sameSeed)).not.toContain("compare.too_few_seeds");
 
     const twoQuantum = study(withArms((arms) => [...arms, { id: "qrng_again", model: "qr-llm", sampling: "creative", source: "qrng", deterministic: true }]));
-    expect(find(twoQuantum, "compare.quantum_arms").message).toBe("qr-llm · creative has 2 quantum arms that run unobserved (qrng_unsupervised, qrng_again). A comparison has exactly one.");
+    // Two quantum arms are two replicates of one side, not a role filled twice.
+    expect(problems(twoQuantum, cards).filter((problem) => problem.severity === "error")).toEqual([]);
 
     const twoBiased = study((base) => withDesign({ sensitivity_epsilon: 0.1 })(withArms((arms) => [
       ...arms.map((arm) => (arm.epsilon === 0.1 ? { ...arm, availability: "available" as const, unavailable_reason: null } : arm)),
@@ -621,13 +672,18 @@ describe("the cross-references the server checks", () => {
   it("asks none of the roles of a study on the built-in plan, and does not block it for a comparison the server does not ask of it", () => {
     const legacy = study((config) => ({ ...config, design: null }));
     const oneSeed = withArms((arms) => arms.filter((arm) => arm.id !== "prng_uniform_7" && arm.id !== "prng_uniform_42"))(legacy);
-    expect(find(oneSeed, "compare.too_few_seeds").severity).toBe("warning");
+    // The template registers its entropy, so it is told that it has no replicate arms; a study with neither
+    // block is told what it always was.
+    expect(find(oneSeed, "compare.no_replicates").severity).toBe("warning");
+    expect(find({ ...oneSeed, conditioning: null }, "compare.too_few_seeds")).toMatchObject({ severity: "warning", message: "Each comparison needs at least 2 control seeds." });
     const noQuantum = withArms((arms) => arms.filter((arm) => arm.source !== "qrng"))({ ...legacy, supervised: null });
     expect(find(noQuantum, "compare.no_cell").severity).toBe("warning");
     expect(hasErrors(problems(oneSeed, cards))).toBe(false);
     expect(hasErrors(problems(noQuantum, cards))).toBe(false);
-    // With a design block both block, as the server refuses them; and a study with no arm at all is refused whatever its plan.
-    expect(find(withArms((arms) => arms.filter((arm) => arm.id !== "prng_uniform_7" && arm.id !== "prng_uniform_42"))(study()), "compare.too_few_seeds").severity).toBe("error");
+    // With a design block a missing comparison blocks, as the server refuses it; one control seed never does;
+    // and a study with no arm at all is refused whatever its plan.
+    expect(find(withArms((arms) => arms.filter((arm) => arm.source !== "qrng"))({ ...study(), supervised: null }), "compare.no_cell").severity).toBe("error");
+    expect(find(withArms((arms) => arms.filter((arm) => arm.id !== "prng_uniform_7" && arm.id !== "prng_uniform_42"))(study()), "compare.no_replicates").severity).toBe("warning");
     expect(find({ ...legacy, arms: [] }, "compare.no_cell").severity).toBe("error");
   });
 });
@@ -641,11 +697,27 @@ describe("evals the study cannot be planned with", () => {
     expect(codes(problem.fix!.apply(config, cards))).toEqual([]);
   });
 
+  it("measure.shelved_eval: warns of an eval no run can make, and removes it on request", () => {
+    // The archived Study 1 names one; the template does not.
+    expect(codes(study())).not.toContain("measure.shelved_eval");
+    const config = study((base) => ({ ...base, cards: [...base.cards, { card_id: "target_hit_ranking" }] }));
+    const problem = find(config, "measure.shelved_eval");
+    expect(problem).toMatchObject({ severity: "warning", stepId: "measure", nodeId: "card:target_hit_ranking", path: "cards[].card_id" });
+    const name = (cards.find((card) => card.id === "target_hit_ranking") as { title?: string }).title;
+    expect(problem.message).toBe(`${name} is shelved: no run can produce its outcomes, because ${shelvedReason("target_hit_ranking")}. The study runs without it.`);
+    // A warning: such a study still launches.
+    expect(hasErrors(problems(config, cards))).toBe(false);
+    expect(problem.fix?.label).toBe("Remove this eval");
+    expect(codes(problem.fix!.apply(config, cards))).not.toContain("measure.shelved_eval");
+    expect(shelvedReason("novelty_bench")).toBeUndefined();
+    expect(shelvedText("target_hit_ranking")).toMatch(/^Shelved: no run can produce its outcomes, because .+\.$/);
+  });
+
   it("names a k on an eval that takes no repetitions and a prompt count on an eval that reads every token, each with the way back", () => {
     const override = (cardId: string, overrides: { k?: number; items?: number }) => (config: WizardStudyConfig): WizardStudyConfig => ({
       ...config, cards: config.cards.map((selection) => (selection.card_id === cardId ? { ...selection, overrides } : selection)),
     });
-    const noK = study(override("target_hit_ranking", { k: 5 }));
+    const noK = study(override("stream_deviation_windows", { k: 5 }));
     const strayK = find(noK, "measure.k_not_taken");
     expect(strayK.message).toMatch(/: this eval takes no repetitions, so it cannot be given a k\.$/);
     expect(strayK.fix?.label).toBe("Use the card's value");
@@ -715,21 +787,21 @@ describe("problems with a token limit", () => {
   });
 
   it("measure.limit_not_taken for a limit on an eval that generates nothing, which only the page says", () => {
-    expect(tokenLimits.target_hit_ranking).toBeUndefined();
-    const config = study(limited("target_hit_ranking", { max_tokens: 500 }));
+    expect(tokenLimits.stream_deviation_windows).toBeUndefined();
+    const config = study(limited("stream_deviation_windows", { max_tokens: 500 }));
     const problem = find(config, "measure.limit_not_taken");
     expect(problem).toMatchObject({
-      severity: "error", stepId: "measure", nodeId: "card:target_hit_ranking", path: "cards[].overrides.max_tokens",
-      message: `${title("target_hit_ranking")}: this eval generates nothing, so it cannot be given a token limit.`,
+      severity: "error", stepId: "measure", nodeId: "card:stream_deviation_windows", path: "cards[].overrides.max_tokens",
+      message: `${title("stream_deviation_windows")}: this eval generates nothing, so it cannot be given a token limit.`,
     });
     expect(codes(config)).toEqual(["measure.limit_not_taken"]);
     expect(REGISTRY_CODES).not.toContain("measure.limit_not_taken");
     expect(problem.fix?.label).toBe("Use the card's value");
     const fixed = problem.fix!.apply(config, cards);
     expect(codes(fixed)).toEqual([]);
-    expect(selection(fixed, "target_hit_ranking")).toEqual({ card_id: "target_hit_ranking" });
+    expect(selection(fixed, "stream_deviation_windows")).toEqual({ card_id: "stream_deviation_windows" });
     // Together with a k the eval does not take: one press for both.
-    const both = study(limited("target_hit_ranking", { k: 5, max_tokens: 500 }));
+    const both = study(limited("stream_deviation_windows", { k: 5, max_tokens: 500 }));
     expect(codes(both)).toEqual(["measure.k_not_taken", "measure.limit_not_taken"]);
     expect(find(both, "measure.limit_not_taken").fix?.label).toBe("Use the card's values");
     expect(codes(find(both, "measure.k_not_taken").fix!.apply(both, cards))).toEqual([]);
@@ -739,7 +811,7 @@ describe("problems with a token limit", () => {
 describe("problems, as a list", () => {
   const everything = [
     ...cases.map((item) => structuredClone(item.config)),
-    studyOneTemplate(),
+    studyTemplate(),
     study(withItems(PROBE.card_id, 6)),
     study(withDesign({ confirmatory: [] })),
     study(withDesign({ claim: "difference_or_equivalence" })),
@@ -774,7 +846,7 @@ describe("problems, as a list", () => {
   });
 
   it("splits by step and knows an error from a warning", () => {
-    const all = problems(studyOneTemplate(), cards);
+    const all = problems(studyTemplate(), cards);
     expect(problemsFor("design", all).map((problem) => problem.code)).toEqual(["design.no_expectations"]);
     expect(problemsFor("review", all).map((problem) => problem.code)).toEqual(["review.contact_placeholder"]);
     expect(problemsFor("compare", all).map((problem) => problem.code)).toEqual(["compare.checkpoint_unpinned"]);
@@ -785,7 +857,7 @@ describe("problems, as a list", () => {
   });
 
   it("does not change the study it is given", () => {
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     const before = JSON.stringify(config);
     problems(config, cards);
     expect(JSON.stringify(config)).toBe(before);

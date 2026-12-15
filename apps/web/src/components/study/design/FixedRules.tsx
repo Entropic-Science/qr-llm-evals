@@ -60,7 +60,7 @@ export function FixedRules({ recs, families }: FixedRulesProps) {
         <dt>Holm families</dt>
         <dd><span>
           {tests(families.difference)} for a difference, {tests(families.equivalence)} for equivalence
-          and {tests(families.negative_control)} of seed against seed. Each family is corrected on its own.
+          and {tests(families.negative_control)} of replicate arms (one check for each hypothesis). Each family is corrected on its own.
         </span></dd>
       </div> : null}
       <div data-path="fixed.result_checks">

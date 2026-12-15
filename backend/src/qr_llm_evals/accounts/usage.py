@@ -18,7 +18,8 @@ Every call falls in one of three lanes:
 
 The first two lanes are **charged**: their input + output tokens count against
 the account's quota and are priced by :class:`Prices`. The quota is a lifetime
-budget, not a rolling window; ``0`` means unlimited.
+budget, not a rolling window. An account has none unless an admin set one
+for it (``User.token_quota`` is ``None``: no limit); there is no default.
 
 **Outstanding** is the priced lifetime usage minus the settlements an admin
 has recorded. Settling inserts a row; usage rows are never changed or removed.
@@ -34,7 +35,6 @@ from typing import Literal
 from qr_llm_evals.accounts.service import Accounts, User
 
 UsageKind = Literal["generation", "judge", "narrative"]
-UNLIMITED = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,21 +119,22 @@ class UsageBucket:
 
 @dataclass(frozen=True, slots=True)
 class Quota:
-    limit: int
+    #: The account's lifetime budget; ``None`` is no limit.
+    limit: int | None
     used: int
 
     @property
     def unlimited(self) -> bool:
-        return self.limit == UNLIMITED
+        return self.limit is None
 
     @property
     def remaining(self) -> int | None:
-        """Tokens left; ``None`` when unlimited. Never negative."""
-        return None if self.unlimited else max(0, self.limit - self.used)
+        """Tokens left; ``None`` when there is no limit. Never negative."""
+        return None if self.limit is None else max(0, self.limit - self.used)
 
     @property
     def exhausted(self) -> bool:
-        return not self.unlimited and self.used >= self.limit
+        return self.limit is not None and self.used >= self.limit
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,11 +209,9 @@ class UsageLedger:
         self,
         accounts: Accounts,
         *,
-        default_quota: int = UNLIMITED,
         prices: Prices | None = None,
     ) -> None:
         self._accounts = accounts
-        self.default_quota = max(0, default_quota)
         self.prices = prices or Prices()
 
     def record(self, event: UsageEvent) -> None:
@@ -261,8 +260,10 @@ class UsageLedger:
             by_run=self._buckets(_BY_RUN_SQL, (user_id, runs)),
         )
 
-    def limit_for(self, user: User) -> int:
-        return self.default_quota if user.token_quota is None else user.token_quota
+    @staticmethod
+    def limit_for(user: User) -> int | None:
+        """The account's budget, ``None`` when an admin set none: no limit."""
+        return user.token_quota
 
     def quota(self, user: User) -> Quota:
         return Quota(limit=self.limit_for(user), used=self.totals(user.user_id).charged_tokens)
@@ -327,7 +328,6 @@ class UsageLedger:
 
 __all__ = [
     "MICRO",
-    "UNLIMITED",
     "Prices",
     "Quota",
     "Settlement",

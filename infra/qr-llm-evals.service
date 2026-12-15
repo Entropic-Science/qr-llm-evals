@@ -2,8 +2,9 @@
 Description=Research harness API (loopback 127.0.0.1:8830)
 After=network-online.target
 Wants=network-online.target
-StartLimitIntervalSec=60
-StartLimitBurst=3
+# No start limit: a start that is refused is tried again, at longer and longer intervals
+# (Restart* below), until its cause is gone. The box watchdog reports the service meanwhile.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -24,12 +25,23 @@ Environment=NLTK_DATA=/var/lib/qr-llm-evals-assets/nltk_data
 ReadOnlyPaths=-/var/lib/qr-llm-evals-assets
 StateDirectory=qr-llm-evals
 StateDirectoryMode=0700
-# Fail closed on preflight warnings too: deployment requires a healthy engine.
-ExecStartPre=/opt/qr-llm-evals/current/.venv/bin/python -m qr_llm_evals.preflight
+# The lock both instances take while a run generates (QR_EVALS_GENERATION_LOCK): one
+# folder for both units, kept when one of them stops.
+RuntimeDirectory=qr-llm-evals-generation
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+# A fatal check (exit 2) refuses the start. An engine that does not answer is a warning
+# and does not: after a reboot it loads for minutes, and the API serves the registry
+# meanwhile. A deploy runs the same checks without --warnings-ok (scripts/rollback.sh).
+ExecStartPre=/opt/qr-llm-evals/current/.venv/bin/python -m qr_llm_evals.preflight --warnings-ok
 ExecStart=/opt/qr-llm-evals/current/.venv/bin/python -m qr_llm_evals.entrypoint
 Restart=on-failure
 RestartSec=5
+RestartSteps=6
+RestartMaxDelaySec=300
 TimeoutStartSec=60
+# Must stay longer than the backend's own shutdown: it lets the replies in flight finish
+# for QR_EVALS_SHUTDOWN_DRAIN_S (60 by default) and then waits for each run's thread.
 TimeoutStopSec=120
 LimitCORE=0
 NoNewPrivileges=true

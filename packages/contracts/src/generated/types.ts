@@ -30,6 +30,7 @@ export interface Contracts {
   ConfigParseRequest: ConfigParseRequest;
   ConfigParseResponse: ConfigParseResponse;
   ReadinessRequest: ReadinessRequest;
+  ReadinessResponse: ReadinessResponse;
   LaunchRequest: LaunchRequest;
   LaunchResponse: LaunchResponse;
   RunView: RunView;
@@ -55,6 +56,8 @@ export interface Contracts {
   SignupRequest: SignupRequest;
   LoginRequest: LoginRequest;
   LinkKeyRequest: LinkKeyRequest;
+  PasswordChangeRequest: PasswordChangeRequest;
+  AdminPasswordReset: AdminPasswordReset;
   UserView: UserView;
   AuthResponse: AuthResponse;
   UsageResponse: UsageResponse;
@@ -63,6 +66,10 @@ export interface Contracts {
   AdminUserUpdate: AdminUserUpdate;
   SettleRequest: SettleRequest;
   StorageResponse: StorageResponse;
+  MyRunsResponse: MyRunsResponse;
+  ApprovalRequest: ApprovalRequest;
+  ApprovalDecision: ApprovalDecision;
+  ApprovalsResponse: ApprovalsResponse;
   EndpointMeta: EndpointMeta;
   TokenLimit: TokenLimit;
   CardItemsResponse: CardItemsResponse;
@@ -106,6 +113,10 @@ export interface StudyConfig {
    * Entropy conditioning of the arms that draw from the entropy server. Absent on studies from before the field (they ran on raw bytes); never serialized as null.
    */
   conditioning?: Conditioning | null;
+  /**
+   * The study's own decision report: a module of studies/ and its constants. Absent on a study that has none; never serialized as null.
+   */
+  decision?: StudyDecision | null;
   judge: JudgeSpec;
   narrative_model: ModelRef;
   supervised?: SupervisedConfig | null;
@@ -204,7 +215,9 @@ export interface CardOverrides {
 /**
  * What the study claims and tests, declared by the researcher before launch.
  *
- * Without this block the analysis plan is the built-in Study 1 plan. With it,
+ * Without this block the analysis plan is the built-in one: the Study 1 plan,
+ * and in a study with a ``conditioning`` block that plan with all the quantum
+ * arms of a comparison held against all its controls. With this block,
  * the plan is projected from these declarations: the confirmatory endpoints,
  * the significance level, whether the absence of an effect may be claimed, and
  * the biased-sampler level that has to be detected for that claim to stand.
@@ -306,6 +319,29 @@ export interface Conditioning {
   card?: string | null;
 }
 /**
+ * The decision report a study computes beside the harness's own analysis.
+ *
+ * ``module`` names a folder of ``studies/`` that holds a ``study_module.py``
+ * (:mod:`qr_llm_evals.analysis.study_module` says what that file offers).
+ * ``settings`` are the module's constants: the thresholds its decision rules
+ * use. They are frozen with the study, so the config hash fixes them, and
+ * the module reads them from the frozen study and from nowhere else. The
+ * harness does not know what they mean; the module checks them when the
+ * study is launched, and a study whose module refuses them is not frozen.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "StudyDecision".
+ */
+export interface StudyDecision {
+  module: string;
+  /**
+   * The module's constants, as plain JSON. Checked by the module at launch.
+   */
+  settings: {
+    [k: string]: unknown | undefined;
+  };
+}
+/**
  * The study's shared judge: an Anthropic Messages API call on the user's own key.
  *
  * Every field is part of the study configuration and so of its
@@ -317,6 +353,9 @@ export interface Conditioning {
  */
 export interface JudgeSpec {
   provider?: "anthropic";
+  /**
+   * The exact model id sent with every judge call. A study with a design or a conditioning block must name one that cannot move: a dated snapshot (-YYYYMMDD) or an id the provider publishes as fixed.
+   */
   model?: string;
   /**
    * Sampling temperature sent with each judge call; None sends none. Current Claude models reject the parameter, so it is only for older models that accept it.
@@ -521,6 +560,9 @@ export interface Judge {
    * Judge model; 'study_judge' resolves to the study's shared judge.
    */
   model?: string | null;
+  /**
+   * Must be 0 for an LLM judge. A judge model the eval names itself is called at it; the study's shared judge is sent a temperature only when the study sets one.
+   */
   temperature?: number | null;
   /**
    * Repo-relative rubric path.
@@ -575,6 +617,10 @@ export interface CardEstimate {
 /**
  * ``runs/<run_id>/run.json``. Secrets never appear here: ``keys_present`` only.
  *
+ * The four fields added here are :data:`SERVER_ONLY_RUN_FIELDS`. Each has a
+ * default, so the record of a run read from a bundle, which does not carry
+ * them, is still a ``Run``: it has no launcher and no host.
+ *
  * This interface was referenced by `Contracts`'s JSON-Schema
  * via the `definition` "Run".
  */
@@ -582,25 +628,8 @@ export interface Run {
   run_id: string;
   study_id: string;
   kind: "pilot" | "full";
-  state?:
-    | "created"
-    | "ready"
-    | "running"
-    | "paused"
-    | "needs_keys"
-    | "analysing"
-    | "complete"
-    | "aborted";
+  state?: "created" | "running" | "paused" | "needs_keys" | "analysing" | "complete" | "aborted";
   created_at: string;
-  /**
-   * Name of the launch key that gated the run (never the key).
-   */
-  key_name: string;
-  /**
-   * Account that launched the run; None for a run launched with a bare key.
-   */
-  owner_id?: string | null;
-  host_token_hash: string;
   prereg_hash?: string | null;
   config_hash: string;
   prereg_stale?: boolean;
@@ -615,12 +644,6 @@ export interface Run {
   withdrawn?: boolean;
   needs_keys?: boolean;
   /**
-   * e.g. {'judge': true, 'openai': false}.
-   */
-  keys_present?: {
-    [k: string]: boolean | undefined;
-  };
-  /**
    * Every stop of the run by a result check, oldest first; never shortened.
    */
   halts?: Halt[];
@@ -629,13 +652,39 @@ export interface Run {
    */
   checks_version?: number | null;
   /**
-   * Version of the interleaved schedule (cards/schedule.py) the run started under: its samples are generated in matched sets, in the order fixed by the config and plan hashes. Empty for a run started before the schedule; such a run keeps the per-arm loops when resumed.
+   * Version of the schedule (cards/schedule.py) the run started under. Every version generates the matched sets of an eval in the order fixed by the config and plan hashes. Under 2 the quantum arms share one line and the other arms another, each line in that order across its arms and on its own streams (at most half of the limit on requests in flight for the quantum line); under 1 the arms of a set were started together and a set had ended before the next began; a run of version 1 is not resumed under 2. Empty for a run started before the schedule; such a run keeps the order of its plan when resumed.
    */
   schedule_version?: number | null;
   /**
-   * When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets completed in more than one sitting. Empty for a run without a schedule_version.
+   * When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets whose replies were generated in more than one sitting. Empty for a run without a schedule_version.
    */
   sittings?: string[];
+  /**
+   * When a backend that stopped, or was found to have ended without stopping, interrupted this run while it was executing. Empty for a run nothing interrupted, and again once the run was started or resumed afterwards.
+   */
+  interrupted_at?: string | null;
+  /**
+   * How far the engine's count of preempted replies (vllm:num_preemptions_total) moved while this run generated, summed over its sittings. The engine counts every reply, people's too. A count, never a rule: nothing is excluded or generated again for it. Empty when the engine's metrics could not be read.
+   */
+  engine_preemptions?: number | null;
+  /**
+   * Name of the launch key that gated the run (never the key).
+   */
+  key_name?: string;
+  /**
+   * Account that launched the run; None for a run launched with a bare key.
+   */
+  owner_id?: string | null;
+  /**
+   * SHA-256 of the host token; None for a run nobody on this server hosts.
+   */
+  host_token_hash?: string | null;
+  /**
+   * e.g. {'judge': true, 'openai': false}.
+   */
+  keys_present?: {
+    [k: string]: boolean | undefined;
+  };
 }
 /**
  * Result of ``POST /api/readiness`` (spec §2.7).
@@ -669,6 +718,22 @@ export interface ReadinessReport {
    * What the selected evals need and this machine does not have: a dataset file, an optional package, the sandbox service. Empty when nothing is missing.
    */
   prerequisites?: MissingPrerequisite[];
+  /**
+   * The versions of the sampler and of the entropy server the check ran against. Absent on a report made before the harness read them.
+   */
+  components?: Components | null;
+  /**
+   * The quantum replies the check generated at once, as many as a run of the study has in flight, and the cards that served them. Absent for a study without a quantum arm on the engine, where the load was not measured, and on a report made before the harness recorded it.
+   */
+  quantum_load?: QuantumLoad | null;
+  /**
+   * The engine's slots, queue policy and freeze as it reported them, with this backend's limit and priority. Absent for a study without an arm on the engine and on a report made before the harness read them.
+   */
+  engine?: EngineSettings | null;
+  /**
+   * The engine's KV cache against the study's worst case. Absent when the engine's metrics did not report the cache, and on a report made before the harness read it.
+   */
+  kv_budget?: KvBudget | null;
 }
 /**
  * Snapshot of ``GET /health/entropy`` (spec §2.7 step 1).
@@ -716,7 +781,8 @@ export interface ReadinessCheck {
     | "same_route_equivalence"
     | "route_test"
     | "raw_reference"
-    | "conditioning_applied";
+    | "conditioning_applied"
+    | "quantum_card";
   arm_id: string;
   ok: boolean;
   detail: string;
@@ -745,6 +811,147 @@ export interface MissingPrerequisite {
    * What the operator does about it, in one sentence.
    */
   fix: string;
+}
+/**
+ * What the harness ran against: the sampler in the engine and its entropy server.
+ *
+ * Read from the engine's ``GET /health/entropy`` at readiness, after the
+ * probes have drawn. A value the engine did not report is ``None``; an older
+ * qr-sampler reports none of them.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "Components".
+ */
+export interface Components {
+  /**
+   * The qr-sampler installed in the engine.
+   */
+  sampler_version?: string | null;
+  /**
+   * Layout version of the token logs that sampler writes.
+   */
+  token_log_version?: number | null;
+  /**
+   * The entropy server (Qbert0G) as it named itself in its latest answer.
+   */
+  entropy_server_version?: string | null;
+  /**
+   * The entropy server's contract level; 2 is the draw context of a reply.
+   */
+  entropy_api_level?: number | null;
+}
+/**
+ * The quantum replies a readiness check generated at once, and how they were served.
+ *
+ * As many as a run of the study has in flight on its quantum arms: half of
+ * the limit on requests in flight, rounded down
+ * (``cards/schedule.quantum_streams``), at the study's draw size. They run
+ * beside the seeded replays of the determinism step. ``cards`` is the
+ * number of those replies each card served, so it says how many quantum
+ * replies share a card during a run.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "QuantumLoad".
+ */
+export interface QuantumLoad {
+  /**
+   * Quantum replies generated at the same time: the streams of a run's quantum line, half of the limit on requests in flight.
+   */
+  streams: number;
+  /**
+   * How many of them completed.
+   */
+  completed: number;
+  /**
+   * Per card of the entropy server, how many of the replies it served, read from their token logs. Empty when the engine's token log was not read.
+   */
+  cards?: {
+    [k: string]: number | undefined;
+  };
+  /**
+   * Token rows of those logs that say where they were drawn.
+   */
+  tokens?: number;
+  /**
+   * How many of those tokens the engine drew from its fallback source.
+   */
+  fallback_tokens?: number;
+}
+/**
+ * How the engine shares itself, as it reported at readiness, beside the harness's own numbers.
+ *
+ * Read from the block ``engine`` of the engine's ``GET /health/entropy``
+ * (qr-sampler writes it when the engine is built). A value the engine did not
+ * report is ``None``; ``reported`` is false when the block was absent.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "EngineSettings".
+ */
+export interface EngineSettings {
+  /**
+   * The engine sent the block `engine`.
+   */
+  reported: boolean;
+  /**
+   * Replies the engine runs at once (its slots).
+   */
+  max_num_seqs?: number | null;
+  /**
+   * How the engine orders the requests that wait.
+   */
+  scheduling_policy?: string | null;
+  /**
+   * The engine freezes research replies for people's (archived).
+   */
+  freeze?: boolean | null;
+  /**
+   * This backend's limit on requests in flight (QR_EVALS_MAX_INFLIGHT).
+   */
+  max_inflight?: number | null;
+  /**
+   * The priority this backend sends research with (QR_EVALS_PRIORITY).
+   */
+  priority?: number | null;
+  /**
+   * The engine's context length (vLLM GET /v1/models, max_model_len).
+   */
+  max_model_len?: number | null;
+  /**
+   * The study's largest token limit plus the prompt allowance.
+   */
+  largest_request_tokens?: number | null;
+}
+/**
+ * The engine's KV cache against a study's worst case (engine sharing, item 3).
+ *
+ * The worst case is every stream of the study at the largest token limit of
+ * its evals, with a prompt of ``prompt_allowance`` tokens, at once.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "KvBudget".
+ */
+export interface KvBudget {
+  /**
+   * num_gpu_blocks x block_size of vllm:cache_config_info.
+   */
+  capacity_tokens: number;
+  /**
+   * The study's requests in flight.
+   */
+  streams: number;
+  /**
+   * The largest token limit of its evals.
+   */
+  largest_token_limit: number;
+  /**
+   * Tokens allowed for a prompt (an assumption).
+   */
+  prompt_allowance: number;
+  worst_case_tokens: number;
+  /**
+   * Capacity minus the worst case; below 0 it does not fit.
+   */
+  left_tokens: number;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -830,7 +1037,11 @@ export interface Halt {
     | "judge_rejected"
     | "judge_unusable"
     | "nothing_judged"
-    | "judge_phase_error";
+    | "judge_phase_error"
+    | "generation_error"
+    | "engine_unreachable"
+    | "no_progress"
+    | "disk_low";
   scope: "arm" | "card" | "phase" | "run";
   /**
    * The arm or the card the rule fired for; empty otherwise.
@@ -886,9 +1097,25 @@ export interface GenerationRow {
   qr_seed?: number | null;
   request_id: string;
   /**
-   * The freezes of the reply, from the freeze rows of its token log. Absent when there was none.
+   * No longer written: qr-sampler's freeze of research replies is archived. On a row of an earlier run, the freezes of the reply from the freeze rows of its token log. Read so that such a row still loads.
    */
   freezes?: Freezes | null;
+  /**
+   * How often the engine preempted the reply and added it again (the resume rows of its token log): its KV cache ran out. The tokens are kept and the sampler state was rebuilt. Counted, never a rule. Absent when there was none.
+   */
+  resumes?: number | null;
+  /**
+   * No longer written. On a row of a run under schedule version 1: milliseconds the reply, or its wave of a matched set, stood in line for a free card of the entropy server, when at most two replies of quantum arms were in flight. Since version 2 no reply waits for a card and no row carries the field.
+   */
+  card_wait_ms?: number | null;
+  /**
+   * Which of the sample's completed replies this is, counted from 1, under the fallback rule (cards/result_checks/). Written on every reply that was set aside and on a reply generated in place of one; absent on a sample's first reply that was kept, and on every row written before the rule.
+   */
+  attempt?: number | null;
+  /**
+   * True on a reply the fallback rule set aside: more than the rule's share of its tokens were not drawn from the arm's source, and the sample was generated again on its arm. Such a row is a line of set_aside/generations.jsonl, never of generations.jsonl, and is in no analysis. Absent on every other row.
+   */
+  set_aside?: boolean | null;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -941,6 +1168,10 @@ export interface Provenance {
    * The distinct cards or controls that served the sample's tokens, in order of first use, from the engine's token log. Absent when the log names none.
    */
   entropy_devices?: string[] | null;
+  /**
+   * The share of the reply's tokens that were not drawn from the arm's entropy source, from the reply's own token records: `engine_fallback_delta` over the number of those records. Absent when every token was drawn from the source, when the reply has no token records of the engine, and on rows written before the fallback rule.
+   */
+  fallback_share?: number | null;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -982,6 +1213,10 @@ export interface JudgeRow {
   sample_ref: string;
   judge_id: string;
   model: string;
+  /**
+   * The model id the judge's API named in its reply. `model` is the id the harness asked for; the two differ when the provider resolved the request to another model. Empty when no reply came, when the API named none, and on rows written before the field.
+   */
+  served_model?: string | null;
   rubric_hash: string;
   score?: number | null;
   /**
@@ -1007,7 +1242,7 @@ export interface JudgeRow {
   reader_version?: number | null;
 }
 /**
- * One line of ``tier0.jsonl``.
+ * One token record: a line of ``tier0.jsonl.zst`` (``tier0.jsonl`` in an older run).
  *
  * This interface was referenced by `Contracts`'s JSON-Schema
  * via the `definition` "Tier0Record".
@@ -1027,6 +1262,9 @@ export interface Tier0Record {
   p_post?: number | null;
   rank_post?: number | null;
   n_candidates?: number | null;
+  /**
+   * Entropy after truncation, on archived records only; see choice_entropy.
+   */
   entropy_post?: number | null;
   entropy_raw_top20: number;
   temperature?: number | null;
@@ -1041,6 +1279,9 @@ export interface Tier0Record {
   timestamp_ns: number;
   session_id?: string | null;
   window?: "supervised" | "break" | "unsupervised";
+  /**
+   * On records written before December 2026 only, and there on a sample's first token only: the engine's name of the entropy source.
+   */
   entropy_source_used?: string | null;
   is_fallback?: boolean | null;
   /**
@@ -1225,6 +1466,10 @@ export interface CardView {
    */
   missing?: MissingPrerequisite[];
   /**
+   * Why no run can produce this eval's outcomes, where its card says implemented and the harness cannot run it (cards/shelved.py). Such an eval is never runnable. Null for every other eval.
+   */
+  shelved?: string | null;
+  /**
    * What a study may set as this eval's token limit (cards[].overrides.max_tokens): the standard, the recommended safe value and the bounds. Null for an eval that generates nothing.
    */
   token_limit?: TokenLimit | null;
@@ -1265,6 +1510,10 @@ export interface TokenLimit {
    * The highest limit a study may set.
    */
   max: number;
+  /**
+   * The limit a new study should set, where the standard is too low (a run showed it, or the prompt asks for more than it holds) and the card cannot change. Absent for every other eval.
+   */
+  measured?: number | null;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -1304,6 +1553,10 @@ export interface StatisticalPlan {
    * Set for a study with a design block; absent on a legacy plan.
    */
   design?: PlanDesign | null;
+  /**
+   * Set for a study with a design or a conditioning block: every source contrast holds all the quantum arms of a comparison against all its controls and is tested by permuting the arm labels within a prompt. Absent on a plan of the built-in rule (one contrast for each quantum arm, sign flips by prompt).
+   */
+  comparison_version?: 2 | null;
   alpha?: number;
   permutations?: number;
   bootstrap_replicates?: 10000;
@@ -1353,7 +1606,7 @@ export interface EndpointPlan {
  * via the `definition` "Contrast".
  */
 export interface Contrast {
-  kind: "source" | "seed_vs_seed" | "epsilon" | "supervised";
+  kind: "source" | "seed_vs_seed" | "quantum_vs_quantum" | "epsilon" | "supervised";
   model: string;
   sampling: string;
   a: string[];
@@ -1368,7 +1621,7 @@ export interface Contrast {
  */
 export interface PlanDesign {
   version?: 1;
-  matrix_version?: 1;
+  matrix_version?: 2 | 3;
   claim: string;
   alpha: number;
   power?: number;
@@ -1588,6 +1841,10 @@ export interface StudyConfig1 {
    * Entropy conditioning of the arms that draw from the entropy server. Absent on studies from before the field (they ran on raw bytes); never serialized as null.
    */
   conditioning?: Conditioning | null;
+  /**
+   * The study's own decision report: a module of studies/ and its constants. Absent on a study that has none; never serialized as null.
+   */
+  decision?: StudyDecision | null;
   judge: JudgeSpec;
   narrative_model: ModelRef;
   supervised?: SupervisedConfig | null;
@@ -1609,11 +1866,28 @@ export interface StudyConfig1 {
  */
 export interface ReadinessRequest {
   config: StudyConfig;
-  /**
-   * Persist the report on this run.
-   */
-  run_id?: string | null;
   throughput_probe?: boolean;
+}
+/**
+ * A readiness report the server made, and the id a launch names it by.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "ReadinessResponse".
+ */
+export interface ReadinessResponse {
+  /**
+   * Names this report in POST /runs (readiness_id). The server keeps the report under this id, for this study and this account, until expires_at.
+   */
+  report_id: string;
+  /**
+   * A launch that names the report after this time is refused.
+   */
+  expires_at: string;
+  report: ReadinessReport;
+  /**
+   * Why a run of this study would be refused with this report, one sentence each. Empty when the study may be launched.
+   */
+  blocking: string[];
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -1621,7 +1895,10 @@ export interface ReadinessRequest {
  */
 export interface LaunchRequest {
   config: StudyConfig;
-  readiness?: ReadinessReport | null;
+  /**
+   * The report of POST /readiness to launch with: the one the host read and whose pre-registration the host exported. Left out, the server makes a readiness check of its own for this launch. A report is never taken from the request.
+   */
+  readiness_id?: string | null;
   kind?: "pilot" | "full";
   /**
    * Hash of the prereg the host exported; mismatch ⇒ prereg_stale.
@@ -1651,11 +1928,14 @@ export interface LaunchResponse {
 /**
  * ``GET /runs/{id}``: the stored record plus live facts the record does not hold.
  *
+ * The route is open, so ``run`` is the record without its server-only
+ * fields: who launched it, the hash of its host token and which keys it holds.
+ *
  * This interface was referenced by `Contracts`'s JSON-Schema
  * via the `definition` "RunView".
  */
 export interface RunView {
-  run: Run;
+  run: PublicRun;
   /**
    * An orchestrator for this run exists in this process.
    */
@@ -1667,6 +1947,165 @@ export interface RunView {
    * The launching account has no token quota left; start/resume is refused.
    */
   owner_quota_exhausted?: boolean;
+  /**
+   * Whether the request that asked may act on the run: it brought a session of the account that launched the run or of an admin, or the run's host token. False for a visitor; nothing else about the launcher is said.
+   */
+  can_control?: boolean;
+  /**
+   * For a visitor who may act on the run: the four actions an admin may have to approve (start, resume, abort, withdraw), each with whether it needs an approval now and the newest request. Empty for a visitor and for an admin, who needs none.
+   */
+  approvals?: RunApproval[];
+  /**
+   * The notices about this run sent by mail since the server started, oldest first. Empty when the server sends no mail.
+   */
+  notices?: NoticeView[];
+}
+/**
+ * What an open route may say about a run: ``run.json`` without its server-only fields.
+ *
+ * A field of the run belongs here unless it must stay on the server; those
+ * are the four that :class:`Run` adds.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "PublicRun".
+ */
+export interface PublicRun {
+  run_id: string;
+  study_id: string;
+  kind: "pilot" | "full";
+  state?: "created" | "running" | "paused" | "needs_keys" | "analysing" | "complete" | "aborted";
+  created_at: string;
+  prereg_hash?: string | null;
+  config_hash: string;
+  prereg_stale?: boolean;
+  readiness?: ReadinessReport | null;
+  tier0_source?: ("engine_log" | "api_logprobs") | null;
+  determinism_tier?: "none" | "sampling_deterministic" | "serialized_replay" | "load_invariant";
+  progress?: Progress;
+  /**
+   * Never written: always an empty list. The taints of a run are the lines of taints.jsonl; their counts are on GET /runs/{id}/health and in StudyView.health.
+   */
+  taints?: Taint[];
+  withdrawn?: boolean;
+  needs_keys?: boolean;
+  /**
+   * Every stop of the run by a result check, oldest first; never shortened.
+   */
+  halts?: Halt[];
+  /**
+   * Version of the result checks the run started under; empty for a run made before result checks.
+   */
+  checks_version?: number | null;
+  /**
+   * Version of the schedule (cards/schedule.py) the run started under. Every version generates the matched sets of an eval in the order fixed by the config and plan hashes. Under 2 the quantum arms share one line and the other arms another, each line in that order across its arms and on its own streams (at most half of the limit on requests in flight for the quantum line); under 1 the arms of a set were started together and a set had ended before the next began; a run of version 1 is not resumed under 2. Empty for a run started before the schedule; such a run keeps the order of its plan when resumed.
+   */
+  schedule_version?: number | null;
+  /**
+   * When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets whose replies were generated in more than one sitting. Empty for a run without a schedule_version.
+   */
+  sittings?: string[];
+  /**
+   * When a backend that stopped, or was found to have ended without stopping, interrupted this run while it was executing. Empty for a run nothing interrupted, and again once the run was started or resumed afterwards.
+   */
+  interrupted_at?: string | null;
+  /**
+   * How far the engine's count of preempted replies (vllm:num_preemptions_total) moved while this run generated, summed over its sittings. The engine counts every reply, people's too. A count, never a rule: nothing is excluded or generated again for it. Empty when the engine's metrics could not be read.
+   */
+  engine_preemptions?: number | null;
+}
+/**
+ * For the visitor who asked: whether one gated action on the run needs an approval now.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "RunApproval".
+ */
+export interface RunApproval {
+  action: "start" | "resume" | "abort" | "withdraw";
+  /**
+   * The action needs an admin's approval and none that can be used exists.
+   */
+  needed: boolean;
+  /**
+   * Why it needs one, when it does.
+   */
+  reason?: string | null;
+  /**
+   * An approval covers the action until then.
+   */
+  approved_until?: string | null;
+  /**
+   * The newest request for this action on this run.
+   */
+  latest?: ApprovalView | null;
+}
+/**
+ * A request for an admin's approval and its answer. Served only to the account that
+ * asked and to admins.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "ApprovalView".
+ */
+export interface ApprovalView {
+  approval_id: string;
+  action: "start" | "resume" | "abort" | "withdraw";
+  run_id: string;
+  study_id: string;
+  study_title?: string | null;
+  /**
+   * The username of the account that asked.
+   */
+  requester: string;
+  /**
+   * The reason the user gave, redacted of key shapes.
+   */
+  note: string;
+  state: "pending" | "approved" | "refused" | "cancelled" | "used";
+  requested_at: string;
+  decided_at?: string | null;
+  decision_note?: string | null;
+  /**
+   * Until when an approval can be used (72 hours from it).
+   */
+  expires_at?: string | null;
+  used_at?: string | null;
+  /**
+   * Approved, not used up and not expired, now.
+   */
+  usable: boolean;
+  /**
+   * For a start: the study's estimated generated tokens on the engine.
+   */
+  estimate_tokens?: number | null;
+  /**
+   * For a resume: the stops that were open when it was asked (rule@time).
+   */
+  stops?: string[];
+}
+/**
+ * What became of one notice about a run that the server sent, or tried to send, by mail.
+ *
+ * No address and no text of the mail: the route that serves this is open.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "NoticeView".
+ */
+export interface NoticeView {
+  kind: "halt" | "complete" | "needs_keys" | "failed" | "quota" | "orphaned";
+  /**
+   * queued: waiting for its first or its next attempt. sent: the relay took it. failed: given up after the last attempt.
+   */
+  state: "queued" | "sent" | "failed";
+  /**
+   * How many addresses it goes to.
+   */
+  recipients: number;
+  attempts: number;
+  queued_at: string;
+  sent_at?: string | null;
+  /**
+   * The step and the error class of the last failed attempt, in the harness's words.
+   */
+  error?: string | null;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -1741,7 +2180,6 @@ export interface JudgeCheckResponse {
 export interface CreateSessionRequest {
   display: "single" | "tiled";
   intention: string;
-  host_observer_id?: string;
   host_display_name?: string;
 }
 /**
@@ -1754,6 +2192,7 @@ export interface SessionView {
   join_code: string;
   questionnaires_hash: string;
   target_pool_hash: string;
+  observer_token: string;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -1778,7 +2217,6 @@ export interface SessionControlResponse {
 export interface SessionJoinRequest {
   join_code: string;
   display_name: string;
-  observer_id?: string | null;
   consent: true;
 }
 /**
@@ -1789,6 +2227,7 @@ export interface SessionJoinResponse {
   observer: Observer;
   session_id: string;
   pre_required?: boolean;
+  observer_token: string;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -1824,7 +2263,14 @@ export interface AnalyseResponse {
   run_id: string;
   study_id: string;
   analysis_id: string;
-  state?: "analysing";
+  /**
+   * The state of the run while the analysis is computed. A complete run is analysing; a run that did not complete keeps its state.
+   */
+  state?: "analysing" | "paused" | "needs_keys" | "aborted";
+  /**
+   * True for the analysis of a run that did not complete. Its id begins with p_, and every table, figure and file of it says that it is not a result.
+   */
+  partial?: boolean;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -1861,6 +2307,10 @@ export interface StudyView {
    * Set when the frozen study cannot be read any more, with the reason (a study made with the retired hash conditioning). Its files and runs are listed as they are.
    */
   unreadable?: string | null;
+  /**
+   * True when the study has a registration text (GET /studies/{id}/registration.md): a study with a decision module, written when it was frozen.
+   */
+  registration?: boolean;
 }
 /**
  * The sample counts of one run, read off its health summary (``GET /runs/{id}/health``).
@@ -1936,6 +2386,25 @@ export interface LinkKeyRequest {
   api_key: string;
 }
 /**
+ * A new password for the signed-in account, given with the one it replaces.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "PasswordChangeRequest".
+ */
+export interface PasswordChangeRequest {
+  current_password: string;
+  new_password: string;
+}
+/**
+ * A password an admin sets for an account; it ends every session of the account.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "AdminPasswordReset".
+ */
+export interface AdminPasswordReset {
+  password: string;
+}
+/**
  * What the API says about an account. No password hash, no key, no key digest.
  *
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -1955,6 +2424,10 @@ export interface UserView {
   key_linked_at: string;
   is_admin: boolean;
   created_at: string;
+  /**
+   * Where notices about the account's runs are sent, if anywhere.
+   */
+  email?: string | null;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -1999,12 +2472,12 @@ export interface UsageResponse {
  */
 export interface QuotaView {
   /**
-   * Lifetime token budget; 0 = unlimited.
+   * Lifetime token budget an admin set; null = no limit.
    */
-  limit: number;
+  limit: number | null;
   used: number;
   /**
-   * None when unlimited.
+   * None when there is no limit.
    */
   remaining: number | null;
   exhausted: boolean;
@@ -2089,7 +2562,7 @@ export interface AdminUserView {
   user: UserView;
   disabled: boolean;
   /**
-   * Per-account override; None = the default.
+   * The account's budget; None = no limit.
    */
   token_quota: number | null;
   quota: QuotaView;
@@ -2105,7 +2578,6 @@ export interface AdminUserView {
  * via the `definition` "AdminUsersResponse".
  */
 export interface AdminUsersResponse {
-  default_token_quota: number;
   prices: PricesView;
   /**
    * Free space on the data volume.
@@ -2122,7 +2594,7 @@ export interface AdminUsersResponse {
  */
 export interface AdminUserUpdate {
   /**
-   * null = back to the default; 0 = unlimited.
+   * A lifetime budget of at least 1, or null for no limit.
    */
   token_quota?: number | null;
   disabled?: boolean | null;
@@ -2158,6 +2630,65 @@ export interface StorageRunView {
   state: string;
   created_at: string;
   size_bytes: number;
+}
+/**
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "MyRunsResponse".
+ */
+export interface MyRunsResponse {
+  /**
+   * Newest first.
+   */
+  runs: MyRunView[];
+}
+/**
+ * One run of the signed-in account, for "Your runs" on the account page.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "MyRunView".
+ */
+export interface MyRunView {
+  run_id: string;
+  study_id: string;
+  /**
+   * None when the frozen study cannot be read.
+   */
+  study_title: string | null;
+  kind: string;
+  state: string;
+  created_at: string;
+  withdrawn?: boolean;
+  /**
+   * Stops by a check or the watchdog that were not resumed yet.
+   */
+  open_stops: number;
+}
+/**
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "ApprovalRequest".
+ */
+export interface ApprovalRequest {
+  run_id: string;
+  action: "start" | "resume" | "abort" | "withdraw";
+  note?: string;
+}
+/**
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "ApprovalDecision".
+ */
+export interface ApprovalDecision {
+  decision: "approve" | "refuse";
+  note?: string;
+}
+/**
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "ApprovalsResponse".
+ */
+export interface ApprovalsResponse {
+  /**
+   * Newest first.
+   */
+  approvals: ApprovalView[];
 }
 /**
  * The registered facts about one (card, endpoint) pair.
@@ -2231,11 +2762,11 @@ export interface CardItem {
  * via the `definition` "DecisionsTable".
  */
 export interface DecisionsTable {
-  schema_version?: 1;
+  schema_version?: 2;
   precision: number;
-  matrix_version?: 1;
+  matrix_version?: 2 | 3;
   confirmatory: boolean;
-  non_confirmatory_reason: ("pilot_run" | "not_first_full_run") | null;
+  non_confirmatory_reason: ("pilot_run" | "not_first_full_run" | "partial_run") | null;
   claim: string;
   alpha: number;
   power: number;
@@ -2276,7 +2807,7 @@ export interface DecisionRow {
   completeness: number | null;
   negative_control: NegativeControl;
   positive_control: PositiveControl;
-  above_seed_noise: boolean | null;
+  above_replicate_gaps: boolean | null;
   planned_mde_raw: number | null;
   planned_mde_standardized: number | null;
   verdict:
@@ -2298,7 +2829,10 @@ export interface DecisionRow {
   wording: string;
 }
 /**
- * Seed against seed: two runs of the same generator must not differ.
+ * The check of replicate arms: arms of one source must not differ by more than chance.
+ *
+ * One test for each hypothesis, over every pair of arms of the same source
+ * (two seeds of a control, two quantum arms).
  *
  * This interface was referenced by `Contracts`'s JSON-Schema
  * via the `definition` "NegativeControl".
@@ -2306,8 +2840,29 @@ export interface DecisionRow {
 export interface NegativeControl {
   passed: boolean;
   n_pairs: number;
-  min_p_adjusted: number | null;
+  statistic?: number | null;
+  p_value?: number | null;
+  p_adjusted?: number | null;
   can_fail?: boolean;
+  gaps?: ReplicateGap[];
+  gate?: boolean;
+}
+/**
+ * Two arms that should be replicates of one another, and how far apart they came out.
+ *
+ * An estimate with its interval. It carries no p-value and decides nothing:
+ * it shows a reader which arm it was when the check of replicate arms fails.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "ReplicateGap".
+ */
+export interface ReplicateGap {
+  source: "quantum" | "control";
+  arm_a: string;
+  arm_b: string;
+  gap: number | null;
+  ci_lower: number | null;
+  ci_upper: number | null;
 }
 /**
  * The biased arm: a known sampler bias the assay has to detect.
@@ -2372,16 +2927,7 @@ export interface HealthSummary {
    * The run's state; `other` when run.json holds a state this harness does not know.
    */
   state:
-    | (
-        | "created"
-        | "ready"
-        | "running"
-        | "paused"
-        | "needs_keys"
-        | "analysing"
-        | "complete"
-        | "aborted"
-      )
+    | ("created" | "running" | "paused" | "needs_keys" | "analysing" | "complete" | "aborted")
     | "other";
   /**
    * Version of the result checks the run started under.
@@ -2458,6 +3004,26 @@ export interface CellHealth {
   judgements: {
     [k: string]: number | undefined;
   };
+  /**
+   * Completed replies the fallback rule set aside: more than its share of their tokens were not drawn from the arm's entropy source. They are kept in files of their own and are in no analysis.
+   */
+  set_aside?: number;
+  /**
+   * Samples whose reply was generated in place of one that was set aside (the reply's `attempt` is above 1).
+   */
+  generated_again?: number;
+  /**
+   * Completed samples whose reply has fallback tokens at or below the rule's share. They stay in the analysis, are never labelled quantum, and the analysis has a table without them.
+   */
+  fallback_kept?: number;
+  /**
+   * The largest fallback share among the replies counted in `fallback_kept`; empty when there is none.
+   */
+  max_fallback_share?: number | null;
+  /**
+   * Completed samples whose reply the engine preempted and added again (a resume row in its token log: the KV cache ran out). Counted, never a rule: they stay in the analysis.
+   */
+  resumed?: number;
 }
 /**
  * One thing a reader should know before trusting a comparison. Never a verdict.
@@ -2466,7 +3032,13 @@ export interface CellHealth {
  * via the `definition` "Caution".
  */
 export interface Caution {
-  kind: "flag_share" | "run_not_complete" | "open_halt" | "reader_versions";
+  kind:
+    | "flag_share"
+    | "run_not_complete"
+    | "open_halt"
+    | "reader_versions"
+    | "unreadable_lines"
+    | "engine_preemptions";
   /**
    * The caution as one complete sentence.
    */

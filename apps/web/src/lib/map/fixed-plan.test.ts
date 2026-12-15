@@ -2,19 +2,11 @@ import type { Arm } from "@qr-evals/contracts";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import constants from "../../../../../packages/contracts/src/generated/constants.json";
 
 import { FIXED_CONFIRMATORY_SECONDARIES, FIXED_PRIMARIES, fixedPlanSentences, fixedPlanUse, observedArmInFixedPlan, type FixedPlanUse } from "./fixed-plan";
 
 const backend = (path: string) => readFileSync(resolve(process.cwd(), "../../backend", path), "utf-8");
-
-/** The module that builds the fixed Study 1 plan. Read, never run: the map only mirrors two of its tables and one rule. */
-const planSource = backend("src/qr_llm_evals/cards/statistical_plan.py");
-
-/** The (eval, outcome) keys of a table of that module, as "eval/outcome". */
-function keysOf(table: string): string[] {
-  const body = new RegExp(`^${table} = \\{\\n([\\s\\S]*?)^\\}`, "m").exec(planSource)?.[1] ?? "";
-  return [...body.matchAll(/\("([a-z0-9_]+)", "([a-z0-9_]+)"\)/g)].map((match) => `${match[1]}/${match[2]}`);
-}
 
 interface FrozenEndpoint { card_id: string; endpoint: string; tier: number; role: string; correction: "holm" | "bh" | "none" }
 interface FrozenPlan { endpoints: FrozenEndpoint[]; contrasts: { kind: string; a: string[]; b: string[] }[]; supervised_family: string; alpha: number; design?: unknown }
@@ -25,10 +17,9 @@ const USE_OF: Readonly<Record<FrozenEndpoint["correction"], FixedPlanUse>> = { h
 
 describe("what the fixed Study 1 plan does with an outcome", () => {
   it("names the primary outcomes and the tested Tier 4 outcomes the backend names", () => {
-    expect(keysOf("PRIMARY_TESTS")).toEqual([...FIXED_PRIMARIES]);
-    expect(keysOf("CONFIRMATORY_SECONDARIES")).toEqual([...FIXED_CONFIRMATORY_SECONDARIES]);
-    // the rule `fixedPlanUse` restates; if this line moves, the three uses have to be read again
-    expect(planSource).toContain('"holm" if primary else "none" if card.tier == 4 and not confirmatory else "bh"');
+    // PRIMARY_TESTS is a table (its order is kept); CONFIRMATORY_SECONDARIES is a set (compared sorted)
+    expect(constants.plan.primary_tests.map(([card, endpoint]) => `${card}/${endpoint}`)).toEqual([...FIXED_PRIMARIES]);
+    expect(constants.plan.confirmatory_secondaries.map(([card, endpoint]) => `${card}/${endpoint}`)).toEqual([...FIXED_CONFIRMATORY_SECONDARIES].sort());
   });
 
   it.each(["bundle_wide", "bundle_mini"])("agrees with every outcome of the frozen plan %s", (bundle) => {
@@ -67,6 +58,22 @@ describe("what the fixed Study 1 plan does with an outcome", () => {
     ]);
     expect(fixedPlanSentences([{ label: "Item variance", use: "ungated" }], 4)).toEqual(["Item variance is reported as exploratory by the fixed Study 1 plan, with no significance threshold."]);
     expect(fixedPlanSentences([], 4)).toEqual([]);
+  });
+
+  it("says the same of an outcome on the built-in plan of a study with a conditioning block, under that plan's name", () => {
+    // `_legacy` gives an outcome its role and its correction before it looks at `symmetric`: the uses are the same.
+    expect(fixedPlanSentences([{ label: "KS@100 pass rate", use: "primary" }], 1, "symmetric")).toEqual([
+      "KS@100 pass rate is a primary outcome of the built-in plan: it is tested with Holm correction at α = 0.05 across the primary outcomes of that plan.",
+    ]);
+    expect(fixedPlanSentences([{ label: "d′", use: "ungated" }, { label: "Guess accuracy", use: "secondary" }], 4, "symmetric")).toEqual([
+      "Guess accuracy is a secondary outcome of the built-in plan: it is tested with Benjamini–Hochberg correction at 0.05 across the secondary outcomes of tier 4.",
+      "d′ is reported as exploratory by the built-in plan, with no significance threshold.",
+    ]);
+    for (const use of ["primary", "secondary", "ungated"] as const) {
+      expect(fixedPlanSentences([{ label: "X", use }], 4, "symmetric")[0]).not.toMatch(/Study 1 plan/);
+      // without a kind, the sentences are the fixed plan's, as they always were
+      expect(fixedPlanSentences([{ label: "X", use }], 4)).toEqual(fixedPlanSentences([{ label: "X", use }], 4, "fixed"));
+    }
   });
 
   it("promises a test only for an outcome the plan corrects", () => {
@@ -111,6 +118,31 @@ describe("what the fixed Study 1 plan does with an observed quantum arm", () => 
       sub: "switched off, not compared",
       story: "It is switched off, so the fixed Study 1 plan does not compare it with any arm.",
     });
+  });
+
+  it("holds it against all the unobserved quantum arms together on the built-in plan of a study with a conditioning block", () => {
+    // under the symmetric rule one contrast holds the observed arm against every unobserved one
+    const three = [unwatched, arm("qrng_b", "qrng"), arm("qrng_c", "qrng")];
+    expect(observedArmInFixedPlan(watched, [watched, ...three, ...seeded], null, "symmetric")).toEqual({
+      sub: "tested against unobserved quantum",
+      story: "The built-in plan tests it against the 3 unobserved quantum arms, taken together, on the primary outcomes of that plan, corrected with Holm in a family of their own.",
+      design: "Compared with the 3 unobserved quantum arms, pooled.",
+    });
+    // one unobserved quantum arm: the fixed plan's sentence under the other name
+    expect(observedArmInFixedPlan(watched, [watched, unwatched, ...seeded], null, "symmetric")).toEqual({
+      sub: "tested against unobserved quantum",
+      story: "The built-in plan tests it against the unobserved quantum arm on the primary outcomes of that plan, corrected with Holm in a family of their own.",
+      design: "Compared with the unobserved quantum arm.",
+    });
+    // the fixed Study 1 plan makes a contrast of each pair, and its words stay as they were
+    expect(observedArmInFixedPlan(watched, [watched, ...three, ...seeded]).story).toBe(
+      "The fixed Study 1 plan tests it against the unobserved quantum arm on the primary outcomes of that plan, corrected with Holm in a family of their own.",
+    );
+    const cells = [[watched, ...three, ...seeded], [watched, ...seeded], [watched], [{ ...watched, availability: "unavailable" } as Arm, unwatched]];
+    for (const cell of cells) {
+      const said = Object.values(observedArmInFixedPlan(cell[0]!, cell, null, "symmetric")).join(" ");
+      expect(said).not.toMatch(/Study 1 plan|exploratory|verdict/);
+    }
   });
 
   it("never calls the contrast exploratory or speaks of a verdict: the fixed plan has neither", () => {

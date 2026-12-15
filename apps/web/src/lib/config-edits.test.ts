@@ -4,7 +4,7 @@ import {
   declareDesign, recommendedRepetitions, removeDesign, setAlpha, setCardItems, setCardK, setCardMaxTokens, setClaim, setCreatedAt, setMargin, setModelField,
   setSensitivityEpsilon, setSupervised, setTitle, toggleCard, toggleConfirmatory, useRecommended,
 } from "./config-edits";
-import { parseStudyConfig, studyOneTemplate, type WizardStudyConfig } from "./config-store";
+import { parseStudyConfig, studyTemplate, type WizardStudyConfig } from "./config-store";
 import { MAX_CONFIRMATORY, recommendDesign, recommendK } from "./design";
 import { problems } from "./problems";
 import { rate, recFor } from "./recommendations";
@@ -19,7 +19,7 @@ const recommend = (path: string, config: WizardStudyConfig) => useRecommended(pa
 
 describe("config edits", () => {
   it("never change the study they are given", () => {
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     const before = JSON.stringify(config);
     setTitle(config, "x");
     setCardK(config, PROBE.card_id, 25);
@@ -31,8 +31,8 @@ describe("config edits", () => {
   });
 
   it("return the same study when nothing changes", () => {
-    const config = studyOneTemplate();
-    expect(setCardK(config, PROBE.card_id, 24)).toBe(config);
+    const config = studyTemplate();
+    expect(setCardK(config, PROBE.card_id, 20)).toBe(config);
     expect(setCardItems(config, PROBE.card_id, null)).toBe(config);
     expect(setCardItems(config, "tier0_pit_residuals", null)).toBe(config);
     expect(setCardK(config, "not_selected", 5)).toBe(config);
@@ -51,24 +51,24 @@ describe("config edits", () => {
   });
 
   it("set and clear an override, keeping the other one", () => {
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     const fewer = setCardItems(config, PROBE.card_id, 12);
-    expect(overrides(fewer, PROBE.card_id)).toEqual({ k: 24, items: 12 });
-    expect(overrides(setCardItems(fewer, PROBE.card_id, null), PROBE.card_id)).toEqual({ k: 24, items: null });
+    expect(overrides(fewer, PROBE.card_id)).toEqual({ k: 20, items: 12 });
+    expect(overrides(setCardItems(fewer, PROBE.card_id, null), PROBE.card_id)).toEqual({ k: 20, items: null });
     expect(overrides(setCardK(config, "tier0_pit_residuals", 3), "tier0_pit_residuals")).toEqual({ k: 3 });
   });
 
   it("set a token limit as a key of its own and take it back by removing the key, never by storing null", () => {
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     const before = JSON.stringify(config);
     // The template holds no token limit, not even an empty one.
     expect(before).not.toContain("max_tokens\":null");
-    expect(overrides(config, PROBE.card_id)).toEqual({ k: 24, items: null });
+    expect(overrides(config, PROBE.card_id)).toEqual({ k: 20, items: null });
     const set = setCardMaxTokens(config, PROBE.card_id, 3200);
-    expect(overrides(set, PROBE.card_id)).toEqual({ k: 24, items: null, max_tokens: 3200 });
+    expect(overrides(set, PROBE.card_id)).toEqual({ k: 20, items: null, max_tokens: 3200 });
     // The other edits keep it, and it keeps them.
     expect(overrides(setCardK(set, PROBE.card_id, 25), PROBE.card_id)).toEqual({ k: 25, items: null, max_tokens: 3200 });
-    expect(overrides(setCardItems(set, PROBE.card_id, 12), PROBE.card_id)).toEqual({ k: 24, items: 12, max_tokens: 3200 });
+    expect(overrides(setCardItems(set, PROBE.card_id, 12), PROBE.card_id)).toEqual({ k: 20, items: 12, max_tokens: 3200 });
     const back = setCardMaxTokens(set, PROBE.card_id, null);
     expect(Object.keys(overrides(back, PROBE.card_id)!)).toEqual(["k", "items"]);
     expect(JSON.stringify(back)).toBe(before);
@@ -90,15 +90,23 @@ describe("config edits", () => {
   });
 
   it("deselect an eval without rewriting the design, and select it again", () => {
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     const without = toggleCard(config, PROBE.card_id);
     expect(without.cards.some((selection) => selection.card_id === PROBE.card_id)).toBe(false);
     expect(without.design).toBe(config.design);
     expect(toggleCard(without, PROBE.card_id).cards.at(-1)).toEqual({ card_id: PROBE.card_id });
   });
 
+  it("selects an eval whose own token limit proved too low with the measured limit as the study's own", () => {
+    // The cards of these two evals are held by the archived Study 1, so the measured limit is not on them.
+    const none = { ...studyTemplate(), cards: [] };
+    expect(toggleCard(none, "altered_state_meq").cards).toEqual([{ card_id: "altered_state_meq", overrides: { max_tokens: 2500 } }]);
+    expect(toggleCard(none, "creative_diversity").cards).toEqual([{ card_id: "creative_diversity", overrides: { max_tokens: 900 } }]);
+    expect(toggleCard(none, "eq_bench").cards).toEqual([{ card_id: "eq_bench" }]);
+  });
+
   it("add and remove a deciding outcome, taking its margin with it, up to the limit", () => {
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     const added = setMargin(toggleConfirmatory(config, MEQ), MEQ, 0.05);
     expect(added.design?.confirmatory.at(-1)).toEqual(MEQ);
     expect(added.design?.margins).toEqual([{ ...MEQ, margin: 0.05 }]);
@@ -154,7 +162,7 @@ describe("declaring a design and taking it back", () => {
   });
 
   it("returns a designed study to the built-in plan by removing the design block and nothing else", () => {
-    const designed = studyOneTemplate();
+    const designed = studyTemplate();
     const back = removeDesign(designed);
     expect(back.design ?? null).toBeNull();
     expect({ ...back, design: designed.design }).toEqual(designed);
@@ -166,7 +174,7 @@ describe("declaring a design and taking it back", () => {
 
 describe("models and the record", () => {
   it("renames a model in the arms, the narrative model and the throughput that name it", () => {
-    const study: WizardStudyConfig = { ...studyOneTemplate(), estimates: { tps_by_model: { "qr-llm": 40 } } };
+    const study: WizardStudyConfig = { ...studyTemplate(), estimates: { tps_by_model: { "qr-llm": 40 } } };
     const renamed = setModelField(study, 0, { id: "qr-llm-v2" });
     expect(renamed.models.map((model) => model.id)).toEqual(["qr-llm-v2"]);
     expect(new Set(renamed.arms.map((arm) => arm.model))).toEqual(new Set(["qr-llm-v2"]));
@@ -180,7 +188,7 @@ describe("models and the record", () => {
   });
 
   it("changes another field of a model without touching the arms, and leaves a rename onto an id in use to the problem list", () => {
-    const study = studyOneTemplate();
+    const study = studyTemplate();
     const pinned = setModelField(study, 0, { checkpoint: "org/model@abc" });
     expect(pinned.arms).toBe(study.arms);
     expect(pinned.models[0]!.checkpoint).toBe("org/model@abc");
@@ -191,14 +199,14 @@ describe("models and the record", () => {
   });
 
   it("sets the configuration date to a moment, to the second and in UTC, in a form a study can hold", () => {
-    const stamped = setCreatedAt(studyOneTemplate(), new Date(Date.UTC(2026, 10, 22, 15, 4, 5, 678)));
+    const stamped = setCreatedAt(studyTemplate(), new Date(Date.UTC(2026, 10, 22, 15, 4, 5, 678)));
     expect(stamped.created_at).toBe("2026-11-22T15:04:05+00:00");
     expect(parseStudyConfig(stamped)).not.toBeNull();
   });
 });
 
 describe("useRecommended", () => {
-  const template = studyOneTemplate();
+  const template = studyTemplate();
   const design = template.design!;
 
   it("restores one design setting and leaves the others", () => {
@@ -230,15 +238,18 @@ describe("useRecommended", () => {
   });
 
   it("returns prompts to all of the eval's, and k to the recommended repetitions: the card's own, or the fewest that make its prompts enough", () => {
-    const edited = setCardK(setCardItems(template, PROBE.card_id, 6), PROBE.card_id, 25);
+    // In the template the probe's own k = 20 is enough for its 30 prompts: no other k is recommended.
+    expect(recommendK(template, cards)).toEqual({});
+    const strict = setAlpha(template, 0.005);
+    const edited = setCardK(setCardItems(strict, PROBE.card_id, 6), PROBE.card_id, 25);
     expect(overrides(recommend("cards.self_referential_probe.items", edited), PROBE.card_id)).toEqual({ k: 25, items: null });
-    // The probe decides the study and its own k = 20 leaves its 30 prompts too few: the recommended k is 24.
+    // At α = 0.005 the probe decides the study and its own k = 20 leaves its 30 prompts too few: the recommended k is 24.
     expect(recommendK(edited, cards)).toEqual({ self_referential_probe: 24 });
     expect(overrides(recommend("cards.self_referential_probe.k", edited), PROBE.card_id)).toEqual({ k: 24, items: 6 });
     // Halving k is undone in one step, which is the way out of the red prompts beside it.
-    expect(overrides(recommend("cards.self_referential_probe.k", setCardK(template, PROBE.card_id, 10)), PROBE.card_id)?.k).toBe(24);
+    expect(overrides(recommend("cards.self_referential_probe.k", setCardK(strict, PROBE.card_id, 10)), PROBE.card_id)?.k).toBe(24);
     // An eval whose own k is enough goes back to it.
-    const meq = setCardK(template, MEQ.card_id, 15);
+    const meq = setCardK(strict, MEQ.card_id, 15);
     expect(overrides(recommend("cards.altered_state_meq.k", meq), MEQ.card_id)?.k ?? null).toBeNull();
   });
 
@@ -248,8 +259,10 @@ describe("useRecommended", () => {
       const next = recommend("cards.self_referential_probe.k", config);
       return overrides(next, PROBE.card_id)?.k ?? cards.find((card) => card.id === PROBE.card_id)!.k;
     };
+    // At α = 0.005 a design asks for k = 24 on the probe (at the template's α = 0.05 its own 20 are enough).
+    const strict = setAlpha(template, 0.005);
     for (const k of [10, 20, 22, 28]) {
-      const designed = setCardK(template, PROBE.card_id, k);
+      const designed = setCardK(strict, PROBE.card_id, k);
       expect(set(designed)).toBe(named(designed));
       expect(set(designed)).toBe(24);
       // On the built-in plan no outcome decides the study, so the recommended repetitions are the eval's own:

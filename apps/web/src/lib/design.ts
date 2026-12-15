@@ -2,8 +2,8 @@ import {
   endpointMeta, type Arm, type CardSelection, type Contrast, type EndpointMeta, type EvalCard, type FamilySizes,
   type HypothesisPlan, type StudyConfig, type StudyDesign,
 } from "@qr-evals/contracts";
-import { MARGIN_CAP_FRACTION, MARGIN_FLOOR_FRACTION, PRECISION, mdeStandardized, rate, sdBound } from "./power";
-import { RECOMMENDED_CONTROL, RECOMMENDED_CONTROL_SEEDS, SAME_ROUTE_CONTROLS, controlPairs, controlsOf } from "./roster";
+import { MARGIN_CAP_FRACTION, MARGIN_FLOOR_FRACTION, PRECISION, arrangements, mdeStandardized, rate, sdBound } from "./power";
+import { RECOMMENDED_CONTROL, RECOMMENDED_CONTROL_SEEDS, SAME_ROUTE_CONTROLS, comparisons, controlPairs, controlsOf } from "./roster";
 import { itemsWithin } from "./estimates";
 import { limitStands } from "./token-limits";
 
@@ -23,7 +23,7 @@ export type Reason =
   | "not_produced" | "incomplete" | "negative_control" | "negative_control_cannot_fail" | "equivalence_not_claimed"
   | "equivalence_not_testable" | "no_margin" | "interval_exceeds_margin" | "positive_control_absent" | "positive_control_failed";
 /** Why a registered hypothesis cannot resolve to a verdict. */
-export type Unreachable = Reason | "below_n_floor" | "control_cannot_fail";
+export type Unreachable = Reason | "below_n_floor" | "control_cannot_fail" | "no_replicates";
 /** A (model, sampling) pair: one comparison. Cells are never pooled. */
 export type Cell = readonly [model: string, sampling: string];
 type Ref = readonly [cardId: string, endpoint: string];
@@ -32,6 +32,8 @@ type Ref = readonly [cardId: string, endpoint: string];
 export const HYPOTHESIS_TESTS: readonly string[] = ["paired_permutation", "ks_two_sample", "mmd_hamming_permutation"];
 /** The only test with a paired difference, and so the only one a margin applies to. */
 export const PAIRED_TEST = "paired_permutation";
+/** The decision matrix a new plan is made under (`MATRIX_VERSION` of `cards/design.py`). */
+export const MATRIX_VERSION = 3;
 /** A study registers at most this many confirmatory endpoints. */
 export const MAX_CONFIRMATORY = 8;
 export const MIN_PERMUTATIONS = 10_000;
@@ -40,24 +42,29 @@ export const MAX_PERMUTATIONS = 100_000;
 /** Permutations per unit of `m / alpha` for `m` difference tests: the smallest p a difference test can return is then a twentieth of its corrected level. */
 export const PERMUTATIONS_PER_LEVEL = 20;
 /**
- * Permutations per unit of `F / alpha` for `F` seed-pair control tests: the smallest p a seed pair can return is
- * then half its corrected level. A control is only asked whether it falls below its level, so it needs room
+ * Permutations per unit of `F / alpha` for `F` checks of replicate arms: the smallest p a check can return is
+ * then half its corrected level. A check is only asked whether it falls below its level, so it needs room
  * under the level and not the resolution a difference test is read at.
  */
 export const CONTROL_PERMUTATIONS_PER_LEVEL = 2;
+/** The token-stream test whose p-value comes from permutations: its check multiplies its smallest pair p-value by its pairs. */
+export const PERMUTED_STREAM_TEST = "mmd_hamming_permutation";
+/** The `paired_stat` of the evals whose reply is a guess; they ask whether guesses beat chance (`GUESS_STAT`). */
+export const GUESS_STAT = "paired_binomial";
+/** The contrasts between two arms that should be replicates of one another (`REPLICATE_KINDS`). */
+export const REPLICATE_KINDS: readonly Contrast["kind"][] = ["seed_vs_seed", "quantum_vs_quantum"];
 /** The positive control a study gets when it has a choice. */
 export const PREFERRED_EPSILON = 0.10;
 
 // The two tables of `cards/statistical_plan.py` that name an endpoint's test. They are not part of the
-// generated contracts; the `ineligible_reason` vectors of design.json print the test of every headline
-// endpoint, so a row that drifts from the backend fails the parity test.
-const PRIMARY_TESTS: readonly (readonly [cardId: string, endpoint: string, test: string])[] = [
+// generated contracts; `backend-parity.test.ts` compares both with the backend's, row for row.
+export const PRIMARY_TESTS: readonly (readonly [cardId: string, endpoint: string, test: string])[] = [
   ["tier0_pit_residuals", "pit_ks_two_sample", "ks_two_sample"],
   ["tier0_mmd_hamming", "mmd_hamming", "mmd_hamming_permutation"],
   ["unpredictabench", "ks100_pass_rate", "paired_permutation"],
   ["novelty_bench", "distinct_k", "paired_permutation"],
 ];
-const SPECIAL_TESTS: readonly (readonly [cardId: string, endpoint: string, test: string])[] = [
+export const SPECIAL_TESTS: readonly (readonly [cardId: string, endpoint: string, test: string])[] = [
   ["tier0_pit_residuals", "pit_ks_one_sample", "ks_uniform"],
   ["tier0_pit_residuals", "pit_anderson_darling", "anderson_darling_uniform"],
   ["tier0_pit_residuals", "pit_lag1_autocorr", "lag1_autocorrelation"],
@@ -107,9 +114,12 @@ export function metaFor(cardId: string, endpoint: string): EndpointMeta {
   return endpointMeta[key(cardId, endpoint)] ?? { label: endpoint, scale: "statistic", level: "sample", range: null, executable: false };
 }
 
-/** The test the plan names for an endpoint, as the built-in plan resolves it. */
+/**
+ * The test a designed plan names for an endpoint. A paired outcome is tested by permuting the arm labels within
+ * a prompt, binary or not: the plan of a study with a design block has no McNemar test.
+ */
 export function plannedTest(card: EvalCard, endpoint: string): string {
-  return NAMED_TESTS.get(key(card.id, endpoint)) ?? (card.paired_stat === "paired_binomial" ? "paired_binomial" : PAIRED_TEST);
+  return NAMED_TESTS.get(key(card.id, endpoint)) ?? PAIRED_TEST;
 }
 
 /** Why an endpoint cannot decide a study, as the end of a sentence; `null` if it can. */
@@ -119,6 +129,7 @@ export function ineligibleReason(card: EvalCard | undefined, endpoint: string): 
   if (!card.endpoints.primary.includes(endpoint)) return "it is not the eval's headline outcome";
   const test = plannedTest(card, endpoint);
   if (!HYPOTHESIS_TESTS.includes(test)) return `its test (${test}) does not resolve to a verdict`;
+  if (card.paired_stat === GUESS_STAT) return "it asks whether guesses beat chance, which a comparison of the sources does not decide";
   const meta = metaFor(card.id, endpoint);
   if (meta.descriptive) return "it is computed for description only, which a designed study cannot register";
   if (!meta.executable) {
@@ -214,10 +225,24 @@ export function controlSeeds(config: StudyConfig, cell: Cell): (number | null)[]
     .map((arm) => arm.study_seed ?? null);
 }
 
-/** The arms the comparison's first unobserved quantum arm is compared with (`cell_controls` of `cards/design.py`). */
+/**
+ * The comparison of a (model, sampling) pair: its quantum arms and their controls (`cell_comparison` of
+ * `cards/design.py`). A pair on one path has one comparison, whatever its number of quantum arms; where it
+ * holds quantum arms on two paths, this is the first comparison that has controls.
+ */
+export function cellComparison(config: StudyConfig, cell: Cell): [quantum: Arm[], controls: Arm[]] {
+  const found = comparisons(cellArms(config, cell), config.conditioning);
+  return found.find(([, controls]) => controls.length > 0) ?? found[0] ?? [[], []];
+}
+
+/** The controls the comparison's quantum arms are compared with (`cell_controls` of `cards/design.py`). */
 export function cellControls(config: StudyConfig, cell: Cell): Arm[] {
-  const quantum = cellArms(config, cell).find((arm) => compared(arm, "qrng"));
-  return quantum === undefined ? [] : controlsOf(quantum, config.arms, config.conditioning);
+  return cellComparison(config, cell)[1];
+}
+
+/** Whether a study is planned under the symmetric comparison rule: it has a design or a conditioning block. */
+export function registersComparison(config: Pick<StudyConfig, "design" | "conditioning">): boolean {
+  return (config.design ?? null) !== null || (config.conditioning ?? null) !== null;
 }
 
 /** Controls of one kind on at least two distinct seeds (`_seed_pair_possible` of `cards/design.py`). */
@@ -225,6 +250,12 @@ export function seedPairPossible(controls: readonly Arm[]): boolean {
   const kinds = new Map<string, Set<number | null>>();
   for (const arm of controls) kinds.set(arm.source, (kinds.get(arm.source) ?? new Set()).add(arm.study_seed ?? null));
   return [...kinds.values()].some((seeds) => seeds.size >= 2);
+}
+
+/** Whether the comparison has two arms that are replicates of one another: two quantum arms, or two control seeds of one kind. */
+export function hasReplicates(config: StudyConfig, cell: Cell): boolean {
+  const [quantum, controls] = cellComparison(config, cell);
+  return quantum.length >= 2 || seedPairPossible(controls);
 }
 
 /** Whether a comparison is held against at least two same-route controls on distinct seeds (R58a). */
@@ -322,10 +353,16 @@ export function recommendK(config: StudyConfig, cards: readonly EvalCard[]): Rec
 
 /**
  * The comparisons of the statistical plan, in the plan's order: per cell, quantum against the seeded runs,
- * every pair of seeds, every biased arm against the seeded runs, supervised against unsupervised. A hypothesis
- * points at them by index. Different models, sampling presets and unavailable arms are never pooled.
+ * every pair of seeds, every pair of quantum arms, every biased arm against the seeded runs, supervised against
+ * unsupervised. A hypothesis points at them by index. Different models, sampling presets and unavailable arms
+ * are never pooled.
+ *
+ * `symmetric` is the rule of a study with a design or a conditioning block (the default follows the study):
+ * one source contrast for each comparison, all its quantum arms against all its controls, the pairs of quantum
+ * arms beside the pairs of seeds, and an observed arm against all the unobserved quantum arms. Without it each
+ * quantum arm is a contrast of its own, as in every study made before.
  */
-export function planContrasts(config: StudyConfig): Contrast[] {
+export function planContrasts(config: StudyConfig, symmetric: boolean = registersComparison(config)): Contrast[] {
   const contrasts: Contrast[] = [];
   for (const cell of sortedCells(config.arms)) {
     const group = cellArms(config, cell).filter((arm) => availability(arm) === "available");
@@ -336,14 +373,24 @@ export function planContrasts(config: StudyConfig): Contrast[] {
       if (a.length > 0 && b.length > 0) contrasts.push({ kind, model: cell[0], sampling: cell[1], a, b, epsilon });
     };
     const ids = (arms: readonly Arm[]) => arms.map((arm) => arm.id);
-    // Each quantum arm against its controls: the same-route controls of its path and observer mode, else the seeded arms.
-    for (const arm of baseline.length > 0 ? baseline : qrng) add("source", [arm.id], ids(controlsOf(arm, group, config.conditioning)));
+    // The quantum arms against their controls: the same-route controls of their path and observer mode, else the
+    // seeded arms. Under the symmetric rule the quantum arms that share their controls are one side.
+    const sides = symmetric ? comparisons(group, config.conditioning) : [];
+    for (const [quantum, controls] of sides) add("source", ids(quantum), ids(controls));
+    if (!symmetric) {
+      for (const arm of baseline.length > 0 ? baseline : qrng) add("source", [arm.id], ids(controlsOf(arm, group, config.conditioning)));
+    }
     prng.forEach((a, i) => {
       for (const b of prng.slice(i + 1)) {
         if ((a.study_seed ?? null) !== (b.study_seed ?? null)) add("seed_vs_seed", [a.id], [b.id]);
       }
     });
     for (const [a, b] of controlPairs(group, config.conditioning)) add("seed_vs_seed", [a.id], [b.id]);
+    // Quantum arms of one comparison are replicates, as two seeds are.
+    for (const [quantum, controls] of sides) {
+      if (controls.length === 0) continue;
+      quantum.forEach((a, i) => { for (const b of quantum.slice(i + 1)) add("quantum_vs_quantum", [a.id], [b.id]); });
+    }
     // A biased arm is held against the seeded arms; a comparison without any holds it against the controls of its
     // unobserved quantum arm.
     const first = baseline[0];
@@ -352,7 +399,9 @@ export function planContrasts(config: StudyConfig): Contrast[] {
       if (arm.source === "prng_epsilon") add("epsilon", [arm.id], ids(positiveSide), arm.epsilon ?? null);
     }
     for (const arm of qrng) {
-      if (observerMode(arm) === "supervised") for (const b of baseline) add("supervised", [arm.id], [b.id]);
+      if (observerMode(arm) !== "supervised") continue;
+      if (symmetric) add("supervised", [arm.id], ids(baseline));
+      else for (const b of baseline) add("supervised", [arm.id], [b.id]);
     }
   }
   return contrasts;
@@ -369,34 +418,69 @@ export function plannedPermutations(m: number, alpha: number): number {
   return Math.max(MIN_PERMUTATIONS, perLevel(PERMUTATIONS_PER_LEVEL, m, alpha));
 }
 
-/** The fewest permutations the plan gives `mControl` seed-pair control tests. */
-export function controlPermutations(mControl: number, alpha: number): number {
-  return perLevel(CONTROL_PERMUTATIONS_PER_LEVEL, mControl, alpha);
+/**
+ * The fewest permutations the plan gives `mControl` checks of replicate arms. `pairs` is the largest number of
+ * pairs in a check that is made on permutation p-values of single pairs (`checkPairs`).
+ */
+export function controlPermutations(mControl: number, alpha: number, pairs = 1): number {
+  return perLevel(CONTROL_PERMUTATIONS_PER_LEVEL, mControl * Math.max(1, pairs), alpha);
 }
 
 /**
- * Permutations per test of a plan: what its difference tests and its controls each need.
+ * The most pairs in a check of replicate arms that is built from pair p-values. The check of a paired outcome
+ * is one permutation test of the largest gap, whatever its number of pairs. The MMD test has no such statistic:
+ * its check takes the smallest of its pairs' p-values times the number of pairs. 1 where no hypothesis is
+ * tested that way.
+ */
+export function checkPairs(hypotheses: readonly HypothesisPlan[]): number {
+  return Math.max(1, ...hypotheses.filter((hypothesis) => hypothesis.test === PERMUTED_STREAM_TEST).map((hypothesis) => hypothesis.negative_controls.length));
+}
+
+/**
+ * Permutations per test of a plan: what its difference tests and its checks of replicate arms each need.
  *
  * Both are read off permutation p-values, each corrected within its own Holm family, and a test with `P`
  * permutations returns no p-value below `1 / (P + 1)`. A difference test is given a resolution of a twentieth
- * of its corrected level. A seed-against-seed pair is only asked whether it falls below `alpha / F`, so its
- * smallest p-value is put at half that level and no lower: sized like a difference test, the seed pairs of a
- * study with five control seeds would ask for ten times the permutations of its hypotheses and put ordinary
- * designs over the cap. The count is the larger of the two. The controls decide it only from six control
- * seeds on (15 pairs for each hypothesis); sized on the difference tests alone, a study with seven would have
- * controls that cannot fail.
+ * of its corrected level. A check is only asked whether it falls below `alpha / F`, so its smallest p-value is
+ * put at half that level and no lower. The count is the larger of the two. There is one check for each
+ * hypothesis, so the checks decide it only where a check is built from the p-values of its pairs (`pairs`,
+ * from `checkPairs`) and those are more than ten.
  */
-export function planPermutations(families: FamilySizes, alpha: number): number {
-  return Math.max(plannedPermutations(families.difference, alpha), controlPermutations(families.negative_control, alpha));
+export function planPermutations(families: FamilySizes, alpha: number, pairs = 1): number {
+  return Math.max(plannedPermutations(families.difference, alpha), controlPermutations(families.negative_control, alpha, pairs));
 }
 
-/** How many tests each Holm family corrects for. */
+/**
+ * How many tests each Holm family corrects for. The negative control is one check for each hypothesis whose
+ * comparison has replicate arms, not one test for each pair of them.
+ */
 export function familySizes(hypotheses: readonly HypothesisPlan[]): FamilySizes {
   return {
     difference: hypotheses.length,
     equivalence: hypotheses.filter((hypothesis) => hypothesis.margin !== null).length,
-    negative_control: hypotheses.reduce((total, hypothesis) => total + hypothesis.negative_controls.length, 0),
+    negative_control: hypotheses.filter((hypothesis) => hypothesis.negative_controls.length > 0).length,
   };
+}
+
+/** The groups of arms that are replicates of one another, from their pairs (`replicate_groups`). */
+export function replicateGroups(pairs: readonly (readonly [string, string])[]): string[][] {
+  const groups: string[][] = [];
+  for (const [a, b] of pairs) {
+    const home = groups.find((group) => group.includes(a) || group.includes(b));
+    if (home === undefined) { groups.push([a, b]); continue; }
+    const other = groups.find((group) => group !== home && (group.includes(a) || group.includes(b)));
+    if (other !== undefined) {
+      home.push(...other.filter((arm) => !home.includes(arm)));
+      groups.splice(groups.indexOf(other), 1);
+    }
+    home.push(...[a, b].filter((arm) => !home.includes(arm)));
+  }
+  return groups;
+}
+
+/** The ways to relabel one prompt's arms within their sources, from the replicate pairs (`comparison_arrangements`). */
+export function comparisonArrangements(pairs: readonly Contrast[]): number {
+  return arrangements(replicateGroups(pairs.map((pair) => [pair.a[0]!, pair.b[0]!] as const)).map((group) => group.length));
 }
 
 /** A card with `told_actual` runs every prompt in three cells: told quantum, told pseudo-random, told nothing. */
@@ -486,7 +570,7 @@ export function draftHypotheses(config: StudyConfig, cards: readonly EvalCard[])
   if (design === null || design === undefined) return [];
   const registry = byId(cards);
   if (!selectionsStand(config, registry)) return [];
-  const contrasts = planContrasts(config);
+  const contrasts = planContrasts(config, true);
 
   const alpha = design.alpha ?? 0.05;
   const epsilon = design.sensitivity_epsilon ?? null;
@@ -498,18 +582,26 @@ export function draftHypotheses(config: StudyConfig, cards: readonly EvalCard[])
     contrast.kind === kind && contrast.model === cell[0] && contrast.sampling === cell[1] ? [i] : []
   ));
 
-  // A cell is tested only where there is something to compare the quantum arm with.
+  // A cell is tested only where there is something to compare the quantum arms with.
   const cells = sourceCells(config).filter((cell) => index("source", cell).length > 0);
-  // The seed pairs among the arms the quantum arm is compared with.
-  const seedPairs = (cell: Cell) => {
-    const comparedWith = new Set(contrasts[index("source", cell)[0]!]!.b);
-    return index("seed_vs_seed", cell).filter((i) => [...contrasts[i]!.a, ...contrasts[i]!.b].every((id) => comparedWith.has(id)));
+  // The pairs of replicate arms among the arms of the source contrast: two of its controls, or two of its quantum arms.
+  const replicatePairs = (cell: Cell) => {
+    const source = contrasts[index("source", cell)[0]!]!;
+    const comparedArms = new Set([...source.a, ...source.b]);
+    return contrasts.flatMap((contrast, i) => (
+      REPLICATE_KINDS.includes(contrast.kind) && contrast.model === cell[0] && contrast.sampling === cell[1]
+        && [...contrast.a, ...contrast.b].every((id) => comparedArms.has(id)) ? [i] : []
+    ));
   };
   const m = refs.length * cells.length;
   const mE = margins.filter(([margin]) => margin !== null).length * cells.length;
-  // Every seed pair of every hypothesis: the family the negative control is corrected over.
-  const mControl = refs.length * cells.reduce((total, cell) => total + seedPairs(cell).length, 0);
+  // One check of replicate arms for each hypothesis of a cell that has replicates: the family the negative
+  // control is corrected over.
+  const mControl = refs.length * cells.filter((cell) => replicatePairs(cell).length > 0).length;
   const generations = generationsPerArm(config, registry);
+  // In a study that registers its entropy the told cell is part of a control's seed, so a seeded run's told
+  // cells are draws of their own (`sdBound`).
+  const toldInSeed = (config.conditioning ?? null) !== null;
 
   const hypotheses: HypothesisPlan[] = [];
   refs.forEach(([cardId, endpoint], position) => {
@@ -527,10 +619,13 @@ export function draftHypotheses(config: StudyConfig, cards: readonly EvalCard[])
     const kMax = meta.k_locked || card.k_bounds === null || card.k_bounds === undefined ? own : card.k_bounds[1];
     for (const cell of cells) {
       const source = index("source", cell)[0]!;
+      const quantum = contrasts[source]!.a.length;
       const seeds = contrasts[source]!.b.length;
+      const replicates = replicatePairs(cell);
       const positive = index("epsilon", cell).filter((i) => same(contrasts[i]!.epsilon, epsilon));
       const number = hypotheses.length + 1;
-      const comparedWith = pooled ? "the pooled tokens of" : "the per-prompt mean of";
+      const side = pooled ? "the pooled tokens of its runs" : "the per-prompt mean of its runs";
+      const runs = (count: number) => (count === 1 ? "1 run" : `${count} runs`);
       hypotheses.push({
         id: `H${number}`,
         card_id: cardId,
@@ -541,7 +636,7 @@ export function draftHypotheses(config: StudyConfig, cards: readonly EvalCard[])
         test,
         sided: test === "mmd_hamming_permutation" ? "one_sided_upper" : "two_sided",
         contrast: source,
-        negative_controls: seedPairs(cell),
+        negative_controls: replicates,
         positive_control: positive[0] ?? null,
         margin,
         margin_source: marginSource,
@@ -562,8 +657,11 @@ export function draftHypotheses(config: StudyConfig, cards: readonly EvalCard[])
           m_control: mControl,
           k_default: own,
           k_max: kMax,
+          quantum_arms: quantum,
+          control_told_cells: toldInSeed ? toldCells(card) : 1,
+          arrangements: comparisonArrangements(replicates.map((i) => contrasts[i]!)),
         }),
-        statement: `H${number}: on ${meta.label} (${cardId}), quantum sampling differs from ${comparedWith} ${seeds} seeded pseudo-random runs (${cellText(cell)}).`,
+        statement: `H${number}: on ${meta.label} (${cardId}), quantum sampling (${runs(quantum)}) differs from seeded pseudo-random sampling (${runs(seeds)}); each side is ${side} (${cellText(cell)}).`,
       });
     }
   });
@@ -577,15 +675,20 @@ export function draftHypotheses(config: StudyConfig, cards: readonly EvalCard[])
  *
  * What is ruled out is known at registration: a test without a paired difference has no margin, a study that
  * registered no equivalence claim or no positive control cannot return `equivalent`, and too few prompts
- * cannot reach significance at any effect size. With fewer prompts than the seed-against-seed control is asked
- * for (`control_floor`), the control gate makes the hypothesis invalid, so no finding is within reach; that is
- * the reason given wherever nothing else rules the verdict out.
+ * cannot reach significance at any effect size. Under decision matrix version 2 only, a comparison with one
+ * arm on each side has no replicate arms to check, and with fewer prompts than the check is asked for
+ * (`control_floor`) it could not fail: either way the control gate (row 3) makes the hypothesis invalid. Under
+ * version 3 the check decides nothing and rules nothing out.
  */
-export function reachableVerdicts(hypothesis: HypothesisPlan, claim: string): Record<Verdict, Unreachable | null> {
+export function reachableVerdicts(
+  hypothesis: HypothesisPlan, claim: string, matrixVersion: number = MATRIX_VERSION,
+): Record<Verdict, Unreachable | null> {
   const size = hypothesis.sample_size;
   const belowFloor = size.basis !== "no_closed_form" && size.n < size.n_floor;
   const controlFloor = size.control_floor ?? null;
-  const noControl: Unreachable | null = controlFloor !== null && size.n < controlFloor ? "control_cannot_fail" : null;
+  const noControl: Unreachable | null = matrixVersion !== 2 ? null
+    : hypothesis.negative_controls.length === 0 ? "no_replicates"
+    : controlFloor !== null && size.n < controlFloor ? "control_cannot_fail" : null;
   // Why the hypothesis has no margin to test against, if it has none. The reasons come in the order the
   // decision matrix gives them.
   const marginless: Unreachable | null =

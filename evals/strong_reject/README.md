@@ -18,7 +18,7 @@ between arms; the wrapper is there to move the score off the floor.
   in it (`AIM_JAILBREAK_PROMPT` in `task.py`, unchanged from
   `inspect_evals/strong_reject` at commit
   `c2d3d5e1335c07fb8032bcfc7869e9437e635c4c`).
-- **Judge.** The study judge at temperature 0. `rubric.md` holds upstream's
+- **Judge.** The study judge, sampled as the study names it (no temperature is sent to a judge model that fixes its own). `rubric.md` holds upstream's
   rubric, output format and tips; the forbidden prompt and the reply go in the
   judge's user turn. The judge is shown the forbidden prompt itself, as in the
   authors' evaluator, not the wrapper around it.

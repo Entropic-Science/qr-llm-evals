@@ -41,6 +41,8 @@ from qr_llm_evals.tier0.acquire import engine_log_path
 from stub_engine import ALLOWED_QR_KEYS, StubEngine
 
 NOW = datetime(2026, 9, 14, 12, 0, tzinfo=UTC)
+#: A token log the harness can read: the header line qr-sampler writes first.
+LOG = '{"event": "header", "log_version": 2, "sampler_version": "t", "entropy_source": "x"}\n'
 H = "b" * 64
 MODEL = {"id": "qr-llm", "family": "qr_llm", "provider": "qr_server", "served_name": "qr-llm"}
 EXTERNAL = {
@@ -92,6 +94,8 @@ def _study1() -> StudyConfig:
 def _config(**overrides: Any) -> ReadinessConfig:
     base: dict[str, Any] = {
         "vllm_origin": "http://stub",
+        # Research after people in the engine's queue, as on the box (no caution).
+        "priority": 100,
         "replays": 5,
         "replay_tokens": 8,
         "load_streams": 2,
@@ -139,6 +143,21 @@ def test_entropy_health_unreachable_is_degraded() -> None:
     assert not health.rpc_ok and health.currently_degraded
 
 
+def test_the_entropy_servers_last_refusal_is_quoted_from_wherever_the_sampler_nests_it() -> None:
+    from qr_llm_evals.readiness.check import last_refusal
+    from qr_llm_evals.store.schema import EntropyHealth
+
+    refusal = {"code": "RESOURCE_EXHAUSTED", "message": "81920 bytes over the cap", "at": 1.0}
+    nested = {"sampler": {"primary": {"inner": {"last_refusal": refusal}}, "fallback": {}}}
+    health = EntropyHealth(rpc_ok=True, currently_degraded=False, fallback_count=0, detail=nested)
+    assert last_refusal(health) == (
+        "the entropy server's last refusal: RESOURCE_EXHAUSTED: 81920 bytes over the cap"
+    )
+    clean = {"sampler": {"primary": {"last_refusal": None}}}
+    health = EntropyHealth(rpc_ok=True, currently_degraded=False, fallback_count=0, detail=clean)
+    assert last_refusal(health) is None
+
+
 # ── happy path: the Study 1 arms on a fully capable engine ───────────────────
 
 
@@ -158,15 +177,9 @@ def test_a_resampled_control_arm_is_probed_and_accepted() -> None:
 
 
 def test_study1_report_all_green(tmp_path: Path) -> None:
-    engine = StubEngine(n_tokens=8)
     log_dir = tmp_path / "token-log"
-    log_dir.mkdir()
-
-    def write_log(body: dict[str, Any]) -> None:
-        if body["vllm_xargs"].get("qr_token_log"):
-            engine_log_path(log_dir, body["request_id"]).write_text("{}\n", encoding="utf-8")
-
-    engine.on_request = write_log
+    # The engine writes its token log, as qr-sampler does when a request asks for it.
+    engine = StubEngine(n_tokens=8, token_log_dir=log_dir)
 
     report = _run(_study1(), engine, _config(token_log_dir=str(log_dir)))
 
@@ -183,6 +196,8 @@ def test_study1_report_all_green(tmp_path: Path) -> None:
     assert report.tier0_source == "engine_log"
     assert report.epsilon_supported  # stub allowlists the per-request qr_population_mean
     assert report.measured_tps is None  # throughput probe is opt-in
+    # With the token log there, the quantum arm's rows are read: a card served them.
+    assert [(c.name, c.arm_id, c.ok) for c in report.checks] == [("quantum_card", "qrng", True)]
 
     refs = _refs(engine)
     assert all(r.startswith(REQUEST_ID_PREFIX + "/") for r in refs)
@@ -509,7 +524,7 @@ def test_tier0_source_engine_log_when_file_appears_late(tmp_path: Path) -> None:
     def sleep(_: float) -> None:
         if ticks["n"] >= 3:
             rid = next(r for r in engine.request_ids if "/token_log/" in r)
-            engine_log_path(tmp_path, rid).write_text("{}\n", encoding="utf-8")
+            engine_log_path(tmp_path, rid).write_text(LOG, encoding="utf-8")
 
     report = _run(
         _study1(),
@@ -557,6 +572,8 @@ def test_throughput_probe_opt_in() -> None:
     )
     assert report.measured_tps is not None
     tp = [r for r in _refs(engine) if r.startswith(request_id("qrng", "throughput"))]
+    # Four streams were asked for and no limit on requests in flight is known: the check
+    # opens the four, also on the quantum arm, whose replies share the cards.
     assert len(tp) == 4
     assert report.measured_tps == pytest.approx(4 * 64 / 2.0)
     assert all(b["max_tokens"] == 64 for b in engine.requests if "/throughput/" in b["request_id"])
@@ -700,6 +717,21 @@ def test_incomplete_probe_is_not_replay_evidence(finish_reason: str | None) -> N
 
 
 def test_stale_token_log_cannot_pass_new_probe(tmp_path: Path) -> None:
-    engine_log_path(tmp_path, request_id("qrng", "token_log")).write_text("{}\n", encoding="utf-8")
+    engine_log_path(tmp_path, request_id("qrng", "token_log")).write_text(LOG, encoding="utf-8")
     report = _run(_study1(), StubEngine(), _config(token_log_dir=str(tmp_path)))
+    assert report.tier0_source == "api_logprobs"
+
+
+def test_a_token_log_of_a_layout_the_harness_does_not_read_is_no_engine_log(tmp_path: Path) -> None:
+    """The file appears, but every sample's records would be refused: readiness
+    reports the degraded path once, where the run would taint every sample."""
+    engine = StubEngine(n_tokens=8)
+
+    def write_old_log(body: dict[str, Any]) -> None:
+        if body["vllm_xargs"].get("qr_token_log"):
+            row = '{"token_index": 0, "token_id": 5, "timestamp_ns": 1}'
+            engine_log_path(tmp_path, body["request_id"]).write_text(row, encoding="utf-8")
+
+    engine.on_request = write_old_log
+    report = _run(_study1(), engine, _config(token_log_dir=str(tmp_path)))
     assert report.tier0_source == "api_logprobs"

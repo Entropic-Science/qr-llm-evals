@@ -8,7 +8,9 @@ orchestrator against the stub engine.
 
 from __future__ import annotations
 
+import json
 import math
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +20,8 @@ import pytest
 import run_check_helpers as h
 from qr_llm_evals.cards import result_checks as rc
 from qr_llm_evals.runner import ListEventSink, RunEventBus
-from stub_engine import Reply, StubEngine
+from qr_llm_evals.tier0.acquire import engine_log_path
+from stub_engine import Reply, StubEngine, ref_of
 
 QRNG = "qrng/stub_free"
 PRNG = "prng_seed_7/stub_free"
@@ -26,7 +29,7 @@ MARK = "UPSTREAM-TEXT-THAT-MUST-NOT-LEAK"
 
 
 def _by_ref(replies: dict[str, Reply]) -> Any:
-    return lambda body: replies.get(str(body.get("request_id")))
+    return lambda body: replies.get(ref_of(body))
 
 
 def _rows(rs: Any, arm: str) -> dict[str, Any]:
@@ -185,6 +188,11 @@ def test_a_draw_outside_its_bracket_is_flagged_and_the_records_are_kept(tmp_path
     assert odd in _tier0_refs(rs, "qrng") and rs.taints() == []
 
 
+def _where(sample: Mapping[str, Any]) -> str:
+    """``prompt/epoch/told`` of a scorer's sample: all it is told about which reply this is."""
+    return f"{sample['prompt_id']}/{sample['epoch']}/{sample['told']}"
+
+
 # ── score flags ──────────────────────────────────────────────────────────────
 
 
@@ -196,15 +204,16 @@ def test_a_scorer_that_raises_or_returns_nan_leaves_an_error_row_and_a_flag(tmp_
     )
 
     def score(sample: dict[str, Any]) -> dict[str, Any]:
-        if sample["sample_ref"] == raises:
+        # A scorer is not told the arm, so the study has one.
+        if raises.endswith(_where(sample)):
             raise KeyError(MARK)
-        if sample["sample_ref"] == nan:
+        if nan.endswith(_where(sample)):
             return {"n_words": 3, "mean": math.nan, "spread": math.inf}
-        if sample["sample_ref"] == unwritable:
+        if unwritable.endswith(_where(sample)):
             return {"n_words": 3, "seen": {1, 2}}
         return {"n_words": 3}
 
-    config, cards = h.study(), {h.CARD: h.card()}
+    config, cards = h.study(seeded=0), {h.CARD: h.card()}
     rs = h.run_store(tmp_path, config)
     orch = h.orchestrator(rs, config, cards, StubEngine())
     h.with_task(orch, cards[h.CARD], score=score)
@@ -248,7 +257,7 @@ def test_a_failed_extraction_the_card_reports_is_flagged_unparsed(
     h.with_task(
         orch,
         cards[card_id],
-        score=lambda sample: score_row if sample["sample_ref"] == one else {"n_words": 1},
+        score=lambda sample: score_row if one.endswith(_where(sample)) else {"n_words": 1},
     )
     assert orch.run().state == "complete"
     found = [(f.sample_ref, f.kind, f.phase, f.detail) for f in rs.flags()]
@@ -375,7 +384,7 @@ def test_a_token_record_marked_fallback_taints_the_sample_and_withholds_quantum(
         {"token_prob": 1.2},
         {"num_candidates": 0},
         {"logprob": float("-inf")},
-        {"shannon_entropy": float("inf")},
+        {"choice_entropy": float("inf")},
         {"top_entries": [[1]]},
     ],
     ids=lambda bad: next(iter(bad)),
@@ -415,16 +424,19 @@ def test_taints_are_on_disk_before_the_generation_row(tmp_path: Path) -> None:
     rs = h.run_store(tmp_path, config)
     engine = StubEngine()
     orch = h.orchestrator(rs, config, cards, engine)
-    ref = orch.schedule_order()[0].sample_ref  # the first sample that is sent
+    ref = h.planned(orch)[0].sample_ref  # the first sample that is sent
     engine.fallback_refs.add(ref)
 
     def disk_full(*args: Any, **kwargs: Any) -> int:
         raise OSError("no space left on device")
 
     orch.store.append_tier0 = disk_full  # type: ignore[method-assign]
-    with pytest.raises(OSError, match="no space"):
-        orch.run()
-    assert rs.read_run().state == "aborted"
+    run = orch.run()
+    # The error stops the run (generation_error), which a resume goes on from.
+    assert run.state == "paused" == rs.read_run().state
+    assert [(halt.rule, halt.causes) for halt in run.halts] == [
+        ("generation_error", {"OSError": 1})
+    ]
     assert ref in rs.completed_refs("qrng", h.CARD), "the row was written before the failure"
     assert [(t.sample_ref, t.kind) for t in rs.taints()] == [(ref, "engine_fallback")]
 
@@ -448,7 +460,7 @@ def test_artifacts_with_flags_and_a_stop_are_byte_identical_with_and_without_a_s
     }
 
     def score(sample: dict[str, Any]) -> dict[str, Any]:
-        if "/p1/" in sample["sample_ref"]:
+        if sample["prompt_id"] == "p1":
             return {"n_words": 1}
         raise RuntimeError("scorer is broken from the second prompt on")
 
@@ -468,10 +480,91 @@ def test_artifacts_with_flags_and_a_stop_are_byte_identical_with_and_without_a_s
         assert h.flag_kinds(rs) == {"empty_output": 1, "truncated": 1, "score_error": 10}
         assert h.taint_kinds(rs) == {"stream_error": 1, "engine_fallback": 1}
     a, b = headless.arm_card("qrng", h.CARD), viewed.arm_card("qrng", h.CARD)
-    for name in ("generations_jsonl", "tier0_jsonl"):
+    for name in ("generations_jsonl", "tier0_frames"):
         assert getattr(a, name).read_bytes() == getattr(b, name).read_bytes(), name
     assert a.scores_jsonl("task").read_bytes() == b.scores_jsonl("task").read_bytes()
     for name in ("flags_jsonl", "taints_jsonl", "run_json"):
         written = getattr(headless.run_dir, name).read_bytes()
         assert written and written == getattr(viewed.run_dir, name).read_bytes(), name
     assert {"check.stopped", "taint", "sample.finished"} <= {e.type for e in sub.drain()}
+
+
+# ── the log against the request (audit R-09) ─────────────────────────────────
+
+
+def test_a_log_that_contradicts_the_request_taints_the_sample(tmp_path: Path) -> None:
+    """The token log is the engine's own account of how a reply was sampled.
+
+    A reply the engine routed to another entropy source than the arm's, and a
+    reply with a token drawn from another number of bytes than the study's,
+    were not sampled as the study registers. Their rows look healthy (no
+    fallback, every draw in its bracket), so nothing else would notice.
+    """
+    rerouted = f"{QRNG}/p1/0/told_qrng"
+    short_draw = f"{QRNG}/p2/0/told_nothing"
+    engine = StubEngine()
+    log_dir = tmp_path / "token-log"
+
+    def rows_for(ref: str) -> list[dict[str, Any]]:
+        rows = [h.log_row(i, sample_count=10_000) for i in range(engine.n_tokens)]
+        if ref == rerouted:
+            header = {
+                "event": "header",
+                "log_version": 2,
+                "sampler_version": "0.9.0+stub",
+                "entropy_source": "system",
+            }
+            return [header, *rows]
+        if ref == short_draw:
+            rows[3]["sample_count"] = 5_000
+        return rows
+
+    h.engine_writes_logs(engine, log_dir, rows_for)
+    config, cards = h.study(), {h.CARD: h.card()}
+    rs = h.run_store(tmp_path / "data", config)
+    orch = h.orchestrator(
+        rs, config, cards, engine, runner_config=h.log_config(log_dir), tier0_source="engine_log"
+    )
+    assert orch.run().state == "complete"
+
+    taints = {t.sample_ref: t for t in rs.taints()}
+    assert set(taints) == {rerouted, short_draw}
+    assert {t.kind for t in taints.values()} == {"stateless_row"}
+    assert "routed the request to 'system' where it asked for 'quantum_grpc'" in (
+        taints[rerouted].detail
+    )
+    assert "drawn from 5000 bytes where the request asked for 10000" in taints[short_draw].detail
+    # No token records for the two, every record for the rest; the replies are kept.
+    refs = _tier0_refs(rs, "qrng")
+    assert rerouted not in refs and short_draw not in refs and len(refs) == 10
+    assert {rerouted, short_draw} <= set(rs.completed_refs("qrng", h.CARD))
+    assert rs.flags() == []
+
+
+def test_a_log_from_a_sampler_older_than_the_header_taints_the_sample(tmp_path: Path) -> None:
+    """Readiness refuses such an engine; a run that meets one all the same
+    stores no token records it would misread."""
+    engine = StubEngine()
+    log_dir = tmp_path / "token-log"
+    old = f"{QRNG}/p1/0/told_prng"
+
+    def write(body: dict[str, Any]) -> None:
+        ref = ref_of(body)
+        rows = [h.log_row(i) for i in range(engine.n_tokens)]
+        if ref != old:  # every reply but one gets the header the sampler writes today
+            rows = [h.log_header(body), *rows]
+        path = engine_log_path(log_dir, str(body["request_id"]))
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+    log_dir.mkdir(parents=True)
+    engine.on_request = write
+    config, cards = h.study(), {h.CARD: h.card()}
+    rs = h.run_store(tmp_path / "data", config)
+    orch = h.orchestrator(
+        rs, config, cards, engine, runner_config=h.log_config(log_dir), tier0_source="engine_log"
+    )
+    assert orch.run().state == "complete"
+    (taint,) = rs.taints()
+    assert (taint.sample_ref, taint.kind) == (old, "stateless_row")
+    assert "no header row" in taint.detail
+    assert old not in _tier0_refs(rs, "qrng")

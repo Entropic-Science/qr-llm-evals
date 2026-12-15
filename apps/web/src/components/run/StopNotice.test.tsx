@@ -1,6 +1,4 @@
 import type { Halt } from "@qr-evals/contracts";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../lib/api";
@@ -12,11 +10,12 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 /** Every stop rule of the contract. A rule added to the catalogue fails to compile here until it is listed. */
 const EVERY_RULE: Record<Halt["rule"], true> = {
   generation_errors: true, entropy_degraded: true, tier0_failed: true, scorer_errors: true, empty_outputs: true, nothing_parsed: true,
-  unfinished: true, judge_rejected: true, judge_unusable: true, nothing_judged: true, judge_phase_error: true,
+  unfinished: true, judge_rejected: true, judge_unusable: true, nothing_judged: true, judge_phase_error: true, generation_error: true,
+  engine_unreachable: true, no_progress: true, disk_low: true,
 };
 
 function notice(stop: Halt, props: Partial<Parameters<typeof StopNotice>[0]> = {}) {
-  render(<StopNotice runId="run-1" halt={stop} state="paused" hostToken="host-token" onKeysSupplied={() => undefined} {...props} />);
+  render(<StopNotice runId="run-1" halt={stop} state="paused" canControl auth={{ bearer: "qrs_owner" }} onKeysSupplied={() => undefined} {...props} />);
   return screen.getByRole("alert", { name: "Stopped by a check" });
 }
 
@@ -43,7 +42,7 @@ describe("StopNotice", () => {
     expect(within(section).queryByText(/Causes, as the harness names them|Missing, by arm and eval/) !== null).toBe(Object.keys(stop.causes ?? {}).length > 0);
     expect(within(section).queryByText("Samples the stop names") !== null).toBe(refs.length > 0);
     // Abort is terminal, and the notice says so for every rule.
-    expect(section).toHaveTextContent("Abort ends the run for good. An aborted run cannot be resumed, and only a complete run can be analysed. What is stored so far is kept.");
+    expect(section).toHaveTextContent("Abort ends the run for good. An aborted run cannot be resumed and never gives a result of the study. What is stored so far is kept, and can be looked at through a partial analysis, which is labelled as not a result.");
   });
 
   it("says where and in which part of the run the check fired", () => {
@@ -56,19 +55,15 @@ describe("StopNotice", () => {
     expect(notice(halt("unfinished/judge"))).toHaveTextContent("The end of judging, during judging, on ");
   });
 
-  it("tells the tab that holds the host token that its buttons work, and any other view that it cannot resume", () => {
+  it("tells a visitor who may act that its buttons work, and any other visitor who can", () => {
     const host = notice(halt("generation_errors/arm"));
-    expect(host).toHaveTextContent("This browser tab holds the run's host token, so the Resume and Abort buttons below work here. The run stays paused until Resume is pressed.");
+    expect(host).toHaveTextContent("You may act on this run, so the Resume and Abort buttons below work here. The run stays paused until Resume is pressed.");
     cleanup();
-    const viewer = notice(halt("generation_errors/arm"), { hostToken: undefined });
-    expect(viewer).toHaveTextContent("Only a browser tab that holds the run's host token can resume or abort the run.");
-    expect(viewer).toHaveTextContent("This view has no token, so it shows no controls.");
+    const viewer = notice(halt("generation_errors/arm"), { canControl: false });
+    expect(viewer).toHaveTextContent("Only the account that launched the run, or an admin, can resume or abort it. Sign in as that account to see the controls.");
     expect(viewer).not.toHaveTextContent("buttons below work here");
-    // Resume can still be refused: `check_owner_can_generate` answers 403 for a disabled account and for a used-up quota.
+    // Resume can still be refused for the account that launched the run.
     expect(host).toHaveTextContent("The server refuses Resume while the account that launched the run is disabled or has no token quota left, and the page then shows the server's reason.");
-    const gates = readFileSync(resolve(process.cwd(), "../../backend/src/qr_llm_evals/api/gates.py"), "utf-8");
-    expect(gates).toContain('raise ApiError(403, "the account that launched this run is disabled")');
-    expect(gates).toContain("raise ApiError(403, quota_message(quota))");
   });
 
   it("promises no Resume on a run that was aborted while stopped", () => {
@@ -89,8 +84,8 @@ describe("StopNotice", () => {
     expect(within(host).getByText(halt("judge_unusable/streak").recovery)).toBeInTheDocument();
     cleanup();
     // The record's own flag counts as well as the state.
-    const viewer = notice(halt("judge_unusable/streak"), { state: "paused", needsKeys: true, hostToken: undefined });
-    expect(viewer).toHaveTextContent("Only a browser tab that holds the run's host token can supply them and resume.");
+    const viewer = notice(halt("judge_unusable/streak"), { state: "paused", needsKeys: true, canControl: false });
+    expect(viewer).toHaveTextContent("The account that launched the run supplies them and resumes, once signed in.");
   });
 
   it("says that requests under way are finishing while the run is still running after the check fired", () => {
@@ -102,32 +97,14 @@ describe("StopNotice", () => {
     expect(within(section).queryByText("Who can resume")).not.toBeInTheDocument();
     expect(section).not.toHaveTextContent("buttons below work here");
     expect(section).toHaveTextContent("Abort ends the run for good.");
-    // The runner stores the halt first and changes the state afterwards, and a resumed run closes its halts as it starts.
-    const runner = readFileSync(resolve(process.cwd(), "../../backend/src/qr_llm_evals/runner/orchestrator.py"), "utf-8");
-    expect(runner).toContain("the state changes to ``paused`` when the orchestrator returns.");
-    expect(runner).toContain('self._set_state("running", **self._start_fields())');
-    expect(runner).toContain('fields["halts"] = self.run_record.with_halts_resumed(self.clock()).halts');
   });
 
-  it.each(["created", "ready", "analysing", "complete", undefined])("says only what the record says when the run is in a state a stopped run should not be in (%s)", (state) => {
+  it.each(["created", "analysing", "complete", undefined])("says only what the record says when the run is in a state a stopped run should not be in (%s)", (state) => {
     const section = notice(halt("scorer_errors/card"), { state });
     expect(section).toHaveTextContent(`The run is in the state ${state ?? "unknown"}. Its record still lists this stop as not resumed.`);
     expect(within(section).queryByText("What Resume recovers")).not.toBeInTheDocument();
     expect(within(section).queryByText("Who can resume")).not.toBeInTheDocument();
     expect(section).not.toHaveTextContent("Abort ends the run");
-  });
-
-  it("states who may control a run as the server enforces it", () => {
-    // Control and keys are behind the host token and nothing else; the token is made once, at launch.
-    const read = (path: string) => readFileSync(resolve(process.cwd(), "../../backend/src/qr_llm_evals/api", path), "utf-8");
-    const routes = read("routes/runs.py");
-    expect(routes).toMatch(/async def control_run\(\s*run_id: str, body: RunControlRequest, live: HostRun, state: State\s*\)/);
-    expect(routes).toMatch(/async def supply_keys\(run_id: str, body: RunKeysRequest, live: HostRun\)/);
-    expect(routes.match(/new_host_token\(\)/g)).toHaveLength(1);
-    expect(read("deps.py")).toContain('raise ApiError(403, "host token does not match this run")');
-    // An aborted run cannot be resumed and only a complete run is analysed.
-    expect(read("registry.py")).toContain('TERMINAL_STATES: frozenset[str] = frozenset({"complete", "aborted"})');
-    expect(read("routes/analysis.py")).toContain('if run_record.state != "complete":');
   });
 
   describe("the key form", () => {
@@ -146,13 +123,13 @@ describe("StopNotice", () => {
       fireEvent.change(within(section).getByLabelText("Provider key"), { target: { value: "a-new-judge-key" } });
       fireEvent.click(within(section).getByRole("button", { name: "Supply key" }));
       await waitFor(() => expect(supplied).toHaveBeenCalledTimes(1));
-      expect(supply).toHaveBeenCalledWith("run-1", { provider_keys: { anthropic: "a-new-judge-key" } }, "host-token");
+      expect(supply).toHaveBeenCalledWith("run-1", { provider_keys: { anthropic: "a-new-judge-key" } }, { bearer: "qrs_owner" });
       expect(within(section).getByLabelText("Provider key")).toHaveValue("");
       expect(within(section).getByRole("status")).toHaveTextContent("Key accepted and cleared from this form.");
     });
 
     it("is not shown to a viewer, on another rule, or beside the form of a run that needs all its keys", () => {
-      expect(within(notice(halt("judge_rejected/judge"), { hostToken: undefined })).queryByLabelText("Provider key")).not.toBeInTheDocument();
+      expect(within(notice(halt("judge_rejected/judge"), { canControl: false })).queryByLabelText("Provider key")).not.toBeInTheDocument();
       cleanup();
       for (const [key, stop] of Object.entries(HALTS)) {
         if (stop.rule === "judge_rejected") continue;

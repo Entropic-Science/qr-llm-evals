@@ -1,6 +1,6 @@
 import { cards, selectableCards } from "@qr-evals/contracts";
 import fixture from "../../../../../packages/contracts/fixtures/design.json";
-import { studyOneTemplate, type WizardStudyConfig } from "../config-store";
+import { studyTemplate, type WizardStudyConfig } from "../config-store";
 import {
   FOLD_ABOVE, LEGACY_BANNER, POOLED_TOKENS, STATIONS, TOKEN_AUDITS, UNREACHABLE_TEXT, VERDICT_LABELS, VERDICT_ORDER, VERDICT_RULES, buildStudyGraph,
   lineage, nodeById, shownByExpansion, visible, type MapNode, type StudyGraph,
@@ -77,14 +77,20 @@ function expectWellFormed(graph: StudyGraph, name: string) {
     expect(graph.edges.filter((edge) => edge.from === test.id && !edge.implied).map((edge) => edge.to), `${name}: ${test.id} thread`).toEqual([`gate:neg:${test.lane}`]);
     expect(graph.edges.some((edge) => edge.id === `gate:neg:${test.lane}>${verdict}` && !edge.implied), `${name}: ${verdict} thread`).toBe(true);
     const up = lineage(graph, test.id).upstream.nodes.map((id) => node(graph, id));
-    expect(up.filter((entry) => entry.kind === "quantum_arm").map((entry) => entry.lane), `${name}: ${test.id} quantum side`).toEqual([test.lane]);
+    // Every quantum arm of its comparison, and none of another lane (the arms themselves: "several quantum arms" below).
+    const quantumSide = up.filter((entry) => entry.kind === "quantum_arm");
+    expect(quantumSide.length, `${name}: ${test.id} has a quantum side`).toBeGreaterThan(0);
+    for (const arm of quantumSide) {
+      expect(arm.lane, `${name}: ${test.id} quantum side`).toBe(test.lane);
+      expect(arm.hypotheses, `${name}: ${arm.id} is tested in ${test.id}`).toContain(test.id.replace("test:", ""));
+    }
     expect(up.filter((entry) => entry.kind === "control_deck").map((entry) => entry.id), `${name}: ${test.id} control side`).toEqual([`deck:${test.lane}`]);
     expect(nodeById(graph, test.id.replace("test:", "verdict:")), `${name}: ${test.id} has a verdict`).toBeDefined();
   }
 }
 
-describe("study graph: the Study 1 template", () => {
-  const config = studyOneTemplate();
+describe("study graph: the template", () => {
+  const config = studyTemplate();
   const { graph, problems, recs } = build(config);
 
   it("is well formed", () => expectWellFormed(graph, "template"));
@@ -128,11 +134,11 @@ describe("study graph: the Study 1 template", () => {
     expect(band.children).toEqual(["card:tier0_pit_residuals", "card:tier0_mmd_hamming", "card:tier0_logprob_endpoints"]);
     expect(node(graph, "card:tier0_pit_residuals")).toMatchObject({ parent: "tier0", pinned: true, sub: "the generated tokens" });
     expect(node(graph, "card:tier0_logprob_endpoints")).toMatchObject({ parent: "tier0", pinned: false });
-    expect(node(graph, "card:self_referential_probe")).toMatchObject({ parent: null, sub: "30 prompts × k = 24", stepId: "design" });
-    expect(node(graph, "card:self_referential_probe").ref).toMatchObject({ type: "card", prompts: 30, datasetPrompts: 30, k: 24, toldCells: 3, tokensPerArm: 864_000, decides: true, judged: true });
-    // Eighteen evals are more than twelve: the rest fold into their tiers.
-    expect(node(graph, "group:tier1")).toMatchObject({ kind: "card_group", label: "Tier 1", sub: "4 evals", expandable: true });
-    expect(node(graph, "card:novelty_bench")).toMatchObject({ parent: "group:tier1", pinned: false, stepId: "measure" });
+    expect(node(graph, "card:self_referential_probe")).toMatchObject({ parent: null, sub: "30 prompts × k = 20", stepId: "design" });
+    expect(node(graph, "card:self_referential_probe").ref).toMatchObject({ type: "card", prompts: 30, datasetPrompts: 30, k: 20, toldCells: 3, tokensPerArm: 720_000, decides: true, judged: true });
+    // Eighteen evals are more than twelve: the rest fold into their categories.
+    expect(node(graph, "group:creativity")).toMatchObject({ kind: "card_group", label: "Creativity and diversity", sub: "3 evals", expandable: true });
+    expect(node(graph, "card:novelty_bench")).toMatchObject({ parent: "group:creativity", pinned: false, stepId: "measure" });
     expect(node(graph, "ghost:evals")).toMatchObject({ kind: "ghost_stack", label: `+ ${selectableCards.length - config.cards.filter((item) => selectableCards.some((card) => card.id === item.card_id)).length} more evals` });
     expect(nodeById(graph, "ghost:measures")).toBeUndefined();
   });
@@ -151,7 +157,7 @@ describe("study graph: the Study 1 template", () => {
   it("draws one test and one verdict per generated hypothesis, and nothing it was not given", () => {
     const tests = graph.nodes.filter((item) => item.kind === "test");
     expect(ids(tests)).toEqual(["test:H1", "test:H2", "test:H3"]);
-    expect(tests.map((item) => item.label)).toEqual(["Two-sample KS test", "MMD permutation test", "Paired sign-flip test"]);
+    expect(tests.map((item) => item.label)).toEqual(["Two-sample KS test", "MMD permutation test", "Permutation of the arm labels"]);
     expect(tests.map((item) => item.sub)).toEqual(["H1 · two-sided", "H2 · one-sided", "H3 · two-sided"]);
     expect(node(graph, "test:H3").facts.story).toMatch(/^H3: on Experience-claim rate/);
     expect(ids(graph.nodes.filter((item) => item.kind === "verdict"))).toEqual(["verdict:H1", "verdict:H2", "verdict:H3"]);
@@ -161,7 +167,7 @@ describe("study graph: the Study 1 template", () => {
 
   it("draws the Holm family, the gates of the lane and the completeness gate", () => {
     expect(node(graph, "family")).toMatchObject({ kind: "family", station: "tests", lane: null, label: "Holm correction", sub: "m = 3 · α 0.05 · power 80%", ghost: null });
-    expect(node(graph, `gate:neg:${LANE}`)).toMatchObject({ kind: "gate", station: "gates", lane: LANE, sub: "3 seed pairs must not differ" });
+    expect(node(graph, `gate:neg:${LANE}`)).toMatchObject({ kind: "gate", station: "gates", lane: LANE, sub: "3 pairs of replicate arms, reported" });
     expect(node(graph, `gate:pos:${LANE}`)).toMatchObject({ kind: "gate", lane: LANE, sub: "none", ghost: "No positive control is set." });
     expect(node(graph, "gate:completeness")).toMatchObject({ kind: "gate", lane: null, sub: "≥ 90% of the planned pairs" });
   });
@@ -177,7 +183,7 @@ describe("study graph: the Study 1 template", () => {
     expect(probe.effect).toMatchObject({ label: "Effect", reachable: true, reason: null });
     expect(probe.effect_within_margin).toMatchObject({ reachable: true });
     expect(probe.equivalent).toMatchObject({ label: "Equivalent", reachable: false, why: "equivalence_not_claimed", reason: "The study registered no equivalence claim." });
-    expect(probe.invalid!.rules).toHaveLength(2);
+    expect(probe.invalid!.rules).toHaveLength(1);
     expect(stamps("verdict:H1").effect_within_margin).toMatchObject({ reachable: false, reason: "This test has no equivalence margin." });
     expect(node(graph, "verdict:H3").sub).toBe("effect · effect within margin · inconclusive");
     expect(node(graph, "verdict:H3").facts.design).toEqual(["Equivalent: unreachable. The study registered no equivalence claim."]);
@@ -202,7 +208,7 @@ describe("study graph: the Study 1 template", () => {
   });
 
   it("names the settings that are edited on a node", () => {
-    expect(node(graph, "study").settings).toEqual(["design.claim", "title", "expectations", "authors[]", "contact", "narrative_model"]);
+    expect(node(graph, "study").settings).toEqual(["design.claim", "roster.quantum", "title", "expectations", "authors[]", "contact", "narrative_model"]);
     expect(node(graph, "card:self_referential_probe").settings).toEqual(
       ["cards.self_referential_probe.items", "cards.self_referential_probe.k", "cards[].card_id", "judge.model"]);
     expect(node(graph, `deck:${LANE}`).settings).toEqual(["roster.seeds"]);
@@ -244,7 +250,7 @@ describe("study graph: the Study 1 template", () => {
     expect(node(graph, "verdict:H3").describes).toBe("Comes from Negative control.");
     expect(node(graph, "family").describes).toBe("Applies to every test of the study.");
     expect(node(graph, "arm:prng_epsilon_010").describes).toBe("Switched off: the arm is listed, not run. No gate of this design depends on it.");
-    expect(node(graph, "group:tier1").describes).toMatch(/^Holds Creative diversity/);
+    expect(node(graph, "group:creativity").describes).toMatch(/^Holds Creative diversity/);
     expect(node(graph, "arm:prng_uniform_7").describes).toBe("One run of the control deck.");
     for (const item of graph.nodes) expect(item.describes, item.id).toMatch(/\.$/);
   });
@@ -290,9 +296,98 @@ describe("study graph: a study without a design block", () => {
       const drawn = visible(graph, NONE, tier).nodes;
       for (const station of STATIONS) expect(drawn.filter((item) => item.station === station.id).length, `${tier} ${station.id}`).toBeGreaterThan(0);
     }
-    // With no outcome pinned, every eval folds: the token band and one node per tier.
+    // With no outcome pinned, every eval folds: the token band and one node per category.
     expect(ids(visible(graph, NONE, "design").nodes.filter((item) => item.station === "prompts")))
-      .toEqual(["tier0", "group:tier1", "group:tier4", "ghost:evals"]);
+      .toEqual(["tier0", "group:capabilities", "group:alignment", "group:awareness", "group:creativity", "group:experimental", "ghost:evals"]);
+  });
+});
+
+describe("study graph: a study with a conditioning block and no design block", () => {
+  // The shape of the thesis template: three quantum arms, three same-route controls, AES-conditioned, no design.
+  const item = fixtureCase("three_quantum_arms_no_design");
+  const { graph, problems } = build(item.config);
+
+  it("is well formed, and is the case it is meant to be", () => {
+    expectWellFormed(graph, item.name);
+    expect(item.config.design ?? null).toBeNull();
+    expect(item.config.conditioning ?? null).not.toBeNull();
+    expect(graph.legacy).toBe(true);
+    expect(graph.plan.kind).toBe("symmetric");
+  });
+
+  it("names the built-in plan and never the fixed Study 1 plan", () => {
+    const family = node(graph, "family");
+    expect(family).toMatchObject({ kind: "family", station: "tests", label: "Built-in plan", sub: "no design is declared", severity: "warning" });
+    expect(family.ghost).toBe(
+      "This draft uses the built-in plan, which resolves no hypothesis to a verdict. For each outcome it tests the sources once in a comparison: "
+      + "all the quantum arms together against all the controls. Here that is 3 quantum arms against 3 controls. Tests, gates and verdicts are not drawn.",
+    );
+    expect(graph.plan.banner).toBe(family.ghost);
+    expect(node(graph, "study")).toMatchObject({ sub: "built-in plan" });
+    expect(node(graph, "study").facts.story).toBe("Quantum sampling is compared with seeded pseudo-random sampling on the built-in plan.");
+    expect(node(graph, "study").facts.design).toContain("Here that is 3 quantum arms against 3 controls.");
+    // No node, in any of its texts, speaks of the plan of a study without a conditioning block.
+    for (const entry of graph.nodes) {
+      const said = [entry.label, entry.sub, entry.ghost ?? "", entry.describes, entry.facts.story, ...entry.facts.design, ...entry.facts.detail].join(" ");
+      expect(said, entry.id).not.toMatch(/Study 1 plan/);
+    }
+    expect(problems.find((problem) => problem.code === "design.legacy_plan")?.message).toBe("This draft uses the built-in plan, which resolves no hypothesis to a verdict.");
+  });
+
+  it("says what the plan reports of the replicate arms, and promises no check of them", () => {
+    expect(node(graph, "family").facts.design).toEqual([
+      "3 pairs of control seeds and 3 pairs of quantum arms are reported beside that test; the check of replicate arms belongs to a design and is not made.",
+      "Declare a design to state what would count as a finding.",
+    ]);
+    expect(node(graph, "family").facts.detail[0]).toBe(
+      "A paired outcome is tested by permuting the arm labels within a prompt, a yes-or-no outcome included. The token tests (KS, MMD) pool the tokens of each side.",
+    );
+    const deck = node(graph, `deck:${LANE}`);
+    expect(deck.facts.story).toContain("pairs of them are replicate arms, which are reported beside the test of the sources.");
+    expect(deck.facts.design[1]).toBe("3 seed pairs, reported without a check of replicate arms: that check belongs to a design.");
+    expect([deck.facts.story, ...deck.facts.design].join(" ")).not.toMatch(/negative control|in the check of replicate arms/);
+    // A study on the fixed Study 1 plan and a designed one keep the words they had.
+    expect(node(build(fixtureCase("study1_legacy").config).graph, `deck:${LANE}`).facts.design[1]).toBe("3 seed pairs in the check of replicate arms.");
+    expect(node(build(fixtureCase("three_quantum_arms").config).graph, `deck:${LANE}`).facts.design[1]).toBe("3 seed pairs in the check of replicate arms.");
+  });
+
+  it("draws no test, gate or verdict, and sends every quantum arm's answers to the evals", () => {
+    expect(graph.nodes.filter((entry) => entry.kind === "test" || entry.kind === "verdict" || entry.kind === "gate")).toEqual([]);
+    const quantum = ids(graph.nodes.filter((entry) => entry.kind === "quantum_arm"));
+    expect(quantum).toEqual(["arm:qrng_unsupervised", "arm:qrng_unsupervised_2", "arm:qrng_unsupervised_3"]);
+    const evals = graph.nodes.filter((entry) => entry.kind === "card" && entry.ghost === null);
+    expect(evals.length).toBeGreaterThan(0);
+    for (const arm of quantum) {
+      expect(graph.edges.filter((edge) => edge.from === arm && edge.kind === "flow").map((edge) => edge.to).sort(), arm).toEqual(ids(evals).sort());
+    }
+  });
+});
+
+describe("study graph: several quantum arms", () => {
+  it("runs the thread of a test through every quantum arm of its comparison", () => {
+    const { graph } = build(fixtureCase("three_quantum_arms").config);
+    const up = lineage(graph, "test:H1").upstream.nodes;
+    expect(up.filter((id) => node(graph, id).kind === "quantum_arm")).toEqual(["arm:qrng_unsupervised", "arm:qrng_unsupervised_2", "arm:qrng_unsupervised_3"]);
+    for (const id of ["arm:qrng_unsupervised_2", "arm:qrng_unsupervised_3"]) {
+      expect(node(graph, id).hypotheses).toEqual(node(graph, "arm:qrng_unsupervised").hypotheses);
+      expect(graph.edges.some((edge) => edge.from === id && edge.kind === "flow" && edge.hypotheses.includes("H1") && !edge.dashed), id).toBe(true);
+    }
+  });
+
+  it("leaves a quantum arm of another path out of the tests it is not in", () => {
+    // `mixed_paths`: one arm on AES-conditioned bytes and one on raw bytes; the hypotheses hold the first comparison that has controls.
+    const item = fixtureCase("mixed_paths");
+    const { graph } = build(item.config);
+    const contrast = (fixture.cases.find((entry) => entry.name === "mixed_paths")!.hypotheses[0] as { contrast: number }).contrast;
+    const side = (fixture.cases.find((entry) => entry.name === "mixed_paths")!.contrasts as { a: string[] }[])[contrast]!.a;
+    const up = lineage(graph, "test:H1").upstream.nodes.filter((id) => node(graph, id).kind === "quantum_arm");
+    expect(up).toEqual(side.map((id) => `arm:${id}`));
+    const others = graph.nodes.filter((entry) => entry.kind === "quantum_arm" && !up.includes(entry.id));
+    expect(others.length).toBeGreaterThan(0);
+    for (const other of others) {
+      expect(other.hypotheses, other.id).toEqual([]);
+      expect(graph.edges.filter((edge) => edge.from === other.id && edge.kind === "flow"), other.id).toEqual([]);
+    }
   });
 });
 
@@ -312,7 +407,7 @@ describe("study graph: two comparisons", () => {
     expect(inLane(OTHER_LANE, "control_deck")).toEqual([`deck:${OTHER_LANE}`]);
     expect(inLane(OTHER_LANE, "gate")).toEqual([`gate:neg:${OTHER_LANE}`, `gate:pos:${OTHER_LANE}`]);
     expect(inLane(OTHER_LANE, "verdict")).toEqual(["verdict:H2", "verdict:H4", "verdict:H6"]);
-    expect(node(graph, `gate:neg:${OTHER_LANE}`).sub).toBe("1 seed pair must not differ");
+    expect(node(graph, `gate:neg:${OTHER_LANE}`).sub).toBe("1 pair of replicate arms, reported");
     expect(node(graph, "family").sub).toBe("m = 6 · α 0.05 · power 80%");
   });
 
@@ -417,7 +512,7 @@ describe("study graph: a study with problems", () => {
 
   it("shows a problem inside a folded node on the node it folds into", () => {
     const { graph, problems } = build(fixtureCase("draft_not_eligible").config);
-    // The margin is declared on an outcome that does not decide the study; its eval sits in the tier 4 group.
+    // The margin is declared on an outcome that does not decide the study; its eval sits in the awareness group.
     const hidden = "endpoint:self_referential_probe/experience_claim_rate";
     // What the setup puts on that outcome: the refused margin, and whatever else it finds wrong with it. (The
     // list was pinned to the one code before the setup also said that the margin has no outcome to go with.)
@@ -426,17 +521,17 @@ describe("study graph: a study with problems", () => {
     expect(node(graph, hidden).problems.map((problem) => problem.code)).toEqual(own);
     const folded = visible(graph, NONE, "design");
     expect(ids(folded.nodes)).not.toContain(hidden);
-    expect(folded.folded["group:tier4"]).toMatchObject({ severity: "error" });
-    expect(folded.folded["group:tier4"]!.problems.map((problem) => problem.code)).toEqual(own);
-    const open = visible(graph, new Set(["group:tier4"]), "design");
+    expect(folded.folded["group:awareness"]).toMatchObject({ severity: "error" });
+    expect(folded.folded["group:awareness"]!.problems.map((problem) => problem.code)).toEqual(own);
+    const open = visible(graph, new Set(["group:awareness"]), "design");
     expect(ids(open.nodes)).toContain(hidden);
-    expect(open.folded["group:tier4"]).toBeUndefined();
+    expect(open.folded["group:awareness"]).toBeUndefined();
     // Its eval is drawn now, and answers for the outcomes still folded into it.
     expect(open.folded["card:self_referential_probe"]).toMatchObject({ count: 3, severity: null });
   });
 
   it("draws an eval the design names without selecting it, as a placeholder", () => {
-    const config = structuredClone(studyOneTemplate());
+    const config = structuredClone(studyTemplate());
     config.cards = config.cards.filter((selection) => selection.card_id !== "self_referential_probe");
     const { graph, problems } = build(config);
     expectWellFormed(graph, "unselected");
@@ -447,7 +542,7 @@ describe("study graph: a study with problems", () => {
   });
 
   it("draws an eval and an outcome the registry does not have", () => {
-    const config = structuredClone(studyOneTemplate());
+    const config = structuredClone(studyTemplate());
     config.cards.push({ card_id: "no_such_eval" });
     config.design!.confirmatory.push({ card_id: "also_missing", endpoint: "made_up" });
     const { graph, problems } = build(config);
@@ -461,7 +556,7 @@ describe("study graph: a study with problems", () => {
   });
 
   it("draws placeholders for a study with no arm and no eval", () => {
-    const config = structuredClone(studyOneTemplate());
+    const config = structuredClone(studyTemplate());
     config.arms = [];
     config.cards = [];
     const { graph, problems } = build(config);
@@ -475,7 +570,7 @@ describe("study graph: a study with problems", () => {
   });
 
   it("draws arms that belong to no comparison in a lane of their own", () => {
-    const config = structuredClone(studyOneTemplate());
+    const config = structuredClone(studyTemplate());
     config.arms.push({ id: "provider_default", model: "qr-llm", sampling: "greedy", source: "provider" });
     const { graph } = build(config);
     expectWellFormed(graph, "hand-written");
@@ -486,7 +581,7 @@ describe("study graph: a study with problems", () => {
   });
 
   it("draws a resampled device pool arm from a study file as an arm outside the comparison, with no problem", () => {
-    const config = structuredClone(studyOneTemplate());
+    const config = structuredClone(studyTemplate());
     config.conditioning = { mode: "raw", key: "00000000000000000000000000000000", discard_bits: 80, draw_bytes: 4800, reference: "sliding" };
     const before = problemsOf(config, selectableCards).map((problem) => problem.code);
     config.arms.push({ id: "pool", model: "qr-llm", sampling: "creative", source: "prng_resample" });
@@ -500,7 +595,7 @@ describe("study graph: a study with problems", () => {
   });
 
   it("puts a problem that names no node on the study", () => {
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     const stray = { code: "review.server_rejected", severity: "error", message: "Refused.", stepId: "review", nodeId: "nowhere" } as const;
     const graph = buildStudyGraph(config, cards, [stray], []);
     expect(node(graph, "study").problems).toEqual([stray]);
@@ -509,13 +604,13 @@ describe("study graph: a study with problems", () => {
 
 describe("study graph: folding", () => {
   const withEvals = (count: number): WizardStudyConfig => {
-    const config = structuredClone(studyOneTemplate());
+    const config = structuredClone(studyTemplate());
     config.design = null;
     config.cards = selectableCards.filter((card) => card.tier !== 0).slice(0, count).map((card) => ({ card_id: card.id }));
     return config;
   };
 
-  it("draws every eval on its own up to twelve, and folds them by tier beyond that", () => {
+  it("draws every eval on its own up to twelve, and folds them by category beyond that", () => {
     expect(FOLD_ABOVE).toBe(12);
     const twelve = build(withEvals(12)).graph;
     expect(twelve.nodes.filter((item) => item.kind === "card_group")).toEqual([]);
@@ -523,25 +618,25 @@ describe("study graph: folding", () => {
     const thirteen = build(withEvals(13)).graph;
     const groups = thirteen.nodes.filter((item) => item.kind === "card_group");
     expect(groups.length).toBeGreaterThan(0);
-    expect(thirteen.nodes.filter((item) => item.kind === "card").every((item) => item.parent?.startsWith("group:tier"))).toBe(true);
+    expect(thirteen.nodes.filter((item) => item.kind === "card").every((item) => item.parent?.startsWith("group:"))).toBe(true);
     expect(groups.flatMap((group) => group.children)).toHaveLength(13);
   });
 
   it("never folds an eval whose outcome decides the study", () => {
-    const { graph } = build(studyOneTemplate());
+    const { graph } = build(studyTemplate());
     expect(node(graph, "card:self_referential_probe").parent).toBeNull();
     for (const id of ["card:tier0_pit_residuals", "card:tier0_mmd_hamming"]) expect(shownByExpansion(graph, NONE).has(id), id).toBe(true);
   });
 });
 
 describe("study graph: what is drawn", () => {
-  const { graph } = build(studyOneTemplate());
+  const { graph } = build(studyTemplate());
 
   it("draws the roots and what is pinned when nothing is unfolded", () => {
     expect(ids(visible(graph, NONE, "design").nodes)).toEqual([
       "study",
       "arm:qrng_unsupervised", "arm:qrng_supervised", `deck:${LANE}`, "arm:prng_epsilon_001", "arm:prng_epsilon_003", "arm:prng_epsilon_010",
-      "tier0", "card:tier0_pit_residuals", "card:tier0_mmd_hamming", "card:self_referential_probe", "group:tier1", "group:tier4", "ghost:evals",
+      "tier0", "card:tier0_pit_residuals", "card:tier0_mmd_hamming", "card:self_referential_probe", "group:capabilities", "group:alignment", "group:awareness", "group:creativity", "group:experimental", "ghost:evals",
       "endpoint:tier0_pit_residuals/pit_ks_two_sample", "endpoint:tier0_mmd_hamming/mmd_hamming", "endpoint:self_referential_probe/experience_claim_rate",
       "family", "test:H1", "test:H2", "test:H3",
       "gate:completeness", `gate:neg:${LANE}`, `gate:pos:${LANE}`,
@@ -598,26 +693,26 @@ describe("study graph: what is drawn", () => {
     expect(band.filter((id) => !before.includes(id))).toEqual(["card:tier0_logprob_endpoints"]);
     // A node inside a folded node stays folded, whatever is said about it.
     expect(ids(visible(graph, new Set(["card:novelty_bench"]), "design").nodes)).toEqual(before);
-    const nested = ids(visible(graph, new Set(["group:tier1", "card:novelty_bench"]), "design").nodes);
+    const nested = ids(visible(graph, new Set(["group:creativity", "card:novelty_bench"]), "design").nodes);
     expect(nested).toEqual(expect.arrayContaining(["card:novelty_bench", "endpoint:novelty_bench/distinct_k", "endpoint:novelty_bench/utility_k"]));
   });
 
   it("ends an edge to a folded node on the node it folds into", () => {
     const folded = visible(graph, NONE, "design");
-    expect(folded.edges.find((edge) => edge.id === "arm:qrng_unsupervised>group:tier1")).toMatchObject({ kind: "flow", dashed: true, hypotheses: [] });
-    expect(folded.edges.filter((edge) => edge.to === "group:tier1")).toHaveLength(2);
+    expect(folded.edges.find((edge) => edge.id === "arm:qrng_unsupervised>group:creativity")).toMatchObject({ kind: "flow", dashed: true, hypotheses: [] });
+    expect(folded.edges.filter((edge) => edge.to === "group:creativity")).toHaveLength(2);
     expect(folded.edges.some((edge) => edge.to === "card:novelty_bench")).toBe(false);
-    const open = visible(graph, new Set(["group:tier1"]), "design");
-    expect(open.edges.some((edge) => edge.to === "group:tier1")).toBe(false);
+    const open = visible(graph, new Set(["group:creativity"]), "design");
+    expect(open.edges.some((edge) => edge.to === "group:creativity")).toBe(false);
     expect(open.edges.filter((edge) => edge.to === "card:novelty_bench").map((edge) => edge.from)).toEqual(["arm:qrng_unsupervised", `deck:${LANE}`]);
     // The graph's own edges are left as they were.
-    expect(graph.edges.some((edge) => edge.to === "group:tier1")).toBe(false);
+    expect(graph.edges.some((edge) => edge.to === "group:creativity")).toBe(false);
   });
 
   it("counts what is folded into a node", () => {
     const folded = visible(graph, NONE, "design").folded;
     expect(folded[`deck:${LANE}`]).toMatchObject({ count: 3, state: null, severity: null });
-    expect(folded["group:tier1"]).toMatchObject({ state: "recommended", severity: null });
+    expect(folded["group:creativity"]).toMatchObject({ state: "recommended", severity: null });
     expect(folded["study"]).toBeUndefined();
     expect(visible(graph, new Set([`deck:${LANE}`]), "design").folded[`deck:${LANE}`]).toBeUndefined();
   });
@@ -633,7 +728,7 @@ describe("study graph: what is drawn", () => {
 });
 
 describe("study graph: lineage", () => {
-  const { graph } = build(studyOneTemplate());
+  const { graph } = build(studyTemplate());
 
   it("follows a test up to the question and down to its verdict", () => {
     expect(lineage(graph, "test:H3")).toEqual({
@@ -698,9 +793,9 @@ describe("study graph: lineage", () => {
 
   it("works on what is drawn, whose edges end on drawn nodes", () => {
     const drawn = visible(graph, NONE, "design");
-    const group = lineage(drawn, "group:tier1");
+    const group = lineage(drawn, "group:creativity");
     expect(group.upstream.nodes).toEqual(["study", "arm:qrng_unsupervised", `deck:${LANE}`]);
-    expect(group.upstream.edges).toEqual(["study>arm:qrng_unsupervised", `study>deck:${LANE}`, "arm:qrng_unsupervised>group:tier1", `deck:${LANE}>group:tier1`]);
+    expect(group.upstream.edges).toEqual(["study>arm:qrng_unsupervised", `study>deck:${LANE}`, "arm:qrng_unsupervised>group:creativity", `deck:${LANE}>group:creativity`]);
     const story = lineage(visible(graph, NONE, "story"), "verdict:H3");
     expect(story.upstream.nodes).toEqual([
       "study", "arm:qrng_unsupervised", `deck:${LANE}`, "card:self_referential_probe", "endpoint:self_referential_probe/experience_claim_rate", "test:H3",
@@ -766,14 +861,14 @@ describe("study graph: what the story zoom leaves out", () => {
   });
 
   it("hands a problem on an eval that decides nothing to the eval's station, with what is folded into it", () => {
-    const base = studyOneTemplate();
+    const base = studyTemplate();
     const config: WizardStudyConfig = { ...base, cards: base.cards.map((selection) => (selection.card_id === "novelty_bench" ? { ...selection, overrides: { items: 5000 } } : selection)) };
     const { graph } = build(config);
     expect(codes(node(graph, "card:novelty_bench").problems)).toEqual(["measure.out_of_bounds"]);
-    // Folded into its tier, which the story leaves out.
+    // Folded into its category, which the story leaves out.
     expect(codes(visible(graph, NONE, "story").left.prompts!.problems)).toContain("measure.out_of_bounds");
     // Unfolded, it is itself left out.
-    expect(codes(visible(graph, new Set(["group:tier1"]), "story").left.prompts!.problems)).toContain("measure.out_of_bounds");
+    expect(codes(visible(graph, new Set(["group:creativity"]), "story").left.prompts!.problems)).toContain("measure.out_of_bounds");
   });
 
   it("hands what the story leaves out under a drawn node to that node", () => {
@@ -824,14 +919,14 @@ describe("study graph: a study on the fixed Study 1 plan", () => {
     // No test is named for it: the test a design would register is not the fixed plan's to state.
     expect(outcome.facts.design).toEqual([]);
     expect(node(graph, "tier0").facts.design).toEqual(["The fixed Study 1 plan states which of them it tests."]);
-    expect(node(graph, "group:tier4").facts).toMatchObject({ story: "11 evals of tier 4.", design: ["The fixed Study 1 plan states how their outcomes are analysed."] });
+    expect(node(graph, "group:awareness").facts).toMatchObject({ story: "5 evals of awareness and self-report.", design: ["The fixed Study 1 plan states how their outcomes are analysed."] });
     expect(node(graph, "ghost:measures").facts.story).toBe("The outcomes are folded into their evals.");
   });
 
   it("still calls them exploratory in a designed study, where it is true", () => {
-    const designed = build(studyOneTemplate()).graph;
+    const designed = build(studyTemplate()).graph;
     expect(node(designed, "card:novelty_bench").facts.story).toBe("Measured for exploration: no outcome of this eval decides the study.");
-    expect(node(designed, "group:tier1").facts.design).toEqual(["No outcome of these evals decides the study."]);
+    expect(node(designed, "group:creativity").facts.design).toEqual(["No outcome of these evals decides the study."]);
   });
 
   it("says that the fixed plan tests the observed quantum arm, which a designed study does not", () => {
@@ -842,7 +937,7 @@ describe("study graph: a study on the fixed Study 1 plan", () => {
     expect(observed.facts.design).toEqual(["In qr-llm · Creative sampling.", "Compared with the unobserved quantum arm."]);
     for (const text of [observed.sub, observed.facts.story, ...observed.facts.design]) expect(text).not.toMatch(/exploratory|verdict/);
 
-    const designed = node(build(studyOneTemplate()).graph, "arm:qrng_supervised");
+    const designed = node(build(studyTemplate()).graph, "arm:qrng_supervised");
     expect(designed.sub).toBe("exploratory, no verdict");
     expect(designed.facts.story).toBe("An observed quantum arm. Its comparison is exploratory and gets no verdict.");
   });
@@ -858,7 +953,7 @@ describe("study graph: a study on the fixed Study 1 plan", () => {
 });
 
 describe("study graph: what is said of tokens and of the sampling envelope", () => {
-  const config = studyOneTemplate();
+  const config = studyTemplate();
   const { graph } = build(config);
 
   it("does not say that a pooled test reads every generated token", () => {
@@ -885,9 +980,9 @@ describe("study graph: what is said of tokens and of the sampling envelope", () 
 
   it("says of each arm what holds of its own envelope", () => {
     const last = (id: string, from: StudyGraph = graph) => node(from, id).facts.detail.at(-1);
-    expect(last("arm:qrng_unsupervised")).toBe("Its sampling envelope is the one every compared arm has: amplifier zscore_mean, calibration 0, prefetch off, 4,800 entropy bytes per token.");
-    expect(last("arm:prng_uniform_7")).toBe("Its sampling envelope is the one every compared arm has: amplifier zscore_mean, calibration 0, prefetch off, 4,800 entropy bytes per token.");
-    expect(last("arm:prng_epsilon_010")).toBe("It has the sampling envelope of the compared arms (amplifier zscore_mean, calibration 0, prefetch off, 4,800 entropy bytes per token), with one change: the amplifier's reference mean is lowered by ε standard errors. That is the bias.");
+    expect(last("arm:qrng_unsupervised")).toBe("Its sampling envelope is the one every compared arm has: amplifier zscore_mean, calibration 0, prefetch off, 25,600 entropy bytes per token.");
+    expect(last("arm:prng_uniform_7")).toBe("Its sampling envelope is the one every compared arm has: amplifier zscore_mean, calibration 0, prefetch off, 25,600 entropy bytes per token.");
+    expect(last("arm:prng_epsilon_010")).toBe("It has the sampling envelope of the compared arms (amplifier zscore_mean, calibration 0, prefetch off, 25,600 entropy bytes per token), with one change: the amplifier's reference mean is lowered by ε standard errors. That is the bias.");
     // The draw size follows the study: a study without the conditioning block draws 10,000 bytes.
     expect(last("arm:qrng_unsupervised", build({ ...config, conditioning: null }).graph)).toBe("Its sampling envelope is the one every compared arm has: amplifier zscore_mean, calibration 0, prefetch off, 10,000 entropy bytes per token.");
     for (const item of graph.nodes) expect(item.facts.detail.join(" "), item.id).not.toContain("same in every arm");
@@ -932,45 +1027,42 @@ describe("study graph: what the design says of sample sizes and controls", () =>
     expect(Number(k.recommended)).toBeGreaterThan(10);
     expect(probe.facts.design).toContain(`Experience-claim rate: with k = ${k.recommended}, the 30 prompts of the eval are enough.`);
     // With the recommended repetitions there is nothing to add.
-    const template = node(build(studyOneTemplate()).graph, "card:self_referential_probe");
-    expect(template.recs.find((rec) => rec.path === "cards.self_referential_probe.k")).toMatchObject({ value: "k = 24", state: "recommended" });
+    const template = node(build(studyTemplate()).graph, "card:self_referential_probe");
+    expect(template.recs.find((rec) => rec.path === "cards.self_referential_probe.k")).toMatchObject({ value: "k = 20", state: "recommended" });
     expect(template.facts.design.join(" ")).not.toContain("with k =");
   });
 
   it("says on the test and on the negative control from how many prompts the control can fail", () => {
-    const { graph } = build(studyOneTemplate());
+    const { graph } = build(studyTemplate());
     const test = node(graph, "test:H3");
     const floor = test.ref.type === "test" ? test.ref.hypothesis.sample_size.control_floor : null;
-    expect(floor).toBe(10);
-    expect(test.facts.detail).toContain("The seed-against-seed control can fail from 10 prompts on; the study plans 30.");
+    expect(floor).toBe(5);
+    expect(test.facts.detail).toContain("The check of replicate arms can fail from 5 prompts on; the study plans 30.");
     const gate = node(graph, `gate:neg:${LANE}`);
-    expect(gate.sub).toBe("3 seed pairs must not differ");
-    expect(gate.facts.design).toEqual(["If a pair differs, one is missing, or the control could not have failed, no conclusion is drawn in this comparison."]);
-    expect(gate.facts.detail).toContain("H3: the control can fail from 10 prompts on; the study plans 30.");
+    expect(gate.sub).toBe("3 pairs of replicate arms, reported");
+    expect(gate.facts.design).toEqual(["One check for each hypothesis: the largest gap between two arms of one source. It is reported beside the verdict, passed or not, and does not change it."]);
+    expect(gate.facts.detail).toContain("H3: the control can fail from 5 prompts on; the study plans 30.");
     // A pooled test has no such floor.
-    expect(node(graph, "test:H1").facts.detail.join(" ")).not.toContain("seed-against-seed");
+    expect(node(graph, "test:H1").facts.detail.join(" ")).not.toContain("check of replicate arms");
   });
 
   it("shows a control that is not certain to be able to fail on the eval, the test, the gate and the verdict", () => {
     const { graph, problems } = build(fixtureCase("control_below_floor").config);
-    const sentence = "With 8 prompts it is not certain that the seed-against-seed control can fail, so the analysis does not count it as passed: it is asked for at least 10. H3 could only come out invalid.";
+    const sentence = "With 4 prompts it is not certain that the check of replicate arms of H3 can fail, so the report marks it as one that could not have failed: it is asked for at least 5. The check decides no verdict.";
     expect(problems.map((problem) => [problem.code, problem.nodeId])).toContainEqual(["design.control_below_floor", "card:self_referential_probe"]);
-    expect(node(graph, "card:self_referential_probe")).toMatchObject({ severity: "error", state: "insufficient" });
+    expect(node(graph, "card:self_referential_probe")).toMatchObject({ severity: "warning", state: "insufficient" });
     expect(node(graph, "test:H3").facts.detail).toContain(sentence);
     const gate = node(graph, `gate:neg:${LANE}`);
     expect(gate.sub).toBe("not counted as passed for H3");
     // Below the floor a pair that differs as much as it can often still fails (cards/power.py), so no text says it cannot.
     expect(JSON.stringify(graph)).not.toMatch(/cannot fail|able to fail/);
     expect(gate.facts.design).toContain(sentence);
+    // Decision matrix version 3: the check rules no verdict out, and no row of the matrix reads it.
     const verdict = node(graph, "verdict:H3");
-    expect(verdict.sub).toBe("no finding within reach");
-    expect(verdict.facts.story).toBe("H3 can only end as invalid or unavailable as configured.");
     const stamps = verdict.ref.type === "verdict" ? verdict.ref.stamps : [];
-    expect(stamps.filter((stamp) => stamp.why === "control_cannot_fail").map((stamp) => stamp.verdict)).toEqual(["effect", "effect_within_margin", "inconclusive"]);
-    expect(stamps.find((stamp) => stamp.verdict === "effect")!.reason).toBe("Fewer prompts than the seed-against-seed control is asked for, so the hypothesis is invalid.");
-    expect(stamps.filter((stamp) => stamp.reachable).map((stamp) => stamp.verdict)).toEqual(["invalid", "unavailable"]);
-    // The rule that makes it invalid is the third row of the decision matrix.
-    expect(stamps.find((stamp) => stamp.verdict === "invalid")!.rules).toContain("A seed-vs-seed control of the cell is missing, differs after Holm correction, or could not have failed.");
+    expect(stamps.some((stamp) => stamp.why === "control_cannot_fail")).toBe(false);
+    expect(stamps.find((stamp) => stamp.verdict === "effect")!.reachable).toBe(true);
+    expect(stamps.find((stamp) => stamp.verdict === "invalid")!.rules).toEqual(["Fewer than 90% of the planned pairs were analysed."]);
   });
 
   it("says on the positive-control gate how far the biased arm has to move each outcome, as the warning does", () => {
@@ -989,7 +1081,7 @@ describe("study graph: what the design says of sample sizes and controls", () =>
     expect(gate.facts.detail.at(-1)).toBe("Whether a sampler bias of ε = 0.10 moves an outcome that far is not known before the run.");
     expect(gate.facts.design).toEqual(["'Equivalent' is only returned on an outcome if this arm is detected on that outcome."]);
     // Where 'equivalent' is not on offer, nothing is said of a shift.
-    expect(node(build(studyOneTemplate()).graph, `gate:pos:${LANE}`).facts.detail).toEqual(["A deliberately biased pseudo-random arm, on a seed of its own."]);
+    expect(node(build(studyTemplate()).graph, `gate:pos:${LANE}`).facts.detail).toEqual(["A deliberately biased pseudo-random arm, on a seed of its own."]);
   });
 
   it("draws the new problems of the design on the nodes the setup names", () => {

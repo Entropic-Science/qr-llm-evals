@@ -4,7 +4,7 @@ import { vi } from "vitest";
 import studyOne from "../../../../packages/contracts/fixtures/study1.json";
 import { api, ApiError } from "./api";
 import { setCardMaxTokens } from "./config-edits";
-import { parseStudyConfig, studyOneTemplate, type WizardStudyConfig } from "./config-store";
+import { parseStudyConfig, studyTemplate, type WizardStudyConfig } from "./config-store";
 import { preregDownloadName } from "./prereg";
 import { mulberry32 } from "./prng";
 import {
@@ -17,7 +17,7 @@ const fixtures = resolve(process.cwd(), "../../packages/contracts/fixtures");
 // HOW THE GOLDEN STUDY FILES ARE REGENERATED
 //
 // packages/contracts/fixtures/study1.study.yaml and study1.designed.study.yaml are what `toStudyYaml` writes for
-// study1.json and study1.designed.json. This test file is their generator: run it with UPDATE_STUDY_FIXTURES=1
+// study1.json and study1.designed.json, and the two file-only.*.study.yaml files what it writes for their JSON. This test file is their generator: run it with UPDATE_STUDY_FIXTURES=1
 // and the "regenerate" block below writes both files with the app's own writer, after which the byte comparisons
 // further down read them back.
 //
@@ -34,7 +34,13 @@ const fixtures = resolve(process.cwd(), "../../packages/contracts/fixtures");
 // show that a YAML parser reads these forms the same way. The pair is committed so that PyYAML, the parser the
 // server uses, can be asked: `yaml.safe_load` of the .yaml must equal `json.load` of the .json.
 const UPDATE_FIXTURES = process.env.UPDATE_STUDY_FIXTURES === "1";
-const GOLDENS = [["study1.json", "study1.study.yaml"], ["study1.designed.json", "study1.designed.study.yaml"]] as const;
+/**
+ * The studies only a file can hold (AGENTS.md invariant 1): a raw study, and an AES-conditioned study with raw
+ * arms, between them with every source the page has no picker for. Both JSON files are what the backend's schema
+ * dumps for the study, and `file-only-studies.test.tsx` holds the page to them.
+ */
+const FILE_ONLY = [["file-only.raw.json", "file-only.raw.study.yaml"], ["file-only.aes-with-raw-arms.json", "file-only.aes-with-raw-arms.study.yaml"]] as const;
+const GOLDENS = [["study1.json", "study1.study.yaml"], ["study1.designed.json", "study1.designed.study.yaml"], ...FILE_ONLY] as const;
 const HEADER = '# Study file for evals.entropic.science\n# Load it with "Load study file" on the setup page. Edits made by hand are kept, comments are not.\n';
 const c = (codePoint: number) => String.fromCodePoint(codePoint);
 const BACKSLASH = c(92);
@@ -200,21 +206,14 @@ describe("toStudyYaml: the golden study file", () => {
     }
   });
 
-  it("writes Study 1 byte for byte as the committed study1.study.yaml", () => {
-    const golden = readFileSync(resolve(fixtures, "study1.study.yaml"));
+  it.each(GOLDENS)("writes %s byte for byte as the committed %s", (source, target) => {
+    const golden = readFileSync(resolve(fixtures, target));
     expect(golden.includes(13)).toBe(false);
-    const written = Buffer.from(toStudyYaml(studyOne), "utf8");
-    expect(written.equals(golden)).toBe(true);
+    const written = Buffer.from(toStudyYaml(JSON.parse(readFileSync(resolve(fixtures, source), "utf8"))), "utf8");
     expect(written.toString("utf8")).toBe(golden.toString("utf8"));
-  });
-
-  // The designed fixture and its study file arrive with the design block; once both are committed they are pinned.
-  it.skipIf(!existsSync(resolve(fixtures, "study1.designed.json")) || !existsSync(resolve(fixtures, "study1.designed.study.yaml")))("writes the designed Study 1 byte for byte as study1.designed.study.yaml", () => {
-    const designed: unknown = JSON.parse(readFileSync(resolve(fixtures, "study1.designed.json"), "utf8"));
-    const golden = readFileSync(resolve(fixtures, "study1.designed.study.yaml"));
-    expect(golden.includes(13)).toBe(false);
-    expect(Buffer.from(toStudyYaml(designed), "utf8").equals(golden)).toBe(true);
-    expect(toStudyYaml(designed)).toContain("\ndesign:\n");
+    expect(written.equals(golden)).toBe(true);
+    // The designed study is the one golden with a design block.
+    expect(written.toString("utf8").includes("\ndesign:\n")).toBe(source === "study1.designed.json");
   });
 
   it("leaves `design` out of a legacy study, with every other null", () => {
@@ -485,12 +484,12 @@ describe("studyFileName", () => {
 
 describe("toStudyYaml: the token limit of an eval", () => {
   const PROBE = "self_referential_probe";
-  const template = studyOneTemplate();
+  const template = studyTemplate();
 
   it("writes a limit under its eval and reads it back as the study it was written from", () => {
     const set = setCardMaxTokens(template, PROBE, 3200);
     const text = toStudyYaml(set);
-    expect(text).toContain(`  - card_id: "${PROBE}"\n    overrides:\n      k: 24\n      max_tokens: 3200\n`);
+    expect(text).toContain(`  - card_id: "${PROBE}"\n    overrides:\n      k: 20\n      max_tokens: 3200\n`);
     expect(parseStudyConfig(readStudyYaml(text))).toEqual(set);
     // An eval the study gave no override before gets a block for it.
     const guessing = setCardMaxTokens(template, "source_guessing", 256);
@@ -503,11 +502,13 @@ describe("toStudyYaml: the token limit of an eval", () => {
   });
 
   it("writes a study that sets none, or took its limit back, as the file it was before", () => {
-    const before = toStudyYaml(template);
+    // The template sets the measured limits (AUDIT-2 A2-020); taken back, it is a study that sets none.
+    const bare = template.cards.reduce((config, selection) => setCardMaxTokens(config, selection.card_id, null), template);
+    const before = toStudyYaml(bare);
     expect(before).not.toMatch(/^ {6}max_tokens:/m);
-    expect(toStudyYaml(setCardMaxTokens(setCardMaxTokens(template, PROBE, 3200), PROBE, null))).toBe(before);
-    expect(toStudyYaml(setCardMaxTokens(setCardMaxTokens(template, "source_guessing", 256), "source_guessing", null))).toBe(before);
-    expect(fileStateOf(setCardMaxTokens(setCardMaxTokens(template, PROBE, 3200), PROBE, null), fileMarkOf("s.study.yaml", template))).toBe("saved");
+    expect(toStudyYaml(setCardMaxTokens(setCardMaxTokens(bare, PROBE, 3200), PROBE, null))).toBe(before);
+    expect(toStudyYaml(setCardMaxTokens(setCardMaxTokens(bare, "source_guessing", 256), "source_guessing", null))).toBe(before);
+    expect(fileStateOf(setCardMaxTokens(setCardMaxTokens(bare, PROBE, 3200), PROBE, null), fileMarkOf("s.study.yaml", bare))).toBe("saved");
     // Study 1 read by the page and written again is the committed file: reading adds no limit.
     const golden = readFileSync(resolve(fixtures, "study1.study.yaml"), "utf8");
     expect(toStudyYaml(parseStudyConfig(studyOne))).toBe(golden);
@@ -708,7 +709,7 @@ describe("saveStudyFile as a download, where the browser has no save dialog", ()
   it("hands the browser a YAML Blob whose text is toStudyYaml(config), under the study's file name", async () => {
     expect(canPickSaveFile()).toBe(false);
     const downloads = captureDownloads();
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     const saved = await saveStudyFile(config);
     if (saved.status !== "downloaded") throw new Error(`The save was ${saved.status}.`);
     expect(downloads.blobs).toHaveLength(1);
@@ -723,7 +724,7 @@ describe("saveStudyFile as a download, where the browser has no save dialog", ()
 
   it("records the mark as a download, never as a saved file: the page cannot tell what became of it", async () => {
     captureDownloads();
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     const saved = await saveStudyFile(config);
     if (saved.status !== "downloaded") throw new Error(`The save was ${saved.status}.`);
     expect(saved.mark).toEqual({ name: saved.name, snapshot: studySnapshot(config), origin: "downloaded" });
@@ -734,7 +735,7 @@ describe("saveStudyFile as a download, where the browser has no save dialog", ()
 
   it("never validates and never refuses: a draft with problems is saved as it stands", async () => {
     const downloads = captureDownloads();
-    const draft = { ...studyOneTemplate(), title: "", arms: [], cards: [] } as WizardStudyConfig;
+    const draft = { ...studyTemplate(), title: "", arms: [], cards: [] } as WizardStudyConfig;
     expect(parseStudyConfig(draft)).toBeNull();
     const saved = await saveStudyFile(draft);
     expect(saved).toMatchObject({ status: "downloaded", name: "study.study.yaml" });
@@ -746,7 +747,7 @@ describe("saveStudyFile as a download, where the browser has no save dialog", ()
     captureDownloads();
     const fetched = vi.spyOn(globalThis, "fetch");
     const parse = vi.spyOn(api, "parseConfig");
-    await saveStudyFile(studyOneTemplate());
+    await saveStudyFile(studyTemplate());
     expect(fetched).not.toHaveBeenCalled();
     expect(parse).not.toHaveBeenCalled();
   });
@@ -754,7 +755,7 @@ describe("saveStudyFile as a download, where the browser has no save dialog", ()
   it("lets go of the object URL only after the download has had time to start", () => {
     vi.useFakeTimers();
     const downloads = captureDownloads();
-    void saveStudyFile(studyOneTemplate());
+    void saveStudyFile(studyTemplate());
     expect(downloads.revoked).toEqual([]);
     vi.advanceTimersByTime(1_000);
     expect(downloads.revoked).toEqual([]);
@@ -765,14 +766,14 @@ describe("saveStudyFile as a download, where the browser has no save dialog", ()
   it("still saves when the mark cannot be stored", async () => {
     Object.defineProperty(window, "localStorage", { configurable: true, value: blockedStorage() });
     const downloads = captureDownloads();
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     expect(await saveStudyFile(config)).toMatchObject({ status: "downloaded", mark: { snapshot: studySnapshot(config) } });
     expect(await blobText(downloads.blobs[0]!)).toBe(toStudyYaml(config));
   });
 
   it("rejects with what the writer throws, and records nothing", async () => {
     const downloads = captureDownloads();
-    await expect(saveStudyFile({ ...studyOneTemplate(), estimates: { reading_tps: Number.NaN } } as WizardStudyConfig)).rejects.toThrow(/cannot hold NaN/);
+    await expect(saveStudyFile({ ...studyTemplate(), estimates: { reading_tps: Number.NaN } } as WizardStudyConfig)).rejects.toThrow(/cannot hold NaN/);
     expect(downloads.blobs).toEqual([]);
     expect(readFileMark()).toBeNull();
   });
@@ -786,7 +787,7 @@ describe("saveStudyFile into a file the researcher picks, where the browser has 
     const downloads = captureDownloads();
     const picker = fakePicker();
     expect(canPickSaveFile()).toBe(true);
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     const saved = await saveStudyFile(config);
     if (saved.status !== "saved") throw new Error(`The save was ${saved.status}.`);
     expect(picker.asked).toHaveLength(1);
@@ -804,7 +805,7 @@ describe("saveStudyFile into a file the researcher picks, where the browser has 
     const picker = fakePicker("cancel");
     const before = fileMarkOf("earlier.study.yaml", studyOne, "written");
     writeFileMark(before);
-    expect(await saveStudyFile(studyOneTemplate())).toEqual({ status: "cancelled" });
+    expect(await saveStudyFile(studyTemplate())).toEqual({ status: "cancelled" });
     expect(picker.asked).toHaveLength(1);
     expect(picker.files.size).toBe(0);
     expect(downloads.blobs).toEqual([]);
@@ -814,22 +815,22 @@ describe("saveStudyFile into a file the researcher picks, where the browser has 
   it("writes a later save to the same file without asking again", async () => {
     captureDownloads();
     const picker = fakePicker();
-    const first = await saveStudyFile(studyOneTemplate());
+    const first = await saveStudyFile(studyTemplate());
     if (first.status !== "saved") throw new Error(`The save was ${first.status}.`);
-    const edited = { ...studyOneTemplate(), contact: "lab@example.org" };
+    const edited = { ...studyTemplate(), contact: "lab@example.org" };
     const second = await saveStudyFile(edited, { handle: first.handle });
     expect(picker.asked).toHaveLength(1);
     expect(second).toMatchObject({ status: "saved", name: "chosen name.study.yaml", mark: { snapshot: studySnapshot(edited), origin: "written" } });
-    expect(picker.files.get("chosen name.study.yaml")!.written).toEqual([toStudyYaml(studyOneTemplate()), toStudyYaml(edited)]);
+    expect(picker.files.get("chosen name.study.yaml")!.written).toEqual([toStudyYaml(studyTemplate()), toStudyYaml(edited)]);
     expect(picker.files.get("chosen name.study.yaml")!.closed).toBe(2);
   });
 
   it("asks again without a handle, which is what Save as does", async () => {
     captureDownloads();
     const picker = fakePicker();
-    await saveStudyFile(studyOneTemplate());
+    await saveStudyFile(studyTemplate());
     picker.state.pickedName = "copy.study.yaml";
-    const copy = await saveStudyFile(studyOneTemplate(), { handle: null });
+    const copy = await saveStudyFile(studyTemplate(), { handle: null });
     expect(picker.asked).toHaveLength(2);
     expect(copy).toMatchObject({ status: "saved", name: "copy.study.yaml" });
   });
@@ -838,7 +839,7 @@ describe("saveStudyFile into a file the researcher picks, where the browser has 
     captureDownloads();
     const picker = fakePicker();
     const gone: StudyFileHandle = { name: "moved.study.yaml", createWritable: () => Promise.reject(new DOMException("The file was not found.", "NotFoundError")) };
-    const saved = await saveStudyFile(studyOneTemplate(), { handle: gone });
+    const saved = await saveStudyFile(studyTemplate(), { handle: gone });
     expect(picker.asked).toHaveLength(1);
     expect(saved).toMatchObject({ status: "saved", name: "chosen name.study.yaml" });
   });
@@ -848,7 +849,7 @@ describe("saveStudyFile into a file the researcher picks, where the browser has 
     const picker = fakePicker();
     picker.handleFor("chosen name.study.yaml");
     picker.files.get("chosen name.study.yaml")!.failWrite = true;
-    await expect(saveStudyFile(studyOneTemplate())).rejects.toThrow("The disk is full.");
+    await expect(saveStudyFile(studyTemplate())).rejects.toThrow("The disk is full.");
     expect(picker.files.get("chosen name.study.yaml")!.closed).toBe(0);
     expect(readFileMark()).toBeNull();
     expect(downloads.blobs).toEqual([]);
@@ -857,7 +858,7 @@ describe("saveStudyFile into a file the researcher picks, where the browser has 
   it("falls back to a download, marked as one, when the browser refuses to open the dialog", async () => {
     const downloads = captureDownloads();
     fakePicker("refuse");
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     const saved = await saveStudyFile(config);
     expect(saved).toMatchObject({ status: "downloaded", mark: { origin: "downloaded" } });
     expect(downloads.names).toEqual([studyFileName(config.title)]);
@@ -866,7 +867,7 @@ describe("saveStudyFile into a file the researcher picks, where the browser has 
 
 describe("loadStudyFile", () => {
   afterEach(() => { vi.restoreAllMocks(); });
-  const study = () => ({ ...studyOneTemplate(), title: "Prompt or Physics?" });
+  const study = () => ({ ...studyTemplate(), title: "Prompt or Physics?" });
   const answer = (config: unknown, unknown_cards: string[] = []) => ({ config, config_hash: "c".repeat(64), unknown_cards }) as Awaited<ReturnType<typeof api.parseConfig>>;
 
   it("sends the file's text to the server and returns the study the server made of it", async () => {
@@ -891,7 +892,7 @@ describe("loadStudyFile", () => {
 
   it.each([
     ["a seed of 2^53", { seeds: [9007199254740992, 1, 7, 42, 1001] }, "seeds[0]"],
-    ["a 63-bit arm seed", { arms: studyOneTemplate().arms.map((arm, index) => (index === 2 ? { ...arm, study_seed: 6148914691236517205 } : arm)) }, "arms[2].study_seed"],
+    ["a 63-bit arm seed", { arms: studyTemplate().arms.map((arm, index) => (index === 2 ? { ...arm, study_seed: 6148914691236517205 } : arm)) }, "arms[2].study_seed"],
   ])("names the setting of %s the server accepts and a browser cannot keep exactly, and does not blame the page's version", async (_what, patch, setting) => {
     vi.spyOn(api, "parseConfig").mockResolvedValue(answer({ ...study(), ...patch }));
     const outcome = failure(await loadStudyFile(yamlFile("x", "big-seed.yaml")));
@@ -1021,7 +1022,7 @@ describe("loadStudyFile", () => {
 
     it.each([
       ["JSON that is not a complete study", JSON.stringify({ title: "Only a title" }), "partial.json"],
-      ["JSON with a setting this page does not know", JSON.stringify({ ...studyOneTemplate(), surprise: 1 }), "newer.json"],
+      ["JSON with a setting this page does not know", JSON.stringify({ ...studyTemplate(), surprise: 1 }), "newer.json"],
       ["a .json file that is not JSON", "{ title: ", "torn.json"],
       ["a JSON scalar", "42", "number.yaml"],
     ])("does not load %s", async (_what, text, name) => {
@@ -1043,7 +1044,7 @@ describe("loadStudyFile", () => {
 
 describe("checkStudyFile: whether the file a save writes will load back", () => {
   afterEach(() => { vi.restoreAllMocks(); });
-  const study = (): WizardStudyConfig => ({ ...studyOneTemplate(), contact: "lab@example.org" });
+  const study = (): WizardStudyConfig => ({ ...studyTemplate(), contact: "lab@example.org" });
   const answer = (config: unknown) => ({ config, config_hash: "c".repeat(64), unknown_cards: [] }) as Awaited<ReturnType<typeof api.parseConfig>>;
   const offline = () => vi.spyOn(api, "parseConfig").mockRejectedValue(new TypeError("Failed to fetch"));
 
@@ -1126,7 +1127,7 @@ describe("a saved file loads back as the study it was saved from", () => {
 
   it("gives the server the saved bytes, and the loaded study has the saved study's mark", async () => {
     const downloads = captureDownloads();
-    const config = { ...studyOneTemplate(), contact: "lab@example.org" };
+    const config = { ...studyTemplate(), contact: "lab@example.org" };
     const saved = await saveStudyFile(config);
     if (saved.status !== "downloaded") throw new Error(`The save was ${saved.status}.`);
     const text = await blobText(downloads.blobs[0]!);

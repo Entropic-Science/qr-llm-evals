@@ -14,8 +14,19 @@ from typing import Any
 
 import httpx
 import pytest
-from fastapi import FastAPI
 
+from accounts_helpers import (
+    FAST_N,
+    KEY_A,
+    KEY_B,
+    PASSWORD,
+    _app,
+    _error,
+    _settings,
+    _signup,
+    _write_keys,
+)
+from api_helpers import API, _study_dict
 from qr_llm_evals.accounts import (
     AccountDisabled,
     Accounts,
@@ -28,22 +39,15 @@ from qr_llm_evals.accounts import (
 )
 from qr_llm_evals.accounts import cli as accounts_cli
 from qr_llm_evals.accounts.passwords import hash_password, needs_rehash, verify_password
-from qr_llm_evals.api import create_app
 from qr_llm_evals.api.deps import AppState, recheck_linked_key
 from qr_llm_evals.api.ratelimit import TokenBucketLimiter
-from qr_llm_evals.cards import load_cards
-from qr_llm_evals.config import Settings, load_settings
-from qr_llm_evals.keys.verify import FileKeyVerifier, ProbeKeyVerifier, sha256_hex
+from qr_llm_evals.config import Settings
+from qr_llm_evals.keys.verify import ProbeKeyVerifier, sha256_hex
 from qr_llm_evals.logging_utils import SecretFilter
-from test_api import API, FIXTURES, _study_dict
 
-KEY_A = "qrk_" + "alice_key_0123456789abcdef"
-KEY_B = "qrk_" + "bob_key_0123456789abcdefgh"
 KEY_UNKNOWN = "qrk_" + "nobody_key_0123456789abcd"
-PASSWORD = "correct horse battery"
 #: The stub study has a judged card, so every launch carries a judge key.
 JUDGE_KEY = {"anthropic": "sk-ant-" + "api03-accounts-judge-0123456789"}
-FAST_N = 2**4  # scrypt cost for tests; the default takes ~50 ms per hash
 
 
 # ── passwords ─────────────────────────────────────────────────────────────────
@@ -210,44 +214,6 @@ def test_database_holds_no_plaintext_secret(accounts: Accounts) -> None:
 # ── HTTP ──────────────────────────────────────────────────────────────────────
 
 
-def _write_keys(path: Path, *, a_disabled: bool = False, with_a: bool = True) -> None:
-    rows: list[dict[str, Any]] = [{"name": "bob", "key_sha256": sha256_hex(KEY_B)}]
-    if with_a:
-        row: dict[str, Any] = {"name": "alice", "key_sha256": sha256_hex(KEY_A)}
-        if a_disabled:
-            row["disabled"] = True
-        rows.append(row)
-    path.write_text(json.dumps(rows), encoding="utf-8")
-
-
-def _settings(tmp_path: Path, **extra: str) -> Settings:
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    keys_file = tmp_path / "api-keys.json"
-    _write_keys(keys_file)
-    return load_settings(
-        {
-            "QR_EVALS_DATA_DIR": str(tmp_path / "data"),
-            "QR_EVALS_KEYS_FILE": str(keys_file),
-            "QR_EVALS_MAX_ACTIVE_RUNS_PER_KEY": "1",
-            "QR_EVALS_VLLM_ORIGIN": "http://stub",
-            **extra,
-        }
-    )
-
-
-def _app(settings: Settings, *, limiter: TokenBucketLimiter | None = None) -> FastAPI:
-    return create_app(
-        settings,
-        verifier=FileKeyVerifier(settings.keys_file),
-        accounts=Accounts(Path(settings.data_dir) / "accounts.sqlite", scrypt_n=FAST_N),
-        cards=load_cards(FIXTURES / "evals"),
-        limiter=limiter
-        if limiter is not None
-        else TokenBucketLimiter(rate_per_s=1000.0, burst=1000),
-        repo_root=FIXTURES,
-    )
-
-
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     return _settings(tmp_path)
@@ -272,23 +238,6 @@ def _state(client: httpx.AsyncClient) -> AppState:
 
 def _bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
-
-
-async def _signup(
-    client: httpx.AsyncClient, username: str = "alice", key: str = KEY_A
-) -> dict[str, Any]:
-    resp = await client.post(
-        f"{API}/auth/signup", json={"username": username, "password": PASSWORD, "api_key": key}
-    )
-    assert resp.status_code == 201, resp.text
-    data: dict[str, Any] = resp.json()
-    return data
-
-
-def _error(resp: httpx.Response, status: int) -> dict[str, Any]:
-    assert resp.status_code == status, resp.text
-    err: dict[str, Any] = resp.json()["error"]
-    return err
 
 
 async def test_signup_creates_an_account_and_a_session(client: httpx.AsyncClient) -> None:
@@ -336,6 +285,11 @@ async def test_signup_can_be_closed(tmp_path: Path) -> None:
     ):
         body = {"username": "alice", "password": PASSWORD, "api_key": KEY_A}
         _error(await c.post(f"{API}/auth/signup", json=body), 403)
+        # Refused means no account was made, not an account and then a 403.
+        accounts = app.state.qr.accounts
+        assert accounts.find_user("alice") is None
+        login = {"username": "alice", "password": PASSWORD}
+        _error(await c.post(f"{API}/auth/login", json=login), 401)
 
 
 async def test_login_logout_cycle(client: httpx.AsyncClient) -> None:
@@ -352,6 +306,58 @@ async def test_login_logout_cycle(client: httpx.AsyncClient) -> None:
     assert (await client.post(f"{API}/auth/logout", headers=_bearer(second))).json() == {"ok": True}
     _error(await client.get(f"{API}/me", headers=_bearer(second)), 401)
     assert (await client.get(f"{API}/me", headers=_bearer(first))).status_code == 200
+
+
+async def test_a_password_change_ends_the_other_sessions_and_keeps_the_caller_in(
+    client: httpx.AsyncClient,
+) -> None:
+    here = (await _signup(client))["session_token"]
+    login = {"username": "alice", "password": PASSWORD}
+    elsewhere = (await client.post(f"{API}/auth/login", json=login)).json()["session_token"]
+
+    wrong = await client.post(
+        f"{API}/me/password",
+        json={"current_password": "not it", "new_password": "a new long password"},
+        headers=_bearer(here),
+    )
+    assert _error(wrong, 401)["message"] == "the current password is wrong"
+    assert (await client.get(f"{API}/me", headers=_bearer(elsewhere))).status_code == 200
+
+    changed = await client.post(
+        f"{API}/me/password",
+        json={"current_password": PASSWORD, "new_password": "a new long password"},
+        headers=_bearer(here),
+    )
+    assert changed.status_code == 200, changed.text
+    fresh = changed.json()["session_token"]
+    assert (await client.get(f"{API}/me", headers=_bearer(fresh))).status_code == 200
+    _error(await client.get(f"{API}/me", headers=_bearer(here)), 401)
+    _error(await client.get(f"{API}/me", headers=_bearer(elsewhere)), 401)
+    _error(await client.post(f"{API}/auth/login", json=login), 401)
+    new_login = {"username": "alice", "password": "a new long password"}
+    assert (await client.post(f"{API}/auth/login", json=new_login)).status_code == 200
+
+
+async def test_an_admin_resets_a_password_and_ends_every_session(
+    client: httpx.AsyncClient,
+) -> None:
+    bob = (await _signup(client))["session_token"]
+    admin = (await _signup(client, "carol", KEY_B))["session_token"]
+    accounts = _state(client).accounts
+    bob_id = accounts.find_user("alice").user_id  # type: ignore[union-attr]
+    body = {"password": "set by the admin"}
+    _error(
+        await client.post(f"{API}/admin/users/{bob_id}/password", json=body, headers=_bearer(bob)),
+        403,
+    )
+    accounts.set_admin(accounts.find_user("carol").user_id, True)  # type: ignore[union-attr]
+    reset = await client.post(
+        f"{API}/admin/users/{bob_id}/password", json=body, headers=_bearer(admin)
+    )
+    assert reset.status_code == 200, reset.text
+    _error(await client.get(f"{API}/me", headers=_bearer(bob)), 401)
+    login = {"username": "alice", "password": "set by the admin"}
+    assert (await client.post(f"{API}/auth/login", json=login)).status_code == 200
 
 
 async def test_account_routes_need_a_session_not_a_key(client: httpx.AsyncClient) -> None:
@@ -387,11 +393,13 @@ async def test_session_launch_records_the_owner(client: httpx.AsyncClient) -> No
     assert resp.status_code == 201, resp.text
     run_id = resp.json()["run_id"]
     view = (await client.get(f"{API}/runs/{run_id}")).json()
-    assert view["run"]["key_name"] == "alice"
-    assert view["run"]["owner_id"] is None, "the open route never names the account"
+    # The open route names neither the account nor the key that launched the run.
+    assert not {"owner_id", "key_name"} & set(view["run"])
     assert view["owner_quota_exhausted"] is False
     stored = _state(client).store.find_run(run_id)
-    assert stored is not None and stored.read_run().owner_id == data["user"]["user_id"]
+    assert stored is not None
+    record = stored.read_run()
+    assert (record.owner_id, record.key_name) == (data["user"]["user_id"], "alice")
     # the per-key cap is the per-account cap: a second active run is refused
     again = await client.post(f"{API}/runs", json=body, headers=_bearer(data["session_token"]))
     _error(again, 429)
@@ -413,8 +421,10 @@ async def test_bare_key_launch_is_refused_unless_the_operator_allows_it(
     ):
         resp = await c.post(f"{API}/runs", json=body, headers=_bearer(KEY_B))
         assert resp.status_code == 201, resp.text
-        run = (await c.get(f"{API}/runs/{resp.json()['run_id']}")).json()["run"]
-        assert run["owner_id"] is None and run["key_name"] == "bob"
+        stored = app.state.qr.store.find_run(resp.json()["run_id"])
+        assert stored is not None
+        run = stored.read_run()
+        assert run.owner_id is None and run.key_name == "bob"
 
 
 @pytest.mark.parametrize(("change", "status"), [("disabled", 403), ("removed", 403)])
@@ -435,10 +445,20 @@ async def test_launch_is_refused_once_the_linked_key_stops_working(
     assert (await client.post(f"{API}/runs", json=body, headers=_bearer(token))).status_code == 201
 
 
-async def test_expired_session_cannot_launch(client: httpx.AsyncClient) -> None:
+async def test_an_unknown_or_expired_session_cannot_launch(client: httpx.AsyncClient) -> None:
     body = {"config": _study_dict(), "kind": "pilot", "provider_keys": JUDGE_KEY}
-    resp = await client.post(f"{API}/runs", json=body, headers=_bearer("qrs_" + "y" * 43))
-    _error(resp, 401)
+    unknown = await client.post(f"{API}/runs", json=body, headers=_bearer("qrs_" + "y" * 43))
+    _error(unknown, 401)
+
+    token = (await _signup(client))["session_token"]
+    assert (await client.get(f"{API}/me", headers=_bearer(token))).status_code == 200
+    # The same token, a day after the session ended: the route asks the store, which asks its clock.
+    accounts = _state(client).accounts
+    issued = accounts._clock()
+    accounts._clock = lambda: issued + accounts.session_ttl + timedelta(days=1)
+    _error(await client.post(f"{API}/runs", json=body, headers=_bearer(token)), 401)
+    accounts._clock = lambda: issued
+    assert (await client.post(f"{API}/runs", json=body, headers=_bearer(token))).status_code == 201
 
 
 def test_probe_mode_trusts_the_key_verified_at_link_time(
@@ -448,20 +468,6 @@ def test_probe_mode_trusts_the_key_verified_at_link_time(
     state = AppState.__new__(AppState)
     state.verifier = ProbeKeyVerifier("http://127.0.0.1:1")
     assert recheck_linked_key(state, user) == user.quota_id
-
-
-async def test_login_is_rate_limited_per_address(tmp_path: Path) -> None:
-    app = _app(_settings(tmp_path), limiter=TokenBucketLimiter(rate_per_s=0.001, burst=2))
-    async with (
-        app.router.lifespan_context(app),
-        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c,
-    ):
-        body = {"username": "ghost", "password": "whatever"}
-        for _ in range(2):
-            _error(await c.post(f"{API}/auth/login", json=body), 401)
-        limited = await c.post(f"{API}/auth/login", json=body)
-        _error(limited, 429)
-        assert "Retry-After" in limited.headers
 
 
 async def test_auth_logs_carry_no_secret(
@@ -538,6 +544,7 @@ async def test_rate_limit_ignores_a_spoofed_forwarded_for(tmp_path: Path) -> Non
             )
             statuses.append(resp.status_code)
         assert statuses == [401, 401, 401, 429, 429, 429]
+        assert "Retry-After" in resp.headers
 
         # without Cloudflare's header, the last forwarded hop is the one that counts
         statuses = []

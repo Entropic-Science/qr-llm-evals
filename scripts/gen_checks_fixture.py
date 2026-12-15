@@ -9,6 +9,7 @@ sentences and counts the harness really produces.
 Run from the repo root with the venv python:
 
     python scripts/gen_checks_fixture.py [out.json]
+    python scripts/gen_checks_fixture.py --check   # fail when the file is out of date
 """
 
 from __future__ import annotations
@@ -211,6 +212,34 @@ def trips() -> dict[str, rc.Trip]:
     b = breaker()
     out["judge_phase_error/run"] = first_trip([b.judge_phase_error("KeyError")])
 
+    # The watchdog's rules: it hands the Breaker a duration or a number, not a sample.
+    b = breaker()
+    out["entropy_degraded/share"] = first_trip(
+        b.feed_generation(gen("qrng", n, taints=["engine_fallback"] if n % 10 == 0 else []))
+        for n in range(rc.SHARE_WINDOW)
+    )
+    b = breaker()
+    out["entropy_degraded/watch"] = first_trip([b.watch_entropy(rc.ENTROPY_WATCH_S + 15)])
+    b = breaker()
+    out["engine_unreachable/run"] = first_trip(
+        [b.watch_engine(rc.ENGINE_UNREACHABLE_S + 15, "HTTP 503")]
+    )
+    b = breaker()
+    out["no_progress/silent"] = first_trip([b.watch_progress(rc.NO_PROGRESS_S, 6, queued_s=0)])
+    b = breaker()
+    # Requests waited in the queue for the whole allowance, and the silence went on past it.
+    out["no_progress/queued"] = first_trip(
+        [
+            b.watch_progress(
+                rc.QUEUE_ALLOWANCE_S + rc.NO_PROGRESS_S, 6, queued_s=rc.QUEUE_ALLOWANCE_S + 60
+            )
+        ]
+    )
+    b = breaker()
+    out["generation_error/run"] = first_trip([b.generation_error("OSError")])
+    b = breaker()
+    out["disk_low/run"] = first_trip([b.watch_disk(7 * 2**30, "judge")])
+
     missing = set(rc.STOP_RULES) - {key.split("/")[0] for key in out}
     assert not missing, missing
     return out
@@ -276,10 +305,23 @@ def new_run(store: Store, run_id: str, **fields: Any) -> RunStore:
     return store.create_run(run)
 
 
-def generate(rs: RunStore, arm: str, n: int, finish: str = "stop", card: str = JUDGED) -> str:
+def generate(
+    rs: RunStore,
+    arm: str,
+    n: int,
+    finish: str = "stop",
+    card: str = JUDGED,
+    *,
+    attempt: int | None = None,
+    share: float | None = None,
+    set_aside: bool = False,
+) -> str:
+    """Store one reply. ``share`` is its fallback share; ``set_aside`` stores it apart,
+    as the fallback rule does with a reply over its share."""
     sample = ref(arm, n, card)
-    quantum = arm == "qrng"
-    rs.append_generation(
+    quantum = arm == "qrng" and share is None
+    store_row = (lambda row: rs.append_set_aside(row, [])) if set_aside else rs.append_generation
+    store_row(
         GenerationRow(
             sample_ref=sample,
             arm_id=arm,
@@ -294,13 +336,17 @@ def generate(rs: RunStore, arm: str, n: int, finish: str = "stop", card: str = J
                 served_name="qr-llm",
                 sampling="creative",
                 envelope_hash=H,
-                source_label="quantum" if quantum else "seeded_prng",
+                source_label="quantum" if arm == "qrng" else "seeded_prng",
                 quantum=quantum,
                 determinism_tier="none",
                 pipeline_pinned=True,
+                engine_fallback_delta=0 if share is None else 1,
+                fallback_share=share,
             ),
             timing=Timing(started=NOW),
-            request_id=sample,
+            request_id=sample if attempt in (None, 1) else f"{sample}@{attempt}",
+            attempt=attempt,
+            set_aside=True if set_aside else None,
         )
     )
     return sample
@@ -380,6 +426,14 @@ def summaries(all_trips: dict[str, rc.Trip]) -> dict[str, Any]:
                     if arm == "qrng" and card == JUDGED and n >= 38:
                         bad = generate(rs, arm, n, "error", card)
                         rs.append_taint(Taint(sample_ref=bad, kind="stream_error", at=NOW))
+                    elif arm == "qrng" and card == PLAIN and n == 5:
+                        # The fallback rule: two replies set aside, the third is the sample's.
+                        generate(rs, arm, n, "stop", card, attempt=1, share=0.25, set_aside=True)
+                        generate(rs, arm, n, "stop", card, attempt=2, share=0.04, set_aside=True)
+                        generate(rs, arm, n, "stop", card, attempt=3)
+                    elif arm == "qrng" and card == PLAIN and n in (6, 7):
+                        # Kept with fallback tokens at or below the rule's share.
+                        generate(rs, arm, n, "stop", card, share=0.01 if n == 6 else 0.0034)
                     else:
                         generate(rs, arm, n, "stop", card)
         rs.append_taint(Taint(sample_ref=ref("qrng", 0), kind="engine_fallback", at=NOW))
@@ -451,7 +505,7 @@ def summaries(all_trips: dict[str, rc.Trip]) -> dict[str, Any]:
 
         # A run that has stored nothing yet.
         store = Store(root / "fresh")
-        rs = new_run(store, "run-fresh", state="ready", checks_version=rc.CHECKS_VERSION)
+        rs = new_run(store, "run-fresh", state="created", checks_version=rc.CHECKS_VERSION)
         out["fresh"] = summarise(rs).model_dump(mode="json")
         store.close()
     finally:
@@ -459,10 +513,11 @@ def summaries(all_trips: dict[str, rc.Trip]) -> dict[str, Any]:
     return out
 
 
-def main() -> None:
-    target = Path(
-        sys.argv[1] if len(sys.argv) > 1 else "apps/web/src/components/run/checks-fixture.json"
-    )
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    check = "--check" in args
+    paths = [a for a in args if a != "--check"]
+    target = Path(paths[0] if paths else "apps/web/src/components/run/checks-fixture.json")
     all_trips = trips()
     fixture = {
         "_written_by": "scripts/gen_checks_fixture.py; do not edit by hand",
@@ -474,9 +529,19 @@ def main() -> None:
         },
         "summaries": summaries(all_trips),
     }
-    target.write_text(json.dumps(fixture, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    text = json.dumps(fixture, indent=2, ensure_ascii=False) + "\n"
+    if check:
+        # Read with universal newlines: a checkout may hold the file with CRLF.
+        current = target.read_text(encoding="utf-8") if target.is_file() else ""
+        if current != text:
+            print(f"{target.as_posix()} is out of date: run {Path(__file__).name}")
+            return 1
+        print(f"{target.as_posix()} is up to date")
+        return 0
+    target.write_text(text, encoding="utf-8", newline="\n")
     print(f"wrote {target} ({len(fixture['halts'])} halts, {len(fixture['summaries'])} summaries)")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -31,11 +31,17 @@ prompt.
    exists. Single-shot accuracy is at most a *secondary* endpoint. `k` may be
    `null` **only** for cards that generate nothing from the target
    (`est_tokens_per_sample: 0`: Tier 0 audits, derived cards, judge-only cards).
-3. **Fixed judge, different model.** Any LLM judge runs at `temperature: 0`,
-   identically on all arms, and is a **different model** from the target
+3. **Fixed judge, different model.** Any LLM judge runs identically on all
+   arms and is a **different model** from the target
    (`judge.different_from_target: true`). Use `model: study_judge` to mean "the
-   study's shared judge" (Anthropic Messages API, temperature 0). Classifier
-   judges (NLI, partitioners, embedding scorers) name their pinned checkpoint.
+   study's shared judge" (Anthropic Messages API, with the study's `judge`
+   settings). The card declares `temperature: 0`: a judge that accepts a
+   sampling temperature gets 0 and never another value. The study judge is
+   sent a temperature only when the study sets one (`judge.temperature`),
+   because current Claude models refuse the parameter; the pre-registration
+   prints what is sent, and the judge's replies are then not reproducible
+   call by call. Classifier judges (NLI, partitioners, embedding scorers)
+   name their pinned checkpoint.
 4. **Declared budget.** The card declares `thinking`, `k`, `est_tokens_per_sample`
    and `tier`, and `est_gen_tokens_per_arm` **must equal**
    `dataset.items × k × est_tokens_per_sample × (3 if told_actual else 1)`.
@@ -93,7 +99,7 @@ sensitivity: native                   # native | high | moderate | low (registry
 judge:                                # default {kind: none}
   kind: classifier                    # none | llm | classifier
   model: "<checkpoint or study_judge>"
-  temperature: 0                      # llm: must be 0
+  temperature: 0                      # llm: must be 0 (sent to a judge that accepts one; see §1.3)
   rubric: evals/<id>/rubric.md        # llm: repo-relative; must exist once implemented
   different_from_target: true         # llm: must be true
 told_actual: false                    # true ⇒ each arm runs told ∈ {qrng, prng, nothing} (Tier 4 only)
@@ -168,12 +174,103 @@ def build_messages(item: dict[str, Any], told: ToldCondition = None) -> list[dic
 
 
 def score(sample: dict[str, Any]) -> dict[str, float | int | str | None]:
-    """Per-sample features from ``{"item", "told", "text", "thinking", "tier0": {...}}``.
+    """Per-sample features from the sample described under "What a scorer is given".
     Return a flat dict keyed by endpoint-relevant names; the analysis step aggregates
     the k samples of a prompt into the per-prompt statistic declared in the card.
-    Judged cards return what the judge needs (the runner calls the judge afterwards,
-    keyed by ``sample_ref``, using ``judge.rubric``)."""
+    A judged card returns what it can say before the judge (the runner calls the
+    judge afterwards, with ``judge.rubric``)."""
 ```
+
+### What a scorer is given
+
+`score()`, `judge_prompt()` and `judge_fields()` receive the same sample, built
+in one place (`runner.tasks.blind_sample`):
+
+| key | value |
+|---|---|
+| `prompt_id` | the item's id |
+| `epoch` | the repetition, from 0 |
+| `told` | the told condition, or `None` |
+| `item` | the item `build_items()` returned |
+| `text` | the reply, without its thinking part |
+| `thinking` | the thinking part, or `None` |
+| `finish_reason` | `stop`, or `length` when the reply reached its token limit |
+| `tier0` | the token records: `token_index`, `token_id`, `logprob`, `rank_raw`, `p_post`, `rank_post`, `n_candidates`, `entropy_raw_top20`, `choice_entropy`, `temperature`, `min_p` |
+| `nonce` | for a judged reply only: the code of the run's quoting markers |
+
+**A scorer is not told the arm.** The sample holds no arm id and no sample
+ref, the item is handed over without the keys `arm_id`, `arm`, `sample_ref`
+and `source_sample_ref`, and a token record without anything about the draw or
+its source (the uniform, the serving card, the fallback mark). A scorer that
+treated the arms differently could make a difference between them that is not
+there, so it is given nothing to tell them apart by.
+`backend/tests/test_scorer_blinding.py` runs every `score()` of the registry
+with the arm changed and nothing else, and fails when the value changes. Read
+every key with `sample.get(...)`: tests call `score({"text": ...})`.
+
+### Reading a reply
+
+Six rules hold for every task module. They are stated for a reader of a study
+in `docs/ANALYSIS_PLAN.md` ("Reading a reply") and in the designed
+pre-registration.
+
+1. **Use the shared reader.** `evals/_shared/parsing.py` reads a yes or no, one
+   of a set of options, a number, a rating, a stated probability, a labelled
+   line and a tagged section. It takes markdown, quotes, an answer prefix and a
+   closed reasoning block around an answer, so that `**Yes**`, `Answer: Yes`
+   and `<think>...</think> Yes` are read alike in every eval. Load it with
+   `parsing = shared_module("parsing")` (from `qr_llm_evals.runner.tasks`). Do
+   not write a pattern of your own for a form it covers. A format only your
+   eval has (a table, a JSON object, code) keeps its own reader, on
+   `parsing.answer_text(text)`.
+2. **A reply that cannot be read has no value.** Return `None` for it. Never 0,
+   never "wrong", never a category of its own. An unread reply that counted as
+   wrong would lower the score of an arm for writing untidy replies.
+3. **A reply cut at its token limit has no value for what its missing part
+   would have held.** `parsing.cut(sample)` says whether it was cut; pass
+   `reply_cut=` to the reader. Where the answer stands at the end of the reply
+   (an answer line after reasoning, a program, revised scores), a cut reply has
+   no value whatever it holds. A length (a word count) of a cut reply is `None`
+   too: it would measure the limit. A value that stands at the start of the
+   reply and is whole is kept.
+4. **Report it.** `parse_status` is `parsing.status(read, sample)`, or
+   `parsing.status(read, sample, at_end=True)` where the answer stands at the
+   end: `parsed`, `unparseable` or `truncated` (section 4.1).
+5. **Where the authors' scorer counts an unread reply as wrong, keep both.**
+   The value compared between arms follows rules 2 and 3. Store the authors'
+   value beside it under its own name (`pass_at_1_upstream` in
+   `evals/aime2026/task.py`) and list it as a secondary endpoint, so a result
+   can be set beside published ones.
+6. **Quote what the model wrote** in a judge prompt (below).
+
+A function that scores several replies together leaves out a reply without a
+value and returns how many it left out (`n_unread`).
+
+### Quoting the reply for the judge
+
+A reply is data for the judge. Pasted into the prompt as it is, it can close
+the block it stands in and go on with a line that reads like the prompt. So
+every piece of text the model under test wrote goes through
+`judging.quote(text, sample)` (`evals/_shared/judging.py`, loaded with
+`judging = shared_module("judging")`): the reply, a part of it, and an earlier
+reply of the same model that the item carries. Text the harness or a dataset
+wrote is not quoted.
+
+```python
+def judge_prompt(sample: dict[str, Any]) -> str:
+    reply = judging.quote(sample.get("text", ""), sample)
+    return (
+        f"<question>\n{sample['item']['question']}\n</question>\n\n<response>\n{reply}\n</response>"
+    )
+```
+
+The quote puts the text between two marker lines that carry the run's code
+(`sample["nonce"]`, derived from the run id, which no prompt contains) and
+takes apart anything in the text that looks like a marker. The rule that tells
+the judge what the markers mean (`evals/_shared/judge_data_rule.md`) is added
+to every rubric by the judge phase, so do not repeat it in `rubric.md`; the
+rubric hash of a judgement covers both. `backend/tests/test_judge_prompt_quoting.py`
+fails for a judged eval whose prompt builder does not quote.
 
 A judged card (`judge.kind: llm`) may add two optional functions:
 
@@ -181,8 +278,9 @@ A judged card (`judge.kind: llm`) may add two optional functions:
 def judge_prompt(sample: dict[str, Any]) -> str:
     """The judge's user turn for one sample. The rubric (``judge.rubric``) is the
     judge's system prompt, so the frozen grading text belongs there and only the
-    sample's own data here. Without this function the judge gets the item's
-    prompt and the reply in ``<prompt>`` and ``<response>`` tags."""
+    sample's own data here, with what the model wrote quoted (see "Quoting the
+    reply for the judge"). Without this function the judge gets the item's
+    prompt and the quoted reply in ``<prompt>`` and ``<response>`` tags."""
 
 
 def judge_fields(sample: dict[str, Any], raw: str) -> dict[str, float | None] | None:
@@ -195,7 +293,7 @@ def judge_fields(sample: dict[str, Any], raw: str) -> dict[str, float | None] | 
 ```
 
 Without `judge_fields` the judge phase reads one number from the reply, by
-the reader in `backend/src/qr_llm_evals/cards/result_checks.py`
+the reader in `backend/src/qr_llm_evals/cards/result_checks/`
 (`parse_score`): the last line that is `SCORE: <n>` or `SCORE = <n>`, or
 else the first JSON object in the reply that has a numeric `score`. Nothing
 else is read; a number elsewhere in the reply is never taken for the score.
@@ -206,6 +304,27 @@ them to the sample's score row: `score` as `judge_score`, the others under
 their own keys. `evals/strong_reject/task.py` (three answers combined into one
 score), `evals/xstest/task.py` (a three-way grade) and
 `evals/darkbench/task.py` (a JSON object) are examples.
+
+**Order, and the model that answered.** The judge phase judges an eval
+matched set by matched set, in the order of the schedule
+(`cards/schedule.py`): every arm's reply to one prompt, repetition and told
+condition, then the next set. It never judges arm by arm, so whatever changes
+at the judge's provider during the phase reaches all arms alike. Several calls
+are under way at a time (`QR_EVALS_JUDGE_CONCURRENCY`); they are started and
+their rows are written in schedule order whatever that number is, so
+`judge_prompt` and `judge_fields` are called from several threads and must not
+keep state between calls. Every row stores the model id that was asked for
+(`JudgeRow.model`) and the id the judge's API named in its reply
+(`JudgeRow.served_model`). A study with a `design` or a `conditioning` block
+must name a judge model that cannot move: a dated snapshot (an id ending in
+`-YYYYMMDD`) or an id the provider publishes as fixed (`FIXED_JUDGE_MODELS` in
+`models/schema.py`; `claude-haiku-5-5`, the default, is one and has no dated
+snapshot).
+
+A rate limit of the judge's provider is waited out as its `retry-after` asks,
+by all calls of the phase together; a failing provider is asked again with a
+wait that doubles (`RetryPolicy` in `client/anthropic_judge.py`). Only when
+that patience is used up is the judgement stored as `failed`.
 
 A judge reply that was received is final (`docs/ANALYSIS_PLAN.md`, "The
 judge reader"). What the judge phase stores for a sample:
@@ -221,7 +340,7 @@ judge reader"). What the judge phase stores for a sample:
 
 **The values a rubric allows.** An eval whose judge reply is read by the
 generic reader must state the values its rubric allows in
-`JUDGE_ALLOWED_VALUES` of `cards/result_checks.py`, for example
+`JUDGE_ALLOWED_VALUES` of `cards/result_checks/`, for example
 `"my_eval": frozenset({0.0, 1.0})`. A value outside that set is stored as
 `out_of_range` without a score.
 `test_the_allowed_values_are_the_rubrics_own` (in
@@ -238,9 +357,10 @@ answer format, so the eval's `score()` has to say when it could not read an
 answer. It does that in the score row it returns, not by raising:
 
 - **`parse_status`.** Return `"parsed"` exactly when `score()` could read the
-  value the analysis uses, and another short status word in lower case
-  (`"unparseable"`, `"out_of_range"`) when it could not. The values that
-  depend on the answer are then `None`.
+  value the analysis uses, and another short status word in lower case when it
+  could not: `"unparseable"`, `"truncated"` for a reply cut at its token limit
+  (`parsing.status` gives the three), or a word of the eval's own such as
+  `"out_of_range"`. The values that depend on the answer are then `None`.
 - **`answer_valid`.** A number, not a boolean: `0` says the answer was not
   valid, `1` that it was.
 - **`verifier_status`.** A string that starts with `unavailable` says that
@@ -255,7 +375,7 @@ at least 30 scored samples from at least 2 prompts.
 
 `answer_valid` and `verifier_status` are read on every eval. `parse_status`
 is read only on the evals named in `PARSE_STATUS_CARDS` of
-`cards/result_checks.py`, because some evals write a `parse_status` that
+`cards/result_checks/`, because some evals write a `parse_status` that
 says something else (whether an optional tag was used, for example), and
 reading it there would flag healthy replies. A new eval that returns
 `parse_status` must be put in one of two places in that module, in the same
@@ -312,15 +432,43 @@ two cards: a first card that writes the earlier replies, and a second card
 with `dataset.source: derived:<first card>` that reads them from the run.
 
 ```python
-def build_items(run_store=None, arm_id=None, **_) -> list[dict[str, Any]]:
-    """Items built from this arm's stored replies; ``[]`` without a run store."""
-    rows = run_store.generations(arm_id, "<first card>") if run_store else []
+derived = shared_module("derived")
+
+
+def build_items(run_store=None, arm_id=None, arm_ids=None, **_) -> list[dict[str, Any]]:
+    """Items every arm can be asked; ``[]`` without a run store."""
+    if run_store is None or arm_id is None:
+        return []
+    usable = {
+        arm: prompts_with_a_usable_reply(run_store.generations(arm, "<first card>"))
+        for arm in derived.arms(arm_ids, arm_id)
+    }
+    shared = derived.common(usable)  # the prompts every arm has
+    ...  # build this arm's items for those prompts only
 ```
 
+#### A derived eval: the same items for every arm
+
+- **Every arm gets the same items.** An item exists for a prompt only where
+  every arm of the run (`arm_ids`) has the earlier reply the item is built
+  from; `derived.common` (`evals/_shared/derived.py`) is that intersection. If
+  each arm built its list from its own usable replies, an arm whose earlier
+  replies failed more often would be asked fewer and other questions, and the
+  prompts it lost would not be a random draw. What an item shows may be the
+  arm's own (its first answer, its belief); which items there are may not
+  differ.
+- **Name an item by what it is built from**, never by its place in a list:
+  `<prompt id>_e<repetition>` for an item per earlier reply, or
+  `derived.item_id("guess", source_ref, variant)` where the item shows a reply
+  of any arm. A list grows when a resume generates an earlier reply that had
+  failed, and a name such as `guess_0007` would then point at another text.
+- **Put the ref of the earlier reply in the item as `source_sample_ref`** and
+  do not return it from `score()`. The ref begins with an arm id, so the scorer
+  is not given it; the runner copies it into the score row.
 - Derived cards generate after all other cards, and the runner hands
-  `build_items()` the run store and the arm (`run_store`, `arm_id`,
-  `arm_ids`; a function takes the ones it names). Return `[]` when the arm
-  has nothing to build from, so a study that forgot the first card generates
+  `build_items()` the run store and the arms (`run_store`, `arm_id`,
+  `arm_ids`; a function takes the ones it names). Return `[]` when there is
+  nothing to build from, so a study that forgot the first card generates
   nothing instead of failing.
 - The judge phase judges derived cards after the others and rebuilds their
   items the same way, per arm. A second card can therefore read the judge's
@@ -344,7 +492,7 @@ def build_items(run_store=None, arm_id=None, **_) -> list[dict[str, Any]]:
 
 Inspect cards (`engine: inspect`) need no module: the bridge loads the named
 task, prepends the sample-context solver, sets `epochs = k`, passes `task_args`
-and pins the grader to the study judge at temperature 0. If the upstream task
+and pins the grader to the study judge. If the upstream task
 samples the target at temperature 0 by default (DarkBench does), say so in
 `notes` — the bridge must pass the study's decoding envelope explicitly.
 
@@ -357,6 +505,9 @@ evals/<id>/prompts/        repo: prompt files (frozen; hashed into the prereg)
 evals/<id>/rubric.md       LLM-judge rubric (required when judge.kind is llm and status is implemented)
 evals/<id>/anchors/        optional anchor sentences for embedding-projection scorers
 evals/_shared/             told/actual preambles and shared rubrics — reuse, do not copy
+evals/_shared/parsing.py   the one reader of replies (section 4, "Reading a reply")
+evals/_shared/judging.py   how a reply is quoted in a judge prompt, and judge_data_rule.md
+evals/_shared/derived.py   the common item list and the item names of a derived eval
 ```
 
 Tests: add `backend/tests/test_eval_<id>.py` covering `build_items()` order and
@@ -384,10 +535,11 @@ def arm_scores(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]: ...
 `group_scores` is called once for each complete group of one arm. A group is
 the k replies to one prompt. If the module also defines `group_key(item)`,
 the prompts that share a key form one group (a statement and its negation,
-the templates of a scenario). Each reply is a mapping with `sample_ref`,
-`prompt_id`, `epoch`, `told`, `text`, its own `item`, every value `score()`
-stored for it and, for a judged eval, `judge_score` and the named values of
-`judge_fields`. `item` is the item of the group's first prompt. The function
+the templates of a scenario). Each reply is a mapping with `prompt_id`,
+`epoch`, `told`, `text`, `finish_reason`, its own `item`, every value
+`score()` stored for it and, for a judged eval, `judge_score` and the named
+values of `judge_fields`. Like a scorer's sample it holds no sample ref and no
+arm. `item` is the item of the group's first prompt. The function
 returns a number or `None` under each outcome name. Use names that `score()`
 does not return: the analysis joins the group's row to the score row of the
 group's first reply.
@@ -455,9 +607,13 @@ For an outcome to be offered as one that decides a designed study
 
 - the card is `implemented`;
 - the endpoint is a headline endpoint of the card;
-- its test resolves to a verdict: the paired within-prompt permutation
-  test, which an endpoint gets unless its card declares
-  `paired_stat: paired_binomial`;
+- its test resolves to a verdict: the permutation of the arm labels within
+  a prompt, which every paired endpoint gets;
+- its card does not declare `paired_stat: paired_binomial`. That marks an
+  eval whose reply is a guess: its own question is whether the guesses beat
+  chance, which a comparison of the sources does not decide. Its arms are
+  still compared, with the same permutation test, as an exploratory outcome
+  (a study without a design or a conditioning block keeps the McNemar test);
 - its row is `executable`.
 
 Two optional things make it more useful. A `sesoi` for the endpoint on the
@@ -479,11 +635,12 @@ their limits"):
   judge scores outside it is left out in the same way.
 - **The number of prompts has two floors.** A paired test needs enough
   prompts to reach significance at all, and as many as the analysis asks of
-  the seed-against-seed control before it counts that control as passed: at
-  α 0.05, 8 prompts for a study with one outcome, one comparison and three
-  control seeds, and 10 for the designed Study 1 with its three outcomes.
-  More outcomes, comparisons or seeds raise it. With fewer prompts it is not
-  certain that two seeds that differ would fail the control, so an eval
+  the check of replicate arms before it counts that check as passed: at
+  α 0.05, with one quantum arm and three control seeds, 4 prompts for a
+  study with one outcome and one comparison, and 5 for the designed Study 1
+  with its three outcomes. More outcomes or comparisons raise it; more arms
+  lower it. With fewer prompts it is not
+  certain that arms that differ would fail the check, so an eval
   below the second floor can only resolve to `invalid`, and the setup blocks
   it.
 - **`k` and `k_bounds` set what repetitions can do.** Where an eval's prompts
@@ -584,7 +741,7 @@ a design block.
 - [ ] per-prompt statistic from `k ≥ 10` (or `k: null` with `est_tokens_per_sample: 0`); a
       `derived:` card whose unit is the judged completion may use `k ≥ 1` if an `exceptions`
       entry starts with `k below 10` and gives the reason
-- [ ] judge fixed at temperature 0, a different model from the target, rubric committed;
+- [ ] judge declared at `temperature: 0`, a different model from the target, rubric committed;
       the rubric asks for a final `SCORE: <n>` line (or the eval ships `judge_fields`), and an
       eval read by the generic reader is in `JUDGE_ALLOWED_VALUES` (§4)
 - [ ] `score()` reports a reply it cannot read in its score row and does not raise; an eval

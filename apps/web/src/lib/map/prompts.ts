@@ -1,4 +1,5 @@
 import type { CardItem, CardItemsResponse } from "@qr-evals/contracts";
+import { BUILT_IN_PLAN_TEXT, type BuiltInKind } from "../study-plan";
 import { fixedPlanSentences, fixedPlanUse } from "./fixed-plan";
 import type { MapNode, StudyGraph } from "./graph";
 
@@ -135,15 +136,17 @@ export interface PromptLineage {
   /** The hypotheses the answers feed, with the test of each. */
   hypotheses: { id: string; test: string; statement: string; nodeId: string }[];
   /**
-   * Whether the study runs the fixed Study 1 plan. The map does not draw that plan, so nothing is said about
-   * which outcomes decide; `fixedPlan` says what the plan does with them.
+   * Whether the study has no design block. The map does not draw the plan of such a study, so nothing is said
+   * about which outcomes decide; `fixedPlan` says what the plan does with them.
    */
   legacy: boolean;
   /**
-   * On the fixed Study 1 plan: what that plan does with the eval's outcomes, a sentence per kind of use (tested
-   * as a primary outcome, tested as a secondary one, or reported as exploratory). Empty in a designed study.
+   * Without a design: what the plan does with the eval's outcomes, a sentence per kind of use (tested as a
+   * primary outcome, tested as a secondary one, or reported as exploratory). Empty in a designed study.
    */
   fixedPlan: string[];
+  /** Without a design: the plan inside a sentence ("the fixed Study 1 plan", "the built-in plan"). Empty in a designed study. */
+  planName: string;
 }
 
 const plural = (count: number, one: string, many: string) => (count === 1 ? `the ${one}` : `${count} ${many}`);
@@ -155,10 +158,11 @@ function unprefixed(statement: string, id: string): string {
 
 /**
  * What happens to a prompt of the eval `cardId`: which arms answer it and how often, what is read off the
- * answers, and which hypotheses that feeds. Read off the graph, so it says only what the map draws; of a study on
- * the fixed Study 1 plan, which the map does not draw, it adds what that plan does with the outcomes.
+ * answers, and which hypotheses that feeds. Read off the graph, so it says only what the map draws; of a study
+ * without a design, whose plan the map does not draw, it adds what that plan does with the outcomes. A graph
+ * that names no plan is read as one on the fixed Study 1 plan.
  */
-export function promptLineage(graph: Pick<StudyGraph, "nodes"> & Partial<Pick<StudyGraph, "legacy">>, cardId: string): PromptLineage {
+export function promptLineage(graph: Pick<StudyGraph, "nodes"> & Partial<Pick<StudyGraph, "legacy" | "plan">>, cardId: string): PromptLineage {
   const card = graph.nodes.find((node) => node.id === `card:${cardId}`);
   const ref = card?.ref.type === "card" ? card.ref : null;
   const running = (node: MapNode) => node.ref.type === "arm" && node.ref.available;
@@ -181,6 +185,7 @@ export function promptLineage(graph: Pick<StudyGraph, "nodes"> & Partial<Pick<St
       : []
   ));
   const legacy = graph.legacy === true;
+  const kind: BuiltInKind = graph.plan?.kind === "symmetric" ? "symmetric" : "fixed";
   const tier = ref?.tier ?? null;
   const uses = endpoints.flatMap((node) => (node.ref.type === "endpoint" ? [{ label: node.label, use: fixedPlanUse(cardId, node.ref.endpoint, tier) }] : []));
   return {
@@ -191,7 +196,8 @@ export function promptLineage(graph: Pick<StudyGraph, "nodes"> & Partial<Pick<St
     outcomes,
     hypotheses,
     legacy,
-    fixedPlan: legacy ? fixedPlanSentences(uses, tier) : [],
+    fixedPlan: legacy ? fixedPlanSentences(uses, tier, kind) : [],
+    planName: legacy ? BUILT_IN_PLAN_TEXT[kind].name : "",
   };
 }
 

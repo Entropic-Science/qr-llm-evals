@@ -29,10 +29,10 @@ Each row gives **name / required / example / source**.
 | `QR_EVALS_KEY_VERIFY` | no (default `file`) | `file` or `probe` | `file` = constant-time SHA-256 match against the keys file; `probe` = one `max_tokens: 1` request to the edge. |
 | `QR_EVALS_KEYS_FILE` | when `file` (default `/etc/qr-llm-api/api-keys.json`) | `/etc/qr-llm-api/api-keys.json` | qr-llm-api keys file (digests only); must be group-readable by `qr-llm-evals` (`docs/SETUP_GUIDE.md`). |
 | `QR_EVALS_MAX_ACTIVE_RUNS_PER_KEY` | no (default `1`) | `1` | Active runs per launch key; over it ⇒ `429` + `Retry-After`. |
-| `QR_EVALS_MAX_INFLIGHT` | no (default `3`) | `3` | Global in-flight generation cap; keep ≤ engine `--max-num-seqs` minus a reserve for other tenants. |
+| `QR_EVALS_MAX_INFLIGHT` | no (default `12`) | `12` | Global in-flight generation cap: the streams of a run. A run sends its replies in two lines; at most half of the cap, rounded down, are quantum replies and the rest pseudo-random replies, whatever the number of arms on each side (12 gives 6 and 6). A study with a quantum arm needs 2 or more; a run is not started below that. Keep it ≤ the engine's `--max-num-seqs`; on the box 12, with the engine at 16 (`SHARED_MAX_NUM_SEQS`), so four slots stay for people. The default is the decided value, so an env file without the line runs the study as decided; set it lower on a developer's machine. |
+| `QR_EVALS_JUDGE_CONCURRENCY` | no (default `4`) | `4` | Judge calls under way at a time in the judge phase (1–16). It changes how long the phase takes and nothing else: replies are judged and stored in the order of the schedule whatever the value is. A rate limit of the judge's provider is waited out as its `retry-after` asks, by all calls together, so a value above what the key's limit allows costs waiting, not judgements. |
 | `QR_EVALS_SIGNUP_ENABLED` | no (default `1`) | `1` | Whether `POST /api/auth/signup` accepts new accounts. `0` closes registration; existing users can still log in. |
 | `QR_EVALS_ALLOW_KEY_LAUNCH` | no (default `0`) | `0` | Accept a bare `qrk_` key on `POST /api/runs` and `/api/readiness`. Such a run has no owner, is not metered and bypasses token quotas, so leave it off in production; switch it on only for operator tooling such as `scripts/smoke.py --live`. With it off, launching needs a signed-in account. |
-| `QR_EVALS_DEFAULT_TOKEN_QUOTA` | no (default `2000000`) | `2000000` | Lifetime budget of tokens (input + output) that an account's runs may use on the qr-server engine. `0` = unlimited. An admin can set a per-account value that overrides it. Calls on the user's own provider key (the Anthropic judge, external providers) are recorded but never counted. |
 | `QR_EVALS_PRICE_QRNG_INPUT` | no (default `20`) | `20` | US dollars per million input tokens of calls on the qr-server engine for a quantum arm. Used only to show what an account owes; nothing is charged automatically. |
 | `QR_EVALS_PRICE_QRNG_OUTPUT` | no (default `80`) | `80` | US dollars per million output tokens of the same calls. |
 | `QR_EVALS_PRICE_PRNG_INPUT` | no (default `5`) | `5` | US dollars per million input tokens of every other call on the qr-server engine (pseudo-random arms, and judge or narrative calls the engine serves). |
@@ -43,9 +43,11 @@ Each row gives **name / required / example / source**.
 
 | Variable | Required | Example | Source / notes |
 |---|---|---|---|
-| `QR_EVALS_PRIORITY` | no (default `0`) | `0` | vLLM `priority` sent with every generation (priority scheduling on the shared engine; lower = sooner). |
+| `QR_EVALS_PRIORITY` | no (default `100`) | `100` | vLLM `priority` sent with every generation (priority scheduling on the shared engine; lower = sooner). 100 on the box puts research after every interactive client (the chat sends -100, the API keys -50 to 0), so a person's request waiting in the engine's queue takes the next free slot. |
+| `QR_EVALS_SESSION_PRIORITY` | no (default `0`) | `0` | vLLM `priority` of the samples of a supervised session, which a person watches. Keep it below `QR_EVALS_PRIORITY` (lower is sooner), so the person waits in the engine's queue like a person in the chat and not behind the study. An unsupervised study sends none of these. |
 | `QR_EVALS_TOP_LOGPROBS` | no (default `20`) | `100` | Per-token `top_logprobs` depth requested from the shared engine (0–1000). Not a fixed 20: raise it together with the engine's `--max-logprobs` (vLLM rejects a larger request with `400`), so the API-logprob Tier 0 path sees deeper into each token's distribution. Readiness probes use the same depth; each run records it in `runs/<run_id>/request_settings.json`. |
-| `QR_EVALS_FREEZE_MAX_S` | no (default `0`) | `0` | Longest freeze of a research reply the runner waits out, in seconds. While a person chats with the engine, qr-sampler freezes research replies between two tokens; when a stream has been silent for its read timeout the runner asks `GET /health/entropy`, and while `research_frozen > 0` it keeps waiting. `0` means no limit. A freeze longer than this ends the sample as a `stream_error`. |
+| `QR_EVALS_FREEZE_MAX_S` | no (default `0`) | `0` | Longest wait of a research reply in the engine's queue that the runner waits out, in seconds (the name is kept from the archived freeze). When a stream has been silent for its read timeout the runner asks the engine's `GET /metrics`, and while `vllm:num_requests_waiting > 0` it keeps waiting. `0` means no limit. A longer wait ends the sample as a `stream_error`. |
+| `QR_EVALS_SHUTDOWN_DRAIN_S` | no (default `60`) | `60` | How long a backend that is stopping (a deploy, a reboot) lets the replies in flight finish, in seconds. It pauses every run first, so no new reply starts; when the time is up it cuts the streams that are left, and those replies are generated again when the host resumes. The run is stored as `paused` (or `needs_keys`), never as `aborted`. Keep it below `TimeoutStopSec` of `infra/qr-llm-evals.service` (120) by at least 10 seconds for every run that may be generating. `0` cuts at once. |
 
 ## Storage and Tier 0
 
@@ -53,6 +55,7 @@ Each row gives **name / required / example / source**.
 |---|---|---|---|
 | `QR_EVALS_DATA_DIR` | no (default `/var/lib/qr-llm-evals`) | `/var/lib/qr-llm-evals` | SQLite index + JSONL artifact root (spec D-4, §4.5). Never deleted; `store.quarantine()` only. |
 | `QR_EVALS_ASSETS_DIR` | no (default `/var/lib/qr-llm-evals-assets`) | `/var/lib/qr-llm-evals-assets` | The asset store: the dataset files and model checkpoints the evals read (`config/assets.yaml`), filled by `python -m qr_llm_evals.assets fetch` and checked by `assets verify`. Outside the data root, so the backups stay small; owned by root and read-only to the service (`ReadOnlyPaths=` in the unit). A run never downloads: a missing asset is an error that names the command. The unit also sets `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `HF_HOME` and `NLTK_DATA` into the store. |
+| `QR_EVALS_GENERATION_LOCK` | yes on the box (unset = this instance is alone) | `/run/qr-llm-evals-generation/generating.lock` | File every instance on the box (the main service and a pilot) locks while one of its runs generates: a start or a resume on one instance is refused (409, naming the holder) while a run of the other generates. Both units create its folder (`RuntimeDirectory=qr-llm-evals-generation`). |
 | `QR_EVALS_TOKEN_LOG_DIR` | no (unset = DEP-1 unavailable; must equal qr-sampler's `QR_TOKEN_LOG_DIR`) | `/var/lib/qr-sampler/token-log` | Engine-side per-request token log export (spec §2.6 DEP-1). Unset ⇒ `tier0_source=api_logprobs` (degraded, labelled). |
 
 ## Readiness check (spec §2.7)
@@ -60,6 +63,26 @@ Each row gives **name / required / example / source**.
 | Variable | Required | Example | Source / notes |
 |---|---|---|---|
 | `QR_EVALS_TIER2_REPLAY_ACTIVE` | no (default `0`) | `1` | Operator declares that the shared engine runs qr-sampler's `deployments/qr-server/tier2-replay.conf.example` (`max_num_seqs=1`, prefix caching off). The harness never flips engine settings; with this flag **and** a passing 5× solo replay the readiness check records `determinism_tier=serialized_replay` and skips the (meaningless) under-load replay. |
+
+## Notices by mail and the box watchdog
+
+Mail is off unless `QR_EVALS_MAIL_ENABLED=1`. The SMTP password is not a
+variable: only the path of its file is (`.\docs\SETUP_GUIDE.md`, "Notices by
+mail and the box watchdog"). The backend and the box watchdog
+(`qr-llm-evals-watch.service`) read the same file.
+
+| Variable | Required | Example | Source / notes |
+|---|---|---|---|
+| `QR_EVALS_MAIL_ENABLED` | no (default `0`) | `1` | Send notices by mail. With `1`, a missing host, sender or operator address stops the backend at boot with the variable named. With `0` nothing is queued and nothing is sent, and the box watchdog only writes to the journal. |
+| `QR_EVALS_SMTP_HOST` | when mail is on | `smtp.resend.com` | SMTP submission host of the relay. |
+| `QR_EVALS_SMTP_PORT` | no (default `587`) | `587` | `587` uses STARTTLS, `465` uses TLS from the start. A server that offers no encryption is refused. |
+| `QR_EVALS_SMTP_USER` | no | `resend` | SMTP login name. Empty means the relay needs no login. |
+| `QR_EVALS_SMTP_PASSWORD_FILE` | when a user is set | `/etc/qr-llm-evals/smtp-password` | **Path** of the file that holds the SMTP password: `0640 root:qr-llm-evals`, in a folder that is `0710 root:qr-llm-evals` (the service user passes through it without listing it). With mail on, `scripts/deploy.sh` and `python -m qr_llm_evals.preflight` refuse when the service user cannot read the file or everyone can; they look at its mode, never its content. Read each time a mail is sent, so a rotated key needs no restart. The password itself is never a variable. |
+| `QR_EVALS_MAIL_FROM` | when mail is on | `evals@entropic.science` | Sender address of every notice; its domain must be verified at the relay. |
+| `QR_EVALS_ADMIN_EMAIL` | when mail is on | `ops@example.org` | The operator's address. Gets every notice about a run and every notice of the box watchdog. |
+| `QR_EVALS_PUBLIC_URL` | no (default `https://evals.entropic.science`) | `https://evals.entropic.science` | Origin of the web app, for the link to the run page in a notice. |
+| `QR_EVALS_WATCH_UNITS` | no (default `qr-llm-evals.service,qr-sampler-vllm.service,qbert0g.service,qr-llm-evals-backup.service`) | `qr-llm-evals.service,qbert0g.service` | Comma-separated systemd units the box watchdog looks at. A unit that failed is a problem; a service that is not of type `oneshot` is also a problem when it is not running. |
+| `QR_EVALS_WATCH_STATE_FILE` | no (default `/var/lib/qr-llm-evals-watch/state.json`) | `/var/lib/qr-llm-evals-watch/state.json` | Where the box watchdog keeps the incidents it has reported, so each is mailed once. Inside the unit's `StateDirectory`. |
 
 ## HTTP server
 

@@ -8,6 +8,7 @@ and stub judge in a ``tmp_path`` data root.
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -18,8 +19,7 @@ from qr_llm_evals.analysis.endpoints import JUDGE_SCORE_FIELD, load_data
 from qr_llm_evals.runner.judge_phase import JudgePhase
 from qr_llm_evals.runner.tasks import LoadedTask, TaskModuleError, load_task_module
 from qr_llm_evals.store.schema import JudgeRow
-from stub_engine import StubEngine, StubJudge
-from test_runner import (
+from runner_helpers import (
     ARMS,
     FIXTURES,
     NOW,
@@ -30,6 +30,7 @@ from test_runner import (
     _secrets,
     _study,
 )
+from stub_engine import StubEngine, StubJudge
 
 CARD = "stub_free"
 
@@ -49,6 +50,7 @@ def _phase(tmp_path: Path) -> JudgePhase:
         _study(),
         _secrets(),
         vllm_origin="http://stub",
+        schedule_key=orch.schedule_key(),
         transport=StubJudge().transport,
         repo_root=FIXTURES,
         clock=lambda: NOW,
@@ -77,7 +79,7 @@ def test_a_card_without_the_hook_is_judged_as_before(tmp_path: Path) -> None:
 def test_named_values_are_stored_and_reach_the_analysis(tmp_path: Path) -> None:
     def judge_fields(sample: Mapping[str, Any], raw: str) -> dict[str, float | None]:
         number = int(raw.rsplit(":", 1)[1])
-        assert sample["sample_ref"] and "item" in sample
+        assert "item" in sample and "sample_ref" not in sample, "a judge reader is not told the arm"
         return {"score": number % 2, "raw_number": number, "not_applicable": None}
 
     phase = _phase(tmp_path)
@@ -105,13 +107,14 @@ def test_named_values_are_stored_and_reach_the_analysis(tmp_path: Path) -> None:
 def test_a_reply_the_card_cannot_read_is_kept_without_a_score_and_not_asked_again(
     tmp_path: Path,
 ) -> None:
-    unread: set[str] = set()
+    calls = itertools.count()
 
     def judge_fields(sample: Mapping[str, Any], raw: str) -> dict[str, float | None] | None:
-        if len(unread) < 2 or sample["sample_ref"] in unread:
-            unread.add(sample["sample_ref"])
-            # Once with no reading at all, once with a reading that has no score.
-            return None if len(unread) == 1 else {"raw_number": 3.0}
+        # A reader is not told which arm's reply it reads, so the first two calls are the two.
+        # Once with no reading at all, once with a reading that has no score.
+        call = next(calls)
+        if call < 2:
+            return None if call == 0 else {"raw_number": 3.0}
         return {"score": 1.0}
 
     phase = _phase(tmp_path)
@@ -158,9 +161,9 @@ def test_a_derived_card_is_judged_on_the_items_it_builds_from_the_run(tmp_path: 
         return [{**item, "built_for": arm_id} for item in plain()]
 
     def judge_prompt(sample: Mapping[str, Any]) -> str:
-        arm = str(sample["sample_ref"]).split("/")[0]
-        assert sample["item"]["built_for"] == arm
-        seen.add(arm)
+        # The prompt builder is not told the arm; the item it gets is that arm's.
+        assert "sample_ref" not in sample
+        seen.add(sample["item"]["built_for"])
         return "judge this"
 
     phase = _phase(tmp_path)

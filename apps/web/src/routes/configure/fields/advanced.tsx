@@ -192,9 +192,11 @@ export function CreatedAtField({ config, updateConfig }: FieldProps) {
     <span className="field__label">Configuration date</span>
     <span className="field__value"><time dateTime={config.created_at}>{config.created_at}</time></span>
     <button type="button" className="button button--secondary" onClick={() => updateConfig(setCreatedAt(config, new Date()))}>Set to now</button>
-    <p className="field-note">Printed in the pre-registration as the configuration date. A study started from the Study 1 template or from a file carries that one&apos;s date until it is set here.</p>
+    <p className="field-note">Printed in the pre-registration as the configuration date. A study started from the template or from a file carries that one&apos;s date until it is set here.</p>
   </div>;
 }
+
+const DECISION_NOTE = "The study computes a decision report of its own with this module. The server runs it after the analysis of a run, and the study page shows it under its own heading.";
 
 /** What the study records and the page does not let anyone change: versions, the licence, and the hashes of assets and rubrics. */
 export function RecordFields({ config }: FieldProps) {
@@ -206,5 +208,7 @@ export function RecordFields({ config }: FieldProps) {
     <ReadOnlyField path="judge.rubric_hash" label="Judge rubric hash" value={hash(config.judge.rubric_hash)} note="Each eval's rubric has a hash of its own, recorded with every judgement." />
     <ReadOnlyField path="supervised.target_pool_hash" label="Target pool hash" value={config.supervised ? hash(config.supervised.target_pool_hash) : "no supervised sessions"} note={config.supervised && !config.supervised.target_pool_hash ? HASH_NOTE : undefined} />
     <ReadOnlyField path="supervised.questionnaires_hash" label="Questionnaires hash" value={config.supervised ? hash(config.supervised.questionnaires_hash) : "no supervised sessions"} note={config.supervised && !config.supervised.questionnaires_hash ? HASH_NOTE : undefined} />
+    <ReadOnlyField path="decision.module" label="Decision module" value={config.decision ? <code>{config.decision.module}</code> : "none"} note={config.decision ? DECISION_NOTE : "A study file can name a decision module of the harness. This study has none, so it gets the analysis every study gets."} />
+    {config.decision ? <ReadOnlyField path="decision.settings" label="Decision constants" value={<code>{JSON.stringify(config.decision.settings)}</code>} note="Written in the study file and frozen with the study. The module is asked whether it accepts them when the study is launched." /> : null}
   </>;
 }

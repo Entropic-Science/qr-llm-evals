@@ -14,8 +14,12 @@ Rules:
    its floor must be ≥ 10. A ``derived:`` card whose unit is the judged
    completion, not the prompt, may use ``k ≥ 1`` if it says so in ``exceptions``
    with an entry that starts with ``k below 10``.
-3. An LLM judge is fixed at temperature 0 and is a different model from the
-   target; every non-``none`` judge names a model.
+3. An LLM judge's card says temperature 0 and names a model other than the
+   target; every non-``none`` judge names a model. The 0 is sent only to a
+   judge model the card names itself. The study judge (``study_judge``) is
+   sent what the study's ``judge`` block says, and no temperature unless the
+   study sets one, because current Claude models refuse the parameter
+   (``runner/judge_phase.py``; the pre-registration prints what is sent).
 4. ``dataset.revision`` is pinned for ``hf:``/``git:`` sources once the card is
    ``implemented`` (``repo:`` prompts are hashed into the prereg; ``derived:``
    cards have no dataset of their own).

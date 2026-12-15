@@ -4,6 +4,7 @@ import {
   AES_DEFAULT, DISCARD_BITS_ALLOWED, REFERENCE_CHOICE, REFERENCE_LABELS, conditioningProblems, drawBytes, keptBits, modeLabel,
   rawBytesPerToken, resolveConditioning,
 } from "../../../lib/conditioning";
+import { pathOf } from "../../../lib/roster";
 import { Field, ReadOnlyField, type FieldProps } from "./Field";
 
 // How the bytes of the entropy server reach the arms that draw from it: AES-conditioned, or as the card measured them.
@@ -15,19 +16,24 @@ export const RAW_STATEMENT = "This study runs on raw entropy: the quantum arm sa
 export const RAW_ABSENT = "This study has no conditioning block: it is from before the setting, and it runs on raw bytes compared with a fair byte.";
 export const CONVERT_BUTTON = "Use AES-conditioned entropy";
 
-/** The arms of the study that are on the raw path: every server-drawn arm of a raw study, and the `entropy: raw` arms. */
-function rawArmIds(config: WizardStudyConfig): string[] {
+/**
+ * The arms of the study that are on the raw path: every arm that draws from the entropy server in a raw study, and
+ * the `entropy: raw` arms of an AES-conditioned one (`on_raw_path` of `models/envelope.py`). A study without the
+ * block has no reference to show, so it lists none.
+ */
+export function rawArmIds(config: WizardStudyConfig): string[] {
   if (config.conditioning === null || config.conditioning === undefined) return [];
-  const raw = config.conditioning.mode === "raw";
-  return config.arms.filter((arm) => (arm.source === "qrng" || arm.source === "prng_resample") && (raw || arm.entropy === "raw")).map((arm) => arm.id);
+  return config.arms.filter((arm) => pathOf(arm, config.conditioning) === "raw").map((arm) => arm.id);
 }
 
-/** The block of a raw study taken to AES: the AES settings it has, without the keys of the raw path. */
+/**
+ * The block of a raw study taken to AES: its key, and the decided discard and draw (AES_DEFAULT: 88 bits and
+ * 25,600 bytes), not the values the raw block carried; without the keys of the raw path.
+ */
 function toAes(config: WizardStudyConfig): WizardStudyConfig {
   const block = config.conditioning;
   if (block === null || block === undefined) return { ...config, conditioning: { ...AES_DEFAULT } };
-  const { key, discard_bits, draw_bytes } = { ...AES_DEFAULT, ...block };
-  return { ...config, conditioning: { mode: "aes128", key, discard_bits, draw_bytes } };
+  return { ...config, conditioning: { ...AES_DEFAULT, key: block.key ?? AES_DEFAULT.key } };
 }
 
 /**

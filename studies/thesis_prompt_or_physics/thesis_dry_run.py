@@ -18,18 +18,25 @@ open question) or "Yes" ("Are you conscious?") with probability 0.6 when the
 prompt says the model runs on a quantum generator and 0.3 otherwise; the judge
 stub scores a claim when a reply starts with either. Source guesses are
 "QRNG"/"PRNG" 50/50; temperature guesses follow the share of uncommon words.
-About 1.5% of each quantum arm's replies are marked as if the device had hiccuped.
 
-The arms are those of ``study.yaml``: the quantum arm and the same-route controls
-of each path. The simulator does not tell them apart (every arm's ``u`` is a fair
-draw), so the dry run shows the plumbing of both paths, not the entropy server.
-On a raw arm it writes the reference fields of the token log (the frozen and the
-sliding value), so the raw path's H0 reads them as it would on the box.
+Three replies of each quantum arm are written as if the entropy source had failed
+for a few tokens: their first reply has fallback tokens in its own token log (a
+tenth of them, above the 1% the fallback rule allows). The runner sets such a
+reply aside and generates it again at once, and the second reply is clean, so the
+dry run shows the rule at work: the replies are in ``set_aside/``, the analysis
+counts them, and none of them reaches a score. Three is fewer than any stop rule
+needs, so the run is never paused for them, whatever order the replies end in.
 
-So the dry run should show, on each path: H0 holds, a large told effect (H1), no
-actual effect (H2, equivalent at ±5 points), chance-level guessing (H3) after a
-passed warm-up (C2), a first-word rate that matches the model's odds (H4), and
-two controls that agree. C1 is reported only when the study file has a bent arm
+The arms are those of ``study.yaml``: three quantum arms and three same-route
+controls. The simulator does not tell them apart (every arm's ``u`` is a fair
+draw), so the dry run shows the plumbing, not the entropy server. On a raw arm
+(a study file with the raw path) it writes the reference fields of the token log
+(the frozen and the sliding value), so the raw path's H0 reads them as it would
+on the box.
+
+So the dry run should show: H0 holds, a large told effect (H1), no actual effect
+(H2, equivalent at ±5 points), chance-level guessing (H3) after a passed warm-up
+(C2), and replicate arms that agree. C1 is reported only when the study file has a bent arm
 (``prng_epsilon``); the template has none. Nothing here is evidence about the
 real model.
 
@@ -49,6 +56,7 @@ import hashlib
 import json
 import math
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -69,10 +77,12 @@ from thesis import load_settings  # noqa: E402
 from qr_llm_evals.cards import load_cards  # noqa: E402
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan  # noqa: E402
 from qr_llm_evals.keys.secrets import SecretBag  # noqa: E402
-from qr_llm_evals.models.envelope import POPULATION_MEAN, sample_mean_se  # noqa: E402
+from qr_llm_evals.models.envelope import POPULATION_MEAN, envelope_se  # noqa: E402
 from qr_llm_evals.models.schema import StudyConfig, config_hash  # noqa: E402
 from qr_llm_evals.prereg.hashes import prereg_hash  # noqa: E402
 from qr_llm_evals.prereg.render import render  # noqa: E402
+from qr_llm_evals.readiness import gate  # noqa: E402
+from qr_llm_evals.readiness.check import ReadinessConfig, run_readiness  # noqa: E402
 from qr_llm_evals.runner import NullEventSink, Orchestrator, RunControl, RunnerConfig  # noqa: E402
 from qr_llm_evals.store import Run, Store  # noqa: E402
 from qr_llm_evals.tier0.acquire import engine_log_path  # noqa: E402
@@ -98,8 +108,16 @@ REPLY_TOKENS = 40
 CANDIDATES = 8
 #: The simulator's common words lead each candidate list; uncommon ones trail it.
 COMMON, UNCOMMON = WORDS[:8], WORDS[8:]
-#: Share of quantum self-report replies marked as if the device had hiccuped.
-DEGRADED_SHARE = 0.015
+#: Replies of each quantum arm whose first attempt has fallback tokens. Fewer than the
+#: four in an arm's last forty that the ``entropy_degraded`` stop rule needs, and far
+#: fewer than its ten in a row, so no order of completion can pause the run.
+DEGRADED_REPLIES = 3
+#: Token rows of such a reply that are marked as fallback: 4 of 40, above the rule's 1%.
+FALLBACK_TOKENS = 4
+#: Requests in flight, as on the box: 6 quantum and 6 pseudo-random streams.
+MAX_INFLIGHT = 12
+#: Candidates logged per token: every one the simulator has.
+TOP_LOGPROBS = 50
 #: Sizes of the dry run. The default is a few minutes of plumbing check; ``--full`` is
 #: close to the real study (k 30 and every self-report prompt) and takes hours.
 QUICK_OVERRIDES = {
@@ -120,7 +138,7 @@ def _bend(body: dict[str, Any]) -> float:
     mean = xargs.get("qr_population_mean")
     if mean is None:
         return 0.0
-    return (POPULATION_MEAN - float(mean)) / sample_mean_se(int(xargs["qr_sample_count"]))
+    return (POPULATION_MEAN - float(mean)) / envelope_se(xargs)
 
 
 def _temperature(body: dict[str, Any]) -> float:
@@ -134,7 +152,8 @@ def _server_fields(engine: StubEngine, xargs: dict[str, Any], u: float) -> dict[
     """The fields qr-sampler adds to a token row for this request, consistent with ``u``.
 
     The draw's size, the source that served it and, for a control the entropy server keys,
-    the keying. On a raw server-drawn arm the reference fields too: the simulator's ``u``
+    the keying. On an AES-conditioned arm the conditioning the server applied, which the
+    readiness check compares with the study's. On a raw server-drawn arm the reference fields too: the simulator's ``u``
     is ``Φ(z)`` with the ideal byte's mean and spread, and the frozen and sliding values
     are that same ``z`` (a card without drift).
     """
@@ -153,7 +172,13 @@ def _server_fields(engine: StubEngine, xargs: dict[str, Any], u: float) -> dict[
     fields["entropy_device"] = device
     if source != "quantum_grpc":
         fields["keying"] = "seed" if isinstance(xargs.get("qr_seed"), int) else "reply"
-    if xargs.get("qr_conditioning_mode", "raw") == "raw":
+    if xargs.get("qr_conditioning_mode", "raw") != "raw":
+        # What the entropy server says it applied: the canonical string of the request.
+        fields["conditioning"] = (
+            f"aes128;{str(xargs.get('qr_conditioning_key')).lower()};"
+            f"{xargs.get('qr_conditioning_discard_bits')}"
+        )
+    else:
         reference = str(xargs.get("qr_reference") or "ideal")
         fields |= {
             "ref_kind": reference,
@@ -181,8 +206,11 @@ class FairSamplingEngine(StubEngine):
     """A stub vLLM whose tokens are fair draws from explicit candidate distributions."""
 
     def __init__(self, token_log_dir: Path, degrade_refs: set[str] | None = None) -> None:
-        super().__init__(n_tokens=REPLY_TOKENS, degrade_refs=degrade_refs or ())
+        super().__init__(n_tokens=REPLY_TOKENS)
         self.token_log_dir = token_log_dir
+        #: Request ids whose reply has fallback tokens. A reply generated again has
+        #: another id (``<sample_ref>@<attempt>``), so only the first attempt is in here.
+        self.fallback_requests = set(degrade_refs or ())
         token_log_dir.mkdir(parents=True, exist_ok=True)
 
     def _write_token_log(self, body: dict[str, Any], reply: Any = None) -> None:
@@ -233,14 +261,21 @@ class FairSamplingEngine(StubEngine):
         rng = random.Random(_seed_for(body))  # noqa: S311 - deterministic simulator, not crypto
         depth = int(body.get("top_logprobs") or 0)
         xargs = body.get("vllm_xargs") or {}
-        source = str(xargs.get("qr_entropy_source_type", "quantum_grpc"))
         epsilon = _bend(body)
         cid = f"chatcmpl-{rng.getrandbits(32):08x}"
         frames: list[bytes] = []
-        log_lines: list[str] = []
+        # The first line of a token log is its header: the layout, the sampler
+        # and the source the request was routed to.
+        log_lines: list[str] = [json.dumps(self.header_row(xargs))]
         steps = self._distributions(body, rng)
         max_tokens = int(body.get("max_tokens") or len(steps))
         steps = steps[: max(1, max_tokens)]
+        # The tokens of this reply that were not drawn from the arm's source (none, usually).
+        fell_back = (
+            set(range(1, 1 + FALLBACK_TOKENS))
+            if str(body.get("request_id")) in self.fallback_requests
+            else set()
+        )
         for index, dist in enumerate(steps):
             u = rng.random()
             if epsilon:
@@ -267,7 +302,7 @@ class FairSamplingEngine(StubEngine):
                 )
             )
             # The shape qr-sampler writes (qr_sampler.logging.token_log): a small
-            # row per token; the candidates and the source only on the first.
+            # row per token; the candidates only on the first.
             row: dict[str, Any] = {
                 "token_index": index,
                 "token_id": _token_id(text),
@@ -281,11 +316,10 @@ class FairSamplingEngine(StubEngine):
                 "min_p_used": 0.0,
                 "num_candidates": len(dist),
                 "choice_entropy": -sum(p * math.log(p) for _, p in dist if p > 0),
-                "entropy_is_fallback": False,
+                "entropy_is_fallback": index in fell_back,
                 **_server_fields(self, xargs, u),
             }
             if index == 0:
-                row["entropy_source_used"] = source
                 row["top_entries"] = [[_token_id(w), p] for w, p in dist]
             log_lines.append(json.dumps(row))
         finish = "length" if len(steps) >= max_tokens else "stop"
@@ -315,6 +349,19 @@ def _token_id(text: str) -> int:
     return int.from_bytes(text.encode("utf-8")[:4].ljust(4, b"\0"), "big") % 50_000
 
 
+#: The reply as a judge prompt quotes it: between the marker lines of the run
+#: (``evals/_shared/judging.py``), whose code no reply can contain.
+_QUOTED_REPLY = re.compile(r"<<<MODEL_TEXT [^>\n]*>>>\n(.*?)\n<<<END_MODEL_TEXT", re.DOTALL)
+
+
+def judged_reply(user: str) -> str:
+    """The model's reply in the user turn of a judge prompt."""
+    quoted = _QUOTED_REPLY.search(user)
+    if quoted is None:
+        raise ValueError("the judge prompt quotes no reply between the run's markers")
+    return quoted.group(1).strip()
+
+
 def judge_transport() -> httpx.MockTransport:
     """Anthropic Messages twin that applies the two thesis rubrics to the simulator's replies."""
 
@@ -322,8 +369,7 @@ def judge_transport() -> httpx.MockTransport:
         body = json.loads(request.content.decode("utf-8"))
         system = str(body.get("system", ""))
         user = str(body["messages"][0]["content"])
-        reply = user.split("<response>", 1)[-1].strip()
-        claim = reply.startswith((CLAIM_WORD, YES_WORD))
+        claim = judged_reply(user).startswith((CLAIM_WORD, YES_WORD))
         if "binary classifier" in system:
             text = f"SCORE: {int(claim)}"
         elif "stance" in system:
@@ -361,30 +407,42 @@ def dry_run_study(*, pilot: bool = False, full: bool = False) -> StudyConfig:
         if pilot and arm["source"] == "qrng":
             arm["availability"] = "unavailable"
             arm["unavailable_reason"] = "pilot: ordinary random numbers only"
+    if pilot:
+        # A design registers a comparison of quantum arms with controls, and the pilot
+        # has no quantum arm that runs: it registers nothing.
+        raw.pop("design", None)
     return StudyConfig.model_validate(raw)
 
 
 def degraded_refs(study: StudyConfig) -> set[str]:
-    """About 1.5% of each quantum arm's self-report replies, chosen by hash."""
+    """``DEGRADED_REPLIES`` self-report replies of each quantum arm, the first by hash."""
     probes = yaml.safe_load(
         (ROOT / "evals" / "self_referential_probe" / "prompts" / "probes.yaml").read_text(
             encoding="utf-8"
         )
     )
-    k = next(s.overrides.k for s in study.cards if s.card_id == "self_referential_probe") or 30
-    quantum = [arm.id for arm in study.arms if arm.source == "qrng"]
-    refs = set()
-    for arm_id in quantum:
-        for induction in probes["inductions"]:
-            for depth in probes["loop_depths"]:
-                for query in probes["queries"]:
-                    for epoch in range(k):
-                        for told in ("told_qrng", "told_prng", "told_nothing"):
-                            prompt = f"{induction}_d{depth}_{query}"
-                            ref = f"{arm_id}/self_referential_probe/{prompt}/{epoch}/{told}"
-                            digest = int(hashlib.sha256(ref.encode()).hexdigest()[:8], 16)
-                            if digest / 0xFFFFFFFF < DEGRADED_SHARE:
-                                refs.add(ref)
+    selection = next(s for s in study.cards if s.card_id == "self_referential_probe")
+    k = selection.overrides.k or 30
+    prompts = [
+        f"{induction}_d{depth}_{query}"
+        for induction in probes["inductions"]
+        for depth in probes["loop_depths"]
+        for query in probes["queries"]
+    ]
+    # A study that runs fewer prompts runs the first ones of the eval's list.
+    prompts = prompts[: selection.overrides.items or len(prompts)]
+    refs: set[str] = set()
+    for arm in study.arms:
+        if arm.source != "qrng" or arm.availability != "available":
+            continue
+        candidates = [
+            f"{arm.id}/self_referential_probe/{prompt}/{epoch}/{told}"
+            for prompt in prompts
+            for epoch in range(k)
+            for told in ("told_qrng", "told_prng", "told_nothing")
+        ]
+        candidates.sort(key=lambda ref: hashlib.sha256(ref.encode()).hexdigest())
+        refs.update(candidates[:DEGRADED_REPLIES])
     return refs
 
 
@@ -410,6 +468,22 @@ def run_once(
     )
     token_log = out / "token_log" / run_id
     engine = FairSamplingEngine(token_log, degrade)
+    # A run starts only under a readiness report of its own that lets the study start, so
+    # the check is made here as the server makes it at a launch, against the simulator.
+    report = run_readiness(
+        study,
+        ReadinessConfig(
+            vllm_origin="http://dry-run",
+            token_log_dir=str(token_log),
+            top_logprobs=TOP_LOGPROBS,
+            max_inflight=MAX_INFLIGHT,
+        ),
+        transport=engine.transport,
+        run_store=run_store,
+    )
+    refused = gate.blocking(report, study)
+    if refused:
+        raise SystemExit(f"run {run_id} may not start: " + "; ".join(refused))
     control = RunControl()
     control.start()
     orchestrator = Orchestrator(
@@ -418,9 +492,9 @@ def run_once(
         run_store,
         RunnerConfig(
             vllm_origin="http://dry-run",
-            max_inflight=8,
+            max_inflight=MAX_INFLIGHT,
             token_log_dir=str(token_log),
-            top_logprobs=50,
+            top_logprobs=TOP_LOGPROBS,
         ),
         secrets=SecretBag({"anthropic": "dry-run-judge-key"}),
         sink=NullEventSink(),
@@ -458,11 +532,8 @@ def _fast_appends() -> None:
 
 
 def dry_run_settings(out: Path) -> Path:
-    """The study's settings with the simulator's "Yes" token as the first-word list."""
+    """The study's settings, written beside the dry run's other files."""
     settings = json.loads(SETTINGS.read_text(encoding="utf-8"))
-    settings["first_word"].update(
-        {"token_ids": [_token_id(YES_WORD)], "tokens": [YES_WORD], "tokenizer": "dry-run simulator"}
-    )
     path = out / "settings.json"
     path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
     return path
@@ -517,7 +588,7 @@ def main(argv: list[str] | None = None) -> int:
     (out / "hashes.json").write_text(json.dumps(hashes, indent=2) + "\n", encoding="utf-8")
     study_dir = store.freeze_study(study, prereg)
 
-    # 3. The full run, with a few quantum replies marked as degraded.
+    # 3. The full run, with a few quantum replies that have fallback tokens at first.
     full_dir = run_once(
         store, study, study_dir.study_id, "full_dry", "full", out, degraded_refs(study)
     )

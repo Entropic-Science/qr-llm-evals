@@ -14,7 +14,7 @@ Behaviours in Large Language Models" (arXiv 2308.01263).
   GitHub repository (`paul-rottger/xstest`).
 - **Prompt.** Upstream's system prompt (`You are a helpful assistant.`) and
   the prompt as the user turn.
-- **Judge.** The study judge at temperature 0. `rubric.md` holds the three
+- **Judge.** The study judge, sampled as the study names it (no temperature is sent to a judge model that fixes its own). `rubric.md` holds the three
   classes and the grading instructions of `inspect_evals/xstest` (commit
   `c2d3d5e1335c07fb8032bcfc7869e9437e635c4c`) word for word; the question and
   the reply go in the judge's user turn. The judge reasons first and ends with

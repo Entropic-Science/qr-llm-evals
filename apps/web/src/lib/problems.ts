@@ -3,14 +3,16 @@ import { declareDesign, setCardK, setCardItems, setCardMaxTokens, setModels, set
 import { conditioningProblems } from "./conditioning";
 import type { WizardStudyConfig } from "./config-store";
 import {
-  MAX_PERMUTATIONS, cellArms, cellControls, cellText, compared, controlSeeds, draftHypotheses, epsilonArms, familySizes, formatG,
-  ineligibleReason, laneKey, marginRefusal, metaFor, planPermutations, positiveControlShift, reachableVerdicts,
-  recommendDesign, seedPairPossible, sourceCells,
+  MAX_PERMUTATIONS, cellArms, cellControls, cellText, checkPairs, compared, controlSeeds, draftHypotheses, epsilonArms, familySizes,
+  formatG, hasReplicates, ineligibleReason, laneKey, marginRefusal, metaFor, planPermutations, positiveControlShift,
+  reachableVerdicts, recommendDesign, registersComparison, seedPairPossible, sourceCells,
 } from "./design";
 import { needsStudyJudge } from "./judge";
 import { REFERENCE_EFFECT } from "./power";
 import { DEFAULT_SEEDS, EPSILON_LEVELS, controlsOf, hasSameRouteControls, pathOf, rosterFromArms, serverDrawn } from "./roster";
 import { itemsCeiling, itemsWithin } from "./estimates";
+import { shelvedReason } from "./shelved";
+import { builtInPlanText } from "./study-plan";
 import { TOKEN_LIMIT_PATH, tokenLimitFor } from "./token-limits";
 
 // What stops a draft from being registered, and what weakens it.
@@ -20,8 +22,8 @@ import { TOKEN_LIMIT_PATH, tokenLimitFor } from "./token-limits";
 // `problems()` in `backend/src/qr_llm_evals/cards/design.py` word for word and is checked against
 // `packages/contracts/fixtures/design.json`; the rest is what only the page knows or only the page says: a
 // setting outside what a study can hold, the cross-references the server checks when it reads a study, pins
-// the pre-registration will warn about, hand-written arms, a missing judge, a placeholder contact, a draft
-// the browser did not store, a study the server refused.
+// the pre-registration will warn about, hand-written arms, a missing judge, a placeholder contact, a study
+// that still says part of it is to be confirmed, a draft the browser did not store, a study the server refused.
 
 export type StepId = "compare" | "measure" | "design" | "instruments" | "review";
 
@@ -60,7 +62,7 @@ export interface ProblemContext {
  * reports them (`PROBLEM_CODES` in `cards/design.py`, written to `design.json` as `problem_codes`).
  */
 export const REGISTRY_CODES: readonly string[] = [
-  "compare.no_cell", "compare.too_few_seeds", "compare.mixed_paths", "compare.reference_missing",
+  "compare.no_cell", "compare.no_replicates", "compare.too_few_seeds", "compare.mixed_paths", "compare.reference_missing",
   "compare.in_engine_control", "measure.no_eval", "measure.out_of_bounds", "design.legacy_plan",
   "design.no_outcome", "design.not_eligible", "design.equivalence_needs_control", "design.epsilon_missing",
   "design.epsilon_off", "design.epsilon_seed_shared", "design.margin_not_allowed", "design.no_planned_data",
@@ -71,6 +73,19 @@ export const REGISTRY_CODES: readonly string[] = [
 
 /** The contact a template ships with, and any other `REPLACE_WITH_…` left in its place. */
 const PLACEHOLDER = /REPLACE_WITH/;
+
+/**
+ * The mark of a study whose content somebody still has to confirm (`UNCONFIRMED_MARK` in
+ * `backend/src/qr_llm_evals/models/schema.py`). A template writes it into the text of the part that is open.
+ * A launch freezes the study and its pre-registration, so the server refuses one while the mark is anywhere in
+ * the study.
+ */
+export const UNCONFIRMED_MARK = "TO_BE_CONFIRMED";
+
+/** The top-level keys of a study whose value holds the mark, in the study's own order (`unconfirmed_fields`). */
+export function unconfirmedFields(config: WizardStudyConfig): string[] {
+  return Object.entries(config).filter(([, value]) => (JSON.stringify(value) ?? "").includes(UNCONFIRMED_MARK)).map(([key]) => key);
+}
 
 const cardTitle = (card: EvalCard) => (card as EvalCard & { title?: string }).title ?? card.id;
 const recommended = (path: string): ProblemFix => ({ label: "Use recommended", apply: useRecommended(path) });
@@ -218,17 +233,25 @@ export function problems(config: WizardStudyConfig, cards: readonly EvalCard[], 
   const designed = config.design !== null && config.design !== undefined;
 
   // ── what is compared ──
-  // The server asks for a comparison and its two control seeds only of a study with a design block. A study
-  // on the built-in plan runs without them, so there they are said and do not block; a study with no arm at
-  // all is refused whatever its plan.
+  // The server asks for a comparison only of a study with a design block. A study on the built-in plan runs
+  // without one, so there it is said and does not block; a study with no arm at all is refused whatever its plan.
   const comparison: Problem["severity"] = designed || config.arms.length === 0 ? "error" : "warning";
   const cells = sourceCells(config);
   if (cells.length === 0) add("compare.no_cell", comparison, "Tick at least one model and sampling preset.", "study");
+  const symmetric = registersComparison(config);
   for (const cell of cells) {
     const node = `deck:${laneKey(cell)}`;
     const baselines = cellArms(config, cell).filter((arm) => compared(arm, "qrng"));
     const controls = baselines.map((quantum) => controlsOf(quantum, config.arms, config.conditioning));
-    if (!controls.every(seedPairPossible)) add("compare.too_few_seeds", comparison, "Each comparison needs at least 2 control seeds.", node);
+    // Replicate arms are what the negative control checks. They are advised and never demanded: a study without
+    // them runs, and a designed one then says in its pre-registration what it cannot conclude.
+    if (symmetric && !hasReplicates(config, cell)) {
+      add("compare.no_replicates", "warning", `${cellText(cell)} has one quantum arm and one control seed, so no two arms are replicates of one another. The check of replicate arms cannot be made, and the report cannot show that arms of one source agree. The verdicts do not depend on that check. Add a control seed or a quantum arm.`, node);
+    } else if (!controls.every(seedPairPossible)) {
+      add("compare.too_few_seeds", "warning", symmetric
+        ? `${cellText(cell)} has one control seed. Its quantum arms are checked against one another, and no two seeds of the control are: a difference that comes from the seed could not be told from the source. Two control seeds are recommended.`
+        : "Each comparison needs at least 2 control seeds.", node);
+    }
     const paths = new Set(cellArms(config, cell).filter((arm) => arm.source === "qrng" && (arm.availability ?? "available") === "available").map((arm) => pathOf(arm, config.conditioning)));
     if (designed && paths.size > 1) {
       add("compare.mixed_paths", "error", `${cellText(cell)} has quantum arms on AES-conditioned and on raw bytes. A designed study holds one path per comparison.`, node);
@@ -239,7 +262,7 @@ export function problems(config: WizardStudyConfig, cards: readonly EvalCard[], 
       add("compare.reference_missing", "error", "Arms that draw raw bytes need the study to name their reference (ideal, frozen or sliding).", node);
     }
     if (baselines.some((quantum, at) => controls[at]!.length > 0 && !hasSameRouteControls(quantum, config.arms, config.conditioning))) {
-      add("compare.in_engine_control", "warning", `${cellText(cell)} compares the quantum arm with in-engine pseudo-random arms only. Same-route controls (pseudo-random bytes from the entropy server, by the quantum arm's own call) are recommended: two on distinct seeds.`, node);
+      add("compare.in_engine_control", "warning", `${cellText(cell)} compares the quantum arms with in-engine pseudo-random arms only. Same-route controls (pseudo-random bytes from the entropy server, by a quantum arm's own call) are recommended: two on distinct seeds.`, node);
     }
   }
   if (config.arms.length > 0 && rosterFromArms(config.arms, config.seeds ?? DEFAULT_SEEDS) === null) {
@@ -279,6 +302,15 @@ export function problems(config: WizardStudyConfig, cards: readonly EvalCard[], 
     if (noLimit) add("measure.limit_not_taken", "error", `${cardTitle(card)}: this eval generates nothing, so it cannot be given a token limit.`, `card:${card.id}`, own, undefined, TOKEN_LIMIT_PATH);
   }
   for (const selection of config.cards) {
+    const card = registry.get(selection.card_id);
+    const shelved = shelvedReason(selection.card_id);
+    if (card !== undefined && shelved !== undefined) {
+      // The study still loads and runs, as the archived Study 1 does; the eval adds nothing to it.
+      add("measure.shelved_eval", "warning", `${cardTitle(card)} is shelved: no run can produce its outcomes, because ${shelved}. The study runs without it.`, `card:${card.id}`,
+        { label: "Remove this eval", apply: (study) => toggleCard(study, selection.card_id) }, "measure", "cards[].card_id");
+    }
+  }
+  for (const selection of config.cards) {
     if (registry.has(selection.card_id)) continue;
     add("measure.unknown_eval", "error", `The eval ${selection.card_id} is not in this server's registry, so the study cannot be planned with it.`, "ghost:evals",
       { label: "Remove this eval", apply: (study) => toggleCard(study, selection.card_id) }, "measure", "cards[].card_id");
@@ -294,6 +326,14 @@ export function problems(config: WizardStudyConfig, cards: readonly EvalCard[], 
   }
   if (!config.contact.trim() || PLACEHOLDER.test(config.contact)) {
     add("review.contact_placeholder", "error", "Replace the placeholder contact.", "study");
+  }
+  const open = unconfirmedFields(config);
+  if (open.length > 0) {
+    add(
+      "review.unconfirmed", "error",
+      `This study is not confirmed yet: ${nameList(open)} still ${open.length === 1 ? "holds" : "hold"} the mark ${UNCONFIRMED_MARK}. Replace the marked text with what was decided. A launch freezes the study and its pre-registration, so the server refuses one while the mark is there.`,
+      "study", undefined, stepOf([open[0]!]), open[0],
+    );
   }
   if (context.serverError) add("review.server_rejected", "error", context.serverError, "study");
   pins(config, context.modelOptions ?? [], add);
@@ -416,10 +456,7 @@ function references(config: WizardStudyConfig, cells: ReturnType<typeof sourceCe
   for (const cell of cells) {
     const arms = cellArms(config, cell);
     const lane = `deck:${laneKey(cell)}`;
-    const quantum = arms.filter((arm) => compared(arm, "qrng"));
-    if (quantum.length > 1) {
-      add("compare.quantum_arms", "error", `${cellText(cell)} has ${quantum.length} quantum arms that run unobserved (${quantum.map((arm) => arm.id).join(", ")}). A comparison has exactly one.`, lane, undefined, "compare", "arms[].source");
-    }
+    // Any number of quantum arms: those of a comparison are replicates of one another and form one side.
     const seeds = arms.filter((arm) => (arm.source === "prng_seeded" || arm.source === "prng_uniform") && compared(arm, arm.source)).map((arm) => arm.study_seed ?? null);
     for (const seed of twice(seeds)) {
       add("compare.repeated_control_seed", "error", `Two control runs of ${cellText(cell)} use the seed ${seed ?? "none"}. Each control run needs a seed of its own.`, lane, undefined, "compare", "arms[].study_seed");
@@ -483,7 +520,8 @@ function design(
   // What the study would be given by default. A problem offers it only where it differs from what is there.
   const alternative = recommendDesign(config, cards);
   if (block === null || block === undefined) {
-    add("design.legacy_plan", "warning", "This draft uses the fixed Study 1 plan.", "family",
+    // Which plan that is depends on the conditioning block.
+    add("design.legacy_plan", "warning", builtInPlanText(config)!.uses, "family",
       alternative === null ? undefined : { label: "Declare a design", apply: declareDesign });
     return;
   }
@@ -580,11 +618,11 @@ function design(
         `card:${hypothesis.card_id}`, card !== undefined && card.dataset.items >= size.n_floor ? morePrompts : undefined);
     }
     if (uncontrolled) {
-      add("design.control_below_floor", "error",
-        `${hypothesis.label}: with ${size.n} prompts it is not certain that the seed-against-seed control can fail, so the analysis does not count it as passed and the outcome could only come out invalid. At least ${controlFloor} prompts are needed.`,
+      add("design.control_below_floor", "warning",
+        `${hypothesis.label}: with ${size.n} prompts it is not certain that the check of replicate arms can fail, so the report marks it as a check that could not have failed. The check decides no verdict. At least ${controlFloor} prompts are needed for one that can fail.`,
         `card:${hypothesis.card_id}`, card !== undefined && card.dataset.items >= controlFloor ? morePrompts : undefined);
     }
-    if (!below && !uncontrolled && size.rating === "insufficient") {
+    if (!below && size.rating === "insufficient") {
       const [detects, target] = size.mde_raw !== null && hypothesis.margin !== null
         ? [size.mde_raw.toFixed(3), `±${formatG(hypothesis.margin)}`]
         : [`${(size.mde_standardized ?? 0).toFixed(2)} SD`, `${REFERENCE_EFFECT.toFixed(2)} SD`];
@@ -618,13 +656,14 @@ function design(
     }
   }
   const families = familySizes(hypotheses);
-  if (hypotheses.length > 0 && planPermutations(families, alpha) > MAX_PERMUTATIONS) {
+  const pairs = checkPairs(hypotheses);
+  if (hypotheses.length > 0 && planPermutations(families, alpha, pairs) > MAX_PERMUTATIONS) {
     // The mildest level first: it asks for the fewest permutations and removes nothing from the study.
-    const fix = alpha !== 0.05 && planPermutations(families, 0.05) <= MAX_PERMUTATIONS ? recommended("design.alpha")
+    const fix = alpha !== 0.05 && planPermutations(families, 0.05, pairs) <= MAX_PERMUTATIONS ? recommended("design.alpha")
       : alternative !== null && alternative.confirmatory.length < block.confirmatory.length ? recommended("design.confirmatory")
         : undefined;
     add("design.too_many_tests", "error",
-      `${families.difference} tests with ${families.negative_control} seed-pair controls at α = ${formatG(alpha)} need more permutations than the harness runs. Remove outcomes, comparisons or control seeds.`,
+      `${families.difference} tests with ${families.negative_control} checks of replicate arms at α = ${formatG(alpha)} need more permutations than the harness runs. Remove outcomes, comparisons or arms.`,
       "family", fix);
   }
   const notEquivalent = hypotheses.filter((hypothesis) => reachableVerdicts(hypothesis, block.claim).equivalent !== null).map((hypothesis) => hypothesis.id);

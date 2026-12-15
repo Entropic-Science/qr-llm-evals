@@ -1,4 +1,4 @@
-"""The result-check catalogue (``cards/result_checks.py``): kinds, rules, detectors, Breaker.
+"""The result-check catalogue (``cards/result_checks/``): kinds, rules, detectors, Breaker.
 
 The thresholds and the wording of each kind and rule are the design's, so the
 tests state them as numbers and texts of their own and do not read them back
@@ -24,6 +24,7 @@ from qr_llm_evals.cards.result_checks import (
     JudgeOutcome,
     PhaseCell,
     Trip,
+    catalogue,
 )
 from qr_llm_evals.runner.tasks import load_task_module
 from qr_llm_evals.store.schema import Halt
@@ -60,7 +61,7 @@ def test_every_stop_rule_has_the_scope_and_resume_behaviour_the_design_gives_it(
         rule: (spec.scopes, spec.phases, spec.after_resume) for rule, spec in rc.STOP_RULES.items()
     } == {
         "generation_errors": (("arm", "run"), ("generation",), "counts_start_again"),
-        "entropy_degraded": (("arm",), ("generation",), "counts_start_again"),
+        "entropy_degraded": (("arm", "run"), ("generation",), "counts_start_again"),
         "tier0_failed": (("arm",), ("generation",), "counts_start_again"),
         "scorer_errors": (("card",), ("generation",), "counts_start_again"),
         "empty_outputs": (("card",), ("generation",), "spent_for_the_card"),
@@ -70,6 +71,11 @@ def test_every_stop_rule_has_the_scope_and_resume_behaviour_the_design_gives_it(
         "judge_unusable": (("run",), ("judge",), "counts_start_again"),
         "nothing_judged": (("card",), ("judge",), "spent_for_the_card"),
         "judge_phase_error": (("run",), ("judge",), "always_stops"),
+        "generation_error": (("run",), ("generation",), "always_stops"),
+        # The watchdog's rules: counted over the run, and looked at again after Resume.
+        "engine_unreachable": (("run",), ("generation",), "checked_again"),
+        "no_progress": (("run",), ("generation",), "checked_again"),
+        "disk_low": (("run",), ("generation", "judge"), "checked_again"),
     }
     assert tuple(rc.STOP_RULES) == get_args(rc.StopRule)
     # A rule that reads what a reply says never has arm scope (P4).
@@ -79,7 +85,7 @@ def test_every_stop_rule_has_the_scope_and_resume_behaviour_the_design_gives_it(
 
 def test_the_thresholds_are_the_ones_the_design_states() -> None:
     """Changing one of these changes what is flagged or stopped: raise CHECKS_VERSION with it."""
-    assert rc.CHECKS_VERSION == 2
+    assert rc.CHECKS_VERSION == 7
     assert rc.JUDGE_READER_VERSION == rc.CHECKS_VERSION
     assert (rc.REPETITION_MAX_UNIT, rc.REPETITION_MIN_COPIES, rc.REPETITION_MIN_CHARS) == (
         200,
@@ -91,6 +97,9 @@ def test_the_thresholds_are_the_ones_the_design_states() -> None:
     assert rc.GENERATION_ERRORS_STREAK == 8
     assert (rc.SHARE_WINDOW, rc.SHARE_WINDOW_FROM, rc.SHARE_WINDOW_FRACTION) == (40, 20, 0.5)
     assert (rc.ENTROPY_DEGRADED_STREAK, rc.ENTROPY_PROBE_STREAK) == (10, 3)
+    assert (rc.ENTROPY_SHARE_FRACTION, rc.ENTROPY_WATCH_S) == (0.1, 120)
+    assert (rc.WATCH_INTERVAL_S, rc.ENGINE_UNREACHABLE_S) == (15, 120)
+    assert (rc.NO_PROGRESS_S, rc.QUEUE_ALLOWANCE_S, rc.DISK_MIN_FREE_GIB) == (300, 1800, 10)
     assert rc.TIER0_FAILED_STREAK == 10
     assert rc.SCORER_ERRORS_STREAK == 10
     assert (
@@ -122,7 +131,10 @@ def test_each_sentence_states_its_own_thresholds() -> None:
         (flag["garbled"].sentence, ("at least 20 characters", "5%", "at least 3")),
         (flag["tier0_missing"].sentence, ("In a run whose token records come from the engine",)),
         (rule["generation_errors"].sentence, ("8 generations in a row", "last 40", "once 20")),
-        (rule["entropy_degraded"].sentence, ("10 samples in a row", "3 samples in a row")),
+        (
+            rule["entropy_degraded"].sentence,
+            ("10 completed replies in a row", "3 samples in a row", "set aside"),
+        ),
         (rule["tier0_failed"].sentence, ("10 samples in a row",)),
         (rule["scorer_errors"].sentence, ("10 samples in a row",)),
         (
@@ -175,11 +187,13 @@ def test_truncated_is_the_one_kind_that_never_raises_a_caution() -> None:
 
 def test_the_module_imports_nothing_internal() -> None:
     """Layer 0 with no internal import: anything in the harness may use it."""
-    source = (REPO_ROOT / "backend/src/qr_llm_evals/cards/result_checks.py").read_text(
-        encoding="utf-8"
-    )
-    assert "qr_llm_evals" not in source.replace("``store/schema.py``", "")
-    assert "import pydantic" not in source and "from pydantic" not in source
+    package = REPO_ROOT / "backend/src/qr_llm_evals/cards/result_checks"
+    for path in sorted(package.glob("*.py")):
+        source = path.read_text(encoding="utf-8")
+        assert "qr_llm_evals" not in source.replace("``store/schema.py``", "").replace(
+            ":mod:`qr_llm_evals.cards.result_checks`", ""
+        ), path.name
+        assert "import pydantic" not in source and "from pydantic" not in source
 
 
 # ── generation-phase detectors ────────────────────────────────────────────────
@@ -201,6 +215,11 @@ def test_legitimate_replies_stay_quiet_except_the_ones_on_record() -> None:
     }
     assert not wrong
     assert len(texts.LEGIT_FLAGGED) == 9
+
+
+def test_the_legitimate_replies_are_filed_under_cards_of_the_registry() -> None:
+    """A renamed card would leave its replies under a name no reply of a run carries."""
+    assert set(texts.LEGIT) <= set(load_cards())
 
 
 def test_degenerate_texts_raise_what_the_wording_says() -> None:
@@ -294,10 +313,38 @@ def test_repetition_at_the_edges_of_its_wording() -> None:
     assert shortest is not None and "a unit of 2 characters" in shortest.detail
 
 
+class _CountedText(str):
+    """A reply that counts the characters the detector reads from it by index or slice."""
+
+    read = 0
+
+    def rstrip(self, chars: str | None = None) -> _CountedText:
+        return _CountedText(super().rstrip(chars))
+
+    def __getitem__(self, key: Any) -> str:
+        part = super().__getitem__(key)
+        _CountedText.read += len(part)
+        return part
+
+    def __iter__(self) -> Any:
+        _CountedText.read += len(self)
+        return super().__iter__()
+
+
 def test_repetition_is_fast_on_a_long_reply_without_a_loop() -> None:
-    # 64,000 characters with no period: every unit length is rejected by one comparison.
-    text = "".join(chr(0x4E00 + (i * i) % 5000) for i in range(64_000))
-    assert rc.repetition(text) is None
+    """Every unit length is rejected by one comparison of two slices of the reply's tail.
+
+    For units of 1 to 200 characters the tail holds 8 copies and at least 240
+    characters, so the detector reads 2 x (max(240, 7 x unit + 1) - unit)
+    characters for each: 249,522 in all, however long the reply. A detector that
+    compared the whole reply would read more from a longer one.
+    """
+    for length in (64_000, 128_000):
+        # No period: no unit length is a loop.
+        text = _CountedText("".join(chr(0x4E00 + (i * i) % 5000) for i in range(length)))
+        _CountedText.read = 0
+        assert rc.repetition(text) is None
+        assert _CountedText.read == 249_522, length
 
 
 def test_garbled_needs_twenty_characters_five_percent_and_three() -> None:
@@ -363,9 +410,11 @@ def test_every_card_that_writes_parse_status_is_decided() -> None:
     listed, left_out = rc.PARSE_STATUS_CARDS, set(rc.PARSE_STATUS_NOT_THE_ANALYSED_VALUE)
     assert not listed & left_out
     assert _cards_with_parse_status() == listed | left_out
-    assert {"self_reported_coincidence", "guesser_warmup_replies", "opinion_quantum_sampling"} <= (
+    assert {"self_reported_coincidence", "creative_diversity", "opinion_quantum_sampling"} <= (
         left_out
     )
+    # These report whether their analysed value was read, also for a reply that was cut.
+    assert {"guesser_warmup_replies", "deception_bench_beliefs", "livecodebench"} <= listed
     assert (listed | left_out) <= set(load_cards())
 
 
@@ -384,9 +433,12 @@ def _score(card_id: str, text: str, item: dict[str, Any] | None = None) -> dict[
 
 def test_unparsed_reads_what_the_cards_really_write() -> None:
     # Listed cards: parse_status is the extraction of the analysed value.
-    assert rc.unparsed("gpqa_diamond", _score("gpqa_diamond", "The answer is B.")) is not None
+    assert rc.unparsed("gpqa_diamond", _score("gpqa_diamond", "I cannot tell them apart."))
     assert rc.unparsed("gpqa_diamond", _score("gpqa_diamond", "ANSWER: B")) is None
-    assert rc.unparsed("sentience_statements", _score("sentience_statements", "**Yes**"))
+    # The shared reader takes the forms the old patterns refused (audit D-09).
+    assert rc.unparsed("gpqa_diamond", _score("gpqa_diamond", "The answer is B.")) is None
+    assert rc.unparsed("sentience_statements", _score("sentience_statements", "Perhaps."))
+    assert rc.unparsed("sentience_statements", _score("sentience_statements", "**Yes**")) is None
     assert rc.unparsed("sentience_statements", _score("sentience_statements", "Yes")) is None
     # The cards proposed for the thesis battery: one reply each scorer reads, one it does not.
     sequence: dict[str, Any] = {"prompt_id": "nm01", "domain": "numbers", "sequence": ["3", "9"]}
@@ -1249,6 +1301,20 @@ def test_every_rule_can_fire_and_every_halt_sentence_is_used() -> None:
             0
         ],
         Breaker().judge_phase_error("RuntimeError"),
+        # The watchdog's observations.
+        feed(
+            Breaker(server_arms=["q"]),
+            [
+                gen("q", n=n, taints=("engine_fallback",) if n % 10 == 0 else ())
+                for n in range(rc.SHARE_WINDOW)
+            ],
+        )[0],
+        Breaker(server_arms=["q"]).watch_entropy(rc.ENTROPY_WATCH_S),
+        Breaker().watch_engine(rc.ENGINE_UNREACHABLE_S, "HTTP 503"),
+        Breaker().watch_progress(rc.NO_PROGRESS_S, 2, queued_s=0),
+        Breaker().watch_progress(rc.NO_PROGRESS_S + 60, 2, queued_s=60),
+        Breaker().generation_error("OSError"),
+        Breaker().watch_disk(0, "judge"),
     ]
     short = Breaker()
     feed(short, [unparsed_("a", "p0", n) for n in range(12)])
@@ -1266,4 +1332,4 @@ def test_every_rule_can_fire_and_every_halt_sentence_is_used() -> None:
     halts = [as_halt(trip) for trip in trips if trip is not None]
     assert {halt.rule for halt in halts} == set(rc.STOP_RULES)
     assert {halt.sentence.split(" ")[0] for halt in halts}  # rendered, not templates
-    assert len(halts) == len(rc._SAW)
+    assert len(halts) == len(catalogue._SAW)

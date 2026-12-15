@@ -1,10 +1,12 @@
 import type { AdminUsersResponse, StorageResponse, UsageResponse } from "@qr-evals/contracts";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, vi } from "vitest";
+import { cleanup, within, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeAll, vi } from "vitest";
 import { App } from "../App";
 import { api, ApiError } from "../lib/api";
+import { REQUESTS_REFRESH_MS } from "../components/approvals/AdminRequests";
 import { clearSession, getSession, SESSION_STORAGE_KEY, setSession } from "../lib/session";
 import { authResponse } from "../lib/session-fixture";
+import { preloadPages } from "./page-test-kit";
 
 function memoryStorage(): Storage {
   const values = new Map<string, string>();
@@ -25,7 +27,16 @@ const usage: UsageResponse = {
 };
 const storage: StorageResponse = { total_bytes: 3 * 1024 ** 3, runs: [{ run_id: "run_abc", study_id: "s_0123456789ab", state: "complete", created_at: "2026-11-18T09:00:00Z", size_bytes: 3 * 1024 ** 3 }] };
 
-function renderAt(path: string) { window.history.pushState({}, "", path); return render(<App />); }
+// Every page but the setup is fetched when it is opened: load them once, so each is there when it is opened.
+beforeAll(preloadPages, 30_000);
+
+/** The app at an address, once the page of that address is there. */
+async function renderAt(path: string) {
+  window.history.pushState({}, "", path);
+  const view = render(<App />);
+  await waitFor(() => expect(document.querySelector(".page-loading")).toBeNull());
+  return view;
+}
 
 beforeEach(() => {
   Object.defineProperty(window, "localStorage", { configurable: true, value: memoryStorage() });
@@ -33,6 +44,8 @@ beforeEach(() => {
   clearSession();
   vi.spyOn(api, "me").mockImplementation(() => Promise.resolve(getSession()!.user));
   vi.spyOn(api, "storage").mockResolvedValue(storage);
+  vi.spyOn(api, "myRuns").mockResolvedValue({ runs: [] });
+  vi.spyOn(api, "approvals").mockResolvedValue({ approvals: [] });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.pushState({}, "", "/"); });
 
@@ -40,12 +53,13 @@ describe("sign in and sign up", () => {
   it("signs in, stores the session, and shows the account", async () => {
     const login = vi.spyOn(api, "login").mockResolvedValue(authResponse());
     vi.spyOn(api, "usage").mockResolvedValue(usage);
-    renderAt("/login");
+    await renderAt("/login");
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login");
     fireEvent.change(screen.getByLabelText("Username"), { target: { value: "alice" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct horse battery" } });
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(await screen.findByRole("heading", { level: 1, name: "alice" })).toBeInTheDocument();
+    // The account page is a lazy route: its first import can take seconds under a full parallel run.
+    expect(await screen.findByRole("heading", { level: 1, name: "alice" }, { timeout: 10_000 })).toBeInTheDocument();
     expect(login).toHaveBeenCalledWith({ username: "alice", password: "correct horse battery" });
     expect(getSession()?.user.username).toBe("alice");
     expect(screen.getByRole("link", { name: "alice" })).toHaveAttribute("href", "/account");
@@ -53,7 +67,7 @@ describe("sign in and sign up", () => {
 
   it("shows the server's reason when sign-in fails and stores nothing", async () => {
     vi.spyOn(api, "login").mockRejectedValue(new ApiError("wrong username or password", 401));
-    renderAt("/login");
+    await renderAt("/login");
     fireEvent.change(screen.getByLabelText("Username"), { target: { value: "alice" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "nope" } });
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
@@ -64,7 +78,7 @@ describe("sign in and sign up", () => {
   it("sends the key once at sign-up and never stores it", async () => {
     const signup = vi.spyOn(api, "signup").mockResolvedValue(authResponse());
     vi.spyOn(api, "usage").mockResolvedValue(usage);
-    renderAt("/signup?next=/account");
+    await renderAt("/signup?next=/account");
     fireEvent.change(screen.getByLabelText("Username"), { target: { value: "alice" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct horse battery" } });
     fireEvent.change(screen.getByLabelText("api.entropic.science key"), { target: { value: "qrk_typed-once" } });
@@ -78,15 +92,34 @@ describe("sign in and sign up", () => {
 });
 
 describe("account page", () => {
-  it("asks a signed-out visitor to sign in", () => {
-    renderAt("/account");
+  it("asks a signed-out visitor to sign in", async () => {
+    await renderAt("/account");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("You are signed out");
+  });
+
+  it("lists the account's runs first, each with its study, state and stops, and links to both", async () => {
+    setSession(authResponse());
+    vi.spyOn(api, "usage").mockResolvedValue(usage);
+    vi.spyOn(api, "myRuns").mockResolvedValue({ runs: [
+      { run_id: "run_new", study_id: "s_thesis", study_title: "Prompt or physics: smoke", kind: "full", state: "paused", created_at: "2026-12-14T09:00:00Z", withdrawn: false, open_stops: 1 },
+      { run_id: "run_old", study_id: "s_old", study_title: null, kind: "pilot", state: "complete", created_at: "2026-12-01T09:00:00Z", withdrawn: true, open_stops: 0 },
+    ] });
+    await renderAt("/account");
+    const table = (await screen.findByRole("heading", { name: "Your runs" })).closest("section")!;
+    const rows = [...table.querySelectorAll("tbody tr")].map((row) => [...row.querySelectorAll("td")].map((cell) => cell.textContent));
+    expect(rows.map((cells) => [cells[0], cells[1], cells[2], cells[4]])).toEqual([
+      ["Prompt or physics: smoke", "full", "pausedstopped by a check", "run_new"],
+      ["s_old", "pilot", "completewithdrawn", "run_old"],
+    ]);
+    expect(within(table).getByRole("link", { name: "run_new" })).toHaveAttribute("href", "/runs/run_new");
+    expect(within(table).getByRole("link", { name: "Prompt or physics: smoke" })).toHaveAttribute("href", "/studies/s_thesis");
+    expect(screen.getByRole("link", { name: "Runs" })).toHaveAttribute("href", "/account#runs");
   });
 
   it("shows the quota and the usage tables", async () => {
     setSession(authResponse());
     vi.spyOn(api, "usage").mockResolvedValue(usage);
-    renderAt("/account");
+    await renderAt("/account");
     const meter = await screen.findByRole("progressbar", { name: "Token quota used" });
     expect(meter).toHaveAttribute("aria-valuenow", "1234567");
     expect(screen.getByText(/of 2,000,000 tokens used/)).toBeInTheDocument();
@@ -100,7 +133,7 @@ describe("account page", () => {
   it("splits tokens into QRNG and PRNG, input and output, and prices them", async () => {
     setSession(authResponse());
     vi.spyOn(api, "usage").mockResolvedValue(usage);
-    renderAt("/account");
+    await renderAt("/account");
     const quantum = (await screen.findByRole("rowheader", { name: "Quantum (QRNG)" })).closest("tr")!;
     // 500,000 in at $20 and 120,000 out at $80 per million
     expect([...quantum.querySelectorAll("td")].map((cell) => cell.textContent)).toEqual(["500,000", "120,000", "0", "0", "$19.60"]);
@@ -114,7 +147,7 @@ describe("account page", () => {
   it("shows what is owed and the payments already recorded", async () => {
     setSession(authResponse());
     vi.spyOn(api, "usage").mockResolvedValue(usage);
-    renderAt("/account");
+    await renderAt("/account");
     // $10.00 + $9.60 + $2.47 + $2.40 of usage, less the $4.00 already paid
     expect(await screen.findByText("$20.47")).toBeInTheDocument();
     expect(screen.getByText(/QRNG \$20 in and \$80 out, PRNG \$5 in and \$20 out/)).toBeInTheDocument();
@@ -124,7 +157,7 @@ describe("account page", () => {
   it("lists stored runs and asks for a download", async () => {
     setSession(authResponse());
     vi.spyOn(api, "usage").mockResolvedValue(usage);
-    renderAt("/account");
+    await renderAt("/account");
     expect(await screen.findByText(/Download your finished runs/)).toBeInTheDocument();
     expect(screen.getByText("3.0 GB", { selector: "strong" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Download the data of run_abc" })).toHaveAttribute("href", expect.stringContaining("/studies/s_0123456789ab/bundle.tar.zst"));
@@ -133,7 +166,7 @@ describe("account page", () => {
   it("says so when the quota is used up", async () => {
     setSession(authResponse());
     vi.spyOn(api, "usage").mockResolvedValue({ ...usage, quota: { limit: 100, used: 140, remaining: 0, exhausted: true } });
-    renderAt("/account");
+    await renderAt("/account");
     expect(await screen.findByText(/The quota is used up/)).toBeInTheDocument();
     expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100");
   });
@@ -142,7 +175,7 @@ describe("account page", () => {
     const session = setSession(authResponse());
     vi.spyOn(api, "usage").mockResolvedValue(usage);
     const linkKey = vi.spyOn(api, "linkKey").mockResolvedValue({ ...session.user, key_name: "second-key" });
-    renderAt("/account");
+    await renderAt("/account");
     await screen.findByRole("progressbar");
     fireEvent.change(screen.getByLabelText("Link a different api.entropic.science key"), { target: { value: "qrk_another" } });
     fireEvent.click(screen.getByRole("button", { name: "Link key" }));
@@ -151,10 +184,59 @@ describe("account page", () => {
     expect(screen.getByLabelText("Link a different api.entropic.science key")).toHaveValue("");
   });
 
+  it("changes the password, keeps the new session, and shows the server's refusal", async () => {
+    const session = setSession(authResponse());
+    vi.spyOn(api, "usage").mockResolvedValue(usage);
+    const change = vi.spyOn(api, "changePassword")
+      .mockRejectedValueOnce(new ApiError("the current password is wrong", 401))
+      .mockResolvedValueOnce({ ...authResponse(), session_token: "qrs_fresh_session" });
+    await renderAt("/account");
+    await screen.findByRole("progressbar");
+    fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "old one" } });
+    fireEvent.change(screen.getByLabelText("New password"), { target: { value: "a new long password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Change password" }));
+    expect(await screen.findByText("the current password is wrong")).toBeInTheDocument();
+    expect(getSession()?.token).toBe(session.token);
+    fireEvent.click(screen.getByRole("button", { name: "Change password" }));
+    expect(await screen.findByText("Password changed. You were signed out everywhere else.")).toBeInTheDocument();
+    expect(change).toHaveBeenLastCalledWith({ current_password: "old one", new_password: "a new long password" }, session.token);
+    expect(getSession()?.token).toBe("qrs_fresh_session");
+  });
+
+  it("saves the address notices go to, shows the server's refusal, and removes the address again", async () => {
+    const session = setSession(authResponse());
+    vi.spyOn(api, "usage").mockResolvedValue(usage);
+    const setEmail = vi.spyOn(api, "setEmail").mockImplementation((body) => body.email === "nonsense@x"
+      ? Promise.reject(new ApiError("not an email address", 400))
+      : Promise.resolve({ ...session.user, email: body.email }));
+    renderAt("/account");
+    await screen.findByRole("progressbar");
+    const field = screen.getByLabelText("Email address for notices");
+    expect(field).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Save address" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Remove address" })).toBeNull();
+
+    fireEvent.change(field, { target: { value: "nonsense@x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save address" }));
+    expect(await screen.findByText("not an email address")).toBeInTheDocument();
+    expect(getSession()?.user.email ?? null).toBeNull();
+
+    fireEvent.change(field, { target: { value: " alice@example.org " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save address" }));
+    expect(await screen.findByText("Notices about your runs go to alice@example.org.")).toBeInTheDocument();
+    expect(setEmail).toHaveBeenLastCalledWith({ email: "alice@example.org" }, session.token);
+    expect(getSession()?.user.email).toBe("alice@example.org");
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove address" }));
+    expect(await screen.findByText("Address removed. No notices are sent to you.")).toBeInTheDocument();
+    expect(setEmail).toHaveBeenLastCalledWith({ email: null }, session.token);
+    await waitFor(() => expect(screen.getByLabelText("Email address for notices")).toHaveValue(""));
+  });
+
   it("signs out when the server no longer accepts the session", async () => {
     setSession(authResponse());
     vi.spyOn(api, "usage").mockRejectedValue(new ApiError("session is invalid or has expired; sign in again", 401));
-    renderAt("/account");
+    await renderAt("/account");
     expect(await screen.findByRole("heading", { level: 1, name: "You are signed out" })).toBeInTheDocument();
     expect(getSession()).toBeNull();
   });
@@ -163,7 +245,7 @@ describe("account page", () => {
     setSession(authResponse());
     vi.spyOn(api, "usage").mockResolvedValue(usage);
     const logout = vi.spyOn(api, "logout").mockResolvedValue({ ok: true });
-    renderAt("/account");
+    await renderAt("/account");
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
     await waitFor(() => expect(getSession()).toBeNull());
     expect(logout).toHaveBeenCalled();
@@ -173,12 +255,11 @@ describe("account page", () => {
 describe("admin page", () => {
   const admin = authResponse({ is_admin: true });
   const listing: AdminUsersResponse = {
-    default_token_quota: 2_000_000,
     prices: PRICES,
     disk_free_bytes: 1600 * 1024 ** 3,
     disk_total_bytes: 1900 * 1024 ** 3,
     users: [
-      { user: admin.user, disabled: false, token_quota: null, quota: { limit: 2_000_000, used: 0, remaining: 2_000_000, exhausted: false }, totals: totals(0, 0, 0, 0, 0), outstanding_microusd: 0, storage_bytes: 0 },
+      { user: admin.user, disabled: false, token_quota: null, quota: { limit: null, used: 0, remaining: null, exhausted: false }, totals: totals(0, 0, 0, 0, 0), outstanding_microusd: 0, storage_bytes: 0 },
       { user: { ...admin.user, user_id: "usr_2", username: "bob", is_admin: false, key_name: "bob-key" }, disabled: false, token_quota: 500, quota: { limit: 500, used: 640, remaining: 0, exhausted: true }, totals: totals(8, 1_000_000, 500_000, 0, 0), outstanding_microusd: 60_000_000, storage_bytes: 5 * 1024 ** 2 },
     ],
   };
@@ -187,7 +268,7 @@ describe("admin page", () => {
     setSession(authResponse());
     vi.spyOn(api, "me").mockResolvedValue(admin.user);
     vi.spyOn(api, "adminUsers").mockResolvedValue(listing);
-    renderAt("/admin");
+    await renderAt("/admin");
     expect(await screen.findByRole("heading", { level: 1, name: "All accounts" })).toBeInTheDocument();
     expect(getSession()?.user.is_admin).toBe(true);
   });
@@ -195,15 +276,15 @@ describe("admin page", () => {
   it("signs out everywhere when the server has revoked the session", async () => {
     setSession(authResponse());
     vi.spyOn(api, "me").mockRejectedValue(new ApiError("session is invalid or has expired; sign in again", 401));
-    renderAt("/");
+    await renderAt("/");
     await waitFor(() => expect(getSession()).toBeNull());
     expect(screen.getByRole("link", { name: "Sign in" })).toBeInTheDocument();
   });
 
-  it("is closed to accounts that are not admins", () => {
+  it("is closed to accounts that are not admins", async () => {
     setSession(authResponse());
     const adminUsers = vi.spyOn(api, "adminUsers");
-    renderAt("/admin");
+    await renderAt("/admin");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Admins only");
     expect(adminUsers).not.toHaveBeenCalled();
   });
@@ -212,9 +293,13 @@ describe("admin page", () => {
     setSession(admin);
     vi.spyOn(api, "adminUsers").mockResolvedValue(listing);
     const update = vi.spyOn(api, "adminUpdateUser").mockResolvedValue(listing.users[1]!);
-    renderAt("/admin");
+    await renderAt("/admin");
     expect(await screen.findByRole("rowheader", { name: /bob/ })).toBeInTheDocument();
     expect(screen.getByText("used up")).toBeInTheDocument();
+    // No default budget: an account without a limit an admin set says so, not a number.
+    const alice = screen.getByRole("rowheader", { name: /alice/ }).closest("tr")!;
+    expect(within(alice).getByText("No limit")).toBeInTheDocument();
+    expect(screen.getByText("An account has no token limit unless you set one here. Enter a number of tokens to set a limit; leave it empty for no limit.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Disable alice" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Disable bob" }));
     await waitFor(() => expect(update).toHaveBeenCalledWith("usr_2", { disabled: true }, admin.session_token));
@@ -230,9 +315,11 @@ describe("admin page", () => {
     await waitFor(() => expect(update).toHaveBeenCalledWith("usr_2", { token_quota: null }, admin.session_token));
 
     update.mockClear();
-    fireEvent.change(input, { target: { value: "lots" } });
-    fireEvent.submit(input.closest("form")!);
-    expect(await screen.findByText("Whole number, 0, or empty")).toBeInTheDocument();
+    for (const value of ["lots", "0"]) {
+      fireEvent.change(input, { target: { value } });
+      fireEvent.submit(input.closest("form")!);
+      expect(await screen.findByText("A whole number of at least 1, or empty for no limit")).toBeInTheDocument();
+    }
     expect(update).not.toHaveBeenCalled();
   });
 
@@ -241,7 +328,7 @@ describe("admin page", () => {
     vi.spyOn(api, "adminUsers").mockResolvedValue(listing);
     const settle = vi.spyOn(api, "adminSettle").mockResolvedValue(listing.users[1]!);
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-    renderAt("/admin");
+    await renderAt("/admin");
     const bob = (await screen.findByRole("rowheader", { name: /bob/ })).closest("tr")!;
     expect(bob).toHaveTextContent("$60.00");
     expect(bob).toHaveTextContent("5.0 MB");
@@ -258,12 +345,49 @@ describe("admin page", () => {
     await waitFor(() => expect(settle).toHaveBeenCalledWith("usr_2", {}, admin.session_token));
   });
 
+  it("lists the requests that wait, with their facts, and answers one", async () => {
+    setSession(admin);
+    vi.spyOn(api, "adminUsers").mockResolvedValue(listing);
+    const waiting = { approval_id: "apr_1", action: "start" as const, run_id: "run_big", study_id: "s_1", study_title: "Full study", requester: "taran", note: "the smoke passed", state: "pending" as const, requested_at: "2026-12-14T09:00:00Z", usable: false, estimate_tokens: 10_240_000, stops: [] };
+    vi.spyOn(api, "approvals").mockClear().mockResolvedValue({ approvals: [waiting] });
+    const decide = vi.spyOn(api, "decideApproval").mockResolvedValue({ ...waiting, state: "approved", usable: true });
+    await renderAt("/admin");
+    const section = (await screen.findByRole("heading", { name: "Requests" })).closest("section")!;
+    const item = await within(section).findByText("the smoke passed");
+    const facts = item.closest("li")!;
+    expect(facts).toHaveTextContent("taran");
+    expect(facts).toHaveTextContent("10,240,000 generated tokens");
+    expect(within(facts).getByRole("link", { name: "run_big" })).toHaveAttribute("href", "/runs/run_big");
+    fireEvent.change(within(facts).getByLabelText("Your answer to taran"), { target: { value: " go ahead " } });
+    fireEvent.click(within(facts).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(decide).toHaveBeenCalledWith("apr_1", { decision: "approve", note: "go ahead" }, admin.session_token));
+    expect(await screen.findByRole("link", { name: /Requests/ })).toHaveAttribute("href", "/admin#requests");
+  });
+
+  it("asks for the requests again while the page is open, so a new one shows without a reload", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      setSession(admin);
+      vi.spyOn(api, "adminUsers").mockResolvedValue(listing);
+      const waiting = { approval_id: "apr_2", action: "resume" as const, run_id: "run_1", study_id: "s_1", study_title: "Smoke", requester: "taran", note: "the engine is back", state: "pending" as const, requested_at: "2026-12-15T09:00:00Z", usable: false, estimate_tokens: null, stops: [] };
+      const asked = vi.spyOn(api, "approvals").mockClear().mockResolvedValue({ approvals: [] });
+      await renderAt("/admin");
+      const section = (await screen.findByRole("heading", { name: "Requests" })).closest("section")!;
+      expect(await within(section).findByText("No request is waiting.")).toBeInTheDocument();
+      asked.mockResolvedValue({ approvals: [waiting] });
+      await vi.advanceTimersByTimeAsync(REQUESTS_REFRESH_MS);
+      expect(await within(section).findByText("the engine is back")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("signs out when an admin change is rejected as unauthenticated", async () => {
     setSession(admin);
     vi.spyOn(api, "me").mockResolvedValue(admin.user);
     vi.spyOn(api, "adminUsers").mockResolvedValue(listing);
     vi.spyOn(api, "adminUpdateUser").mockRejectedValue(new ApiError("session is invalid or has expired; sign in again", 401));
-    renderAt("/admin");
+    await renderAt("/admin");
     fireEvent.click(await screen.findByRole("button", { name: "Disable bob" }));
     await waitFor(() => expect(getSession()).toBeNull());
   });

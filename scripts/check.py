@@ -12,13 +12,20 @@ fails the gate. ``schemas`` runs ``scripts/export_schemas.py --check``
 ``scripts/gen_design_fixtures.py --check`` (the vectors the web app's power and
 design code is checked against equal what the backend computes, and so does
 the golden pre-registration of the designed Study 1,
-``backend/tests/fixtures/prereg/golden_designed.md``).
+``backend/tests/fixtures/prereg/golden_designed.md``) and
+``scripts/gen_checks_fixture.py --check`` (the stops and health summaries the
+web tests read equal what the backend writes).
+
+A row that cannot run on this machine (``web`` without pnpm) is skipped with
+its reason, and a skipped row fails the gate unless ``--allow-skipped`` is
+given.
 
 Usage::
 
     python scripts/check.py                 # run everything
     python scripts/check.py --only lint,types
     python scripts/check.py --list
+    python scripts/check.py --allow-skipped # a machine without pnpm
 """
 
 from __future__ import annotations
@@ -46,13 +53,6 @@ class Check:
     shell: bool = False
 
 
-def _needs_script(rel: str) -> Callable[[], str | None]:
-    def probe() -> str | None:
-        return None if (REPO_ROOT / rel).is_file() else f"{rel} does not exist yet"
-
-    return probe
-
-
 def _needs_pnpm() -> str | None:
     return None if shutil.which("pnpm") else "pnpm not on PATH (install pnpm 10 / enable corepack)"
 
@@ -71,20 +71,17 @@ CHECKS: tuple[Check, ...] = (
         ),
     ),
     Check("security", ((PY, "-m", "bandit", "-c", "pyproject.toml", "-r", "backend/src", "-q"),)),
-    Check("tests", ((PY, "-m", "pytest"),)),
+    # One process per core, a test file on one process (shared module fixtures stay together).
+    Check("tests", ((PY, "-m", "pytest", "-n", "auto", "--dist", "loadfile"),)),
     Check(
         "schemas",
         (
             (PY, "scripts/export_schemas.py", "--check"),
             (PY, "scripts/gen_design_fixtures.py", "--check"),
+            (PY, "scripts/gen_checks_fixture.py", "--check"),
         ),
-        skip_unless=_needs_script("scripts/export_schemas.py"),
     ),
-    Check(
-        "evals-doc",
-        ((PY, "scripts/gen_evals_doc.py", "--check"),),
-        skip_unless=_needs_script("scripts/gen_evals_doc.py"),
-    ),
+    Check("evals-doc", ((PY, "scripts/gen_evals_doc.py", "--check"),)),
     Check(
         "web",
         (
@@ -137,6 +134,14 @@ def main(argv: list[str] | None = None) -> int:
         help=f"Comma-separated subset of checks (default: all). Available: {', '.join(BY_NAME)}",
     )
     parser.add_argument("--list", action="store_true", help="List available checks and exit.")
+    parser.add_argument(
+        "--allow-skipped",
+        action="store_true",
+        help=(
+            "Exit 0 although a selected row was skipped (a machine without pnpm). "
+            "Without it a skipped row fails the gate. CI never passes it."
+        ),
+    )
     args = parser.parse_args(argv)
 
     if args.list:
@@ -162,6 +167,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"SKIPPED: {', '.join(skipped)}")
     if failed:
         print(f"FAILED: {', '.join(failed)}")
+        return 1
+    if skipped and not args.allow_skipped:
+        print("A skipped row is not a green gate: install what it needs, or pass --allow-skipped.")
         return 1
     print(f"OK: {', '.join(n for n in selected if n not in skipped)}")
     return 0

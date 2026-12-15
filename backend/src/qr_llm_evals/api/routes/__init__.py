@@ -7,6 +7,7 @@ from fastapi import APIRouter
 from qr_llm_evals.api.routes import (
     admin,
     analysis,
+    approvals,
     auth,
     cards,
     config_parse,
@@ -35,6 +36,7 @@ ROUTERS: tuple[APIRouter, ...] = (
     readiness.router,
     judge.router,
     runs.router,
+    approvals.router,
     analysis.router,
     sessions.router,
     events.router,

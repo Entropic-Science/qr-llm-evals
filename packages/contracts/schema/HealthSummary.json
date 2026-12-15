@@ -11,7 +11,9 @@
             "flag_share",
             "run_not_complete",
             "open_halt",
-            "reader_versions"
+            "reader_versions",
+            "unreadable_lines",
+            "engine_preemptions"
           ],
           "title": "Kind",
           "type": "string"
@@ -237,6 +239,49 @@
           },
           "title": "Judgements",
           "type": "object"
+        },
+        "set_aside": {
+          "default": 0,
+          "description": "Completed replies the fallback rule set aside: more than its share of their tokens were not drawn from the arm's entropy source. They are kept in files of their own and are in no analysis.",
+          "minimum": 0,
+          "title": "Set Aside",
+          "type": "integer"
+        },
+        "generated_again": {
+          "default": 0,
+          "description": "Samples whose reply was generated in place of one that was set aside (the reply's `attempt` is above 1).",
+          "minimum": 0,
+          "title": "Generated Again",
+          "type": "integer"
+        },
+        "fallback_kept": {
+          "default": 0,
+          "description": "Completed samples whose reply has fallback tokens at or below the rule's share. They stay in the analysis, are never labelled quantum, and the analysis has a table without them.",
+          "minimum": 0,
+          "title": "Fallback Kept",
+          "type": "integer"
+        },
+        "max_fallback_share": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The largest fallback share among the replies counted in `fallback_kept`; empty when there is none.",
+          "title": "Max Fallback Share"
+        },
+        "resumed": {
+          "default": 0,
+          "description": "Completed samples whose reply the engine preempted and added again (a resume row in its token log: the KV cache ran out). Counted, never a rule: they stay in the analysis.",
+          "minimum": 0,
+          "title": "Resumed",
+          "type": "integer"
         }
       },
       "required": [
@@ -326,7 +371,11 @@
             "judge_rejected",
             "judge_unusable",
             "nothing_judged",
-            "judge_phase_error"
+            "judge_phase_error",
+            "generation_error",
+            "engine_unreachable",
+            "no_progress",
+            "disk_low"
           ],
           "title": "Rule",
           "type": "string"
@@ -445,7 +494,6 @@
         {
           "enum": [
             "created",
-            "ready",
             "running",
             "paused",
             "needs_keys",

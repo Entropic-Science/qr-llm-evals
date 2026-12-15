@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +17,7 @@ import {
   designedPlan,
   notConfirmatory,
 } from "../../components/results/decisions-fixture";
+import { ExactJson } from "../../components/results/ExactJson";
 import { PrimaryEndpoint } from "../../components/results/PrimaryEndpoint";
 import { ProvenanceSummary } from "../../components/results/ProvenanceSummary";
 import { HashPanel } from "../../components/results/HashPanel";
@@ -24,9 +26,11 @@ import { ResultsTable } from "../../components/results/ResultsTable";
 import { SUMMARIES } from "../../components/run/checks-fixture";
 import {
   loadAnalysis,
+  TABLE_REQUESTS_AT_ONCE,
   type FrozenPlan,
   type ResultsTableData,
 } from "../../lib/results";
+import { API_BASE } from "../../lib/api";
 import { StudyPage } from "./Study";
 
 const fixtureRoot = resolve(
@@ -615,6 +619,56 @@ describe("a table that is not an endpoint table", () => {
   });
 });
 
+describe("a partial analysis", () => {
+  const note = "Partial analysis: the run is paused and did not complete. Computed from the replies that were stored when the analysis was made. Not a result of the study.";
+  function mockPartial(analyses: string[]) {
+    const mock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/health")) return healthResponse(SUMMARIES.complete);
+      if (url.includes("/index?"))
+        return new Response(
+          JSON.stringify({
+            ...index,
+            manifest: url.includes("/analysis/p_1/")
+              ? { plan_hash: "plan-hash", partial: { run_state: "paused", note, replies_stored: 7, replies_planned: 20 } }
+              : index.manifest,
+          }),
+        );
+      if (url.includes("/tables/")) return new Response(JSON.stringify(primary));
+      return new Response(
+        JSON.stringify({
+          ...study,
+          runs: [{ run_id: "only-run", kind: "full", state: "paused", taints: [] }],
+          analyses: { "only-run": analyses },
+        }),
+      );
+    });
+    vi.stubGlobal("fetch", mock);
+    return mock;
+  }
+
+  it("says above everything that it is not a result, with the run's state and how much of it there was", async () => {
+    mockPartial(["p_1"]);
+    renderPage();
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("Partial analysis. Not a result of the study.")).toBeVisible();
+    await waitFor(() => expect(alert).toHaveTextContent(note));
+    expect(alert).toHaveTextContent("7 of 20 planned replies were stored.");
+    expect(alert).toHaveTextContent("Every table and figure below carries the same label, and no summary is written for it.");
+    expect(screen.getByRole("option", { name: /p_1 \| partial, not a result/ })).toBeInTheDocument();
+  });
+
+  it("lists the result first when the run was completed later, and marks only the partial one", async () => {
+    mockPartial(["a_1", "p_1"]);
+    renderPage();
+    const select = await screen.findByLabelText("Run / analysis");
+    const options = within(select).getAllByRole("option").map((option) => option.textContent);
+    expect(options).toEqual(["full | only-run | a_1", "full | only-run | p_1 | partial, not a result"]);
+    // The result is what is shown; it carries no such label.
+    expect(screen.queryByText("Partial analysis. Not a result of the study.")).toBeNull();
+  });
+});
+
 describe("a designed analysis", () => {
   const tableNames = [
     "decisions",
@@ -766,5 +820,191 @@ describe("a designed analysis", () => {
       expect(screen.queryByText(text)).not.toBeInTheDocument();
     expect(page.container.querySelector(".results-endpoint")).toBeNull();
     expect(page.container.querySelector(".results-stamp")).toBeNull();
+  });
+
+  it("stays a designed analysis, and says which table failed, when the decisions table cannot be loaded", async () => {
+    const served = mockDesigned(designedDecisions);
+    const inner = served.getMockImplementation()!;
+    served.mockImplementation(async (input: RequestInfo | URL) =>
+      String(input).includes("/tables/decisions.json")
+        ? new Response(
+            JSON.stringify({ error: { message: "table is being written" } }),
+            { status: 503 },
+          )
+        : inner(input),
+    );
+    const page = renderPage();
+    const notice = await screen.findByText(
+      /its decisions table could not be loaded/,
+    );
+    expect(notice).toHaveTextContent("No verdict is shown.");
+    const missing = screen
+      .getByRole("heading", { name: "1 of 3 tables could not be loaded" })
+      .closest("section")!;
+    expect(missing).toHaveAttribute("role", "alert");
+    expect(missing).toHaveTextContent("decisions: table is being written");
+    // The tables that did load are shown, as comparison rows and never as a legacy claim.
+    expect(
+      screen.getByRole("table", {
+        name: "experience_claim_rate: all comparisons, uncorrected",
+      }),
+    ).toBeVisible();
+    for (const text of legacyTexts)
+      expect(screen.queryByText(text)).not.toBeInTheDocument();
+    expect(page.container.querySelector(".results-endpoint")).toBeNull();
+  });
+});
+
+describe("tables that fail to load", () => {
+  const names = Array.from({ length: 20 }, (_, at) => `table-${at}`);
+  /** Serves an index of `names`; a table named in `broken` is refused, and the requests under way are counted. */
+  function mockTables(broken: Record<string, number> = {}) {
+    const load = { now: 0, most: 0 };
+    const mock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (/\/api\/runs\/[^/]+\/health$/.test(url))
+        return healthResponse(SUMMARIES.complete);
+      if (url.includes("/index?"))
+        return new Response(JSON.stringify({ ...index, tables: names, figures: [] }));
+      const table = /\/tables\/([^/?]+)\.json/.exec(url)?.[1];
+      if (table === undefined) return new Response(JSON.stringify(study));
+      load.now += 1;
+      load.most = Math.max(load.most, load.now);
+      await new Promise((done) => setTimeout(done, 1));
+      load.now -= 1;
+      const status = broken[table];
+      return status === undefined
+        ? new Response(JSON.stringify({ ...primary, endpoint: table }))
+        : new Response(
+            JSON.stringify({ error: { message: `no ${table} today` } }),
+            { status },
+          );
+    });
+    vi.stubGlobal("fetch", mock);
+    return load;
+  }
+
+  it("loads the other tables, names the failed ones, and keeps the order of the index", async () => {
+    mockTables({ "table-3": 500, "table-17": 404 });
+    const loaded = await loadAnalysis(
+      "demo",
+      "same-id",
+      "full-run",
+      new AbortController().signal,
+    );
+    expect(Object.keys(loaded.loadedTables)).toEqual(
+      names.filter((name) => name !== "table-3" && name !== "table-17"),
+    );
+    expect(loaded.failedTables).toEqual([
+      { name: "table-3", message: "no table-3 today" },
+      { name: "table-17", message: "no table-17 today" },
+    ]);
+  });
+
+  it("asks for a few tables at a time", async () => {
+    const load = mockTables();
+    const loaded = await loadAnalysis(
+      "demo",
+      "same-id",
+      "full-run",
+      new AbortController().signal,
+    );
+    expect(Object.keys(loaded.loadedTables)).toEqual(names);
+    expect(loaded.failedTables).toEqual([]);
+    expect(load.most).toBeGreaterThan(1);
+    expect(load.most).toBeLessThanOrEqual(TABLE_REQUESTS_AT_ONCE);
+  });
+
+  it("gives up as a whole when the page asking has gone", async () => {
+    mockTables();
+    const leaving = new AbortController();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).includes("/index?"))
+          return new Response(JSON.stringify({ ...index, tables: names, figures: [] }));
+        leaving.abort();
+        throw new DOMException("aborted", "AbortError");
+      }),
+    );
+    await expect(
+      loadAnalysis("demo", "same-id", "full-run", leaving.signal),
+    ).rejects.toThrow("aborted");
+  });
+
+  it("shows the results that loaded under a notice that lists what is missing", async () => {
+    mockTables({ "table-3": 500 });
+    renderPage();
+    const heading = await screen.findByRole("heading", {
+      name: "1 of 20 tables could not be loaded",
+    });
+    const notice = heading.closest("section")!;
+    expect(notice).toHaveAttribute("role", "alert");
+    expect(notice).toHaveTextContent("table-3: no table-3 today");
+    expect(notice).toHaveTextContent(
+      "An outcome that is absent below may be in one of these tables, so read nothing from its absence.",
+    );
+    expect(
+      within(notice).getByRole("button", { name: "Load the tables again" }),
+    ).toBeVisible();
+    expect(screen.getAllByText("table-0").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Analysis unavailable")).not.toBeInTheDocument();
+  });
+
+  it("writes the JSON of a table into the page only when it is opened", async () => {
+    render(<ExactJson value={{ rows: [1, 2, 3] }} />);
+    const details = screen.getByText("Exact table JSON").closest("details")!;
+    expect(details.querySelector("pre")).toBeNull();
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    expect(details.querySelector("pre")).toHaveTextContent('"rows"');
+  });
+});
+
+describe("the study's own decision report", () => {
+  const report = {
+    module: "thesis_prompt_or_physics",
+    status: "complete",
+    title: "Prompt or Physics? The study's own decision",
+    summary: "decisions.md",
+    files: ["contrasts.json", "decisions.json", "decisions.md"],
+    figures: ["effects"],
+    partial: null,
+  };
+  function serve(studyReport: unknown, registration: boolean) {
+    const mock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (/\/api\/runs\/[^/]+\/health$/.test(url)) return new Response(JSON.stringify(SUMMARIES.complete));
+      if (url.includes("/index?")) return new Response(JSON.stringify({ ...index, study_report: studyReport }));
+      if (url.includes("/study-report/decisions.md")) return new Response("# Decision\n\n**Verdict: no_effect**\n");
+      if (url.includes("/tables/")) return new Response(JSON.stringify(primary));
+      return new Response(JSON.stringify({ ...study, registration }));
+    });
+    vi.stubGlobal("fetch", mock);
+    return mock;
+  }
+
+  it("is shown under its own heading, after the harness's own outcomes, with its files addressed to the analysed run", async () => {
+    const mock = serve(report, true);
+    renderPage();
+    const section = await screen.findByRole("region", { name: "Prompt or Physics? The study's own decision" });
+    expect(await within(section).findByText("Verdict: no_effect")).toBeInTheDocument();
+    const base = `${API_BASE}/api/studies/demo/analysis/same-id/study-report`;
+    expect(within(section).getByRole("link", { name: "decisions.json" })).toHaveAttribute("href", `${base}/decisions.json?run_id=pilot-run`);
+    expect(within(section).getByRole("img")).toHaveAttribute("src", `${base}/figures/effects.svg?run_id=pilot-run`);
+    expect(mock.mock.calls.map(([input]) => String(input))).toContain(`${base}/decisions.md?run_id=pilot-run`);
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
+    expect(headings.indexOf("Primary endpoints")).toBeLessThan(headings.indexOf("Prompt or Physics? The study's own decision"));
+    expect(headings.indexOf("Prompt or Physics? The study's own decision")).toBeLessThan(headings.indexOf("Script-generated figures"));
+    // A study with a registration text offers it with the other downloads.
+    expect(screen.getByRole("link", { name: /^Registration text: the hashes of the frozen study/ })).toHaveAttribute("href", `${API_BASE}/api/studies/demo/registration.md`);
+  });
+
+  it("is absent for a study without a decision module, and so is the registration text", async () => {
+    serve(null, false);
+    renderPage();
+    await screen.findByRole("heading", { name: "Primary endpoints" });
+    expect(screen.queryByText(/The study's own decision/)).toBeNull();
+    expect(screen.queryByRole("link", { name: /^Registration text/ })).toBeNull();
   });
 });

@@ -25,6 +25,7 @@ from qr_llm_evals.api.registry import LiveRun, RunRegistry, mark_orphans
 from qr_llm_evals.api.session_runtime import SessionDispatch
 from qr_llm_evals.cards import load_cards
 from qr_llm_evals.cards import result_checks as rc
+from qr_llm_evals.client.anthropic_judge import RetryPolicy
 from qr_llm_evals.keys.secrets import SecretBag
 from qr_llm_evals.models.envelope import SampleContext
 from qr_llm_evals.runner import (
@@ -38,7 +39,7 @@ from qr_llm_evals.runner.judge_phase import PREFLIGHT_USER, judge_preflight
 from qr_llm_evals.store import Run, RunStore
 from qr_llm_evals.store.schema import Halt
 from stub_engine import PREFLIGHT_USER as STUB_PREFLIGHT_USER
-from stub_engine import JudgeSay, Reply, StubEngine, StubJudge
+from stub_engine import JudgeSay, Reply, StubEngine, StubJudge, ref_of
 
 MARK = "UPSTREAM-TEXT-THAT-MUST-NOT-LEAK"
 
@@ -163,7 +164,7 @@ def test_one_dead_arm_among_five_is_seen(tmp_path: Path) -> None:
     config, cards = h.study(seeded=4), {h.CARD: h.card()}
     rs = h.run_store(tmp_path, config)
     engine = StubEngine(
-        script=lambda body: _dead(body) if str(body["request_id"]).startswith("qrng/") else None
+        script=lambda body: _dead(body) if ref_of(body).startswith("qrng/") else None
     )
     run = h.orchestrator(rs, config, cards, engine, max_inflight=3).run()
 
@@ -185,9 +186,7 @@ def test_failures_spread_over_the_run_trip_the_share_clause(tmp_path: Path) -> N
     config, cards = h.study(), {h.CARD: h.card()}
     rs = h.run_store(tmp_path, config)
     two_in_three = StubEngine(
-        script=lambda body: (
-            None if str(body["request_id"]).endswith("told_nothing") else _dead(body)
-        )
+        script=lambda body: None if ref_of(body).endswith("told_nothing") else _dead(body)
     )
     run = h.orchestrator(rs, config, cards, two_in_three).run()
     halt = _stopped(run, "generation_errors", scope="run", scope_id=None, phase="generation")
@@ -329,7 +328,7 @@ def test_empty_replies_from_one_arm_only_never_stop_the_run(tmp_path: Path) -> N
     config, cards = h.study(), {h.CARD: h.card(items=3)}
     rs = h.run_store(tmp_path, config)
     one_arm = StubEngine(
-        script=lambda body: _empty(body) if str(body["request_id"]).startswith("qrng/") else None
+        script=lambda body: _empty(body) if ref_of(body).startswith("qrng/") else None
     )
     run = h.orchestrator(rs, config, cards, one_arm).run()
     assert run.state == "complete" and run.halts == []
@@ -410,7 +409,7 @@ def test_one_sample_that_parses_on_the_first_prompt_ends_the_check_for_the_card(
     seen: list[str] = []
 
     def one_parses(sample: dict[str, Any]) -> dict[str, Any]:
-        seen.append(str(sample["sample_ref"]))
+        seen.append(f"{sample['prompt_id']}/{sample['epoch']}/{sample['told']}")
         return {"answer_value": 1.0, "answer_valid": 1} if len(seen) == 12 else _unparsed(sample)
 
     h.with_task(orch, cards[h.CARD], score=one_parses)
@@ -602,9 +601,7 @@ def test_replies_the_provider_ended_for_its_own_reason_are_not_missing_samples(
     orch = h.orchestrator(rs, config, cards, StubEngine())
     refs = [job.sample_ref for job in orch.plan_arm(config.arms[0])]
     filtered = set(refs[::3])
-    engine = StubEngine(
-        script=lambda body: _filtered(body) if str(body["request_id"]) in filtered else None
-    )
+    engine = StubEngine(script=lambda body: _filtered(body) if ref_of(body) in filtered else None)
     judge = StubJudge()
     run = h.orchestrator(rs, config, cards, engine, judge=judge).run()
 
@@ -628,7 +625,7 @@ def test_failed_generations_beside_such_replies_are_still_missing_samples(tmp_pa
     filtered, dead = {refs[1], refs[6]}, {refs[0], refs[4], refs[8]}
 
     def script(body: dict[str, Any]) -> Reply | None:
-        ref = str(body["request_id"])
+        ref = ref_of(body)
         return _filtered(body) if ref in filtered else _dead(body) if ref in dead else None
 
     run = h.orchestrator(rs, config, cards, StubEngine(script=script)).run()
@@ -641,7 +638,8 @@ def test_failed_generations_beside_such_replies_are_still_missing_samples(tmp_pa
 # ── the judge: preflight and judge_rejected ──────────────────────────────────
 
 
-@pytest.mark.parametrize("status", [400, 401, 403, 404])
+# 401 stands for the statuses refused in every phase; 400 is refused at the preflight only.
+@pytest.mark.parametrize("status", [400, 401])
 def test_a_judge_that_refuses_the_request_before_the_first_generation_stops_the_run(
     tmp_path: Path, status: int
 ) -> None:
@@ -900,7 +898,8 @@ def test_judgements_without_a_reply_stop_the_run_once_at_the_end_of_judging(
 
     failing_again = StubJudge(script=_BySample(lambda n: JudgeSay(status=500)))
     resumed, _ = _resume(rs, config, cards, judge=failing_again)
-    assert len(failing_again.calls) == 3 * 3, "only the three without a reply, with retries"
+    attempts = 1 + RetryPolicy().max_retries
+    assert len(failing_again.calls) == 3 * attempts, "only the three without a reply"
     assert resumed.state == "complete" and len(resumed.halts) == 1
     assert sum(1 for row in _judged(rs).values() if row.status == "failed") == 3
 
@@ -969,18 +968,29 @@ def test_a_stop_reaches_the_inspect_bridge_as_an_error_that_closes_its_child(
         orch.dispatch_inspect(config.arms[0], card, ctx, [{"role": "user", "content": "hi"}])
 
 
-def test_an_inspect_failure_that_is_not_about_a_sample_still_aborts(tmp_path: Path) -> None:
+def test_an_error_while_generating_pauses_the_run_and_a_resume_finishes_it(tmp_path: Path) -> None:
+    """An error the harness did not expect is a stop (``generation_error``), not the end (A2-003)."""
     card = _inspect_card()
     config, cards = h.study(card.id), {card.id: card}
     rs = h.run_store(tmp_path, config)
 
     def broken(runner: Any, arm: Any, selected: Any) -> None:
-        raise RuntimeError("the child could not start")
+        raise RuntimeError("the child could not start: a message that is never stored")
 
-    orch = h.orchestrator(rs, config, cards, StubEngine(), inspect_executor=broken)
-    with pytest.raises(RuntimeError, match="could not start"):
-        orch.run()
-    assert rs.read_run().state == "aborted" and rs.read_run().halts == []
+    run = h.orchestrator(rs, config, cards, StubEngine(), inspect_executor=broken).run()
+    assert run.state == "paused" == rs.read_run().state
+    (halt,) = run.halts
+    assert (halt.rule, halt.phase, halt.causes) == (
+        "generation_error",
+        "generation",
+        {"RuntimeError": 1},
+    )
+    assert "never stored" not in h.run_text(rs)
+
+    again = h.orchestrator(
+        h.reopen(rs), config, cards, StubEngine(), inspect_executor=_inspect_executor
+    )
+    assert again.run().state == "complete"
 
 
 # ── mechanics of a stop ──────────────────────────────────────────────────────
@@ -1115,17 +1125,46 @@ def test_checks_version_is_set_at_the_first_start_only(tmp_path: Path) -> None:
     assert fresh.read_run().checks_version is None
     first = h.orchestrator(fresh, config, cards, StubEngine()).run()
     assert first.checks_version == rc.CHECKS_VERSION
-    assert rc.CHECKS_VERSION == 2
     again = h.orchestrator(h.reopen(fresh), config, cards, StubEngine()).run()
     assert again.checks_version == rc.CHECKS_VERSION
 
     # A run that was started before result checks existed keeps none when it is resumed,
-    # so its summary can say that its earlier samples were never looked at.
+    # so its summary can say that its earlier samples were never looked at. Such a run
+    # holds replies and records no version.
     old = h.run_store(tmp_path / "old", config)
-    old.write_run(old.read_run().model_copy(update={"state": "paused"}))
+    h.orchestrator(old, config, cards, StubEngine()).run()
+    old.write_run(
+        old.read_run().model_copy(
+            update={
+                "state": "paused",
+                "checks_version": None,
+                "schedule_version": None,
+                "sittings": [],
+            }
+        )
+    )
     resumed = h.orchestrator(h.reopen(old), config, cards, StubEngine()).run()
     assert resumed.state == "complete" and resumed.checks_version is None
+    assert resumed.schedule_version is None
     assert "checks_version" not in old.run_dir.run_json.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("state", ["paused", "needs_keys", "running"])
+def test_a_run_that_never_started_is_a_first_start_whatever_its_state_says(
+    tmp_path: Path, state: str
+) -> None:
+    """A backend that restarts between launch and start renames the state (audit D-07).
+
+    The run holds no reply and records no version, so its first start is still
+    to come: it gets the schedule and the checks, not the loops of an old run.
+    """
+    config, cards = h.study(seeded=1), {h.CARD: h.card(judged=False)}
+    rs = h.run_store(tmp_path, config)
+    rs.write_run(rs.read_run().model_copy(update={"state": state}))
+    run = h.orchestrator(h.reopen(rs), config, cards, StubEngine()).run()
+    assert run.state == "complete"
+    assert run.checks_version == rc.CHECKS_VERSION
+    assert run.schedule_version == 2 and len(run.sittings) == 1
 
 
 # ── the registry: what the host's Resume does ────────────────────────────────
@@ -1194,9 +1233,17 @@ def test_resume_is_refused_while_samples_in_flight_are_still_finishing(tmp_path:
     """Between the halt and the end of the run thread a resume would do nothing at all."""
     config, cards = h.study(), {h.CARD: h.card()}
     rs = h.run_store(tmp_path, config)
+    # The seeded reply is held open until the test lets it go, so the window between the
+    # stop and the end of the run thread is closed by the test and not by the clock.
+    release = threading.Event()
+
+    def hold(body: dict[str, Any]) -> None:
+        if not ref_of(body).startswith("qrng/"):
+            assert release.wait(30), "the test never released the seeded reply"
+
     slow = StubEngine(
-        chunk_delay_s=0.2,
-        script=lambda body: _dead(body) if str(body["request_id"]).startswith("qrng/") else None,
+        on_request=hold,
+        script=lambda body: _dead(body) if ref_of(body).startswith("qrng/") else None,
     )
     live = _live(rs)
     live.start(_factory(config, cards, slow, max_inflight=2))
@@ -1204,6 +1251,7 @@ def test_resume_is_refused_while_samples_in_flight_are_still_finishing(tmp_path:
     assert live.thread_alive and live.read().state == "running"
     with pytest.raises(RunControlError, match="still finishing"):
         live.resume(_factory(config, cards, StubEngine()))
+    release.set()
     live.join(30)
     assert live.read().state == "paused"
     assert h.finishes(rs, config)["stop"] >= 1, "the sample in flight finished and was kept"
@@ -1224,7 +1272,7 @@ def test_a_host_resume_of_a_live_run_stamps_nothing_and_builds_nothing(tmp_path:
 
     first = datetime(2026, 9, 14, 13, 0, tzinfo=UTC)
     ticks = iter([first] + [datetime(2026, 9, 14, 14, 0, tzinfo=UTC)] * 10_000)
-    engine = StubEngine(chunk_delay_s=0.02)
+    engine = StubEngine()
     engine.on_request = lambda body: live.control.pause() if len(engine.requests) == 2 else None
     live.resume(_factory(config, cards, engine, built=built, clock=lambda: next(ticks)))
     _wait(lambda: len(engine.requests) >= 2 and live.read().state == "paused")
@@ -1274,7 +1322,8 @@ def test_a_run_without_keys_is_resumed_after_a_restart_with_nothing_to_supply(
 
     after = h.reopen(rs)
     assert not any(after.read_run().keys_present.values())
-    assert mark_orphans([after.read_run()], after.write_run) == [rs.run_id]
+    # Paused and without a key: the restart took nothing from it, and nothing is changed.
+    assert mark_orphans([after.read_run()], after.write_run) == []
     live = RunRegistry().adopt(after)
     parked = live.read()
     assert parked.state == "paused" and not parked.needs_keys

@@ -35,9 +35,10 @@ git bundle create evals.bundle main
 scp evals.bundle qr:/tmp/evals.bundle
 # On the box, first time:
 sudo git clone -b main /tmp/evals.bundle /srv/qr-llm-evals
-# On the box, every later update:
-sudo git -C /srv/qr-llm-evals pull --ff-only /tmp/evals.bundle main
 ```
+
+   Every later update is carried the same way by `scripts/release.sh`, which
+   you run on your own machine (section 3, "Later releases").
 
 Use a root-owned, reviewed checkout when executing deployment as root; do not
 allow an untrusted user to replace the scripts between review and execution.
@@ -101,7 +102,12 @@ HTTPS to `huggingface.co`, `raw.githubusercontent.com` and
 download five times, and stores a file only when its size and SHA-256 are the
 catalogue's. Name ids to fetch some assets only (`fetch aime2026 xstest`);
 `list` prints every id with its state. The dataset files come to 161 MB and the
-three checkpoints to 2.4 GB. Fetching a checkpoint uses `huggingface_hub` and
+three checkpoints to 2.4 GB: a checkpoint is stored in the one format the
+harness loads (PyTorch, `model.safetensors` where the repository has it), not
+in the ONNX, OpenVINO, TensorFlow and Flax copies the repositories also
+publish. A store filled by a release before 12 December 2026 holds those
+copies too, 8.4 GB in all; nothing reads them, and `verify` still expects the
+files it recorded then. Fetching a checkpoint uses `huggingface_hub` and
 fetching the four NLTK resources uses `nltk`; both are in the release's
 environment (`requirements-metrics.lock`, `requirements-ifbench.lock`).
 
@@ -131,8 +137,9 @@ the group phase of a run computes; so do the diversity outcomes of
 `creative_diversity`, `semantic_entropy_sqa` and `self_referential_probe`.
 Without them the replies are stored and scored one by one, and those
 outcomes have no value. After the pieces are installed, run
-`python -m qr_llm_evals.runner.groups <run_id>` as the service user on a complete run: it
-computes the groups that are still open and nothing else.
+`python -m qr_llm_evals.runner.groups <run_id>` as the service user on a run that is
+complete, paused, waiting for its keys or aborted: it computes the groups that are still open and have all
+their replies, and nothing else.
 
 Three evals come as a pair of cards, because they ask the model twice and the
 runner sends one request per sample. The first card writes the replies the
@@ -261,10 +268,17 @@ sudoedit /etc/qr-llm-evals/qr-llm-evals.env
 Systemd reads the root-only environment file before changing user. Keep
 `QR_EVALS_BIND_HOST=127.0.0.1`, port `8830`, production-only CORS origin, and the
 default data root; custom state paths also require sandbox/drop-in changes.
-Keep `QR_EVALS_MAX_INFLIGHT=3` with the shared engine's four-sequence capacity
-(one slot reserved for other users), unless its operator explicitly revises the
-allocation. A replay profile with one sequence needs the harness cap reduced
-to one. `QR_EVALS_TIER2_REPLAY_ACTIVE=1` is an operator declaration, not a switch
+Set `QR_EVALS_MAX_INFLIGHT=12` and `QR_EVALS_PRIORITY=100` with the shared
+engine's sixteen sequences (`SHARED_MAX_NUM_SEQS=16`): the study's twelve
+streams and four slots for people, whose requests go first in the engine's
+queue (lower priority is sooner; the chat sends -100). A replay profile with one sequence needs the harness cap reduced
+to one. A run sends its replies in two lines, the quantum arms in one and
+every other arm in the other: at most half of the cap, rounded down, are
+quantum replies and the rest pseudo-random replies, whatever the number of
+arms on each side. So a study with a quantum arm needs a cap of 2 or more,
+and a run is not started under a cap below it. The engine's own limit
+(`--max-num-seqs`) has to carry the cap.
+`QR_EVALS_TIER2_REPLAY_ACTIVE=1` is an operator declaration, not a switch
 that configures the engine; readiness must still verify replay.
 
 ### Accounts, quotas, and the first admin
@@ -275,17 +289,19 @@ and one linked api.entropic.science key; the account is created at
 and the token-usage ledger live in `/var/lib/qr-llm-evals/accounts.sqlite`,
 which the service creates on first start.
 
-Three settings in `/etc/qr-llm-evals/qr-llm-evals.env` control this:
+Two settings in `/etc/qr-llm-evals/qr-llm-evals.env` control this:
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `QR_EVALS_SIGNUP_ENABLED` | `1` | `0` closes registration; existing accounts still sign in. |
-| `QR_EVALS_DEFAULT_TOKEN_QUOTA` | `2000000` | Lifetime budget of qr-server generation tokens per account. `0` is unlimited. |
 | `QR_EVALS_ALLOW_KEY_LAUNCH` | `0` | `1` lets a bare `qrk_` key launch without an account. Those runs are not metered and bypass quotas, so keep it `0` in production. |
 
-The default quota is the operator's choice. The template ships `2000000`; a
-deployment that should not limit anyone sets `0` and gives individual accounts
-a limit later from the admin page.
+There is no default token budget: an account has no limit until an admin
+sets one for it, on the admin page or with `set-quota` below. "No limit" is
+its own value (empty on the page, `none` on the command line), not a large
+number; a limit is a whole number of tokens, at least 1. (Before December 2026
+a default of 2,000,000 applied to every account and `0` meant unlimited; the
+database migration turns a stored `0` into no limit.)
 
 Each person needs their own api.entropic.science key before they can sign up,
 because one key links to one account. Keys are issued with qr-llm-api's tool,
@@ -318,7 +334,7 @@ secret, except `reset-password`, which prompts for the new one:
 
 ```bash
 ... -m qr_llm_evals.accounts.cli list
-... -m qr_llm_evals.accounts.cli set-quota <username> 5000000   # or 0, or default
+... -m qr_llm_evals.accounts.cli set-quota <username> 5000000   # or none: no limit
 ... -m qr_llm_evals.accounts.cli disable <username>             # also signs them out
 ... -m qr_llm_evals.accounts.cli enable <username>
 ... -m qr_llm_evals.accounts.cli reset-password <username>
@@ -336,6 +352,31 @@ them. A judge or narrative model that is itself served by the engine does
 count. An account with nothing left cannot launch or resume, and a run in
 progress is paused when the budget reaches zero; raise the quota and the host
 can resume it. The quota does not reset on a schedule.
+
+### What needs an admin's approval
+
+Some actions on a run need an admin's approval, which the user asks for on the
+run page and an admin gives on the admin page ("Requests"). The backend
+enforces it (`api/approvals.py`); an admin's own actions need none.
+
+| Action | Needs an approval |
+|---|---|
+| Start a run whose study is estimated above 5,000,000 generated tokens on the engine (`PILOT_FREE_TOKENS`), whatever its kind | yes; the approval is bound to the frozen study (its config hash) and the account, holds 72 hours and covers that study's later starts |
+| Resume a run that a check or the watchdog stopped (an open halt) | yes, each time; a new stop needs a new request |
+| Abort a run, withdraw a run from its study | yes, each time |
+| Pause; resume after the user's own pause, a restart or a key; a start at or below the free size (a pilot, the smoke) | no |
+
+What is gated is the start, not the launch: the user freezes the study and can
+publish its pre-registration before asking. An approval never acts: the user
+presses Start, Resume, Abort or Withdraw afterwards, and a start or a resume
+still makes its readiness check. A request is mailed to `QR_EVALS_ADMIN_EMAIL`
+and to every admin account that gave an address, and the answer to the user,
+when the server sends mail; without mail the pages alone carry it.
+
+Quarantine, accounts, quotas, box settings and deploys stay with admins and
+operators and cannot be requested: accounts and quotas are on the admin page,
+quarantine (`store.quarantine`) and box settings are commands on the box, and
+deploys are the operator's scripts.
 
 What an account owes: the same engine tokens are priced, by default at $20
 per million input and $80 per million output tokens for a quantum arm, and
@@ -421,21 +462,74 @@ The script archives a committed ref into a new root-owned release, builds a
 fresh venv using hashed runtime pins, runs `pip check`, and performs preflight
 as `qr-llm-evals` with the real environment and filesystem restrictions **before
 switching or restarting**. `release.env` fixes the commit and Python source
-path; it contains no keys. Systemd repeats preflight at every start. A nonzero
-preflight, including an engine warning, refuses activation. Following the
+path; it contains no keys. In a deploy a nonzero preflight, including an engine
+warning, refuses activation. Following the
 atomic switch, health must report `status=ok`, the **exact target commit**, and
 `engine.reachable=true`; failure restores/restarts the previous release. On
 first-install failure there is no previous service: the failed one is stopped
 and its release retained. Read the journal; do not repeatedly restart blindly.
 
+Systemd repeats the preflight at every start of the unit, with one
+difference: there an engine that does not answer is a warning and the service
+starts. After a reboot the engine loads for minutes, and the API serves the
+registry meanwhile; `GET /api/health` says `degraded` and a run fails its
+readiness check until the engine answers. A fatal check (the environment, the
+data folder, the keys file, the registry) still refuses the start. A start
+that is refused is tried again without a limit, first after 5 seconds and
+then at longer intervals up to 5 minutes, so the service comes up by itself
+once the cause is gone. The box watchdog reports the service while it is down.
+
+**While the backend is working on a run.** A restart cuts the replies that
+are being generated and takes the keys the run was given with it. So
+`scripts/deploy.sh` and `scripts/rollback.sh` refuse while a run is in the
+state `running` or `analysing`, and name the run. The deploy looks twice:
+before it builds the release, and again just before it switches. Pause the
+run on its page, wait until the page says paused (the replies in flight
+finish first, which can take as long as the longest reply), and repeat. After
+the deploy the host resumes the run and enters its keys again. To restart
+under a run anyway, add `--force`:
+
+```bash
+sudo bash scripts/deploy.sh --force HEAD
+```
+
+What happens to the run then is in section 6, "When the backend stops during
+a run": the replies in flight get a minute to finish, what is left is cut and
+generated again after the resume.
+
+**A release with other result checks.** A paused run of a study with a design
+or a conditioning block is not resumed under another version of the result
+checks (`CHECKS_VERSION`): its pre-registration states the checks it started
+under, and its replies would be read by two readers. So just before the
+switch the deploy asks the new release (`preflight --checks`) and refuses
+while such a run is unfinished, naming it. Let the run finish on the release
+that started it, or, when it is to be given up and started again as a new
+run, deploy anyway with `--allow-checks-change` (also an option of
+`scripts/release.sh` and `scripts/rollback.sh`).
+To see beforehand whether a deploy would be refused, without changing
+anything:
+
+```bash
+sudo bash scripts/deploy.sh --check
+```
+
+It makes the same refusals (a dirty checkout, a missing unit link, a run that
+is worked on, a failing preflight of the current release), creates no release
+and restarts nothing.
+
 At its end the script prints what the evals of the registry need on the box
 and do not find, one `[WARN] cards:` line per piece: a dataset file that
 `assets fetch` has not stored, an optional package, the sandbox service. These
-lines never fail a deploy. Print them again at any time:
+lines never fail a deploy. Print them again at any time, as the service user
+and with the service's environment file, so that the asset store that is
+looked at is the one the service reads:
 
 ```bash
-cd /opt/qr-llm-evals/current
-sudo env PYTHONPATH=backend/src .venv/bin/python -m qr_llm_evals.preflight --cards
+sudo systemd-run --quiet --wait --pipe --collect \
+  -p User=qr-llm-evals -p Group=qr-llm-evals \
+  -p EnvironmentFile=/etc/qr-llm-evals/qr-llm-evals.env \
+  -p EnvironmentFile=/opt/qr-llm-evals/current/release.env \
+  /opt/qr-llm-evals/current/.venv/bin/python -m qr_llm_evals.preflight --cards
 ```
 
 The same list, for the evals of one study, is part of the readiness check, so
@@ -443,19 +537,34 @@ the launch dialog and `thesis_launch.py` show it before a run is created.
 
 ### The acceptance run
 
-`studies/registry_canary.yaml` is a study that takes every eval of the
-registry at two prompts and the lowest k its outcomes allow, on three arms
-(the quantum arm and two seeds). It is generated from the registry
-(`python scripts/gen_registry_canary.py`) and leaves out only
-`self_reported_coincidence`, which needs a supervised session. Run it as a
-pilot after a deploy that changed an eval, a scorer, the asset store or an
-optional package. It is small in prompts and not in tokens: the three evals
-with long reasoning (`aime2026`, `gpqa_diamond`, `livecodebench`) make up most
-of its estimate of about 580,000 generated tokens per arm, which the planner
-puts at seven to nine hours of GPU time for the three arms. Size it first:
+The acceptance run is two studies, generated from the registry
+(`python scripts/gen_registry_canary.py`). Each takes its evals at two prompts
+(one prompt for the seven evals shown on the stub engine to keep every outcome
+at one) and the lowest k their outcomes allow, on two arms: the quantum arm and
+one same-route control. With one arm on each side there are no replicate arms,
+so the analysis has no replicate check; the canary needs none:
+
+- `studies/registry_canary.yaml`: every eval but the three with long
+  reasoning. Run it first.
+- `studies/registry_canary_long.yaml`: `aime2026`, `gpqa_diamond` and
+  `livecodebench`.
+
+They are two because one study runs its evals in the order of the file: in the
+run of 12 December 2026 `aime2026` alone took 1.5 of 2.8 hours, and 26 evals
+had not started when the run was paused. Three evals are in neither file:
+`self_reported_coincidence` and `stream_deviation_windows` need a supervised
+session, and `eval_awareness` needs a gated file that is not on the server. Each
+file names them with the reason.
+
+Run both as pilots after a deploy that changed an eval, a scorer, the asset
+store or an optional package. The planner puts each part at about 0.35 million
+generated tokens over the two arms and about 0.7 hours of generation at twelve
+requests in flight (11.8 tokens a second per stream, the box's measured curve;
+`--max-inflight` gives the figure for another limit), and the main part at
+about 560 judge calls. Size them first:
 
 ```bash
-python studies/thesis_prompt_or_physics/battery/plan_costs.py estimate studies/registry_canary.yaml
+python studies/thesis_prompt_or_physics/battery/plan_costs.py estimate     studies/registry_canary.yaml studies/registry_canary_long.yaml
 ```
 
 When the run is complete and analysed, compare its tables with the register of
@@ -480,17 +589,126 @@ sudo journalctl -u qr-llm-evals.service -n 80 --no-pager
 sudo systemd-analyze verify /etc/systemd/system/qr-llm-evals.service
 ```
 
-Later releases repeat only the update and the deploy. Merge to `main`, bring
-the commit to the box (step 3 of section 1), then:
+### Later releases
+
+The backend and the web app are released together, with one command on your
+own machine. It needs a checkout that can push to GitHub and `ssh qr`:
 
 ```bash
-cd /srv/qr-llm-evals
-sudo git log --oneline -1          # the commit you reviewed
-sudo bash scripts/deploy.sh HEAD
+git fetch origin
+bash scripts/release.sh               # the head of origin/main
+bash scripts/release.sh <commit>      # or any commit that is pushed
 ```
 
-A change that touches only the web app, documentation or tests does not need
-a backend deploy; the web app is deployed by Cloudflare from `main` (section 5).
+`scripts/release.sh` carries the commit to `/srv/qr-llm-evals` as a git
+bundle (the box holds no GitHub credential), checks it out there and runs
+`sudo bash scripts/deploy.sh HEAD` on the box. When the deploy has succeeded
+and the box names the same commit, it pushes that commit to the branch
+`release`, from which Cloudflare builds the web app (section 5). When the
+deploy is refused or fails, the branch stays where it is and the web app
+stays with the backend it was built for. A merge to `main` therefore releases
+nothing by itself.
+
+```bash
+bash scripts/release.sh --dry-run     # print every step, change nothing
+bash scripts/release.sh --force       # restart under a run that is worked on
+bash scripts/release.sh --rollback    # scripts/rollback.sh on the box, then the web app back
+bash scripts/release.sh --web         # only move the web app to the commit the box runs
+```
+
+Use `--web` after a deploy or a rollback that was made by hand on the box.
+Nothing else moves the branch `release`: do not push to it and do not merge
+into it.
+
+By hand, the same release is these steps, the last one on your machine:
+
+```bash
+# On the box, with the commit fetched into /srv/qr-llm-evals:
+cd /srv/qr-llm-evals
+sudo git checkout --detach <commit>
+sudo git log --oneline -1          # the commit you reviewed
+sudo bash scripts/deploy.sh HEAD
+# On your machine:
+bash scripts/release.sh --web
+```
+
+A few files are copied out of a release when they are set up: the backup
+script `infra/qr-llm-evals-backup.py` and its two units, the two sandbox units
+and the two key-permission
+units. A copy does not follow the release, so `scripts/deploy.sh` (and
+`scripts/rollback.sh`) refreshes each one that is installed and differs from
+the release it has just activated, reloads systemd, and restarts a changed
+socket, timer or path unit that is running. It prints a `refreshed` line per
+file. A file you never installed is left absent.
+
+A release is a folder under `/opt/qr-llm-evals/releases` with its own Python
+environment, about 2 GB. A deploy keeps `current`, `previous` and the newest
+five, and removes the older ones; it prints a `removed old release` line for
+each. A release that a process still runs from is kept, whatever its age, so
+an instance started by hand from a release folder is safe. Start such an
+instance from the folder of a release, never through the link `current`: the
+link moves at the next deploy while the instance goes on importing modules.
+No run data is inside a release, and a rollback removes nothing.
+
+A change that touches only documentation or tests needs no release. A change
+to the web app alone is released like any other, so that the web app always
+is the one of the commit the box runs.
+
+### A pilot instance
+
+A pilot instance is a second backend on the box for a trial that must not
+touch the service's accounts and runs: the acceptance canary before a study.
+It runs from one named release folder, on its own port (8831), with its own
+settings and its own data root (and so its own `accounts.sqlite`), and it has
+no public hostname. The owner reaches it from his own machine through an SSH
+port forward and a web app served there, so nothing public is added and the
+judge key he types goes from his browser through the SSH connection into the
+pilot backend's memory only.
+
+**Never let the pilot instance generate while the service generates**, nor
+the other way round: both draw from the same cards ("One generating run at a
+time, and the shared cards", section 6). Before a run starts on either, ask
+both: `python -m qr_llm_evals.preflight --runs` under each one's environment.
+
+1. **On the box, start the instance from a release folder.** Its settings are
+   the service's with the four lines of `infra/qr-llm-evals-pilot.env.example`
+   appended (port 8831, its own data root, the web app's origin on the
+   operator's machine; the later line wins); the unit is a template whose
+   instance name is the release folder (never `current`, which moves at the
+   next deploy), and it has no `[Install]` section, so it never starts by
+   itself:
+
+   ```bash
+   sudo sh -c 'cat /etc/qr-llm-evals/qr-llm-evals.env      /opt/qr-llm-evals/current/infra/qr-llm-evals-pilot.env.example      > /etc/qr-llm-evals/pilot.env'
+   sudo chown root:qr-llm-evals /etc/qr-llm-evals/pilot.env
+   sudo chmod 0640 /etc/qr-llm-evals/pilot.env
+   sudo ln -sf /opt/qr-llm-evals/current/infra/qr-llm-evals-pilot@.service /etc/systemd/system/
+   sudo systemctl daemon-reload
+   ls /opt/qr-llm-evals/releases/              # pick the folder of the commit to try
+   sudo systemctl start qr-llm-evals-pilot@<release folder>.service
+   curl -s localhost:8831/api/health           # names the commit of that folder
+   ```
+
+   The first start creates `accounts.sqlite` in the pilot's data root. Make
+   the owner's account there once, as for the service (section 2): he signs
+   up in step 4, then `make-admin` with
+   `QR_EVALS_DATA_DIR=/var/lib/qr-llm-evals-pilot/data`.
+2. **On the operator's machine, forward the port:**
+   `ssh -N -L 8831:127.0.0.1:8831 qr`.
+3. **On the operator's machine, in a checkout of the commit the pilot runs,
+   serve the web app against the forward:**
+   `VITE_API_BASE=http://localhost:8831 pnpm --filter @qr-evals/web dev`.
+   `bash scripts/pilot-web.sh` does steps 2 and 3 together: it waits until the
+   pilot answers through the forward, prints the state of both, and stops both
+   when either ends or on Ctrl-C (`--dry-run` prints the two commands).
+4. **The owner opens `http://localhost:5173`,** signs in to the pilot
+   instance (or signs up there, then step 1's `make-admin`), loads the study
+   file (for the acceptance canary `studies/registry_canary.yaml`) and types
+   his judge key into the launch dialog himself.
+
+Stop the instance when the trial is over:
+`sudo systemctl stop qr-llm-evals-pilot@<release folder>.service`. Its data
+root stays.
 
 No inbound public firewall rule is needed for 8830 or 8000. Confirm the API
 socket using `ss -ltnp`; do not change the bind address to bypass the tunnel.
@@ -544,9 +762,13 @@ In the dashboard, create the application from the GitHub repository (Workers
 
 - **Project name**: `qr-llm-evals`. It must equal `name` in `.\wrangler.jsonc`,
   or the build refuses to deploy.
+- **Git branch** (the production branch): `release`. See "The production
+  branch" below; a new Worker starts on the repository's default branch,
+  `main`, and must be changed.
 - **Build command**: `pnpm install --frozen-lockfile && pnpm build`.
 - **Deploy command**: `npx wrangler deploy` (the default).
-- **Preview command** (branches other than `main`): `npx wrangler preview`
+- **Preview command** (every other branch, `main` included):
+  `npx wrangler preview`
   (the default). It needs the `previews` block of `.\wrangler.jsonc`, which
   is empty because a preview uses the top-level settings; without the block
   the build of every pull request fails at this step.
@@ -563,6 +785,46 @@ In the dashboard, create the application from the GitHub repository (Workers
   Settings, Domains & Routes, and add the custom domain
   `evals.entropic.science`. This hostname is served by the Worker, not by the
   tunnel.
+
+### The production branch
+
+Cloudflare deploys the public web app from one branch, its production
+branch, at every push to it. That branch is `release`, not `main`. The web
+app and the backend are two halves of one commit: a web app that is newer
+than the backend calls routes the box does not have yet. The box is deployed
+by hand, so a web app that followed `main` ran ahead of it after every merge.
+`scripts/release.sh` pushes to `release` only after the box runs the commit
+(section 3, "Later releases"), and nothing else pushes there.
+
+To set it, once:
+
+1. Create the branch, on your machine. The dashboard offers only branches
+   that exist on GitHub. This points `release` at the commit the box runs,
+   which is the web app that is live, so nothing changes for a visitor:
+
+   ```bash
+   bash scripts/release.sh --web
+   ```
+
+2. In the Cloudflare dashboard, open **Workers & Pages** and select the
+   Worker `qr-llm-evals`.
+3. Open **Settings**, then **Build**.
+4. Under **Branch control**, choose `release` in the branch list in place of
+   `main`, and save.
+5. Leave **Enable Preview Builds** (the builds of non-production branches) as
+   it is. With it on, a push to `main` or to a pull request branch builds a
+   preview on its own `workers.dev` address and leaves
+   `evals.entropic.science` alone.
+
+Do steps 2 to 5 before the next merge to `main`: until then a merge still
+deploys the web app. Cloudflare's documentation does not say whether
+changing the setting starts a build by itself. It makes no difference here,
+because `release` is at the commit that is already served. Check afterwards,
+in the Worker's **Deployments** tab, which commit the active deployment is of.
+
+In GitHub, protect the branch from a push by mistake if you like (Settings,
+Branches, a rule for `release`), but allow force pushes for the people who
+release: a rollback moves the branch backwards.
 
 There is no output-directory field: the directory comes from
 `assets.directory` in `.\wrangler.jsonc` (`apps/web/dist`). A path that is not
@@ -622,8 +884,11 @@ time. Only a problem marked "Blocks launch" stops the pre-registration and
 the launch; a warning does not.
 
 1. **Compare.** The models and sampling presets to compare. Each ticked pair
-   is its own comparison: one quantum arm against the mean of several seeded
-   pseudo-random control runs. Pairs are never pooled. The control runs are
+   is its own comparison: its quantum arms against its seeded pseudo-random
+   control runs, each side taken as the mean of its arms. Pairs are never
+   pooled. The step sets the number of quantum arms of a comparison (1 to 5;
+   every quantum arm draws fresh entropy, so further arms are further runs of
+   the same pipeline). The control runs are
    same-route by default and recommended so (`prng_uniform`: pseudo-random
    bytes the entropy server serves by the quantum arm's own call, with the
    same conditioning, draw size and amplifier, so the two arms differ in the
@@ -670,9 +935,18 @@ the launch; a warning does not.
    starts at its recommended value. Below the choices the step shows what
    they add up to: one card per generated hypothesis with the verdicts it can
    end with, a sample-size table, and, folded, the rules the harness fixes.
-   A study file without a `design` block shows the built-in Study 1 plan
-   here with a "Declare a design" button; until it is pressed the study
-   keeps that plan. Declaring a design adds the design block and changes
+   A study file without a `design` block shows here which plan it is
+   analysed on, with a "Declare a design" button; until it is pressed the
+   study keeps that plan. There are two such plans. A file with neither a
+   `design` nor a `conditioning` block is on the fixed Study 1 plan. A file
+   with a `conditioning` block and no `design` block (the thesis template
+   `studies/thesis_prompt_or_physics/study.yaml` is one) is on the built-in
+   plan: the outcomes and corrections of the Study 1 plan, with all the
+   quantum arms of a comparison tested together against all its controls.
+   For such a file the step, the study map and the load report name the
+   built-in plan and say how many quantum arms and controls it found; it
+   resolves no hypothesis to a verdict and makes no check of replicate arms
+   until a design is declared. Declaring a design adds the design block and changes
    nothing else: prompts, repetitions and arms stay as they are. Where an
    eval's repetitions are then too few for an outcome that decides the
    study, the mark beside them says so and "Use recommended" sets the k that
@@ -771,13 +1045,14 @@ and "Done".
 **Options of the study file that the app does not offer.** A study made in
 the app runs on AES-conditioned entropy: the entropy server encrypts every
 16-byte raw block on its own with AES-128 under a public key and serves the
-first 48 of its 128 bits. The "Entropy conditioning" panel shows the mode as
-a statement, edits the key (32 hexadecimal characters, zeros by default) and
-the bits discarded (64 to 120 in whole bytes, 80 by default; less is
+first 40 of its 128 bits (at the default discard). The "Entropy
+conditioning" panel shows the mode as a statement, edits the key (32
+hexadecimal characters, zeros by default) and
+the bits discarded (64 to 120 in whole bytes, 88 by default; less is
 refused: "Bits discarded must be a whole number of bytes between 64 and 120.
 Serving more than half of each block may compromise the integrity of the
-signal."), and states the draw size (`draw_bytes`, 4,800 bytes a token) and
-the raw bytes it reads (12,800 a token at the defaults). Two options are
+signal."), and states the draw size (`draw_bytes`, 25,600 bytes a token by default) and
+the raw bytes it reads (15,360 a token at the defaults). Two options are
 kept for future experiments and exist in the study file only.
 
 - *Raw conditioning.* The arms that draw from the entropy server sample from
@@ -825,10 +1100,11 @@ kept for future experiments and exist in the study file only.
       entropy: "raw"     # in an AES study; a raw study needs no such line
   ```
 
-  The plan compares each quantum arm with the same-route controls of its
-  path and observer mode (`cards/arm_roles.py`): a raw quantum arm with its
-  keyed `prng_resample` or `prng_markov` arms, and two of one kind on
-  different seeds are its seed-against-seed check. An arm without a seed is
+  The plan compares the quantum arms of a path with the same-route controls
+  of that path and observer mode (`cards/arm_roles.py`): raw quantum arms
+  with their keyed `prng_resample` or `prng_markov` arms. Two controls of
+  one kind on different seeds are replicate arms, and so are two quantum
+  arms; the check of replicate arms compares them. An arm without a seed is
   run and stored, and no comparison of the plan uses it.
   What the box needs for it is under DEP-3 below.
 
@@ -975,12 +1251,18 @@ verdict no outcome can reach), the page reports:
   written into the study file by hand), and a judge that is sent a
   temperature other than 0.
 - **Too few prompts for the control.** An outcome whose eval has fewer
-  prompts than the seed-against-seed control is asked for blocks the launch:
-  "with 8 prompts it is not certain that the seed-against-seed control can
-  fail, so the analysis does not count it as passed and the outcome could
-  only come out invalid. At least 10 prompts are needed." Where an eval has
-  no more prompts, the warning on its sample size names the repetitions (k)
-  that would make them enough.
+  prompts than the check of replicate arms is asked for gets a warning, which
+  does not block: "with 4 prompts it is not certain that the check of
+  replicate arms can fail, so the report marks it as a check that could not
+  have failed. The check decides no verdict. At least 5 prompts are needed
+  for one that can fail."
+- **No replicate arms.** A comparison with one quantum arm and one control
+  seed (a smoke test) has no two arms that should agree, so the check of
+  replicate arms cannot be made, and the report cannot show that arms of
+  one source agree; the verdicts do not depend on that check. The setup says
+  so in a warning and does not block, and the pre-registration states it in
+  its summary. With several quantum arms and one control seed the warning
+  recommends a second seed.
 - **A token-level outcome with no data planned.** A study that decides on
   one of the two token-level tests and selects no eval with a prompt list of
   its own plans no data for that outcome. This blocks the launch; the way
@@ -1019,10 +1301,10 @@ study or adds a run to a registered one. The document of record of a
 registered study is at `/studies/<study_id>/prereg` in the web app and at
 `/api/studies/<study_id>/prereg.md`. A document rendered later can have
 another hash, because a pre-registration prints the readiness report it was
-rendered with. A study with a design block can be launched
-again only from the account that launched it first; anybody else is refused
-and told to change the title or the creation time, which registers the
-design as a study of their own.
+rendered with. A study can be launched again only from the account that
+launched it first, whether it has a design block or not; anybody else is
+refused and told to change the title or the creation time, which registers
+the study as their own.
 
 **The map view.** "Map" in the study bar shows the same study as one
 hand-drawn diagram, read from left to right: the question, the arms, the
@@ -1070,6 +1352,22 @@ the verdicts, with one lane per comparison.
    Save the readiness report and serving versions. Do not assert load invariance
    just because a seed is set. All arms pin `zscore_mean`, zero calibration,
    and prefetch off; they differ only in source/derived seed/optional epsilon.
+   The server makes the check itself and a run goes only by the server's own
+   report: the launch dialog makes the check, shows why a study would be
+   refused, and launches with that report. A study is refused, with the
+   reasons, when its arms do not share one pipeline, when an arm it runs is
+   not available, when an arm draws from the entropy server and the engine's
+   token log is not there (`QR_EVALS_TOKEN_LOG_DIR` unset, or the engine
+   writes none), or when it has a quantum arm and the entropy source is not
+   healthy. A report is good for 30 minutes. **Start** within that time goes
+   by the launch's report; later, and at every **Resume**, the server makes
+   the check again, which takes a few seconds, and refuses with the reasons
+   when it does not pass. The run page shows the refusal; nothing of the run
+   changes, and the same button works once the engine is in order. Every
+   check made for a run is a line of `runs/<run_id>/readiness_log.jsonl`.
+   The report also names the qr-sampler and the entropy server it ran against
+   (`components`); see "The engine's components" below for what makes
+   readiness refuse an arm because of them.
 2. **Pilot**: launch a run of the kind `pilot` with approximately
    **200 prompts** across QRNG supervised, QRNG unsupervised, and PRNG seeds
    **1, 7, 42**; include the epsilon arm only if supported. A pilot runs the
@@ -1129,7 +1427,12 @@ status, the name of an error class), up to three of the samples it counted,
 what Resume recovers after this stop, who can resume, and that Abort is
 final. The live page shows one line with a link to the run page. The same
 record is in `run.json` under `halts` and at
-`GET /api/runs/<run_id>/health`.
+`GET /api/runs/<run_id>/health`. When the server sends mail ("Notices by mail
+and the box watchdog" in section 8), the operator and the account that
+launched the run get one mail for the stop, with the same sentences and the
+link to the run page. The run page lists the notices that were sent for the
+run and says when one could not be sent. A stop is stored and the run pauses
+whether or not a mail goes out.
 
 **What to do, for every stop.**
 
@@ -1154,8 +1457,9 @@ record is in `run.json` under `halts` and at
    after a restart and needs only Resume.
 
 Abort only when the run is not worth finishing. An aborted run cannot be
-resumed, and the server analyses only a complete run. What is stored is
-kept. For a study with a design block an aborted full run still counts as
+resumed. What is stored is kept, and a paused or aborted run can be looked at
+through a partial analysis ("Analysing without a download" below), which is
+labelled as not a result. For a study with a design block an aborted full run still counts as
 the study's first full run, so a full run launched after it is not
 confirmatory.
 
@@ -1181,14 +1485,20 @@ ones in `run.json` and in the health summary.
   `stream_error` taint.
 - **The entropy server is degraded** (`entropy_degraded`). On an arm that
   draws from the entropy server (a quantum arm or a same-route control), ten
-  samples in a row were tainted for an engine fallback or a degraded entropy
-  server, or three samples in a row started while the engine's entropy check
-  reported the source degraded or could not be reached. Check
+  completed replies in a row were tainted for an engine fallback or a degraded
+  entropy server or were set aside for their fallback tokens, or three samples
+  in a row started while the engine's entropy check reported the source
+  degraded or could not be reached, or at least 10% of the arm's last 40
+  completed replies were tainted or set aside that way. The watchdog
+  also stops the run when the entropy check has reported the source degraded
+  for 120 seconds without a break while replies were being generated. Check
   `curl http://127.0.0.1:8000/health/entropy` (`rpc_ok`,
   `currently_degraded`, `fallback_count`), the entropy server and the quantum
   device behind it. The tainted samples are complete: they stay in the run,
   they are excluded from the analysis, and Resume does not generate them
-  again, so the arm has lost them. Resume only once the entropy check is healthy;
+  again, so the arm has lost them. A reply that was set aside is kept in the
+  run's files and is in no analysis; a sample that has no reply in its place
+  yet is generated by Resume. Resume only once the entropy check is healthy;
   otherwise the run stops again after three samples.
 - **Token records are missing** (`tier0_failed`). Ten samples in a row on
   one arm have no usable token records. Check that `QR_TOKEN_LOG_DIR` of the
@@ -1271,37 +1581,206 @@ ones in `run.json` and in the health summary.
   the service log has the message. Every row already written is kept. Resume
   starts the judge phase again. If the same error comes back the run stops
   again, every time.
+- **Generation failed on an error** (`generation_error`). A sample ended on an
+  error the harness did not expect while replies were being generated: a full
+  data disk, a task module that raised on one item, a bug. The tally names the
+  error class, and the service log has the message and the sample. The replies
+  that were under way finish first and everything stored is kept. Fix the
+  cause (make room, deploy a fixed task module), then Resume: every sample
+  without a completed reply is tried again. If the same error comes back the
+  run stops again, every time.
+- **The engine does not answer** (`engine_unreachable`). While replies were
+  being generated, `GET /health` of the engine gave no answer, or an error,
+  for 120 seconds without a break. The tally names the last failure (an HTTP
+  status or an error class). Check `systemctl status qr-sampler-vllm.service`,
+  its journal and `nvidia-smi`. The replies that were under way end as failed
+  generations, some of them only when their own wait runs out, and the run is
+  `paused` after that. Resume once `curl http://127.0.0.1:8000/health`
+  answers: every sample without a completed reply is tried again.
+- **No reply is making progress** (`no_progress`). Replies were being
+  generated and none of them received a token for 300 seconds, not counting
+  up to 1800 seconds of that silence in which requests waited in the engine's
+  queue (people's requests go first, "People first" below). The engine
+  answers its health route and generates nothing: look at its journal, at
+  `nvidia-smi` and at whether another client is using the engine. When the
+  halt says requests waited in the queue for most of the silence, look at who
+  is chatting (`vllm:num_requests_waiting` on `/metrics`). Resume tries every
+  sample without a completed reply again.
+- **The data disk is nearly full** (`disk_low`). The disk that holds
+  `QR_EVALS_DATA_DIR` has less than 10 GiB free. See `df -h` and
+  `GET /api/admin/users` (the disk each account uses). Make room outside the
+  harness: move old bundles and backups to another machine, or grow the
+  disk. Never delete a run folder to make room. Resume goes on with what is
+  left; on a disk that is still nearly full the run stops again at the
+  watchdog's next look. The box watchdog warns at 20 GiB, before a run stops.
 
 A run made before result checks shows no flag counts under "Output health"
 and says so. If it is resumed under the current harness, the stop rules
 apply to it.
 
-### People first: frozen research replies
+### When the backend stops during a run
 
-Every request the harness sends to the engine names its class
-(`qr_request_class`): `research` for an unsupervised sample, `interactive`
-for a sample of a supervised session window. When the engine runs
-qr-sampler's yielding scheduler (`--scheduler-cls ...YieldingScheduler` in
-`QR_SCHEDULER_ARGS` of `/etc/qr-server/qr-server.env`), every research
-reply is held back between two tokens while someone chats with the engine,
-and goes on afterwards. Without the scheduler nothing is frozen and nothing
-here changes.
+A deploy, a restart of the service or a reboot does not abort a run. The
+backend pauses every run first, so no new reply starts, and gives the
+replies that are in flight `QR_EVALS_SHUTDOWN_DRAIN_S` seconds (60 by default)
+to finish. What is still being generated after that is cut and generated
+again later. The run is stored as paused, or as waiting for its keys when it
+held one, because keys live in memory only. On the run page the host supplies
+the key again where asked and presses **Resume**; the server makes a new
+readiness check and the run goes on with the samples that have no completed
+reply. A run that was launched and not yet started is still started with
+**Start** after it has its key again. Only **Abort** on the run page ends a
+run for good. When mail is on, the host and the operator get the notice
+"interrupted by a restart" once the backend is up again, for a run that was
+executing when it stopped.
 
-A frozen reply is waited out. When a stream of the engine has been silent
-for its read timeout, the runner asks `GET /health/entropy`; while
-`research_frozen` is above 0 it keeps waiting. Only when the engine says it
-holds nothing back, or its health route stays unreachable for one more read
-timeout, does the sample end as a `stream_error`. A freeze writes no taint,
-no flag and no stop, and the reply is never sent again. To cap how long a
-reply may stay frozen, set `QR_EVALS_FREEZE_MAX_S` in
-`/etc/qr-llm-evals/qr-llm-evals.env` (seconds; `0`, the default, is no
-limit) and restart `qr-llm-evals`.
+Pause, resume and restart follow one rule: every phase stores each result
+the moment it has it, and a resume asks the stored files what is still to
+do. Generation stores each reply with its token records, score and flags;
+the judge phase one judgement per reply; the group phase one row per group;
+the analysis is computed again from the files. An interruption loses at most
+what was in flight, and a resumed run ends with the files an uninterrupted
+run would have written. A reply that a crash left without its score is
+scored when the run goes on.
 
-The run page lists a frozen sample's freezes ("1 freeze (3.4 s)") in its
-recent activity, and its generation row keeps `freezes: {count, total_ms}`
-(the engine's freeze rows need the token log, DEP-1). The analysis of a
-scheduled run adds `freezes_by_arm` and the sensitivity table
-`headline_without_frozen` (`.\docs\ANALYSIS_PLAN.md`, "Freezes").
+A set that was cut is completed in a second sitting, which the schedule
+report lists. To keep that from happening, pause the run first and wait until
+the run page shows it paused. A deploy and a rollback do not restart under a
+run by themselves: they refuse while a run is `running` or `analysing`,
+unless they are given `--force` (section 3). A restart of the service by
+hand and a reboot ask nobody. Keep `QR_EVALS_SHUTDOWN_DRAIN_S` at least 10 seconds below
+`TimeoutStopSec` of `qr-llm-evals.service` (120) for every run that may be
+generating at once: systemd kills a service that takes longer, and the runs
+it interrupts are then made resumable at the next start.
+
+### One generating run at a time, and the shared cards
+
+The entropy server has two cards, and the quantum replies of a run share
+them: of the limit on requests in flight at most half are quantum replies,
+and the server gives a new reply the card with the fewest active replies and
+keeps it there. Nothing in the harness holds a reply back for a card. What
+keeps the load on the cards to what the draw size was measured for is that
+one run generates at a time and that readiness is not checked beside it.
+
+**One run generates at a time.** `Start` and `Resume` answer `409` while
+another run of the backend is generating, and the message names that run. A
+run is generating while it sends replies to the engine. It is not once it is
+paused and its replies in flight have finished, and not while it is judging
+or computing after its last reply. So to let another run go first, pause the
+one that is generating, wait until the run page shows it paused, and start
+the other; the paused run is resumed when that one has finished generating.
+
+**A readiness check beside a generating run is refused.** Its probes would
+draw from the same cards as the run and measure a busy engine, so the check
+of another study answers `409` with the generating run's id and sends nothing
+to the engine. Make the check when that run is paused or has finished. The
+check that `Start` and `Resume` make for their own run is not affected,
+because that run is at rest and no other run generates.
+
+**What the backend cannot hold back.** Two things draw from the same two
+cards without the backend knowing:
+
+- **A second backend on the machine.** A pilot instance started by hand from
+  a release folder (section 3, "A pilot instance"), with its own port and data
+  root, knows nothing of the service's runs. Never
+  let the pilot instance generate while a study generates on the service, and
+  never the other way round: stop the instance before a study is started, and
+  ask each backend whether it is working on a run (`python -m
+  qr_llm_evals.preflight --runs` with that backend's environment). A run
+  that was generated beside another backend's shared its cards with it. Its
+  replies are not marked for that; treat such a run as a trial and run it
+  again.
+- **People who chat on the shared engine.** Their requests are served from the
+  same cards, and a person's draw goes first on a card. Up to four of them run
+  beside the study, more wait for a slot and go ahead of research ("People
+  first" below). A study's pre-registration names this as a limit of its
+  validity. Run a study at a time when the chat is
+  quiet if you can choose.
+
+**When a reply falls back.** A reply of a study with a design or a
+conditioning block whose own token records show more than 1% of its tokens
+drawn from the engine's fallback source is set aside and generated again at
+once, on that arm alone, up to three replies for a sample
+(`docs/ANALYSIS_PLAN.md`, "Replies with fallback tokens"). The operator does
+nothing for it. The run page counts the replies set aside for each arm and
+eval, and the analysis has the table `fallback_replies`. Many of them on one
+arm stop the run by the entropy rule above; then look at the entropy server
+before you resume.
+
+**The entropy server's provenance log must hold the whole study.** Qbert0G
+writes one provenance line for every draw it serves, and that line is what
+lets a draw be replayed and audited afterwards. It keeps a fixed number of
+files (`provenance.keep_files` in `/etc/qbert0g/qbert0g.config.yaml`, 256 MiB
+each; the default of four holds about 1.3 million draws) and rotates older
+lines away. A study makes one draw for every generated token of an arm that
+draws from the entropy server, the quantum arms and the same-route controls
+alike, and a few more for the tokens the engine samples past the end of a
+reply. The cost planner prints the number for a study file ("draws at the
+entropy server"):
+
+```bash
+python studies/thesis_prompt_or_physics/battery/plan_costs.py estimate <study file>
+```
+
+Before a study is started, compare that number with what the log holds, and
+raise `keep_files` first if the study would outrun it (back the config up,
+restart the daemon while nothing generates, and check it afterwards). When a
+study has finished, copy its provenance files with the run's backup. No
+check of the harness compares the two yet: this is the operator's step.
+
+### People first: four spare slots, then the queue
+
+The engine runs the study's streams and four slots more for people:
+`SHARED_MAX_NUM_SEQS=16` in `/etc/qr-server/qr-server.env` against
+`QR_EVALS_MAX_INFLIGHT=12`. Up to four people's requests start at once beside
+the study, and none of the study's replies waits for them. A fifth waits in
+vLLM's priority queue (`--scheduling-policy priority`) and takes the next slot
+that frees, whoever held it, ahead of research: the harness sends research at
+`QR_EVALS_PRIORITY=100`, the chat sends -100 and the API keys -50 to 0, and
+lower is sooner. No running reply is stopped or frozen. While people use the
+engine every reply in flight is slower alike; a stream of the study whose slot
+a person took starts its next reply later.
+
+A supervised session's samples, which a person watches, are sent at
+`QR_EVALS_SESSION_PRIORITY` (0 by default), so that person is not behind the
+study in the queue either.
+
+**What readiness checks.** It reads the block `engine` of
+`GET /health/entropy` (the engine's slots, its queue policy and whether it
+freezes) and the KV cache of `GET /metrics` (`vllm:cache_config_info`), and
+writes one sentence among the report's warnings for each that does not agree:
+a priority of 0 or below, fewer than four slots beyond the study's streams, a
+queue that is not `priority`, a freeze that is on, an engine that does not
+report the block, a worst case of the study (streams × (its largest token
+limit + 500 for a prompt)) above the KV cache, or less than 32,000 tokens left
+for people. These are cautions. One setting refuses a start: a
+`QR_EVALS_MAX_INFLIGHT` above the slots the engine reports, because the
+surplus requests would only wait inside the engine and the two lines would not
+have their halves. With the box's numbers (246,813 tokens of KV cache, 12
+streams, a largest limit of 16,000) the worst case is 198,000 tokens and
+48,813 are left.
+
+**A reply that waits for a slot is not a failed one.** When a stream of the
+engine has been silent for its read timeout, the runner asks the engine: while
+`vllm:num_requests_waiting` on `/metrics` is above 0 it keeps waiting, under
+the limit of `QR_EVALS_FREEZE_MAX_S` (`0`, the default, is no limit). Only
+when nothing waits, or the engine cannot be asked for one more read timeout,
+does the sample end as a `stream_error`.
+
+**A preempted reply is counted.** When the KV cache runs out, vLLM takes the
+reply with the highest priority number (research, never a person's) out of its
+batch and adds it again; qr-sampler writes a `resume` row into its token log.
+The reply keeps its tokens, and its sampler state is rebuilt. The generation
+row counts the rows (`resumes`), the run page counts such samples per arm and
+eval, and the run records how far the engine's
+`vllm:num_preemptions_total` moved while it generated
+(`engine_preemptions`, every reply of the engine, people's too). A health
+caution says so. Nothing is excluded or generated again for it.
+
+**The freeze is archived** in qr-sampler and the harness no longer reads it:
+no `research_frozen`, no freeze rows, no freeze tables. Readiness cautions if
+an engine still reports a freeze on. Do not start the engine with
+`--scheduler-cls`.
 
 ### Cross-repo readiness dependencies
 
@@ -1323,7 +1802,7 @@ scheduled run adds `freezes_by_arm` and the sensitivity table
 
   A log file is a few hundred bytes per generated token (the candidate list is
   kept for the first token of a reply only) and is copied into the run's
-  `tier0.jsonl` when the reply finishes, so the engine-side files are
+  token records (`tier0.jsonl.zst`) when the reply finishes, so the engine-side files are
   duplicates afterwards. Remove old ones with a `systemd-tmpfiles` rule on the
   box, for example in `/etc/tmpfiles.d/qr-sampler-token-log.conf`:
 
@@ -1358,11 +1837,11 @@ scheduled run adds `freezes_by_arm` and the sensitivity table
   mode decides nothing, and every study, raw ones included, needs a
   qr-sampler that knows the key. Readiness sends every arm's real envelope,
   so an engine that lacks any of this refuses the arm there and not in the
-  run. An AES-conditioned token reads 16 raw bytes for every 6 it serves at
-  the default discard: 12,800 raw bytes for a 4,800-byte draw. The request
+  run. An AES-conditioned token reads 16 raw bytes for every 5 it serves at
+  the default discard of 88 bits: 81,920 raw bytes for a 25,600-byte draw. The request
   must stay within the entropy key's `max_bytes_per_request` (16,384 by
   default). The harness sends the draw size itself: every envelope carries
-  `qr_sample_count` (the study's `draw_bytes`, 4,800 by default, and 10,000
+  `qr_sample_count` (the study's `draw_bytes`, 25,600 by default, and 10,000
   for a study without the block), so a token draws that many bytes whatever
   the engine's process defaults are, and the engine's environment no longer
   carries `QR_PRESET`. The `creative` profile of a study with the block sends
@@ -1387,14 +1866,62 @@ scheduled run adds `freezes_by_arm` and the sensitivity table
   control. A failed check makes the arm unavailable and the readiness panel
   shows why. What the server computes, how a card is characterised and how
   `u` is recomputed from a token's record is Qbert0G's `docs/INSTRUMENT.md`;
-  this guide does not repeat it. Set `QR_EVALS_MAX_INFLIGHT` to at least the
-  number of arms, or readiness warns that the arms of a matched set cannot
-  all be in flight together.
+  this guide does not repeat it. Readiness also probes every quantum arm
+  once and reads its token rows: each must name a card of the entropy server
+  (`dragonfly-0`, `dragonfly-1`) as the source that served the draw and carry
+  no keying. A quantum lane of the engine whose key is bound to a
+  pseudo-random source fails this check (`quantum_card`) and the arm is
+  unavailable. Set `QR_EVALS_MAX_INFLIGHT` to 2 or more for a study with a
+  quantum arm (at most half of it are quantum replies), or readiness says that a run of the study will not start, and the run is
+  refused when the host starts it.
 - **Stop/go**: absent primary measurements or required dependencies require a
   documented protocol decision before preregistration. Never silently count
   missing tests as evidence for a null effect. Do not claim consciousness
   influence, quantum purity percentages, or metaphysical conclusions from
   source labels, model self-report, or a feasibility pilot.
+
+### The engine's components
+
+Three programs have to agree: this harness, qr-sampler inside the engine, and
+Qbert0G behind it. Readiness asks the engine what it runs (`GET
+/health/entropy`: `sampler_version`, `token_log_version`, `entropy_server`)
+after its probes have drawn, and stores the answer in the report as
+`components`, so every run's `run.json` says which sampler and which entropy
+server it was checked against. Versions are recorded. Two capabilities are
+required, and an arm that lacks one is unavailable with the reason:
+
+| The arm's reason says | What is wrong | What to do |
+|---|---|---|
+| "the engine does not say which token-log layout its qr-sampler writes" | The engine runs a qr-sampler from before December 2026. Its token logs have no header row and a `timestamp_ns` that is not a time of day; the harness refuses to read them. | Deploy the current qr-sampler to the engine (`deployments/qr-server` in its repository) and restart `qr-sampler-vllm`. |
+| "writes token logs of layout N; this harness reads 2" | qr-sampler and the harness are not of the same generation. | Deploy the one that is behind. The harness's reader is `tier0/acquire.py` (`SUPPORTED_LOG_VERSIONS`), the sampler's writer `logging/token_log.py` (`TOKEN_LOG_VERSION`). |
+| "the engine has not reported its entropy server" | No answer of Qbert0G has reached the engine's quantum lane since the engine started, or Qbert0G is down. | Check `systemctl status qbert0g` and `curl -s http://127.0.0.1:8000/health/entropy`; run readiness again. |
+| "the entropy server reports contract level N" | Qbert0G is older than the draw context (a reply's identity, its seed, its card). | Deploy the current Qbert0G. |
+
+Deploy the three in this order: Qbert0G, qr-sampler (restart the engine), the
+harness. A harness that is newer than the engine refuses the engine's arms at
+readiness; an engine newer than the harness is refused the same way when the
+log layout moved. Install qr-sampler with `pip install` at every deploy, also
+when it is an editable install: its version string is fixed when it is
+installed, and a stale one would be recorded.
+
+qr-sampler's CI has no vLLM, so its tests of the vLLM adapter and scheduler skip
+there. Before the engine restarts on a new qr-sampler, run them on the box against
+the engine's own vLLM, from the new checkout, with pytest in a side folder so the
+engine's environment is not changed:
+
+```bash
+/opt/vllm-venv/bin/python -m pip install --target /tmp/qrs-testdeps pytest
+cd <the new qr-sampler checkout>
+PYTHONPATH=$PWD/src:/tmp/qrs-testdeps CUDA_VISIBLE_DEVICES=""   /opt/vllm-venv/bin/python -m pytest -p no:cacheprovider --basetemp=/tmp/qrs-pytest tests/test_engines
+```
+
+A failure there is a vLLM the sampler does not fit: do not restart the engine.
+
+When readiness is run again for a run that already has a report (a resume
+after a pause), and the components differ from the ones recorded, the new
+report carries a warning that names the change: the replies before and after
+were not sampled by the same software. The run may go on; the warning stays
+in its record.
 
 ## 7. Supervised sessions over days
 
@@ -1436,7 +1963,7 @@ from the artifacts, and losing it loses every account, quota and usage record.
 Install the daily backup once:
 
 ```bash
-sudo install -o root -g root -m 0755 infra/qr-llm-evals-backup.sh /usr/local/sbin/qr-llm-evals-backup
+sudo install -o root -g root -m 0755 infra/qr-llm-evals-backup.py /usr/local/sbin/qr-llm-evals-backup
 sudo install -o root -g root -m 0644 infra/qr-llm-evals-backup.service \
   infra/qr-llm-evals-backup.timer /etc/systemd/system/
 sudo systemctl daemon-reload
@@ -1445,16 +1972,35 @@ sudo systemctl start qr-llm-evals-backup.service     # take the first one now
 sudo ls -l /var/backups/qr-llm-evals
 ```
 
-Every night at 03:30 it writes two files to `/var/backups/qr-llm-evals`
+Every night at 03:30 it writes these files to `/var/backups/qr-llm-evals`
 (root only) and keeps the newest 60 of each:
 
 - `accounts-<UTC>.sqlite`: a copy taken with SQLite's online backup API, so
   the service keeps running, and checked with `PRAGMA integrity_check`.
-- `etc-<UTC>.tgz`: `/etc/qr-llm-evals` and `/etc/qr-llm-api` (environment
-  files, the tunnel token, key digests).
+  `accounts-pilot-<UTC>.sqlite` (the pilot instance's, when there is one) and
+  `qbert0g-<UTC>.sqlite` (the entropy server's key database) are taken the
+  same way.
+- `etc-<UTC>.tgz`: `/etc/qr-llm-evals`, `/etc/qr-llm-api`, `/etc/qr-server`
+  and `/etc/qbert0g` (environment files, the tunnel token, key digests, the
+  engine's and the entropy server's settings).
+
+It also copies the entropy server's provenance log
+(`/var/lib/qbert0g/provenance.jsonl` and its rotated files, which say which
+device served each draw) into `provenance/`, under the same rule as the runs:
+appended, never cut, nothing removed.
 
 `accounts-latest.sqlite` and `etc-latest.tgz` point at the newest pair. Like
 the watcher, these files are copied, not linked into the release.
+
+The script needs only the system's Python and nothing of a release, so it
+runs whatever release is current. Its parts are independent: when one fails
+(a database that does not pass its check, a file that cannot be read), the
+others still run, the job ends with exit code 1 and names the part, and the
+box watchdog reports the failed unit. Read what a night did with:
+
+```bash
+sudo journalctl -u qr-llm-evals-backup.service -n 20 --no-pager
+```
 
 A backup on the same disk does not survive losing the box. Pull the newest
 pair to another machine regularly and compare checksums:
@@ -1481,21 +2027,168 @@ sudo install -o qr-llm-evals -g qr-llm-evals -m 0600 \
 sudo systemctl start qr-llm-evals.service
 ```
 
+### Notices by mail and the box watchdog
+
+The harness tells people by mail when a run needs them. Two things send
+mail:
+
+- **The backend**, about a run: when a check or the watchdog stops it, when
+  it completes, when it stops for a missing key, when it ends on an error
+  nobody expected, when it is paused because the account's token quota is
+  used up, and at startup for every run that was running when the backend
+  last stopped. A notice goes
+  to the operator (`QR_EVALS_ADMIN_EMAIL`) and to the address of the account
+  that launched the run, if that account gave one on its Account page
+  (`POST /api/me/email`). The address gets no confirmation message.
+- **The box watchdog**, about the machine: a timer runs
+  `python -m qr_llm_evals.notify watch` every two minutes. One pass looks at
+  the harness (`GET /api/health`), the engine (`GET /health`), the engine's
+  entropy check, the units in `QR_EVALS_WATCH_UNITS` (a unit that failed, or
+  a service that is not running) and the free space of the data disk (a
+  warning below 20 GiB). A check that fails in two passes in a row is an
+  incident: the operator gets one mail when it begins and one when it is
+  over. What was reported is kept in `/var/lib/qr-llm-evals-watch/state.json`.
+  The watchdog only reads and reports: it restarts nothing, resumes nothing
+  and deletes nothing.
+
+Nothing depends on a mail. A mail that cannot be sent is logged
+(`notify.retry`, `notify.failed`), tried again after 30 seconds, 2 minutes,
+10 minutes, 30 minutes and 1 hour, and then given up; the run page shows
+what became of each notice of a run. Notices that were waiting when the
+backend stops are not sent; the restart sends its own.
+
+**The relay.** The box runs no mail server. Mail is handed to the SMTP
+endpoint of a transactional mail service over an encrypted connection:
+port 587 with STARTTLS, or port 465 with TLS from the start. A server that
+offers no encryption is refused.
+
+1. Create an account at the mail service and verify the sender's domain
+   there (the service gives the DNS records, SPF and DKIM, to add for
+   `entropic.science`). Without a verified domain the service refuses the
+   sender address.
+2. Create the SMTP credential. At Resend, create an API key with the
+   permission "Sending access": the SMTP host is `smtp.resend.com`, the user
+   is the word `resend` and the password is the API key. At Brevo, open
+   "SMTP & API", tab "SMTP", and generate an SMTP key: the host is
+   `smtp-relay.brevo.com`, the user is the login shown on that page and the
+   password is the SMTP key.
+3. Put the password in a file that root owns and the service group reads.
+   It goes into no environment file, and the harness reads it only at the
+   moment it sends a mail. The folder `/etc/qr-llm-evals` is `0710
+   root:qr-llm-evals`: the service user may pass through it to the file it
+   names, but cannot list what else is there (the environment file, `0600
+   root`, stays root's). A folder without the group's `x` bit hides the file
+   from the service, and the mail then fails at the first notice; that was
+   the case on the box until 13 December 2026.
+
+   ```bash
+   sudo install -d -o root -g qr-llm-evals -m 0710 /etc/qr-llm-evals
+   sudo install -o root -g qr-llm-evals -m 0640 /dev/null /etc/qr-llm-evals/smtp-password
+   sudoedit /etc/qr-llm-evals/smtp-password      # paste the key, one line, save
+   sudo chown root:qr-llm-evals /etc/qr-llm-evals/smtp-password && sudo chmod 0640 /etc/qr-llm-evals/smtp-password
+   sudo ls -ld /etc/qr-llm-evals /etc/qr-llm-evals/smtp-password   # drwx--x--- and -rw-r-----, root qr-llm-evals
+   ```
+
+   A password file that every user can read is refused. With mail on,
+   `scripts/deploy.sh` refuses to deploy (before it builds anything) and
+   `python -m qr_llm_evals.preflight`, so also the unit's start, refuses when
+   the service user cannot read the file or everyone can; both name the two
+   commands above. They look at the file's mode, never at its content. To rotate the key,
+   replace the content of the file: the next mail uses it, without a restart.
+4. Add the settings to `/etc/qr-llm-evals/qr-llm-evals.env`
+   (`.\infra\ENV_REFERENCE.md`, "Notices by mail and the box watchdog"):
+
+   ```
+   QR_EVALS_MAIL_ENABLED=1
+   QR_EVALS_SMTP_HOST=smtp.resend.com
+   QR_EVALS_SMTP_PORT=587
+   QR_EVALS_SMTP_USER=resend
+   QR_EVALS_SMTP_PASSWORD_FILE=/etc/qr-llm-evals/smtp-password
+   QR_EVALS_MAIL_FROM=evals@entropic.science
+   QR_EVALS_ADMIN_EMAIL=jachym@entropic.science
+   ```
+
+   These are the decided settings, and `infra/qr-llm-evals.env.example`
+   carries them commented out.
+
+   With `QR_EVALS_MAIL_ENABLED=1` and one of the host, the sender or the
+   operator's address missing, the backend refuses to start and names the
+   variable.
+5. Send one test mail as the service user, then restart the backend at a
+   time when no run is running (a restart interrupts a run):
+
+   ```bash
+   sudo systemd-run --quiet --wait --pipe --collect \
+     -p User=qr-llm-evals -p Group=qr-llm-evals \
+     -p EnvironmentFile=/etc/qr-llm-evals/qr-llm-evals.env \
+     -p EnvironmentFile=/opt/qr-llm-evals/current/release.env \
+     /opt/qr-llm-evals/current/.venv/bin/python -m qr_llm_evals.notify test
+   sudo systemctl restart qr-llm-evals.service
+   ```
+
+   The command prints `sent to <address>`, or `not sent:` with the step that
+   failed and the class of the error (`connect`, `login`, `send`,
+   `password file`). It prints nothing the mail service answered and never
+   the password.
+
+**The timer.** `scripts/deploy.sh` installs `qr-llm-evals-watch.service` and
+`qr-llm-evals-watch.timer` as links through `/opt/qr-llm-evals/current`, like
+the API unit, and enables the timer; they move with every release. To look:
+
+```bash
+systemctl list-timers qr-llm-evals-watch.timer
+sudo journalctl -u qr-llm-evals-watch.service -n 20 --no-pager
+sudo cat /var/lib/qr-llm-evals-watch/state.json
+```
+
+One pass prints `in order`, or one line for each check that fails. With mail
+switched off the passes still run and write to the journal. The watchdog
+uses the same relay as the backend, so it cannot report that the relay
+itself, the box or its network is down: for that, watch
+`https://evals-api.entropic.science/api/health` from another machine.
+
 ### Backup of run artifacts
 
 The same nightly job copies the run artifacts (samples, token records, judge
-rows; everything under `studies/` and `_quarantine/`) to
-`/var/backups/qr-llm-evals/runs/`. Files only ever arrive in that copy:
-nothing is deleted from it, so a run removed or quarantined in the live data
-by mistake is still there. When a file changed since the last night, the
-copy's previous version is first moved to `runs/changed-<UTC>/`, so a file
-that was damaged or cut short in the live data cannot silently replace a good
-copy. A finished run does not change and adds nothing there; a run that is
-still generating adds its growing files once per night. The job never removes
-these folders. Once a study is finished and pulled off the box, an operator
-may remove old `changed-*` folders by hand.
+rows; everything under `studies/` and `_quarantine/`) of two data folders:
 
-`index.sqlite` is not copied: it is rebuilt from the artifacts.
+| Data folder | Copy |
+|---|---|
+| `/var/lib/qr-llm-evals` (the service) | `/var/backups/qr-llm-evals/runs/` |
+| `/var/lib/qr-llm-evals-pilot/data` (a pilot instance started by hand) | `/var/backups/qr-llm-evals/runs-pilot/` |
+
+A data folder that is not there is skipped. Files only ever arrive in a copy:
+nothing is deleted from it, so a run removed or quarantined in the live data
+by mistake is still there. What happens to a file that changed since the last
+night depends on what it is:
+
+- A file of JSON lines (`*.jsonl`: replies, scores, judge rows) is only ever
+  appended to, and so is the file of token records (`tier0.jsonl.zst`: JSON
+  lines in zstd frames, one frame appended for each reply). The job compares
+  the copy with the start of the live file, byte for byte, and when they are
+  equal it appends the new bytes to the copy. A token file that grows for
+  weeks therefore costs its own size once.
+- Any other file, and a file of JSON lines whose copy is **not** the start of
+  the live file (it was rewritten, cut short or damaged), replaces its copy,
+  and the copy's previous version is first moved to
+  `runs/changed-<UTC>/`. A damaged file can therefore not silently replace a
+  good copy. `run.json` of a run that is going on is such a file, and adds one
+  small version per night.
+
+A temporary file (`*.tmp`) is left out, and a file that disappears while it
+is read is skipped; both are normal while a run writes. The job never removes
+a `changed-<UTC>` folder. Once a study is finished and pulled off the box, an
+operator may remove old ones by hand.
+
+The copy never fills the disk: the job writes no file that would leave less
+than 50 GiB free on the disk of `/var/backups/qr-llm-evals`, which is the
+disk the runs write to. It then fails with the numbers in the journal, the
+watchdog reports it, and the runs go on. Free space, or move the copy to
+another disk, and start the job again.
+
+`index.sqlite` is not copied: it is rebuilt from the run folders (see
+"Restoring run artifacts" below). The built bundles under `_cache/` are not
+copied either; a bundle is built again when it is asked for.
 
 This copy sits on the same disk as the data. It guards against a mistake, not
 against losing the disk. Pull it to another machine, together with the
@@ -1514,11 +2207,14 @@ changes nothing on the box. Do this after the pilot, after the full run, and
 before any maintenance on the box.
 
 Two options make the download smaller. `--study <study_id>` takes the runs of
-one study. `--slim` leaves out every `tier0.jsonl` and `*.eval`, which are
+one study. `--slim` leaves out the token records (`tier0.jsonl.zst`, and
+`tier0.jsonl` of a run made before December 2026) and every `*.eval`, which are
 most of the bytes, and names the archive `runs-slim-…`. A slim archive is not
 a backup of the study: the outcomes computed from the token records cannot be
 reproduced from it. Use it to work on the scores of a run on another machine,
-and keep a full copy as well.
+and keep a full copy as well. `--pilot` takes the runs of the pilot instance
+(`runs-pilot/` on the box) instead of the service's, in an archive named
+`runs-pilot-…`; it combines with the other two.
 
 The same job copies the files an operator placed by hand in the asset store
 (`/var/lib/qr-llm-evals-assets/operator/`) to
@@ -1526,11 +2222,59 @@ The same job copies the files an operator placed by hand in the asset store
 not backed up: `python -m qr_llm_evals.assets fetch` downloads it again from
 the pinned sources.
 
+### Restoring run artifacts
+
+To put a study back from the copy on the box, or from an unpacked
+`runs-<UTC>.tar.gz`, stop the service, copy the study's folder into the data
+folder with the service user as owner, write the index again and start. A
+folder that is in the way is moved aside first, never deleted. With
+`<study_id>` the name of the folder under `studies/`:
+
+```bash
+sudo systemctl stop qr-llm-evals.service
+# Only if the study is still in the live data and is to be replaced:
+sudo install -d -o root -g root -m 0700 /var/backups/qr-llm-evals/replaced-<UTC>
+sudo mv /var/lib/qr-llm-evals/studies/<study_id> /var/backups/qr-llm-evals/replaced-<UTC>/
+# Put the copy in place:
+sudo cp -a /var/backups/qr-llm-evals/runs/studies/<study_id> /var/lib/qr-llm-evals/studies/
+sudo chown -R qr-llm-evals:qr-llm-evals /var/lib/qr-llm-evals/studies/<study_id>
+# Write the index rows of every study and run from the folders:
+sudo systemd-run --quiet --wait --pipe --collect \
+  -p User=qr-llm-evals -p Group=qr-llm-evals \
+  -p EnvironmentFile=/etc/qr-llm-evals/qr-llm-evals.env \
+  -p EnvironmentFile=/opt/qr-llm-evals/current/release.env \
+  /opt/qr-llm-evals/current/.venv/bin/python -m qr_llm_evals.store reindex
+sudo systemctl start qr-llm-evals.service
+```
+
+The run pages list a run from the index, so without the `reindex` step a
+restored run is on the disk and on no page. The command reads the run folders
+and writes only `index.sqlite`; it prints how many runs it indexed, names a
+run whose `run.json` it cannot read, and leaves that folder as it is. Running
+it again changes nothing. After losing the whole data folder, restore
+`accounts.sqlite` (above) and every study the same way; one `reindex` at the
+end covers them all.
+
+A restored run comes back in the state its `run.json` had on the night of the
+copy. If that state is `running`, the backend marks it at its start as
+interrupted, as after any restart, and its host resumes it. What the run
+stored after the copy was taken is not in the restored folder.
+
+A file of JSON lines in the copy can end in the middle of a line when the run
+was writing while the copy was taken. The harness reads such a file up to its
+last complete line.
+
 ### Analysing without a download
 
 A complete run is analysed on the server, where every file is: the host
 presses "Analyse on the server" on the run page (`POST /runs/{id}/analyse`),
-and the study page shows the tables. A study can also be downloaded without
+and the study page shows the tables. On a paused or aborted run the same
+page offers "Analyse what is stored (partial)". That computes the tables from
+the replies stored so far and leaves the run in its state, so a paused run
+can be resumed afterwards. A partial analysis is not a result: the study
+page shows it under a warning, every table and figure of it says so, a
+designed study's verdicts are "Not confirmatory", and no summary is written
+(`docs/ANALYSIS_PLAN.md`, "Partial analysis of a run that did not complete"). A study can also be downloaded without
 its token records, from the run page, the study page or
 `GET /studies/{id}/bundle.tar.zst?parts=slim`. On such a bundle
 `battery_report.py` and `plan_costs.py calibrate` run as on a complete one,
@@ -1542,16 +2286,36 @@ Disk space: the admin page shows the free space on the data volume and the
 space each account's runs use. A full thesis run is a few gigabytes; the copy
 doubles that.
 
+Nearly all the bytes of a run are its token records (`tier0.jsonl.zst`): about
+70 bytes for each generated token (68 measured on the canary of December 2026;
+the plain lines of a run made before that took 435).
+
+Memory of an analysis: an analysis loads the token records of its run and
+holds about 150 bytes a token (115 to 144 measured). While the test on token
+sequences runs it also holds the padded sequences twice: four bytes for each
+reply times the tokens of the longest reply. Measured on a run of 40 million
+tokens in six arms (29,400 replies, the longest of 16,000 tokens): 2.7 GB of
+token records on disk, 12 minutes to load them, 4.5 GB held and 8.6 GB at the
+peak. The server has about 14 GB free while the engine runs. Analyse a run
+that needs more while the engine is stopped, or on another machine from the
+complete bundle.
+
 ### Maintenance
 
-Pause active runs at generation boundaries before maintenance. For the run
+Pause active runs at generation boundaries before maintenance; a deploy and a
+rollback refuse while a run is worked on (section 3). For the run
 artifacts, stop the harness while copying the data tree, or coordinate an
 artifact snapshot with a paused run. Encrypt backups, restrict access, test
 restores offline, and record commit/schema versions. Never delete paid-for artifacts; use quarantine
-or withdrawal labels. Neither deployment nor rollback purges data or old releases.
+or withdrawal labels. Neither deployment nor rollback removes data. A deploy
+removes old releases, which hold code and no data (section 3, "Later
+releases"); a rollback removes none.
 
 ```bash
-# From the reviewed checkout on the box, after checking backup/schema compatibility:
+# On your machine: the box goes back to its previous release, then the web app follows.
+bash scripts/release.sh --rollback
+# Or by hand: on the box, from the reviewed checkout, after checking backup/schema
+# compatibility, and then `bash scripts/release.sh --web` on your machine.
 sudo bash scripts/rollback.sh
 curl --fail --max-time 10 http://127.0.0.1:8830/api/health
 ```
@@ -1559,7 +2323,9 @@ curl --fail --max-time 10 http://127.0.0.1:8830/api/health
 Rollback preflights `previous`, flips it into `current`, restarts, and verifies
 its exact commit. Success makes the old current the new previous, so a second
 rollback toggles back. Failure attempts to restore the original current and
-returns nonzero; inspect the journal even if restoration succeeds. Configuration,
+returns nonzero; inspect the journal even if restoration succeeds. Like a
+deploy it refuses while a run is worked on, unless it is given `--force`.
+Configuration,
 data schema, and Cloudflare dashboard settings are **not** rolled back. Apply
 reviewed environment changes separately and only use compatible code releases.
 
@@ -1569,7 +2335,10 @@ after a stop, `halts`) in its `run.json` and `status` on its judge rows. A
 release from before the checks does not know these fields and refuses to
 load the run. The files are not changed by a rollback, so the run is
 readable again once a release with the checks is current.
-Web app rollback is separate: roll the Worker back to a previously validated
-version in its Deployments tab,
-then recheck browser/API contract compatibility. No deployment script publishes
+The web app follows a rollback when it is made with `scripts/release.sh
+--rollback`, or with `--web` afterwards: the branch `release` moves back to
+the commit the box runs and Cloudflare builds it. To take only the web app
+back, roll the Worker back to a previously validated version in its
+Deployments tab, then recheck browser/API contract compatibility; the next
+release replaces that choice. No deployment script publishes
 DNS changes or spends study tokens beyond preflight/health probes.

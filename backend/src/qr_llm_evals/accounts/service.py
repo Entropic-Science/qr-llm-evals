@@ -16,7 +16,6 @@ behind an ``RLock``, WAL mode, static SQL with bound parameters only.
 
 from __future__ import annotations
 
-import hashlib
 import re
 import secrets
 import sqlite3
@@ -35,6 +34,7 @@ from qr_llm_evals.accounts.passwords import (
     needs_rehash,
     verify_password,
 )
+from qr_llm_evals.hashing import sha256_hex
 
 ACCOUNTS_DB_NAME = "accounts.sqlite"
 SESSION_PREFIX = "qrs_"
@@ -107,7 +107,53 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
         CREATE INDEX settlements_user ON settlements(user_id);
         """,
     ),
+    (
+        4,
+        # Where the notices about the account's runs go. Empty until the user gives one.
+        """
+        ALTER TABLE users ADD COLUMN email TEXT;
+        """,
+    ),
+    (
+        5,
+        # Who asked an admin to allow what on which run, and the answer
+        # (accounts.approvals). Kept here because this is the one database that
+        # is never rebuilt and is in the nightly backup.
+        """
+        CREATE TABLE approvals (
+            approval_id    TEXT PRIMARY KEY,
+            action         TEXT NOT NULL,
+            run_id         TEXT NOT NULL,
+            study_id       TEXT NOT NULL,
+            config_hash    TEXT NOT NULL,
+            halt_keys      TEXT NOT NULL DEFAULT '[]',
+            requester_id   TEXT NOT NULL REFERENCES users(user_id),
+            note           TEXT NOT NULL DEFAULT '',
+            state          TEXT NOT NULL,
+            requested_at   TEXT NOT NULL,
+            decided_at     TEXT,
+            decided_by     TEXT REFERENCES users(user_id),
+            decision_note  TEXT,
+            used_at        TEXT
+        );
+        CREATE INDEX approvals_run ON approvals(run_id, action);
+        CREATE INDEX approvals_requester ON approvals(requester_id, requested_at);
+        CREATE INDEX approvals_state ON approvals(state, requested_at);
+        """,
+    ),
+    (
+        6,
+        # There is no default budget any more: no value is no limit. A budget of
+        # 0 meant "unlimited" before, so it becomes no value; an account that
+        # followed the old default of 2,000,000 has no limit from now on.
+        """
+        UPDATE users SET token_quota = NULL WHERE token_quota = 0;
+        """,
+    ),
 )
+
+#: The longest address kept for an account (RFC 5321 path limit).
+EMAIL_MAX = 254
 
 
 class AccountError(Exception):
@@ -138,6 +184,10 @@ class AccountDisabled(AccountError):
     pass
 
 
+class InvalidEmail(AccountError):
+    pass
+
+
 class UnknownUser(AccountError):
     pass
 
@@ -153,8 +203,10 @@ class User:
     disabled: bool
     created_at: datetime
     key_linked_at: datetime
-    #: Lifetime token budget; ``None`` = the configured default, ``0`` = unlimited.
+    #: Lifetime token budget an admin set; ``None`` = no limit (there is no default).
     token_quota: int | None = None
+    #: Where notices about the account's runs are sent; ``None`` = nowhere.
+    email: str | None = None
 
     @property
     def quota_id(self) -> str:
@@ -168,10 +220,6 @@ class IssuedSession:
 
     token: str
     expires_at: datetime
-
-
-def sha256_hex(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 def normalise_username(raw: str) -> str:
@@ -205,6 +253,7 @@ def _user(row: sqlite3.Row) -> User:
         created_at=datetime.fromisoformat(row["created_at"]),
         key_linked_at=datetime.fromisoformat(row["key_linked_at"]),
         token_quota=row["token_quota"],
+        email=row["email"],
     )
 
 
@@ -397,10 +446,30 @@ class Accounts:
             )
         return self.get_user(user_id)
 
+    def set_email(self, user_id: str, email: str | None) -> User:
+        """Set, or with ``None`` remove, the address notices about the account's runs go to.
+
+        The address is not verified by a message: it is only ever sent notices
+        about runs this account launched. The caller checks its form; this
+        guards what is stored (one line, one ``@``, a bounded length).
+        """
+        address = (email or "").strip() or None
+        if address is not None and (
+            len(address) > EMAIL_MAX
+            or not address.isprintable()
+            or any(ch.isspace() for ch in address)
+            or address.count("@") != 1
+        ):
+            raise InvalidEmail("not an email address")
+        self.get_user(user_id)
+        with self._tx() as conn:
+            conn.execute("UPDATE users SET email = ? WHERE user_id = ?", (address, user_id))
+        return self.get_user(user_id)
+
     def set_quota(self, user_id: str, token_quota: int | None) -> User:
-        """Set the lifetime token budget: ``None`` = configured default, ``0`` = unlimited."""
-        if token_quota is not None and token_quota < 0:
-            raise AccountError("token quota cannot be negative")
+        """Set the lifetime token budget, or with ``None`` remove it: no limit."""
+        if token_quota is not None and token_quota < 1:
+            raise AccountError("a token quota is at least 1; to remove the limit, set none")
         self.get_user(user_id)
         with self._tx() as conn:
             conn.execute(
@@ -455,6 +524,8 @@ __all__ = [
     "Accounts",
     "BadCredentials",
     "InvalidPassword",
+    "EMAIL_MAX",
+    "InvalidEmail",
     "InvalidUsername",
     "IssuedSession",
     "KeyAlreadyLinked",

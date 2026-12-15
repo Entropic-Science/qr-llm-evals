@@ -19,6 +19,7 @@ import zstandard
 from pydantic import ValidationError
 
 from qr_llm_evals.cards.result_checks import STOP_RULES
+from qr_llm_evals.logging_utils import REDACTED
 from qr_llm_evals.models.schema import StudyConfig, config_hash
 from qr_llm_evals.store import (
     SCHEMA_VERSION,
@@ -41,7 +42,9 @@ from qr_llm_evals.store import (
     write_frozen_study,
 )
 from qr_llm_evals.store import bundle as bundle_module
+from qr_llm_evals.store.artifacts import append_jsonl
 from qr_llm_evals.store.bundle import derive_study_id, load_frozen_study
+from qr_llm_evals.store.frames import append_frame, iter_framed_rows
 from qr_llm_evals.store.paths import STUDIES_DIR
 from qr_llm_evals.store.schema import Halt, Provenance, ResultFlag, Timing
 
@@ -150,7 +153,9 @@ def test_layout_matches_spec(tmp_path: Path) -> None:
     ac = root.study("s1").run("r1").arm_card("qrng", "creative_diversity")
     base = tmp_path / STUDIES_DIR / "s1" / "runs" / "r1"
     assert ac.generations_jsonl == base / "arms/qrng/cards/creative_diversity/generations.jsonl"
-    assert ac.tier0_jsonl.name == "tier0.jsonl"
+    assert ac.tier0_frames == ac.path / "tier0.jsonl.zst"
+    assert ac.tier0_jsonl == ac.path / "tier0.jsonl"  # a run made before the frames
+    assert ac.set_aside_tier0_frames == ac.path / "set_aside" / "tier0.jsonl.zst"
     assert ac.judge_jsonl("j1") == ac.path / "judge" / "j1.jsonl"
     assert ac.scores_jsonl("rouge") == ac.path / "scores" / "rouge.jsonl"
     assert ac.inspect_log("novelty") == ac.path / "inspect" / "novelty.eval"
@@ -227,6 +232,86 @@ def test_completed_refs_counts_only_finished_rows(tmp_path: Path) -> None:
     }
 
 
+def test_a_line_that_cannot_be_read_in_the_middle_of_a_file_is_reported_not_forgiven(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Only the last line can be the one a writer was still writing (audit R-11)."""
+    path = tmp_path / "rows.jsonl"
+    path.write_text(
+        '{"n": 1}\n{"n": 2, "cut\n\n{"n": 3}\n[1, 2]\n{"n": 4}\n{"n": 5, "cu',
+        encoding="utf-8",
+        newline="\n",
+    )
+    unreadable: list[int] = []
+    with caplog.at_level("WARNING", logger="qr_llm_evals.store"):
+        rows = list(iter_jsonl(path, unreadable=unreadable))
+        again = list(iter_jsonl(path))
+    assert rows == again == [{"n": 1}, {"n": 3}, {"n": 4}]
+    # Line 2 is damaged and line 5 is no row; line 7 is the last and is forgiven.
+    assert unreadable == [2, 5]
+    logged = [r for r in caplog.records if getattr(r, "event", "") == "store.damaged_line"]
+    assert [(r.line, Path(r.path).name) for r in logged] == [(2, "rows.jsonl"), (5, "rows.jsonl")]
+    # The same file read twice is named once.
+    assert len(logged) == 2
+
+    clean = tmp_path / "clean.jsonl"
+    clean.write_text('{"n": 1}\n{"n": 2}\n{"n": 3, "cu', encoding="utf-8", newline="\n")
+    found: list[int] = []
+    assert list(iter_jsonl(clean, unreadable=found)) == [{"n": 1}, {"n": 2}]
+    assert found == []
+
+
+def test_a_row_appended_after_a_cut_line_starts_a_line_of_its_own(tmp_path: Path) -> None:
+    """Before, the next row was joined to the fragment and both were lost."""
+    path = tmp_path / "rows.jsonl"
+    with JsonlWriter(path) as w:
+        w.append({"n": 1})
+    with open(path, "a", encoding="utf-8", newline="\n") as fh:
+        fh.write('{"n": 2, "cu')  # the process died here
+    with JsonlWriter(path) as w:
+        w.append({"n": 3})
+    assert path.read_text(encoding="utf-8") == '{"n": 1}\n{"n": 2, "cu\n{"n": 3}\n'
+    unreadable: list[int] = []
+    assert list(iter_jsonl(path, unreadable=unreadable)) == [{"n": 1}, {"n": 3}]
+    assert unreadable == [2]  # the fragment stays in the file and is counted
+    # A file that ends as it should gets no extra line.
+    with JsonlWriter(path) as w:
+        w.append({"n": 4})
+    assert path.read_text(encoding="utf-8").endswith('{"n": 3}\n{"n": 4}\n')
+
+
+def test_the_rows_of_one_call_are_one_write_and_all_or_nothing(tmp_path: Path) -> None:
+    """A sample's token records are thousands of rows: one write, not one per row (audit E-02)."""
+
+    class Recorder:
+        def __init__(self) -> None:
+            self.writes: list[str] = []
+            self.flushes = 0
+
+        def write(self, text: str) -> int:
+            self.writes.append(text)
+            return len(text)
+
+        def flush(self) -> None:
+            self.flushes += 1
+
+    writer = JsonlWriter(tmp_path / "tier0.jsonl")
+    recorder = Recorder()
+    writer._fh = recorder  # type: ignore[assignment]
+    assert writer.extend({"token_index": i} for i in range(1000)) == 1000
+    assert len(recorder.writes) == 1 and recorder.flushes == 1
+    assert recorder.writes[0].count("\n") == 1000 and writer.lines_written == 1000
+    assert writer.extend([]) == 0 and len(recorder.writes) == 1
+
+    # A row that cannot be written leaves none of its call's rows in the file.
+    path = tmp_path / "rows.jsonl"
+    with JsonlWriter(path) as w:
+        w.append({"n": 1})
+        with pytest.raises(ValueError):
+            w.extend([{"n": 2}, {"n": float("nan")}])
+    assert path.read_text(encoding="utf-8") == '{"n": 1}\n'
+
+
 # -- frozen study --------------------------------------------------------------
 
 
@@ -280,16 +365,22 @@ def test_readme_names_the_run_order_file_for_a_designed_study_only(
     readme = store.freeze_study(designed, "# Prereg\n").readme_md.read_text(encoding="utf-8")
     assert "`runs/<run_id>/run-order.json`" in readme
     assert "Only a study's first\nfull run is confirmatory" in readme
-    # The two paragraphs for designed studies are the only difference between the two.
+    # The three paragraphs for designed studies, and the name of the token file in the
+    # layout, are the only difference between the two.
     paragraph = bundle_module._RUN_ORDER_NOTE
     assert paragraph in readme
     checks = bundle_module._RESULT_CHECKS_NOTE
     assert checks in readme
+    tokens = bundle_module._TOKEN_RECORDS_NOTE
+    assert tokens in readme and "zstd -dc tier0.jsonl.zst" in tokens
+    assert "{generations.jsonl, tier0.jsonl.zst, judge/" in readme
+    assert "{generations.jsonl, tier0.jsonl, judge/" in legacy  # pinned text
 
     def without_ids(text: str) -> list[str]:
         return [line for line in text.splitlines() if "`s_" not in line and "(`" not in line]
 
-    assert without_ids(readme.replace(paragraph, "").replace(checks, "")) == without_ids(legacy)
+    same = readme.replace(paragraph, "").replace(checks, "").replace(tokens, "")
+    assert without_ids(same.replace("tier0.jsonl.zst", "tier0.jsonl")) == without_ids(legacy)
 
 
 def test_readme_names_the_result_check_records_where_its_text_is_not_pinned(
@@ -361,11 +452,25 @@ def test_run_lifecycle_and_resume_set(store: Store, frozen: str) -> None:
     assert [g.prompt_id for g in resumed.generations("qrng", "creative_diversity")] == ["p1", "p2"]
     assert resumed.progress().by_arm["qrng"].by_card["creative_diversity"].done == 1
     assert store.find_run("run1") is not None and store.find_run("nope") is None
+    # A folder the index has no row for is not looked for on the disk: an unknown
+    # id is answered from the index alone (`python -m qr_llm_evals.store reindex`
+    # brings a lost index back).
+    unindexed = rs.run_dir.path.parent / "run_unindexed"
+    unindexed.mkdir()
+    (unindexed / "run.json").write_text(
+        rs.run_dir.run_json.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    assert store.find_run("run_unindexed") is None
     assert [r.run_id for r in store.list_runs(study_id=frozen)] == ["run1"]
     assert store.index.count_active_runs("jachym") == 1
     assert store.index.count_active_runs("someone_else") == 0
     # GET /health counts every unfinished run, and a finished run is not one of them.
     assert store.index.count_active_runs() == 1
+    # A run withdrawn before it started keeps its state and can never run: it does not
+    # count, or its owner could launch nothing more under the limit of one active run.
+    rs.write_run(rs.read_run().model_copy(update={"withdrawn": True}))
+    assert store.index.count_active_runs("jachym") == 0
+    rs.write_run(rs.read_run().model_copy(update={"withdrawn": False}))
     rs.write_run(rs.read_run().model_copy(update={"state": "complete"}))
     assert store.index.count_active_runs() == 0
 
@@ -839,12 +944,14 @@ def test_quarantine_moves_never_deletes(store: Store, frozen: str, tmp_path: Pat
 def test_withdraw_flags_and_banners_but_keeps_artifacts(store: Store, frozen: str) -> None:
     rs = store.create_run(_run(frozen))
     rs.append_generation(_gen("qrng", "p1"))
-    run = store.withdraw("run1", "participant asked", now=NOW)
+    pasted = "sk-ant-api03-pastedbymistake0001"
+    run = store.withdraw("run1", f"participant asked; key {pasted}", now=NOW)
     assert run.withdrawn is True
     assert rs.read_run().withdrawn is True
     assert store.index.get_run("run1")["withdrawn"] is True  # type: ignore[index]
     banner = rs.run_dir.withdrawn_md.read_text(encoding="utf-8")
-    assert "participant asked" in banner and "withdrawn" in banner
+    assert f"Reason: participant asked; key {REDACTED}" + chr(10) in banner
+    assert pasted not in banner and "withdrawn" in banner
     assert rs.arm_card("qrng", "creative_diversity").generations_jsonl.is_file()
     assert store.withdraw("run1", "again").withdrawn is True  # idempotent
     members = read_bundle(store.export_bundle(frozen))
@@ -865,6 +972,13 @@ def test_store_package_never_deletes() -> None:
     for path in sorted(STORE_SRC.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
+            # ``from os import remove`` deletes without a dotted call, so the import is refused.
+            if isinstance(node, ast.ImportFrom) and node.module in {"os", "shutil"}:
+                offenders += [
+                    f"{path.name}:{node.lineno}: from {node.module} import {alias.name}"
+                    for alias in node.names
+                    if f"{node.module}.{alias.name}" in DELETE_CALLS
+                ]
             if not isinstance(node, ast.Call):
                 continue
             func = node.func
@@ -881,7 +995,14 @@ def test_slim_bundle_leaves_out_token_records_and_inspect_logs(store: Store, fro
 
     rs = store.create_run(_run(frozen))
     run_dir = rs.run_dir.path
+    # The token records of a run made before the frames, and those written now.
     (run_dir / "tier0.jsonl").write_text('{"sample_ref":"a/b/c/0"}\n', encoding="utf-8")
+    token = {"sample_ref": "qrng/creative_diversity/p0/0", "token_index": 0}
+    rs.append_tier0("qrng", "creative_diversity", [token])
+    # A reply the fallback rule set aside: its row stays in a slim bundle, its tokens do not.
+    aside = rs.arm_card("qrng", "creative_diversity")
+    append_jsonl(aside.set_aside_generations_jsonl, {"sample_ref": "qrng/x/p1/0"})
+    append_frame(aside.set_aside_tier0_frames, [{"sample_ref": "qrng/x/p1/0", "token_index": 0}])
     (run_dir / "inspect").mkdir()
     (run_dir / "inspect" / "log.eval").write_bytes(b"zip bytes")
     (run_dir / "inspect" / "notes.json").write_text("{}", encoding="utf-8")
@@ -890,10 +1011,31 @@ def test_slim_bundle_leaves_out_token_records_and_inspect_logs(store: Store, fro
 
     full = read_bundle(store.export_bundle(frozen))
     slim = read_bundle(store.export_bundle(frozen, slim=True))
-    left_out = {f"{frozen}/runs/run1/tier0.jsonl", f"{frozen}/runs/run1/inspect/log.eval"}
+    card = f"{frozen}/runs/run1/arms/qrng/cards/creative_diversity"
+    left_out = {
+        f"{frozen}/runs/run1/tier0.jsonl",
+        f"{card}/tier0.jsonl.zst",
+        f"{card}/set_aside/tier0.jsonl.zst",
+        f"{frozen}/runs/run1/inspect/log.eval",
+    }
     assert left_out <= set(full) and f"{frozen}/{SLIM_NOTE_NAME}" not in full
+    # The frames are in the complete bundle as they are on disk: no key of a token row
+    # is one the export strips, so the file is not opened to look.
+    files = rs.arm_card("qrng", "creative_diversity")
+    assert full[f"{card}/tier0.jsonl.zst"] == files.tier0_frames.read_bytes()
+    assert list(iter_framed_rows(files.tier0_frames)) == [token]
     # Everything else is there byte for byte, plus the note that says what is missing.
     assert set(slim) == (set(full) - left_out) | {f"{frozen}/{SLIM_NOTE_NAME}"}
+    assert f"{card}/set_aside/generations.jsonl" in slim
     assert all(slim[name] == full[name] for name in set(full) - left_out)
     assert slim[f"{frozen}/{SLIM_NOTE_NAME}"].decode("utf-8") == SLIM_NOTE
-    assert "tier0.jsonl" in SLIM_NOTE and "*.eval" in SLIM_NOTE
+    assert "tier0.jsonl.zst" in SLIM_NOTE and "*.eval" in SLIM_NOTE
+
+
+def test_no_key_of_a_token_record_is_one_the_bundle_strips() -> None:
+    """The frames are exported as they are, so a token record must hold nothing to strip."""
+    from qr_llm_evals.store.bundle import _is_stripped
+    from qr_llm_evals.tier0.schema import Tier0Record
+
+    assert not [name for name in Tier0Record.model_fields if _is_stripped(name)]
+    assert Tier0Record.model_config.get("extra") == "forbid"

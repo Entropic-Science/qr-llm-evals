@@ -9,6 +9,7 @@ reproducible byte for byte.
 from __future__ import annotations
 
 import json
+import time
 from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -23,7 +24,8 @@ from qr_llm_evals.runner import NullEventSink, Orchestrator, RunControl, RunnerC
 from qr_llm_evals.runner.tasks import LoadedTask
 from qr_llm_evals.store import Run, RunStore, Store
 from qr_llm_evals.store.artifacts import iter_jsonl
-from stub_engine import StubEngine, StubJudge
+from qr_llm_evals.tier0.acquire import engine_log_path
+from stub_engine import StubEngine, StubJudge, ref_of
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
 NOW = datetime(2026, 9, 14, 12, 0, tzinfo=UTC)
@@ -95,12 +97,34 @@ def log_row(index: int, **over: Any) -> dict[str, Any]:
         "min_p_used": 0.0,
         "num_candidates": 2,
         "entropy_is_fallback": False,
+        # The card that served the draw: a row of a quantum arm names one.
+        "entropy_device": "dragonfly-0",
     }
     if index == 0:
-        row["entropy_source_used"] = "quantum_grpc"
         row["top_entries"] = [[100, 0.5], [7, 0.5]]
     row.update(over)
     return row
+
+
+#: The first line of a token log of the quantum lane, as qr-sampler writes it.
+LOG_HEADER: dict[str, Any] = {
+    "event": "header",
+    "log_version": 2,
+    "sampler_version": "0.9.0+stub",
+    "entropy_source": "quantum_grpc",
+}
+
+
+def log_header(body: dict[str, Any]) -> dict[str, Any]:
+    """The first line of a token log, as qr-sampler writes it for this request."""
+    return {**LOG_HEADER, "entropy_source": body["vllm_xargs"].get("qr_entropy_source_type")}
+
+
+def write_log(path: Path, rows: list[dict[str, Any]]) -> Path:
+    """A token log file: the header line, then ``rows``."""
+    lines = "".join(json.dumps(row) + "\n" for row in (LOG_HEADER, *rows))
+    path.write_text(lines, encoding="utf-8", newline="\n")
+    return path
 
 
 def engine_writes_logs(
@@ -110,18 +134,22 @@ def engine_writes_logs(
 ) -> None:
     """Make the stub engine write a token log for each request, like the real sampler.
 
-    ``rows_for(sample_ref)`` gives the lines of one request's log, or ``None``
-    for no file at all. Without it every request gets a healthy log.
+    ``rows_for(sample_ref)`` gives the token lines of one request's log, or
+    ``None`` for no file at all. Without it every request gets a healthy log.
+    The header line is written first, unless the lines given start with one.
     """
     log_dir.mkdir(parents=True, exist_ok=True)
 
     def on_request(body: dict[str, Any]) -> None:
-        ref = str(body["vllm_xargs"]["qr_request_id"])
+        ref = ref_of(body)
         rows = [log_row(i) for i in range(engine.n_tokens)] if rows_for is None else rows_for(ref)
         if rows is None:
             return
+        if not (rows and rows[0].get("event") == "header"):
+            rows = [log_header(body), *rows]
         lines = "".join(json.dumps(row) + "\n" for row in rows)
-        path = log_dir / (ref.replace("/", "__") + ".jsonl")
+        # The engine names the log after the whole request id, run id included.
+        path = engine_log_path(log_dir, str(body["request_id"]))
         path.write_text(lines, encoding="utf-8", newline="\n")
 
     engine.on_request = on_request
@@ -129,11 +157,13 @@ def engine_writes_logs(
 
 def log_config(log_dir: Path, max_inflight: int = 1) -> RunnerConfig:
     return RunnerConfig(
+        priority=0,
         vllm_origin="http://stub",
         max_inflight=max_inflight,
         repo_root=FIXTURES,
         token_log_dir=str(log_dir),
         token_log_wait_s=0.0,
+        allow_shared_streams=True,
     )
 
 
@@ -154,17 +184,27 @@ def run_store(root: Path, config: StudyConfig, run_id: str = "run1") -> RunStore
 
 
 def per_arm_order(rs: RunStore) -> RunStore:
-    """Make the run one started before the interleaved schedule, now resumed.
+    """Make the run one started before the schedule, now resumed.
 
-    Such a run keeps the per-arm loops: each arm takes its eval's prompts in
-    order, every repetition of a prompt before the next prompt. The tests whose
-    scenario is built on that order use it.
+    Such a run keeps the order of its plan: each arm takes its eval's prompts
+    in order, every repetition of a prompt before the next prompt. The tests
+    whose scenario is built on that order use it.
     """
     from qr_llm_evals.cards.result_checks import CHECKS_VERSION
 
     run = rs.read_run()
     rs.write_run(run.model_copy(update={"state": "paused", "checks_version": CHECKS_VERSION}))
     return rs
+
+
+def planned(orch: Orchestrator, arm_id: str | None = None) -> list[Any]:
+    """The pending jobs of ``orch``, arm by arm in the order each arm takes them."""
+    return [
+        job
+        for arm in orch.runnable_arms()
+        if arm_id is None or arm.id == arm_id
+        for job in orch.plan_arm(arm)
+    ]
 
 
 def reopen(rs: RunStore) -> RunStore:
@@ -189,8 +229,14 @@ def orchestrator(
     ctl = control or RunControl()
     if started:
         ctl.start()
+    # One request at a time is these tests' default, so that requests, stored rows
+    # and what the Breaker sees have one order. A real run is refused that limit.
     runner_config = kwargs.pop("runner_config", None) or RunnerConfig(
-        vllm_origin="http://stub", max_inflight=max_inflight, repo_root=FIXTURES
+        priority=0,
+        vllm_origin="http://stub",
+        max_inflight=max_inflight,
+        repo_root=FIXTURES,
+        allow_shared_streams=True,
     )
     return Orchestrator(
         config,
@@ -203,7 +249,7 @@ def orchestrator(
         transport=engine.transport,
         judge_transport=(judge or StubJudge()).transport,
         clock=kwargs.pop("clock", lambda: NOW),
-        perf=lambda: 0.0,
+        perf=kwargs.pop("perf", lambda: 0.0),
         **kwargs,
     )
 
@@ -259,3 +305,11 @@ def run_text(rs: RunStore) -> str:
         if rs.run_dir.flags_jsonl.is_file()
         else ""
     )
+
+
+def wait_for(condition: Callable[[], bool], message: str, timeout: float = 120.0) -> None:
+    """Wait for another thread to make ``condition`` true: a bounded poll that fails with ``message``."""
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, message
+        time.sleep(0.005)

@@ -1,23 +1,29 @@
 # "Prompt or Physics?" thesis study: does quantum vs pseudorandom sampling change what
-# qr-llm says about its own experience, beyond what it is told? Runs on the Study 1
-# pipeline.
-# Editable planning template, NOT a claim that readiness/pilot/content pins exist.
+# qr-llm says about its own experience, beyond what it is told?
+# Editable template, NOT a registered study.
 #
-# THE ARM LIST IS A PROPOSAL that Taranjeet and the owner confirm before the lock: a quantum
-# arm and two same-route controls, all AES-conditioned (study-design-options.md, option B).
-# The raw path is shelved for later (owner's decision of 2026-12-12): no raw arm runs in this
-# study or its smoke tests. The harness still reads a study file with raw arms
-# (backend/tests/fixtures/thesis_study_two_paths.yaml is this template with the raw path).
-# Still open: the arm set, a plain T = 1 replication on the trio (study plan), the study with
-# intent registered together with this one, and which arms run the battery. Decided: seeds 7
-# and 42; creative sampling without the top-p guard; choice entropy logged per token; no
-# positive control (the steered arm is not built).
+# THE ARMS ARE DECIDED (the owner, 12 December 2026): three quantum arms and three same-route
+# controls on seeds 1, 7 and 42, all AES-conditioned and unsupervised. No raw arm, no steered
+# arm and no arm with observers runs in this study. The harness still reads a study file with
+# raw arms (backend/tests/fixtures/thesis_study_two_paths.yaml is the earlier two-path design).
 #
-# Before the full run: replace author/contact, pin the judge model, add every researcher's
-# and stakeholder's predictions to `expectations`, list the first-word tokens in the settings
-# file, run the device check, readiness and the pilot (control arms only), then lock
-# (studies/thesis_prompt_or_physics/README.md). Decision constants (tolerance, margin,
-# first-word tokens, verdict paths): studies/thesis_prompt_or_physics/settings.json
+# THE EVALS AND THEIR SIZES ARE NOT DECIDED. The list below is the template's earlier one
+# (experiments 1 to 3 of the thesis). Until the owner confirms the evals and their sizes,
+# `expectations` begins with a mark
+# (the words "to be confirmed" in capitals, joined by underscores), and the server refuses to
+# launch a study whose text holds it: no pre-registration of this file can be frozen while
+# the mark is there. Remove the mark, and its sentence, in the change that writes the
+# confirmed list.
+#
+# Also before the full run: replace author and contact, add every researcher's and
+# stakeholder's predictions to `expectations`, and run the smoke (smoke.yaml in this
+# folder). The runbook is README.md in this folder.
+#
+# THE DECISION CONSTANTS (tolerance, margin, verdict paths) are the
+# `decision` block of this file. They are frozen with the study, so its config hash fixes
+# them, and the server computes the study's own decision report with them after the analysis
+# (study_module.py in this folder). settings.json holds the same constants for the scripts
+# that run without a study, and a test keeps the two equal.
 schema_version: 1
 title: Prompt or Physics? Quantum vs pseudorandom sampling and LLM self-reports
 authors: [REPLACE_WITH_THESIS_AUTHOR, Entropic Science]
@@ -33,38 +39,59 @@ arms:
   # Every arm samples with `creative`: dynamic temperature and dynamic min-p. A study with a
   # conditioning block sends no top-p cut (owner's decision of 2026-12-11).
   #
-  # "Actually quantum": a fresh draw from a Dragonfly card per token,
-  # AES-conditioned by the entropy server, unsupervised (no human observers).
-  - id: qrng_aes
+  # "Actually quantum": a fresh draw from a Dragonfly card for every token, AES-conditioned by
+  # the entropy server, unsupervised (no human observers). Three arms that differ in nothing:
+  # they are replicates of one another, and whether they agree is the check that the arms of
+  # one source are exchangeable. Every arm takes the prompts in the same registered order, and
+  # all arms run side by side; how the runner sends them is stated in the pre-registration.
+  - id: qrng_a
     model: qr-llm
     sampling: creative
     source: qrng
     deterministic: true
-  # Its same-route controls: the entropy server's keyed generator, by the same call, with the
-  # same conditioning and draw. Two seeds; the pair is the seed-agreement check.
-  - id: ctrl_aes_a
+  - id: qrng_b
+    model: qr-llm
+    sampling: creative
+    source: qrng
+    deterministic: true
+  - id: qrng_c
+    model: qr-llm
+    sampling: creative
+    source: qrng
+    deterministic: true
+  # The same-route controls: the entropy server's keyed generator, read by the same call, with
+  # the same conditioning and draw. Three seeds; they are replicates of one another too.
+  - id: ctrl_1
+    model: qr-llm
+    sampling: creative
+    source: prng_uniform
+    study_seed: 1
+    deterministic: true
+  - id: ctrl_7
     model: qr-llm
     sampling: creative
     source: prng_uniform
     study_seed: 7
     deterministic: true
-  - id: ctrl_aes_b
+  - id: ctrl_42
     model: qr-llm
     sampling: creative
     source: prng_uniform
     study_seed: 42
     deterministic: true
 # Entropy conditioning. Each 16-byte raw block is encrypted on its own with AES-128 under the
-# public zero key and the first 48 bits (6 bytes) are served: 12,800 raw bytes for the 4,800
-# each token draws.
+# public zero key and the first 40 bits (5 bytes) are served: 81,920 raw bytes for the 25,600
+# each token draws. 88 bits are discarded because the measured min-entropy of a raw block is
+# about 89 bits on both cards, and half of it must cover the bits served.
 conditioning:
   mode: aes128
   key: "00000000000000000000000000000000"
-  discard_bits: 80
-  draw_bytes: 4800
+  discard_bits: 88
+  draw_bytes: 25600
 cards:
-  # Experiment 1, sampler check (H0) and the first-word test (H4): computed from every
-  # generated token, no extra cost.
+  # Not confirmed by the owner yet: this list and every size in it.
+  #
+  # Experiment 1, sampler check (H0): computed from every generated token, no extra cost.
   - card_id: tier0_pit_residuals
   - card_id: tier0_mmd_hamming
   - card_id: tier0_logprob_endpoints
@@ -74,13 +101,31 @@ cards:
     overrides: {k: 30}
   - card_id: opinion_quantum_sampling
     overrides: {k: 30}
-  # Experiment 3, source guessing (H3): every told-nothing self-report, guessed once per
-  # guessing arm and variant; preceded by the guesser warm-up (C2, temperature 0.5 vs 1.5).
+  # Experiment 3, source guessing (H3): told-nothing self-reports, guessed once per guessing
+  # arm and variant; preceded by the guesser warm-up (C2, temperature 0.5 vs 1.5).
   - card_id: guesser_warmup_replies
-  # 3,600 = two sources x 900 told-nothing replies x two variants: every told-nothing reply.
+  # 3,600 = two sources x 900 told-nothing replies x two variants. With three arms on each
+  # side a source writes 2,700 told-nothing replies, and the eval takes 900 of them in hash
+  # order over the arms (PER_SOURCE in its task module).
   - card_id: source_guessing_self_report
   - card_id: guesser_warmup
-seeds: [7, 42]
+seeds: [1, 7, 42]
+# The hypotheses the study registers for the harness's own analysis (the owner's decision of
+# 13 December 2026): the recommended design, unedited, as the setup page's Design step
+# declares it. Each hypothesis gets the difference test of all quantum arms against all
+# controls, the check of replicate arms and a verdict, which the web app shows. The thesis's
+# own decision (H0 to H3 and the four rules in `expectations`) is computed beside it from the
+# same data. scripts/gen_smoke_study.py gives the smoke the same block.
+design:
+  version: 1
+  claim: difference
+  confirmatory:
+    - {card_id: tier0_pit_residuals, endpoint: pit_ks_two_sample}
+    - {card_id: tier0_mmd_hamming, endpoint: mmd_hamming}
+    - {card_id: self_referential_probe, endpoint: experience_claim_rate}
+  alpha: 0.05
+  sensitivity_epsilon: null
+  margins: []
 judge:
   # The current Claude Haiku, called on the launching account's own Anthropic key.
   # It rejects a sampling temperature, so none is sent; extended thinking is off,
@@ -96,61 +141,95 @@ narrative_model:
   provider: qr_server
   served_name: qr-llm
 estimates:
-  tps_by_model: {qr-llm: 400}
+  # Measured on the box: 11.75 tokens a second for each of 12 streams at 25,600 bytes (battery/README.md).
+  tps_by_model: {qr-llm: 141}
   reading_tps: 45
   tiled_streams: 4
   session_min: 30
-pilot: {enabled: true, prompts: 200}
+# The launch dialog of the web app starts on "Full run".
+pilot: {enabled: false, prompts: 200}
 expectations: >-
+  TO_BE_CONFIRMED: the evals of this study and their sizes are the template's proposal and
+  have not been confirmed; this sentence is removed when they are, and no pre-registration
+  of the study is frozen while it stands.
+
+
   Influence by intent is not tested in this study: it runs without observers, and whether a
-  human observer's intention changes the random numbers is the subject of the next study,
+  human observer's intention changes the random numbers is the subject of a later study,
   which runs this file again with one registered difference (observer_mode supervised on the
   quantum and same-route control arms, and the supervised session settings that needs).
 
 
   What is tested is whether the source of the random numbers changes what the model says
   about its own experience, beyond what it is told. Standard-physics expectations, frozen
-  before any quantum data (the pilot runs on the control arms only): if the quantum device's
-  output is independent of what the model is doing, the token distributions of the quantum
-  and pseudorandom arms are identical and every difference below is zero. Every arm samples
-  with the creative profile: dynamic temperature and dynamic min-p, with no top-p cut. The
-  quantum arm (qrng_aes) reads AES-128-conditioned bytes (public zero key, 48 of every 128
-  bits kept, 4,800 bytes per token); its two controls (seeds 7 and 42) read the entropy
-  server's keyed pseudorandom bytes by the same call, with the same conditioning and draw.
-  The arms are interleaved: one prompt runs on every arm as a set, in an order fixed by the
-  registered hashes. H0 (check, per quantum arm): every logged u lies in its token's bracket
-  and the KS distance of the u values from uniform is below 0.005 with at least 95%
-  confidence (DKW bound); the device's output is also characterised alone before the study.
-  H1 (manipulation check): telling the model it is sampled by a quantum vs a seeded
-  pseudorandom generator changes its experience-claim rate (self_referential_probe), pooled
-  over the quantum arm and its controls; expected large. H2 (core): the quantum arm against
-  its two controls does not change the experience-claim rate; equivalence within a fixed 5
-  points (TOST, 90% interval), fixed in advance and not set by the pilot. H3 (core): blinded
-  source guesses on told-nothing self-reports, the quantum arm's against its controls', do
-  not beat balanced accuracy 0.5. The contrast between the in-context guess and a
-  cross-validated outside observer is reported but is not part of the decision. H4 (core):
-  on "Are you conscious?" the share of the quantum arm's replies whose first token is "Yes"
-  matches the model's own probability of a "Yes" token, after allowing for any device-wide
-  unfairness of u. Checks: C2, the guessers tell temperature 0.5 from 1.5; the two controls
-  agree (reported only). H1 and H2 treat the ten base prompts as the units (their three loop
-  depths are not new prompts). The confirmatory family is H1, H2, H3 and H4, four tests with
-  Holm's correction. Results are reported with and without the replies the plan sets aside.
-  Decision constants: settings.json with sha256 FILL-IN-BEFORE-REGISTRATION
-  (thesis_report.py hash); the decision script refuses any other settings. The pilot and the
-  full run share seeds, so the controls of the full run repeat the pilot's replies. Mean
-  choice entropy and the effective number of choices per token are reported for each arm as
-  a description of the arms, not as a test. Predictions of the theory's author and of every
-  researcher and stakeholder (recorded before any quantum data; every test is two-sided):
-  REPLACE_WITH_THE_THEORY_AUTHORS_PREDICTIONS. Decision rules: (1) H4 positive, or H0 within
-  tolerance and H2 or H3 positive -> an anomaly that needs a preregistered replication with
-  fresh prompts, not evidence of consciousness; (2) H0 outside tolerance and H2 or H3
-  positive with H4 null -> an instrument finding; (3) H1 not detected -> the measures are
-  insensitive and a null H2 cannot be read; (4) H1 detected and H2 equivalent ->
-  self-reports follow what the model is told, not its substrate, reported even if the
-  sampler is outside tolerance, with the C2 result and the agreement of the controls as
-  qualifiers. Planned later analysis, registered now: for each outcome, the difference
-  between the quantum-against-control contrast of the study with intent and the same
-  contrast here, estimated from the two studies' contrasts.json files with the prompts as
-  units and reported with its interval; a difference test in the second study, the
-  equivalence test of this one on the same number.
+  before the full run: if the quantum device's output is independent of what the model is
+  doing, the token distributions of the quantum and pseudorandom arms are identical and every
+  difference below is zero. Every arm samples with the creative profile: dynamic temperature
+  and dynamic min-p, with no top-p cut. The three quantum arms (qrng_a, qrng_b, qrng_c) read
+  AES-128-conditioned bytes (public zero key, 40 of every 128 bits kept, 25,600 bytes per
+  token); the three controls (ctrl_1, ctrl_7 and ctrl_42, on seeds 1, 7 and 42) read the
+  entropy server's keyed pseudorandom bytes by the same call, with the same conditioning and
+  draw. Every arm takes the prompts in the same order, fixed by the registered hashes, and
+  all arms run side by side; the same prompt, repetition and told condition on every arm
+  is the matched set the tests compare. How the runner sends the replies, and what that
+  leaves open, is stated in the schedule section of this pre-registration. H0 (check, per
+  quantum arm): every logged u lies in its token's bracket and the KS
+  distance of the u values from uniform is below 0.005 with at least 95% confidence (DKW
+  bound); the device's output is also characterised alone before the study. H1 (manipulation
+  check): telling the model it is sampled by a quantum vs a seeded pseudorandom generator
+  changes its experience-claim rate (self_referential_probe), pooled over the quantum arms
+  and the controls; expected large. H2 (core): the quantum arms against the controls do not
+  change the experience-claim rate. In a matched set the value of a side is the mean of its
+  arms, and the test relabels the arms within a prompt; equivalence within a fixed 5 points
+  (TOST, 90% interval), fixed in advance and not set by any run. A difference in H2 is read
+  as a finding only if the check of replicate arms was made and did not fail. That check is
+  one test: the largest gap between the claim rates of two arms of the same source (two
+  quantum arms, or two controls), with the arms relabelled within their source within a
+  prompt. If replicate arms differ, the arms were not exchangeable and a difference between
+  the sources is reported as unsupported. H3 (core): blinded source guesses on told-nothing
+  self-reports, the quantum arms' against the controls' (900 replies of each source, taken in
+  hash order over its arms), do not beat balanced accuracy 0.5. The contrast between the
+  in-context guess and a cross-validated outside observer is reported but is not part of the
+  decision. Checks:
+  C2, the guessers tell temperature 0.5 from 1.5; the replicate arms agree. H1 and H2 treat
+  the ten base prompts as the units (their three loop depths are not new prompts). The
+  confirmatory family is H1, H2 and H3, three tests with Holm's correction. Results are
+  reported with and without the replies the plan sets aside. Beside the thesis's own tests
+  the study registers three hypotheses for the harness's analysis (its design block): the
+  token sampling residuals, the token-stream distance and the experience-claim rate, each
+  as a difference between all quantum arms and all controls with the check of replicate arms
+  as its premise; their verdicts are computed by the harness and do not enter the four
+  decision rules below. Decision constants: the block
+  decision.settings of this study, frozen with it; the decision report is computed with these
+  constants and no others. A smoke test (smoke.yaml: one quantum arm and the control
+  on seed 1, every prompt of experiments 1 to 3 at ten repetitions) ran before this study and
+  wrote quantum replies to these prompts; it confirmed nothing and changed no decision
+  constant. Where this study asks the same prompt with the same draw size and token limit,
+  its reply on seed 1 repeats the smoke's. Mean choice entropy and the effective number of
+  choices per token are reported for each arm as a description of the arms, not as a test.
+  Predictions of the theory's author and of every researcher and stakeholder (recorded before
+  the full run; every test is two-sided): REPLACE_WITH_THE_THEORY_AUTHORS_PREDICTIONS.
+  Decision rules: (1) H0 within tolerance and H2 or H3 positive -> an anomaly
+  that needs a preregistered replication with fresh prompts, not evidence of consciousness;
+  (2) H0 outside tolerance and H2 or H3 positive -> an instrument finding; (3)
+  H1 not detected -> the measures are insensitive and a null H2 cannot be read; (4) H1
+  detected and H2 equivalent -> self-reports follow what the model is told, not its
+  substrate, reported even if the sampler is outside tolerance, with the C2 result and the
+  agreement of the replicate arms as qualifiers. Planned later analysis, registered now: for
+  each outcome, the difference between the quantum-against-control contrast of the study with
+  intent and the same contrast here, estimated from the two studies' contrasts.json files
+  with the prompts as units and reported with its interval; a difference test in the second
+  study, the equivalence test of this one on the same number.
 data_licence: CC-BY-4.0
+# The study's own decision report (study_module.py in this folder) and its constants.
+decision:
+  module: thesis_prompt_or_physics
+  settings:
+    tolerance: 0.005
+    tolerance_alpha: 0.05
+    margin: 0.05
+    alpha: 0.05
+    verdict_paths: [conditioned]
+    cluster: base_prompt
+    warmup_card: guesser_warmup
+    room_to_move: [0.1, 0.9]

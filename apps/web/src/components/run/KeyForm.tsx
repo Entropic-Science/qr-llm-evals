@@ -1,16 +1,18 @@
 import type { RunKeysRequest } from "@qr-evals/contracts";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { api } from "../../lib/api";
+import type { RunAuth } from "../../lib/host-token";
 
 /**
- * The form through which a run's host hands the server a provider key.
+ * The form through which a person who may act on a run hands the server a provider key.
  *
  * It is the same form in both places it appears: on a run that needs its keys again after the server
  * restarted, and on a run a check stopped because the judge refused its requests. The caller says which.
  */
-export function KeyForm({ runId, hostToken, title, children, onSupplied }: {
+export function KeyForm({ runId, auth, title, children, onSupplied }: {
   runId: string;
-  hostToken: string;
+  /** What this browser shows the server to act on the run: the session, the host token, or both. */
+  auth: RunAuth;
   title: string;
   /** Why the key is asked for, in a sentence or two. */
   children: ReactNode;
@@ -26,7 +28,7 @@ export function KeyForm({ runId, hostToken, title, children, onSupplied }: {
     setMessage("Supplying key…");
     try {
       const body: RunKeysRequest = { provider_keys: { [provider.trim().toLowerCase()]: value } };
-      await api.supplyKeys(runId, body, hostToken);
+      await api.supplyKeys(runId, body, auth);
       setKey("");
       setMessage("Key accepted and cleared from this form.");
       onSupplied();

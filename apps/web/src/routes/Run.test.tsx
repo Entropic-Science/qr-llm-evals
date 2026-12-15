@@ -2,11 +2,15 @@ import type { HealthSummary, RunView } from "@qr-evals/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HALTS, SUMMARIES, halt, runView } from "../components/run/checks-fixture";
-import { clearHostToken, setHostToken } from "../lib/host-token";
-import { eventSummary, freezeText, Run } from "./Run";
+import { SUMMARIES, halt, runView } from "../components/run/checks-fixture";
+import { RECONNECT_MAX_MS } from "../lib/api";
+import { setHostToken } from "../lib/host-token";
+import { clearSession, setSession } from "../lib/session";
+import { eventSummary, Run } from "./Run";
 
 const RUN_ID = "run-fixture";
+/** The session token of the account that launched the fixture run. */
+const OWNER_SESSION = "qrs_owner-session";
 
 /** Stands in for the browser's EventSource: the test fires the events the server would send. */
 class FakeEventSource {
@@ -14,7 +18,12 @@ class FakeEventSource {
   private listeners = new Map<string, ((event: unknown) => void)[]>();
   constructor(readonly url: string | URL) { FakeEventSource.instances.push(this); }
   addEventListener(type: string, listener: (event: unknown) => void) { this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]); }
-  close() { /* nothing to release */ }
+  closed = false;
+  readyState = 1;
+  close() { this.closed = true; }
+  /** The connection is there (again), or lost with the browser trying again by itself. */
+  open() { for (const listener of this.listeners.get("open") ?? []) listener({}); }
+  fail() { for (const listener of this.listeners.get("error") ?? []) listener({}); }
   /** True when the page listens for this event type at all. */
   listensFor(type: string) { return (this.listeners.get(type) ?? []).length > 0; }
   emit(type: string, data: unknown) { for (const listener of this.listeners.get(type) ?? []) listener({ data: JSON.stringify(data), lastEventId: "" }); }
@@ -30,12 +39,15 @@ function mockApi() {
   const mock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith("/health")) return typeof served.health === "number" ? new Response(JSON.stringify({ error: { message: "run health is not available" } }), { status: served.health }) : new Response(JSON.stringify(served.health));
-    if (url.endsWith("/analyse")) { analyses.push({ method: init?.method, token: new Headers(init?.headers).get("X-Host-Token") }); return new Response(JSON.stringify({ run_id: RUN_ID, study_id: "study", analysis_id: "a_1", state: "analysing" }), { status: 202 }); }
+    if (url.endsWith("/analyse")) { analyses.push({ method: init?.method, token: new Headers(init?.headers).get("X-Host-Token") }); const complete = served.view.run.state === "complete"; return new Response(JSON.stringify({ run_id: RUN_ID, study_id: "study", analysis_id: complete ? "a_1" : "p_1", state: complete ? "analysing" : served.view.run.state, partial: !complete }), { status: 202 }); }
     if (url.endsWith("/control")) { controls.push(JSON.parse(String(init?.body))); return new Response(JSON.stringify({ run_id: RUN_ID, action: "resume", state: "running" })); }
     runReads += 1;
     // The record as it was before the stop is never served again, so only the event can bring the stop to the page.
     if (served.holdRunAfterFirst && runReads > 1) return new Promise<Response>(() => undefined);
-    return new Response(JSON.stringify(served.view));
+    // As the server does: the run's host token or the owner's session lets this visitor act, nothing else does.
+    const headers = new Headers(init?.headers);
+    const proof = headers.get("X-Host-Token") === "host-token" || headers.get("Authorization") === `Bearer ${OWNER_SESSION}`;
+    return new Response(JSON.stringify({ ...served.view, can_control: proof }));
   });
   vi.stubGlobal("fetch", mock);
   return mock;
@@ -45,6 +57,14 @@ function renderRun() {
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Run params={{ runId: RUN_ID }} /></QueryClientProvider>);
 }
 const source = () => FakeEventSource.instances.at(-1)!;
+/**
+ * Lets fake time pass well beyond the longest wait the page could schedule after an event: the back-off of a
+ * reconnect, at most RECONNECT_MAX_MS. Fake timers are installed after the first read, so the page's poll of the
+ * record (every 30 s, on a timer set before) stays on real time and cannot fire within a test.
+ */
+async function passTime() {
+  await act(() => vi.advanceTimersByTimeAsync(RECONNECT_MAX_MS * 2));
+}
 const notices = () => screen.queryAllByRole("alert", { name: "Stopped by a check" });
 
 beforeEach(() => {
@@ -55,7 +75,46 @@ beforeEach(() => {
   vi.stubGlobal("EventSource", FakeEventSource);
   mockApi();
 });
-afterEach(() => { cleanup(); clearHostToken(RUN_ID); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { vi.useRealTimers(); cleanup(); clearSession(); window.sessionStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+describe("Run page: who may act", () => {
+  function signInAsOwner() {
+    setSession({
+      session_token: OWNER_SESSION,
+      expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+      user: { user_id: "usr_owner", username: "taran", key_name: null, key_fingerprint: "0123abcd", key_linked_at: "2026-12-01T00:00:00Z", is_admin: false, created_at: "2026-12-01T00:00:00Z" },
+    });
+  }
+
+  it("gives the signed-in owner the controls in a tab that never held the host token, and sends the session", async () => {
+    signInAsOwner();
+    served.view = runView({ state: "paused" });
+    renderRun();
+    const bar = await screen.findByRole("region", { name: "Host run controls" });
+    fireEvent.click(within(bar).getByRole("button", { name: "Resume" }));
+    await waitFor(() => expect(controls).toEqual([{ action: "resume" }]));
+    const sent = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith("/control"));
+    expect(new Headers(sent?.[1]?.headers).get("Authorization")).toBe(`Bearer ${OWNER_SESSION}`);
+    expect(new Headers(sent?.[1]?.headers).get("X-Host-Token")).toBeNull();
+  });
+
+  it("says the run is pausing while the record is running and the control is paused, and offers only Abort", async () => {
+    setHostToken(RUN_ID, "host-token");
+    served.view = runView({ state: "running" }, { live: true, control_state: "paused" });
+    renderRun();
+    const bar = await screen.findByRole("region", { name: "Host run controls" });
+    expect(within(bar).getAllByRole("button").map((button) => button.textContent)).toEqual(["Abort"]);
+    expect(screen.getByText("Run state").nextSibling).toHaveTextContent("Pausing…");
+  });
+
+  it("asks a signed-out visitor to sign in as the launching account, and shows no controls", async () => {
+    served.view = runView({ state: "paused" });
+    renderRun();
+    const hint = await screen.findByText(/as the account that launched this run to pause, resume or analyse it\./);
+    expect(within(hint).getByRole("link", { name: "Sign in" })).toHaveAttribute("href", `/login?next=${encodeURIComponent(`/runs/${RUN_ID}`)}`);
+    expect(screen.queryByRole("region", { name: "Host run controls" })).not.toBeInTheDocument();
+  });
+});
 
 describe("Run page: stopped by a check", () => {
   it("shows the notice of an open stop beside the run controls", async () => {
@@ -103,7 +162,9 @@ describe("Run page: stopped by a check", () => {
     expect(within(notice).queryByText("What Resume recovers")).not.toBeInTheDocument();
   });
 
-  it.each(Object.entries(HALTS))("shows a %s stop as soon as its event arrives, without reading the run again", async (_key, stop) => {
+  // The words of every halt are StopNotice.test.tsx's; here one stop with a tally of causes and one without.
+  it.each(["generation_errors/arm", "empty_outputs/card"])("shows a %s stop as soon as its event arrives, without reading the run again", async (key) => {
+    const stop = halt(key);
     served.holdRunAfterFirst = true;
     renderRun();
     expect(await screen.findByText("running")).toBeInTheDocument();
@@ -113,6 +174,11 @@ describe("Run page: stopped by a check", () => {
     const notice = await screen.findByRole("alert", { name: "Stopped by a check" });
     expect(notice).toHaveAttribute("data-rule", stop.rule);
     expect(within(notice).getByText(stop.sentence)).toBeInTheDocument();
+    const causes = [...notice.querySelectorAll(".stop-notice__tally li")].map((item) => item.textContent);
+    // The tally of causes, most frequent first; the second row has none and draws no list.
+    const tally = Object.entries(stop.causes ?? {}).map(([cause, count]) => [cause, count ?? 0] as const);
+    expect(causes).toEqual(tally.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([cause, count]) => `${cause} × ${count}`));
+    expect(causes.length > 0).toBe(key === "generation_errors/arm");
     // The same event sent twice is one stop.
     act(() => source().emit("check.stopped", { run_id: RUN_ID, ...stop }));
     expect(notices()).toHaveLength(1);
@@ -156,11 +222,11 @@ describe("Run page: stopped by a check", () => {
     expect(within(notice).getByText("Supply a judge key")).toBeInTheDocument();
     expect(screen.getAllByLabelText("Provider key")).toHaveLength(1);
     cleanup();
-    clearHostToken(RUN_ID);
+    window.sessionStorage.clear();
     renderRun();
     const viewed = await screen.findByRole("alert", { name: "Stopped by a check" });
     expect(screen.queryByLabelText("Provider key")).not.toBeInTheDocument();
-    expect(viewed).toHaveTextContent("This view has no token, so it shows no controls.");
+    expect(viewed).toHaveTextContent("Only the account that launched the run, or an admin, can resume or abort it. Sign in as that account to see the controls.");
     expect(screen.queryByRole("region", { name: "Host run controls" })).not.toBeInTheDocument();
   });
 
@@ -173,6 +239,133 @@ describe("Run page: stopped by a check", () => {
     expect(screen.getAllByLabelText("Provider key")).toHaveLength(1);
     expect(within(notice).queryByLabelText("Provider key")).not.toBeInTheDocument();
     expect(screen.getByText("Provider keys required")).toBeInTheDocument();
+  });
+});
+
+describe("Run page: the event stream", () => {
+  const status = () => within(screen.getByRole("region", { name: "Recent activity" })).getByRole("status");
+  const runReads = (mock: ReturnType<typeof mockApi>) => mock.mock.calls.filter(([url]) => String(url).endsWith(`/runs/${RUN_ID}`)).length;
+  const cell = () => screen.getByRole("table", { name: "Progress by arm and evaluation card" }).querySelector(".progress-cell__count")?.textContent;
+  const counts = (done: number) => ({ by_arm: { qrng: { by_card: { poetry: { done, total: 8, aborted: 0 } } } } });
+
+  it.each(["complete", "aborted"] as const)("opens no stream for a run that is %s, and says the stream has ended", async (state) => {
+    served.view = runView({ state });
+    renderRun();
+    expect(await screen.findByText(`This run is ${state}, so it sends no more events. The run record above is what was stored.`)).toBeInTheDocument();
+    expect(status()).toHaveTextContent("ended");
+    expect(FakeEventSource.instances).toHaveLength(0);
+  });
+
+  it("closes the stream when the run ends and opens no other", async () => {
+    renderRun();
+    expect(await screen.findByText("running")).toBeInTheDocument();
+    act(() => source().open());
+    expect(status()).toHaveTextContent("live");
+    served.view = runView({ state: "complete", study_id: "study" });
+    act(() => source().emit("run.state", { run_id: RUN_ID, state: "complete", at: "2026-11-22T13:00:00Z" }));
+    expect(await screen.findByText("Keep your own copy")).toBeInTheDocument();
+    expect(source().closed).toBe(true);
+    expect(status()).toHaveTextContent("ended");
+    // The server ends the stream after that state. The page does not take it for a lost connection.
+    act(() => source().fail());
+    expect(status()).toHaveTextContent("ended");
+    expect(FakeEventSource.instances).toHaveLength(1);
+  });
+
+  it("opens the stream again when a finished run is analysed", async () => {
+    setHostToken(RUN_ID, "host-token");
+    served.view = runView({ state: "complete", study_id: "study" });
+    renderRun();
+    const analyse = await screen.findByRole("button", { name: "Analyse on the server" });
+    expect(FakeEventSource.instances).toHaveLength(0);
+    served.view = runView({ state: "analysing", study_id: "study" });
+    fireEvent.click(analyse);
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    expect(await screen.findByText("analysing")).toBeInTheDocument();
+  });
+
+  it("does not read the record again for a lost connection, and reads it once when the stream is back", async () => {
+    const fetchMock = mockApi();
+    renderRun();
+    expect(await screen.findByText("running")).toBeInTheDocument();
+    act(() => source().open());
+    const before = runReads(fetchMock);
+    vi.useFakeTimers();
+    for (let attempt = 0; attempt < 5; attempt += 1) act(() => source().fail());
+    expect(status()).toHaveTextContent("reconnecting");
+    // A lost connection is not an event of the runner, so the list has nothing for it.
+    expect(screen.queryByText("runner error")).not.toBeInTheDocument();
+    await passTime();
+    expect(runReads(fetchMock)).toBe(before);
+    vi.useRealTimers();
+    act(() => source().open());
+    expect(status()).toHaveTextContent("live");
+    await waitFor(() => expect(runReads(fetchMock)).toBe(before + 1));
+  });
+
+  it("keeps the counts of the stream when the record read again has none", async () => {
+    // The record of a run under way holds the counts of its last change of state: none yet.
+    const fetchMock = mockApi();
+    renderRun();
+    expect(await screen.findByText("Progress is unavailable until the runner reports its first work unit.")).toBeInTheDocument();
+    act(() => source().emit("run.progress", { done: 3, total: 8, ...counts(3) }));
+    expect(cell()).toBe("3 / 8");
+    const before = runReads(fetchMock);
+    // A state event has the record read again, and the record still has no counts.
+    vi.useFakeTimers();
+    act(() => source().emit("run.state", { run_id: RUN_ID, state: "running", at: "2026-11-22T13:00:00Z" }));
+    await passTime();
+    expect(runReads(fetchMock)).toBeGreaterThan(before);
+    expect(cell()).toBe("3 / 8");
+    vi.useRealTimers();
+    // A record that is further along is taken.
+    served.view = runView({ state: "paused", progress: counts(5) });
+    act(() => source().emit("run.state", { run_id: RUN_ID, state: "paused", at: "2026-11-22T13:05:00Z" }));
+    await waitFor(() => expect(cell()).toBe("5 / 8"));
+  });
+
+  it("keeps a sample's taint listed after the record is read again", async () => {
+    const fetchMock = mockApi();
+    renderRun();
+    expect(await screen.findByText("running")).toBeInTheDocument();
+    act(() => source().emit("taint", { kind: "engine_fallback", sample_ref: "qrng/poetry/p1/0", detail: "2 of 300 tokens fell back", at: "2026-11-22T13:00:00Z" }));
+    expect(await screen.findByText("1 taint recorded")).toBeInTheDocument();
+    const before = runReads(fetchMock);
+    vi.useFakeTimers();
+    act(() => source().emit("run.state", { run_id: RUN_ID, state: "running", at: "2026-11-22T13:00:01Z" }));
+    await passTime();
+    expect(runReads(fetchMock)).toBeGreaterThan(before);
+    expect(screen.getByText("1 taint recorded")).toBeInTheDocument();
+    expect(screen.getByText("2 of 300 tokens fell back")).toBeInTheDocument();
+  });
+
+  it("starts afresh for another run in the address: nothing the stream said of the first one stays", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const page = (runId: string) => <QueryClientProvider client={client}><Run params={{ runId }} /></QueryClientProvider>;
+    const view = render(page(RUN_ID));
+    expect(await screen.findByText("running")).toBeInTheDocument();
+    act(() => source().emit("run.progress", { done: 3, total: 8, ...counts(3) }));
+    act(() => source().emit("taint", { kind: "engine_fallback", sample_ref: "qrng/poetry/p1/0", detail: "2 of 300 tokens fell back", at: "2026-11-22T13:00:00Z" }));
+    expect(cell()).toBe("3 / 8");
+    const first = source();
+    served.view = runView({ run_id: "run-other", state: "paused" });
+    view.rerender(page("run-other"));
+    expect(await screen.findByText("run-other")).toBeInTheDocument();
+    expect(first.closed).toBe(true);
+    await waitFor(() => expect(String(source().url)).toContain("/runs/run-other/events"));
+    expect(screen.getByText("Progress is unavailable until the runner reports its first work unit.")).toBeInTheDocument();
+    expect(screen.queryByText("1 taint recorded")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Recent activity" })).queryAllByRole("listitem")).toHaveLength(0);
+  });
+
+  it("lists no reply text under way among the recent activity", async () => {
+    renderRun();
+    expect(await screen.findByText("running")).toBeInTheDocument();
+    act(() => { for (let token = 0; token < 100; token += 1) source().emit("sample.delta", { sample_ref: "qrng/poetry/p1/0", text: "word " }); });
+    act(() => source().emit("sample.started", { sample_ref: "qrng/poetry/p1/1", arm_id: "qrng", card_id: "poetry" }));
+    const activity = screen.getByRole("region", { name: "Recent activity" });
+    expect(within(activity).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(activity).getByText("qrng · poetry")).toBeInTheDocument();
   });
 });
 
@@ -197,6 +390,19 @@ describe("Run page: after a key is supplied", () => {
     expect(await screen.findByRole("button", { name: "Resume" })).toBeInTheDocument();
     expect(screen.getByText("Supply a judge key")).toBeInTheDocument();
     expect(screen.queryByText("Provider keys required")).not.toBeInTheDocument();
+  });
+});
+
+describe("Run page: the stored record", () => {
+  it("shows the hashes the run froze and a restart that interrupted it, and no source it cannot know", async () => {
+    served.view = runView({ state: "paused", config_hash: "c".repeat(64), prereg_hash: "p".repeat(64), interrupted_at: "2026-12-14T10:00:00Z" });
+    served.health = SUMMARIES.complete;
+    renderRun();
+    const record = await screen.findByRole("region", { name: "Run record" });
+    expect(within(record).getByText("c".repeat(64))).toBeInTheDocument();
+    expect(within(record).getByText("p".repeat(64))).toBeInTheDocument();
+    expect(record).toHaveTextContent(`A restart of the server interrupted this run at ${new Date("2026-12-14T10:00:00Z").toLocaleString()}. Nothing resumes by itself.`);
+    expect(screen.queryByText("Source unavailable")).toBeNull();
   });
 });
 
@@ -256,13 +462,6 @@ describe("eventSummary", () => {
     expect(eventSummary({ type: "sample.finished", data: { finish_reason: "stop", tokens: 0, flags: [{ kind: "empty_output" }] } })).toBe("stop · 0 tokens · flagged: empty output");
   });
 
-  it("names a sample's freezes as freezes", () => {
-    expect(eventSummary({ type: "sample.finished", data: { finish_reason: "stop", tokens: 12, freezes: { count: 1, total_ms: 3400 } } })).toBe("stop · 12 tokens · 1 freeze (3.4 s)");
-    expect(freezeText({ count: 2, total_ms: 61000 })).toBe("2 freezes (61.0 s)");
-    expect(freezeText(undefined)).toBeNull();
-    expect(freezeText({ count: 0, total_ms: 0 })).toBeNull();
-  });
-
   it("prints a stop in the harness's sentence", () => {
     const stop = halt("nothing_parsed/first");
     expect(eventSummary({ type: "check.stopped", data: { run_id: RUN_ID, ...stop } })).toBe(`stopped by a check · ${stop.sentence}`);
@@ -288,5 +487,28 @@ describe("Run page: a complete run", () => {
     await waitFor(() => expect(analyses).toEqual([{ method: "POST", token: "host-token" }]));
     expect(await screen.findByText(/Analysis started on the server/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "study page" })).toHaveAttribute("href", "/studies/study");
+  });
+});
+
+describe("Run page: a run that did not complete", () => {
+  it.each(["paused", "aborted"] as const)("offers the host a partial analysis of a run that is %s and says that it is not a result", async (state) => {
+    setHostToken(RUN_ID, "host-token");
+    served = { view: runView({ state, study_id: "study" }), health: SUMMARIES.fresh };
+    renderRun();
+    const button = await screen.findByRole("button", { name: "Analyse what is stored (partial)" });
+    const note = button.closest("[role=note]")!;
+    expect(note).toHaveTextContent(`This run is ${state} and did not complete.`);
+    expect(note).toHaveTextContent("A partial analysis is not a result of the study: every table and figure of it says so, it confirms nothing, and no summary is written for it.");
+    expect(screen.queryByRole("button", { name: "Analyse on the server" })).toBeNull();
+    fireEvent.click(button);
+    await waitFor(() => expect(analyses).toEqual([{ method: "POST", token: "host-token" }]));
+    expect(await screen.findByText(/Partial analysis started on the server\. The run keeps its state\./)).toBeInTheDocument();
+  });
+
+  it("offers it to nobody but the host, and not while the run is going", async () => {
+    served = { view: runView({ state: "paused", study_id: "study" }), health: SUMMARIES.fresh };
+    renderRun();
+    await screen.findByText("Live run record");
+    expect(screen.queryByRole("button", { name: "Analyse what is stored (partial)" })).toBeNull();
   });
 });

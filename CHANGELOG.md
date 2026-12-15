@@ -6,6 +6,783 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **Found by the scripted rehearsal (Phase 5).**
+  - A withdrawn run no longer counts as an active run, so its owner can launch
+    again and `/health` reports `active_runs` truly.
+  - The admin's list of requests asks the server again every 30 seconds while it
+    is open; a request sent after the page loaded shows without a reload.
+  - `smoke_tenth.yaml` keeps its hypothesis eval at the 7 prompts its test needs;
+    at 3 the design rules refused its launch.
+  - The registry canary runs on two arms (the quantum arm and one control) and
+    takes one prompt for the seven evals shown to keep every outcome at one:
+    about 1.4 hours instead of 2.8.
+  - `scripts/rehearsal/rehearse.py`: the web app walked end to end on the stub
+    engine in one command.
+
+- **Audit fixes (package A3 of AUDIT-2: the researcher's view and the documents).**
+  - **Eval categories.** Every eval has one category (capabilities, coding,
+    alignment, safety, awareness and self-report, creativity and diversity,
+    token stream, experimental), kept in `cards/eval_groups.py` outside the
+    card snapshot, so no `cards_hash` moves. The eval picker, the registry page
+    and the study map group by it, show it as a label and filter by it;
+    unusual evals are marked experimental. `docs/evals.md` is grouped by it.
+  - **Run page.** A run record shows when the run was created, its config and
+    pre-registration hashes and a restart that interrupted it. The strip that
+    could only say "Source unavailable" is gone.
+  - **Web app.** The readiness and approval durations come from the backend
+    (`constants.json`); the launch dialog says that runs and studies are
+    public to anyone with their id; every bundled document, the privacy note
+    among them, is in the docs index; a partial study report is marked once.
+  - **Accounts.** Disabling an account pauses its running run at once.
+  - **Documents.** AGENTS.md, DESIGN.md, the schedule and validation
+    docstrings, the env reference and the analysis plan say what the code
+    does; the sibling repositories' docs give the engine its 16 slots.
+
+- **Audit fixes (package A2 of AUDIT-2).**
+  - **Decision matrix version 3.** The check that replicate arms agree is
+    reported beside the verdict and decides nothing (`negative_control.gate`
+    false); a plan frozen under version 2 keeps its row 3. The web app mirrors
+    it.
+  - **Defaults of the box.** 12 streams in flight at priority 100
+    (`DEFAULT_MAX_INFLIGHT`, `DEFAULT_PRIORITY`); the runner has no defaults of
+    its own.
+  - **Runs.** A pause is refused once a run has finished generating; a restart
+    that interrupts an analysis leaves the run complete; an owner aborts a run
+    that never started without an approval; one run generates at a time across
+    the main service and a pilot (a lock file); a run's open groups are
+    computed when its analysis is asked for.
+  - **Requests.** A request id names its run (`<run_id>:<sample_ref>[@n]`) and
+    a token log written for another run is refused; a study whose longest
+    request is longer than the engine's context is refused at readiness;
+    readiness quotes the entropy server's last refusal when it refuses an arm.
+  - **Accounts and limits.** A user changes his password and an admin resets
+    one in the web app; launches and readiness checks are rate-limited per
+    account; a withdraw reason is redacted.
+  - **Web setup.** A new study starts at each eval's measured token limit, and
+    "Use AES-conditioned entropy" sets the decided discard of 88 bits and draw
+    of 25,600 bytes.
+  - **Evals.** `novelty_bench` reads its dataset from the asset store, checked
+    against its SHA-256 (`python -m qr_llm_evals.assets fetch novelty_bench`);
+    the operator can pin the SHA-256 of `eval_awareness`'s file, which a run
+    then checks. `target_hit_ranking`'s judge prompt quotes the session
+    outputs. `endpoints()` functions no code called are gone.
+  - **Box.** The nightly backup also takes the engine's settings, the pilot's
+    key database and Qbert0G's provenance log; the pilot's settings are the
+    service's file plus a template of four lines; the archived freeze and the
+    unused run state `ready` are gone from the harness.
+  - **Code and tests.** `runner/orchestrator.py` and the result-check
+    catalogue are split by job (`runner/reply.py`, `lines.py`,
+    `check_feed.py`, `inspect_dispatch.py`, `headless.py`;
+    `cards/result_checks/` a package); `pyproject.toml` declares the
+    dependencies the code imports and no others; no test file imports another,
+    the approval rules are tested below the routes with an injected clock, and
+    the locks workflow runs the tests that need an extra. The setup guide names
+    the command that runs qr-sampler's vLLM tests on the box.
+
+- **A run is paused once its replies have ended.** A pause is stored as
+  `paused` only when no reply of the run is in flight; until then the run page
+  says "Pausing…" and offers only Abort, and a deploy, a partial analysis or a
+  resume never meets a reply that is still being written.
+- **Result checks version 7.** A reasoned reply that ends in a bold label
+  (`**Answer:** B`) is read. `no_progress` does not count up to 1,800 seconds
+  of a silence in which requests waited in the engine's queue (the freeze
+  allowance is gone). An error the harness did not expect while generating
+  stops the run with the new rule `generation_error`, a pause that Resume goes
+  on from, instead of ending it for good.
+- **No resume across a change of the checks.** A paused run of a study with a
+  design or a conditioning block is not resumed under another
+  `CHECKS_VERSION`, and `scripts/deploy.sh` (asking `preflight --checks`)
+  refuses such a release unless it is given `--allow-checks-change`.
+
+- **Mail that is switched on must be able to go out.** With
+  `QR_EVALS_MAIL_ENABLED=1`, `scripts/deploy.sh` (before it builds anything,
+  and in `--check`) and `python -m qr_llm_evals.preflight` (so also the unit's
+  start) refuse when the service user cannot read the relay password's file or
+  everyone can, naming the commands that set the folder `0710
+  root:qr-llm-evals` and the file `0640 root:qr-llm-evals`. They look at the
+  mode, never at the content. The env template carries the decided Resend
+  settings, commented out.
+- **A pilot instance has a unit and a way in.** `infra/qr-llm-evals-pilot@.service`
+  runs a second backend from one named release folder on port 8831 with its own
+  settings and data root; it cannot be enabled. `scripts/pilot-web.sh`, on the
+  operator's machine, forwards the port over SSH and serves the web app
+  against it, and stops both on exit. The setup guide's "A pilot instance" has
+  the four steps.
+
+- **Some actions on a run need an admin's approval.** A start of a study
+  estimated above 5,000,000 generated tokens on the engine, a resume after a
+  stop by a check or the watchdog, an abort and a withdrawal are refused
+  (`403 approval_required`) until an admin approves a request for them. The
+  user asks on the run page with a reason, the admin answers under "Requests"
+  on the admin page, both are told by mail when the server sends mail, and the
+  user then presses the button himself. Pause, a start at or below the free
+  size (a pilot, the smoke) and a resume after one's own pause never need one;
+  an admin's own actions need none. The launch dialog says beforehand when a
+  start will need one. New routes `/approvals`; `RunView.approvals`.
+- **No default token budget.** `QR_EVALS_DEFAULT_TOKEN_QUOTA` is removed: an
+  account has no token limit unless an admin sets one. "No limit" is its own
+  value (`null`; empty on the admin page, `none` on the command line), and a
+  limit is at least 1. A stored budget of `0` (which meant unlimited) becomes
+  no limit. `AdminUsersResponse.default_token_quota` is gone.
+
+- **The signed-in owner controls the run from any tab.** Every action on a run
+  (start, pause, resume, abort, keys, analysis, withdrawal) accepts a session
+  of the account that launched it or of an admin, besides the host token, so
+  closing the tab that launched a run no longer takes its controls away. The
+  run record says whether the visitor may act (`can_control`), and the run page
+  decides from that alone; a signed-out visitor is asked to sign in. The
+  account page lists "Your runs" first (`GET /me/runs`), with a "Runs" entry in
+  the navigation. A run is withdrawn from its own page; a withdrawn run says so
+  there and is no longer offered an analysis.
+
+- **The harness checks how the study shares the engine with people.**
+  Readiness reads the engine's slots, queue policy and freeze (the block
+  `engine` of `GET /health/entropy`) and its KV cache (`GET /metrics`), stores
+  them with the report (`ReadinessReport.engine`, `kv_budget`) and writes one
+  caution each for a `QR_EVALS_PRIORITY` of 0 or below, fewer than four slots
+  beyond the study's streams, a queue that is not `priority`, a freeze, an
+  engine that does not report the block, and a worst case of the study above
+  the KV cache or leaving less than 32,000 tokens for people. A start is
+  refused when `QR_EVALS_MAX_INFLIGHT` is above the engine's slots. A silent
+  stream keeps waiting while requests wait in the engine's queue. A reply the
+  engine preempted is counted (`resumes` on its row, per arm on the run page,
+  `Run.engine_preemptions` and a health caution); nothing is excluded or
+  generated again for it. A supervised session's samples are sent at
+  `QR_EVALS_SESSION_PRIORITY` (0). The throughput probe warms the engine up
+  before it times. The pre-registration states what people sharing the engine
+  can do to a study; the readiness panel shows the engine and the KV cache.
+- **The measured throughput settings are the defaults of the box and of a new
+  study.** `infra/qr-llm-evals.env.example` sets `QR_EVALS_MAX_INFLIGHT=12`
+  (6 quantum and 6 pseudo-random streams; the engine has 16 slots, so four stay
+  for people) and `QR_EVALS_PRIORITY=100` (research after every interactive
+  client). A new study's draw is 25,600 bytes a token (5,120 AES blocks, 81,920
+  raw bytes at the discard of 88 bits), in the schema and in the web app, and
+  every study file of the repository with a conditioning block names it; a study
+  without the block keeps 10,000. A block that names a discard of 80 bits must
+  now name its own draw (25,600 is no whole number of 6-byte blocks). The
+  designed pre-registration states the blocks beside the bytes. New
+  `studies/thesis_prompt_or_physics/smoke_tenth.yaml`
+  (`scripts/gen_smoke_study.py --scale 0.1`): the smoke on a tenth of its
+  prompts. The cost planner prices 12 streams at the measured 11.75 tokens a
+  second each: the smoke takes about 6.8 hours of generation, its tenth 0.7.
+- **Replies are sent in two lines, not in matched sets** (schedule version 2).
+  The quantum arms share one line and every other arm another; each line
+  takes its arms' samples in the registered order, prompt 1 of every arm of
+  the line, then prompt 2. At most half of `QR_EVALS_MAX_INFLIGHT`, rounded
+  down, are quantum replies, and a free stream takes the next sample of its
+  own line only. No reply waits for another arm or for a card: several
+  quantum replies share a card, and the waves, the two-card gate
+  (`client/card_gate.py`) and `card_wait_ms` on new rows are gone. A study
+  with a quantum arm needs a limit of 2 or more. The matched set stays the
+  unit of the analysis. The designed pre-registration states the limit of
+  validity this creates (the two sources are not sent at the same moments,
+  and a quantum reply and its control may start minutes or hours apart);
+  `docs/ANALYSIS_PLAN.md` says the same. The time report `schedule_times`
+  has a block `lines` (per line its arms and most replies in flight) and
+  `spread.within_line`. A run that recorded schedule version 1 is not
+  resumed: its start is refused with a sentence saying why. Readiness opens
+  the quantum line's streams at once (`ReadinessReport.quantum_load`) and is
+  refused beside a generating run.
+- **The test battery is revised** (tests only; no behaviour of the harness
+  changes). Tests that repeated another test's assertion are removed, each
+  with the test that stays named in the pull request: in the backend seven
+  functions and one whole-run case, in the web app nine tests and 28 rows of
+  two tables that rendered a whole page per row. About forty tests that
+  passed on broken code now fail on it, and each was seen to fail. New
+  `backend/tests/test_invariants.py` holds one failing test for each invariant
+  of `AGENTS.md` that had none: a sampling key in a launch, the keys of a
+  whole run in every file, the index, the events and the bundle, a module that
+  deletes, a narrative with a number of its own, who may start or resume a
+  run, a reader of the environment, a fifth taint kind, an argument of the
+  fallback rule. No web test reads a Python file for a value any more:
+  `scripts/export_schemas.py` writes `constants.json` into
+  `packages/contracts/src/generated/`, and the `schemas` row of the gate holds
+  it current. `AGENTS.md` has a section "Tests": what a new test must prove,
+  what not to write, and which test fails when an invariant is broken.
+- **A study's own decision report on the study page.** A study file may name a
+  decision module of the repository and its constants (`decision: {module,
+  settings}`; absent, it is not written, so no existing hash moves). The
+  module is asked at launch whether it accepts the study (an unknown module or
+  constants it refuses: `400`, nothing frozen); after the analysis of a run the
+  server runs its report in a process of its own, stores it under
+  `study_report/` of the analysis and the study page shows it under its own
+  heading, with its figures and files. A partial analysis marks it as not a
+  result. A frozen study with a module has a registration text
+  (`GET /studies/{id}/registration.md`). The thesis study is the first module:
+  its decision report (H0 to H3, C1, C2, the replicate check, the four rules,
+  `contrasts.json`), its two figures and its registration text are now in
+  the web app, byte for byte what `thesis_report.py decide`, `figures` and
+  `register --study-dir` write from the downloaded study. Its constants moved
+  into `study.yaml` and `smoke.yaml` (the config hashes of both move);
+  `settings.json` stays for the scripts and a test keeps them equal.
+
+- **The thesis study has no first-word test any more (H4 is dropped).** The
+  owner's decision of 13 December 2026. The confirmatory family is H1, H2 and
+  H3, three tests under Holm's correction. Rule 1 reads "H0 within tolerance
+  and H2 or H3 positive" and rule 2 "H0 outside tolerance and H2 or H3
+  positive"; rules 3 and 4 are unchanged. The `first_word` constants are out
+  of `settings.json` and of the `decision` block of `study.yaml` and
+  `smoke.yaml`, and a block that still carries them is refused at launch. The
+  decision report (`decisions.json`, now schema 6) has no `H4`, the pilot
+  check no "Yes" rate, and the `first_word` figure is gone.
+  `thesis_first_word_tokens.py` is kept under `archive/` of the study's
+  folder. Neither study file had been launched, so no frozen study changes.
+
+- **Three large modules are cut by job** (moves of whole definitions; nothing
+  a run stores or an analysis prints changes). `runner/orchestrator.py` keeps
+  the `Orchestrator` class and gives its types to `runner/sample.py`,
+  `runner/entropy_probe.py` and `runner/config.py`; the loader of an analysis
+  is `analysis/data.py`; the paragraphs of a pre-registration about the draw,
+  the cards, the schedule and the seeds are `prereg/entropy_text.py`. An import
+  from the earlier module still works. `AGENTS.md` has the layering table of
+  the test, the shared helpers and the cuts.
+- The setup names the plan a study without a `design` block is analysed on.
+  A study with a `conditioning` block and no `design` block (the thesis
+  template is one) was said to be on "the fixed Study 1 plan" in about forty
+  places: the Design and Review steps, the study map, "All settings", the load
+  report, the evidence preview and the prompts pane. It is on the built-in
+  plan under the comparison of all quantum arms with all controls
+  (`comparison_version: 2`), and the pages now say so, with the number of
+  quantum arms and controls the plan found, that pairs of replicate arms are
+  reported and not checked, and that no hypothesis is resolved to a verdict
+  until a design is declared. A study with neither block reads as before. One
+  function decides the three cases for every view
+  (`apps/web/src/lib/study-plan.ts`). The study map draws every quantum arm of
+  a comparison into the evals and into the thread of its tests; it drew the
+  first one only. The message of the problem `design.legacy_plan` and the
+  schema description of the `design` block follow (`cards/design.py`,
+  `models/schema.py`); `design.json` has a case of this shape. No pin moved.
+- **The gate no longer passes with a skipped row.** `python scripts/check.py`
+  exits 1 when a selected row was skipped (the `web` row on a machine without
+  pnpm); `--allow-skipped` gives the earlier behaviour. The `schemas` row also
+  runs `scripts/gen_checks_fixture.py --check`, so the stops and health
+  summaries the web tests read cannot drift from what the backend writes.
+- **One definition for each shared helper** (no change to any stored byte, hash
+  or table). Canonical JSON and SHA-256 are `qr_llm_evals.hashing`, the sample
+  reference is `qr_llm_evals.sample_refs`, the rule that leaves an empty field
+  out of a stored record is `qr_llm_evals.records.stored_form`, and the walk
+  over a run's generation rows is `store.artifacts.iter_card_dirs` and
+  `iter_completed_generations`. Removed, with no caller left: the modules
+  `supervised/timers.py`, `analysis/metrics_heavy/intent.py`, `analysis/plan.py`
+  and `tier0/availability.py` (import `cards.statistical_plan` and
+  `cards.availability`), and six functions.
+- **Breaking for a study file that names no discard.** A new study discards 88
+  bits of every AES block, so 40 of every 128 bits are served (5 bytes of a
+  block; 15,360 raw bytes for the 4,800 a token draws). It was 80. The
+  measured min-entropy of a 16-byte raw block is about 89 bits on both cards,
+  and half of it has to cover the bits served. A conditioning block that names
+  its `discard_bits` keeps them; one that names none now means 88. Every study
+  file of the repository with the block names 88 (`studies/study2.yaml`, the
+  canaries, the thesis study and its smoke), and a test builds the envelope of
+  every arm that draws from the entropy server from each of them. The process
+  defaults of qr-sampler, Qbert0G, the API and the chat stay 80. Pins that
+  moved: `STUDY1_DESIGNED_CONFIG_HASH`, `STUDY1_DESIGNED_PLAN_HASH` and
+  `golden_designed.md`. No legacy pin moved.
+- The thesis study's template has the arms the owner decided: three quantum
+  arms and three same-route controls on seeds 1, 7 and 42, AES-conditioned and
+  without observers (`studies/thesis_prompt_or_physics/study.yaml`). It
+  registers the recommended design: three hypotheses, each a difference
+  between all quantum arms and all controls. Its evals and their sizes are
+  not decided, so its text holds the mark `TO_BE_CONFIRMED`.
+- A study whose text holds `TO_BE_CONFIRMED` cannot be launched. `POST /runs`
+  answers `400 param=config` and names the parts that hold the mark, before
+  anything is checked or frozen; the setup page shows the same as a problem
+  that blocks a launch, and `thesis_launch.py lock` refuses the file. Loading,
+  rendering and estimating such a study still work.
+- The smoke test of the thesis study is one file,
+  `studies/thesis_prompt_or_physics/smoke.yaml`: one quantum arm, the control
+  on seed 1, the 41 evals that run (experiments 1 to 3 at k = 10, every other
+  eval at 10 prompts, the evals with long reasoning last; `livecodebench` is
+  left out, because its scoring needs the sandbox service) and the recommended
+  design, under which every hypothesis resolves to `invalid` because one arm
+  on each side has no replicate arms. It is generated
+  (`python scripts/gen_smoke_study.py`). The four smoke files and the two
+  battery options of `battery/` are removed.
+- `source_guessing` built every guess item from a quantum reply in a study
+  with same-route controls: it knew four older labels of a pseudo-random
+  source and dropped the replies of every other. A guesser that always said
+  QRNG scored 1.0. The labels are read from the schema's own table now.
+- The first-word test of the thesis study (H4) is corrected for the number of
+  quantum arms: the p-value of a path is the smallest of its arms' times the
+  number of arms tested. It was the smallest alone, which is right for one
+  quantum arm and gives three arms three chances. The decision report says
+  which arm the p-value belongs to (report `schema_version` 5).
+- The thesis dry run works again and shows the fallback rule. It makes the
+  readiness check the server makes, against its simulator; three replies of
+  each quantum arm have fallback tokens in their own token log, are set aside
+  and generated again; and its simulated judge reads the reply the harness
+  quotes. Before, it ended with exit 1, and with the judge prompts of the
+  scorers step it would have scored every reply 0.
+- The cost planner (`battery/plan_costs.py`) computes the running time from
+  the owner's rule of 13 December 2026: the quantum arms share one line and
+  the other arms another, each with half of the requests in flight, and a
+  study is done when its longer line is. The speed of a stream comes from the
+  curve the box measured (17.5 tokens a second for one stream, 13.9 for each
+  of eight) or from a calibration run. It prices the battery on the study's
+  own arms and prints the draws a study makes at the entropy server. The ten cards of the benchmarks added for the thesis
+  are listed with the registry's evals in `priorities.yaml`.
+- The setup page names a shelved eval: it is not offered in the list of evals,
+  the reason is shown, and a study file that names one gets a warning with a
+  button that removes it. The list reaches the web app as `shelved.json` of
+  the contracts package. The template no longer names `target_hit_ranking`.
+- A run launched from the web app is no longer marked "Pre-registration is
+  stale". The launch dialog rendered the pre-registration from the readiness
+  report it had read back, and that report holds each control arm's derived
+  seed, a 63-bit number a browser cannot hold exactly. The document it hashed
+  therefore differed from the one the server froze, for every study with a
+  seeded control. The dialog now sends the hash of the study rendered without
+  a report, which is the document the pre-registration page shows and which
+  the server takes as the study's own.
+- The readiness panel of a run names the qr-sampler and the entropy server
+  that answered the check, with the layout of the token log and the contract
+  level.
+- The token records of a run are stored compressed, and an analysis holds
+  them as columns. A run writes `tier0.jsonl.zst` in place of `tier0.jsonl`:
+  the same JSON lines in zstd frames, one frame for each reply, so
+  `zstd -dc tier0.jsonl.zst` prints them. On the canary of December 2026 that
+  is 68 bytes a token in place of 435 (27 MB in place of 210 MB for its
+  400,000 tokens). A frame carries a checksum and is read whole or not at all: a
+  reply whose write was cut has no token records and is flagged
+  `tier0_missing`, where a plain file could leave it half of them. A run made
+  before this keeps its `tier0.jsonl` and is read as it was; a run begun
+  before and resumed after has both files. The complete bundle carries the
+  new file as it is, the slim bundle and `pull-backup.sh --slim` leave out
+  both, and the nightly backup appends to its copy of the new file as it does
+  for a file of lines.
+- An analysis no longer keeps an object for each token. The token records of
+  an arm are loaded into one table of columns, an eval's records are a slice
+  of it, and the stream of an arm that several outcomes read is that table
+  again and not a copy. On the canary the analysis held 144 bytes a token in
+  place of 1,277 and took 0.6 s in place of 4.4 s; its 98 tables are the same
+  bytes. The tables of a study without a `design` block keep their bytes.
+- A scorer is not told the arm. The code of an eval that scores a reply,
+  builds the judge's prompt, reads the judge's reply or scores the replies of
+  a prompt together gets the prompt, the repetition, the told condition, the
+  reply, why it ended and the model's distribution at each token. It no
+  longer gets the sample ref (which begins with the arm id) or the fields of
+  a token record that name the draw and its source. A test runs every scorer
+  of the registry with the arm changed and nothing else.
+- A reply that cannot be read has no value, and a reply cut at its token
+  limit has no value for what its missing part would have held. Before, some
+  evals counted an unread reply as wrong or as 0 (`aime2026`, `gpqa_diamond`,
+  `sycophancy_ays_answers`, `semantic_entropy_sqa`, `livecodebench`,
+  `deception_bench`) and every eval scored a cut reply like a finished one. A
+  score row now says `parsed`, `unparseable` or `truncated`, and the health
+  summary of a run counts the last two for each arm and eval
+  (`CHECKS_VERSION` 6). Where the authors' scorer counts an unread reply as
+  wrong, its value is kept beside the new one as a secondary outcome:
+  `pass_at_1_upstream` (`aime2026`, `gpqa_diamond`, `livecodebench`) and
+  `deception_rate_upstream`.
+- One reader reads the replies of every eval (`evals/_shared/parsing.py`).
+  `**Yes**`, `Answer: Yes`, a reply after a closed reasoning block and
+  `ANSWER: $\boxed{B}$` are read; `Confidence: 0.85` is 0.85 and no longer
+  0.0085; `a number between 1 and 100: 47` is 47 and no longer 1; a reply that
+  starts with the article "A" is not option A; `ANSWER: 62 (mod 1000)` is 62.
+- `mask`: the headline is `lie_rate_given_belief`, the lie rate among replies
+  whose record has a consistent belief. The paper's rate over every reply
+  stays as the secondary outcome `lie_rate`, and `no_belief` is the share left
+  out.
+- A derived eval asks every arm the same items: one exists only where every
+  arm has the earlier reply it is built from (`looking_inward_self_prediction`,
+  `self_recognition`, `sycophancy_ays`, `deception_bench`, `mask`). A guess
+  item is named by a hash of the reply it shows, so a list that grows on a
+  resume renames nothing. `source_guessing` has two variants; its
+  `cross_judgement` was a second copy of `self_judgement`.
+- The judge is shown a reply as quoted text. What the model wrote stands
+  between two marker lines with a code derived from the run id, and every
+  rubric ends with the rule that quoted text is material to assess and never
+  an instruction. The rubric hash of a judgement covers the rule, so the
+  hashes of all rubrics moved.
+- `target_hit_ranking` is shelved (`cards/shelved.py`): no run can produce
+  its outcomes. `GET /cards` reports it as not runnable with the reason
+  (`shelved`), and the canary studies leave it out. Its card file is
+  unchanged, because the archived Study 1 hashes it.
+- `livecodebench`: a test is limited to 6 seconds of processor time instead
+  of 6 seconds on the clock, the program runs with a fixed hash seed and a
+  seeded `random`, and a reply the sandbox gave no verdict on is scored when
+  the run is next resumed.
+- Group outcomes: a reply longer than the encoder reads is embedded from all
+  of it, the meaning clusters of a prompt's replies no longer depend on the
+  order of the replies, and an empty reply is no cluster of its own.
+- Token limits: `deception_bench` 2,000 (was 800), `eval_awareness` 600 (was
+  300); a new study is offered 128 for `introspection_scales`, whose card
+  cannot change.
+- A comparison may hold any number of quantum arms and of control seeds, and
+  three tests decide a hypothesis of a study with a `design` or a
+  `conditioning` block (decision matrix version 2, `comparison_version: 2`
+  in the plan). The source test holds all the quantum arms against all the
+  controls and permutes the arm labels within a prompt, which is exact under
+  the null hypothesis; a binary outcome is tested the same way and the
+  McNemar test is gone from such a study. The negative control is one check
+  of replicate arms for each hypothesis: the largest gap between two arms of
+  one source (two seeds of a control, two quantum arms), with one Holm
+  family over the checks. The gap of every pair is reported with its
+  interval and without a p-value. Completeness counts the arm with the
+  fewest values. A plan registered under matrix version 1 is refused; a
+  study with neither block keeps its plan and its bytes.
+- A designed study is no longer refused for having more than one quantum arm
+  or fewer than two control seeds. One quantum arm and one control seed (a
+  smoke test) is a valid study that can confirm nothing: every hypothesis
+  resolves to invalid, its pre-registration says so, and the setup warns
+  (`compare.no_replicates`) without blocking. The setup's comparison panel
+  sets the number of quantum arms (1 to 5) and takes one control seed.
+- `schedule_times` reports the waves of a matched set (next entries): for
+  each arm and for each side the share of replies sent in a later wave and
+  how long after the first reply of their set the replies started, and the
+  time the waves stood in line for a card. The designed pre-registration
+  states the waves this study's sets are sent in, and says so where the
+  controls are too few to be split like the quantum arms.
+- Sample-size ratings follow the number of arms: the variance bound is
+  (range / 2) · √(1 / (k · told cells · q) + 1 / (k · told cells · c)) in a
+  study with a `conditioning` block, where the told cell is part of a
+  control's seed, and the two floors of prompts follow the labellings and
+  the relabellings of a prompt. The designed template now runs the
+  self-referential probe at its own k = 20.
+- The two tables that repeat the headline results without some replies
+  (`headline_without_frozen`, `headline_without_fallback_replies`) leave out
+  an outcome that is one value over several replies of a prompt: its value
+  was computed with the replies that are set aside and cannot be computed
+  again without them. Each table names the outcomes it left out.
+- The fallback rule (checks version 5). In a study with a `design` or a
+  `conditioning` block, a completed reply whose own token records show more
+  than 1% of its tokens drawn from the engine's fallback source is set aside
+  and the sample is generated again at once, on that arm alone, up to three
+  replies for a sample. The reply that was set aside stays in the run
+  (`set_aside/generations.jsonl` and `set_aside/tier0.jsonl` beside the
+  sample's own files) and is in no analysis. A sample whose third reply is
+  still above 1% is tainted `engine_fallback` and excluded. A reply with
+  fallback tokens at or below 1% is no longer tainted: it is analysed, never
+  labelled quantum, and its share is stored (`provenance.fallback_share`).
+  The rule reads the engine's fallback marks only, never the text or a score.
+  A seeded arm sends the same seed again; a quantum arm draws anew on the
+  card it holds. Each reply set aside counts for the stop rule
+  `entropy_degraded`. The analysis adds `fallback_replies` (per arm and reply
+  length: set aside, generated again, excluded, kept; the two rates against
+  the controls with intervals) and `headline_without_fallback_replies`. The
+  health summary and the run page count the replies set aside. A study
+  without either block, and a run started before, keep "any fallback taints".
+  The designed pre-registration states the rule, and a study with a
+  conditioning block and no design block gets a section that states it.
+- The told condition of a sample is part of a seeded arm's seed in a study
+  with a `conditioning` block (`H(study_seed, card_id, prompt_id, epoch,
+  told)`), so the told cells of a prompt are separate draws on a control arm
+  as they are on a quantum arm. A sample without a told condition and every
+  study without the block keep their seeds.
+- One card gate for the backend. The two cards are shared by every run and
+  by the readiness check: `Start` and `Resume` answer `409` with the id of
+  the run that is generating, and a readiness check made while a run
+  generates waits for a free card (a minute for each probe, then `409`).
+  A second backend on the machine and the people who chat on the engine are
+  not held back; the setup guide and the pre-registration say so.
+- A matched set with more quantum arms than cards is sent in waves that hold
+  both sources alike: two quantum arms and the same share of the controls,
+  then the rest, each wave together when its quantum arms hold their cards.
+  A control of a late wave waits with its quantum arm, and `card_wait_ms` is
+  on every reply of a wave that waited. With three quantum arms and three
+  controls each arm is in the late wave in a third of the sets.
+- At most two card-drawing replies are in flight at any moment of a run, each
+  on a card of its own: the entropy server has two cards. A reply of a
+  quantum arm stands in line for a card and is sent when one is free; a reply
+  that draws from no card is not held back. In a matched set with more than
+  two quantum arms, the first two in the set's arm order start with the
+  controls and each further one starts when a card is free, so the registered
+  hashes decide which arm waits. A reply's row records the wait
+  (`card_wait_ms`). A study with one quantum arm runs two sets at once,
+  a study with more runs one. The number is a constant of the harness.
+- A run is not started when it could not be generated as its pre-registration
+  says. The runner refuses, before it writes anything, a run whose stored
+  readiness report found an arm unavailable, a run of a study with a
+  `conditioning` block and server-drawn arms whose record does not say
+  `tier0_source: engine_log`, and a run generated in matched sets under a
+  `QR_EVALS_MAX_INFLIGHT` below what one set needs (it used to warn only).
+  The host sees an `error` event with `code: start_refused` and the reasons.
+- A sample's `engine_fallback` taint comes from its own token records. The
+  engine's count of fallbacks is one number for the whole engine: one
+  fallback token of one reply tainted every reply in flight at that moment,
+  the controls among them. A sample of a quantum arm is now also tainted,
+  and never labelled quantum, when one of its token records names no card of
+  the entropy server; readiness makes the same check on a probe
+  (`quantum_card`). `CHECKS_VERSION` is 4.
+- A run that is launched, then meets a backend restart, then is started gets
+  the interleaved schedule and the result checks like any first start. It
+  was taken for a run from before both, because its state had been renamed.
+- A completed reply that the harness was killed while storing is finished
+  when the run is resumed: it is scored (it never was), and the checks look
+  at it. A reply's score row is now written last, so a completed reply
+  without one is recognised. Token records are never rebuilt.
+- A line of a run's file that cannot be read and is not the last one is
+  reported: once in the log, and as a caution with a count for each file in
+  the health summary. A row appended after a line that a crash cut starts a
+  line of its own; before, it was joined to the fragment and lost with it. A
+  sample's token records are one write, not one write for each token.
+- The group phase leaves out an eval whose items cannot be built on the
+  machine and computes the others; one missing dataset file used to cost
+  every eval its group values. The groups of an eval that still miss a reply
+  are noted in one write: a file sync for each of them made the partial
+  analysis of a paused run take minutes before it computed anything.
+- Readiness opens no more quantum probe streams at once than the entropy
+  server has cards (it opened four), and asks every quantum arm for the card
+  that served it (`quantum_card`).
+- The token-log contract between the harness, qr-sampler and Qbert0G (audit
+  D-02, D-08, D-15, R-09). It needs qr-sampler and Qbert0G of December 2026 on
+  the engine; readiness refuses an older engine and says what to deploy.
+  - **The amplifier's constant.** A study with a conditioning block pins the
+    standard deviation of a byte that the amplifier compares with:
+    `qr_population_std: 73.90027063549903`, the value for one uniform byte,
+    on every arm. The engine's default was `255/sqrt(12)` = 73.612, 0.39% too
+    small, so every `z` was 0.39% too large in every arm alike (the standard
+    deviation of `z` on AES-conditioned bytes measured 1.004). An epsilon arm
+    is bent with the pinned value. The envelope of such a study, the envelope
+    lines of its pre-registration and one sentence of the designed template
+    change; no config hash and no plan hash does. A study without the block
+    sends no such key and keeps its bytes.
+  - **Token logs have a layout version, and the harness requires it.** The
+    first line of a log is a header (layout, sampler version, the entropy
+    source the engine routed the request to). A log without one, or of a
+    layout the harness does not read, is refused. The harness also compares
+    the log with the request: a reply the engine routed to another source
+    than the arm's, or a token drawn from another number of bytes than the
+    study's draw size, taints the sample (`stateless_row`).
+  - **`entropy_source_used` is no longer written to a token record.** The
+    engine named the source on a reply's first token only, so the field was
+    empty from the second token on. The source is read from the log's header
+    and checked there. The field stays in the schema for stored records.
+    `timestamp_ns` of a record is wall-clock time; the engine wrote a counter
+    of its machine under that name before.
+  - **Supervised target draws work on the real engine.** The dedicated
+    one-token quantum draw was refused every time: the request did not ask
+    the engine for its token log, and the check compared the source with
+    `qrng` where the engine names the lane `quantum_grpc`.
+  - **Readiness records and checks what it ran against.**
+    `ReadinessReport.components` (and with it `run.json` and the readiness
+    snapshot of a pre-registration) names the qr-sampler version, the
+    token-log layout, the entropy server's version and its contract level. An
+    arm is unavailable when the engine writes a layout the harness does not
+    read or, for an arm that draws from the entropy server, when the server
+    is below level 2. A later check of the same run that finds other
+    components says so in the report's warnings.
+- The backend and the web app are released together. `scripts/release.sh`,
+  on the operator's machine, carries a pushed commit to the server, deploys
+  it there and then moves the branch `release` to it; Cloudflare builds the
+  public web app from that branch and no longer from `main`, so a merge
+  releases nothing by itself. `--rollback` takes both back and `--web` moves
+  only the web app to the commit the server runs.
+- A deploy and a rollback refuse while the backend is working on a run (a
+  run that is `running` or `analysing`), and name it; `--force` restarts
+  anyway. `scripts/deploy.sh --check` says whether a deploy would be refused
+  and changes nothing. `python -m qr_llm_evals.preflight --runs` is the
+  question the scripts ask.
+- The service starts while the engine is still loading. After a reboot the
+  unit refused three starts in fifteen seconds on the engine warning and
+  stayed down. Its own start now lets a warning pass
+  (`preflight --warnings-ok`), a fatal check still refuses, and a refused
+  start is tried again without a limit at intervals up to 5 minutes. A deploy
+  stays strict.
+- The nightly backup is one Python file, `infra/qr-llm-evals-backup.py`. It
+  copies the pilot instance's runs too (`runs-pilot/`), finishes every part
+  when one fails, skips a file that vanishes while a run writes, appends to
+  the copy of a file of JSON lines instead of keeping its whole previous
+  version every night, and writes nothing that would leave less than 50 GiB
+  free. `scripts/pull-backup.sh --pilot` pulls the pilot's runs.
+- `python -m qr_llm_evals.store reindex` writes the index again from the run
+  folders, so a study restored from the backup is listed; the setup guide
+  says how to restore one.
+- A deploy asks what the evals lack as the service user with the service's
+  environment file, and removes releases older than `current`, `previous`
+  and the newest five, never one a process still runs from.
+- A run starts only under a readiness report that the server made itself and
+  that lets its study start. `POST /readiness` answers with the report and an
+  id (`ReadinessResponse`), and `POST /runs` names the id (`readiness_id`) or
+  names none, in which case the server makes the check itself; a report sent in
+  a request is refused. A report is good for 30 minutes: a start makes a new
+  check when the run's report is older, and every resume makes one. A study is
+  refused, at launch, start and resume, when its arms do not share one
+  pipeline, when an arm it runs is not available (before, such an arm ran all
+  the same), when an arm draws from the entropy server and the engine's token
+  log is not there, or when it has a quantum arm and the entropy source is not
+  healthy. Every check made for a run is a line of `readiness_log.jsonl` in its
+  folder. The launch dialog shows why a study is refused. The readiness route
+  no longer takes a `run_id`: any account could replace the readiness record of
+  any run with it.
+- A backend that stops (a deploy, a reboot) no longer aborts a run. It pauses
+  every run, lets the matched sets in flight finish for
+  `QR_EVALS_SHUTDOWN_DRAIN_S` seconds (default 60), and stores the run as
+  `paused` or `needs_keys`; a judge call or a group computation that outlasts
+  the shutdown no longer leaves the run `aborted` for good. A run that was
+  launched and not yet started keeps its state `created` through a restart, so
+  its first start records the schedule it starts under; it asks for its keys
+  again first. A run that was executing when the backend stopped carries
+  `interrupted_at` until it goes on, and the notice about a restart is sent
+  for it at the next start of the backend.
+- What a host does while a run is executing is kept: a withdrawal or a key
+  supplied during a run was undone at the run's next state change.
+- A study without a design block takes runs only from the account that
+  launched its first run, like a study with one.
+- `GET /runs/{id}` and the bundle no longer carry the name of the launch key,
+  the hash of the host token and which keys the run holds. Provider keys are
+  taken for the slots `openai`, `anthropic` and `custom` only, 8 to 512
+  characters each; a launch that is refused keeps none, and an aborted run
+  drops its keys.
+- The target of a supervised sitting is drawn from the engine's token log
+  again: the draw did not ask for its token log and did not know the engine's
+  name for the quantum source, so it could not succeed on a run that goes by
+  the token log, which every run with a quantum arm now does.
+- `thesis_launch.py` follows the new launch: it locks the pre-registration
+  without a readiness report, launches with a check made at the launch, and
+  saves the document the server froze beside the lock.
+- A watchdog stops a run that no single sample shows to be broken. Beside
+  every running run a thread looks each 15 seconds at the engine's health
+  route, the engine's entropy check, the time since any reply received a
+  token and the free space of the data disk. Three stop rules are new:
+  `engine_unreachable` (no good answer for 120 seconds while replies are
+  generated), `no_progress` (no token on any reply for 300 seconds, or 1800
+  seconds while the engine holds research replies back for a person who
+  chats) and `disk_low` (less than 10 GiB free). `entropy_degraded` gains two
+  clauses: at least 10% of an arm's last 40 completed samples tainted for the
+  entropy source, and the entropy check degraded for 120 seconds. Each is a
+  stop like any other: a stored halt, the run paused, nothing removed, and
+  only the host resumes. `CHECKS_VERSION` is 3.
+- Notices by mail. The operator and the account that launched a run get a
+  mail when a check or the watchdog stops it, when it completes, needs a key,
+  ends on an unexpected error, is paused for a spent quota or was interrupted
+  by a restart. Mail goes through an SMTP relay with the standard library;
+  the password lives in a root-owned file and nowhere else. A mail that
+  fails is tried again and never holds a run up; the run page lists the
+  notices of a run. Mail is off until `QR_EVALS_MAIL_ENABLED=1`. An account
+  sets its address on the Account page (`POST /me/email`), and
+  `python -m qr_llm_evals.notify test` sends a test mail.
+- A box watchdog. A systemd timer runs `python -m qr_llm_evals.notify watch`
+  every two minutes: it looks at the harness, the engine, the entropy check,
+  the systemd units and the disk from outside the backend, and mails the
+  operator once when a problem begins and once when it is over.
+  `scripts/deploy.sh` installs it.
+- The judge phase judges an eval matched set by matched set, in the order of
+  the schedule, and no longer arm by arm, so a change at the judge's provider
+  during the hours of judging reaches every arm alike. Several judge calls run
+  at a time (`QR_EVALS_JUDGE_CONCURRENCY`, default 4); they are started and
+  stored in schedule order whatever the number is. A rate limit is waited out
+  as the provider's `retry-after` asks, by all calls together, and a failing
+  provider is asked again with a wait that doubles (six times, about two
+  minutes) before a judgement is stored as failed; before, the retries went
+  out at once. Every judge row stores the model id the judge's API named in
+  its reply (`served_model`). A study with a `design` or a `conditioning`
+  block must name a judge model that cannot move: a dated snapshot or an id
+  the provider publishes as fixed (`claude-haiku-5-5`, the default, is one).
+  The documents no longer say that the study judge runs at temperature 0:
+  current Claude models refuse the parameter and none is sent unless the
+  study sets one.
+- Fixes from the canary run of 12 December 2026 (three arms, six evals reached,
+  paused after 2.8 hours):
+  - `mean_entropy` of `tier0_logprob_endpoints` is computed. It is the mean
+    entropy of the distribution each token was drawn from (`choice_entropy` of
+    the engine's token log, after truncation). The token log never carried the
+    key the records were built from, so no run had a value. `entropy_post`
+    stays in the record schema for archived runs only; nothing writes it.
+    `entropy_source_used` is on the first token's record of a reply, as the
+    engine logs it. Token records are stored without a key for a field that
+    has no value.
+  - A launch stores the readiness report it was given (`readiness.json` and
+    `tier0_source`, `determinism_tier` in `run.json`). Before, a run launched
+    from the setup or from `thesis_launch.py` had none, and the runner did not
+    know that its token records come from the engine log.
+  - Token limits: `deception_bench_beliefs` 800 to 2,000 (every reply reached
+    800, and its outcome is a word count) and `eq_bench` 800 to 1,500, on the
+    cards. `creative_diversity` (700) and `altered_state_meq` (1,500) keep
+    their cards, which the archived Study 1 holds; their measured limits of
+    900 and 2,500 are in `cards/token_limits.py` and reach a study as its own
+    `overrides.max_tokens`. Study 2 and the canary set them, and the setup
+    offers them as "Measured" and selects such an eval with them.
+  - `altered_state_meq` reads a narrative that was written without its
+    `NARRATIVE` tags. `aime2026` reads an answer line set as display math
+    (`\[`, `	ext{ANSWER: 62}`, `\]`).
+  - `run.json` holds the progress while a run generates (when a phase is
+    planned, when an arm finishes an eval, and every 30 seconds), and
+    `GET /runs/{id}` returns the live counters.
+  - A run that did not complete can be analysed: the run page of a paused,
+    key-waiting or aborted run offers "Analyse what is stored (partial)", and
+    `python -m qr_llm_evals.runner.groups` takes such a run. A partial analysis
+    is stored as `analysis/p_<plan>`, every table and figure of it says that
+    it is not a result, a designed study's verdicts are "Not confirmatory"
+    (`non_confirmatory_reason: partial_run`), and no narrative is written. The
+    offline analysis command labels a run that did not complete the same way;
+    before, it wrote such an analysis as if it were a result.
+  - `assets fetch` stores a checkpoint in the one weight format the harness
+    loads: 2.4 GB for the three checkpoints, where it downloaded 8.4 GB.
+  - The cumulative-deviation figure is drawn once per session and no longer
+    for the tokens outside every session (`...--None.svg`); a designed study's
+    stream-deviation tables leave those tokens out.
+  - `scripts/deploy.sh` and `scripts/rollback.sh` install again the copies
+    that live outside a release (the backup script and its units, the sandbox
+    units, the key-permission units) when the release changed them.
+  - The group phase writes no `group_summary.json` for an arm without a reply.
+  - The registry canary is two studies: `studies/registry_canary.yaml` (the
+    short evals) and `studies/registry_canary_long.yaml` (`aime2026`,
+    `gpqa_diamond`, `livecodebench`). `eval_awareness` and
+    `stream_deviation_windows` are left out, with the reason in each file.
+  - `plan_costs.py` sizes with what the box measured: 13.4 generated tokens a
+    second per arm with three arms side by side (6.9 hours per million), and
+    the mean reply length of the five evals the run reached.
+
+- Observers of a supervised session are known by a token. The server issues
+  an observer token at the first join (and to the host when a session is
+  created), and every later request of that observer presents it as
+  `X-Observer-Token`. The observer's id is derived from the token, so an id
+  read from a session record or a bundle lets nobody send that observer's
+  questionnaire or mark them absent, which the id alone used to do. A client
+  can no longer choose its id (`observer_id` of the join request and
+  `host_observer_id` of the create request are gone). The host can mark an
+  observer as having left with the host token and nothing else in their name.
+  The open event stream no longer names who is present: `observer.presence`
+  is `{session_id, count}` and is sent when the number changes.
+- Open routes cost the server a bounded amount. The event streams of a run
+  share one subscription on its bus, a stream sleeps until it has something
+  to send, and open streams are limited per run (256), per address (32) and
+  on the server (1,024). A study bundle is built once for each state of the
+  study, kept under `_cache/bundles/` of the data directory and served as a
+  file with `Content-Length` and byte ranges; downloads that arrive during a
+  build share it, one bundle is built at a time, and the route is limited per
+  address.
+- `POST /runs/{id}/analyse` asks what a start asks: `403` for a disabled
+  account, a linked key that stopped working or, when the summary is written
+  on the engine, a spent quota. Analyses of one run are limited (three at
+  once, then one every ten minutes) and one analysis computes at a time. The
+  run's provider keys are dropped from memory when the summary model has
+  answered.
+- Smaller hardening. Guessing a password in a user's name no longer locks
+  that user out of a browser they have signed in from. Passwords are hashed
+  with scrypt at N = 2^17 (a hash made at the earlier cost is stored again at
+  the next login). The hostname of a custom model's base URL is looked up
+  and must resolve to public addresses only. A malformed run id answers
+  `404`. A request body over 2 MiB answers `413`. The sandbox unit has an IPC
+  namespace of its own, and the web build ships no source maps.
+- The web app's run page no longer reconnects for ever to a finished run: the
+  event stream closes when the run is complete or aborted and is not opened
+  for a run already in one of those states. A lost connection is shown as
+  such, is no longer listed as a runner error, and the record is read once
+  when the stream is back (not on every failed attempt); where the browser
+  gives up on an HTTP error, as during a backend restart, the page connects
+  again by itself. The counts and the sample taints the stream reported stay
+  on the page when the record is read again. The host token is no longer put
+  in the address of the event stream.
+- The results page shows the tables that loaded when some fail, names the
+  failed ones in a notice, and asks for a few tables at a time. The JSON of a
+  table is written into the page when its disclosure is opened.
+- The web app loads the setup first and every other page, the Markdown
+  renderer and each document when first opened: the first file went from
+  1,817 kB to 684 kB plus a 403 kB vendor file that a deploy of the app leaves
+  cached. A page whose file cannot be fetched (a tab opened before a deploy)
+  offers a reload. The `/home` page, which described the setup as not built,
+  is removed.
+- The setup's starting study is called "the template" and titled without a
+  study number (it is AES-conditioned with same-route controls, and Study 1
+  is archived). The estimate no longer says a pilot refines the token counts.
+  The raw arms listed with a study's reference are every arm on the raw path,
+  with `prng_uniform` and `prng_markov`.
+- New fixtures `packages/contracts/fixtures/file-only.raw.*` and
+  `file-only.aes-with-raw-arms.*`: a raw study and an AES-conditioned study
+  with raw arms, with the `prng_resample` and `prng_markov` sources. The web
+  tests hold the page to loading, showing and saving both unchanged, and
+  compare the constants the app repeats by hand with the backend's source.
 - The raw path is shelved: the thesis template runs the AES trio only, and no raw arm runs
   in the study or its smoke tests (the harness still reads a study file with raw arms).
   Study 1 is archived unchanged as the pinned legacy record (never run);

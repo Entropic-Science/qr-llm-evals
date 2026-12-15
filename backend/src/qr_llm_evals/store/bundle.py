@@ -10,10 +10,13 @@
     README.md         how to verify the hashes and re-run the analysis
 
 :func:`iter_bundle` streams ``<study_id>.tar.zst`` of the whole study tree.
+:func:`bundle_state` names what a bundle of a study would hold now; the API
+keeps built bundles by that name (``qr_llm_evals.api.bundles``), so that a
+study is compressed once for each state it has.
 Every ``.json`` / ``.jsonl`` file passes through
 :func:`strip_provider_metadata` on the way out (R-6): provider header dumps
 and provider-side request ids never leave the box. The harness's own
-``request_id`` (== ``sample_ref``) is *not* provider metadata and is kept -
+``request_id`` (``<run_id>:<sample_ref>``) is *not* provider metadata and is kept -
 it is the join key between generations and Tier 0 records.
 """
 
@@ -33,6 +36,7 @@ from typing import Any
 
 import zstandard
 
+from qr_llm_evals.hashing import normalize_lf, text_sha256
 from qr_llm_evals.models.schema import (
     RETIRED_CONDITIONING_KEYS,
     RETIRED_CONDITIONING_MODE,
@@ -42,14 +46,17 @@ from qr_llm_evals.models.schema import (
     config_hash,
 )
 from qr_llm_evals.store.artifacts import read_json, write_json, write_text
-from qr_llm_evals.store.paths import DataRoot, StudyDir
+from qr_llm_evals.store.paths import TOKEN_FILE_NAMES, TOKEN_FRAMES_NAME, DataRoot, StudyDir
 
 BUNDLE_SCHEMA_VERSION = 1
 ZSTD_LEVEL = 10
 
 #: Keys stripped (recursively) from exported JSON/JSONL, after normalising the
 #: key to lower-case with ``-`` -> ``_``. Provider header dumps, provider
-#: request ids and the launching account id; nothing the analysis needs.
+#: request ids and the server-only fields of ``run.json`` (the launching
+#: account and key, the hash of the host token, which keys the run held;
+#: ``schema.SERVER_ONLY_RUN_FIELDS``, and a test compares the two); nothing
+#: the analysis needs.
 STRIPPED_KEYS: frozenset[str] = frozenset(
     {
         "headers",
@@ -68,24 +75,28 @@ STRIPPED_KEYS: frozenset[str] = frozenset(
         "anthropic_request_id",
         "request_id_header",
         "owner_id",
+        "key_name",
+        "host_token_hash",
+        "keys_present",
     }
 )
 #: Header-shaped keys (``x-…``) are stripped wherever they appear.
 STRIPPED_PREFIXES: tuple[str, ...] = ("x_",)
 #: JSONL members are written to the archive in blocks of about this size.
 _WRITE_BLOCK = 1 << 20
-#: Files never exported: the rebuildable index, temp files, quarantine.
-_SKIP_SUFFIXES = {".tmp", ".sqlite", ".sqlite-wal", ".sqlite-shm"}
+#: Files never exported: the rebuildable index, temp files, lock files, quarantine.
+_SKIP_SUFFIXES = {".tmp", ".lock", ".sqlite", ".sqlite-wal", ".sqlite-shm"}
 #: What a slim bundle leaves out: the token records of every reply and the logs Inspect
 #: writes. They are most of a study's bytes. The analysis needs the token records for the
 #: Tier 0 outcomes and for the evals that read them, and for nothing else.
-SLIM_SKIPPED_NAMES = frozenset({"tier0.jsonl"})
+SLIM_SKIPPED_NAMES = frozenset(TOKEN_FILE_NAMES)
 SLIM_SKIPPED_SUFFIXES = frozenset({".eval"})
 #: The note a slim bundle carries at its root, so that it is not taken for a complete one.
 SLIM_NOTE_NAME = "SLIM.md"
 SLIM_NOTE = (
     "# Slim bundle\n\n"
-    "This archive is a study without its token records (`tier0.jsonl`) and without the\n"
+    "This archive is a study without its token records (`tier0.jsonl.zst`, and the\n"
+    "`tier0.jsonl` of a run made before December 2026) and without the\n"
     "logs of Inspect (`*.eval`). Everything else is here: the frozen study, the\n"
     "pre-registration, every reply, score, judgement, flag and taint, and the analyses.\n\n"
     "An analysis run on this archive has no value for the outcomes computed from the\n"
@@ -97,13 +108,13 @@ SLIM_NOTE = (
 # -- helpers -------------------------------------------------------------------
 
 
-def normalise_lf(text: str) -> str:
-    return text.replace("\r\n", "\n").replace("\r", "\n")
+#: The bundle's own name for :func:`qr_llm_evals.hashing.normalize_lf`.
+normalise_lf = normalize_lf
 
 
 def prereg_sha256(markdown: str) -> str:
     """SHA-256 of the prereg Markdown as UTF-8 LF bytes (spec D-11)."""
-    return hashlib.sha256(normalise_lf(markdown).encode("utf-8")).hexdigest()
+    return text_sha256(markdown)
 
 
 def derive_study_id(study: StudyConfig) -> str:
@@ -164,11 +175,32 @@ completed reply in `generations.jsonl` and no taint of another kind (the
 attempt that failed was generated again after a resume). Each time a check
 stopped the run, `run.json` lists the stop under `halts`, with what the check
 saw and when the host resumed.
+
+A reply with more than 1% of its tokens not drawn from its arm's entropy
+source was set aside and the sample was generated again on that arm. Such a
+reply is not in `generations.jsonl`: it is a line of
+`set_aside/generations.jsonl` beside it (with `set_aside: true`, its `attempt`
+and `provenance.fallback_share`), and its token records are in
+`set_aside/tier0.jsonl.zst`. No analysis reads these two files except the table
+that counts them. A reply in `generations.jsonl` with an `attempt` above 1 was
+generated in place of one that was set aside.
+"""
+
+#: README paragraph on the file of token records. Written for a study with a
+#: design block only, for the reason given above; the layout of such a study
+#: names the file as it is written now.
+_TOKEN_RECORDS_NOTE = f"""
+The token records of an eval are in `{TOKEN_FRAMES_NAME}` beside its
+`generations.jsonl`: JSON lines, one for each token of each reply, in zstd
+frames, one frame for each reply. `zstd -dc {TOKEN_FRAMES_NAME}` prints the
+lines. A run made before December 2026 has them in a plain `tier0.jsonl`, and
+a run that was begun before and resumed after has both files.
 """
 
 
 def _readme(study_id: str, cfg_hash: str, prereg_hash: str, *, designed: bool) -> str:
-    run_order_note = _RUN_ORDER_NOTE + _RESULT_CHECKS_NOTE if designed else ""
+    run_order_note = _RUN_ORDER_NOTE + _RESULT_CHECKS_NOTE + _TOKEN_RECORDS_NOTE if designed else ""
+    token_file = TOKEN_FRAMES_NAME if designed else "tier0.jsonl"
     return f"""# Study bundle `{study_id}`
 
 This directory is the complete, self-describing record of one pre-registered
@@ -191,7 +223,7 @@ study run by the qr-llm-evals harness (https://evals.entropic.science).
 ```
 study.json · prereg.md · prereg.sha256 · expectations.md · LICENSE-data · README.md
 runs/<run_id>/run.json · readiness.json · taints.jsonl
-runs/<run_id>/arms/<arm_id>/cards/<card_id>/{{generations.jsonl, tier0.jsonl, judge/, scores/, inspect/}}
+runs/<run_id>/arms/<arm_id>/cards/<card_id>/{{generations.jsonl, {token_file}, judge/, scores/, inspect/}}
 runs/<run_id>/sessions/<session_id>.json · questionnaires.jsonl · observers.jsonl
 runs/<run_id>/analysis/<analysis_id>/{{plan.json, tables/, figures/, narrative.md, manifest.json}}
 ```
@@ -495,6 +527,40 @@ def write_bundle(root: DataRoot, study_id: str, dest: Path, *, level: int = ZSTD
     return dest
 
 
+# -- the state of a bundle --------------------------------------------------------
+
+
+def _export_rules() -> str:
+    """What the export does to a file, as text: a change to it makes every built bundle stale."""
+    return json.dumps(
+        [
+            BUNDLE_SCHEMA_VERSION,
+            sorted(STRIPPED_KEYS),
+            sorted(STRIPPED_PREFIXES),
+            sorted(_SKIP_SUFFIXES),
+            sorted(SLIM_SKIPPED_NAMES),
+            sorted(SLIM_SKIPPED_SUFFIXES),
+            SLIM_NOTE,
+        ]
+    )
+
+
+def bundle_state(study_dir: StudyDir, *, slim: bool = False) -> str:
+    """A name for what a bundle of the study would hold now.
+
+    The path, size and modification time of every file the bundle exports, and
+    the export rules. It reads no file, so it costs one directory walk. Two
+    calls give the same name exactly when no exported file was written,
+    added or removed in between.
+    """
+    digest = hashlib.sha256(_export_rules().encode("utf-8"))
+    for path in _export_files(study_dir, slim=slim):
+        stat = path.stat()
+        rel = path.relative_to(study_dir.path).as_posix()
+        digest.update(f"{rel}\0{stat.st_size}\0{stat.st_mtime_ns}\n".encode())
+    return digest.hexdigest()[:32]
+
+
 def extract_bundle(source: Path, dest: Path) -> Path:
     """Unpack a downloaded ``<study_id>.tar.zst`` under ``dest``; returns the study directory.
 
@@ -556,6 +622,7 @@ __all__ = [
     "STRIPPED_PREFIXES",
     "ZSTD_LEVEL",
     "UnreadableStudyError",
+    "bundle_state",
     "derive_study_id",
     "extract_bundle",
     "frozen_study_note",

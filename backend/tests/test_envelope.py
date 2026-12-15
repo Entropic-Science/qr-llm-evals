@@ -7,9 +7,11 @@ against ``GET /v1/models`` (``--run-live``).
 from __future__ import annotations
 
 import json
+import math
 import os
 from typing import Any
 
+import numpy as np
 import pytest
 from pydantic import ValidationError
 
@@ -18,33 +20,40 @@ from qr_llm_evals.models.envelope import (
     DETERMINISTIC_ENVELOPE,
     EQUIVALENCE_KEYS,
     GREEDY_QRNG_REASON,
+    LEGACY_BYTE_STD,
     LEGACY_SAMPLE_COUNT,
-    POPULATION_STD,
     PROVIDER_SAMPLING,
     REFUSED_QR_KEYS,
     RETIRED_QR_KEYS,
     SAMPLING_TABLE,
     SOURCE_TYPES,
     TOP_LOGPROBS,
+    UNIFORM_BYTE_STD,
     EnvelopeError,
     SampleContext,
     amplifier_pins,
+    attempt_request_id,
     bent_population_mean,
     build_envelope,
     build_request_body,
+    byte_std,
     conditioning_xargs,
     envelope_hash,
     envelope_json,
+    envelope_se,
     equivalence_violations,
     provider_sampling,
     reply_id_xargs,
+    request_seed,
     sample_count,
+    sample_mean_se,
     sampling_pins,
     token_log_xargs,
     validate_overrides,
 )
 from qr_llm_evals.models.providers import load_provider_profiles
 from qr_llm_evals.models.schema import RETIREMENT_MESSAGE, Arm, Conditioning, ModelRef
+from qr_llm_evals.models.seeds import derive_seed
 
 #: A study without the conditioning block: the pins every legacy envelope carries.
 AMPLIFIER_PINS = amplifier_pins(None)
@@ -283,7 +292,7 @@ AES = Conditioning()
 _AES_KEYS = {
     "qr_conditioning_mode": "aes128",
     "qr_conditioning_key": "00000000000000000000000000000000",
-    "qr_conditioning_discard_bits": 80,
+    "qr_conditioning_discard_bits": 88,
 }
 _RAW_KEY = {"qr_conditioning_mode": "raw"}
 #: A raw study with a sliding reference, a registered window, a fingerprint and a pinned card.
@@ -300,26 +309,31 @@ HALF_RULE = (
 )
 
 
-def test_a_new_conditioning_is_aes128_with_the_zero_key_and_a_4800_byte_draw() -> None:
+def test_a_new_conditioning_is_aes128_with_the_zero_key_and_a_25600_byte_draw() -> None:
     assert AES.model_dump() == {
         "mode": "aes128",
         "key": "00000000000000000000000000000000",
-        "discard_bits": 80,
-        "draw_bytes": 4800,
+        "discard_bits": 88,
+        "draw_bytes": 25_600,
     }
-    assert AES.kept_bytes == 6
-    assert AES.kept_bits == 48
-    # 800 blocks: 12,800 raw bytes for the 4,800 a token draws.
-    assert AES.raw_bytes_read() == 12_800
-    assert Conditioning(mode="raw").raw_bytes_read() == 4800
-    assert AES.canonical() == "aes128;00000000000000000000000000000000;80"
+    assert AES.kept_bytes == 5
+    assert AES.kept_bits == 40
+    # 5,120 blocks: 81,920 raw bytes for the 25,600 a token draws.
+    assert AES.raw_bytes_read() == 81_920
+    # The stack's process default, which a study file may still name with a draw of its own
+    # (25,600 is no whole number of its 6 kept bytes): 800 blocks for 4,800 bytes.
+    assert Conditioning(discard_bits=80, draw_bytes=4800).raw_bytes_read() == 12_800
+    with pytest.raises(ValidationError, match="a multiple of the 6 bytes kept"):
+        Conditioning(discard_bits=80)
+    assert Conditioning(mode="raw").raw_bytes_read() == 25_600
+    assert AES.canonical() == "aes128;00000000000000000000000000000000;88"
     assert Conditioning(mode="raw").canonical() == "raw"
 
 
 def test_the_key_is_stored_lower_case() -> None:
     upper = Conditioning(key="000102030405060708090A0B0C0D0E0F")
     assert upper.key == "000102030405060708090a0b0c0d0e0f"
-    assert upper.canonical() == "aes128;000102030405060708090a0b0c0d0e0f;80"
+    assert upper.canonical() == "aes128;000102030405060708090a0b0c0d0e0f;88"
 
 
 @pytest.mark.parametrize("bits", [64, 72, 80, 88, 96, 104, 112, 120])
@@ -342,9 +356,13 @@ def test_a_key_that_is_not_128_bits_is_refused(key: Any) -> None:
 
 
 def test_the_draw_is_a_whole_number_of_blocks() -> None:
+    # 5 bytes are kept of a block at the default discard, 6 at a discard of 80.
     with pytest.raises(ValidationError, match="whole number of blocks"):
-        Conditioning(draw_bytes=10_000)
-    assert Conditioning(mode="raw", draw_bytes=10_000).draw_bytes == 10_000
+        Conditioning(draw_bytes=4_801)
+    with pytest.raises(ValidationError, match="multiple of the 6 bytes kept"):
+        Conditioning(discard_bits=80, draw_bytes=10_000)
+    assert Conditioning(draw_bytes=10_000).raw_bytes_read() == 32_000
+    assert Conditioning(mode="raw", draw_bytes=4_801).draw_bytes == 4_801
 
 
 @pytest.mark.parametrize(
@@ -386,22 +404,73 @@ def test_the_raw_keys_are_left_out_when_absent() -> None:
 
 def test_sample_count_follows_the_study() -> None:
     assert sample_count(None) == 10_000
-    assert sample_count(AES) == 4800
+    assert sample_count(AES) == 25_600
     assert sample_count(Conditioning(mode="raw", draw_bytes=10_000)) == 10_000
-    assert amplifier_pins(AES) == {**DETERMINISTIC_ENVELOPE, "qr_sample_count": 4800}
+    assert amplifier_pins(AES) == {
+        **DETERMINISTIC_ENVELOPE,
+        "qr_sample_count": 25_600,
+        "qr_population_std": UNIFORM_BYTE_STD,
+    }
     assert amplifier_pins(None) == {**DETERMINISTIC_ENVELOPE, "qr_sample_count": 10_000}
 
 
-def test_the_bent_mean_bends_by_the_standard_error_of_the_draw() -> None:
-    # ε standard errors of the byte mean at the study's draw size.
-    assert bent_population_mean(0.5, 10_000) == pytest.approx(127.5 - 0.5 * POPULATION_STD / 100)
-    assert bent_population_mean(0.5, 4800) == pytest.approx(
-        127.5 - 0.5 * POPULATION_STD / 4800**0.5
+def test_the_pinned_deviation_is_that_of_one_uniform_byte() -> None:
+    """Audit D-08. 255 / sqrt(12) is the deviation of a continuous uniform on
+    [0, 255]; a byte takes 256 values and has sqrt((256^2 - 1) / 12). With the
+    smaller value every z is 0.39% too large and u is not uniform under
+    uniform bytes, in every arm alike."""
+    values = np.arange(256, dtype=np.float64)
+    assert float(values.std()) == pytest.approx(UNIFORM_BYTE_STD, rel=1e-15)
+    assert math.sqrt((256**2 - 1) / 12) == UNIFORM_BYTE_STD
+    assert 255 / math.sqrt(12) == LEGACY_BYTE_STD
+    assert pytest.approx(1.0039, abs=1e-4) == UNIFORM_BYTE_STD / LEGACY_BYTE_STD
+    # The digits sent are the constant's own: JSON carries them unchanged.
+    assert json.loads(envelope_json({"qr_population_std": UNIFORM_BYTE_STD})) == {
+        "qr_population_std": 73.90027063549903
+    }
+
+
+def test_every_arm_of_a_study_with_the_block_pins_the_deviation() -> None:
+    """The conditioned arms, the raw arms and the in-engine arms alike, so the
+    engine's default decides it for none of them and the arms stay one pipeline."""
+    for conditioning in (AES, Conditioning(mode="raw", reference="ideal"), _AES_WITH_RAW):
+        for arm in (
+            *_KIND_ARMS.values(),
+            _arm("eps", source="prng_epsilon", study_seed=1, epsilon=0.1),
+        ):
+            env = build_envelope(arm, CTX, conditioning=conditioning)
+            assert env["qr_population_std"] == UNIFORM_BYTE_STD, arm.id
+    greedy = _arm("g", sampling="greedy", source="prng_system")
+    assert "qr_population_std" not in build_envelope(greedy, CTX, conditioning=AES)
+    assert "qr_population_std" not in EQUIVALENCE_KEYS  # the arms may not differ on it
+    assert "qr_population_std" in REFUSED_QR_KEYS  # and no card may set it
+
+
+def test_a_study_without_the_block_sends_no_deviation() -> None:
+    """Invariant 9: its envelope, and so every hash made of it, keeps its bytes."""
+    for arm in STUDY1_ARMS.values():
+        assert "qr_population_std" not in build_envelope(arm, CTX)
+    assert byte_std(None) == LEGACY_BYTE_STD and byte_std(AES) == UNIFORM_BYTE_STD
+
+
+def test_the_bent_mean_bends_by_the_standard_error_of_the_studys_own_amplifier() -> None:
+    # ε standard errors of the byte mean: the study's draw size, and the
+    # deviation of a byte its amplifier compares with.
+    assert sample_mean_se(None) == LEGACY_BYTE_STD / 100
+    assert sample_mean_se(AES) == UNIFORM_BYTE_STD / 25_600**0.5
+    assert bent_population_mean(0.5, None) == pytest.approx(127.5 - 0.5 * LEGACY_BYTE_STD / 100)
+    assert bent_population_mean(0.5, AES) == pytest.approx(
+        127.5 - 0.5 * UNIFORM_BYTE_STD / 25_600**0.5
     )
     eps = _arm("eps", source="prng_epsilon", study_seed=1, epsilon=0.03)
-    assert build_envelope(eps, CTX, conditioning=AES)["qr_population_mean"] == pytest.approx(
-        127.5 - 0.03 * 73.61215932167728 / 4800**0.5
-    )
+    env = build_envelope(eps, CTX, conditioning=AES)
+    # The bend is exactly ε of the standard error the engine computes from the
+    # pins of the same envelope: u' = Φ(z + ε), not Φ(z + 0.996 ε).
+    assert (127.5 - env["qr_population_mean"]) / envelope_se(env) == pytest.approx(0.03, rel=1e-12)
+    assert envelope_se(env) == env["qr_population_std"] / env["qr_sample_count"] ** 0.5
+    legacy = build_envelope(eps, CTX)
+    assert envelope_se(legacy) == LEGACY_BYTE_STD / 100
+    assert (127.5 - legacy["qr_population_mean"]) / envelope_se(legacy) == pytest.approx(0.03)
 
 
 #: ``creative`` in a study with the block: no top-p cut (contract-notes decision 1).
@@ -410,7 +479,8 @@ _CREATIVE_BLOCK = '"qr_preset":"creative_sampling"'
 #: Envelopes per arm kind under an AES study and a raw study, pinned as JSON bytes.
 _AES_PINS = (
     '"qr_signal_amplifier_type":"zscore_mean","qr_entropy_prefetch":false,'
-    '"qr_zscore_calibration_samples":0,"qr_sample_count":4800'
+    '"qr_zscore_calibration_samples":0,"qr_sample_count":25600,'
+    '"qr_population_std":73.90027063549903'
 )
 PINNED_BLOCK: dict[tuple[str, str], str] = {
     ("aes", "qrng"): '{"qr_entropy_source_type":"quantum_grpc",'
@@ -418,13 +488,13 @@ PINNED_BLOCK: dict[tuple[str, str], str] = {
     + ","
     + _AES_PINS
     + ',"qr_conditioning_mode":"aes128","qr_conditioning_key":"00000000000000000000000000000000",'
-    '"qr_conditioning_discard_bits":80}',
+    '"qr_conditioning_discard_bits":88}',
     ("aes", "pool"): '{"qr_entropy_source_type":"qbert_prng_resample",'
     + _CREATIVE_BLOCK
     + ","
     + _AES_PINS
     + ',"qr_conditioning_mode":"aes128","qr_conditioning_key":"00000000000000000000000000000000",'
-    '"qr_conditioning_discard_bits":80}',
+    '"qr_conditioning_discard_bits":88}',
     ("aes", "raw_qrng"): '{"qr_entropy_source_type":"quantum_grpc",'
     + _CREATIVE_BLOCK
     + ","
@@ -557,7 +627,7 @@ def test_the_request_body_carries_the_study_conditioning() -> None:
         STUDY1_ARMS["qrng_unsupervised"], QR_LLM, CTX, MESSAGES, conditioning=AES
     )
     assert {k: body["vllm_xargs"][k] for k in _AES_KEYS} == _AES_KEYS
-    assert body["vllm_xargs"]["qr_sample_count"] == 4800
+    assert body["vllm_xargs"]["qr_sample_count"] == 25_600
 
 
 def test_epsilon_row_bends_the_reference_mean_only() -> None:
@@ -849,12 +919,12 @@ _CREATIVE_PINNED: dict[tuple[str, str], str] = {
     '"qr_preset":"creative_sampling",'
     + _AES_PINS
     + ',"qr_conditioning_mode":"aes128","qr_conditioning_key":"00000000000000000000000000000000",'
-    '"qr_conditioning_discard_bits":80}',
+    '"qr_conditioning_discard_bits":88}',
     ("aes", "uniform"): '{"qr_entropy_source_type":"qbert_prng_uniform",'
     '"qr_preset":"creative_sampling","qr_seed":2558847153261501190,'
     + _AES_PINS
     + ',"qr_conditioning_mode":"aes128","qr_conditioning_key":"00000000000000000000000000000000",'
-    '"qr_conditioning_discard_bits":80}',
+    '"qr_conditioning_discard_bits":88}',
 }
 
 
@@ -908,3 +978,67 @@ def test_provider_creative_follows_the_study() -> None:
         arm, ext, CTX, MESSAGES, profile=profiles["openai"], conditioning=Conditioning()
     )
     assert designed["temperature"] == 1.0 and "top_p" not in designed
+
+
+# ── the told cell in a seed, and the id of a reply generated again ───────────
+
+
+def _told_ctx(told: str | None) -> SampleContext:
+    return SampleContext(
+        card_id="creative_diversity", prompt_id="p0001", epoch=0, max_tokens=64, told_condition=told
+    )
+
+
+def test_the_told_cell_enters_the_seed_only_in_a_study_with_a_conditioning_block() -> None:
+    """Audit T-05: the told cells of a seeded arm are separate draws, as on the quantum arm."""
+    arm = STUDY1_ARMS["prng_seed_7"]
+    cells = ("told_qrng", "told_prng", "told_nothing")
+    # Without the block: one seed for the three cells, the bytes such a study always had.
+    legacy = {request_seed(arm, _told_ctx(told)) for told in cells}
+    assert legacy == {request_seed(arm, _told_ctx(None))} == {request_seed(arm, CTX)}
+    # With it: a seed for each cell, and the envelope and the provider body carry it.
+    seeds = [request_seed(arm, _told_ctx(told), AES) for told in cells]
+    assert len(set(seeds)) == 3 and not set(seeds) & legacy
+    assert seeds[0] == derive_seed(7, "creative_diversity", "p0001", 0, "told_qrng")
+    for told, seed in zip(cells, seeds, strict=True):
+        assert build_envelope(arm, _told_ctx(told), conditioning=AES)["qr_seed"] == seed
+    # A sample without a told condition keeps the key of four fields in every study.
+    assert request_seed(arm, _told_ctx(None), AES) == request_seed(arm, CTX)
+    # An arm without a seed has none, whatever the study.
+    assert request_seed(STUDY1_ARMS["qrng_unsupervised"], _told_ctx("told_qrng"), AES) is None
+
+
+def test_a_reply_generated_again_has_an_id_of_its_own_and_the_same_seed() -> None:
+    # The run id comes first, so no run reads a token log another run left under the same
+    # sample ref (AUDIT-2 A2-010).
+    assert attempt_request_id("a/c/p/0", 1, run_id="run_1") == "run_1:a/c/p/0"
+    assert attempt_request_id("a/c/p/0", 2, run_id="run_1") == "run_1:a/c/p/0@2"
+    assert attempt_request_id("a/c/p/0", 1, run_id="run_2") == "run_2:a/c/p/0"
+    with pytest.raises(ValueError, match="attempt"):
+        attempt_request_id("a/c/p/0", 0, run_id="run_1")
+
+    arm, ctx = STUDY1_ARMS["prng_seed_7"], _told_ctx("told_qrng")
+    ref = ctx.sample_ref(arm.id)
+    first, again = (
+        build_request_body(
+            arm,
+            QR_LLM,
+            ctx,
+            MESSAGES,
+            token_log=True,
+            conditioning=AES,
+            request_id=attempt_request_id(ref, attempt, run_id="run_1"),
+        )
+        for attempt in (1, 2)
+    )
+    assert first["request_id"] == first["vllm_xargs"]["qr_request_id"] == f"run_1:{ref}"
+    assert again["request_id"] == again["vllm_xargs"]["qr_request_id"] == f"run_1:{ref}@2"
+    # Nothing but the id differs: the seed has no attempt number.
+    assert again["vllm_xargs"]["qr_seed"] == first["vllm_xargs"]["qr_seed"]
+    drop = {"qr_request_id"}
+    assert {k: v for k, v in again["vllm_xargs"].items() if k not in drop} == {
+        k: v for k, v in first["vllm_xargs"].items() if k not in drop
+    }
+    assert {k: v for k, v in again.items() if k not in {"request_id", "vllm_xargs"}} == {
+        k: v for k, v in first.items() if k not in {"request_id", "vllm_xargs"}
+    }

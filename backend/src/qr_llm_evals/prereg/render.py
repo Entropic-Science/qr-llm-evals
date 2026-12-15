@@ -26,16 +26,16 @@ from typing import Any
 from jinja2 import Environment, StrictUndefined
 from pydantic import BaseModel
 
-from qr_llm_evals.cards import power, result_checks, schedule
+from qr_llm_evals.cards import power, result_checks
 from qr_llm_evals.cards.availability import CARD_ENDPOINTS, is_available
 from qr_llm_evals.cards.design import (
     CONTROL_PERMUTATIONS_PER_LEVEL,
     INCONCLUSIVE_REASON_TEXT,
     MIN_PERMUTATIONS,
     PERMUTATIONS_PER_LEVEL,
-    VERDICT_RULES,
     positive_control_shift,
     reachable_verdicts,
+    verdict_rules,
 )
 from qr_llm_evals.cards.design_schema import HypothesisPlan
 from qr_llm_evals.cards.endpoint_meta import meta_for
@@ -44,14 +44,28 @@ from qr_llm_evals.cards.loader import REPO_ROOT, load_cards
 from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.cards.statistical_plan import Contrast, StatisticalPlan
 from qr_llm_evals.cards.token_limits import effective_max_tokens
-from qr_llm_evals.models.envelope import SampleContext, build_envelope, sample_count
+from qr_llm_evals.models.envelope import (
+    SampleContext,
+    amplifier_pins,
+    build_envelope,
+    sample_count,
+)
 from qr_llm_evals.models.schema import (
-    CONDITIONED_SOURCES,
     StudyConfig,
     canonical_json,
     config_hash,
 )
+from qr_llm_evals.prereg.entropy_text import (
+    _HASHES_HEADING,
+    SHARED_CARDS_LIMIT,
+    creative_sentence,
+    entropy_paragraphs,
+    registered_rules_section,
+    schedule_paragraphs,
+    seed_sentence,
+)
 from qr_llm_evals.prereg.hashes import normalize_lf, prereg_hash
+from qr_llm_evals.records import stored_form
 
 _MARKDOWN_PUNCTUATION = "\\`*_{}[]()#+-!|"
 
@@ -89,194 +103,6 @@ def _fence(value: str, language: str = "json") -> str:
     return f"{fence}{language}\n{value}\n{fence}"
 
 
-# ── the entropy a designed study registered (spec 3.6, R40) ──────────────────
-
-#: R38, verbatim wherever the reference is chosen or registered.
-REFERENCE_CHOICE = (
-    "A frozen baseline sees a sustained push, and it also reads the card's drift as a push. "
-    "A sliding baseline removes drift, and with it any push that lasts longer than the window."
-)
-
-
-def _ids(arms: Sequence[Any]) -> str:
-    return ", ".join(f"`{arm.id}`" for arm in arms)
-
-
-def _count(value: int) -> str:
-    return f"{value:,}"
-
-
-def schedule_paragraphs(
-    config: StudyConfig, plan: StatisticalPlan, cards: Mapping[str, EvalCard]
-) -> list[str]:
-    """How a designed study's arms are scheduled in time (``cards/schedule.py``)."""
-    key = schedule.schedule_key(config_hash(config), plan.plan_hash)
-    selected = [cards[s.card_id] for s in config.cards if s.card_id in cards]
-    inspect = [card for card in selected if card.engine == "inspect"]
-    inspect_text = (
-        f"In this study those are {', '.join(f'`{card.id}`' for card in inspect)}."
-        if inspect
-        else "This study selects none."
-    )
-    return [
-        "Each eval that runs on the harness's own runner is generated in matched sets. A "
-        "matched set is one prompt, one repetition and one told condition of the eval, on "
-        "every arm that has it and shares its observer mode: supervised and unsupervised "
-        "arms form separate sets, because a supervised sample waits for an observer's "
-        "session. The arms of a set are started together, without waiting between them, so "
-        "they share the engine's batch, the entropy server's load and the moment. As many "
-        "sets run at once as the harness's limit on requests in flight allows for the number "
-        "of arms, at least one, and every arm of a set has finished before the next set is "
-        "taken in its place.",
-        "The order is fixed by this document and by nothing else. The schedule key is the "
-        f"SHA-256 of `{schedule.SCHEDULE_PREFIX}<config_hash>:<plan_hash>`, the two hashes "
-        f"printed under Hashes and frozen inputs; for this study it is `{key}`. The evals run "
-        "in the order of the study. Within an eval the sets run in ascending order of the "
-        "SHA-256 of `<schedule key>:<eval id>:<set id>`, where the set id is "
-        "`<prompt id>/<repetition>`, followed by `/<told condition>` when the eval has one, "
-        "and the arms of a set are started in ascending order of the SHA-256 of "
-        "`<schedule key>:<eval id>:<set id>:<arm id>`. Every hash is the lower-case "
-        "hexadecimal digest of the UTF-8 text. No random number generator is used, so anyone "
-        "who holds this document can compute the order again. An eval whose prompts are built "
-        "from other arms' replies runs after the evals it reads and is interleaved in the "
-        "same way within its own phase; a set of it holds the arms that have its item. A run "
-        "that is paused, stopped by a check or restarted goes on in the same order and starts "
-        "the missing arms of a set it left half done.",
-        "The analysis reports when the samples were generated: per arm and eval the first, "
-        "median and last start, per pair of arms the mean and the largest difference of "
-        "their start times within a set, the share of sets whose arms were all in flight at "
-        "one moment, and the sets completed in more than one sitting. The report describes "
-        "the run; it tests nothing and excludes nothing.",
-        "Evals that run through Inspect are dispatched by Inspect, one arm after another, and "
-        f"are not interleaved. {inspect_text}",
-    ]
-
-
-def creative_sentence(config: StudyConfig) -> str:
-    """What a designed study says about its ``creative`` arms: they run without a top-p cut.
-
-    Empty when no arm samples ``creative``, and for a study without a
-    conditioning block, which keeps the guard (``models.envelope.CREATIVE_GUARD``)
-    and whose template never prints this.
-    """
-    if config.conditioning is None or not any(a.sampling == "creative" for a in config.arms):
-        return ""
-    return (
-        "The `creative` sampling runs without a top-p cut: no `qr_top_p` is sent, so the "
-        "dynamic temperature and min-p of the `creative_sampling` preset alone decide the "
-        "distribution a token is drawn from, and a provider arm sampling `creative` is sent "
-        "temperature 1.0 without `top_p`."
-    )
-
-
-def entropy_paragraphs(config: StudyConfig) -> list[str]:
-    """What the pre-registration of a designed study says about its entropy.
-
-    Empty for a study without a conditioning block: it runs against the ideal
-    byte as it always did and its envelope lines say so. Otherwise the
-    AES-128 conditioning in full (key, bits kept and discarded, what is not
-    done, draw size and raw bytes read), and for raw arms the reference, the
-    window or the fingerprint hashes, and the card.
-    """
-    conditioning = config.conditioning
-    if conditioning is None:
-        return []
-    draw = conditioning.draw_bytes
-    raw_arms = config.raw_arms()
-    raw_ids = {arm.id for arm in raw_arms}
-    server = [a for a in config.arms if a.source in CONDITIONED_SOURCES]
-    conditioned = [a for a in server if a.id not in raw_ids]
-    out: list[str] = []
-    if conditioning.mode == "aes128":
-        arms_text = (
-            f"The arms that draw from the entropy server on the conditioned path ({_ids(conditioned)})"
-            if conditioned
-            else "Arms that draw from the entropy server on the conditioned path (this study has none)"
-        )
-        out.append(
-            f"Entropy conditioning: AES-128. {arms_text} sample from AES-conditioned bytes. "
-            "The entropy server reads fresh raw bytes from the card, cuts them into 16-byte "
-            "blocks, encrypts every block on its own with AES-128 under the key "
-            f"`{conditioning.key}`, serves the first {conditioning.kept_bits} bits "
-            f"({conditioning.kept_bytes} bytes) of each result and discards the last "
-            f"{conditioning.discard_bits} bits. Each token draws {_count(draw)} bytes, so "
-            f"{_count(conditioning.raw_bytes_read())} raw bytes are read from the card for one "
-            "token. The key is public: it is printed here and echoed by the server with every "
-            f"request as `{conditioning.canonical()}`, and a token served without that "
-            "confirmation is a labelled fallback, which taints its sample."
-        )
-        out.append(
-            "Four things the extractor of the ANU quantum random number service does are not "
-            "done: there is no chaining (the output of a block depends on that block and the "
-            "key only), no key renewal (one key for every block; the discarded bits are never "
-            "fed back), no secret (the key is a published setting), and no dropping of the top "
-            "bits of each sample (the card already does that in its own mode). Seeded and "
-            "system pseudo-random arms are made inside the engine and are not conditioned; the "
-            "conditioning keys are therefore among the intended differences in the envelope."
-        )
-    else:
-        out.append(
-            "Entropy conditioning: raw. Every arm that draws from the entropy server samples "
-            "from the bytes as the card measured them."
-        )
-    if raw_arms:
-        reference = conditioning.reference or "ideal"
-        quantum = [a for a in raw_arms if a.source == "qrng"]
-        controls = [a for a in raw_arms if a.source != "qrng"]
-        drawn = f"{_ids(quantum)} draw the card's bytes unchanged" if quantum else ""
-        if controls:
-            served = (
-                f"{_ids(controls)} draw the keyed pseudo-random bytes of a same-route control "
-                "unchanged, by the same call"
-            )
-            drawn = f"{drawn}, and {served}" if drawn else served
-        text = (
-            f"Raw path: {drawn}, {_count(draw)} bytes per token, and are compared with the "
-            f"`{reference}` reference. "
-        )
-        if reference == "ideal":
-            text += (
-                "That is a fair byte (mean 127.5): a card whose bytes are not uniform gives "
-                "these arms a different draw distribution from a seeded control."
-            )
-        elif reference == "frozen":
-            text += (
-                "That is the serving card's characterised baseline, from its fingerprint file, "
-                "computed by the entropy server and never adapted during the run."
-            )
-        else:
-            window = (
-                f"W = {_count(conditioning.window_draws)}"
-                if conditioning.window_draws is not None
-                else "W as configured on the entropy server (not registered here)"
-            )
-            text += (
-                "That is the serving card's own recent draws: the last "
-                f"{window} draws of that card before this one, computed by the entropy server. "
-                "Until the window is full the frozen baseline is applied, and the engine's token "
-                "record says which was applied."
-            )
-        if reference != "ideal":
-            text += f" {REFERENCE_CHOICE}"
-            if conditioning.fingerprints:
-                pins = "; ".join(
-                    f"`{card}`: `{digest}`"
-                    for card, digest in sorted(conditioning.fingerprints.items())
-                )
-                text += f" Fingerprint files (SHA-256): {pins}."
-            else:
-                text += " No fingerprint hash is registered."
-        if any(a.source == "qrng" for a in raw_arms):
-            text += (
-                f" Every raw quantum draw is pinned to card `{conditioning.card}`."
-                if conditioning.card is not None
-                else " No card is pinned: the entropy server chooses the card of each reply, "
-                "and the engine's token record names it."
-            )
-        out.append(text)
-    return out
-
-
 # ── what a designed study registered, in a reader's words ────────────────────
 
 #: The only test with a paired difference. The other two pool an arm's tokens.
@@ -286,8 +112,14 @@ _PAIRED_TEST = "paired_permutation"
 #: here, beside the template that prints them.
 _TEST_TEXT: Mapping[str, str] = {
     "paired_permutation": (
-        "Paired permutation test on the mean difference. The arm labels are swapped "
-        "within each prompt, so the prompt is the unit of analysis"
+        "Permutation test on the mean difference between the two sides. In a matched set "
+        "(prompt, repetition and told cell) the value of a side is the mean of the values "
+        "its arms have, and a set is analysed when each side has at least one. The arm "
+        "labels are permuted within each prompt: every way to call as many of a prompt's "
+        "arms quantum as the comparison has quantum arms is equally likely under the null "
+        "hypothesis, and one is drawn for each prompt and applied to all its sets. The "
+        "prompt is the unit of analysis, and the test is exact up to its Monte Carlo "
+        "estimate, whatever the distribution of the outcome"
     ),
     "ks_two_sample": (
         "Two-sample Kolmogorov–Smirnov test on the token sampling residuals, pooled per side"
@@ -313,8 +145,11 @@ _UNREACHABLE_TEXT: Mapping[str, str] = {
     "positive_control_absent": "no positive control is available",
     "below_n_floor": "too few prompts to reach significance at any effect size",
     "control_cannot_fail": (
-        "fewer prompts than the seed-against-seed control is asked for, "
-        "so the hypothesis is invalid"
+        "fewer prompts than the check of replicate arms is asked for, so the hypothesis is invalid"
+    ),
+    "no_replicates": (
+        "the comparison has one arm on each side, so the check of replicate arms cannot be "
+        "made and the hypothesis is invalid"
     ),
 }
 #: An endpoint's place in a designed study, as the card list prints it. An
@@ -340,8 +175,11 @@ _TOKENS_UNVERIFIED = (
 _TAINT_TEXT: Mapping[str, str] = {
     "stream_error": "its generation ended in an error before the reply was complete",
     "engine_fallback": (
-        "the engine reported that it fell back from the arm's entropy source while the "
-        "sample was generated"
+        f"more than {result_checks.FALLBACK_SHARE_PERCENT}% of the tokens of its reply were "
+        "not drawn from the arm's entropy source, by the reply's own token records, and it "
+        f"was the last of the {result_checks.REPLY_ATTEMPTS} replies the sample may get "
+        '(see "Replies with fallback tokens" below). A sample that has no token records of '
+        "the engine is tainted when the engine's count of fallbacks rose while it was generated"
     ),
     "qrng_degraded": (
         "it is a sample of an arm that draws from the entropy server (a quantum arm or a "
@@ -370,6 +208,7 @@ def _result_checks() -> dict[str, Any]:
         "not_detected": "; ".join(result_checks.NOT_DETECTED),
         "taints": [{"kind": kind, "when": when} for kind, when in _TAINT_TEXT.items()],
         "lifted_taint": _LIFTED_TAINT,
+        "fallback_rule": list(result_checks.FALLBACK_RULE_TEXT),
         "rules": [
             {
                 "rule": spec.rule,
@@ -395,11 +234,15 @@ def _tests(count: int) -> str:
     return f"{count} test" if count == 1 else f"{count} tests"
 
 
-def _hypothesis_row(hypothesis: HypothesisPlan, contrast: Contrast, claim: str) -> dict[str, Any]:
+def _hypothesis_row(
+    hypothesis: HypothesisPlan, contrast: Contrast, claim: str, matrix_version: int
+) -> dict[str, Any]:
     paired = hypothesis.test == _PAIRED_TEST
     unreachable = [
         f"{verdict} ({_UNREACHABLE_TEXT.get(why, why)})"
-        for verdict, why in reachable_verdicts(hypothesis, claim).items()
+        for verdict, why in reachable_verdicts(
+            hypothesis, claim, matrix_version=matrix_version
+        ).items()
         if why is not None
     ]
     return {
@@ -408,15 +251,15 @@ def _hypothesis_row(hypothesis: HypothesisPlan, contrast: Contrast, claim: str) 
         "cell": f"{hypothesis.model} · {hypothesis.sampling}",
         "quantum": _arms(contrast.a),
         "seeded": _arms(contrast.b),
-        "compared_with": "the per-prompt mean of" if paired else "the pooled tokens of",
+        "side": "the mean of" if paired else "the pooled tokens of",
         "test": _TEST_TEXT[hypothesis.test],
         "sided": _SIDED_TEXT[hypothesis.sided],
         "margin": "none"
         if hypothesis.margin is None
         else f"±{hypothesis.margin:g}, {_MARGIN_SOURCE_TEXT[hypothesis.margin_source]}",
         "planned": (
-            f"{hypothesis.planned_units} prompts, {hypothesis.planned_pairs} paired values "
-            "(prompt, repetition and told cell)"
+            f"{hypothesis.planned_units} prompts, {hypothesis.planned_pairs} matched sets "
+            "(prompt, repetition and told cell) with one value for each arm"
             if paired
             # What the completeness of a pooled test is counted on
             # (``cards.design.in_planned_stream``).
@@ -439,7 +282,7 @@ def _hypothesis_row(hypothesis: HypothesisPlan, contrast: Contrast, claim: str) 
     }
 
 
-def _detectable(hypothesis: HypothesisPlan) -> str | None:
+def _detectable(hypothesis: HypothesisPlan, matrix_version: int) -> str | None:
     """The smallest difference the planned prompts detect; ``None`` without a closed form."""
     size = hypothesis.sample_size
     if size.basis == "no_closed_form":
@@ -449,9 +292,9 @@ def _detectable(hypothesis: HypothesisPlan) -> str | None:
             f"None: {size.n} prompts cannot reach significance at any effect size. "
             f"At least {size.n_floor} are needed."
         )
-    if size.control_floor is not None and size.n < size.control_floor:
+    if matrix_version == 2 and size.control_floor is not None and size.n < size.control_floor:
         return (
-            f"None: with {size.n} prompts it is not certain that the seed-against-seed control "
+            f"None: with {size.n} prompts it is not certain that the check of replicate arms "
             "can fail, so the analysis does not count it as passed and the hypothesis can only "
             f"resolve to invalid. At least {size.control_floor} prompts are needed."
         )
@@ -469,7 +312,9 @@ def _detectable(hypothesis: HypothesisPlan) -> str | None:
     return "Not computed."
 
 
-def _sample_size_row(hypothesis: HypothesisPlan, items: int | None) -> dict[str, Any]:
+def _sample_size_row(
+    hypothesis: HypothesisPlan, items: int | None, matrix_version: int
+) -> dict[str, Any]:
     """One row of the sample-size table. ``items`` is how many prompts the eval has."""
     size = hypothesis.sample_size
     pooled = size.basis == "no_closed_form"
@@ -493,7 +338,7 @@ def _sample_size_row(hypothesis: HypothesisPlan, items: int | None) -> dict[str,
         "planned": f"{size.n} generations per arm" if pooled else f"{size.n} prompts",
         "rating": size.rating,
         # The template prints its own sentence where this is ``None``.
-        "detectable": _detectable(hypothesis),
+        "detectable": _detectable(hypothesis, matrix_version),
         "recommended": recommended,
     }
 
@@ -521,7 +366,12 @@ def _control_rows(config: StudyConfig, plan: StatisticalPlan) -> list[dict[str, 
             biased = plan.contrasts[first.positive_control]
             positive = f"{_arms(biased.a)}, biased by ε = {epsilon:.2f}, against {_arms(biased.b)}."
             for member in members:
-                if reachable_verdicts(member, design.claim)["equivalent"] is not None:
+                if (
+                    reachable_verdicts(member, design.claim, matrix_version=design.matrix_version)[
+                        "equivalent"
+                    ]
+                    is not None
+                ):
                     continue
                 shift = positive_control_shift(
                     member,
@@ -551,6 +401,40 @@ def _control_rows(config: StudyConfig, plan: StatisticalPlan) -> list[dict[str, 
                 f"{f' ({named})' if named else ''} is not available in this configuration. "
                 "The control is absent."
             )
+        quantum_pairs = [pair for pair in pairs if pair.kind == "quantum_vs_quantum"]
+        seed_pairs = [pair for pair in pairs if pair.kind == "seed_vs_seed"]
+        if not pairs:
+            check = (
+                "None. This comparison has one arm on each side, so no two arms are "
+                "replicates of one another, the check cannot be made, and every hypothesis "
+                "of this comparison resolves to invalid (row 3)."
+                if design.matrix_version == 2
+                else "None. This comparison has one arm on each side, so no two arms are "
+                "replicates of one another and the check cannot be made. The verdicts of its "
+                "hypotheses do not depend on it."
+            )
+        else:
+            covered = [
+                text
+                for count, text in (
+                    (len(quantum_pairs), "of quantum arms"),
+                    (len(seed_pairs), "of control seeds"),
+                )
+                if count
+                for text in [f"{count} {'pair' if count == 1 else 'pairs'} {text}"]
+            ]
+            check = f"One check for each hypothesis, over {' and '.join(covered)}."
+            if not seed_pairs:
+                check += (
+                    " The comparison has no two control seeds, so no seed is checked against "
+                    "another: a difference that comes from the seed of its one control is not "
+                    "separated from the difference between the sources."
+                )
+            elif not quantum_pairs and len(source.a) == 1:
+                check += (
+                    " The comparison has one quantum arm, so no quantum arm is checked "
+                    "against another."
+                )
         rows.append(
             {
                 "cell": f"{model} · {sampling}",
@@ -559,6 +443,7 @@ def _control_rows(config: StudyConfig, plan: StatisticalPlan) -> list[dict[str, 
                 "seeded": _arms(source.b),
                 "negative": "; ".join(f"{_arms(pair.a)} vs {_arms(pair.b)}" for pair in pairs)
                 or "none",
+                "check": check,
                 "positive": positive,
                 "shifts": "; ".join(shifts),
             }
@@ -609,16 +494,26 @@ def _fixed_rules(plan: StatisticalPlan) -> list[dict[str, str]]:
         ),
         (
             "Negative-control family",
-            f"Holm–Bonferroni over {_tests(families.negative_control)}: every "
-            "seed-against-seed pair of every hypothesis. A pair whose test could not have "
-            "returned a p-value below the corrected level counts as a failed control.",
+            f"Holm–Bonferroni over {_tests(families.negative_control)}: one check of "
+            "replicate arms for each hypothesis whose comparison has replicate arms. A check "
+            "whose test could not have returned a p-value below the corrected level counts "
+            "as a failed control."
+            if families.negative_control
+            else "Empty: no comparison of this study has two arms of one source, so no check "
+            "of replicate arms can be made.",
+        ),
+        (
+            "Gaps between replicate arms",
+            "The gap between every two arms of one source is reported with its interval and "
+            "without a p-value. It is an estimate; no rule reads it.",
         ),
         ("Unavailable tests", plan.unavailable_family_rule),
         (
             "Confidence intervals",
-            f"{_percent(plan.ci_level)} for the mean difference of a paired test; "
-            f"{_percent(1 - 2 * plan.alpha)} for an equivalence test. The two tests on pooled "
-            "tokens report a statistic and no interval.",
+            f"{_percent(plan.ci_level)} for the mean difference of a paired test and for the "
+            "gap between two replicate arms, from the t distribution with a standard error "
+            f"clustered by prompt; {_percent(1 - 2 * plan.alpha)} for an equivalence test. "
+            "The two tests on pooled tokens report a statistic and no interval.",
         ),
         (
             "Resampling",
@@ -626,9 +521,11 @@ def _fixed_rules(plan: StatisticalPlan) -> list[dict[str, str]]:
             f"three numbers: {MIN_PERMUTATIONS}; {PERMUTATIONS_PER_LEVEL} times the number of "
             "difference tests divided by α, so that the smallest p-value a difference test "
             "can return is at most a twentieth of its corrected level; and "
-            f"{CONTROL_PERMUTATIONS_PER_LEVEL} times the number of seed-pair tests divided by "
-            "α, so that the smallest p-value a seed-pair test can return is at most half of "
-            f"its corrected level. {plan.bootstrap_replicates} bootstrap replicates for "
+            f"{CONTROL_PERMUTATIONS_PER_LEVEL} times the number of checks of replicate arms "
+            "divided by α (times the number of its pairs for the check of an MMD hypothesis, "
+            "which is read off the p-values of its pairs), so that the smallest p-value a "
+            "check can return is at most half of its corrected level. "
+            f"{plan.bootstrap_replicates} bootstrap replicates for "
             f"exploratory summaries; analysis random seed {plan.random_seed}.",
         ),
         ("Pairing", f"{plan.pairing}."),
@@ -719,28 +616,34 @@ def _design_context(
         confirmatory.setdefault(hypothesis.card_id, {}).setdefault(hypothesis.endpoint, []).append(
             hypothesis.id
         )
-    families = design.families
-    control_floor = (
-        power.control_floor(design.alpha, families.negative_control)
-        if families.negative_control >= 1
-        else None
-    )
     paired = [h for h in hypotheses if h.test == _PAIRED_TEST]
+    # The floors differ between comparisons with different numbers of arms, so
+    # each paired hypothesis is printed with its own.
+    floors = [h for h in paired if h.sample_size.control_floor is not None]
     selected = [cards[selection.card_id] for selection in config.cards]
+    without_check = [h.id for h in hypotheses if not h.negative_controls]
+    rules = verdict_rules(design.matrix_version)
     return {
         "design": design,
         "hypotheses": [
-            _hypothesis_row(h, plan.contrasts[h.contrast], design.claim) for h in hypotheses
+            _hypothesis_row(h, plan.contrasts[h.contrast], design.claim, design.matrix_version)
+            for h in hypotheses
         ],
-        "decision_matrix": VERDICT_RULES,
+        "decision_matrix": rules,
+        # Under decision matrix version 2 the check of replicate arms is row 3.
+        "replicate_gate": design.matrix_version == 2,
         "reason_texts": [
             {"reason": reason, "text": INCONCLUSIVE_REASON_TEXT[reason]}
-            for rule in VERDICT_RULES
+            for rule in rules
             if rule.verdict == "inconclusive"
             for reason in rule.reasons
         ],
         "sample_size_rows": [
-            _sample_size_row(h, cards[h.card_id].dataset.items if h.card_id in cards else None)
+            _sample_size_row(
+                h,
+                cards[h.card_id].dataset.items if h.card_id in cards else None,
+                design.matrix_version,
+            )
             for h in hypotheses
         ],
         "controls": _control_rows(config, plan),
@@ -762,15 +665,33 @@ def _design_context(
         },
         # What the registered design cannot conclude, by hypothesis id.
         "never_equivalent": _arms(
-            [h.id for h in hypotheses if reachable_verdicts(h, design.claim)["equivalent"]]
+            [
+                h.id
+                for h in hypotheses
+                if reachable_verdicts(h, design.claim, matrix_version=design.matrix_version)[
+                    "equivalent"
+                ]
+            ]
         ),
         "pooled": _arms([h.id for h in hypotheses if h.test != _PAIRED_TEST]),
         "pooled_count": sum(h.test != _PAIRED_TEST for h in hypotheses),
-        "control_floor": control_floor,
+        # "H3: 5" for each paired hypothesis that has a check; empty when none has.
+        "control_floors": "; ".join(f"{h.id}: {h.sample_size.control_floor}" for h in floors),
+        "n_floors": "; ".join(f"{h.id}: {h.sample_size.n_floor}" for h in paired),
         "paired_count": len(paired),
         "below_control_floor": _arms(
-            [h.id for h in paired if control_floor is not None and h.sample_size.n < control_floor]
+            [
+                h.id
+                for h in floors
+                if h.sample_size.control_floor is not None
+                and h.sample_size.n < h.sample_size.control_floor
+            ]
         ),
+        # The hypotheses whose comparison has one arm on each side: no check, so invalid.
+        "without_check": _arms(without_check),
+        "all_without_check": bool(hypotheses) and len(without_check) == len(hypotheses),
+        # Whether the told cell is part of a control's seed (a study that registers its entropy).
+        "told_in_seed": config.conditioning is not None,
         # Levels as the document prints them. ε keeps two decimals and a margin
         # its shortest form, as in the result sentences of the analysis.
         "levels": {
@@ -780,21 +701,9 @@ def _design_context(
             "min_completeness": f"{design.min_completeness:.0%}",
             "reference_effect": f"{design.reference_effect:g}",
             "epsilon": None if epsilon is None else f"{epsilon:.2f}",
-            "n_floor": hypotheses[0].sample_size.n_floor if hypotheses else None,
         },
         "result_checks": _result_checks(),
     }
-
-
-def _readiness_dump(readiness: BaseModel) -> dict[str, Any]:
-    """The report as printed: a field its record lists in ``OMIT_WHEN_EMPTY`` is left
-    out when empty, as in ``readiness.json``, so a report without route checks prints
-    the bytes it always did (AGENTS.md invariant 9)."""
-    data = readiness.model_dump(mode="json")
-    for key in getattr(type(readiness), "OMIT_WHEN_EMPTY", ()):
-        if key in data and data[key] in (None, [], {}):
-            del data[key]
-    return data
 
 
 @dataclass(frozen=True)
@@ -819,7 +728,9 @@ class Renderer:
             raise ValueError("this renderer was built without the design template")
         template = self.design_template if designed else self.template
         plan = StatisticalPlan.from_config(config, self.cards)
-        report = _readiness_dump(readiness) if readiness is not None else None
+        # As in ``readiness.json``: a report without route checks prints the bytes it
+        # always did (AGENTS.md invariant 9).
+        report = stored_form(readiness) if readiness is not None else None
         tier0 = report["tier0_source"] if report else None
         warnings: list[str] = []
         for model in config.models:
@@ -992,8 +903,13 @@ class Renderer:
         markdown = environment.from_string(template).render(
             config=config,
             draw_bytes=sample_count(config.conditioning),
+            # The pinned standard deviation of a byte; None for a study that pins none.
+            byte_std_pin=amplifier_pins(config.conditioning).get("qr_population_std"),
             entropy=[Markup(p) for p in entropy_paragraphs(config)],  # nosec B704 - harness text
             creative=creative_sentence(config),
+            # Harness text, like the entropy paragraphs: printed as it is written.
+            seed_rule=Markup(seed_sentence(config)),  # nosec B704
+            shared_cards=Markup(SHARED_CARDS_LIMIT),  # nosec B704
             schedule=(
                 [Markup(p) for p in schedule_paragraphs(config, plan, self.cards)]  # nosec B704
                 if designed
@@ -1021,7 +937,13 @@ class Renderer:
             template_hash=prereg_hash(template),
             **_design_context(config, plan, self.cards, tier0, report is not None),
         )
-        return normalize_lf(markdown)
+        markdown = normalize_lf(markdown)
+        added = registered_rules_section(config, plan, self.cards)
+        if added:
+            # Before the hashes, so that the document still ends with its frozen inputs.
+            head, heading, tail = markdown.rpartition(_HASHES_HEADING)
+            markdown = f"{head}{added}{heading}{tail}" if heading else f"{markdown}\n{added}"
+        return markdown
 
 
 def load_renderer(

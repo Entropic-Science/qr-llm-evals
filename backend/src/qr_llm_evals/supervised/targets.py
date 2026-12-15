@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import httpx
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -19,7 +20,13 @@ from qr_llm_evals.client.profiles import target_for
 from qr_llm_evals.models.envelope import SampleContext, build_request_body
 from qr_llm_evals.store.store import Store
 from qr_llm_evals.supervised.schema import TargetDraw
-from qr_llm_evals.tier0.acquire import build_records, engine_log_path
+from qr_llm_evals.tier0.acquire import (
+    AcquisitionError,
+    LogExpectation,
+    build_records,
+    engine_log_path,
+)
+from qr_llm_evals.tier0.records import records_to_rows
 
 
 class TargetPool(BaseModel):
@@ -42,12 +49,20 @@ class EngineTier0UniformDrawer:
     """Perform a dedicated one-token QRNG request and return its logged ``u``."""
 
     def __init__(
-        self, store: Store, origin: str, token_log_dir: Path, *, priority: int = 0
+        self,
+        store: Store,
+        origin: str,
+        token_log_dir: Path,
+        *,
+        priority: int = 0,
+        transport: httpx.BaseTransport | None = None,
     ) -> None:
         self.store = store
         self.origin = origin
         self.token_log_dir = token_log_dir
         self.priority = priority
+        #: How the engine is reached; a test or the offline smoke gives the stub engine's.
+        self.transport = transport
 
     def __call__(self, run_id: str, session_id: str) -> float:
         run_store = self.store.find_run(run_id)
@@ -83,12 +98,15 @@ class EngineTier0UniformDrawer:
             ctx,
             [{"role": "user", "content": "Return one token."}],
             priority=self.priority,
+            # The draw is read from the engine's token log, so the request has
+            # to ask for one; without the flag the engine writes none.
+            token_log=True,
             conditioning=study.conditioning,
             # Drawn for an observer's sitting, which a person is watching.
             request_class="interactive",
         )
         target = target_for("qr_server", None, vllm_origin=self.origin)
-        completion = OpenAIClient(target.base_url).generate(body)
+        completion = OpenAIClient(target.base_url, transport=self.transport).generate(body)
         path = engine_log_path(self.token_log_dir, request_id)
         # The stream may close a few milliseconds before the engine-log flush.
         for _ in range(50):
@@ -97,21 +115,32 @@ class EngineTier0UniformDrawer:
             time.sleep(0.01)
         if not path.is_file():
             raise TargetDrawUnavailable("dedicated QRNG generation produced no Tier-0 log")
-        records = build_records(
-            request_id,
-            completion.logprobs,
-            path,
-            session_id=session_id,
-            window="supervised",
-        )
+        # The log's header names the lane the engine routed the request to: it
+        # must be the quantum lane the request asked for (``quantum_grpc`` on
+        # the wire; the harness's own word ``qrng`` never appears in a log).
+        try:
+            records = build_records(
+                request_id,
+                completion.logprobs,
+                path,
+                session_id=session_id,
+                window="supervised",
+                expect=LogExpectation.of_request(body.get("vllm_xargs")),
+            )
+        except AcquisitionError as err:
+            raise TargetDrawUnavailable(
+                f"the Tier-0 log of the target draw cannot be used: {err}"
+            ) from err
         if len(records) != 1 or records[0].u is None:
             raise TargetDrawUnavailable(
                 "dedicated QRNG generation did not yield exactly one uniform"
             )
         record = records[0]
-        if record.is_fallback or record.entropy_source_used not in {None, "qrng"}:
+        # Only a token the log marks as not a fallback is a quantum draw; a
+        # row that does not say is not taken on trust.
+        if record.is_fallback is not False:
             raise TargetDrawUnavailable("target draw entropy was not a non-fallback QRNG sample")
-        run_store.append_tier0(arm.id, "target_draws", records)
+        run_store.append_tier0(arm.id, "target_draws", records_to_rows(records))
         uniform = record.u
         if uniform is None:
             raise TargetDrawUnavailable("Tier-0 uniform disappeared during validation")
@@ -174,15 +203,6 @@ class HiddenTargetDraw:
         return self._draw
 
 
-def draw_unsupervised_twin(
-    pool: TargetPool,
-    *,
-    tier0_source: str | None,
-    qrng_uniform: Callable[[], float] | None = None,
-) -> HiddenTargetDraw:
-    return HiddenTargetDraw(draw_target(pool, tier0_source=tier0_source, qrng_uniform=qrng_uniform))
-
-
 __all__ = [
     "HiddenTargetDraw",
     "EngineTier0UniformDrawer",
@@ -190,6 +210,5 @@ __all__ = [
     "TargetDrawUnavailable",
     "TargetPool",
     "draw_target",
-    "draw_unsupervised_twin",
     "load_target_pool",
 ]

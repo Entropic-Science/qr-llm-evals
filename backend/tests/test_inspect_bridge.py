@@ -28,8 +28,8 @@ from qr_llm_evals.inspect_bridge.provider import (
 from qr_llm_evals.inspect_bridge.subprocess_runner import InspectProcessError, run_inspect_card
 from qr_llm_evals.models.envelope import SampleContext as EnvelopeContext
 from qr_llm_evals.runner import CheckStopped
+from runner_helpers import _orchestrator, _run_store
 from stub_engine import StubEngine
-from test_runner import _orchestrator, _run_store
 
 
 def _card():
@@ -69,7 +69,7 @@ async def test_provider_rows_byte_equal_to_thin(tmp_path: Path, arm_index: int) 
     finally:
         sample_context.reset(token)
     assert result.completion == thin_store.generations(arm.id, job.card.id)[0].output
-    for name in ("generations_jsonl", "tier0_jsonl"):
+    for name in ("generations_jsonl", "tier0_frames"):
         assert (
             getattr(thin_store.arm_card(arm.id, job.card.id), name).read_bytes()
             == getattr(bridge_store.arm_card(arm.id, job.card.id), name).read_bytes()
@@ -160,11 +160,19 @@ def test_subprocess_crash_does_not_kill_parent(tmp_path: Path, monkeypatch) -> N
 
 def test_adapter_rejects_budget_and_revision_drift() -> None:
     card = _card()
-    for changed in (
-        card.model_copy(update={"task_args": {"num_generations": 20}}),
-        card.model_copy(update={"dataset": card.dataset.model_copy(update={"revision": "main"})}),
+    for changed, refusal in (
+        (
+            card.model_copy(update={"task_args": {"num_generations": 20}}),
+            "num_generations must match k",
+        ),
+        (
+            card.model_copy(
+                update={"dataset": card.dataset.model_copy(update={"revision": "main"})}
+            ),
+            "NoveltyBench dataset differs from the pinned upstream revision",
+        ),
     ):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match=refusal):
             inspect_task(changed, dataset=MemoryDataset([Sample(id="p1", input="hi")]))
 
 

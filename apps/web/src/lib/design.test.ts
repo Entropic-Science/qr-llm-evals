@@ -1,9 +1,9 @@
 import { cardById, cards, tokenLimits, type EvalCard, type HypothesisPlan, type StudyConfig } from "@qr-evals/contracts";
 import fixture from "../../../../packages/contracts/fixtures/design.json";
 import {
-  MAX_PERMUTATIONS, cardMargin, controlPermutations, draftHypotheses, eligible, familySizes, ineligibleReason, marginRefusal,
-  metaFor, planContrasts, planPermutations, plannedPermutations, plannedTest, positiveControlShift, reachableVerdicts,
-  followsControlRecommendation, recommendDesign, recommendK, sourceCells,
+  MATRIX_VERSION, MAX_PERMUTATIONS, cardMargin, checkPairs, controlPermutations, draftHypotheses, eligible, familySizes, hasReplicates,
+  ineligibleReason, marginRefusal, metaFor, planContrasts, planPermutations, plannedPermutations, plannedTest, positiveControlShift,
+  reachableVerdicts, followsControlRecommendation, recommendDesign, recommendK, registersComparison, replicateGroups, sourceCells,
 } from "./design";
 
 const TOLERANCE = 1e-9;
@@ -11,6 +11,7 @@ const TOLERANCE = 1e-9;
 interface Case {
   name: string;
   config: StudyConfig;
+  config_valid: boolean;
   recommend: unknown;
   recommend_k: Record<string, number>;
   hypotheses: HypothesisPlan[];
@@ -72,11 +73,14 @@ describe("design: which endpoints can decide a study", () => {
     expect(eligible(card("tier0_pit_residuals"), "pit_ks_one_sample")).toBe(false);
   });
 
-  it("names tests as the built-in plan does", () => {
+  it("names the tests of a designed plan, which has no McNemar test", () => {
     expect(plannedTest(card("tier0_pit_residuals"), "pit_ks_two_sample")).toBe("ks_two_sample");
     expect(plannedTest(card("tier0_pit_residuals"), "pit_ks_one_sample")).toBe("ks_uniform");
     expect(plannedTest(card("self_referential_probe"), "experience_claim_rate")).toBe("paired_permutation");
-    expect(plannedTest(card("source_guessing"), "guess_accuracy")).toBe("paired_binomial");
+    // A binary outcome is tested like every paired outcome, and a guess eval still cannot decide a study.
+    expect(card("source_guessing").paired_stat).toBe("paired_binomial");
+    expect(plannedTest(card("guesser_warmup"), "warmup_correct")).toBe("paired_permutation");
+    expect(ineligibleReason(card("guesser_warmup"), "warmup_correct")).toBe("it asks whether guesses beat chance, which a comparison of the sources does not decide");
   });
 
   it("falls back to a cautious default for an endpoint without a registered row", () => {
@@ -153,7 +157,7 @@ describe("design: parity with cards/design.py on whole studies", () => {
     }
     const families = familySizes(hypotheses);
     expect(families).toEqual(item.families);
-    expect(planPermutations(families, item.config.design?.alpha ?? 0.05)).toBe(item.permutations);
+    expect(planPermutations(families, item.config.design?.alpha ?? 0.05, checkPairs(hypotheses))).toBe(item.permutations);
   });
 
   it.each(cases.map((item) => [item.name, item] as const))("%s: reachable verdicts", (_name, item) => {
@@ -198,10 +202,11 @@ describe("design: what the mirror must hold to", () => {
 
   it("Study 1: the probe is sufficient, the two token-stream tests are not rated", () => {
     const byEndpoint = Object.fromEntries(draftHypotheses(designed, cards).map((hypothesis) => [hypothesis.endpoint, hypothesis]));
-    // The template runs the probe at k = 24: at the eval's own 20 its 30 prompts would be marginal.
-    expect(designed.cards.find((selection) => selection.card_id === "self_referential_probe")?.overrides?.k).toBe(24);
+    // The template registers its entropy, so the told cell is part of a control's seed and the probe's 30
+    // prompts are enough at the eval's own k = 20: the template sets none.
+    expect(designed.cards.find((selection) => selection.card_id === "self_referential_probe")?.overrides?.k ?? null).toBeNull();
     expect(byEndpoint.experience_claim_rate?.sample_size).toMatchObject({
-      rating: "sufficient", n: 30, n_floor: 7, control_floor: 10, n_recommended: 30, reachable: true, k_recommended: 24,
+      rating: "sufficient", n: 30, n_floor: 4, control_floor: 5, reachable: true, k_recommended: 20,
     });
     expect(byEndpoint.pit_ks_two_sample?.sample_size).toMatchObject({ rating: "unknown", basis: "no_closed_form" });
     expect(byEndpoint.mmd_hamming?.sample_size).toMatchObject({ rating: "unknown", basis: "no_closed_form" });
@@ -250,21 +255,23 @@ describe("design: what the mirror must hold to", () => {
     expect(draftHypotheses(limit(limits.min - 1), cards)).toEqual([]);
     expect(draftHypotheses(limit(limits.max + 1), cards)).toEqual([]);
     expect(draftHypotheses(limit(limits.min + 0.5), cards)).toEqual([]);
-    expect(tokenLimits.target_hit_ranking).toBeUndefined();
-    expect(designed.cards.some((selection) => selection.card_id === "target_hit_ranking")).toBe(true);
-    expect(draftHypotheses(withCards((selections) => selections.map((selection) => (selection.card_id === "target_hit_ranking" ? { ...selection, overrides: { max_tokens: 500 } } : selection))), cards)).toEqual([]);
+    expect(tokenLimits.stream_deviation_windows).toBeUndefined();
+    expect(designed.cards.some((selection) => selection.card_id === "stream_deviation_windows")).toBe(true);
+    expect(draftHypotheses(withCards((selections) => selections.map((selection) => (selection.card_id === "stream_deviation_windows" ? { ...selection, overrides: { max_tokens: 500 } } : selection))), cards)).toEqual([]);
     // Within the bounds it changes nothing about what is planned.
     for (const value of [limits.min, limits.safe, limits.max]) expect(draftHypotheses(limit(value), cards)).toEqual(draftHypotheses(designed, cards));
     // In bounds, the override is what the hypothesis plans.
-    const six = draftHypotheses(override({ items: 6 }), cards).find((hypothesis) => hypothesis.card_id === probe.id);
-    expect(six?.sample_size).toMatchObject({ n: 6, n_floor: 7, rating: "insufficient" });
+    const three = draftHypotheses(override({ items: 3 }), cards).find((hypothesis) => hypothesis.card_id === probe.id);
+    expect(three?.sample_size).toMatchObject({ n: 3, n_floor: 4, rating: "insufficient" });
   });
 
   it("leaves out a confirmatory endpoint whose eval is not selected, and counts the family without it", () => {
     const without: StudyConfig = { ...designed, cards: designed.cards.filter((selection) => selection.card_id !== "self_referential_probe") };
     const hypotheses = draftHypotheses(without, cards);
     expect(hypotheses.map((hypothesis) => hypothesis.endpoint)).toEqual(["pit_ks_two_sample", "mmd_hamming"]);
-    expect(familySizes(hypotheses)).toEqual({ difference: 2, equivalence: 0, negative_control: 6 });
+    // One check of replicate arms for each hypothesis, whatever the number of its pairs.
+    expect(familySizes(hypotheses)).toEqual({ difference: 2, equivalence: 0, negative_control: 2 });
+    expect(hypotheses.map((hypothesis) => hypothesis.negative_controls.length)).toEqual([3, 3]);
   });
 
   it("caps nothing itself: the permutation count grows with the family and the level", () => {
@@ -273,49 +280,97 @@ describe("design: what the mirror must hold to", () => {
     expect(plannedPermutations(30, 0.005)).toBe(120_000);
   });
 
-  it("gives the seed-pair controls the permutations they need to fail, where the difference tests leave too few", () => {
-    // Seven control seeds: 21 pairs for each of three outcomes. Sized on the three difference tests alone,
-    // 12 000 permutations at α = 0.005 leave the smallest corrected p of a seed pair above the level, so no
-    // pair could fail its control. The plan runs twice the seed-pair tests divided by α.
+  it("gives a check that is read off pair p-values the permutations it needs to fail", () => {
+    // Seven control seeds: 21 pairs of replicate arms and one check for each of three outcomes. The check of a
+    // paired outcome is one permutation test, whatever its pairs. The check of the MMD outcome takes the smallest
+    // of its 21 pair p-values times 21, so sized on the three difference tests alone (12 000 permutations at
+    // α = 0.005) it could not fall below its level. The plan runs twice the checks times the pairs, divided by α.
     const seven = named("seven_seeds");
     expect(seven.config.design?.alpha).toBe(0.005);
-    const families = familySizes(draftHypotheses(seven.config, cards));
-    expect(families).toEqual({ difference: 3, equivalence: 1, negative_control: 63 });
+    const hypotheses = draftHypotheses(seven.config, cards);
+    const families = familySizes(hypotheses);
+    expect(families).toEqual({ difference: 3, equivalence: 1, negative_control: 3 });
+    expect(checkPairs(hypotheses)).toBe(21);
     expect(plannedPermutations(families.difference, 0.005)).toBe(12_000);
-    expect(families.negative_control / (plannedPermutations(families.difference, 0.005) + 1)).toBeGreaterThan(0.005);
-    expect(controlPermutations(63, 0.005)).toBe(25_200);
-    expect(planPermutations(families, 0.005)).toBe(25_200);
-    expect(planPermutations(families, 0.005)).toBeLessThanOrEqual(MAX_PERMUTATIONS);
-    // The smallest p a seed pair can return, corrected over its family, is below half the level.
-    expect(families.negative_control / (planPermutations(families, 0.005) + 1)).toBeLessThan(0.005 / 2);
-    // At the milder levels: the floor of 10 000 covers the pairs at 0.05, and at 0.01 they decide again.
-    expect(planPermutations(families, 0.05)).toBe(10_000);
-    expect(planPermutations(families, 0.01)).toBe(12_600);
+    expect((families.negative_control * 21) / (plannedPermutations(families.difference, 0.005) + 1)).toBeGreaterThan(0.005);
+    expect(controlPermutations(3, 0.005, 21)).toBe(25_200);
+    expect(planPermutations(families, 0.005, 21)).toBe(25_200);
+    expect(planPermutations(families, 0.005, 21)).toBeLessThanOrEqual(MAX_PERMUTATIONS);
+    // The smallest p such a check can return, corrected over its family, is below half the level.
+    expect((families.negative_control * 21) / (planPermutations(families, 0.005, 21) + 1)).toBeLessThan(0.005 / 2);
+    // Without a check built from pair p-values the difference tests decide.
+    expect(planPermutations(families, 0.005)).toBe(12_000);
+    expect(checkPairs(hypotheses.filter((hypothesis) => hypothesis.test !== "mmd_hamming_permutation"))).toBe(1);
     // Exact where the division is a hair off in floating point.
     expect(controlPermutations(250, 0.005)).toBe(100_000);
     expect(controlPermutations(500, 0.01)).toBe(100_000);
   });
 
-  it("does not let the seed-pair controls refuse a design the setup can build", () => {
-    // Up to five control seeds the difference tests decide the count. Sized like a difference test, the seed
-    // pairs asked for 108 000 to 120 000 permutations in each of these and the plan was refused.
-    for (const [name, difference, pairs, permutations] of [
-      ["five_seeds_alpha_0_005", 3, 30, 12_000],
-      ["three_comparisons_alpha_0_005", 9, 27, 36_000],
-      ["five_seeds_six_hypotheses_alpha_0_01", 6, 60, 12_000],
-      ["four_seeds_five_hypotheses_alpha_0_005", 5, 30, 20_000],
+  it("does not let the checks of replicate arms refuse a design the setup can build", () => {
+    // Up to five control seeds the difference tests decide the count.
+    for (const [name, difference, checks, permutations] of [
+      ["five_seeds_alpha_0_005", 3, 3, 12_000],
+      ["three_comparisons_alpha_0_005", 9, 9, 36_000],
+      ["five_seeds_six_hypotheses_alpha_0_01", 6, 6, 12_000],
+      ["four_seeds_five_hypotheses_alpha_0_005", 5, 5, 20_000],
     ] as const) {
       const item = named(name);
       const alpha = item.config.design?.alpha ?? 0.05;
-      const families = familySizes(draftHypotheses(item.config, cards));
-      expect([families.difference, families.negative_control], name).toEqual([difference, pairs]);
-      expect(planPermutations(families, alpha), name).toBe(permutations);
-      expect(planPermutations(families, alpha), name).toBe(plannedPermutations(difference, alpha));
-      expect(pairs / (permutations + 1), name).toBeLessThan(alpha / 2);
+      const hypotheses = draftHypotheses(item.config, cards);
+      const families = familySizes(hypotheses);
+      const pairs = checkPairs(hypotheses);
+      expect([families.difference, families.negative_control], name).toEqual([difference, checks]);
+      expect(planPermutations(families, alpha, pairs), name).toBe(permutations);
+      expect(planPermutations(families, alpha, pairs), name).toBe(plannedPermutations(difference, alpha));
+      expect((checks * pairs) / (permutations + 1), name).toBeLessThan(alpha / 2);
     }
     // The template keeps the counts of its three difference tests at every level.
-    const template = { difference: 3, equivalence: 1, negative_control: 9 };
-    expect([0.05, 0.01, 0.005].map((alpha) => planPermutations(template, alpha))).toEqual([10_000, 10_000, 12_000]);
+    const template = { difference: 3, equivalence: 1, negative_control: 3 };
+    expect([0.05, 0.01, 0.005].map((alpha) => planPermutations(template, alpha, 3))).toEqual([10_000, 10_000, 12_000]);
+  });
+
+  it("plans three quantum arms against three controls as one comparison with one check", () => {
+    const three = named("three_quantum_arms").config;
+    const contrasts = planContrasts(three);
+    expect(contrasts.filter((contrast) => contrast.kind === "source").map(({ a, b }) => [a.length, b.length])).toEqual([[3, 3]]);
+    expect(contrasts.filter((contrast) => contrast.kind === "quantum_vs_quantum")).toHaveLength(3);
+    expect(contrasts.filter((contrast) => contrast.kind === "seed_vs_seed")).toHaveLength(3);
+    // An observed arm is held against all the unobserved quantum arms.
+    expect(contrasts.filter((contrast) => contrast.kind === "supervised").map(({ b }) => b.length)).toEqual([3]);
+    const hypotheses = draftHypotheses(three, cards);
+    expect(familySizes(hypotheses)).toEqual({ difference: 3, equivalence: 1, negative_control: 3 });
+    const probe = hypotheses.find((hypothesis) => hypothesis.endpoint === "experience_claim_rate")!;
+    expect(probe.negative_controls).toHaveLength(6);
+    // 20 labellings of a prompt for the test, 36 relabellings within the sources for the check.
+    expect(probe.sample_size).toMatchObject({ n_floor: 2, control_floor: 4, rating: "sufficient" });
+    expect(probe.statement).toContain("quantum sampling (3 runs) differs from seeded pseudo-random sampling (3 runs)");
+    expect(replicateGroups([["a", "b"], ["c", "d"], ["b", "e"], ["a", "e"]])).toEqual([["a", "b", "e"], ["c", "d"]]);
+  });
+
+  it("plans one quantum arm and one control as a study without a check, whose verdicts do not need one", () => {
+    const smoke = named("one_quantum_one_control");
+    expect(smoke.config_valid).toBe(true);
+    const hypotheses = draftHypotheses(smoke.config, cards);
+    expect(familySizes(hypotheses).negative_control).toBe(0);
+    for (const hypothesis of hypotheses) {
+      expect(hypothesis.negative_controls).toEqual([]);
+      expect(hypothesis.sample_size.control_floor ?? null).toBeNull();
+      const reach = reachableVerdicts(hypothesis, "difference");
+      expect([reach.unavailable, reach.invalid]).toEqual([null, null]);
+      expect([reach.effect, reach.inconclusive]).toEqual([null, null]);
+      // A plan frozen under decision matrix version 2 made every hypothesis invalid.
+      expect(reachableVerdicts(hypothesis, "difference", 2).effect).toBe("no_replicates");
+    }
+    expect(hasReplicates(smoke.config, ["qr-llm", "creative"])).toBe(false);
+    expect(hasReplicates(named("three_quantum_one_control").config, ["qr-llm", "creative"])).toBe(true);
+  });
+
+  it("keeps the built-in contrasts for a study with neither a design nor a conditioning block", () => {
+    const legacy = named("study1_legacy").config;
+    expect(registersComparison(legacy)).toBe(false);
+    expect(planContrasts(legacy).some((contrast) => contrast.kind === "quantum_vs_quantum")).toBe(false);
+    expect(planContrasts(legacy)).toEqual(named("study1_legacy").contrasts);
+    expect(registersComparison(designed)).toBe(true);
   });
 
   it("recommends the repetitions that make an eval's prompts enough, and nothing where its own k is", () => {
@@ -325,22 +380,32 @@ describe("design: what the mirror must hold to", () => {
       ...designed,
       cards: designed.cards.map((selection) => (selection.card_id === probe ? { ...selection, overrides: { k, items: null } } : selection)),
     });
-    for (const k of [null, 10, 20, 24, 30]) expect(recommendK(withK(k), cards), `k = ${k}`).toEqual({ [probe]: 24 });
+    // The template registers its entropy: the told cells of a control count like those of the quantum arm,
+    // and the eval's own k is enough.
+    for (const k of [null, 10, 20, 24, 30]) expect(recommendK(withK(k), cards), `k = ${k}`).toEqual({});
     const own = draftHypotheses(withK(null), cards).find((hypothesis) => hypothesis.card_id === probe);
-    expect(own?.sample_size).toMatchObject({ rating: "marginal", n_recommended: 35, reachable: false, k_recommended: 24 });
+    expect(own?.sample_size).toMatchObject({ rating: "sufficient", reachable: true, k_recommended: 20 });
+    // Without a conditioning block the told cells of a seeded run share a seed and count once: 30 prompts
+    // need k = 24, whatever k the study set.
+    const shared = (k: number | null): StudyConfig => ({ ...withK(k), conditioning: null });
+    for (const k of [null, 10, 20, 24, 30]) expect(recommendK(shared(k), cards), `k = ${k}`).toEqual({ [probe]: 24 });
+    const counted = draftHypotheses(shared(null), cards).find((hypothesis) => hypothesis.card_id === probe);
+    expect(counted?.sample_size).toMatchObject({ rating: "marginal", n_recommended: 35, reachable: false, k_recommended: 24 });
     // A study without a design block is told what the recommended design would need.
     expect(recommendK(named("study1_legacy").config, cards)).toEqual({ [probe]: 24 });
     expect(recommendK(named("nothing_eligible").config, cards)).toEqual({});
   });
 
-  it("marks every finding out of reach where the study has fewer prompts than the seed-against-seed control is asked for", () => {
-    const eight = named("control_below_floor");
-    const probe = draftHypotheses(eight.config, cards).find((hypothesis) => hypothesis.endpoint === "experience_claim_rate")!;
-    expect(probe.sample_size).toMatchObject({ n: 8, n_floor: 7, control_floor: 10, rating: "insufficient" });
+  it("rules nothing out for too few prompts for the check of replicate arms, which decides no verdict", () => {
+    const four = named("control_below_floor");
+    const probe = draftHypotheses(four.config, cards).find((hypothesis) => hypothesis.endpoint === "experience_claim_rate")!;
+    expect(probe.sample_size).toMatchObject({ n: 4, n_floor: 4, control_floor: 5, rating: "insufficient" });
     expect(reachableVerdicts(probe, "difference")).toEqual({
-      unavailable: null, invalid: null, effect: "control_cannot_fail", effect_within_margin: "control_cannot_fail",
-      equivalent: "equivalence_not_claimed", inconclusive: "control_cannot_fail",
+      unavailable: null, invalid: null, effect: null, effect_within_margin: null,
+      equivalent: "equivalence_not_claimed", inconclusive: null,
     });
+    expect(reachableVerdicts(probe, "difference", 2).effect).toBe("control_cannot_fail");
+    expect(MATRIX_VERSION).toBe(fixture.matrix_version);
   });
 
   it("states how far the biased arm must move an outcome to be detected", () => {

@@ -1,8 +1,9 @@
 """``Tier0Record`` — one sampled token as the sampler saw it (spec §4.4, §2.6).
 
 The record is the union of what the two acquisition paths can provide. From
-the engine's token log (``tier0_source == "engine_log"``) every field is
-present, including the uniform ``u`` and the CDF interval it fell in; from vLLM
+the engine's token log (``tier0_source == "engine_log"``) every field the
+log carries is present, including the uniform ``u`` and the CDF interval it
+fell in (``tier0/acquire.py`` says what a reader of the log has to know); from vLLM
 ``logprobs``/``top_logprobs`` (``api_logprobs``) only the ``*_raw`` /
 ``top_entries`` fields are, and the endpoints that need ``u`` (T0-a) are
 reported *unavailable* rather than approximated. Optional fields are therefore
@@ -26,7 +27,7 @@ TopEntry = tuple[int, float]
 
 
 class Tier0Record(BaseModel):
-    """One line of ``tier0.jsonl``."""
+    """One token record: a line of ``tier0.jsonl.zst`` (``tier0.jsonl`` in an older run)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -38,7 +39,15 @@ class Tier0Record(BaseModel):
     p_post: float | None = Field(default=None, ge=0, le=1)
     rank_post: int | None = Field(default=None, ge=0)
     n_candidates: int | None = Field(default=None, ge=1)
-    entropy_post: float | None = Field(default=None, ge=0)
+    # Nothing writes this field. The engine's token log never carried the value
+    # it was meant for, so a record built from one never had it; it stays in the
+    # schema because the archived legacy bundles hold it and must still load.
+    # The entropy after truncation of a new record is ``choice_entropy``.
+    entropy_post: float | None = Field(
+        default=None,
+        ge=0,
+        description="Entropy after truncation, on archived records only; see choice_entropy.",
+    )
     entropy_raw_top20: float = Field(ge=0)
     temperature: float | None = Field(default=None, ge=0)
     min_p: float | None = Field(default=None, ge=0, le=1)
@@ -46,10 +55,26 @@ class Tier0Record(BaseModel):
     cdf_lo: float | None = Field(default=None, ge=0, le=1)
     cdf_hi: float | None = Field(default=None, ge=0, le=1)
     top_entries: list[TopEntry] | None = None
+    # From the engine's token log: the wall-clock time the token's sampling
+    # began, in nanoseconds since the epoch. On the API path: the time the
+    # reply finished, the same on all its records. (A token log of layout 1
+    # held a monotonic counter here; such a log is no longer read.)
     timestamp_ns: int = Field(ge=0)
     session_id: str | None = None
     window: Window = "unsupervised"
-    entropy_source_used: str | None = None
+    # Nothing writes this field any more. A token log of layout 1 named the
+    # source on its first token's row only, so records built from one have it on
+    # token 0 and nowhere else. The source is a fact of the request: the reader
+    # compares the log's header with what the request asked for
+    # (``tier0.acquire.LogExpectation``), and ``is_fallback`` is on every record.
+    # The field stays because stored records hold it and must still load.
+    entropy_source_used: str | None = Field(
+        default=None,
+        description=(
+            "On records written before December 2026 only, and there on a sample's first "
+            "token only: the engine's name of the entropy source."
+        ),
+    )
     is_fallback: bool | None = None
     # What the entropy server reported for the token's draw (spec 5.6, 9.5). All
     # optional: absent on records written before them, on the API path, on a

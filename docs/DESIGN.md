@@ -2,11 +2,10 @@
 
 This is the repository-facing design summary of approved spec v1 (2026-09-14),
 D-1 through D-14, and of D-15, D-16 and D-17 (November 2026), which were decided
-after that spec and are recorded only here. The binding task inputs remain
-`.\.zenflow\tasks\plz-follow-the-following-workflo-a741\requirements.md` and
-`.\.zenflow\tasks\plz-follow-the-following-workflo-a741\spec.md`.
-Those task artifacts are local, not required at runtime. This tracked document preserves their system
-shape and decisions; detailed API, analysis, and operator contracts live in
+after that spec and are recorded only here. The spec and its requirements were
+local task files of the original build in September 2026; they are history,
+not in the repository and not binding. This tracked document is the binding
+design: it preserves their system shape and decisions; detailed API, analysis, and operator contracts live in
 `.\docs\API.md`, `.\docs\ANALYSIS_PLAN.md`, and `.\docs\SETUP_GUIDE.md`.
 
 ## System shape
@@ -60,7 +59,7 @@ comparisons and cannot promise the identical pinned local pipeline.
 | D-4 | SQLite index plus append-only JSONL artifacts; no Postgres. | [Storage and secrets](#storage-and-secrets) |
 | D-5 | Thin runner primary; custom Inspect `qrllm` provider for Inspect cards. | [Execution](#execution) |
 | D-6 | Per-request derived seed `H(study_seed, card_id, prompt_id, epoch)`; study seeds 1, 7, 42. | [Equivalence](#equivalence-and-provenance) |
-| D-7 | Identical stateless `zscore_mean`, calibration 0, prefetch off, the study's draw size per token (4,800 entropy bytes; 10,000 for a study without a conditioning block); creative sampling without a top-p cut, and with top-p 0.95 only in a study without a conditioning block. | [Equivalence](#equivalence-and-provenance) |
+| D-7 | Identical stateless `zscore_mean`, calibration 0, prefetch off, the study's draw size per token (25,600 entropy bytes by default; 10,000 for a study without a conditioning block), and in a study with a conditioning block the standard deviation of one uniform byte as the amplifier's reference (73.900, pinned on every arm); creative sampling without a top-p cut, and with top-p 0.95 only in a study without a conditioning block. | [Equivalence](#equivalence-and-provenance) |
 | D-8 | Engine token-log Tier 0 when available; explicit degraded API-logprob path otherwise, T0-a unavailable. | [Dependencies](#serving-contract) |
 | D-9 | Native Anthropic Messages judge with BYO key; OpenAI-compatible external targets via httpx, no OpenAI SDK. | [Execution](#execution) |
 | D-10 | Script-generated matplotlib SVG figures and JSON tables, not LLM-generated numbers. | [Analysis](#preregistration-and-analysis) |
@@ -68,7 +67,7 @@ comparisons and cannot promise the identical pinned local pipeline.
 | D-12 | Apache-2.0 code, CC BY-SA 4.0 docs/prereg/results prose, CC BY 4.0 raw data. | [Publication](#preregistration-and-analysis) |
 | D-13 | Pseudonymous display name and random observer ID in localStorage; random host token. Observers have no accounts. People who launch runs do (amended November 2026): a username, a password and one linked api.entropic.science key, of which only the SHA-256 is stored. | [Supervision](#supervision) |
 | D-14 | Run-scoped BYO keys only in process memory; restart requires key resupply. | [Secrets](#storage-and-secrets) |
-| D-15 | A study with a `design` block is decided by a registered decision matrix. For such a study, exceeding the largest seed-pair difference is a reported flag (`above_seed_noise`), not a condition of a claim, and the negative-control gate is "no seed pair rejects after correction". This amends requirement FR-6.1 for designed studies only; a study without the block keeps the Study 1 plan and FR-6.1 unchanged. | [Designed studies](#designed-studies-d-15) |
+| D-15 | A study with a `design` block is decided by a registered decision matrix. For such a study, exceeding the largest gap between two replicate arms is a reported flag (`above_replicate_gaps`), not a condition of a claim, and the negative-control gate is one check that replicate arms (two seeds of a control, two quantum arms) do not differ after correction. This amends requirement FR-6.1 for designed studies only; a study without the block keeps the Study 1 plan and FR-6.1 unchanged. | [Designed studies](#designed-studies-d-15) |
 | D-16 | The harness checks every reply, token record, score and judgement as a run stores it, by rules that no study can change. A flag marks a sample and excludes nothing; exclusions stay with the four kinds of taint. A check that stops a run pauses it with a stored reason, and only the host goes on from there. | [Result checks](#result-checks-d-16) |
 | D-17 | A study may set the token limit of an eval (`cards[].overrides.max_tokens`) between the usual length of its replies and 64,000; unset, the card's own limit holds and the study keeps its bytes. The limit is one number per eval, the same for every arm, and part of the config hash. The recommended limits (standard, safe) are kept beside the cards, outside the card snapshot. | [Token limits](#token-limits-d-17) |
 
@@ -78,14 +77,14 @@ Imports point downward; `.\backend\tests\test_layering.py` is the executable
 oracle. Composition roots wire adapters without upward package imports.
 
 - **Layer 0**: config, client, keys, cards, models (restricted internal imports).
-  The catalogue of the result checks, `cards/result_checks.py`, is here and
+  The catalogue of the result checks, `cards/result_checks/`, is here and
   imports nothing of the package, so every layer can use it.
 - **Layer 1**: tier0, store, prereg. The health summary of a run,
   `store/health.py`, is here.
-- **Layer 2**: runner, inspect_bridge, supervised; analysis has its separately
-  constrained store/cards/tier0 boundary and leaf statistics functions.
-- **Composition/API**: readiness, preflight, entrypoint, and API assemble the
-  lower layers. No domain module imports API.
+- **Layer 2**: runner, inspect_bridge, supervised, readiness; analysis has its
+  separately constrained store/cards/tier0 boundary and leaf statistics functions.
+- **Composition/API**: preflight, entrypoint, and API assemble the lower layers.
+  No domain module imports API.
 
 Never import `openai`, `vllm`, or `modal` anywhere under the backend. Heavy ML
 libraries belong only under the lazily loaded analysis metrics area; they must
@@ -120,7 +119,7 @@ The harness owns `.\backend\src\qr_llm_evals\models\envelope.py`; browser-suppli
 QRNG unsupervised, and three seeded PRNG arms, with the same model, prompts,
 sampling, amplifier, draw size, and acquisition path. The envelope states how
 many entropy bytes a token draws (`qr_sample_count`: the study's
-`conditioning.draw_bytes`, 4,800 by default, and 10,000 for a study without the
+`conditioning.draw_bytes`, 25,600 by default, and 10,000 for a study without the
 block), so no default of the engine decides it. Derived per-request seeds prevent
 restarting the same PRNG uniform stream for every prompt. The arms differ only
 in entropy source, derived seed, and optional epsilon; exceptions are explicit
@@ -143,7 +142,7 @@ the entropy server are conditioned (`StudyConfig.conditioning`). With
 `aes128`, the default of a new study, the server reads fresh raw bytes, cuts
 them into 16-byte blocks, encrypts every block on its own with AES-128 under a
 public key (all zeros by default) and serves only the first part of each
-result: 48 of every 128 bits by default, 80 discarded. At least half of every
+result: 40 of every 128 bits by default, 88 discarded. At least half of every
 block is always discarded (64 to 120 bits, in whole bytes). There is no
 chaining, no key renewal and no secret, and the card already drops the top
 bits of its samples. The quantum arm then samples from uniform bytes like the
@@ -194,8 +193,12 @@ An amplifier transform is not proof of quantum purity or observer influence.
 
 ## Execution
 
-The runner schedules arms/cards/prompts/epochs under the global concurrency
-budget, persists completed samples, and resumes without regenerating them.
+The runner sends a run's samples in two lines, the quantum arms in one and
+every other arm in the other, each in the registered order of prompts across
+its arms; at most half of the global concurrency budget
+(`QR_EVALS_MAX_INFLIGHT`) are quantum replies, and a free stream takes the
+next sample of its own line only (`.\backend\src\qr_llm_evals\cards\schedule.py`).
+It persists completed samples and resumes without regenerating them.
 Streaming feeds bounded subscriber queues; slow or absent viewers do not
 change output generation. Inspect generation uses a subprocess and memory-only
 IPC back to the same harness client; details in `.\docs\inspect-bridge.md`.
@@ -254,7 +257,7 @@ A study file may carry a `design` block: the outcomes that decide the study,
 the claim, the significance level, the positive control and the margins. The
 plan of such a study has one hypothesis per confirmatory outcome and compared
 (model, sampling preset) pair, and a script resolves each to one verdict
-under decision matrix version 1. The full contract is in
+under decision matrix version 2. The full contract is in
 `.\docs\ANALYSIS_PLAN.md` ("Designed studies"). This section records the
 decisions behind it.
 
@@ -262,36 +265,47 @@ decisions behind it.
 only if the effect survives the Holm correction and its magnitude exceeds the
 largest of the three seed-against-seed differences on the same statistic.
 The built-in Study 1 plan still applies that rule. A designed study does not:
-the quantum-against-control difference is taken against the mean of several
-seeded runs, while each seed pair compares two single runs, so the two
-magnitudes are not on one scale. A designed study may also have any number of
-seeded runs from two upward, where the Study 1 rule names three. In a
+the difference between the sources is taken between the means of the two
+sides, while a pair of seeds compares two single runs, so the two magnitudes
+are not on one scale. A designed study may also have any number of quantum
+arms and of seeded runs, where the Study 1 rule names one and three. In a
 designed study:
 
-- The seed-against-seed comparisons are a **gate**, not a yardstick. The
-  negative control of a hypothesis passes when every planned seed pair of its
-  comparison was computed on the outcome and none rejects after Holm
-  correction, in one family over every seed pair of every hypothesis. A
-  failed or missing seed control makes the hypothesis `invalid`.
-- A gate that cannot close is not a gate. A seed pair whose test ran too few
+- Two tests decide a hypothesis and nothing else does: the difference test
+  of all the quantum arms against all the controls (the arm labels permuted
+  within a prompt) and the equivalence test against the registered margin.
+  One check of replicate arms is computed and reported beside the verdict
+  and decides nothing (decision matrix version 3, AUDIT-2 A2-008; under
+  version 2, of a plan frozen before, it was a gate).
+- The comparison of replicate arms is a **check**, not a yardstick. Arms that
+  ran the same pipeline on the same source (two seeds of a control, two
+  quantum arms) must not differ by more than chance. The negative control of
+  a hypothesis is one check, the largest gap between two such arms, in one
+  Holm family over the checks of all hypotheses (version 1 tested every seed
+  pair on its own). A failed or missing check is reported and does not
+  change the verdict; a comparison with one arm on each side has none.
+- A check that cannot fail is no check. A check that ran too few
   permutations to return a p-value below the corrected level passes whatever
-  the seeds do, and with too few prompts it is not certain that two seeds
-  that differ would fail. Such a control does not count as a pass: the
-  hypothesis is `invalid` with the reason `negative_control_cannot_fail`.
-  For the same reason the number of permutations is the largest of three
-  numbers: 10 000, 20 times the number of difference tests divided by α, and
-  2 times the number of seed-pair tests divided by α. A design whose paired
-  outcome plans fewer prompts than the control floor is reported by the
-  setup page as a blocking problem before launch.
-- Whether the estimate exceeds every seed-pair difference is still computed
-  and written beside the verdict as `above_seed_noise`. It is reported and
-  decides nothing.
+  the arms do, and with too few prompts it is not certain that arms that
+  differ would fail. Such a check does not count as a pass and is reported
+  as one that could not have failed. For the same reason the number of
+  permutations is the largest of three numbers: 10 000,
+  20 times the number of difference tests divided by α, and 2 times the
+  number of checks divided by α (times the pairs of a check that is read off
+  the p-values of its pairs). A design whose paired outcome plans fewer
+  prompts than the control floor gets a warning on the setup page.
+- The gap of every pair of replicate arms is reported with its interval and
+  without a p-value. Whether the estimate exceeds every such gap is written
+  beside the verdict as `above_replicate_gaps`. Both are reported and decide
+  nothing.
 
 **What does not change.** A study without a `design` block keeps the Study 1
 plan, its claim rule, its bytes and its hashes
-(`.\backend\tests\test_legacy_bytes.py`). The contrasts of a designed study
-are those of the built-in plan; a design never changes which arms are
-compared, and comparisons are never pooled.
+(`.\backend\tests\test_legacy_bytes.py`). A design never changes which arms
+are compared, and comparisons are never pooled: a comparison is the arms of
+one model and sampling preset, and its source contrast holds all its quantum
+arms against all its controls. With one quantum arm that is the contrast of
+the built-in plan.
 
 **Decided with D-15.**
 
@@ -356,11 +370,15 @@ compared, and comparisons are never pooled.
 - **The variance bound counts what is independent.** The sample-size ratings
   rest on the largest variance a bounded outcome can have. Every reply of a
   quantum arm draws fresh entropy and counts as one value. The told cells of
-  a seeded run share one seed for each prompt and repetition, so on the
-  control side they count as one value, not three. With that bound the
-  experience-claim rate of Study 1 needs 24 repetitions, not the 20 of its
-  card, for its 30 prompts to be rated sufficient, and the designed form of
-  Study 1 runs it at 24.
+  a seeded run share one seed for each prompt and repetition in a study
+  without a conditioning block, so on the control side they count as one
+  value, not three. With that bound the experience-claim rate of Study 1
+  needs 24 repetitions, not the 20 of its card, for its 30 prompts to be
+  rated sufficient. A study with a conditioning block puts the told
+  condition into a control's seed, so its told cells are separate draws and
+  the bound counts them on both sides: (range / 2) · √(1 / (k · told cells ·
+  q) + 1 / (k · told cells · c)) for q quantum arms and c controls. The
+  designed form of Study 1 has the block and runs the probe at its own 20.
 - **Tainted samples decide nothing.** A sample marked as tainted never
   enters the clean analysis, also when every sample of an arm on an eval is
   tainted. The hypotheses that need that arm are then `unavailable`.
@@ -387,8 +405,9 @@ compared, and comparisons are never pooled.
   `cards_hash` of every registered study.
 
 **Not built.** A confirmatory test on an outcome over several replies,
-pilot subsampling, pilot-derived margins, interleaving of the arms of an
-eval that runs through Inspect, a replay control arm, a lock or
+pilot subsampling, pilot-derived margins, arms sent at the same moments
+(the two lines balance order, not time), the two lines for an eval that
+runs through Inspect, a replay control arm, a lock or
 registration step in the UI, and a session-level supervised test. The
 outcomes this excludes are listed in `.\docs\ANALYSIS_PLAN.md`.
 
@@ -450,7 +469,13 @@ no analysis reads it, and a flagged sample is analysed exactly as an
 unflagged one. For the same reason nothing is generated again, scored again
 or judged again because of what a reply says: a second draw that only some
 replies get is a selection too. Only a sample without a completed reply and a
-judgement without a reply are tried again. The four kinds of taint keep their
+judgement without a reply are tried again. One rule generates a completed
+reply again, and it reads nothing a reply says: a reply whose own token
+records show more than 1% of its tokens drawn from the engine's fallback
+source is set aside and generated again on its arm (`docs/ANALYSIS_PLAN.md`,
+"Replies with fallback tokens"). It selects on the entropy path, which a
+quantum arm must not leave, and the analysis reports per arm and reply length
+how often it did. The four kinds of taint keep their
 meaning. The checks add no kind; they raise the existing kinds in every case
 that their meaning already covers (a stream that ends without a finish
 reason, a token record that says the engine fell back).

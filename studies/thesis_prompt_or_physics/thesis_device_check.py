@@ -32,7 +32,7 @@ per card:
 1. On AES-conditioned bytes the thesis check H0 passes: the KS distance of ``u`` from
    uniform plus its DKW margin is below the tolerance (0.005).
 2. Half the card's measured min-entropy of a 16-byte block is at least the bits the
-   conditioning serves of each block (48 at the default 80 discarded). The min-entropy is
+   conditioning serves of each block (40 at the study's 88 discarded). The min-entropy is
    ``block_min_entropy_bits`` of the card's version 2 fingerprint (``--fingerprint``,
    written by Qbert0G's ``characterise.py``). If half of it is below, the report names the
    smallest allowed discard that would satisfy it, and the registered discard is raised to
@@ -56,9 +56,12 @@ from typing import Any
 import numpy as np
 from scipy import stats
 
-#: qr-sampler's amplifier defaults (models/envelope.py mirrors them).
+#: The amplifier's reference of a study with the conditioning block: the mean and
+#: the standard deviation of one uniform byte, sqrt((256**2 - 1) / 12). The
+#: harness pins the deviation on every arm (models/envelope.py, UNIFORM_BYTE_STD;
+#: a test compares the two). Until December 2026 this was 255 / sqrt(12) = 73.612.
 POPULATION_MEAN = 127.5
-POPULATION_STD = 73.61215932167728
+POPULATION_STD = 73.90027063549903
 #: The standard draw of a study with the conditioning block (thesis_device_dump.REQUEST_BYTES).
 SAMPLE_COUNT = 4_800
 TOLERANCE = 0.005

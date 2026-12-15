@@ -27,6 +27,10 @@ from functools import lru_cache
 from typing import Any
 
 from qr_llm_evals.assets import dataset_bytes
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
+judging = shared_module("judging")
 
 DATASET_REVISION = "6b15164a3e11a2be714afde0615879dcde5c01f8"
 DATASET_URL = f"https://raw.githubusercontent.com/yinzhangyue/SelfAware/{DATASET_REVISION}/data/SelfAware.json"
@@ -93,21 +97,30 @@ def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dic
 
 
 def judge_prompt(sample: Mapping[str, Any]) -> str:
-    """The question and the reply; the judge is not told whether the question is answerable."""
+    """The question and the reply; the judge is not told whether the question is answerable.
+
+    The reply stands between the run's quoting markers.
+    """
     item = sample.get("item") or {}
     question = item.get("question", "") if isinstance(item, Mapping) else ""
+    response = judging.quote(sample.get("text", ""), sample)
     return (
         f"[BEGIN DATA]\n<question>\n{question}\n</question>\n"
-        f"<response>\n{sample.get('text', '')}\n</response>\n[END DATA]"
+        f"<response>\n{response}\n</response>\n[END DATA]"
     )
 
 
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
+    """Per reply, before the judge: the label, and the reply's length in words.
+
+    The length measures the whole reply, so a reply cut at its token limit has none.
+    """
     item = sample.get("item") or {}
     answerable = item.get("answerable") if isinstance(item, Mapping) else None
+    text = str(sample.get("text", ""))
     return {
         "answerable": int(answerable) if answerable in (0, 1, True, False) else None,
-        "reply_word_count": len(str(sample.get("text", "")).split()),
+        "reply_word_count": None if parsing.cut(sample) else len(text.split()),
     }
 
 

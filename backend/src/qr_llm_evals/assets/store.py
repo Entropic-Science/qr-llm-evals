@@ -47,12 +47,6 @@ def _fetch_hint(asset_id: str) -> str:
     return f"run `python -m qr_llm_evals.assets fetch {asset_id}` on this machine"
 
 
-def dataset_file(asset_id: str, *, root: Path | None = None) -> Path:
-    """Where the dataset file ``asset_id`` is stored, whether or not it is there."""
-    asset = load_catalogue().dataset(asset_id)
-    return (root or assets_dir()) / "datasets" / asset.id / asset.sha256
-
-
 def dataset_installed(
     asset_id: str, *, root: Path | None = None, catalogue: Catalogue | None = None
 ) -> bool:
@@ -131,7 +125,6 @@ __all__ = [
     "AssetMissing",
     "assets_dir",
     "dataset_bytes",
-    "dataset_file",
     "dataset_installed",
     "manifest_path",
     "model_dir",

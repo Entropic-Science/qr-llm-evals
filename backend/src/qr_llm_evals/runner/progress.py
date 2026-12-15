@@ -5,6 +5,11 @@ Counters are kept in memory (thread-safe), mirrored into the store's
 event sink at most every :data:`PROGRESS_INTERVAL_S` seconds — plus once
 whenever a card completes and once at :meth:`ProgressTracker.flush`, so the
 final state is always delivered.
+
+``on_sample`` is called after every recorded sample, with ``True`` when the
+sample completed its arm's card. The runner uses it to keep ``run.json``
+current while it generates: the index is a cache that is rebuilt from that
+file, and the file is what a reader of the run folder sees.
 """
 
 from __future__ import annotations
@@ -28,11 +33,13 @@ class ProgressTracker:
         *,
         perf: Callable[[], float],
         interval_s: float = PROGRESS_INTERVAL_S,
+        on_sample: Callable[[bool], None] | None = None,
     ) -> None:
         self._store = run_store
         self._sink = sink
         self._perf = perf
         self._interval = interval_s
+        self._on_sample = on_sample
         self._lock = threading.Lock()
         self._cells: dict[tuple[str, str], CardProgress] = {}
         self._last_emit: float | None = None
@@ -56,6 +63,8 @@ class ProgressTracker:
             self._persist(arm_id, card_id, cell)
             card_done = cell.total > 0 and cell.done >= cell.total
         self._maybe_emit(force=card_done)
+        if self._on_sample is not None:
+            self._on_sample(card_done)
 
     def _persist(self, arm_id: str, card_id: str, cell: CardProgress) -> None:
         if self._store is not None:

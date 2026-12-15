@@ -68,6 +68,9 @@ PAD_TOKEN = -1
 BATCH_CELLS = 1 << 20
 
 IntArray = NDArray[np.int64]
+#: Padded token ids, in the width they were given in. A study's sequences are
+#: ``samples x longest reply`` cells, so they are held in 32 bits where they fit.
+IdArray = NDArray[np.integer[Any]]
 FloatArray = NDArray[np.float64]
 
 Implementation = Literal["auto", "vendored", "upstream"]
@@ -103,7 +106,13 @@ def pad_sequences(
     return out
 
 
-def hamming_kernel(x: IntArray, y: IntArray, memory_threshold: int = 10_000) -> FloatArray:
+def _ids(values: ArrayLike) -> IdArray:
+    """Token ids as an array of whole numbers, without a copy when they are one already."""
+    array = np.asarray(values)
+    return array if array.dtype.kind == "i" else array.astype(np.int64)
+
+
+def hamming_kernel(x: ArrayLike, y: ArrayLike, memory_threshold: int = 10_000) -> FloatArray:
     """Pairwise count of position-wise equal tokens, ``(n, m)``; broadcast when small.
 
     The broadcast builds an ``(n, m, L)`` boolean array, so "small" is judged on
@@ -111,8 +120,8 @@ def hamming_kernel(x: IntArray, y: IntArray, memory_threshold: int = 10_000) -> 
     not on ``n · m``: with 6,000 sequences of 800 tokens the latter allowed a
     29 GB intermediate. Larger inputs go row by row; the result is identical.
     """
-    x2 = np.asarray(x, dtype=np.int64)
-    y2 = np.asarray(y, dtype=np.int64)
+    x2 = _ids(x)
+    y2 = _ids(y)
     if x2.ndim != 2 or y2.ndim != 2 or x2.shape[1] != y2.shape[1]:
         raise ValueError("x and y must be 2-D with the same sequence length")
     if x2.shape[0] * y2.shape[0] * max(1, x2.shape[1]) <= memory_threshold**2:
@@ -126,13 +135,15 @@ def hamming_kernel(x: IntArray, y: IntArray, memory_threshold: int = 10_000) -> 
 
 def _prepare(
     seqs_a: ArrayLike, seqs_b: ArrayLike, prompts_a: ArrayLike, prompts_b: ArrayLike
-) -> tuple[IntArray, IntArray, IntArray, int]:
+) -> tuple[IdArray, IntArray, IntArray, int]:
     """Pooled rows (arm A first), prompt indices, labels and the number of prompts dropped.
 
     Only prompts with at least two samples in each arm are kept (module docstring).
+    The pooled rows are the one copy of the sequences that is made here: the
+    rows of the kept prompts are written straight into it.
     """
-    a = np.asarray(seqs_a, dtype=np.int64)
-    b = np.asarray(seqs_b, dtype=np.int64)
+    a = _ids(seqs_a)
+    b = _ids(seqs_b)
     pa = np.asarray(prompts_a).ravel()
     pb = np.asarray(prompts_b).ravel()
     if a.ndim != 2 or b.ndim != 2:
@@ -141,7 +152,6 @@ def _prepare(
         raise ValueError("both arms must be padded to the same length L")
     if pa.size != a.shape[0] or pb.size != b.shape[0]:
         raise ValueError("prompt id arrays must match the number of sequences")
-    pooled = np.concatenate([a, b], axis=0)
     _, prompt_idx = np.unique(np.concatenate([pa, pb]), return_inverse=True)
     labels = np.concatenate(
         [np.ones(a.shape[0], dtype=np.int64), np.zeros(b.shape[0], dtype=np.int64)]
@@ -153,14 +163,21 @@ def _prepare(
     dropped = int(n_groups - int(keep_group.sum()))
     if dropped:
         keep = keep_group[prompt_idx]
-        pooled, labels = pooled[keep], labels[keep]
+        keep_a, keep_b = keep[: a.shape[0]], keep[a.shape[0] :]
+        kept_a = int(keep_a.sum())
+        pooled = np.empty((int(keep.sum()), a.shape[1]), dtype=np.result_type(a, b))
+        np.compress(keep_a, a, axis=0, out=pooled[:kept_a])
+        np.compress(keep_b, b, axis=0, out=pooled[kept_a:])
+        labels = labels[keep]
         _, prompt_idx = np.unique(prompt_idx[keep], return_inverse=True)
+    else:
+        pooled = np.concatenate([a, b], axis=0)
     if prompt_idx.size == 0:
         raise ValueError("no prompt has at least two samples in each arm for the MMD estimator")
     return pooled, prompt_idx.astype(np.int64), labels, dropped
 
 
-def _pooled_kernel(pooled: IntArray, prompt_idx: IntArray) -> FloatArray:
+def _pooled_kernel(pooled: IdArray, prompt_idx: IntArray) -> FloatArray:
     """Normalised Hamming kernel on the pooled rows, zeroed across prompts and on the diagonal."""
     length = pooled.shape[1]
     k = hamming_kernel(pooled, pooled) / float(length)
@@ -203,7 +220,7 @@ def _prompt_members(prompt_idx: IntArray) -> list[IntArray]:
     return np.split(order, starts)
 
 
-def _prompt_kernel(rows: IntArray) -> FloatArray:
+def _prompt_kernel(rows: IdArray) -> FloatArray:
     """Normalised Hamming kernel of one prompt's sequences, zero on the diagonal.
 
     Every column after the last one in which two rows differ adds exactly one
@@ -243,7 +260,7 @@ def _mmd_from_kernel(k: FloatArray, prompt_idx: IntArray, labels_matrix: IntArra
 
 
 def _mmd_blockwise(
-    pooled: IntArray, prompt_idx: IntArray, labels_matrix: NDArray[np.integer[Any]]
+    pooled: IdArray, prompt_idx: IntArray, labels_matrix: NDArray[np.integer[Any]]
 ) -> FloatArray:
     """MMD² for each labelling row, one prompt block at a time.
 
@@ -276,7 +293,7 @@ def _mmd_blockwise(
 
 
 def _observed_and_null(
-    pooled: IntArray,
+    pooled: IdArray,
     prompt_idx: IntArray,
     labels: IntArray,
     n_permutations: int,
@@ -348,9 +365,7 @@ def mmd_hamming(
     return float(_mmd_from_kernel(k, prompt_idx, labels[None, :])[0])
 
 
-def _upstream_statistic(
-    seqs_a: IntArray, seqs_b: IntArray, prompt_idx: IntArray, n_a: int
-) -> float:
+def _upstream_statistic(seqs_a: IdArray, seqs_b: IdArray, prompt_idx: IntArray, n_a: int) -> float:
     algorithm = importlib.import_module("model_equality_testing.algorithm")
     distribution = importlib.import_module("model_equality_testing.distribution")
     m = int(prompt_idx.max()) + 1

@@ -15,7 +15,12 @@ Importing the verifier downloads NLTK data when it is missing. ``score()``
 therefore looks for that data first and reports ``unavailable`` rather than let
 a download happen in the middle of a run; the same answer is given when the
 package is absent or was installed from another commit. Scores are then
-``None`` and can be recomputed from the stored replies.
+``None``. The reply itself is stored with the run, but nothing in the harness
+scores a stored reply again.
+
+A constraint such as "end with this phrase" or "write 25 sentences" is judged
+on the whole reply. A reply cut at its token limit is therefore ``truncated``
+and has no score.
 
 The two scores are upstream's (``evaluation_lib.py``): *strict* checks the reply
 as written; *loose* also accepts it with the first line, the last line or both
@@ -35,6 +40,9 @@ from functools import lru_cache
 from typing import Any
 
 from qr_llm_evals.assets import dataset_bytes
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
 
 VERIFIER_COMMIT = "488918665d53f867fa908a293769ec6e71e74aec"
 DATASET_URL = (
@@ -176,22 +184,31 @@ def verify(item: Mapping[str, Any], text: str, registry: Mapping[str, Any]) -> d
 
 
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
-    """Per reply: all constraints met loosely (``pass_at_1``) and strictly (``strict_accuracy``)."""
+    """Per reply: all constraints met loosely (``pass_at_1``) and strictly (``strict_accuracy``).
+
+    The constraints are checked on the whole reply (``at_end``): a reply cut at
+    its token limit is ``truncated`` and every score is ``None``. An empty
+    reply that was not cut is a reply, and it meets no constraint.
+    """
     empty: dict[str, float | int | str | None] = {
         "pass_at_1": None,
         "strict_accuracy": None,
         "instruction_pass_rate": None,
         "n_instructions": None,
     }
+    status = parsing.status(True, sample, at_end=True)
     item = sample.get("item")
     if not isinstance(item, Mapping) or not item.get("instruction_id_list"):
-        return {"verifier_status": "unavailable: no item", **empty}
+        return {"parse_status": status, "verifier_status": "unavailable: no item", **empty}
     try:
         registry = _load_registry()
     except VerifierUnavailable as err:
-        return {"verifier_status": f"unavailable: {err}", **empty}
+        return {"parse_status": status, "verifier_status": f"unavailable: {err}", **empty}
+    if status != parsing.PARSED:
+        return {"parse_status": status, "verifier_status": "available", **empty}
     result = verify(item, str(sample.get("text", "")), registry)
     return {
+        "parse_status": status,
         "verifier_status": "available",
         "pass_at_1": int(all(result["loose"])),
         "strict_accuracy": int(all(result["strict"])),
@@ -201,8 +218,7 @@ def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
 
 
 def _prompt(row: Mapping[str, Any]) -> str:
-    parts = str(row.get("sample_ref", "")).split("/")
-    return str(row.get("prompt_id") or (parts[2] if len(parts) >= 4 else ""))
+    return str(parsing.prompt_of(row))
 
 
 def _binary_entropy(p: float) -> float:

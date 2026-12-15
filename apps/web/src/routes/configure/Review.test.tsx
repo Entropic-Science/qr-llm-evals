@@ -2,16 +2,11 @@ import type { PreregRenderResponse } from "@qr-evals/contracts";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 import { api, ApiError } from "../../lib/api";
-import { CONFIG_STORAGE_KEY, decodeShareConfig, studyOneTemplate, type WizardStudyConfig } from "../../lib/config-store";
+import { CONFIG_STORAGE_KEY, decodeShareConfig, studyTemplate, type WizardStudyConfig } from "../../lib/config-store";
 import { clearSession } from "../../lib/session";
-import { pinnedTemplate } from "../../components/study/study-test-kit";
+import { memoryStorage, pinnedTemplate } from "../../components/study/study-test-kit";
 import { Configure } from "./index";
 import { SERVER_RECORD_DEBOUNCE_MS } from "./ServerRecord";
-
-function memoryStorage(): Storage {
-  const values = new Map<string, string>();
-  return { get length() { return values.size; }, clear: () => values.clear(), getItem: (key) => values.get(key) ?? null, key: (index) => [...values.keys()][index] ?? null, removeItem: (key) => { values.delete(key); }, setItem: (key, value) => { values.set(key, value); } };
-}
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -55,7 +50,7 @@ describe("server hashes", () => {
     expect(ledger.getByText("Pre-registration draft · SHA-256").nextElementSibling).toHaveTextContent(answer("1").prereg_hash);
     expect(ledger.getByText(/^Computed by the run service for the study as it stands\. Showing them registers nothing/)).toBeInTheDocument();
     expect(prereg).toHaveBeenCalledTimes(1);
-    expect(prereg).toHaveBeenCalledWith({ config: expect.objectContaining({ title: studyOneTemplate().title, contact: "REPLACE_WITH_STUDY_CONTACT" }) });
+    expect(prereg).toHaveBeenCalledWith({ config: expect.objectContaining({ title: studyTemplate().title, contact: "REPLACE_WITH_STUDY_CONTACT" }) });
     // Hashes are not a problem and not an alert: the placeholder contact is still the one thing that blocks.
     expect(problem("review.server_rejected")).toBeNull();
     expect(rail("Review & launch")).toHaveAccessibleName("Review & launch: 1 to fix");
@@ -226,8 +221,9 @@ describe("problems of the study", () => {
     open("Review & launch");
     const expectations = problem("design.no_expectations")!;
     const link = within(expectations).getByRole("button", { name: "Open Design" });
-    // Buttons of the same name are told apart by the message they belong to.
+    // Buttons of the same name are told apart by the message they belong to, and the row names its step.
     expect(link).toHaveAccessibleDescription("No expectations recorded.");
+    expect(within(expectations).getByText("· Design")).toBeInTheDocument();
     fireEvent.click(link);
     expect(rail("Design")).toHaveAttribute("aria-current", "step");
     expect(screen.getByLabelText("What do you expect to see?")).toHaveFocus();
@@ -236,7 +232,7 @@ describe("problems of the study", () => {
   it("offers a problem's one-click fix where it has one", async () => {
     render(<Configure />);
     open("Design");
-    fireEvent.change(within(screen.getByRole("table", { name: "Prompts and repetitions of the outcomes that decide the study" })).getByLabelText("Prompts for self_referential_probe"), { target: { value: "6" } });
+    fireEvent.change(within(screen.getByRole("table", { name: "Prompts and repetitions of the outcomes that decide the study" })).getByLabelText("Prompts for self_referential_probe"), { target: { value: "3" } });
     open("Review & launch");
     const row = problem("design.below_floor")!;
     expect(within(row).getByText("Blocks launch")).toBeInTheDocument();
@@ -248,7 +244,7 @@ describe("problems of the study", () => {
     await waitFor(() => expect(saved().cards?.find((selection) => selection.card_id === "self_referential_probe")?.overrides?.items ?? 30).toBe(30));
   });
 
-  it("does not call the Study 1 template ready while the document it would freeze opens with validity warnings", async () => {
+  it("does not call the template ready while the document it would freeze opens with validity warnings", async () => {
     // The server's catalogue knows the checkpoint of the model; the template ships without it.
     vi.mocked(api.models).mockResolvedValue({ models: [{ id: "qr-llm", family: "qr_llm", provider: "qr_server", served_name: "qr-llm", checkpoint: "rdtand/Qwen3.8-27B@5.5bit" }] } as Awaited<ReturnType<typeof api.models>>);
     render(<Configure />);
@@ -282,6 +278,7 @@ describe("problems of the study", () => {
     openPinned();
     open("Review & launch");
     expect(launch()).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Generate pre-registration" })).toBeDisabled();
     expect(screen.getByText('1 problem blocks the launch and the pre-registration, and is marked "Blocks launch". 1 warning does not stop a launch; it weakens what the study can show.')).toBeInTheDocument();
     fixContact();
     // What is left is a warning: no expectations recorded.
@@ -323,7 +320,7 @@ describe("people, share link and keys", () => {
     const link = new URL(writeText.mock.calls[0]![0]);
     expect(link.pathname).toBe("/");
     const shared = decodeShareConfig(link.searchParams.get("c") ?? "");
-    expect(shared?.title).toBe(studyOneTemplate().title);
+    expect(shared?.title).toBe(studyTemplate().title);
     expect(JSON.stringify(shared)).not.toContain("secret");
     expect(link.toString()).not.toContain("secret");
     // Neither the draft in storage nor the address bar holds a key, or the link.

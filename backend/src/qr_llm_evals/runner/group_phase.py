@@ -47,6 +47,7 @@ import hashlib
 import json
 import logging
 import math
+import os
 import time
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
@@ -61,19 +62,28 @@ import numpy as np
 from qr_llm_evals.assets.catalogue import load_catalogue
 from qr_llm_evals.cards import result_checks as rc
 from qr_llm_evals.cards.schema import EvalCard
+from qr_llm_evals.file_lock import FileLock
 from qr_llm_evals.models.envelope import SampleContext
 from qr_llm_evals.models.schema import StudyConfig
 from qr_llm_evals.runner.events import EventSink, NullEventSink, RunEvent
 from qr_llm_evals.runner.judge_phase import judge_id_for
 from qr_llm_evals.runner.tasks import (
+    ARM_KEYS,
     LoadedTask,
     effective_k,
     load_task_module,
     select_items,
     told_conditions,
 )
-from qr_llm_evals.store.artifacts import append_jsonl, encode_line, iter_jsonl, write_json
-from qr_llm_evals.store.exclusion import COMPLETED_FINISH_REASONS, excluded_refs
+from qr_llm_evals.store.artifacts import (
+    COMPLETED_FINISH_REASONS,
+    append_jsonl,
+    encode_line,
+    iter_completed_generations,
+    iter_jsonl,
+    write_json,
+)
+from qr_llm_evals.store.exclusion import excluded_refs
 from qr_llm_evals.store.store import RunStore
 
 logger = logging.getLogger(__name__)
@@ -131,6 +141,11 @@ def card_plans(
 
     The items, the repetitions and the told conditions are derived as the
     generation phase derives them, so a group is the replies that phase planned.
+
+    An eval whose task module or items cannot be built here (its dataset file
+    is not on this machine, for one) is left out with a line in the log, and
+    the others are planned: one eval must not cost every eval its group values.
+    A later call computes what is still open.
     """
     load = task_for or (lambda card: load_task_module(card, repo_root))
     arm_ids = [arm.id for arm in study.arms if arm.availability == "available"]
@@ -141,27 +156,37 @@ def card_plans(
             continue
         if card.status != "implemented":
             continue
-        task = load(card)
-        if not (task.has_group_scores or task.has_arm_scores):
-            continue
-        judge_id = judge_id_for(card, study.judge) if card.judge.kind == "llm" else None
-        for arm_id in arm_ids:
-            items = select_items(
-                task.build_items(run_store=store, arm_id=arm_id, arm_ids=arm_ids),
-                card,
-                selection.overrides,
-            )
-            plans.append(
+        try:
+            task = load(card)
+            if not (task.has_group_scores or task.has_arm_scores):
+                continue
+            judge_id = judge_id_for(card, study.judge) if card.judge.kind == "llm" else None
+            of_card = [
                 CardPlan(
                     arm_id=arm_id,
                     card=card,
                     task=task,
-                    items=items,
+                    items=select_items(
+                        task.build_items(run_store=store, arm_id=arm_id, arm_ids=arm_ids),
+                        card,
+                        selection.overrides,
+                    ),
                     k=effective_k(card, selection.overrides),
                     tolds=told_conditions(card),
                     judge_id=judge_id,
                 )
+                for arm_id in arm_ids
+            ]
+        except Exception as err:  # noqa: BLE001 - one eval's fault is not every eval's
+            # The message may quote a path of this machine; the log names the class.
+            logger.warning(
+                "the group values of eval %s are not computed: its items could not be built (%s)",
+                card.id,
+                type(err).__name__,
+                extra={"event": "group.plan_failed", "card_id": card.id},
             )
+            continue
+        plans.extend(of_card)
     return plans
 
 
@@ -177,6 +202,19 @@ def _numbers(values: Mapping[str, Any]) -> dict[str, float | int | None]:
             out[str(name)] = value
         # Anything else (a per-prompt table, a label) is not a value of the group.
     return out
+
+
+def _blind(reply: Mapping[str, Any], item: Mapping[str, Any]) -> Reply:
+    """A reply as a group function receives it: with its item and without the arm.
+
+    ``prompt_id``, ``epoch`` and ``told`` say which reply it is. The sample
+    ref, which begins with the arm id, is left out, as it is for ``score()``
+    (``runner.tasks.blind_sample``).
+    """
+    return {
+        **{key: value for key, value in reply.items() if key not in ARM_KEYS},
+        "item": {key: value for key, value in item.items() if key not in ARM_KEYS},
+    }
 
 
 def compute_group(
@@ -243,6 +281,14 @@ def bootstrap_interval(
     return out
 
 
+#: The lock file of a run's group phase, in the run folder (no bundle holds a ``.lock``).
+GROUPS_LOCK = "groups.lock"
+
+
+class GroupsBusy(RuntimeError):
+    """Another process computes the groups of this run now."""
+
+
 class GroupPhase:
     """Computes the group values of a run; resumable, and never computes a group twice."""
 
@@ -283,13 +329,9 @@ class GroupPhase:
         """Sample refs the exclusion rule leaves out, read once for the pass."""
         if self._excluded is None:
             run_dir = self._store.run_dir.path
-            completed: set[str] = set()
-            for path in sorted((run_dir / "arms").glob("*/cards/*/generations.jsonl")):
-                completed |= {
-                    str(row.get("sample_ref"))
-                    for row in iter_jsonl(path)
-                    if row.get("finish_reason") in COMPLETED_FINISH_REASONS
-                }
+            completed = {
+                str(row.get("sample_ref")) for _, _, row in iter_completed_generations(run_dir)
+            }
             self._excluded = excluded_refs(run_dir, completed)
         return self._excluded
 
@@ -307,6 +349,8 @@ class GroupPhase:
                 "epoch": int(row.get("epoch", 0)),
                 "told": row.get("told_condition"),
                 "text": row.get("output") or "",
+                # ``length``: the reply was cut at its token limit.
+                "finish_reason": row.get("finish_reason"),
             }
         for path in sorted(files.scores_dir.glob("*.jsonl")):
             if path.stem == GROUP_SCORER:
@@ -421,6 +465,8 @@ class GroupPhase:
         final, incomplete = self._stored(plan)
         files = self._store.arm_card(plan.arm_id, plan.card.id)
         pending: list[tuple[str, Future[dict[str, Any]] | dict[str, Any]]] = []
+        #: The rows of the groups that miss a reply and have no row saying so yet.
+        still_open: list[dict[str, Any]] = []
         groups = self._groups(plan)
         for carrier, item, members in groups:
             if carrier in final:
@@ -431,12 +477,9 @@ class GroupPhase:
                 reason = f"{len(have)} of {len(members)} replies"
                 counts["incomplete"] += 1
                 if incomplete.get(carrier) != reason:
-                    append_jsonl(
-                        files.scores_jsonl(GROUP_SCORER),
-                        {"sample_ref": carrier, INCOMPLETE_FIELD: reason},
-                    )
+                    still_open.append({"sample_ref": carrier, INCOMPLETE_FIELD: reason})
                 continue
-            group = [{**replies[ref], "item": member} for member, ref in have]
+            group = [_blind(replies[ref], member) for member, ref in have]
             if pool is None:
                 try:
                     values = _numbers(plan.task.module.group_scores(group, item))
@@ -450,6 +493,10 @@ class GroupPhase:
                     compute_group, plan.card.id, str(plan.task.path), root, group, item
                 )
                 pending.append((carrier, future))
+        if still_open:
+            # One write for all of them. A partial analysis of a large study finds
+            # thousands of groups that miss a reply, and a file sync for each took minutes.
+            append_jsonl(files.scores_jsonl(GROUP_SCORER), still_open)
         last = time.monotonic()
         total = len(groups)
         for index, (carrier, outcome) in enumerate(pending):
@@ -507,15 +554,18 @@ class GroupPhase:
 
         The file names the replies it was computed from. It is written again
         only when that set has changed: a resume generated a missing reply.
+        An arm and card without a clean reply gets no file: there is nothing
+        to summarise, and a file of zero replies would read as a result.
         """
         if not plan.task.has_arm_scores:
             return False
         module = plan.task.module
         replies = self._replies(plan)
+        if not replies:
+            return False
         items = {str(item["prompt_id"]): dict(item) for item in plan.items}
         rows = [
-            {**reply, "item": items.get(reply["prompt_id"], {})}
-            for _, reply in sorted(replies.items())
+            _blind(reply, items.get(reply["prompt_id"], {})) for _, reply in sorted(replies.items())
         ]
         digest = hashlib.sha256("\n".join(sorted(replies)).encode()).hexdigest()
         path = self._store.arm_card(plan.arm_id, plan.card.id).path / GROUP_SUMMARY_FILE
@@ -534,13 +584,13 @@ class GroupPhase:
             "replies_sha256": digest,
         }
         try:
-            values = _numbers(module.arm_scores(rows)) if rows else {}
+            values = _numbers(module.arm_scores(rows))
             summary["values"] = {
                 name: value
                 for name, value in values.items()
                 if value is None or math.isfinite(value)
             }
-            if getattr(module, "ARM_BOOTSTRAP", False) and rows:
+            if getattr(module, "ARM_BOOTSTRAP", False):
                 names = [name for name, value in summary["values"].items() if value is not None]
                 summary["intervals"] = bootstrap_interval(module.arm_scores, rows, names)
                 summary["interval"] = {
@@ -564,11 +614,30 @@ class GroupPhase:
         return True
 
     def run(self, plans: Sequence[CardPlan]) -> dict[str, int]:
-        """Every arm and card of the run that has group outcomes."""
+        """Every arm and card of the run that has group outcomes.
+
+        Under the run's ``groups.lock``: the analysis of the service and the
+        operator's groups command (``runner/groups.py``) are two processes, and
+        a group computed by both at once would be written twice. The second is
+        refused (:class:`GroupsBusy`).
+        """
         totals = {"computed": 0, "skipped": 0, "incomplete": 0, "failed": 0, "summaries": 0}
         wanted = [p for p in plans if p.task.has_group_scores or p.task.has_arm_scores]
         if not wanted:
             return totals
+        lock = FileLock(self._store.run_dir.path / GROUPS_LOCK, owner=f"pid {os.getpid()}")
+        holder = lock.acquire("the group phase")
+        if holder is not None:
+            raise GroupsBusy(
+                f"the groups of run {self._store.run_id} are being computed by {holder}; "
+                "try again when that has ended"
+            )
+        try:
+            return self._run(wanted, totals)
+        finally:
+            lock.release()
+
+    def _run(self, wanted: list[CardPlan], totals: dict[str, int]) -> dict[str, int]:
         pool = (
             # Spawned, never forked: the run is a thread of a server that holds locks.
             ProcessPoolExecutor(max_workers=self._workers, mp_context=get_context("spawn"))

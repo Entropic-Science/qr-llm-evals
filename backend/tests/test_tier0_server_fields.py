@@ -17,12 +17,22 @@ from qr_llm_evals.models.envelope import build_envelope
 from qr_llm_evals.models.provenance import envelope_conditioning, provenance_fields
 from qr_llm_evals.models.schema import Arm, Conditioning, ModelRef
 from qr_llm_evals.store.artifacts import dump_row, iter_jsonl
+from qr_llm_evals.store.frames import append_frame, iter_token_rows
 from qr_llm_evals.store.schema import Provenance
 from qr_llm_evals.tier0.acquire import build_records
 from qr_llm_evals.tier0.endpoints import RAW_REFERENCE_TABLE, raw_reference_table
-from qr_llm_evals.tier0.records import read_tier0_jsonl, records_to_rows
+from qr_llm_evals.tier0.records import records_from_rows, records_to_rows
 from qr_llm_evals.tier0.schema import Tier0Record
-from run_check_helpers import CARD, card, log_config, log_row, orchestrator, run_store, study
+from run_check_helpers import (
+    CARD,
+    card,
+    log_config,
+    log_row,
+    orchestrator,
+    run_store,
+    study,
+    write_log,
+)
 from stub_engine import StubEngine
 
 REF = "qrng/stub_free/p01/0"
@@ -62,9 +72,7 @@ NEW_FIELDS = {
 API = [{"token": "a", "logprob": -0.5, "top_logprobs": []} for _ in range(3)]
 
 
-def _write_log(path: Path, rows: list[dict[str, Any]]) -> Path:
-    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
-    return path
+_write_log = write_log
 
 
 # ── Tier0Record ──────────────────────────────────────────────────────────────
@@ -90,13 +98,15 @@ def test_the_server_fields_are_read_from_the_token_log_and_round_trip(tmp_path: 
 
     stored = records_to_rows(records)
     assert "z_sliding" not in stored[0] and "keying" not in stored[0]
-    out = tmp_path / "tier0.jsonl"
-    out.write_text("".join(json.dumps(r) + "\n" for r in stored), encoding="utf-8")
-    assert read_tier0_jsonl(out) == records
+    append_frame(tmp_path / "tier0.jsonl.zst", stored)
+    assert records_from_rows(iter_token_rows(tmp_path)) == records
 
 
-def test_an_older_token_log_gives_the_records_it_always_gave(tmp_path: Path) -> None:
-    rows = [log_row(i) for i in range(3)]
+def test_a_token_log_without_the_server_fields_gives_the_records_it_always_gave(
+    tmp_path: Path,
+) -> None:
+    """Rows of an in-engine source carry none of the entropy server's fields."""
+    rows = [{k: v for k, v in log_row(i).items() if k != "entropy_device"} for i in range(3)]
     records = build_records(REF, API, _write_log(tmp_path / "old.jsonl", rows))
     for record in records:
         assert not NEW_FIELDS & record.model_fields_set

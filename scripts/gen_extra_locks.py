@@ -30,7 +30,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 TORCH_INDEX = "https://download.pytorch.org/whl/cpu"
 #: Extra → what the head of its file says it is for.
 EXTRAS = {
-    "analysis": "the [analysis] extra (matplotlib, statsmodels)",
+    "analysis": "the [analysis] extra (matplotlib)",
     "mask": "the [mask] extra (pyarrow, the Parquet reader of the mask_beliefs and mask evals)",
     "inspect": (
         "the dependencies of the [inspect] extra (Inspect AI and what inspect-evals needs:\n"
@@ -38,7 +38,7 @@ EXTRAS = {
     ),
     "metrics": (
         "the dependencies of the [metrics] extra (torch, transformers,\n"
-        "# sentence-transformers, vendi-score: the text metrics of creative_diversity,\n"
+        "# sentence-transformers, huggingface_hub: the text metrics of creative_diversity,\n"
         "# semantic_entropy_sqa and sage_consistency)"
     ),
     "ifbench": (

@@ -11,7 +11,9 @@ violate them by accident:
 
 * **Never label PRNG output as quantum** — :class:`Provenance` rejects
   ``quantum=true`` unless ``source_label == "quantum"`` **and** the engine
-  reported zero fallbacks and no degradation for the sample.
+  reported zero fallbacks and no degradation for the sample. A reply the
+  fallback rule keeps although some of its tokens fell back
+  (``Provenance.fallback_share``) is therefore never labelled quantum.
 * **Never persist keys** — :class:`Run` carries ``keys_present`` booleans only;
   there is no field a secret could be written into.
 
@@ -40,6 +42,7 @@ from qr_llm_evals.cards.result_checks import (
     CAUSE_PHRASES,
     FLAG_PHASE,
     HALT_SAMPLE_REFS,
+    REPLY_ATTEMPTS,
     FlagKind,
     FlagPhase,
     HaltPhase,
@@ -61,9 +64,7 @@ from qr_llm_evals.models.schema import (
 )
 
 RunKind = Literal["pilot", "full"]
-RunState = Literal[
-    "created", "ready", "running", "paused", "needs_keys", "analysing", "complete", "aborted"
-]
+RunState = Literal["created", "running", "paused", "needs_keys", "analysing", "complete", "aborted"]
 TaintKind = Literal["engine_fallback", "qrng_degraded", "stateless_row", "stream_error"]
 ToldCondition = Literal["told_qrng", "told_prng", "told_nothing"]
 #: Which timing window a generation was dispatched in (spec §2.9).
@@ -79,10 +80,12 @@ Identifier = Annotated[str, Field(min_length=1, max_length=128)]
 class _Record(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    #: Fields left out of the file when they are ``None`` or empty
-    #: (``store.artifacts.dump_row``). A field added to a record after files of
-    #: it were written is listed here, so a record that does not use it keeps the
-    #: bytes it always had and an older harness can still read it.
+    #: Fields left out of the stored form when they are ``None`` or empty. The one
+    #: reader of this list is ``qr_llm_evals.records.stored_form``, which is what a
+    #: file holds (``store.artifacts.dump_row``) and what a pre-registration prints.
+    #: A field added to a record after files of it were written is listed here, so
+    #: a record that does not use it keeps the bytes it always had and an older
+    #: harness can still read it. ``model_dump()`` keeps every field.
     OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset()
 
 
@@ -283,6 +286,7 @@ ReadinessCheckName = Literal[
     "route_test",
     "raw_reference",
     "conditioning_applied",
+    "quantum_card",
 ]
 
 
@@ -298,10 +302,130 @@ class ReadinessCheck(_Record):
     detail: str = Field(max_length=4000)
 
 
+class Components(_Record):
+    """What the harness ran against: the sampler in the engine and its entropy server.
+
+    Read from the engine's ``GET /health/entropy`` at readiness, after the
+    probes have drawn. A value the engine did not report is ``None``; an older
+    qr-sampler reports none of them.
+    """
+
+    sampler_version: str | None = Field(
+        default=None, max_length=128, description="The qr-sampler installed in the engine."
+    )
+    token_log_version: int | None = Field(
+        default=None, ge=1, description="Layout version of the token logs that sampler writes."
+    )
+    entropy_server_version: str | None = Field(
+        default=None,
+        max_length=128,
+        description="The entropy server (Qbert0G) as it named itself in its latest answer.",
+    )
+    entropy_api_level: int | None = Field(
+        default=None,
+        ge=0,
+        description="The entropy server's contract level; 2 is the draw context of a reply.",
+    )
+
+
+class QuantumLoad(_Record):
+    """The quantum replies a readiness check generated at once, and how they were served.
+
+    As many as a run of the study has in flight on its quantum arms: half of
+    the limit on requests in flight, rounded down
+    (``cards/schedule.quantum_streams``), at the study's draw size. They run
+    beside the seeded replays of the determinism step. ``cards`` is the
+    number of those replies each card served, so it says how many quantum
+    replies share a card during a run.
+    """
+
+    streams: int = Field(
+        ge=1,
+        description=(
+            "Quantum replies generated at the same time: the streams of a run's quantum "
+            "line, half of the limit on requests in flight."
+        ),
+    )
+    completed: int = Field(ge=0, description="How many of them completed.")
+    cards: dict[str, int] = Field(
+        default_factory=dict,
+        description=(
+            "Per card of the entropy server, how many of the replies it served, read from "
+            "their token logs. Empty when the engine's token log was not read."
+        ),
+    )
+    tokens: int = Field(
+        default=0, ge=0, description="Token rows of those logs that say where they were drawn."
+    )
+    fallback_tokens: int = Field(
+        default=0,
+        ge=0,
+        description="How many of those tokens the engine drew from its fallback source.",
+    )
+
+
+class EngineSettings(_Record):
+    """How the engine shares itself, as it reported at readiness, beside the harness's own numbers.
+
+    Read from the block ``engine`` of the engine's ``GET /health/entropy``
+    (qr-sampler writes it when the engine is built). A value the engine did not
+    report is ``None``; ``reported`` is false when the block was absent.
+    """
+
+    reported: bool = Field(description="The engine sent the block `engine`.")
+    max_num_seqs: int | None = Field(
+        default=None, ge=1, description="Replies the engine runs at once (its slots)."
+    )
+    scheduling_policy: str | None = Field(
+        default=None, max_length=64, description="How the engine orders the requests that wait."
+    )
+    freeze: bool | None = Field(
+        default=None, description="The engine freezes research replies for people's (archived)."
+    )
+    max_inflight: int | None = Field(
+        default=None,
+        ge=1,
+        description="This backend's limit on requests in flight (QR_EVALS_MAX_INFLIGHT).",
+    )
+    priority: int | None = Field(
+        default=None,
+        description="The priority this backend sends research with (QR_EVALS_PRIORITY).",
+    )
+    max_model_len: int | None = Field(
+        default=None,
+        ge=1,
+        description="The engine's context length (vLLM GET /v1/models, max_model_len).",
+    )
+    largest_request_tokens: int | None = Field(
+        default=None,
+        ge=1,
+        description="The study's largest token limit plus the prompt allowance.",
+    )
+
+
+class KvBudget(_Record):
+    """The engine's KV cache against a study's worst case (engine sharing, item 3).
+
+    The worst case is every stream of the study at the largest token limit of
+    its evals, with a prompt of ``prompt_allowance`` tokens, at once.
+    """
+
+    capacity_tokens: int = Field(
+        ge=1, description="num_gpu_blocks x block_size of vllm:cache_config_info."
+    )
+    streams: int = Field(ge=1, description="The study's requests in flight.")
+    largest_token_limit: int = Field(ge=1, description="The largest token limit of its evals.")
+    prompt_allowance: int = Field(ge=0, description="Tokens allowed for a prompt (an assumption).")
+    worst_case_tokens: int = Field(ge=0)
+    left_tokens: int = Field(description="Capacity minus the worst case; below 0 it does not fit.")
+
+
 class ReadinessReport(_Record):
     """Result of ``POST /api/readiness`` (spec §2.7)."""
 
-    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset({"checks", "warnings"})
+    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset(
+        {"checks", "warnings", "components", "quantum_load", "engine", "kv_budget"}
+    )
 
     at: AwareDatetime
     entropy: EntropyHealth
@@ -327,22 +451,64 @@ class ReadinessReport(_Record):
             "optional package, the sandbox service. Empty when nothing is missing."
         ),
     )
+    components: Components | None = Field(
+        default=None,
+        description=(
+            "The versions of the sampler and of the entropy server the check ran against. "
+            "Absent on a report made before the harness read them."
+        ),
+    )
 
-    # A report with nothing missing is written as it was before the check existed, so the
-    # readiness snapshot of a pre-registration, and with it every pinned document, keeps
-    # its bytes. No return annotation: pydantic would take it as the serialization schema.
+    quantum_load: QuantumLoad | None = Field(
+        default=None,
+        description=(
+            "The quantum replies the check generated at once, as many as a run of the study "
+            "has in flight, and the cards that served them. Absent for a study without a "
+            "quantum arm on the engine, where the load was not measured, and on a report made "
+            "before the harness recorded it."
+        ),
+    )
+
+    engine: EngineSettings | None = Field(
+        default=None,
+        description=(
+            "The engine's slots, queue policy and freeze as it reported them, with this "
+            "backend's limit and priority. Absent for a study without an arm on the engine "
+            "and on a report made before the harness read them."
+        ),
+    )
+    kv_budget: KvBudget | None = Field(
+        default=None,
+        description=(
+            "The engine's KV cache against the study's worst case. Absent when the engine's "
+            "metrics did not report the cache, and on a report made before the harness read it."
+        ),
+    )
+
+    # The one record whose ``model_dump()`` leaves fields out as well, and only these
+    # three: the answer of ``POST /readiness`` never had them when they were empty, and a
+    # client renders a pre-registration from the report it was given. Everything else is
+    # ``OMIT_WHEN_EMPTY`` and the stored form. No return annotation: pydantic would take
+    # it as the serialization schema.
     @model_serializer(mode="wrap")
     def _omit_empty_prerequisites(self, handler: SerializerFunctionWrapHandler):  # type: ignore[no-untyped-def]
         data = handler(self)
         if not data.get("prerequisites"):
             data.pop("prerequisites", None)
+        # The same for a report made before the harness read the components
+        # or recorded its quantum load.
+        for name in ("components", "quantum_load", "engine", "kv_budget"):
+            if data.get(name) is None:
+                data.pop(name, None)
         return data
 
 
 class Provenance(_Record):
     """Where a sample's randomness came from (spec §4.4, AGENTS.md invariant 2)."""
 
-    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset({"conditioning", "entropy_devices"})
+    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset(
+        {"conditioning", "entropy_devices", "fallback_share"}
+    )
 
     model_id: ModelId
     served_name: str
@@ -375,6 +541,18 @@ class Provenance(_Record):
             "first use, from the engine's token log. Absent when the log names none."
         ),
     )
+    fallback_share: float | None = Field(
+        default=None,
+        gt=0,
+        le=1,
+        description=(
+            "The share of the reply's tokens that were not drawn from the arm's entropy "
+            "source, from the reply's own token records: `engine_fallback_delta` over the "
+            "number of those records. Absent when every token was drawn from the source, "
+            "when the reply has no token records of the engine, and on rows written before "
+            "the fallback rule."
+        ),
+    )
 
     @model_validator(mode="after")
     def _never_label_prng_as_quantum(self) -> Provenance:
@@ -383,7 +561,7 @@ class Provenance(_Record):
                 raise ValueError(
                     f"quantum=true is impossible for source_label {self.source_label!r}"
                 )
-            if self.engine_fallback_delta > 0 or self.engine_degraded:
+            if self.engine_fallback_delta > 0 or self.engine_degraded or self.fallback_share:
                 raise ValueError("quantum=true requires zero engine fallbacks and no degradation")
         return self
 
@@ -417,7 +595,9 @@ class Freezes(_Record):
 class GenerationRow(_Record):
     """One line of ``generations.jsonl``."""
 
-    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset({"freezes"})
+    OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset(
+        {"freezes", "resumes", "card_wait_ms", "attempt", "set_aside"}
+    )
 
     sample_ref: SampleRef
     arm_id: ArmId
@@ -439,10 +619,58 @@ class GenerationRow(_Record):
     freezes: Freezes | None = Field(
         default=None,
         description=(
-            "The freezes of the reply, from the freeze rows of its token log. Absent when "
-            "there was none."
+            "No longer written: qr-sampler's freeze of research replies is archived. On a row "
+            "of an earlier run, the freezes of the reply from the freeze rows of its token "
+            "log. Read so that such a row still loads."
         ),
     )
+    resumes: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "How often the engine preempted the reply and added it again (the resume rows "
+            "of its token log): its KV cache ran out. The tokens are kept and the sampler "
+            "state was rebuilt. Counted, never a rule. Absent when there was none."
+        ),
+    )
+    card_wait_ms: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "No longer written. On a row of a run under schedule version 1: milliseconds the "
+            "reply, or its wave of a matched set, stood in line for a free card of the "
+            "entropy server, when at most two replies of quantum arms were in flight. Since "
+            "version 2 no reply waits for a card and no row carries the field."
+        ),
+    )
+    attempt: int | None = Field(
+        default=None,
+        ge=1,
+        le=REPLY_ATTEMPTS,
+        description=(
+            "Which of the sample's completed replies this is, counted from 1, under the "
+            "fallback rule (cards/result_checks/). Written on every reply that was set "
+            "aside and on a reply generated in place of one; absent on a sample's first "
+            "reply that was kept, and on every row written before the rule."
+        ),
+    )
+    set_aside: bool | None = Field(
+        default=None,
+        description=(
+            "True on a reply the fallback rule set aside: more than the rule's share of its "
+            "tokens were not drawn from the arm's source, and the sample was generated again "
+            "on its arm. Such a row is a line of set_aside/generations.jsonl, never of "
+            "generations.jsonl, and is in no analysis. Absent on every other row."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _check_set_aside(self) -> GenerationRow:
+        if self.set_aside is False:
+            raise ValueError("set_aside is true or absent")
+        if self.set_aside and (self.attempt is None or self.provenance.fallback_share is None):
+            raise ValueError("a reply that was set aside names its attempt and its fallback share")
+        return self
 
 
 class JudgeRow(_Record):
@@ -455,12 +683,22 @@ class JudgeRow(_Record):
     """
 
     OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset(
-        {"status", "stop_reason", "reader_version"}
+        {"status", "stop_reason", "reader_version", "served_model"}
     )
 
     sample_ref: SampleRef
     judge_id: Identifier
     model: str
+    served_model: str | None = Field(
+        default=None,
+        max_length=200,
+        description=(
+            "The model id the judge's API named in its reply. `model` is the id the harness "
+            "asked for; the two differ when the provider resolved the request to another "
+            "model. Empty when no reply came, when the API named none, and on rows written "
+            "before the field."
+        ),
+    )
     rubric_hash: Sha256Hex
     score: float | None = None
     fields: dict[str, float | None] = Field(
@@ -497,11 +735,22 @@ class JudgeRow(_Record):
         return self
 
 
-class Run(_Record):
-    """``runs/<run_id>/run.json``. Secrets never appear here: ``keys_present`` only."""
+class PublicRun(_Record):
+    """What an open route may say about a run: ``run.json`` without its server-only fields.
+
+    A field of the run belongs here unless it must stay on the server; those
+    are the four that :class:`Run` adds.
+    """
 
     OMIT_WHEN_EMPTY: ClassVar[frozenset[str]] = frozenset(
-        {"halts", "checks_version", "schedule_version", "sittings"}
+        {
+            "halts",
+            "checks_version",
+            "schedule_version",
+            "sittings",
+            "interrupted_at",
+            "engine_preemptions",
+        }
     )
 
     run_id: Identifier
@@ -509,12 +758,6 @@ class Run(_Record):
     kind: RunKind
     state: RunState = "created"
     created_at: AwareDatetime
-    key_name: str = Field(description="Name of the launch key that gated the run (never the key).")
-    owner_id: str | None = Field(
-        default=None,
-        description="Account that launched the run; None for a run launched with a bare key.",
-    )
-    host_token_hash: Sha256Hex
     prereg_hash: Sha256Hex | None = None
     config_hash: Sha256Hex
     prereg_stale: bool = False
@@ -531,9 +774,6 @@ class Run(_Record):
     )
     withdrawn: bool = False
     needs_keys: bool = False
-    keys_present: dict[str, bool] = Field(
-        default_factory=dict, description="e.g. {'judge': true, 'openai': false}."
-    )
     halts: list[Halt] = Field(
         default_factory=list,
         description="Every stop of the run by a result check, oldest first; never shortened.",
@@ -550,10 +790,15 @@ class Run(_Record):
         default=None,
         ge=1,
         description=(
-            "Version of the interleaved schedule (cards/schedule.py) the run started "
-            "under: its samples are generated in matched sets, in the order fixed by "
-            "the config and plan hashes. Empty for a run started before the schedule; "
-            "such a run keeps the per-arm loops when resumed."
+            "Version of the schedule (cards/schedule.py) the run started under. Every "
+            "version generates the matched sets of an eval in the order fixed by the "
+            "config and plan hashes. Under 2 the quantum arms share one line and the "
+            "other arms another, each line in that order across its arms and on its "
+            "own streams (at most half of the limit on requests in flight for the "
+            "quantum line); under 1 the arms of a set were started together and a set "
+            "had ended before the next began; a run of version 1 is not resumed under 2. "
+            "Empty for a run started before the schedule; such a run keeps the order of its "
+            "plan when resumed."
         ),
     )
     sittings: list[AwareDatetime] = Field(
@@ -561,14 +806,68 @@ class Run(_Record):
         description=(
             "When each sitting of a scheduled run's generation began: the start, every "
             "resume and every return from a host pause, oldest first. The schedule "
-            "report reads it to list the matched sets completed in more than one "
-            "sitting. Empty for a run without a schedule_version."
+            "report reads it to list the matched sets whose replies were generated in "
+            "more than one sitting. Empty for a run without a schedule_version."
+        ),
+    )
+    interrupted_at: AwareDatetime | None = Field(
+        default=None,
+        description=(
+            "When a backend that stopped, or was found to have ended without stopping, "
+            "interrupted this run while it was executing. Empty for a run nothing "
+            "interrupted, and again once the run was started or resumed afterwards."
+        ),
+    )
+    engine_preemptions: int | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "How far the engine's count of preempted replies (vllm:num_preemptions_total) "
+            "moved while this run generated, summed over its sittings. The engine counts "
+            "every reply, people's too. A count, never a rule: nothing is excluded or "
+            "generated again for it. Empty when the engine's metrics could not be read."
         ),
     )
 
     def open_halts(self) -> list[Halt]:
         """Halts the host has not resumed past."""
         return [halt for halt in self.halts if halt.resumed_at is None]
+
+
+#: The fields of ``run.json`` that stay on the server: who launched the run, how its
+#: host is recognised and which keys it was given. No open route serves them and a
+#: bundle does not carry them.
+SERVER_ONLY_RUN_FIELDS: frozenset[str] = frozenset(
+    {"key_name", "owner_id", "host_token_hash", "keys_present"}
+)
+
+
+class Run(PublicRun):
+    """``runs/<run_id>/run.json``. Secrets never appear here: ``keys_present`` only.
+
+    The four fields added here are :data:`SERVER_ONLY_RUN_FIELDS`. Each has a
+    default, so the record of a run read from a bundle, which does not carry
+    them, is still a ``Run``: it has no launcher and no host.
+    """
+
+    key_name: str = Field(
+        default="", description="Name of the launch key that gated the run (never the key)."
+    )
+    owner_id: str | None = Field(
+        default=None,
+        description="Account that launched the run; None for a run launched with a bare key.",
+    )
+    host_token_hash: Sha256Hex | None = Field(
+        default=None,
+        description="SHA-256 of the host token; None for a run nobody on this server hosts.",
+    )
+    keys_present: dict[str, bool] = Field(
+        default_factory=dict, description="e.g. {'judge': true, 'openai': false}."
+    )
+
+    def public(self) -> PublicRun:
+        """The record without its server-only fields."""
+        return PublicRun.model_validate(self.model_dump(exclude=set(SERVER_ONLY_RUN_FIELDS)))
 
     def with_halt(self, halt: Halt) -> Run:
         """A copy of the record with ``halt`` added at the end."""
@@ -587,9 +886,12 @@ __all__ = [
     "ArmProgress",
     "ArmReadiness",
     "CardProgress",
+    "Components",
     "EntropyHealth",
     "FinishReason",
+    "EngineSettings",
     "Freezes",
+    "KvBudget",
     "GenerationRow",
     "GenerationWindow",
     "Halt",
@@ -597,13 +899,16 @@ __all__ = [
     "JudgeRow",
     "Progress",
     "Provenance",
+    "PublicRun",
     "ReadinessCheck",
     "ReadinessCheckName",
+    "QuantumLoad",
     "ReadinessReport",
     "ResultFlag",
     "Run",
     "RunKind",
     "RunState",
+    "SERVER_ONLY_RUN_FIELDS",
     "SampleRef",
     "Taint",
     "TaintKind",

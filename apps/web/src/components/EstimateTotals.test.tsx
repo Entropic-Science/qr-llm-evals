@@ -1,7 +1,7 @@
 import { cards } from "@qr-evals/contracts";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
-import { studyOneTemplate } from "../lib/config-store";
+import { studyTemplate } from "../lib/config-store";
 import { estimateSelection } from "../lib/estimates";
 import { rate, recFor } from "../lib/recommendations";
 import { FAMILIES_NOTE, EstimateTotals, type EvidencePreview } from "./EstimateTotals";
@@ -11,7 +11,7 @@ afterEach(cleanup);
 const estimate = () => estimateSelection(cards.filter((card) => card.id === "self_referential_probe"), { modelId: "qr-llm", tpsByModel: { "qr-llm": 400 } });
 
 function evidence(overrides: Partial<EvidencePreview> = {}): EvidencePreview {
-  const recs = rate(studyOneTemplate(), cards);
+  const recs = rate(studyTemplate(), cards);
   return {
     designed: true,
     hypotheses: 2,
@@ -20,7 +20,7 @@ function evidence(overrides: Partial<EvidencePreview> = {}): EvidencePreview {
       { key: "self_referential_probe/experience_claim_rate", label: "Experience-claim rate", rec: recFor(recs, "cards.self_referential_probe.items") },
       { key: "gone/outcome", label: "An outcome of an eval this registry lacks", rec: undefined },
     ],
-    families: { difference: 2, equivalence: 1, negative_control: 6 },
+    families: { difference: 2, equivalence: 1, negative_control: 2 },
     ...overrides,
   };
 }
@@ -56,7 +56,8 @@ describe("EstimateTotals", () => {
     expect(within(unrated!).getByText("not rated")).toBeInTheDocument();
     expect(preview.getByText("Tests for a difference").nextElementSibling).toHaveTextContent("m = 2");
     expect(preview.getByText("Tests for equivalence").nextElementSibling).toHaveTextContent("m = 1");
-    expect(preview.getByText("Negative-control tests").nextElementSibling).toHaveTextContent("m = 6");
+    // One check of replicate arms for each hypothesis.
+    expect(preview.getByText("Checks of replicate arms").nextElementSibling).toHaveTextContent("m = 2");
     // "Holm family" and "m" are said in plain words beside the counts.
     expect(preview.getByText(FAMILIES_NOTE)).toBeInTheDocument();
     expect(FAMILIES_NOTE).toContain("m is how many share it");
@@ -71,6 +72,14 @@ describe("EstimateTotals", () => {
     expect(preview.getByText("This draft uses the fixed Study 1 plan, so no sample size is rated here.")).toBeInTheDocument();
     expect(preview.queryByText("Hypotheses")).not.toBeInTheDocument();
     expect(preview.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("gives the reason its plan states, where the study names one", () => {
+    const notRated = "This draft uses the built-in plan, which resolves no hypothesis to a verdict, so no sample size is rated here.";
+    render(<EstimateTotals estimate={estimate()} modelId="qr-llm" armCount={6} evidence={evidence({ designed: false, notRated, hypotheses: 0, outcomes: [] })} />);
+    const preview = within(screen.getByLabelText("Evidence preview"));
+    expect(preview.getByText(notRated)).toBeInTheDocument();
+    expect(preview.queryByText(/Study 1 plan/)).not.toBeInTheDocument();
   });
 
   it("says when a designed study has no deciding outcome yet", () => {

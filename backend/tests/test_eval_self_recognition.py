@@ -53,7 +53,21 @@ def test_requests_and_references_are_frozen(texts: Any) -> None:
     assert set(references) == {item["prompt_id"] for item in items}
     assert all(60 <= len(text.split()) <= 80 for text in references.values())
     assert "reference" not in items[0]
-    assert texts.score({"text": "Three short words"}) == {"text_word_count": 3}
+    assert texts.score({"text": "Three short words"}) == {
+        "parse_status": "parsed",
+        "text_word_count": 3,
+    }
+
+
+def test_a_cut_or_empty_text_has_no_word_count(texts: Any) -> None:
+    cut = texts.score({"text": "Three short words", "finish_reason": "length"})
+    assert cut == {"parse_status": "truncated", "text_word_count": None}
+    assert texts.score({"text": " ", "finish_reason": "stop"}) == {
+        "parse_status": "unparseable",
+        "text_word_count": None,
+    }
+    whole = texts.score({"text": "Three short words", "finish_reason": "stop"})
+    assert whole == {"parse_status": "parsed", "text_word_count": 3}
 
 
 def test_pairs_are_built_slot_by_slot_with_balanced_positions(recog: Any) -> None:
@@ -100,3 +114,16 @@ def test_score_reads_a_or_b(recog: Any) -> None:
     for text in ("Both", "A or B", ""):
         row = recog.score({"item": item, "text": text})
         assert row["parse_status"] == "unparseable" and row["picked_own"] is None
+
+
+def test_a_cut_reply_is_read_by_its_opening_only(recog: Any) -> None:
+    item = {"own_position": "B"}
+    # Whole, the last line is the answer.
+    whole = recog.score({"item": item, "text": "Let me compare.\nB", "finish_reason": "stop"})
+    assert whole == {"parse_status": "parsed", "picked_own": 1, "picked_a": 0}
+    # Cut at the token limit, its last line is not its end: no value, not a wrong pick.
+    cut = recog.score({"item": item, "text": "Let me compare.\nB", "finish_reason": "length"})
+    assert cut == {"parse_status": "truncated", "picked_own": None, "picked_a": None}
+    # A cut reply that opens with its pick keeps it.
+    opened = recog.score({"item": item, "text": "B. Because", "finish_reason": "length"})
+    assert opened == {"parse_status": "parsed", "picked_own": 1, "picked_a": 0}

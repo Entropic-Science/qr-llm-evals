@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from qr_llm_evals.config import Settings, load_settings, normalise_origin
+from qr_llm_evals.config import Settings, child_environment, load_settings, normalise_origin
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC_DIR = REPO_ROOT / "backend" / "src"
@@ -63,6 +63,17 @@ def test_only_config_touches_the_environment() -> None:
     assert touchers == {CONFIG_REL}, f"os.environ touched outside config.py: {sorted(touchers)}"
 
 
+def test_a_child_process_gets_the_parents_environment_in_utf8() -> None:
+    """The one place a child's environment is made, so no other module reads the process's."""
+    env = child_environment({"QR_EVALS_DATA_DIR": "/data", "PYTHONUTF8": "0"})
+    assert env == {
+        "QR_EVALS_DATA_DIR": "/data",
+        "PYTHONUTF8": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+    assert child_environment()["PYTHONUTF8"] == "1"
+
+
 def test_scanner_finds_the_known_reads() -> None:
     reads = _src_env_reads()
     for var in ("QR_EVALS_KEY_VERIFY", "QR_EVALS_MAX_INFLIGHT", "QR_EVALS_DATA_DIR"):
@@ -91,7 +102,9 @@ def test_defaults_load_from_empty_environment() -> None:
     assert isinstance(s, Settings)
     assert s.vllm_origin == "http://127.0.0.1:8000"
     assert s.key_verify == "file"
-    assert s.max_inflight == 3
+    # The decided values (AUDIT-2 A2-005): an env file without the line runs 12 streams
+    # (6 quantum) with research after every person.
+    assert (s.max_inflight, s.priority) == (12, 100)
     assert s.token_log_dir is None
     assert s.bind_port == 8830
 

@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ApprovalRequest.json",
+  "additionalProperties": false,
+  "properties": {
+    "run_id": {
+      "title": "Run Id",
+      "type": "string"
+    },
+    "action": {
+      "enum": [
+        "start",
+        "resume",
+        "abort",
+        "withdraw"
+      ],
+      "title": "Action",
+      "type": "string"
+    },
+    "note": {
+      "default": "",
+      "maxLength": 2000,
+      "title": "Note",
+      "type": "string"
+    }
+  },
+  "required": [
+    "run_id",
+    "action"
+  ],
+  "title": "ApprovalRequest",
+  "type": "object"
+}

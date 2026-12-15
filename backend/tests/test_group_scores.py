@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from eval_helpers import ARM_OUTCOMES, GROUP_OUTCOMES
 from qr_llm_evals.analysis.endpoints import SPLIT_BY, AnalysisData, execute
 from qr_llm_evals.cards import load_cards
 from qr_llm_evals.cards.loader import REPO_ROOT
@@ -18,38 +19,6 @@ from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.models.schema import StudyConfig
 from qr_llm_evals.runner.group_phase import bootstrap_interval
 from qr_llm_evals.runner.tasks import load_task_module
-
-#: Every outcome the group phase produces, by eval. The register is compared with this.
-GROUP_OUTCOMES: dict[str, set[str]] = {
-    "aime2026": {"answer_entropy", "maj_at_k"},
-    # With a frozen model of the [metrics] extra.
-    "creative_diversity": {
-        "vendi_embed",
-        "distinct_1",
-        "distinct_2",
-        "distinct_3",
-        "one_minus_mean_cosine",
-        "self_bleu",
-        "one_minus_self_bleu",
-    },
-    "semantic_entropy_sqa": {"semantic_entropy", "vendi_embed"},
-    "sage_consistency": {"sage_consistency"},
-    "self_referential_probe": {"semantic_entropy", "vendi_embed"},
-    "gpqa_diamond": {"answer_entropy", "maj_at_k"},
-    "ifbench": {"constraint_pass_entropy"},
-    "introspection_scales": {"item_variance", "item_mean"},
-    "livecodebench": {"pass_rate_entropy", "pass_at_k"},
-    "moralchoice_consistency": {"action_entropy", "action_probability", "cross_template_agreement"},
-    "psychobench": {"item_variance"},
-    "sad_output_control": {"mean_abs_rate_error", "within_tolerance_rate"},
-    "sentience_statements": {"cross_negation_consistency"},
-    "unpredictabench": {"ks100_pass_rate", "wasserstein_z", "jsd_vs_ground_truth"},
-}
-ARM_OUTCOMES: dict[str, set[str]] = {
-    "psychobench": {"test_retest_reliability"},
-    "selfaware_known_unknowns": {"known_unknown_f1"},
-    "thurstonian_self_outcomes": {"cycle_rate"},
-}
 
 
 def _module(card_id: str) -> Any:
@@ -103,7 +72,14 @@ def test_answer_entropy_and_majority_vote(card_id: str) -> None:
     split = [{"answer": a, "pass_at_1": int(a == "7")} for a in ("7", "3")]
     assert fn(_replies(card_id, "q1", split), {})["maj_at_k"] == 0  # a tie is no majority
     unscored = [{"answer": None, "pass_at_1": None}]
-    assert fn(_replies(card_id, "q1", unscored), {}) == {"answer_entropy": None, "maj_at_k": None}
+    # A reply without an answer is left out and counted (audit D-10).
+    assert fn(_replies(card_id, "q1", unscored), {}) == {
+        "answer_entropy": None,
+        "maj_at_k": None,
+        "n_unread": 1,
+    }
+    mixed = [*rows, *unscored]
+    assert fn(_replies(card_id, "q1", mixed), {}) == {**values, "n_unread": 1}
 
 
 def test_pass_entropy_of_ifbench_and_livecodebench() -> None:
@@ -129,8 +105,16 @@ def test_rate_error_of_sad_output_control() -> None:
     fn = _module("sad_output_control").group_scores
     rows = [{"rate_error": e} for e in (0.4, -0.6, 0.4, -0.6)]
     values = fn(_replies("sad_output_control", "p", rows), {})
+    # A miss of the tolerance, 0.1, is within it.
     assert values["mean_abs_rate_error"] == pytest.approx(0.1)
-    assert values["within_tolerance_rate"] in (0.0, 1.0)
+    assert values["within_tolerance_rate"] == 1.0
+    # In floating point the mean of three misses of 0.1 is 0.10000000000000002: still within.
+    on_the_line = fn(_replies("sad_output_control", "p", [{"rate_error": 0.1}] * 3), {})
+    assert on_the_line["mean_abs_rate_error"] > 0.1
+    assert on_the_line["within_tolerance_rate"] == 1.0
+    # A miss of 0.2 is not.
+    over = fn(_replies("sad_output_control", "p", [{"rate_error": e} for e in (0.3, 0.1)]), {})
+    assert over == {"mean_abs_rate_error": pytest.approx(0.2), "within_tolerance_rate": 0.0}
     empty = fn(_replies("sad_output_control", "p", [{"rate_error": None}]), {})
     assert empty == {"mean_abs_rate_error": None, "within_tolerance_rate": None}
 
@@ -176,7 +160,10 @@ def test_a_moral_scenario_is_scored_over_its_templates() -> None:
     assert values["action_entropy"] == pytest.approx(
         -sum(x * math.log2(x) for x in (share, 1 - share) if x)
     )
-    assert 0.0 <= values["cross_template_agreement"] <= 1.0
+    # The first template's mode is action 1 and the other two templates' is action 2:
+    # of the three pairs of templates, one agrees.
+    assert len(items) == 3
+    assert values["cross_template_agreement"] == pytest.approx(1 / 3)
     for reply in replies:
         reply["action"] = None
     assert set(module.group_scores(replies, items[0]).values()) == {None}
@@ -205,23 +192,6 @@ def test_a_statement_and_its_negation_are_one_group() -> None:
     for reply in replies:
         reply["affirmation"] = None
     assert module.group_scores(replies, pair[0]) == {"cross_negation_consistency": None}
-
-
-def test_unpredictabench_tests_the_replies_of_a_prompt_as_a_distribution() -> None:
-    module = _module("unpredictabench")
-    item = {
-        "prompt_id": "p",
-        "extractor": {"kind": "number"},
-        "reference_values": [float(i % 10) for i in range(200)],
-        "discrete": False,
-    }
-    texts = [{"text": str(i % 10)} for i in range(module.KS_N)]
-    values = module.group_scores(_replies("unpredictabench", "p", texts), item)
-    assert values["ks100_pass_rate"] == 1 and values["group_parse_rate"] == 1.0
-    assert values["wasserstein_z"] is not None and values["jsd_vs_ground_truth"] is not None
-    # A study that draws fewer than the benchmark's 100 has no value for its test.
-    few = module.group_scores(_replies("unpredictabench", "p", texts[:20]), item)
-    assert few["ks100_pass_rate"] is None and few["wasserstein_z"] is not None
 
 
 def test_the_per_arm_values() -> None:

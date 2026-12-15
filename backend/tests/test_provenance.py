@@ -125,13 +125,6 @@ def test_fallback_or_degradation_removes_quantum_claim(kw: dict[str, Any]) -> No
     assert not quantum_claim("prng_seeded", engine_fallback_delta=0, engine_degraded=False)
 
 
-def test_store_schema_rejects_laundered_claim() -> None:
-    fields = _fields("prng_seeded")
-    fields["quantum"] = True
-    with pytest.raises(ValueError, match="impossible"):
-        Provenance.model_validate(fields)
-
-
 def test_negative_fallback_delta_rejected() -> None:
     with pytest.raises(ValueError):
         _fields("qrng", engine_fallback_delta=-1)

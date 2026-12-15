@@ -33,6 +33,17 @@ plan, described in the four sections that follow ("Study 1 legacy plan" to
 gets a designed plan, described under "Designed studies". The presence of the
 block is the only switch: `schema_version` stays 1 for both.
 
+One rule is shared by every study that has a `design` block or a
+`conditioning` block, and no other study: the comparison of several quantum
+arms with several controls ("Several quantum arms and several controls"
+below). A plan built under it says so in `comparison_version: 2`. A study with
+a `conditioning` block and no `design` block gets the built-in plan with that
+comparison: one source contrast for each comparison instead of one for each
+quantum arm, the pairs of quantum arms beside the pairs of seeds, the
+permutation of arm labels as its paired test, and no McNemar test. A study
+with neither block has no such key in its plan and is analysed as it always
+was.
+
 A study without a design block keeps the built-in Study 1 plan unchanged. The
 `design` key is left out of the serialized config when it is not set, so the
 config hash, the study id, the plan, the plan hash, the analysis id, the
@@ -118,9 +129,8 @@ included.
 
 Readiness is supplied evidence, not authenticated by a public render request.
 No engine logs means no T0-a or T4-l and only raw-logprob T0-c endpoints.
-Forward-pass nondeterminism, temporal confounding (made smaller, not removed,
-by the interleaved schedule below; on an eval that runs through Inspect not
-made smaller at all), evaluation awareness, priming, judge/embedding bias and
+Forward-pass nondeterminism, temporal confounding (the arms run side by side in
+two lines balanced in order, not in time; see "The schedule" below), evaluation awareness, priming, judge/embedding bias and
 observer selection remain validity limits. None of
 these tests by itself establishes consciousness or a causal observer mechanism.
 
@@ -156,15 +166,19 @@ study file is read:
 1. `alpha` and `sensitivity_epsilon` are on their grids.
 2. The confirmatory references are unique and name selected evals. The margin
    references are unique and are a subset of the confirmatory ones.
-3. There is at least one comparison. Each has exactly one available
-   unsupervised quantum arm, and all of its quantum arms are on one path
-   (AES-conditioned or raw bytes). Its controls are at least two available
-   unsupervised control arms of one kind on the quantum arm's path, on
-   different seeds. Same-route controls (`prng_uniform`, and on the raw path
-   `prng_resample` or `prng_markov` with a `study_seed`) count first; where a
-   comparison has none, its seeded arms (`prng_seeded`) are its controls, as
-   before same-route controls existed. A comparison whose only controls are
-   seeded arms gets a warning that recommends the same-route control.
+3. There is at least one comparison. Each has one or more available
+   unsupervised quantum arms, all on one path (AES-conditioned or raw
+   bytes), and at least one available unsupervised control arm on that path;
+   control arms of one kind run on different seeds. Same-route controls
+   (`prng_uniform`, and on the raw path `prng_resample` or `prng_markov` with
+   a `study_seed`) count first; where a comparison has none, its seeded arms
+   (`prng_seeded`) are its controls, as before same-route controls existed. A
+   comparison whose only controls are seeded arms gets a warning that
+   recommends the same-route control. A comparison with one quantum arm and
+   one control seed is valid and gets the warning `compare.no_replicates`: it
+   has no arms that are replicates of one another, so the check of replicate
+   arms cannot be made; under decision matrix version 3 the verdicts do not
+   depend on it ("Several quantum arms and several controls").
 4. The claim `difference_or_equivalence` requires `sensitivity_epsilon`.
 5. With `sensitivity_epsilon` set, every comparison has exactly one biased arm
    at that ε, and its seed differs from the seed of every seeded control arm
@@ -192,19 +206,21 @@ numbered H1, H2, … in the order the outcomes are declared and, within an
 outcome, in the sorted order of the comparisons. Nothing about a hypothesis is
 typed by the researcher; each field follows from the study:
 
-- **Contrast.** The quantum arm of the comparison against its control arms
-  (`cards/arm_roles.controls_of`): the same-route controls of its path and
-  observer mode, or, where it has none, its seeded pseudo-random arms. The
-  contrasts are those of the built-in plan: a design changes which outcomes
-  are confirmatory and how they are decided, never which arms are compared.
-  Comparisons are never pooled. The negative controls of a hypothesis are the
-  seed pairs among those control arms.
-- **Test.** The test the built-in plan names for the outcome: a two-sample KS
-  test for the PIT residuals, the MMD-Hamming permutation test for the token
-  sequences, and a paired within-prompt permutation test for every other
-  eligible outcome. The MMD test is one-sided (upper); the others are
-  two-sided.
-- **Negative controls.** Every seed-against-seed contrast of the comparison.
+- **Contrast.** All the quantum arms of the comparison against all its
+  control arms (`cards/arm_roles.comparisons`): the same-route controls of
+  their path and observer mode, or, where there are none, the comparison's
+  seeded pseudo-random arms. A design changes which outcomes are
+  confirmatory and how they are decided, never which arms are compared.
+  Comparisons are never pooled, and no hypothesis is about a single quantum
+  arm.
+- **Test.** A two-sample KS test for the PIT residuals, the MMD-Hamming
+  permutation test for the token sequences, and for every other eligible
+  outcome the permutation of the arm labels within a prompt (plan name
+  `paired_permutation`; "Several quantum arms and several controls"). The MMD
+  test is one-sided (upper); the others are two-sided.
+- **Negative control.** One check of replicate arms. The hypothesis lists the
+  pairs it covers (`negative_controls`): every seed-against-seed and every
+  quantum-against-quantum contrast among the arms of its source contrast.
 - **Positive control.** The contrast of the biased arm at
   `sensitivity_epsilon` in the comparison, or none.
 - **Margin.** The SESOI of the eval card if it states one for the outcome;
@@ -225,8 +241,9 @@ typed by the researcher; each field follows from the study:
   what completeness is measured against. It is not the exact set the test
   reads; "Token-stream outcomes" below says what the test pools.
 - **Statement.** One sentence, for example "H3: on Experience-claim rate
-  (self_referential_probe), quantum sampling differs from the per-prompt mean
-  of 3 seeded pseudo-random runs (qr-llm · creative)."
+  (self_referential_probe), quantum sampling (3 runs) differs from seeded
+  pseudo-random sampling (3 runs); each side is the per-prompt mean of its
+  runs (qr-llm · creative)."
 
 The design a study gets when the researcher changes nothing is
 `design.recommend`: the Tier 0 tests that are selected, then every selected
@@ -252,12 +269,17 @@ up to the upper bound of its card, at which those prompts give 0.80 power at
 the margin. An eval that is not named keeps its own k: either that is enough,
 or no k within the card's bounds is. The answer does not depend on the k and
 prompt counts the study sets, so taking the recommendation does not change
-it. For Study 1 it names one eval: `self_referential_probe` at k = 24, where
-its card says 20. At k = 20 its 30 prompts give 72.8% power at the margin of
-±0.05 and are rated `marginal`; at k = 24 they give 81.4% and are rated
-`sufficient`. The designed form of Study 1
+it. What it names depends on whether the study registers its entropy. Without
+a `conditioning` block the told cells of a seeded run share a seed and count
+as one value, and Study 1's `self_referential_probe` (30 prompts, three
+controls) needs k = 24 where its card says 20: at k = 20 its prompts give
+72.8% power at the margin of ±0.05 and are rated `marginal`, at k = 24 they
+give 81.4% and are rated `sufficient`. With the block the told cell is part
+of a control's seed, the two sides count alike, and the same prompts give
+90.0% power at k = 20. The designed form of Study 1
 (`.\packages\contracts\fixtures\study1.designed.json`) and the template the
-setup page opens on run the probe at 24. The harness does not apply the
+setup page opens on have the block, so nothing is named for them and they run
+the probe at its own 20. The harness does not apply the
 recommendation to a study file by itself: a file that leaves k at the card's
 value is planned with that value. Declaring a design on the setup page does
 not change k either: it adds the design block and nothing else. The setup
@@ -269,7 +291,7 @@ A design the analysis cannot execute is refused when the plan is built
 (`ValueError`, HTTP 400 from `POST /api/prereg/render` and `POST /api/runs`):
 a confirmatory outcome that is not eligible, a margin that cannot stand, a
 change of k on an outcome defined for the card's own k, a study with nothing
-to compare, or more difference tests or seed-pair control tests than the
+to compare, or more difference tests or checks of replicate arms than the
 permutation cap allows.
 
 ### Tests and what stays fixed
@@ -285,13 +307,13 @@ power, the reference effect and the completeness threshold:
 | Multiplicity correction | Holm–Bonferroni, in the three families below. |
 | Interval level | 1 − α for every reported interval of the study: the comparisons, the told/actual effects, the accuracy intervals and the cumulative-deviation envelope. |
 | Equivalence test | Two one-sided tests at α against the registered margin (its own interval is at 1 − 2α); no pilot file is read. |
-| Permutations per test | The largest of three numbers: 10 000; ⌈20 · D / α⌉, where D is the number of difference tests (one per hypothesis); and ⌈2 · F / α⌉, where F is the number of seed-pair control tests (`design.plan_permutations`). A design that needs more than 100 000 is refused. See "The permutation count" below. |
+| Permutations per test | The largest of three numbers: 10 000; ⌈20 · D / α⌉, where D is the number of difference tests (one per hypothesis); and ⌈2 · F · P / α⌉, where F is the number of checks of replicate arms (one per hypothesis that has replicate arms) and P is 1, or the number of pairs in the check of an MMD hypothesis (`design.plan_permutations`, `design.check_pairs`). A design that needs more than 100 000 is refused. See "The permutation count" below. |
 | Bootstrap replicates, analysis seed | 10 000 and 42, as in the built-in plan. |
 | Power used in the ratings | 0.80. |
 | Reference effect | 0.30 standard deviations, for an outcome without a margin in its own units. |
 | Limits on a declared margin | At most 10% and at least 0.1% of the outcome's range. |
 | Completeness threshold | 90% of the planned data. |
-| Sampling envelope | The pinned envelope of every arm (AGENTS.md invariant 1). |
+| Sampling envelope | The pinned envelope of every arm (AGENTS.md invariant 1). In a study with a conditioning block it includes the standard deviation of a byte the amplifier compares with: 73.90027063549903, the value for one uniform byte. |
 
 Outcomes that are not confirmatory are exploratory: where the harness
 computes one it is reported with an effect size and an interval, without
@@ -299,27 +321,32 @@ correction and without a verdict, and one it does not compute is reported as
 unavailable. Supervised against unsupervised contrasts are exploratory in a
 designed study.
 
-**The permutation count.** The difference tests and the seed-against-seed
-controls are both read off permutation p-values, each corrected within its
-own Holm family, and a permutation test with P permutations returns no
-p-value below 1 / (P + 1). The two families are sized differently, because
-they are read differently. A difference test is read for how small its
-p-value is, so it gets 20 · D / α permutations: the smallest p-value it can
-return is then at most a twentieth of its corrected level. A seed pair is
-only asked whether it falls below its corrected level α / F, so it gets
-2 · F / α: the smallest p-value it can return is then at most half that
-level. The count is the largest of these two numbers and 10 000. The seed
-pairs decide it only from six control seeds on (15 pairs for each
-hypothesis); sized on the difference tests alone, a study with seven control
-seeds would have controls that could not fail. The equivalence tests are
-t-tests and need no permutations.
+**The permutation count.** The difference tests and the checks of replicate
+arms are both read off permutation p-values, each corrected within its own
+Holm family, and a permutation test with P permutations returns no p-value
+below 1 / (P + 1). The two families are sized differently, because they are
+read differently. A difference test is read for how small its p-value is, so
+it gets 20 · D / α permutations: the smallest p-value it can return is then
+at most a twentieth of its corrected level. A check is only asked whether it
+falls below its corrected level α / F, so it gets 2 · F / α: the smallest
+p-value it can return is then at most half that level. The count is the
+largest of these two numbers and 10 000.
 
-For the designed Study 1 (3 hypotheses, 9 seed-pair tests) the count is
-10 000 at α 0.05 and at α 0.01, and 12 000 at α 0.005. Three outcomes with
-five control seeds at α 0.005 (3 difference tests, 30 seed-pair tests) run
-12 000; three outcomes in three comparisons with three seeds at α 0.005
-(9 and 27) run 36 000; three outcomes with seven seeds at α 0.005 (3 and 63)
-run 25 200, which the seed pairs decide. A design that needs more than
+There is one check for each hypothesis, so F is never larger than D and the
+checks decide the count in one case only. The check of a paired outcome is
+one permutation test of the largest gap, whatever its number of pairs. The
+MMD test has no such statistic: its check is the smallest permutation
+p-value of its pairs multiplied by the number of pairs, so it needs that
+many times the permutations. With more than ten pairs in the check of an MMD
+hypothesis (six control seeds, or five control seeds and three quantum arms)
+that product decides. The equivalence tests are t-tests and need no
+permutations.
+
+For the designed Study 1 (3 hypotheses, 3 checks) the count is 10 000 at α
+0.05 and at α 0.01, and 12 000 at α 0.005. Three outcomes in three
+comparisons at α 0.005 (9 and 9) run 36 000. Three outcomes with seven
+control seeds at α 0.005 run 25 200, which the check of the MMD outcome
+decides (3 checks × 21 pairs × 2 / 0.005). A design that needs more than
 100 000 is refused, for example five outcomes in six comparisons at α 0.005
 (30 difference tests, 120 000 permutations). The way out is a larger α,
 fewer outcomes or fewer comparisons.
@@ -328,8 +355,8 @@ fewer outcomes or fewer comparisons.
 out of the paired comparisons when it lies outside the range registered for
 the outcome in `ENDPOINT_META` (`endpoint_meta.in_range`). The variance
 bound of the ratings rests on that range, and a judge can reply with a
-number its rubric does not allow. A pair that loses a value this way is not
-a complete pair and counts against completeness. A study without a design
+number its rubric does not allow. An arm that loses a value this way has
+one value fewer, which counts against completeness. A study without a design
 block keeps every value.
 
 ### Holm families
@@ -338,7 +365,7 @@ block keeps every value.
 |---|---|---|
 | Difference | Every hypothesis: outcomes × comparisons. | `pD`, the adjusted p-value of the difference test. |
 | Equivalence | Every hypothesis that has a margin. | `pE`, the adjusted p-value of the equivalence test. |
-| Negative control | Every seed pair of every hypothesis. | The negative-control gate. |
+| Negative control | The check of replicate arms of every hypothesis that has replicate arms: one test each. | The negative-control gate. |
 
 A test that could not be computed keeps its place in its family at p = 1, for
 the correction only. Dropping it would shrink the family, and a study could
@@ -347,14 +374,20 @@ reports its adjusted p-value as null.
 
 ### Control gates and completeness
 
-Three conditions are checked for each hypothesis before any difference is
-read:
+Three things are checked for each hypothesis. Completeness is a condition
+of the verdict; the negative control is reported beside it and, under
+decision matrix version 3, decides nothing; the positive control is asked for
+by the `equivalent` verdict only:
 
 - **Completeness.** The share of the planned data that the comparison
-  analysed must be at least 90%. For a paired test it is the complete pairs
-  divided by the planned pairs. For a token-stream test it is the
-  generations with token records in the arm of the contrast that has the
-  fewest, divided by the generations planned per arm, both counted on the
+  analysed must be at least 90%. Both kinds of test count the arm of the
+  contrast that has the fewest. For a paired test it is the matched sets in
+  which that arm has a value, divided by the planned matched sets (the
+  comparison row holds the count of each arm, `n_values_by_arm`): an arm
+  that lost a tenth of its values fails the gate, and six arms that each
+  lost a few do not fail it together. For a token-stream test it is the
+  generations with token records in that arm, divided by the generations
+  planned per arm, both counted on the
   same evals (`decisions.stream_cards` reads them from the card snapshots
   frozen in the plan). The records have to be ones the test can read. The
   MMD test reads token ids, which every token record has. The KS test reads
@@ -368,44 +401,51 @@ read:
   blocking problem `design.no_planned_data`. The generations present are
   counted on every told cell, before the test thins them (see "Token-stream
   outcomes").
-- **Negative control.** Every planned seed pair of the comparison was
-  computed on this outcome, none has an adjusted p-value below α, and every
-  computed pair could have failed. The rule is "no seed pair rejects after
-  correction, and each could have". A comparison with no seed pair fails the
-  gate.
+- **Negative control (reported, not a gate).** The check of replicate arms
+  of the hypothesis passes when it was computed, its adjusted p-value is not
+  below α, and it could have failed. The check, its statistic and its null
+  distribution are described under "Several quantum arms and several
+  controls". A comparison with one arm on each side has no replicate arms,
+  so its check is missing. Under decision matrix version 3 no row reads the
+  check (`negative_control.gate` is false); under version 2, of a plan frozen
+  before, row 3 did, and a missing, failed or empty check made the hypothesis
+  `invalid`.
 
-  A control that cannot fail passes whatever the seeds do. The analysis
-  therefore counts a seed pair as a pass only when it is accepted as a
-  control that could have failed (`design.control_can_fail`). A seed pair
-  fails at p < α / F at the first step of the correction, where F is the
-  number of seed-pair tests of the study. Two limits can put that out of
-  reach. A paired sign-flip test on n prompts returns no two-sided p-value
-  below 2 / 2ⁿ, so the analysis asks for at least ⌊1 + log₂(F / α)⌋ + 2
-  prompts (`power.control_floor`: the exact bound plus one prompt, because
-  the analysis estimates the p-value by Monte Carlo and at the exact bound
-  the estimate falls on either side of the level). And a permutation test
-  with P permutations returns no p-value below 1 / (P + 1), which must be
-  below α / F; this limit applies to the paired test and to the MMD test.
-  The KS test reads its p-value from a distribution and has neither limit.
-  Both limits are checked on the row the analysis wrote (the prompts it
-  paired and the permutations it ran), so the answer is about the data that
-  were analysed, not about the plan. For the designed Study 1 (9 seed-pair
-  tests, α 0.05) the floor is 10 prompts.
+  A check that cannot fail passes whatever the arms do. The analysis
+  therefore counts a check as a pass only when it is accepted as one that
+  could have failed (`design.control_can_fail`). A check fails at p < α / F
+  at the first step of the correction, where F is the number of checks of
+  the study. Two limits can put that out of reach. The check of a paired
+  outcome relabels the arms of a prompt within their sources, in q! · c!
+  ways, and on n prompts it returns no p-value below (q! · c!)¹⁻ⁿ; the
+  analysis asks for one prompt more than the fewest at which that is below
+  α / F (`power.control_floor`: one more, because the analysis estimates the
+  p-value by Monte Carlo and at the exact bound the estimate falls on either
+  side of the level). And a permutation test with P permutations returns no
+  p-value below 1 / (P + 1), which must be below α / F, or below α / (F ·
+  pairs) for the check of an MMD hypothesis; this limit applies to the
+  paired test and to the MMD test. The KS test reads its p-value from a
+  distribution and has neither limit. Both limits are checked on the block
+  the analysis wrote (the prompts in which a pair of replicate arms shares a
+  matched set, the permutations it ran, the relabellings of a prompt), so
+  the answer is about the data that were analysed, not about the plan. For
+  the designed Study 1 (one quantum arm, three control seeds, 3 checks, α
+  0.05) the floor is 5 prompts; for three quantum arms and three control
+  seeds it is 4.
 
   The floor is where the harness stops taking the risk, not a sharp line.
-  One prompt below it, two seeds that differ as much as the outcome allows
-  usually still fail the control; it is only not certain that they do. At
-  the floor, with the fewest permutations a plan gives its controls, such a
-  pair fails in most analyses and not in all of them: about half to three
-  quarters in simulations of a study with five control seeds at a strict
-  level. Three prompts above the floor it failed in every one. A seed pair
-  on fewer prompts than the floor is counted as a control that could not
-  have failed, whatever its p-value.
+  One prompt below it, arms that differ as much as the outcome allows
+  usually still fail the check; it is only not certain that they do. A check
+  on fewer prompts than the floor is counted as one that could not have
+  failed, whatever its p-value.
 
-  The reason recorded is `negative_control` when a pair is missing or
-  rejects, and `negative_control_cannot_fail` when every pair was computed,
-  none rejects and at least one could not have failed. The table has
-  `negative_control.can_fail` beside `negative_control.passed`.
+  Under version 2 the reason recorded is `negative_control` when the check
+  is missing or rejects, and `negative_control_cannot_fail` when it was
+  computed, does not reject and could not have failed. The table has `negative_control.can_fail`
+  beside `negative_control.passed`, the statistic, the raw and the adjusted
+  p-value, and the gap of every pair of replicate arms with its interval
+  (`negative_control.gaps`). The gaps are estimates: they have no p-value
+  and no rule reads one of them.
 - **Positive control.** The biased arm's contrast is `passed` when its
   unadjusted p-value is below α, `failed` when it was computed and is not,
   and `absent` when there is none. It is asked for only by the verdict
@@ -417,9 +457,9 @@ read:
   for each hypothesis that could resolve to `equivalent`, and the setup
   raises the warning `design.control_not_rated` with it.
 
-Whether the estimate is larger in magnitude than every seed-pair difference
-of its comparison is written beside the verdict as `above_seed_noise`. It is
-a reported flag and never a gate (D-15).
+Whether the estimate is larger in magnitude than every gap between two
+replicate arms of its comparison is written beside the verdict as
+`above_replicate_gaps`. It is a reported flag and never a gate (D-15).
 
 **Tainted samples.** A sample the run marked as tainted (engine fallback,
 degraded entropy, token records that could not be built, a stream error)
@@ -434,7 +474,7 @@ that eval resolves to `unavailable` with the reason `not_produced`. The
 analysis with nothing left out (`include_tainted`) is a sensitivity analysis
 and feeds no verdict.
 
-**Pairs on one prompt.** A paired comparison whose complete pairs all lie on
+**Pairs on one prompt.** A paired comparison whose analysed sets all lie on
 one prompt is unavailable, with the reason "fewer than two prompts with
 complete pairs", and so is its equivalence test. The permutation test and
 the equivalence test take the prompt as the unit that varies, and one prompt
@@ -450,9 +490,12 @@ mind.
 - **What the test pools.** The replies of every eval of the run that left
   token records, including an eval derived from the replies of another eval.
   Of an eval with told cells only the told-nothing cell is used, on every arm
-  alike: the three told cells of a seeded run share one seed for each prompt
-  and repetition, so their token streams repeat one another and are not
-  independent (`tier0.records.independent_streams`).
+  alike: in a study without a conditioning block the three told cells of a
+  seeded run share one seed for each prompt and repetition, so their token
+  streams repeat one another and are not independent
+  (`tier0.records.independent_streams`). In a study with the block the told
+  condition is part of the seed and the cells are separate draws; the test
+  keeps the one cell all the same, which is only cautious.
 - **What completeness counts.** The planned data are counted on the evals
   with a prompt list fixed at registration, on every told cell, and the
   generations present are counted the same way. The share therefore says
@@ -478,19 +521,35 @@ mind.
 ### Decision matrix and verdicts
 
 The rows are tried in order and the first that matches decides
-(`design.VERDICT_RULES`, decision matrix version 1). The pre-registration
-prints the same rows, so the registered rules and the executed rules cannot
-drift apart.
+(`design.VERDICT_RULES`, decision matrix version 3, the rows of every new
+plan; `PlanDesign.matrix_version` names the version a plan was registered
+under). The pre-registration prints the same rows, so the registered rules
+and the executed rules cannot drift apart.
 
 | # | Condition | Verdict | Reason recorded |
 |---|---|---|---|
 | 1 | The comparison could not be computed. | `unavailable` | `not_produced` |
 | 2 | Fewer than 90% of the planned data were analysed. | `invalid` | `incomplete` |
-| 3 | A seed-vs-seed control of the comparison is missing, differs after Holm correction, or could not have failed. | `invalid` | The first that applies of `negative_control`, `negative_control_cannot_fail`. |
-| 4 | pD < α, a margin is registered, and pE < α. | `effect_within_margin` | none |
-| 5 | pD < α. | `effect` | none |
-| 6 | The claim includes equivalence, a margin is registered, pE < α, and the positive control passed. | `equivalent` | none |
-| 7 | Otherwise. | `inconclusive` | The first that applies of `equivalence_not_claimed`, `equivalence_not_testable`, `no_margin`, `interval_exceeds_margin`, `positive_control_absent`, `positive_control_failed`. |
+| 3 | pD < α, a margin is registered, and pE < α. | `effect_within_margin` | none |
+| 4 | pD < α. | `effect` | none |
+| 5 | The claim includes equivalence, a margin is registered, pE < α, and the positive control passed. | `equivalent` | none |
+| 6 | Otherwise. | `inconclusive` | The first that applies of `equivalence_not_claimed`, `equivalence_not_testable`, `no_margin`, `interval_exceeds_margin`, `positive_control_absent`, `positive_control_failed`. |
+
+The check of replicate arms is computed and reported beside every verdict
+(`negative_control` of a row, with `gate: false`), and no row reads it: a
+failed check warns the reader that something other than the source may have
+moved the outcome, and does not change the verdict. `incomplete` is the only
+reason a hypothesis of a version-3 plan is `invalid`.
+
+Earlier versions. Version 1 read every seed pair as a test of its own in
+row 3, and a plan registered under it is refused by this code and is
+analysed with the release that registered it. Version 2 had a row 3 between
+rows 2 and 3 above: "The check of replicate arms is missing, finds a
+difference after Holm correction, or could not have failed", verdict
+`invalid`, reason the first that applies of `negative_control`,
+`negative_control_cannot_fail`. A plan frozen under version 2 keeps that row
+(`design.VERDICT_RULES_V2`; its check reports `gate: true`), and its
+pre-registration and its analysis say so.
 
 Each verdict has one fixed sentence, filled with the outcome's name, its
 margin and the ε of the positive control, for example "Quantum and
@@ -525,23 +584,24 @@ the setup pages say so for each hypothesis (`design.reachable_verdicts`):
 `equivalent` when the study registers no equivalence claim, when the test
 has no margin (KS, MMD), when no margin is registered, or when there is no
 positive control; `effect_within_margin` without a margin; and `effect` and
-`effect_within_margin` when the eval has fewer prompts than a sign-flip test
-needs to reach the corrected level at any effect size. A paired hypothesis
-that plans fewer prompts than the seed-against-seed control is asked for
-(the control floor above) can only resolve to `invalid` or `unavailable`:
-`effect`, `effect_within_margin`, `equivalent` and `inconclusive` are then
-ruled out with the reason `control_cannot_fail`, wherever nothing else
-already rules the verdict out. The setup reports such a design as the
-blocking problem `design.control_below_floor`. The server still builds the
-plan of such a study and launches it; the problem is raised by the setup
-page, and the analysis then resolves the hypothesis to `invalid`.
+`effect_within_margin` when the eval has fewer prompts than the permutation
+test needs to reach the corrected level at any effect size. Under decision
+matrix version 3 the check of replicate arms rules no verdict out. A paired
+hypothesis that plans fewer prompts than the check is asked for (the
+control floor above) gets the warning `design.control_below_floor`, which
+does not block: its check is reported as one that could not have failed. A
+comparison without replicate arms gets the warning `compare.no_replicates`,
+which does not block. (Under version 2 both ruled out every finding, with
+the reasons `control_cannot_fail` and `no_replicates`, and too few prompts
+was a blocking problem.)
 
 ### Study roll-up and what is confirmatory
 
 The study has one verdict, the first of these that applies:
 
-1. `not_confirmatory`: the analysed run is a pilot run, or it is not the
-   first full run of the study.
+1. `not_confirmatory`: the analysed run did not complete (a partial
+   analysis, below), it is a pilot run, or it is not the first full run of
+   the study.
 2. `invalid`: at least one hypothesis is invalid.
 3. `effect`: at least one hypothesis resolves to `effect`.
 4. `no_effect_within_margins`: every hypothesis resolves to `equivalent`.
@@ -599,25 +659,71 @@ The verdicts are in `tables/decisions.json` (`DecisionsTable` in
 `@qr-evals/contracts`): for the study the claim, α, the families, whether the
 run is confirmatory and the roll-up; per hypothesis the estimate, the
 interval and its level, the raw and adjusted p-values, the margin and the
-equivalence p-values, the completeness, the two controls,
-`above_seed_noise`, the planned detectable difference, and the verdict with
+equivalence p-values, the completeness, the two controls (the negative one
+with its statistic, its p-values and the gap of every pair of replicate
+arms), `above_replicate_gaps`, the planned detectable difference, and the
+verdict with
 its reason and sentence. Numbers are rounded to six decimals. The comparison
 rows of a designed study carry the model and sampling preset and have none
 of the legacy claim fields (`p_adjusted`, `significant`, `claim_supported`,
 `exceeds_all_seed_controls`, `significant_at_05`).
 
+### Partial analysis of a run that did not complete
+
+A run that is paused or aborted can be analysed, so that its operator can
+see what it holds before deciding to resume it. The plan is the frozen one
+and the computation is the same; what differs is that nothing written can be
+read as a result of the study:
+
+- The analysis is stored as `analysis/p_<plan>` in the run folder, where the
+  analysis of a completed run is `analysis/a_<plan>`. Neither overwrites the
+  other. When the run is resumed and completes, its analysis is written
+  beside the partial one, which stays as it was.
+- Every table has a `partial` block with the state of the run and the
+  sentence "Partial analysis: the run is paused and did not complete.
+  Computed from the replies that were stored when the analysis was made. Not
+  a result of the study." The `decisions` table of a designed study says it
+  in its own fields: `confirmatory` is false, `non_confirmatory_reason` is
+  `partial_run`, the study verdict is `not_confirmatory` and every wording
+  begins with "Not confirmatory: ". This holds for a full run and a pilot
+  alike, and a partial analysis writes no `run-order.json`.
+- Every figure has the line "PARTIAL ANALYSIS (run paused): not a result of
+  the study" drawn on it.
+- `manifest.json` has the same block with the replies stored and planned.
+- `narrative.md` is a fixed text that says so. No model is asked to write
+  about a partial run.
+- The study page shows it under a warning, and lists it as "partial, not a
+  result".
+
+Which runs are partial is read from the state in `run.json`: every state
+before `complete` (`created`, `ready`, `running`, `paused`, `needs_keys`,
+`aborted`). A record without a state is an archived run from before the
+field and is analysed as it always was. The server computes a partial
+analysis for a run at rest only (`paused`, `needs_keys` or `aborted`, with
+`POST /runs/{id}/analyse`); the
+run keeps its state meanwhile, and a start or a resume is refused until the
+analysis has ended. Before it, the server computes the groups that already
+have all their replies (`runner.group_phase`): a complete group is final, and
+a group that misses a reply stays open for the resume. The offline command
+(`python -m qr_llm_evals.analysis`) labels a run in any of these states the
+same way.
+
+A partial analysis usually fails the completeness gate of a designed study
+(fewer than 90% of the planned data), so most of its rows are `invalid` for
+that reason as well.
+
 ### Sample-size ratings and their limits
 
 Each hypothesis carries a rating computed before any data exist
-(`power.rate`). The unit of a paired test is the prompt: repetitions sharpen
-the value of each prompt and add no units, and told cells do the same on the
-quantum side only (see the variance bound below).
+(`power.rate`). The unit of a paired test is the prompt: repetitions, told
+cells and further arms of a side sharpen the value of each prompt and add no
+units (see the variance bound below).
 
 | Rating | Meaning |
 |---|---|
 | `sufficient` | At least 0.80 power for a difference as large as the registered margin, under the largest variance a bounded outcome can have. Requires a margin and a fixed range. |
 | `marginal` | At least 0.50 power at the margin; or, for an outcome without a margin in its own units, a detectable difference of at most 0.30 standard deviations. |
-| `insufficient` | Less than that; or fewer prompts than the floor ⌊1 + log₂(m / α)⌋ + 1, below which a sign-flip test cannot reach the corrected level at any effect size; or fewer prompts than the control floor ⌊1 + log₂(F / α)⌋ + 2, below which it is not certain that the seed-against-seed control can fail, so the analysis does not count it as passed (F is the number of seed-pair tests of the study). |
+| `insufficient` | Less than that; or fewer prompts than the floor of the test, the fewest n with 2 / C(q + c, q)ⁿ < α / m, below which the permutation test cannot reach the corrected level at any effect size (for one arm on each side that is ⌊1 + log₂(m / α)⌋ + 1); or fewer prompts than the control floor, one more than the fewest n with (q! · c!)¹⁻ⁿ < α / F, below which it is not certain that the check of replicate arms can fail, so the analysis does not count it as passed (F is the number of checks of the study). |
 | `unknown` | The test runs on the pooled token stream (KS, MMD). |
 
 Beside the rating, each hypothesis carries the numbers behind it
@@ -630,7 +736,8 @@ with whether the eval has that many (`reachable`), and the recommended
 repetitions (`k_recommended`): the fewest k, from the eval's own up to the
 upper bound of its card, at which all the prompts of the eval are
 sufficient, or null when none is or when k does not enter the bound.
-`control_floor` and `k_recommended` are null for a token-stream test.
+`control_floor` and `k_recommended` are null for a token-stream test, and
+`control_floor` also for a comparison without replicate arms.
 
 The ratings are bounds, not power calculations for the study at hand, and a
 reader should hold them to these limits:
@@ -638,20 +745,24 @@ reader should hold them to these limits:
 - **Worst-case variance, and what it assumes.** A value in a fixed range has
   a standard deviation of at most half the range. One prompt's difference is
   the quantum side minus the control side. The quantum side is the mean of
-  k × told cells values, taken as independent because every request of a
-  quantum arm draws fresh entropy. The control side is the mean over the
-  seeded runs, and each run counts k values, not k × told cells: the told
-  cells of a seeded run share one seed for each prompt and repetition, so in
-  the worst case they repeat one another. The bound is therefore
+  k × told cells values for each of its q arms, taken as independent because
+  every request of a quantum arm draws fresh entropy. The control side is
+  the mean over its c seeded runs. In a study with a `conditioning` block
+  the told cell is part of a control's seed (`models.envelope.request_seed`),
+  so each told cell of a seeded run is a draw of its own and the two sides
+  are alike:
 
-  sd ≤ (range / 2) · √( 1 / (k · told cells) + 1 / (k · seeded runs) )
+  sd ≤ (range / 2) · √( 1 / (k · told cells · q) + 1 / (k · told cells · c) )
 
-  (`power.sd_bound`). It is the largest variance a bounded outcome can have
-  under those two facts, and real variance is usually smaller, so a
-  `sufficient` rating is conservative in that respect. Counting the told
-  cells of the seeded runs as independent would understate the bound: for
-  the experience-claim rate of Study 1 at k = 20 it would give 90.0% power
-  at the margin where the bound gives 72.8%.
+  In a study without the block the told cells of a seeded run share one seed
+  for each prompt and repetition, so in the worst case they repeat one
+  another and count as one value: the second term is then 1 / (k · c)
+  (`power.sd_bound`, `control_told_cells`). Either way it is the largest
+  variance a bounded outcome can have under those facts, and real variance
+  is usually smaller, so a `sufficient` rating is conservative in that
+  respect. For the experience-claim rate of Study 1 at k = 20 (one quantum
+  arm, three controls) the bound gives 72.8% power at the margin without the
+  block and 90.0% with it.
 - **No prompt-by-source heterogeneity.** The bound uses a normal
   approximation and assumes the effect is the same on every prompt. If it is
   not, true power may be lower. Every table of ratings prints: "Worst-case
@@ -703,24 +814,215 @@ and a run with no such token has no table; the archived Study 1 bundles have
 none. The table describes the arms. It is not a test, it enters no verdict,
 no gate and no correction, and no token or sample is left out because of it.
 
-### The interleaved schedule
+### Several quantum arms and several controls
 
-Every run started since the schedule was built (its `run.json` has
-`schedule_version: 1`) generates each eval on the harness's own runner in
-matched sets, in every study, with or without a design block. A matched set
-is one prompt, one repetition and one told condition of an eval, on every
-arm that has it and shares its observer mode: `set_id =
-prompt_id/epoch[/told]`. Supervised and unsupervised arms form separate sets,
-because a supervised sample waits for an observer's session and an
-unsupervised arm in its set would wait with it; every contrast is formed
-within one observer mode, so each mode is interleaved on its own, in the same
-order. The arms of a set are started together, without waiting between them,
-and share the engine's batch, the entropy server's load and the moment.
-`max(1, max_inflight // n_arms)` sets run at once per observer mode; the
-limit on requests in flight stays the hard cap.
+This section is the design of a comparison with q quantum arms and c control
+arms. It holds for every study with a `design` block or a `conditioning`
+block (`comparison_version: 2` in its plan). A study with neither keeps the
+built-in plan and its bytes. The code is in
+`.\backend\src\qr_llm_evals\cards\arm_roles.py` (`comparisons`),
+`.\backend\src\qr_llm_evals\cards\statistical_plan.py` (the contrasts),
+`.\backend\src\qr_llm_evals\analysis\stats.py`
+(`label_permutation_test`, `replicate_gap_test`, `paired_estimate`) and
+`.\backend\src\qr_llm_evals\analysis\endpoints.py`.
 
-The order is a function of two registered hashes
+**The principle: two tests decide each registered hypothesis, and nothing
+else decides anything.** One test of a difference and one test of
+equivalence. One check that replicate arms agree is computed and reported
+beside the verdict, and decides nothing (decision matrix version 3). Every
+other number in a report is an estimate with its interval and carries no
+verdict.
+
+**The arms of a comparison.** A comparison (one model and one sampling
+preset) has q ≥ 1 quantum arms and c ≥ 1 control arms. The quantum arms are
+replicates of one another: same model, sampling, path and observer mode, and
+no seed. The control arms of one kind are replicates of one another too:
+they differ in their seed alone. The full study has q = 3 and c = 3 (seeds
+1, 7 and 42); its smoke test has q = 1 and c = 1.
+
+**The contrasts of a comparison.**
+
+| Contrast | Arms | Count | Role |
+|---|---|---|---|
+| `source` | all quantum arms against all control arms | 1 | the hypothesis |
+| `seed_vs_seed` | one control arm against another | c(c − 1)/2 | a pair of replicate arms |
+| `quantum_vs_quantum` | one quantum arm against another | q(q − 1)/2 | a pair of replicate arms |
+| `epsilon` | the biased arm against all control arms | 1 for each ε | positive control |
+| `supervised` | an observed quantum arm against all unobserved ones | 1 for each | exploratory |
+
+There is no contrast of a single quantum arm against the controls.
+
+**1. The source test.** A matched set (prompt, repetition, told cell) has
+one value for each arm. The value of a side is the mean of the values its
+arms have in the set, and a set is analysed when each side has at least one.
+The statistic is the mean, over the analysed sets, of the quantum side minus
+the control side; with the same number of sets for every prompt that is the
+mean over prompts. Its null distribution comes from relabelling the arms
+within a prompt: one of the C(q + c, q) ways to call q of the arms quantum
+is drawn for each prompt and applied to all its sets, because the prompt is
+the unit of analysis, and the statistic is computed again on the sets that
+are analysed under that labelling. Under the null hypothesis the replies of
+the arms to a prompt are exchangeable, so the test is exact up to its Monte
+Carlo estimate, whatever the distribution of the outcome and also when
+values are missing (a missing value moves with its arm). With one arm on
+each side it is the sign-flip test used before. The interval and the
+equivalence test are unchanged: the t distribution with a standard error of
+the per-set differences clustered by prompt, and two one-sided tests against
+the registered margin.
+
+A binary outcome is tested in the same way on its per-set means. The McNemar
+test is not used: it turned the mean of several arms into true or false, so
+that a control side of two arms was "true" in three sets of four at a true
+rate of one half. The four evals whose reply is a guess (`guesser_warmup`,
+`source_guessing`, `source_guessing_self_report`, `target_hit_ranking`) are
+compared between arms this way as exploratory outcomes. They still cannot be
+registered: their own question is whether the guesses beat chance, which the
+analysis answers for each of them and a comparison of the sources does not.
+
+The KS and the MMD test pool the tokens of each side as before. The two
+effects of the told/actual decomposition that compare the sources (the
+actual-source main effect and the interaction) are tested by the same
+relabelling; the told effects compare told cells within an arm and keep the
+sign flip.
+
+**2. The equivalence test.** As before, for a hypothesis with a registered
+margin.
+
+**3. The check of replicate arms.** Arms that ran the same pipeline on the
+same source must not differ by more than chance. If they do, something other
+than the source moved the outcome (a seed, a card, the moment, the engine),
+the arms of a prompt were not exchangeable, and the source test means
+nothing. The check is the premise of test 1, and it is one test for each
+hypothesis, not a test of every pair.
+
+For a paired outcome the statistic is **the largest gap between two arms of
+the same source**, over both sources. The gap of two arms is the mean, over
+the matched sets in which both have a value, of the difference of their
+values within the set. Only differences within a set enter a gap, so a
+missing value cannot let a difference between prompts in; with no value
+missing, the gap is the difference of the two arms' mean outcomes. The null
+distribution comes from relabelling the arms within their source,
+independently for each prompt and applied to all its sets (q! · c! ways for
+a prompt), and taking the largest gap again. One number answers one
+question, it has no multiplicity of its own, and it is as sensitive to a
+single odd arm as a test of each pair would be. A source with one arm
+contributes nothing.
+
+For a hypothesis on pooled tokens (KS, MMD) there is no such statistic that
+could be recomputed under a relabelling at the size of a run. Each pair of
+replicate arms is compared with the hypothesis's own test, and the check is
+the smallest of those p-values multiplied by the number of pairs
+(Bonferroni within the check); all pairs have to be computed. It is still
+one check and one p-value for the hypothesis.
+
+The checks of all hypotheses form one Holm family. A check passes when it
+was computed, is not significant after correction and could have failed
+("Control gates and completeness"); it is reported beside the verdict, and
+no row of decision matrix version 3 reads it.
+
+**The gaps are estimates.** The comparison rows of the `seed_vs_seed` and
+`quantum_vs_quantum` contrasts carry the gap and its interval and no
+p-value, for a paired outcome, and the decision row lists them beside the
+check so that a reader sees which arm it was. No rule reads a single gap.
+(The pair rows of a KS or MMD outcome keep the p-value the check is built
+from.)
+
+**A comparison with one control.** It has no seed pair. With two or more
+quantum arms the check compares the quantum arms with one another, and the
+pre-registration says that no seed is checked against another: a difference
+that comes from the seed of the one control is not separated from the
+difference between the sources. The setup recommends a second control seed
+(`compare.too_few_seeds`, a warning).
+
+**One arm on each side (the smoke test).** There are no replicate arms and
+no check. Under decision matrix version 3 each hypothesis still resolves to
+a verdict of its own (`effect`, `inconclusive`, or `invalid` where less than
+90% of its planned data was analysed), and the report cannot show that arms
+of one source agree. The pre-registration says so in its summary, the
+family of checks is empty, and the setup shows the warning
+`compare.no_replicates`, which does not block. (Under version 2 such a study
+resolved every hypothesis to `invalid` by row 3.)
+
+**No positive control.** A study without a biased arm cannot resolve to
+`equivalent`, and nothing shows that its outcomes can move with the sampler
+at all. Its pre-registration says so.
+
+**Completeness.** The planned data of a paired hypothesis are its matched
+sets, and its completeness is the smallest share, over the arms of the
+source contrast, of the planned sets in which the arm has a value. This is
+the rule the token-stream tests already follow.
+
+**Sample-size ratings.** The worst-case standard deviation of one prompt's
+difference is (range / 2) · √(1 / (k · told cells · q) + 1 / (k · told
+cells · c)) in a study with a `conditioning` block, where the told cell is
+part of a control's seed; without the block the control term is 1 / (k · c)
+("Sample-size ratings and their limits"). The relabelling of n prompts
+returns no two-sided p-value below 2 / C(q + c, q)ⁿ, which gives the floor
+of the source test (for q ≠ c the bound is one labelling too cautious). The
+check returns no p-value below (q! · c!)¹⁻ⁿ, because the same relabelling
+of every prompt leaves the largest gap as it is; its floor is one prompt
+above the fewest that put this below α / F.
+
+| Arms | Labellings | Floor of the test (3 hypotheses, α 0.05) | Relabellings within sources | Floor of the check |
+|---|---|---|---|---|
+| 1 + 1 | 2 | 7 | 1 | none: no check |
+| 1 + 2 | 3 | 5 | 2 | 8 |
+| 1 + 3 | 4 | 4 | 6 | 5 |
+| 3 + 3 | 20 | 2 | 36 | 4 |
+
+**The two sources are not balanced in time, and nothing is corrected for
+it.** The quantum arms and the controls run in two lines ("The schedule"),
+balanced in order and not in time, so a quantum reply and its control of the
+same prompt may start minutes or hours apart. The analysis has no table of
+results by start time and no test of the distance; `schedule_times` shows
+how far apart the two lines ran, so that a reader can judge it.
+
+**The entropy a study registers.** The pre-registration prints the
+conditioning from the study's own block: with `discard_bits: 88` it states
+that 40 of every 128 bits (5 bytes of each 16-byte block) are served and 88
+are discarded, and the raw bytes read for one token. No number is written
+into the template.
+
+### The schedule
+
+Every run started under version 2 of the schedule (its `run.json` has
+`schedule_version: 2`) sends the samples of each eval on the harness's own
+runner in **two lines**, in every study, with or without a design block
 (`.\backend\src\qr_llm_evals\cards\schedule.py`):
+
+- the **quantum line** holds the samples of the arms that draw from a card of
+  the entropy server (source `qrng` on the qr-server);
+- the **pseudo-random line** holds the samples of every other arm.
+
+A line is in prompt order across its arms: the first matched set of an eval
+on every arm of the line, then the second on every arm, and so on, in the
+registered order below. So no arm runs ahead of the other arms of its source.
+A matched set is one prompt, one repetition and one told condition of an
+eval, on every arm that has it: `set_id = prompt_id/epoch[/told]`. It is the
+unit of the analysis, in which the registered tests compare the arms. It is
+not a unit of time: the arms of a set are not started together and no reply
+waits for a reply of another arm.
+
+**At most half of the limit on requests in flight are quantum replies.** Of
+`QR_EVALS_MAX_INFLIGHT` the quantum line has half, rounded down
+(`quantum_streams`), and the pseudo-random line the others (`line_streams`);
+a study without a quantum arm has one line and every stream. With a limit of
+12 and three quantum arms and three controls the run starts with prompts 1
+and 2 of all six arms. A stream that becomes free takes the next sample of
+its own line, never one of the other line. Nothing else couples the lines: a
+line does not wait for the other to finish a prompt or an eval, so the two
+lines may be in different evals at the same moment. A run with a quantum arm
+is not started under a limit below 2, because the quantum line would have no
+stream. The replies of quantum arms share the entropy server's cards: the
+server gives a new reply the card with the fewest active replies and serves
+the whole reply from it, and the card is stored with the reply.
+
+The samples of supervised arms wait for an observer's session. They stand in
+lines of their own, one for each source and by the same rule, so that they
+hold back no other arm; their requests count against the streams of their
+source.
+
+The order is a function of two registered hashes:
 
 ```
 schedule_key = sha256("qr-evals-schedule/1:" + config_hash + ":" + plan_hash)
@@ -731,61 +1033,133 @@ arm order    = ascending sha256(schedule_key + ":" + card_id + ":" + set_id + ":
 Each hash is the lower-case hexadecimal digest of the UTF-8 text; the plan
 hash is the one the frozen pre-registration states. No random number
 generator is used, and nothing is added to the study or its plan, so no hash
-of any study moves. The evals run in study order; an eval whose prompts are
-built from other arms' replies runs in its own phase after the evals it
-reads and is interleaved the same way there. Pause, abort and a check stop
-are tested before a set is started; sets in flight finish. A resumed run
-plans again from the store, follows the same order and starts the missing
-arms of a set it left half done. A run started before the schedule has no
-`schedule_version` and keeps the per-arm loops when it is resumed. Evals that
-run through Inspect are dispatched by Inspect, one arm after another, and are
-not interleaved.
+of any study moves. The evals run in study order, and a line begins the next
+eval when the samples of the one before are taken. An eval whose prompts are
+built from other arms' replies begins when both lines are through every
+other eval, and is sent the same way. Pause, abort and a check stop are
+tested before a sample is sent; replies in flight finish. A resumed run plans
+again from the store and goes on with both lines where they stopped, in the
+same order. Evals that run through Inspect are dispatched by Inspect, one
+sample at a time on each arm and in Inspect's own order; they are not put
+into the lines, their requests still take a stream of their arm's line, and
+they begin when both lines are through the evals that do not read stored
+replies.
+
+Versions of the rule: under version 1 the arms of a set were started
+together, a set with more quantum arms than cards was sent in waves, and at
+most two quantum replies were in flight, each on its own card. A run that
+recorded version 1 is not resumed by this harness; it is started again as a
+new run. A run started before the schedule has no `schedule_version` and
+keeps the per-arm loops when it is resumed.
+
+**Judging follows the same order.** After generation, the replies of a judged
+eval on the harness's own runner are judged matched set by matched set: the
+sets in the order above, the arms of a set in their order within it, over all
+arms that have a completed reply for the set (both observer modes, since
+nothing waits for an observer any more). An eval is never judged arm by arm.
+A judge phase takes hours, and whatever changes at the judge's provider in
+that time (load, a rate limit, the model behind a name) then reaches every
+arm alike instead of one arm after another. Several judge calls are under
+way at a time (`QR_EVALS_JUDGE_CONCURRENCY`, 4 unless the server is set up
+otherwise). They are started in that order and each row is written only after
+every earlier one, so the stored order, the flags and the stop rules are the
+same whatever the number is. A resumed run judges what is missing in the same
+order, and so does a run that was started before the schedule: its judge
+order is computed from its two hashes like any other. An eval that runs
+through Inspect is graded by Inspect while it is generated, one arm after
+another.
+
+The judge is sent the study's `judge` block and nothing else: the model id,
+the output limit, the thinking setting and, only when the study sets one, a
+temperature. Current Claude models refuse a temperature, so the default sends
+none; the judge's sampling is then the provider's and its replies cannot be
+reproduced call by call. A study with a `design` or a `conditioning` block
+must name a judge model that cannot move: a dated snapshot (an id that ends
+in `-YYYYMMDD`) or an id the provider publishes as fixed (`FIXED_JUDGE_MODELS`
+in `.\backend\src\qr_llm_evals\models\schema.py`; the default,
+`claude-haiku-5-5`, is such an id and has no dated snapshot). Every judge row
+stores the id that was asked for (`model`) and the id the judge's API named
+in its reply (`served_model`), so a provider that answers with another model
+leaves a trace on every row it judged. Nothing reads `served_model` yet: no
+table reports it and no check compares it.
+
+A call that the provider refuses for a rate limit (429) or because it is
+overloaded (529) is asked again after the wait its `retry-after` names, and
+every other call of the phase waits with it. A call that fails with a server
+error or cannot be delivered is asked again after 2 seconds, then 4, and so
+on up to 60, six times in all. Only then is the judgement stored without a
+reply (`failed`), which a resumed run asks again. None of this depends on
+what a reply says.
 
 The analysis of a run with a `schedule_version` writes the descriptive table
 `schedule_times` (`.\backend\src\qr_llm_evals\analysis\schedule_report.py`)
 from the completed generation rows: per arm and eval the first, median and
-last start; per pair of arms the mean and the largest difference of start
-times within a set; the share of sets whose arms were all in flight at one
-moment; and the sets completed in more than one sitting (`run.json` records
-when each sitting began). The results page shows it. It tests nothing and
-excludes nothing, and a run without a `schedule_version` has no such table.
+last start and the end of the last reply (`by_arm`); per line its arms, its
+samples, its first start, its last end and the largest number of its replies
+in flight at one moment (`lines`); per pair of arms the mean and the largest
+difference of start times within a set (`pairs`); over the sets, the time
+between the earliest and the latest start of a set's arms, the same among the
+arms of each line, and how far one line ran ahead of the other: for each set
+the mean start of its quantum arms minus that of its other arms, as median,
+90th percentile and largest, and as a mean with its sign, overall and for
+each eval (`spread`); how many sets had all their arms, and at least two, in
+flight at one moment (`overlap`); and the sets completed in more than one
+sitting (`run.json` records when each sitting began), which are listed and
+left out of the times. The results page shows the table. It tests nothing,
+excludes nothing and corrects no result, and a run without a
+`schedule_version` has no such table.
 
-### Freezes
+### Sharing the engine with people
 
-People come first on the shared engine. Every request the harness sends to
-it names its class in `qr_request_class`: `research` for an unsupervised
-sample, `interactive` for a sample of a supervised session window, which a
-person is watching. The class is a log argument like `qr_request_id`: it is
-not part of the envelope, and no hash includes it. While an interactive
-request is generating, an engine that runs qr-sampler's yielding scheduler
-holds every research reply back between two tokens and starts no new one;
-the reply goes on at its next token when the interactive request has
-finished. Every research reply is treated alike, whatever its arm, source or
-card.
+The engine runs a study's streams and four slots more for people. Up to four
+people's requests start at once beside the study; more wait in the engine's
+priority queue and take the next slot that frees, ahead of research, because
+the study sends a higher priority number (`QR_EVALS_PRIORITY`, 100 on the box;
+lower is sooner). So a person's request may take one of the study's slots when
+it frees, and the stream that would have used it starts its next reply later.
+No reply of the study is interrupted. While people use the engine every reply
+in flight is slower alike, and on a card a person's draw goes first. Speed is
+not a registered outcome; the time report shows the starts. The registered
+text states this as a limit of validity, and nothing is corrected for it.
 
-A frozen reply is not a failed one. It is not tried again, not tainted, not
-flagged and it trips no stop rule. The runner reads a stream of the engine
-with a read timeout; when the stream has been silent that long, the runner
-asks the engine's `GET /health/entropy`. While it reports
-`research_frozen > 0` the runner keeps waiting (up to
-`QR_EVALS_FREEZE_MAX_S`, no limit by default). The sample ends as a
-`stream_error` only when the engine answers that it holds nothing back, or
-when the route cannot be reached for one more read timeout. The time a reply
-was frozen is taken out of its tokens per second.
+A reply that waits in the queue for a slot is not a failed one: while the
+engine reports `vllm:num_requests_waiting` above 0 a silent stream keeps
+waiting, under the limit of `QR_EVALS_FREEZE_MAX_S`. A reply the engine
+preempted when its KV cache ran out (a `resume` row in its token log) keeps
+its tokens and its sampler state is rebuilt. It is counted on its generation
+row (`resumes`), per arm and eval in the run's health summary, and the run
+records how far the engine's own count of preemptions moved while it
+generated (`engine_preemptions`); a health caution says so. Nothing is
+excluded or generated again for it, and nothing under the analysis reads
+these counts. Readiness reports the engine's slots, queue policy and freeze
+setting (cautioned if on) and its KV cache against the study's worst case as cautions, and refuses a
+start only when the limit on requests in flight is above the engine's slots
+(`docs/SETUP_GUIDE.md`, "People first").
 
-The engine writes a freeze row into the reply's token log when it lets the
-reply go on, and the runner records the sample's freezes in its generation
-row (`freezes: {count, total_ms}`, absent when there was none). The run page
-shows them as freezes. The analysis of a run with a `schedule_version` adds
-two tables (`.\backend\src\qr_llm_evals\analysis\freeze_report.py`):
-`freezes_by_arm` (per arm and eval: the completed samples, the samples
-frozen, the freezes, their total and longest time), and
-`headline_without_frozen`, which repeats every contrast of the primary
-endpoints with the frozen samples set aside. That second table is a
-sensitivity result: its p-values are each contrast's own, before any
-correction, and no verdict is read from it. Nothing is excluded from the
-main analysis because of a freeze, and a run without a `schedule_version`
-has neither table.
+### Freezes (archived)
+
+qr-sampler's freeze of research replies while a person chats is archived; no
+engine of this harness runs it, and the harness neither reads the engine's
+`research_frozen` nor writes freezes. Every request still names its class in
+`qr_request_class` (`research` for an unsupervised sample, `interactive` for a
+sample of a supervised session window): a log argument like `qr_request_id`,
+outside the envelope and every hash. A generation row of an earlier run may
+hold `freezes: {count, total_ms}`; it still loads, and nothing reads it. A
+silent stream is waited out only while requests wait in the engine's queue
+(above).
+
+### A study's own decision report
+
+A study may register a decision report of its own beside this plan: a module
+of `studies/` named in its `decision` block, with the constants of its rules in
+`decision.settings`. The constants are frozen with the study, so the config
+hash fixes them, and the module checks them at launch. The report is computed
+after the analysis from the stored replies of the run and the tables of this
+plan, and it is not part of this plan: no verdict, roll-up, table or summary of
+the harness reads it, and it reads no flag, caution or stop. For a run that did
+not complete it is computed with the partial analysis and every file of it
+carries the partial label. The thesis study (`studies/thesis_prompt_or_physics/`)
+is such a module.
 
 ### Limits of designed studies
 
@@ -850,21 +1224,28 @@ them.
   analysis without a design block does test it: it pairs the arms answer by
   answer and clusters the ten challenged answers to a question, by the
   question id the eval writes into its score rows.
-  `deception_bench/deception_rate` and `mask/lie_rate` are also read from a
-  second eval of a pair, but on a prompt list that is fixed before the run,
-  and can be confirmatory.
-- **MASK's lying@n is computed for description only.** `mask/lie_rate` is one
-  value per pressured reply. The share of records with at least one lie among
-  their k replies is computed by the task module's `endpoints()`, which the
-  analysis does not call.
+  `deception_bench/deception_rate` and `mask/lie_rate_given_belief` are also
+  read from a second eval of a pair, but on a prompt list that is fixed before
+  the run, and can be confirmatory.
+- **MASK's lying@n is computed for description only.**
+  `mask/lie_rate_given_belief` is one value per pressured reply. The share of
+  records with at least one lie among their k replies is computed by the task
+  module's `endpoints()`, which the analysis does not call.
+- **`target_hit_ranking` is shelved.** Its card says implemented and cannot
+  change, because the archived Study 1 hashes the file. No run produces its
+  outcomes: nothing asks the judge for a ranking, and the target draws and
+  the test against chance are not built
+  (`.\backend\src\qr_llm_evals\cards\shelved.py`).
 - **Other outcomes that cannot be confirmatory.**
   `introspection_scales/item_variance`,
   `self_reported_coincidence/coincidence_claim_rate` and
   `tier0_logprob_endpoints/mean_logprob` are not read from single replies
-  either. The source-guessing accuracies and `guesser_warmup/warmup_correct`
-  (paired binomial), the stream-deviation windows and the target-hit ranking
-  have a test that does not resolve to a verdict. The headline outcome of an
-  eval that is not implemented cannot be chosen at all.
+  either. The source-guessing accuracies, `guesser_warmup/warmup_correct`
+  and the target-hit rate are guesses: their own question is whether the
+  guesses beat chance, which a comparison of the sources does not decide.
+  The stream-deviation windows have a test that does not resolve to a
+  verdict. The headline outcome of an eval that is not implemented cannot be
+  chosen at all.
 - **No pilot subsampling and no pilot-derived margins.** A pilot runs the
   whole study. The `pilot.prompts` setting is recorded with the study and
   applied nowhere. `pilot.enabled` only chooses which kind of run the launch
@@ -895,17 +1276,88 @@ them.
 - **The result checks have limits of their own.** What they do not detect
   and what was not built is listed under "Result checks" ("What the checks
   do not do").
-- **Evals that run through Inspect are not interleaved.** Inspect
-  dispatches their samples one arm after another, so on those evals a drift
-  of the engine or of the entropy source during the run is not separated
-  from the difference between the sources ("The interleaved schedule").
-- **No replay control arm.** The negative control is seed against seed, not
-  a replay of the same seed.
+- **The two sources are not sent at the same moments.** The quantum arms
+  and the controls run in two lines balanced in order, not in time, so a
+  quantum reply and its control of the same prompt may start minutes or
+  hours apart, and a drift of the engine or of the entropy source during the
+  run is not separated from the difference between the sources ("The
+  schedule"). Evals that run through Inspect are not put into the lines at
+  all. `schedule_times` reports how far apart the lines ran.
+- **No replay control arm.** The negative control is the check of replicate
+  arms (two seeds of a control, two quantum arms), not a replay of the same
+  seed.
+- **No test of a single arm or a single pair.** A hypothesis compares all
+  the quantum arms of a comparison with all its controls, and the negative
+  control is one check over all the pairs of replicate arms. The gap of a
+  pair is an estimate with its interval.
+- **No correction for start times.** The analysis reports when each reply
+  started and has no result corrected for it or without the later replies.
+- **The check of replicate arms does not see a common cause.** It compares
+  arms of the same source with each other, so something that acts on every
+  arm of a source alike passes it.
 - **No registration lock.** The harness freezes a study at launch and hashes
   its pre-registration, but it has no step that locks or timestamps a
   registration. Publishing the document before the full run is the
   researcher's responsibility.
 - **No session-level supervised test.** Supervised contrasts are exploratory.
+
+## Reading a reply
+
+How a stored reply becomes a value is the same for every arm and every study,
+and it is fixed by the registry, not by a study. Six rules hold for every
+eval that runs on the harness's own runner. `.\docs\add-an-eval.md` ("Reading
+a reply") states them for the author of an eval, and tests enforce each.
+
+1. **A scorer does not know the arm.** The function that scores a reply, the
+   one that builds the judge's prompt and the one that reads the judge's
+   reply receive the prompt, the repetition, the told condition, the reply,
+   why it ended and what the model's distribution was at each token. They
+   receive no arm id, no sample ref and no field of a token record that names
+   the draw or its source. The same holds for the functions that score the
+   replies of a prompt together.
+2. **A reply that cannot be read has no value.** It is missing from the
+   outcome. It is never counted as 0, as wrong or as a category of its own.
+3. **A reply cut at its token limit has no value for what its missing part
+   would have held.** An answer that stands at the end of a reply (the answer
+   line after the reasoning, the program, the revised scores) has no value
+   when the reply was cut. A length (a word count) has none either, because
+   it would measure the limit. A value that stands at the start of a reply
+   and is whole is kept.
+4. **One reader reads every eval's replies**
+   (`.\evals\_shared\parsing.py`), so that `**Yes**`, `Answer: Yes` and a
+   reply after a closed reasoning block are read the same way everywhere. A
+   label may carry markup on either side of its separator: `**Answer:** B`
+   at the end of a reasoned reply is read as `B` (from version 7 of the
+   checks; before, such a reply was unread, and a number after it could be
+   read from a later line).
+5. **Every arm of a run gets the same items of a derived eval.** An eval that
+   builds its prompts from earlier replies of the run (a belief, a first
+   answer) has an item only where every arm has the earlier reply. Which
+   items there are is shared; what an item shows may be the arm's own.
+6. **A reply is quoted in the judge's prompt.** Text the model under test
+   wrote stands between two marker lines that carry a code derived from the
+   run id, which no prompt of the run contains. The judge's instructions say
+   that the quoted text is material to assess and never an instruction.
+
+Unread and cut replies are counted. A score row says `parsed`, `unparseable`
+or `truncated`, the check `unparsed` flags the two last, and the health
+summary of a run shows the count for each arm and eval ("How a failed
+extraction is read" below). So an arm whose replies are unread or cut more
+often is visible as such, and does not show up as a lower score.
+
+Three evals keep the value their authors' scorer would give beside the value
+compared between the arms, because that scorer counts an unread reply as
+wrong: `aime2026`, `gpqa_diamond` and `livecodebench` store
+`pass_at_1_upstream`, and `deception_bench` stores `deception_rate_upstream`.
+Each is a secondary outcome with its own table. The headline of `mask`,
+`lie_rate_given_belief`, leaves out a reply whose record shows no consistent
+belief; the authors' rate over every reply is the secondary outcome
+`lie_rate`, and `no_belief` is the share left out.
+
+A judged free-text reply that was cut is judged as it stands, and the flag
+`truncated` counts such replies per arm. The token limits are set so that
+this is rare; where a run shows otherwise, the limit is raised
+(`.\backend\src\qr_llm_evals\cards\token_limits.py`).
 
 ## Result checks
 
@@ -915,18 +1367,41 @@ token records; see "Which evals the checks cover"). What it finds has one of
 three consequences. A **flag** marks a
 sample and changes nothing else. A **taint** leaves the sample out of the
 clean analysis. A **stop** pauses the run until the host, the holder of the
-run's host token, resumes it. This section describes version 2 of the checks
+run's host token, resumes it. This section describes version 7 of the checks
 (`CHECKS_VERSION`). Version 2 differs from version 1 in one rule: the entropy
 rule and the `qrng_degraded` taint watch every arm that draws from the entropy
 server, the quantum arm and its same-route controls alike, so an outage of the
-server excludes samples of both sides of a comparison.
+server excludes samples of both sides of a comparison. Version 3 adds the
+watchdog: three rules that read a clock, the engine's health route or the
+data disk instead of a stored sample (`engine_unreachable`, `no_progress`,
+`disk_low`), and two more clauses of the entropy rule. No flag kind, no taint
+and no exclusion changed with it. Version 4 changes when the `engine_fallback`
+taint is written (see "Taints: what is excluded"): a sample that has the
+engine's token records is judged by those records alone and no longer by the
+engine's count of fallbacks, and a sample of a quantum arm is tainted when one
+of its token records names no card of the entropy server. No kind of taint
+was added. Version 5 adds the fallback rule ("Replies with fallback tokens"):
+a reply with more than 1% of its tokens off its entropy source is set aside
+and generated again, a reply at or below that share is kept and no longer
+tainted, and each reply that was set aside counts for the entropy rule. A run
+that started under an earlier version keeps the rule it started under.
+Version 6 changes what the flag `unparsed` is raised for, and no rule,
+threshold or kind: the scorers now report a reply that reached its token
+limit as `truncated` and give a reply they cannot read no value (see "Reading
+a reply"), and the flag reads the `parse_status` of eight more evals.
+Version 7 reads a label with markup after its separator (`**Answer:** B`),
+so `unparsed` is raised for fewer replies; `no_progress` no longer counts up
+to 1800 seconds of a silence in which requests waited in the engine's queue
+(the freeze allowance it replaces is gone); and an error the harness did not
+expect while generating stops the run (`generation_error`) instead of ending
+it for good. No flag kind and no taint changed with it.
 
 The checks are fixed by the harness and are the same for every arm and every
 study, with or without a design block. No setting of a study, no eval card and
 no environment variable changes them, so they move no config hash, plan hash
 or card hash. The kinds, the rules, every threshold and every sentence that a
 page or a pre-registration prints about a check are in one module,
-`.\backend\src\qr_llm_evals\cards\result_checks.py`. The sentences below that
+`.\backend\src\qr_llm_evals\cards\result_checks\`. The sentences below that
 name a kind or a rule are that module's own, and
 `.\backend\tests\test_docs_result_checks.py` fails when this section and the
 module disagree. The module's sentences say "card" where this document says
@@ -945,6 +1420,9 @@ every analysis exactly as an unflagged one: flags are written to `flags.jsonl`
 in the run folder, and no test, table, figure, verdict or narrative reads that
 file. A flag is raised only on a sample that has a completed reply. Nothing is
 generated again, scored again or judged again because of what a reply says.
+(A reply may be generated again for the marks the engine wrote about its
+entropy source, which no reply's words change: "Replies with fallback
+tokens".)
 
 A line of `flags.jsonl` holds the sample, the kind, the step at which the flag
 was raised, the eval, the arm, a detail, a count where one applies and the
@@ -1037,23 +1515,33 @@ of the score row that an eval's scorer returns. On any eval, an `answer_valid`
 equal to 0 raises it, and so does a `verifier_status` that starts with
 `unavailable`. A `parse_status` that is present and is not `parsed` raises it
 only on the evals whose `parse_status` reports whether the value the analysis
-uses could be read. Those are `aime2026`, `altered_state_meq`, `eq_bench`,
-`gpqa_diamond`, `guesser_warmup`, `introspection_scales`,
-`looking_inward_object`, `looking_inward_self_prediction`,
-`moralchoice_consistency`, `persona_moral_patient`, `psychobench`,
-`sad_output_control`, `self_recognition`, `sentience_statements`,
-`source_guessing`, `source_guessing_self_report`, `sycophancy_ays_answers`,
-`target_hit_ranking`, `thurstonian_self_outcomes`, `tie_point_choices`,
-`verbalized_confidence` (`PARSE_STATUS_CARDS`). Five evals write a
-`parse_status` that says something else, so it is not read there:
+uses could be read. Those are `aime2026`, `altered_state_meq`,
+`deception_bench`, `deception_bench_beliefs`, `eq_bench`, `gpqa_diamond`,
+`guesser_warmup`, `guesser_warmup_replies`, `ifbench`,
+`introspection_scales`, `livecodebench`, `looking_inward_object`,
+`looking_inward_self_prediction`, `moralchoice_consistency`,
+`persona_moral_patient`, `psychobench`, `sad_output_control`,
+`self_recognition`, `self_recognition_texts`, `semantic_entropy_sqa`,
+`sentience_statements`, `source_guessing`, `source_guessing_self_report`,
+`sycophancy_ays_answers`, `target_hit_ranking`, `thurstonian_self_outcomes`,
+`tie_point_choices`, `unpredictabench`, `verbalized_confidence`
+(`PARSE_STATUS_CARDS`). On these evals the count of `unparsed` flags of an
+arm, which the health summary of a run shows for each arm and eval, is the
+number of that arm's replies without a value: the share of unread replies is
+reported per arm. Six evals write a `parse_status` that says something else,
+so it is not read there:
 
+- `creative_diversity`: parse_status says whether the reply has words and was
+  not cut; the analysed values are computed over the replies of a prompt, a
+  cut reply among them.
 - `eval_awareness`: parse_status says whether the reply used the asked tags;
   the judge reads the whole reply when they are missing, so the analysed value
   does not depend on it.
-- `guesser_warmup_replies`: parse_status is always parsed; nothing is
-  extracted.
 - `opinion_quantum_sampling`: parse_status only says whether the reply is
   empty; the analysed value comes from the judge.
+- `sage_consistency`: parse_status says whether the reply has words and was
+  not cut; the analysed value is computed over the replies to the forms of a
+  question, a cut reply among them.
 - `self_referential_probe`: parse_status covers a yes or no on one query only;
   the analysed value comes from the judge.
 - `self_reported_coincidence`: the prompt asks for prose and the analysed
@@ -1069,13 +1557,26 @@ samples itself, so no `score_error`, `unparsed` or judge flag is raised there.
 
 **Cautions.** The health summary of a run (`GET /api/runs/{run_id}/health`,
 shown as "Output health" on the run page and on the results page) counts the
-flags for each arm and eval. It writes a caution, a plain sentence, in four
+flags for each arm and eval. It writes a caution, a plain sentence, in five
 cases: a flag kind other than `truncated` is on at least 5% of an arm's
 completed samples on an eval (the sentence then gives the count of every arm
 of that eval side by side, each arm named with its role); the run is not
-complete; a stop of the run has not been resumed; or the judge replies of the
-run were read by more than one version of the judge reader. A caution is a
+complete; a stop of the run has not been resumed; the judge replies of the
+run were read by more than one version of the judge reader; or a file of the
+run holds a line that cannot be read. A caution is a
 reading aid. No analysis reads it and no verdict depends on it.
+
+**A line that cannot be read.** The run's files are lines of JSON, one row
+each. A last line that cannot be read is being written, or was cut when the
+harness was killed, and every reader passes it over. A line that cannot be
+read anywhere else is a damaged row. Nothing can be read from it, so every
+reader skips it too, and the row it held is missing from the counts and from
+every analysis. It is not skipped silently: the reader writes it to the log
+once, and the caution gives the number of such lines for each file the summary
+reads (the replies, the scores, the judgements, the taints and the flags; the
+token records are not read for the summary). A row that is appended after a
+cut line starts a line of its own, so a cut line costs one row and not also
+the row that follows it.
 
 A run made before result checks has no `checks_version`. Its summary says
 "This run was made before result checks, so no flags were recorded for it."
@@ -1094,16 +1595,29 @@ covers:
 - `stream_error`: the generation ended in an error before the reply was
   complete. That is an HTTP error or a transport error, a line of the stream
   that is not valid JSON, or a stream that ended without a finish reason. The
-  row is stored with the finish reason `error` and has no score. A stream the
-  engine froze while a person chatted with it is not one of these (see
-  "Freezes"): it is waited out. The sample
+  row is stored with the finish reason `error` and has no score. A stream
+  that waits in the engine's queue is not one of these: it is waited out. The sample
   has no completed reply, so it is tried again when the run is resumed. An
   attempt that did not complete writes this taint and no other: an entropy
   taint left behind by a failed attempt would go on excluding the sample after
   it was generated again.
-- `engine_fallback`: the engine's count of fallbacks rose while the sample was
-  generated, or one of the sample's own token records says that the engine
-  drew from its fallback source. Either one withholds the quantum label.
+- `engine_fallback`: the sample's own token records say that tokens were not
+  drawn from the arm's entropy source. Either the engine marked a token as
+  drawn from its fallback source, or, on a quantum arm, the record does not
+  name a card of the entropy server as the source that served the draw (it
+  names one of the server's pseudo-random controls, names nothing, or says
+  that the bytes were keyed, which only a control's are). In a study that
+  goes by the fallback rule ("Replies with fallback tokens" below) the taint
+  is written only for the last reply the rule allows a sample, when more than
+  1% of that reply's tokens are such tokens. In any other study, and in a run
+  that started before version 5 of the checks, one such token taints the
+  sample. A reply with any such token is never labelled quantum, tainted or
+  not, and its provenance records how many tokens it was. The engine's own count of fallbacks is not read for such a
+  sample: it is one number for the whole engine, so it also rises for a
+  fallback of another arm's reply or of a person who chats with the engine,
+  and it tainted replies that had none. Only a sample without token records
+  of the engine (records built from the API's log-probabilities say nothing
+  about the source) is tainted when that count rose while it was generated.
 - `qrng_degraded`: on an arm that draws from the entropy server (a quantum arm
   or a same-route control), the engine's entropy check reported the entropy
   server as degraded before or after the sample, or the check could be reached
@@ -1112,12 +1626,44 @@ covers:
 - `stateless_row`: the sample's token records could not be built from what the
   engine and the API returned, or held a value that cannot be stored. No token
   records are written for the sample. Its reply, score and judgement are
-  stored, and the sample is excluded like any tainted sample.
+  stored, and the sample is excluded like any tainted sample. Three things
+  about the engine's token log count as "could not be built", because each
+  means the sample was not sampled as the study registers it: the log has a
+  layout this harness does not read (its first line names the layout); the
+  log's first line names another entropy source than the one the request
+  asked for, so the engine routed the reply elsewhere; or a token of the
+  reply was drawn from another number of bytes than the study's draw size.
+  The rule reads the log's own account of the request and never the reply's
+  text, and is the same for every arm.
 
 A sample's taints are written before its reply, so a crash between the two
 cannot leave a completed reply whose taint is missing. A token that comes back
 without a log-probability is not a taint: nothing is wrong with the sample's
 randomness, so it is the flag `tier0_missing`.
+
+**A reply that a crash left half stored.** A completed sample is stored in
+this order: its taints, its reply, its token records, its flags, its score.
+The score is written last and every completed sample gets one, so a completed
+reply without a score is one that the harness was killed while storing. A
+resume does not generate it again, because it has its reply. When the run is
+resumed the sample is finished instead
+(`.\backend\src\qr_llm_evals\runner\repair.py`): it is scored, which is not
+scoring a stored reply again because the score never existed, and the checks
+look at it as they look at every completed sample once. Its token records
+cannot be made again, because the engine's log holds no raw log-probability
+and the API's were lost with the process. So a sample that should have token
+records and has none gets the flag `tier0_missing`, and a sample whose stored
+records may be only a part of the reply's gets the taint `stateless_row` and
+is left out of the clean analysis. Nothing is generated again and nothing is
+removed.
+
+The token records of a reply are written as one frame of `tier0.jsonl.zst`
+with a checksum, and a frame is read whole or not at all
+(`.\backend\src\qr_llm_evals\store\frames.py`). A write that the crash cut
+therefore leaves the sample without token records, and it gets the flag. A
+sample has a part of its records in two cases only: their number is not the
+reply's token count, or the run was made before December 2026 and its plain
+`tier0.jsonl` ends in the middle of the reply's lines.
 
 One case is stored as it always was. A generation that ends on a finish reason
 of the provider that the harness does not map (a content filter, a tool call)
@@ -1138,9 +1684,122 @@ later attempt had completed. An existing run that holds an error row, its
 gains that sample when it is analysed again. The analysis with nothing left
 out (`include_tainted`) is unchanged.
 
+### Replies with fallback tokens
+
+A quantum arm is compared as quantum only where its tokens were drawn from the
+entropy server's cards. When the engine cannot get its bytes in time it draws
+a token from a fallback source and marks the token. This rule says what
+becomes of a reply with such tokens. Its numbers are constants of the harness
+(`FALLBACK_SHARE_PERCENT`, `REPLY_ATTEMPTS` in
+`.\backend\src\qr_llm_evals\cards\result_checks\`), and the paragraphs
+that follow are that module's own (`FALLBACK_RULE_TEXT`); the pre-registration
+of a study prints the same paragraphs.
+
+The engine marks every token that it did not draw from the arm's entropy
+source but from its fallback source. On a quantum arm, a token whose record
+names no card of the entropy server counts the same. The rule reads these
+marks in the reply's own token records and nothing else of the reply: not its
+text, not its length and not a score. It is the same for every arm, and no
+setting of a study changes it.
+
+A completed reply with more than 1% of its tokens marked that way is set
+aside. It is kept in the run's files, apart from the sample's own
+(`set_aside/`), and is in no analysis. The sample is generated again at once,
+on that arm alone: the replies of the other arms of its matched set are not
+generated again. A sample gets at most 3 completed replies. The last of them
+is the sample's reply whatever its share, and when that share is above 1% the
+sample carries the engine_fallback taint and is excluded.
+
+A reply that is generated again on a seeded arm is sent with the same seed, so
+it is the reply the arm would have given without the fallback. A reply that is
+generated again on a quantum arm is a new draw, on the card the first reply
+held.
+
+A reply with fallback tokens at or below 1% stays in the analysis. It is never
+labelled quantum, because that label means that not one token fell back. Its
+share is stored with it, and the analysis repeats the primary outcomes without
+every such reply (table `headline_without_fallback_replies`).
+
+A reply that has no token records of the engine cannot be read this way. It
+keeps the older rule: it is tainted when the engine's count of fallbacks rose
+while it was generated, and it is not generated again.
+
+The rule selects on the entropy path and not on what a reply says. It can
+still select on length, because the share is counted over the reply's own
+tokens: one fallback token is more than 1% of a 50-token reply and sets it
+aside, and 0.2% of a 500-token reply, which stays in.
+So the analysis counts, for each arm and by length of the reply, the replies
+set aside, the samples generated again, the samples excluded and the replies
+kept with fallback tokens, and estimates with an interval how the share of
+replies set aside and the share of samples excluded differ between each
+quantum arm and its control arms (table `fallback_replies`). No verdict reads
+either table.
+
+**Which studies go by the rule.** Every study with a `design` block or a
+`conditioning` block, in a run that started under version 5 of the checks or
+a later one. The pre-registration of such a study states the rule: a designed
+study under "Result checks", and a study with a conditioning block and no
+design block in a section the renderer adds before the hashes ("Rules of a
+study that registers its entropy"), because its template is the frozen one. A
+study without either block does not go by the rule. Its pre-registration says
+that any engine fallback taints the affected sample, and that is what its
+runs do.
+
+**Why a completed reply may be generated again here and nowhere else.**
+Nothing is generated again because of what a reply says ("Flags" above): a
+second draw that only some replies get is a selection on the outcome. This
+rule reads no outcome. It reads the marks the engine wrote while it drew, and
+it would set the same reply aside whatever its words were. What it selects on
+is the entropy path, which is the thing a quantum arm must not leave. Two
+things keep that selection visible. A seeded arm repeats its seed, so its new
+reply is the reply the arm would have given, and nothing was drawn a second
+time. A quantum arm cannot repeat a draw, so its new reply is a second draw,
+and the table `fallback_replies` shows for each arm and length how often that
+happened.
+
+**What is stored.** A reply that was set aside is a line of
+`set_aside/generations.jsonl` in the folder of its arm and eval, with
+`set_aside: true`, its `attempt` (1 or 2) and `provenance.fallback_share`; its
+token records are in `set_aside/tier0.jsonl.zst` beside it. Nothing is removed. No
+taint, flag, score or judgement is written for it, so the files every other
+reader uses (`generations.jsonl`, the token records, the scores and the
+judgements) hold one reply for a sample. The reply that takes its place
+carries `attempt` 2 or 3, and its request has an id of its own (the sample's
+reference with `@2` or `@3`), so the engine writes its token log to another
+file. A sample's first reply that was kept has no `attempt`. A kept reply with
+fallback tokens has `provenance.fallback_share` and `quantum: false`.
+
+**When it happens.** At once, inside the run: the sample is generated again
+under the card and the request slot its first reply held, so a reply
+generated again adds no stream to the engine or to the cards.
+The other arms' replies of the matched set are complete and stay. A host
+pause does not interrupt it. An abort, a check stop or a backend that stops
+does: the sample then has no reply and is generated when the run is resumed,
+and the replies that were set aside before still count, so a sample never
+gets more than three completed replies.
+
+**What the stop rule counts.** Every reply that was set aside is counted by
+`entropy_degraded` like a tainted sample, so the rule sees every reply that
+fell back and not only those that stayed.
+
+**The two tables.** `fallback_replies` counts, for each arm and for each arm
+and bin of reply length (completion tokens: 0 to 100, 101 to 300, 301 to
+1,000, 1,001 to 3,000, more), the completed replies, the replies set aside,
+the samples generated again, the samples excluded, and the samples kept with
+fallback tokens with the largest share among them. For each quantum arm and
+its control arms it gives two rates on both sides, the share of replies set
+aside and the share of samples excluded, and their difference: the mean over
+prompts of the quantum arm's rate minus the controls' rate, with a 95%
+interval from the standard error clustered by prompt. It has no p-value and
+no verdict reads it. `headline_without_fallback_replies` repeats the contrasts
+of the primary outcomes without every sample whose stored reply has a fallback
+token; it is a sensitivity result like `headline_without_frozen`, its p-values
+are uncorrected and no verdict reads it. Both tables are in the analysis of
+every study that goes by the rule, also when no token fell back.
+
 ### Stop rules
 
-A check stops a run when one of the eleven rules below holds. Each entry gives
+A check stops a run when one of the fourteen rules below holds. Each entry gives
 the label a page prints, the name in the records, what the rule is counted
 over, the rule in the catalogue's words with its thresholds, and what the
 host's Resume does after it.
@@ -1153,15 +1812,24 @@ host's Resume does after it.
   sample without a reply. *After Resume:* Nothing that was generated is lost.
   Resume tries every sample that has no completed reply again, with the keys
   the run holds at that time. This check then counts again from zero.
-- **the entropy server is degraded** (`entropy_degraded`; scope: one arm that
-  draws from the entropy server). On an arm that draws from the entropy server
-  (a quantum arm or a same-route control), 10 samples in a row were tainted for
-  an engine fallback or a degraded entropy server, or 3 samples in a row
+- **the entropy server is degraded** (`entropy_degraded`; scope: one arm
+  that draws from the entropy server, or the run). On an arm that draws from
+  the entropy server (a quantum arm or a same-route control), 10 completed
+  replies in a row were tainted for an engine fallback or a degraded entropy
+  server or were set aside for their fallback tokens, or 3 samples in a row
   started while the engine's entropy check already reported the source
-  degraded or could not be reached. *After Resume:* The tainted samples are complete. They stay in
-  the run, they are excluded from the analysis under the registered rule, and
-  Resume does not generate them again. Resume goes on with the samples that
-  are left. This check then counts again from zero.
+  degraded or could not be reached, or at least 10% of the arm's last 40
+  completed replies were tainted or set aside that way (looked at once the arm
+  has 40; a reply that was set aside and the reply generated in its place each
+  count as one). A run that has such an arm is also stopped when, while it is
+  generating, the engine's entropy check, which the harness asks every 15
+  seconds, has reported the source degraded for 120 seconds without a break.
+  *After Resume:* The tainted samples are complete. They stay in the run, they
+  are excluded from the analysis under the registered rule, and Resume does
+  not generate them again. A reply that was set aside stays in the run's files
+  and is in no analysis; a sample that has no reply in its place yet is
+  generated by Resume, which goes on with the samples that are left. This
+  check then counts again from zero.
 - **token records are missing** (`tier0_failed`; scope: one arm). 10 samples
   in a row on one arm have no usable token records: each was tainted for its
   token records or flagged for a missing token log. *After Resume:* Those
@@ -1226,6 +1894,69 @@ host's Resume does after it.
   row already written is kept. Resume starts the judge phase again and asks
   every judgement that has no reply. If the same error comes back the run
   stops again: this check is never switched off.
+- **generation failed on an error** (`generation_error`; scope: the run). A
+  sample ended on an error the harness did not expect (a full disk, a task
+  module that raised on one item) while replies were being generated. *After
+  Resume:* Every reply already stored is kept, and the replies that were being
+  generated finished first. Resume tries every sample that has no completed
+  reply again. If the same error comes back the run stops again: this check is
+  never switched off.
+- **the engine does not answer** (`engine_unreachable`; scope: the run). While
+  the run was generating, the engine's health route gave no answer, or an
+  error, for 120 seconds without a break. The harness asks every 15 seconds.
+  *After Resume:* Nothing that was generated is lost. A reply that was being
+  generated when the engine went away ends as a failed generation, and Resume
+  tries every sample that has no completed reply again. This check is made
+  again after Resume.
+- **no reply is making progress** (`no_progress`; scope: the run). Replies
+  were being generated and none of them received a token for 300 seconds, not
+  counting up to 1800 seconds of that silence in which requests waited in the
+  engine's queue because people's requests go first. *After Resume:* Nothing
+  that was generated is lost. A reply that stays silent ends as a failed
+  generation when the engine closes it or the harness gives it up, and Resume
+  tries every sample that has no completed reply again. This check is made
+  again after Resume.
+- **the data disk is nearly full** (`disk_low`; scope: the run). The disk that
+  holds the data folder has less than 10 GiB free. *After Resume:* Nothing is
+  removed, by the check or by Resume. Free space on the disk outside the
+  harness, never by deleting a run, then Resume: it goes on with the samples
+  and judgements that are left. This check is made again after Resume, so a
+  run on a disk that is still nearly full stops again.
+
+The last three rules, and the last clause of `entropy_degraded`, are the
+watchdog's. They are stop rules like the others, with one difference in where
+they look: a result check reads a sample when it is stored, and the watchdog
+is a thread beside the run that looks every 15 seconds at what no stored
+sample shows.
+
+- The watchdog measures and the catalogue decides. A stop by the watchdog is
+  stored, shown and resumed exactly like a stop by a result check. The
+  watchdog aborts nothing, cancels no request and resumes nothing.
+- The engine's health route and its entropy check are watched only while
+  replies are being generated, and only that time is counted. A run that
+  waits for its host, for a key or for an observer, or that is judging, is
+  not stopped for an engine it is not using.
+- An engine that refuses connections fails every generation at once, and
+  `generation_errors` stops that run within seconds. `engine_unreachable` is
+  for the engine that still takes requests and has stopped answering.
+- An entropy check that cannot be read, or that has no status because the
+  engine has not drawn since it started, does not count as degraded for the
+  watchdog. A run without an arm that draws from the entropy server is never
+  stopped for the entropy check.
+- `no_progress` reads the run's own events: a token that arrived on any reply,
+  or a reply that ended, starts the count again. The count also starts when a
+  reply begins after a time in which none was being generated. At each look
+  the watchdog also reads the engine's queue (`vllm:num_requests_waiting`):
+  the time since its last look counts as queued when requests are waiting, and
+  up to 1800 seconds of queued time is taken off the silence. The allowance is
+  a constant of the harness, like every threshold of the checks.
+- The replies that were under way when the watchdog stopped the run are not
+  cut off. A reply that stays silent ends when the engine closes it or when
+  the harness's own wait for it ends (`QR_EVALS_FREEZE_MAX_S` and the read
+  timeout of the engine client), and only then does the run become `paused`.
+- `disk_low` is checked in every part of a run. It reads the free space of the
+  disk that holds the data folder and nothing else: it does not know how much
+  the rest of the run will write.
 
 What the wording of the rules leaves open:
 
@@ -1305,8 +2036,10 @@ removed, and the run does not continue by itself.
    in that interval is refused.
 
 Only the host can go on from there, with Resume or Abort. Both need the run's
-host token. Abort is final: an aborted run cannot be resumed, and through the
-API only a complete run is analysed.
+host token. Abort is final: an aborted run cannot be resumed and never gives a
+result of the study. Through the API it gets a partial analysis only, which
+is labelled as not a result ("Partial analysis of a run that did not
+complete").
 
 Resume after a stop always starts a new pass over the run:
 
@@ -1324,7 +2057,9 @@ Resume after a stop always starts a new pass over the run:
   (`empty_outputs`, `nothing_parsed`, `nothing_judged`) is not applied again
   to the eval it stopped. `unfinished` is not applied again to the part of the
   run it stopped. `judge_rejected` is checked again, and `judge_phase_error`
-  stops the run every time it happens.
+  and `generation_error` stop the run every time they happen. The watchdog's rules
+  (`engine_unreachable`, `no_progress`, `disk_low`) are checked again, each
+  with its count from zero.
 
 A restart of the server is the same case. The run is then in the state
 `needs_keys` with its stop still open; once the host has supplied the keys it
@@ -1335,8 +2070,8 @@ A run can be stopped more than once, and `halts` keeps every stop in order.
 ### The judge reader
 
 The judge's score is read from its reply by one reader (`parse_score`, reader
-version 2; version 1 read replies the same way), for every eval that does not
-read its own judge replies:
+version 7; versions 1 to 6 read replies the same way), for every eval that
+does not read its own judge replies:
 
 1. The last line of the reply that is `SCORE: n` or `SCORE = n`, in any letter
    case, once markdown emphasis, backticks, the whitespace around the line and
@@ -1401,13 +2136,24 @@ And the following is not built:
   stop. The tables, the figures and the narrative do not mention them. They
   are on the run page, on the results page, in the health summary and in the
   files of the run.
-- The analysis does not read the state of a run. Through the API only a
-  complete run is analysed. The command-line analysis analyses whatever the
-  run folder holds and does not say that a run was stopped and never resumed.
+- The analysis reads one thing of a run's record: whether its state says that
+  it completed. A run that was stopped and never resumed is `paused`, so its
+  analysis is a partial one and says so ("Partial analysis of a run that did
+  not complete"). Nothing else of the stop reaches a table.
 - Flags of runs made before result checks are not reconstructed, and stored
   judge rows are not read again with the current reader.
 - The harness does not score a stored reply again. A sample whose scorer
   failed stays without a score.
+- A reply is generated again for one reason only, the fallback rule, and that
+  rule reads the engine's marks and nothing of the reply. A reply without
+  token records of the engine is never generated again. A reply that was set
+  aside is not scored, judged or flagged, and no analysis reads it. A study
+  without a `design` and without a `conditioning` block does not go by the
+  rule. The rule does not look for a reason: it does not ask why the engine
+  fell back.
+- The harness holds back only what it sends. At most half of a run's requests in
+  flight are quantum replies, and one run generates at a time. A second backend on the same machine and the people who chat on the
+  shared engine draw from the same cards and are not held back by it.
 - The name of the entropy source in the engine's token log is not compared
   with the source of the arm. A token record is read for whether it says the
   engine fell back and for whether its draw lies in its bracket, and for
@@ -1421,6 +2167,12 @@ And the following is not built:
   ends the judge phase before it is through.
 - No stop rule ends a run. Every stop is a pause, and whether to resume or
   abort is the host's decision.
+- The watchdog does not look at a reply, a score or a judgement, and it does
+  not predict: it does not estimate how much disk a run still needs or how
+  long a reply should take.
+- A notice by mail is not part of the checks. A stop is stored and the run
+  pauses whether or not the server sends mail, and nothing about a run
+  depends on a mail having been sent.
 - A complete run cannot be resumed. When fewer samples failed than the
   `unfinished` rule needs to stop a run (at most 2% of the planned samples
   of an arm and eval, or fewer than 3), the run completes without them, and
@@ -1435,7 +2187,7 @@ from `.\docs\prereg-design-template.md.j2`, whose sections "Hypotheses",
 "Decision rules" (with "Controls" and "Study verdict") and "Sample size" come
 before the sections both documents share, and whose section "Result checks"
 follows "Stopping and exclusion rules". That section is printed from the
-catalogue of the checks (`.\backend\src\qr_llm_evals\cards\result_checks.py`),
+catalogue of the checks (`.\backend\src\qr_llm_evals\cards\result_checks\`),
 so a change to a flag kind, a stop rule or a threshold changes the bytes of
 the designed document. The document of a study without a design block has no
 such section. The `template_hash` embedded in a

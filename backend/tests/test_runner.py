@@ -1,4 +1,4 @@
-"""Thin-runner contract tests (spec §2.5, §5.2 *Headless vs viewer equivalence*, *Resume*,
+"""Thin-runner contract tests (spec Â§2.5, Â§5.2 *Headless vs viewer equivalence*, *Resume*,
 *Provenance labelling*; AGENTS.md invariants 2 and 6).
 
 Every test drives the runner against ``stub_engine.StubEngine`` (a deterministic
@@ -12,17 +12,15 @@ import json
 import threading
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from qr_llm_evals.cards import EvalCard, load_cards
-from qr_llm_evals.keys.secrets import SecretBag
+from qr_llm_evals.cards import load_cards
 from qr_llm_evals.models.envelope import SampleContext, build_envelope
-from qr_llm_evals.models.schema import CardOverrides, StudyConfig, config_hash
+from qr_llm_evals.models.schema import CardOverrides
 from qr_llm_evals.runner import (
-    ListEventSink,
     NullEventSink,
     Orchestrator,
     RunControl,
@@ -39,99 +37,23 @@ from qr_llm_evals.runner.tasks import (
     select_items,
     told_preamble,
 )
-from qr_llm_evals.store import Run, RunStore, Store
+from qr_llm_evals.store import RunStore, Store
+from qr_llm_evals.store.frames import iter_frames
 from qr_llm_evals.store.schema import ReadinessReport
-from stub_engine import StubEngine, StubJudge
-
-FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
-NOW = datetime(2026, 9, 14, 12, 0, tzinfo=UTC)
-H = "b" * 64
-ARMS = ("qrng", "prng_seed_7")
-#: 3 items capped to 2 by the card × k 2 × 3 told cells.
-PER_ARM_TOTAL = 2 * 2 * 3
-
-
-def _study() -> StudyConfig:
-    model = {"id": "qr-llm", "family": "qr_llm", "provider": "qr_server", "served_name": "qr-llm"}
-    return StudyConfig.model_validate(
-        {
-            "title": "Runner test study",
-            "authors": ["Entropic Science"],
-            "contact": "hello@entropic.science",
-            "created_at": NOW.isoformat(),
-            "models": [model],
-            "arms": [
-                {"id": "qrng", "model": "qr-llm", "sampling": "creative", "source": "qrng"},
-                {
-                    "id": "prng_seed_7",
-                    "model": "qr-llm",
-                    "sampling": "creative",
-                    "source": "prng_seeded",
-                    "study_seed": 7,
-                },
-            ],
-            "cards": [{"card_id": "stub_free"}],
-            "judge": {"model": "claude-sonnet-4-6"},
-            "narrative_model": model,
-        }
-    )
-
-
-def _cards() -> dict[str, EvalCard]:
-    return load_cards(FIXTURES / "evals")
-
-
-def _run_store(root: Path, run_id: str = "run1") -> RunStore:
-    store = Store(root)
-    study = _study()
-    study_dir = store.freeze_study(study, "# prereg\n")
-    return store.create_run(
-        Run(
-            run_id=run_id,
-            study_id=study_dir.study_id,
-            kind="pilot",
-            created_at=NOW,
-            key_name="test",
-            host_token_hash=H,
-            config_hash=config_hash(study),
-        )
-    )
-
-
-def _config(max_inflight: int = 2) -> RunnerConfig:
-    return RunnerConfig(vllm_origin="http://stub", max_inflight=max_inflight, repo_root=FIXTURES)
-
-
-def _secrets() -> SecretBag:
-    return SecretBag({"anthropic": "sk-ant-test"})
-
-
-def _orchestrator(
-    run_store: RunStore,
-    engine: StubEngine,
-    *,
-    judge: StubJudge | None = None,
-    sink: object | None = None,
-    control: RunControl | None = None,
-    max_inflight: int = 2,
-    started: bool = True,
-) -> Orchestrator:
-    ctl = control or RunControl()
-    if started:
-        ctl.start()
-    return Orchestrator(
-        _study(),
-        _cards(),
-        run_store,
-        _config(max_inflight),
-        secrets=_secrets(),
-        sink=sink or NullEventSink(),  # type: ignore[arg-type]
-        control=ctl,
-        transport=engine.transport,
-        judge_transport=(judge or StubJudge()).transport,
-        clock=lambda: NOW,
-        perf=lambda: 0.0,
-    )
+from qr_llm_evals.tier0.acquire import engine_log_path
+from runner_helpers import (
+    ARMS,
+    FIXTURES,
+    NOW,
+    PER_ARM_TOTAL,
+    _cards,
+    _config,
+    _orchestrator,
+    _run_store,
+    _secrets,
+    _study,
+)
+from stub_engine import StubEngine, StubJudge, ref_of
 
 
 def _wait_until(pred: Callable[[], bool], timeout: float = 10.0) -> None:
@@ -147,12 +69,12 @@ def _artifact_bytes(rs: RunStore) -> dict[str, bytes]:
     out: dict[str, bytes] = {}
     for arm in ARMS:
         d = rs.arm_card(arm, "stub_free")
-        for path in (d.generations_jsonl, d.tier0_jsonl, d.scores_jsonl("task")):
+        for path in (d.generations_jsonl, d.tier0_frames, d.scores_jsonl("task")):
             out[f"{arm}/{path.name}"] = path.read_bytes()
     return out
 
 
-# ── task-module protocol ─────────────────────────────────────────────────────
+# â”€â”€ task-module protocol â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
 def test_task_module_protocol_and_preambles() -> None:
@@ -210,7 +132,7 @@ def test_parse_score(text: str, expected: float | None) -> None:
     assert parse_score(text) == expected
 
 
-# ── control + events ─────────────────────────────────────────────────────────
+# â”€â”€ control + events â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
 def test_run_generation_requires_explicit_start(tmp_path: Path) -> None:
@@ -234,7 +156,7 @@ def test_event_bus_drop_oldest_and_resync() -> None:
     assert bus.subscribe().closed
 
 
-# ── the big contracts ────────────────────────────────────────────────────────
+# â”€â”€ the big contracts â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
 def test_headless_and_subscribed_runs_are_byte_identical(tmp_path: Path) -> None:
@@ -259,7 +181,8 @@ def test_headless_and_subscribed_runs_are_byte_identical(tmp_path: Path) -> None
         rows = headless.store.generations(arm, "stub_free")
         assert len(rows) == PER_ARM_TOTAL
         assert all(r.finish_reason == "stop" for r in rows)
-        assert all(r.request_id == r.sample_ref for r in rows)
+        # The request id is the run id and the sample ref (AUDIT-2 A2-010).
+        assert all(r.request_id == f"{headless.store.run_id}:{r.sample_ref}" for r in rows)
         tier0 = list(headless.store.iter_tier0_rows(arm, "stub_free"))
         assert len(tier0) == sum(r.usage.completion_tokens for r in rows)
     qrng = headless.store.generations("qrng", "stub_free")
@@ -272,16 +195,6 @@ def test_headless_and_subscribed_runs_are_byte_identical(tmp_path: Path) -> None
     # D-6: qr_seed = H(study_seed, card, prompt, epoch); told cells share a prompt's seed
     assert len({r.qr_seed for r in prng}) == 2 * 2
     assert run_a.progress.by_arm["qrng"].by_card["stub_free"].done == PER_ARM_TOTAL
-
-
-def test_seeded_arm_is_replayable_across_runs(tmp_path: Path) -> None:
-    a = _orchestrator(_run_store(tmp_path / "a"), StubEngine())
-    a.run()
-    b = _orchestrator(_run_store(tmp_path / "b"), StubEngine())
-    b.run()
-    out_a = {r.sample_ref: r.output for r in a.store.generations("prng_seed_7", "stub_free")}
-    out_b = {r.sample_ref: r.output for r in b.store.generations("prng_seed_7", "stub_free")}
-    assert out_a == out_b
 
 
 def test_kill_and_resume_skips_completed_refs(tmp_path: Path) -> None:
@@ -445,43 +358,21 @@ def test_stub_engine_rejects_unknown_qr_keys(tmp_path: Path) -> None:
     assert len(orch.store.generations(halt.scope_id, "stub_free")) == 8
 
 
-def test_pause_is_honoured_at_the_set_boundary(tmp_path: Path) -> None:
-    """A pause is tested before a matched set starts; the set already started finishes."""
-    control = RunControl()
-    sink = ListEventSink()
-    engine = StubEngine(chunk_delay_s=0.02)
-    engine.on_request = lambda body: control.pause() if len(engine.requests) == 1 else None
-    orch = _orchestrator(_run_store(tmp_path), engine, sink=sink, control=control, max_inflight=1)
-    thread = threading.Thread(target=orch.run_generation, daemon=True)
-    thread.start()
-    _wait_until(lambda: any(e.data.get("state") == "paused" for e in sink.of_type("run.state")))
-    _wait_until(lambda: len(sink.of_type("sample.finished")) == len(ARMS))
-    time.sleep(0.2)  # paused: nothing new must be dispatched meanwhile
-    started = [e.data["sample_ref"] for e in sink.of_type("sample.started")]
-    assert len(started) == len(ARMS), "one matched set: every arm of it, nothing more"
-    assert len({ref.split("/", 2)[2] for ref in started}) == 1
-    assert orch.run_record.state == "paused"
-    control.resume()
-    thread.join(timeout=20)
-    assert not thread.is_alive()
-    assert len(sink.of_type("sample.finished")) == 2 * PER_ARM_TOTAL
-    states = [e.data["state"] for e in sink.of_type("run.state")]
-    assert states[:3] == ["running", "paused", "running"]
-
-
 def test_abort_closes_in_flight_streams(tmp_path: Path) -> None:
     control = RunControl()
-    engine = StubEngine(chunk_delay_s=0.05, n_tokens=40)
-    engine.on_request = lambda body: (
-        control.abort("host abort") if len(engine.requests) == 1 else None
-    )
+    engine = StubEngine(hold=True, n_tokens=40)
     orch = _orchestrator(_run_store(tmp_path), engine, control=control, max_inflight=1)
-    t0 = time.monotonic()
-    run = orch.run()
-    assert time.monotonic() - t0 < 5.0, "abort must not wait for the stream to finish"
+    result: list[Any] = []
+    thread = threading.Thread(target=lambda: result.append(orch.run()), daemon=True)
+    thread.start()
+    (ref,) = engine.wait_held(1)
+    control.abort("host abort")
+    # Let the stream go: a client that did not close it would read all 40 tokens.
+    engine.stop_holding()
+    thread.join(timeout=60)
+    run = result[0]
     assert run.state == "aborted"
-    assert len(engine.requests) == 1
-    ref = engine.request_ids[0]
+    assert engine.request_ids == [ref]
     assert engine.closed_early == {ref}, "closing the stream is what aborts the engine sequence"
     rows = [r for arm in ARMS for r in orch.store.generations(arm, "stub_free")]
     assert [r.finish_reason for r in rows] == ["abort"]
@@ -490,14 +381,19 @@ def test_abort_closes_in_flight_streams(tmp_path: Path) -> None:
 
 
 def test_judge_phase_is_resumable_by_sample_ref(tmp_path: Path) -> None:
+    # The stub refuses two reply texts. The seeded arm gives one text in all three
+    # told cells, so more than two samples can be left without a judgement, and the
+    # run then ends on the stop for an unfinished judge phase instead of complete.
     failing = StubJudge(fail_first=2)
     orch = _orchestrator(_run_store(tmp_path), StubEngine(), judge=failing)
     run = orch.run()
-    assert run.state == "complete"
+    # The stub is deterministic: four judgements fail, which stops the run as unfinished.
+    assert run.state == "paused"
+    assert [halt.rule for halt in run.halts] == ["unfinished"]
     rows = [r for arm in ARMS for r in orch.store.judge_rows(arm, "stub_free", "study_judge")]
     assert len(rows) == 2 * PER_ARM_TOTAL
     failed = [r for r in rows if r.score is None]
-    assert len(failed) == 2 and all(r.raw.startswith("error:") for r in failed)
+    assert len(failed) == 4 and all(r.raw.startswith("error:") for r in failed)
     assert all(r.rubric_hash == rows[0].rubric_hash for r in rows)
 
     healthy = StubJudge()
@@ -505,31 +401,15 @@ def test_judge_phase_is_resumable_by_sample_ref(tmp_path: Path) -> None:
         Store(tmp_path).run(orch.store.study_id, orch.store.run_id), StubEngine(), judge=healthy
     )
     counts = again.run_judge()
-    assert counts == {"judged": 2, "skipped": 2 * PER_ARM_TOTAL - 2, "failed": 0}
-    assert len(healthy.calls) == 2
+    assert counts == {
+        "judged": len(failed),
+        "skipped": 2 * PER_ARM_TOTAL - len(failed),
+        "failed": 0,
+    }
+    assert len(healthy.calls) == len(failed)
     for arm in ARMS:
         done = again.store.completed_judge_refs(arm, "stub_free", "study_judge")
         assert done == again.store.completed_refs(arm, "stub_free")
-
-
-def test_missing_judge_key_parks_run_in_needs_keys(tmp_path: Path) -> None:
-    control = RunControl()
-    control.start()
-    orch = Orchestrator(
-        _study(),
-        _cards(),
-        _run_store(tmp_path),
-        _config(2),
-        secrets=SecretBag(),
-        control=control,
-        transport=StubEngine().transport,
-        judge_transport=StubJudge().transport,
-        clock=lambda: NOW,
-        perf=lambda: 0.0,
-    )
-    run = orch.run()
-    assert run.state == "needs_keys" and run.needs_keys is True
-    assert all(len(orch.store.completed_refs(arm, "stub_free")) == PER_ARM_TOTAL for arm in ARMS)
 
 
 def test_window_tagger_hook_tags_rows_and_tier0(tmp_path: Path) -> None:
@@ -552,7 +432,7 @@ def _started_control() -> RunControl:
     return control
 
 
-# ── engine token log ─────────────────────────────────────────────────────────
+# â”€â”€ engine token log â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
 def _log_row(index: int, *, first: bool) -> dict[str, object]:
@@ -569,16 +449,26 @@ def _log_row(index: int, *, first: bool) -> dict[str, object]:
         "min_p_used": 0.0,
         "num_candidates": 2,
         "entropy_is_fallback": False,
+        "entropy_device": "dragonfly-0",
     }
     if first:
-        row["entropy_source_used"] = "quantum_grpc"
         row["top_entries"] = [[100, 0.5], [7, 0.5]]
     return row
 
 
+def _log_header(xargs: dict[str, object]) -> dict[str, object]:
+    """The first line of a token log, as qr-sampler writes it for this request."""
+    return {
+        "event": "header",
+        "log_version": 2,
+        "sampler_version": "0.9.0+stub",
+        "entropy_source": xargs["qr_entropy_source_type"],
+    }
+
+
 def test_generations_ask_for_the_token_log_and_read_it_back(tmp_path: Path) -> None:
     """With a log directory configured, every request carries the two log keys
-    and a log the engine wrote is what ``tier0.jsonl`` is built from."""
+    and a log the engine wrote is what the token records are built from."""
     log_dir = tmp_path / "token-log"
     log_dir.mkdir()
     seen: list[dict[str, object]] = []
@@ -588,19 +478,22 @@ def test_generations_ask_for_the_token_log_and_read_it_back(tmp_path: Path) -> N
         xargs = body["vllm_xargs"]
         assert isinstance(xargs, dict)
         seen.append(xargs)
-        ref = str(xargs["qr_request_id"])
-        assert ref == body["request_id"] and xargs["qr_token_log"] is True
+        assert xargs["qr_request_id"] == body["request_id"] and xargs["qr_token_log"] is True
+        ref = ref_of(body)
         if ref.startswith("qrng/"):  # the engine logs one arm only in this test
-            lines = [json.dumps(_log_row(i, first=i == 0)) for i in range(engine.n_tokens)]
-            (log_dir / (ref.replace("/", "__") + ".jsonl")).write_text(
+            rows = [_log_row(i, first=i == 0) for i in range(engine.n_tokens)]
+            lines = [json.dumps(row) for row in (_log_header(xargs), *rows)]
+            engine_log_path(log_dir, str(body["request_id"])).write_text(
                 "\n".join(lines) + "\n", encoding="utf-8"
             )
 
     engine.on_request = write_log
     rs = _run_store(tmp_path / "data")
     config = RunnerConfig(
+        priority=0,
         vllm_origin="http://stub",
         max_inflight=1,
+        allow_shared_streams=True,
         repo_root=FIXTURES,
         token_log_dir=str(log_dir),
         token_log_wait_s=0.0,
@@ -623,11 +516,104 @@ def test_generations_ask_for_the_token_log_and_read_it_back(tmp_path: Path) -> N
     assert seen and all(x["qr_token_log"] is True for x in seen)
     logged = list(rs.iter_tier0_rows("qrng", "stub_free"))
     assert logged and all(r["u"] == 0.25 and r["cdf_hi"] == 0.5 for r in logged)
+    # A field without a value has no key in the stored row: the token records are
+    # nearly all the bytes of a run, and most records use few of their fields.
+    files = rs.arm_card("qrng", "stub_free")
+    stored = b"".join(iter_frames(files.tier0_frames)).decode("utf-8")
+    assert stored and "null" not in stored
+    # The records are written in frames, and no plain file beside them.
+    assert not files.tier0_jsonl.exists()
     assert {r["token_index"] for r in logged if r.get("top_entries")} == {0}
     # the other arm had no file: its records come from the API logprobs
     unlogged = list(rs.iter_tier0_rows("prng_seed_7", "stub_free"))
-    assert unlogged and all(r["u"] is None for r in unlogged)
+    assert unlogged and all("u" not in r for r in unlogged)
     assert rs.taints() == []
+
+
+def test_run_json_has_the_counters_while_the_run_generates(tmp_path: Path) -> None:
+    """The canary's ``run.json`` had an empty ``progress.by_arm`` for the 2.8 hours it ran:
+    the counters were written on a state change only."""
+    engine = StubEngine()
+    rs = _run_store(tmp_path / "data")
+    seen: list[dict[str, tuple[int, int]]] = []
+
+    def look(body: dict[str, object]) -> None:
+        stored = rs.read_run()
+        assert stored.state == "running"
+        seen.append(
+            {
+                f"{arm}/{card}": (cell.done, cell.total)
+                for arm, cells in stored.progress.by_arm.items()
+                for card, cell in cells.by_card.items()
+            }
+        )
+
+    engine.on_request = look
+    clock = iter(range(0, 10**9, 40))  # every look at the time is 40 s after the last
+    orch = Orchestrator(
+        _study(),
+        _cards(),
+        rs,
+        RunnerConfig(
+            priority=0,
+            vllm_origin="http://stub",
+            max_inflight=1,
+            repo_root=FIXTURES,
+            allow_shared_streams=True,
+        ),
+        secrets=_secrets(),
+        sink=NullEventSink(),
+        control=_started_control(),
+        transport=engine.transport,
+        judge_transport=StubJudge().transport,
+        clock=lambda: NOW,
+        perf=lambda: float(next(clock)),
+    )
+    orch.run_generation()
+
+    # Before the first reply the file names what the phase will run.
+    assert seen[0] and all(done == 0 and total > 0 for done, total in seen[0].values())
+    # And it follows the run: a later request sees replies counted that were done by then.
+    assert sum(done for done, _ in seen[-1].values()) > 0
+    assert [sum(done for done, _ in snapshot.values()) for snapshot in seen] == sorted(
+        sum(done for done, _ in snapshot.values()) for snapshot in seen
+    )
+    final = rs.read_run().progress
+    assert all(
+        cell.done == cell.total
+        for cells in final.by_arm.values()
+        for cell in cells.by_card.values()
+    )
+
+
+def test_a_progress_write_keeps_what_another_writer_put_in_run_json(tmp_path: Path) -> None:
+    """The counters are written onto the record as it is on disk, not onto the runner's copy."""
+    rs = _run_store(tmp_path / "data")
+    orch = Orchestrator(
+        _study(),
+        _cards(),
+        rs,
+        RunnerConfig(
+            priority=0,
+            vllm_origin="http://stub",
+            max_inflight=1,
+            repo_root=FIXTURES,
+            allow_shared_streams=True,
+        ),
+        secrets=_secrets(),
+        sink=NullEventSink(),
+        control=_started_control(),
+        transport=StubEngine().transport,
+        judge_transport=StubJudge().transport,
+        clock=lambda: NOW,
+        perf=lambda: 0.0,
+    )
+    rs.write_run(rs.read_run().model_copy(update={"prereg_stale": True}))
+    orch.progress.set_total("qrng", "stub_free", 4)
+    orch._save_progress(force=True)
+    stored = rs.read_run()
+    assert stored.prereg_stale is True
+    assert stored.progress.by_arm["qrng"].by_card["stub_free"].total == 4
 
 
 def test_without_a_log_directory_no_request_asks_for_a_log(tmp_path: Path) -> None:

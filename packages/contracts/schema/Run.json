@@ -79,6 +79,182 @@
       "title": "CardProgress",
       "type": "object"
     },
+    "Components": {
+      "additionalProperties": false,
+      "description": "What the harness ran against: the sampler in the engine and its entropy server.\n\nRead from the engine's ``GET /health/entropy`` at readiness, after the\nprobes have drawn. A value the engine did not report is ``None``; an older\nqr-sampler reports none of them.",
+      "properties": {
+        "sampler_version": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The qr-sampler installed in the engine.",
+          "title": "Sampler Version"
+        },
+        "token_log_version": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Layout version of the token logs that sampler writes.",
+          "title": "Token Log Version"
+        },
+        "entropy_server_version": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The entropy server (Qbert0G) as it named itself in its latest answer.",
+          "title": "Entropy Server Version"
+        },
+        "entropy_api_level": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The entropy server's contract level; 2 is the draw context of a reply.",
+          "title": "Entropy Api Level"
+        }
+      },
+      "title": "Components",
+      "type": "object"
+    },
+    "EngineSettings": {
+      "additionalProperties": false,
+      "description": "How the engine shares itself, as it reported at readiness, beside the harness's own numbers.\n\nRead from the block ``engine`` of the engine's ``GET /health/entropy``\n(qr-sampler writes it when the engine is built). A value the engine did not\nreport is ``None``; ``reported`` is false when the block was absent.",
+      "properties": {
+        "reported": {
+          "description": "The engine sent the block `engine`.",
+          "title": "Reported",
+          "type": "boolean"
+        },
+        "max_num_seqs": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Replies the engine runs at once (its slots).",
+          "title": "Max Num Seqs"
+        },
+        "scheduling_policy": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How the engine orders the requests that wait.",
+          "title": "Scheduling Policy"
+        },
+        "freeze": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The engine freezes research replies for people's (archived).",
+          "title": "Freeze"
+        },
+        "max_inflight": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "This backend's limit on requests in flight (QR_EVALS_MAX_INFLIGHT).",
+          "title": "Max Inflight"
+        },
+        "priority": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The priority this backend sends research with (QR_EVALS_PRIORITY).",
+          "title": "Priority"
+        },
+        "max_model_len": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The engine's context length (vLLM GET /v1/models, max_model_len).",
+          "title": "Max Model Len"
+        },
+        "largest_request_tokens": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The study's largest token limit plus the prompt allowance.",
+          "title": "Largest Request Tokens"
+        }
+      },
+      "required": [
+        "reported"
+      ],
+      "title": "EngineSettings",
+      "type": "object"
+    },
     "EntropyHealth": {
       "additionalProperties": false,
       "description": "Snapshot of ``GET /health/entropy`` (spec §2.7 step 1).",
@@ -138,7 +314,11 @@
             "judge_rejected",
             "judge_unusable",
             "nothing_judged",
-            "judge_phase_error"
+            "judge_phase_error",
+            "generation_error",
+            "engine_unreachable",
+            "no_progress",
+            "disk_low"
           ],
           "title": "Rule",
           "type": "string"
@@ -240,6 +420,56 @@
       "title": "Halt",
       "type": "object"
     },
+    "KvBudget": {
+      "additionalProperties": false,
+      "description": "The engine's KV cache against a study's worst case (engine sharing, item 3).\n\nThe worst case is every stream of the study at the largest token limit of\nits evals, with a prompt of ``prompt_allowance`` tokens, at once.",
+      "properties": {
+        "capacity_tokens": {
+          "description": "num_gpu_blocks x block_size of vllm:cache_config_info.",
+          "minimum": 1,
+          "title": "Capacity Tokens",
+          "type": "integer"
+        },
+        "streams": {
+          "description": "The study's requests in flight.",
+          "minimum": 1,
+          "title": "Streams",
+          "type": "integer"
+        },
+        "largest_token_limit": {
+          "description": "The largest token limit of its evals.",
+          "minimum": 1,
+          "title": "Largest Token Limit",
+          "type": "integer"
+        },
+        "prompt_allowance": {
+          "description": "Tokens allowed for a prompt (an assumption).",
+          "minimum": 0,
+          "title": "Prompt Allowance",
+          "type": "integer"
+        },
+        "worst_case_tokens": {
+          "minimum": 0,
+          "title": "Worst Case Tokens",
+          "type": "integer"
+        },
+        "left_tokens": {
+          "description": "Capacity minus the worst case; below 0 it does not fit.",
+          "title": "Left Tokens",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "capacity_tokens",
+        "streams",
+        "largest_token_limit",
+        "prompt_allowance",
+        "worst_case_tokens",
+        "left_tokens"
+      ],
+      "title": "KvBudget",
+      "type": "object"
+    },
     "MissingPrerequisite": {
       "additionalProperties": false,
       "description": "One piece an eval needs that this machine does not have.",
@@ -312,6 +542,52 @@
       "title": "Progress",
       "type": "object"
     },
+    "QuantumLoad": {
+      "additionalProperties": false,
+      "description": "The quantum replies a readiness check generated at once, and how they were served.\n\nAs many as a run of the study has in flight on its quantum arms: half of\nthe limit on requests in flight, rounded down\n(``cards/schedule.quantum_streams``), at the study's draw size. They run\nbeside the seeded replays of the determinism step. ``cards`` is the\nnumber of those replies each card served, so it says how many quantum\nreplies share a card during a run.",
+      "properties": {
+        "streams": {
+          "description": "Quantum replies generated at the same time: the streams of a run's quantum line, half of the limit on requests in flight.",
+          "minimum": 1,
+          "title": "Streams",
+          "type": "integer"
+        },
+        "completed": {
+          "description": "How many of them completed.",
+          "minimum": 0,
+          "title": "Completed",
+          "type": "integer"
+        },
+        "cards": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "Per card of the entropy server, how many of the replies it served, read from their token logs. Empty when the engine's token log was not read.",
+          "title": "Cards",
+          "type": "object"
+        },
+        "tokens": {
+          "default": 0,
+          "description": "Token rows of those logs that say where they were drawn.",
+          "minimum": 0,
+          "title": "Tokens",
+          "type": "integer"
+        },
+        "fallback_tokens": {
+          "default": 0,
+          "description": "How many of those tokens the engine drew from its fallback source.",
+          "minimum": 0,
+          "title": "Fallback Tokens",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "streams",
+        "completed"
+      ],
+      "title": "QuantumLoad",
+      "type": "object"
+    },
     "ReadinessCheck": {
       "additionalProperties": false,
       "description": "One check of the entropy server's route, for one arm (spec 9.3).\n\nA check that fails makes its arm unavailable with the same text as reason.",
@@ -322,7 +598,8 @@
             "same_route_equivalence",
             "route_test",
             "raw_reference",
-            "conditioning_applied"
+            "conditioning_applied",
+            "quantum_card"
           ],
           "title": "Name",
           "type": "string"
@@ -441,6 +718,54 @@
           },
           "title": "Prerequisites",
           "type": "array"
+        },
+        "components": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Components"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The versions of the sampler and of the entropy server the check ran against. Absent on a report made before the harness read them."
+        },
+        "quantum_load": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuantumLoad"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The quantum replies the check generated at once, as many as a run of the study has in flight, and the cards that served them. Absent for a study without a quantum arm on the engine, where the load was not measured, and on a report made before the harness recorded it."
+        },
+        "engine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EngineSettings"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The engine's slots, queue policy and freeze as it reported them, with this backend's limit and priority. Absent for a study without an arm on the engine and on a report made before the harness read them."
+        },
+        "kv_budget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KvBudget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The engine's KV cache against the study's worst case. Absent when the engine's metrics did not report the cache, and on a report made before the harness read it."
         }
       },
       "required": [
@@ -516,7 +841,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "``runs/<run_id>/run.json``. Secrets never appear here: ``keys_present`` only.",
+  "description": "``runs/<run_id>/run.json``. Secrets never appear here: ``keys_present`` only.\n\nThe four fields added here are :data:`SERVER_ONLY_RUN_FIELDS`. Each has a\ndefault, so the record of a run read from a bundle, which does not carry\nthem, is still a ``Run``: it has no launcher and no host.",
   "properties": {
     "run_id": {
       "maxLength": 128,
@@ -542,7 +867,6 @@
       "default": "created",
       "enum": [
         "created",
-        "ready",
         "running",
         "paused",
         "needs_keys",
@@ -556,29 +880,6 @@
     "created_at": {
       "format": "date-time",
       "title": "Created At",
-      "type": "string"
-    },
-    "key_name": {
-      "description": "Name of the launch key that gated the run (never the key).",
-      "title": "Key Name",
-      "type": "string"
-    },
-    "owner_id": {
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "description": "Account that launched the run; None for a run launched with a bare key.",
-      "title": "Owner Id"
-    },
-    "host_token_hash": {
-      "pattern": "^[0-9a-f]{64}$",
-      "title": "Host Token Hash",
       "type": "string"
     },
     "prereg_hash": {
@@ -663,14 +964,6 @@
       "title": "Needs Keys",
       "type": "boolean"
     },
-    "keys_present": {
-      "additionalProperties": {
-        "type": "boolean"
-      },
-      "description": "e.g. {'judge': true, 'openai': false}.",
-      "title": "Keys Present",
-      "type": "object"
-    },
     "halts": {
       "description": "Every stop of the run by a result check, oldest first; never shortened.",
       "items": {
@@ -704,17 +997,86 @@
         }
       ],
       "default": null,
-      "description": "Version of the interleaved schedule (cards/schedule.py) the run started under: its samples are generated in matched sets, in the order fixed by the config and plan hashes. Empty for a run started before the schedule; such a run keeps the per-arm loops when resumed.",
+      "description": "Version of the schedule (cards/schedule.py) the run started under. Every version generates the matched sets of an eval in the order fixed by the config and plan hashes. Under 2 the quantum arms share one line and the other arms another, each line in that order across its arms and on its own streams (at most half of the limit on requests in flight for the quantum line); under 1 the arms of a set were started together and a set had ended before the next began; a run of version 1 is not resumed under 2. Empty for a run started before the schedule; such a run keeps the order of its plan when resumed.",
       "title": "Schedule Version"
     },
     "sittings": {
-      "description": "When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets completed in more than one sitting. Empty for a run without a schedule_version.",
+      "description": "When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets whose replies were generated in more than one sitting. Empty for a run without a schedule_version.",
       "items": {
         "format": "date-time",
         "type": "string"
       },
       "title": "Sittings",
       "type": "array"
+    },
+    "interrupted_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "When a backend that stopped, or was found to have ended without stopping, interrupted this run while it was executing. Empty for a run nothing interrupted, and again once the run was started or resumed afterwards.",
+      "title": "Interrupted At"
+    },
+    "engine_preemptions": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "How far the engine's count of preempted replies (vllm:num_preemptions_total) moved while this run generated, summed over its sittings. The engine counts every reply, people's too. A count, never a rule: nothing is excluded or generated again for it. Empty when the engine's metrics could not be read.",
+      "title": "Engine Preemptions"
+    },
+    "key_name": {
+      "default": "",
+      "description": "Name of the launch key that gated the run (never the key).",
+      "title": "Key Name",
+      "type": "string"
+    },
+    "owner_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Account that launched the run; None for a run launched with a bare key.",
+      "title": "Owner Id"
+    },
+    "host_token_hash": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "SHA-256 of the host token; None for a run nobody on this server hosts.",
+      "title": "Host Token Hash"
+    },
+    "keys_present": {
+      "additionalProperties": {
+        "type": "boolean"
+      },
+      "description": "e.g. {'judge': true, 'openai': false}.",
+      "title": "Keys Present",
+      "type": "object"
     }
   },
   "required": [
@@ -722,8 +1084,6 @@
     "study_id",
     "kind",
     "created_at",
-    "key_name",
-    "host_token_hash",
     "config_hash"
   ],
   "title": "Run",

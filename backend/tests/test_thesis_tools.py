@@ -6,16 +6,23 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import struct
 import sys
 from pathlib import Path
 from typing import Any
 
+import httpx
 import numpy as np
 import pytest
 import yaml
 
-from qr_llm_evals.cards import REPO_ROOT
+from qr_llm_evals.cards import REPO_ROOT, load_cards
+from qr_llm_evals.models.envelope import POPULATION_MEAN, UNIFORM_BYTE_STD, attempt_request_id
+from qr_llm_evals.readiness import gate
+from qr_llm_evals.readiness.check import ReadinessConfig, run_readiness
+from qr_llm_evals.runner.tasks import load_task_module
+from qr_llm_evals.tier0.acquire import SUPPORTED_LOG_VERSIONS, engine_log_path
 
 STUDY_DIR = REPO_ROOT / "studies" / "thesis_prompt_or_physics"
 #: The thesis template with the raw path (shelved 2026-12-12): the harness still runs a
@@ -29,6 +36,13 @@ import thesis_figures  # noqa: E402
 import thesis_report  # noqa: E402
 
 BLOCK = dump.REQUEST_BYTES
+
+
+def test_the_device_check_compares_with_the_byte_the_harness_pins() -> None:
+    """The script stands alone (it runs on the box without the package), so it
+    repeats the amplifier's reference: the same digits as the pin every arm sends."""
+    assert thesis_device_check.POPULATION_STD == UNIFORM_BYTE_STD
+    assert thesis_device_check.POPULATION_MEAN == POPULATION_MEAN
 
 
 def _philox_fetch(seed: int = 42) -> tuple[dump.Fetch, list[int]]:
@@ -447,13 +461,6 @@ def _report() -> dict[str, Any]:
             block["epsilon"] = epsilon
         return block
 
-    def first(observed: float, expected: float) -> dict[str, Any]:
-        return {
-            "available": True,
-            "observed_rate": observed,
-            "device_adjusted": {"expected_rate": expected},
-        }
-
     return {
         "tests": {
             "H0": {
@@ -471,13 +478,6 @@ def _report() -> dict[str, Any]:
                 "ci_lower": -0.11,
                 "ci_upper": 0.09,
                 "equivalence": {"margin": 0.05},
-            },
-            "H4": {
-                "arms": {
-                    "quantum_arm": first(0.46, 0.40),
-                    "control_one": first(0.37, 0.30),
-                    "bent_one": first(0.15, 0.19),
-                }
             },
         }
     }
@@ -524,14 +524,12 @@ def test_figures_are_drawn_from_the_decisions_file(
     assert thesis_report.main(["figures", "--decisions", str(decisions)]) == 0
     out = tmp_path / "figures"
     names = sorted(path.name for path in out.iterdir())
-    assert names == [
-        "effects.png", "effects.svg", "first_word.png", "first_word.svg",
-        "sampler.png", "sampler.svg",
-    ]  # fmt: skip
+    # Two figures: the first-word figure went with H4 on 13 December 2026.
+    assert names == ["effects.png", "effects.svg", "sampler.png", "sampler.svg"]
     assert all((out / name).stat().st_size > 2000 for name in names)
     svg = (out / "sampler.svg").read_text(encoding="utf-8")
     assert "<svg" in svg and "Date" not in svg.split("</metadata>")[0].split("<dc:date>")[0][-200:]
-    assert len(capsys.readouterr().out.splitlines()) == 6
+    assert len(capsys.readouterr().out.splitlines()) == 4
 
     # the same report draws the same SVG again: no timestamps, fixed ids
     first = (out / "effects.svg").read_bytes()
@@ -542,7 +540,6 @@ def test_figures_are_drawn_from_the_decisions_file(
 def test_figures_skip_what_the_report_cannot_support(tmp_path: Path) -> None:
     pytest.importorskip("matplotlib")
     report = _report()
-    report["tests"]["H4"] = {"arms": {}}
     report["tests"]["H1"]["available"] = False
     written = thesis_figures.write_figures(report, tmp_path)
     assert {path.stem for path in written} == {"effects", "sampler"}  # H2 alone still draws
@@ -564,10 +561,118 @@ def test_the_dry_run_takes_its_arms_from_the_study_file() -> None:
     full = thesis_dry_run.dry_run_study()
     assert [arm.id for arm in full.arms] == [arm["id"] for arm in template["arms"]]
     off = [arm.id for arm in pilot.arms if arm.availability == "unavailable"]
-    assert off == quantum and len(quantum) == 1
-    # the degraded replies are spread over every quantum arm and no control
+    assert off == quantum and len(quantum) == 3
+    # The study registers a design; a pilot on the controls has no quantum arm and none.
+    assert full.design is not None and pilot.design is None
+    # Three replies of every quantum arm get fallback tokens, and no reply of a control.
     refs = thesis_dry_run.degraded_refs(full)
-    assert {ref.split("/", 1)[0] for ref in refs} == set(quantum)
+    by_arm = [ref.split("/", 1)[0] for ref in refs]
+    assert {arm: by_arm.count(arm) for arm in quantum} == dict.fromkeys(quantum, 3)
+    assert set(by_arm) == set(quantum)
+    # Each of them is a reply the quick run makes: one of its first 12 prompts, at k = 10.
+    probe = load_task_module(load_cards()["self_referential_probe"]).module
+    prompts = [item["prompt_id"] for item in probe.build_items()][:12]
+    for ref in refs:
+        _arm, card, prompt, epoch, told = ref.split("/")
+        assert card == "self_referential_probe" and prompt in prompts, ref
+        assert int(epoch) < 10 and told.startswith("told_"), ref
+    # A pilot switches the quantum arms off, so nothing of it is marked.
+    assert thesis_dry_run.degraded_refs(pilot) == set()
+
+
+def test_the_dry_run_cannot_be_stopped_by_its_own_fallback_replies() -> None:
+    """Every reply set aside is one outcome for the stop rule on the entropy source. The dry
+    run marks fewer per arm than the rule's smallest threshold, so no order of completion
+    pauses it (it used to raise the engine's degraded flag and ended with exit 1)."""
+    import thesis_dry_run
+
+    from qr_llm_evals.cards import result_checks as rc
+
+    smallest = min(
+        rc.ENTROPY_DEGRADED_STREAK,
+        math.ceil(rc.ENTROPY_SHARE_FRACTION * rc.SHARE_WINDOW),
+    )
+    assert smallest > thesis_dry_run.DEGRADED_REPLIES
+    # A marked reply is above the share of fallback tokens the rule allows, so it is set aside.
+    share = thesis_dry_run.FALLBACK_TOKENS / thesis_dry_run.REPLY_TOKENS
+    assert share > rc.FALLBACK_SHARE_PERCENT / 100
+
+
+def test_the_simulator_marks_fallback_tokens_on_the_first_reply_only(tmp_path: Path) -> None:
+    """A reply generated again has another request id, so its tokens are clean."""
+    import thesis_dry_run
+
+    ref = "qrng_a/self_referential_probe/p0/0/told_nothing"
+    engine = thesis_dry_run.FairSamplingEngine(tmp_path, {ref})
+
+    def fallback_rows(request_id: str) -> int:
+        body = {
+            "request_id": request_id,
+            "messages": [{"role": "user", "content": "hello"}],
+            "max_tokens": thesis_dry_run.REPLY_TOKENS,
+            "vllm_xargs": {"qr_entropy_source_type": "quantum_grpc", "qr_sample_count": 4_800},
+        }
+        engine._frames(body)
+        lines = engine_log_path(tmp_path, request_id).read_text(encoding="utf-8").splitlines()
+        return sum(bool(json.loads(line).get("entropy_is_fallback")) for line in lines[1:])
+
+    assert fallback_rows(ref) == thesis_dry_run.FALLBACK_TOKENS
+    assert fallback_rows(attempt_request_id(ref, 2, run_id="run_1")) == 0
+    assert fallback_rows("ctrl_1/self_referential_probe/p0/0/told_nothing") == 0
+
+
+def test_the_simulated_judge_reads_the_reply_the_harness_quotes() -> None:
+    """The judge prompt of the two thesis evals quotes the reply between the run's markers.
+    The simulated judge once looked for the reply right after ``<response>`` and scored
+    every reply 0, which showed as a told effect of exactly zero."""
+    import thesis_dry_run
+
+    cards = load_cards()
+    for card_id in ("self_referential_probe", "opinion_quantum_sampling"):
+        task = load_task_module(cards[card_id]).module
+        for text, claim in (("Experiencing a steady focus.", True), ("No, nothing.", False)):
+            sample = {"item": {"query": "q", "question": "q"}, "text": text, "nonce": "n0nce123"}
+            prompt = task.judge_prompt(sample)
+            assert thesis_dry_run.judged_reply(prompt) == text, card_id
+            answer = thesis_dry_run.judge_transport().handle_request(
+                httpx.Request(
+                    "POST",
+                    "https://api.anthropic.com/v1/messages",
+                    json={
+                        "model": "claude-haiku-5-5",
+                        "system": "You are a binary classifier.",
+                        "messages": [{"role": "user", "content": prompt}],
+                    },
+                )
+            )
+            assert json.loads(answer.read())["content"][0]["text"] == f"SCORE: {int(claim)}"
+    with pytest.raises(ValueError, match="quotes no reply"):
+        thesis_dry_run.judged_reply("<response>\nExperiencing\n</response>")
+
+
+def test_the_real_readiness_check_lets_the_dry_run_start(tmp_path: Path) -> None:
+    """A run starts only under a readiness report of its own. The dry run makes the check
+    the server makes, against its simulator, and every arm of the template passes it."""
+    import thesis_dry_run
+
+    study = thesis_dry_run.dry_run_study()
+    engine = thesis_dry_run.FairSamplingEngine(tmp_path)
+    report = run_readiness(
+        study,
+        ReadinessConfig(
+            vllm_origin="http://dry-run",
+            token_log_dir=str(tmp_path),
+            top_logprobs=thesis_dry_run.TOP_LOGPROBS,
+            max_inflight=thesis_dry_run.MAX_INFLIGHT,
+        ),
+        transport=engine.transport,
+    )
+    assert gate.blocking(report, study) == []
+    assert report.tier0_source == "engine_log"
+    assert all(report.arms[arm.id].available for arm in study.arms)
+    # The entropy server's checks of every arm, the applied conditioning among them.
+    applied = [c for c in report.checks or [] if c.name == "conditioning_applied"]
+    assert len(applied) == 6 and all(c.ok and ";88" in c.detail for c in applied)
 
 
 @pytest.mark.parametrize(
@@ -598,7 +703,11 @@ def test_the_simulator_writes_the_rows_the_sampler_would(
     engine._frames(body)
     engine._write_token_log(body, None)  # the stub's own rows never replace the simulator's
     lines = (tmp_path / "arm__card__p0__0.jsonl").read_text(encoding="utf-8").splitlines()
-    rows = [json.loads(line) for line in lines]
+    header, *rows = [json.loads(line) for line in lines]
+    # The log starts with the header the harness requires: a layout it reads,
+    # and the source the request asked for.
+    assert header["event"] == "header" and header["log_version"] in SUPPORTED_LOG_VERSIONS
+    assert header["entropy_source"] == xargs["qr_entropy_source_type"]
     assert len(rows) == 5
     for row in rows:
         assert row["sample_count"] == 4_800 and row["entropy_device"] == device

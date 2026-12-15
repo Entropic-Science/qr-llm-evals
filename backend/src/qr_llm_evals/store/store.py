@@ -12,6 +12,7 @@ run from disk.
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -39,7 +40,8 @@ from qr_llm_evals.store.bundle import (
     write_frozen_study,
 )
 from qr_llm_evals.store.db import Index
-from qr_llm_evals.store.paths import ArmCardDir, DataRoot, RunDir, StudyDir
+from qr_llm_evals.store.frames import append_frame, iter_token_rows
+from qr_llm_evals.store.paths import ArmCardDir, DataRoot, RunDir, StudyDir, safe_segment
 from qr_llm_evals.store.quarantine import quarantine, withdraw
 from qr_llm_evals.store.schema import (
     ArmProgress,
@@ -77,6 +79,24 @@ class UsageNote:
 UsageHook = Callable[[UsageNote], None]
 
 
+#: One lock for each ``run.json`` this process has written, by the file's path.
+_RUN_LOCKS: dict[Path, threading.RLock] = {}
+_RUN_LOCKS_GUARD = threading.Lock()
+
+
+def run_lock(run_json: Path) -> threading.RLock:
+    """The lock every writer of a ``run.json`` holds while it reads and writes it.
+
+    Kept for the process and found by the file's path, not on a ``RunStore``
+    or a ``Store``: every lookup of a run builds a new ``RunStore``, and two
+    ``Store`` objects may be open on one data folder. They all share this
+    lock. It guards writers of one process; the backend is one process.
+    """
+    key = run_json.resolve()
+    with _RUN_LOCKS_GUARD:
+        return _RUN_LOCKS.setdefault(key, threading.RLock())
+
+
 class RunStore:
     """Writers/readers for one run directory; created via :meth:`Store.create_run` / :meth:`Store.run`."""
 
@@ -103,19 +123,63 @@ class RunStore:
     # -- run summary -------------------------------------------------------
 
     def write_run(self, run: Run) -> None:
+        """Write the whole record: for a new run, and for a caller that holds the only copy.
+
+        A run that exists is changed with :meth:`update_run`. A whole record
+        written from a copy read earlier undoes what anybody wrote since.
+        """
         if run.run_id != self.run_id or run.study_id != self.study_id:
             raise ValueError(
                 f"run record {run.study_id}/{run.run_id} does not belong to "
                 f"{self.study_id}/{self.run_id}"
             )
-        write_json(self.run_dir.run_json, run)
-        self.index.upsert_run(run)
+        with run_lock(self.run_dir.run_json):
+            write_json(self.run_dir.run_json, run)
+            self.index.upsert_run(run)
 
     def read_run(self) -> Run:
         return Run.model_validate(read_json(self.run_dir.run_json))
 
+    def update_run(self, mutate: Callable[[Run], Run]) -> Run:
+        """Change ``run.json``: read it, apply ``mutate``, write it, return what was written.
+
+        The one way to change the record of a run that exists. The read and
+        the write happen under one lock per run for the whole process
+        (:func:`run_lock`), so two writers (the orchestrator's thread, a host
+        action, a withdrawal) each change their own fields and neither loses
+        the other's. ``mutate`` gets the record as it is on disk now and
+        returns the record to store; it must not wait for anything, because
+        every other writer of the run waits for it.
+        """
+        with run_lock(self.run_dir.run_json):
+            run = mutate(self.read_run())
+            self.write_run(run)
+            return run
+
     def write_readiness(self, report: ReadinessReport) -> None:
         write_json(self.run_dir.readiness_json, report)
+
+    def record_readiness(self, report: ReadinessReport) -> Run:
+        """Make ``report`` the report the run goes by: ``readiness.json`` and ``run.json``.
+
+        The runner reads ``tier0_source`` (is a sample without its token log a
+        finding) and ``determinism_tier`` (what a replay may claim) from the
+        record, so the three fields are written together.
+        """
+        self.write_readiness(report)
+        return self.update_run(
+            lambda run: run.model_copy(
+                update={
+                    "readiness": report,
+                    "tier0_source": report.tier0_source,
+                    "determinism_tier": report.determinism_tier,
+                }
+            )
+        )
+
+    def append_readiness_log(self, entry: Mapping[str, Any]) -> None:
+        """Add one line to ``readiness_log.jsonl``: a check that was made for this run."""
+        append_jsonl(self.run_dir.readiness_log_jsonl, dict(entry))
 
     def read_readiness(self) -> ReadinessReport | None:
         if not self.run_dir.readiness_json.is_file():
@@ -134,7 +198,32 @@ class RunStore:
     # -- generation phase (append-only) ------------------------------------
 
     def append_generation(self, row: GenerationRow) -> None:
+        if row.set_aside:
+            raise ValueError("a reply that was set aside is stored with append_set_aside()")
         append_jsonl(self.arm_card(row.arm_id, row.card_id).generations_jsonl, row)
+        self._note_generation(row)
+
+    def append_set_aside(self, row: GenerationRow, tier0: Iterable[RowLike]) -> None:
+        """Store a reply the fallback rule set aside, with its token records.
+
+        The row and the records go to files of their own
+        (``set_aside/generations.jsonl``, ``set_aside/tier0.jsonl.zst``): nothing
+        of a reply that was set aside is in a file that the judge, the group
+        phase or an analysis reads, and nothing of it is removed. The tokens
+        were generated on the engine, so the usage is counted like any other
+        reply's. The row is written first: it is what counts the sample's
+        replies (:meth:`set_aside_counts`) and it says why the reply was set
+        aside (its attempt and its fallback share), so a process that is
+        killed between the two writes loses token records and never the count.
+        """
+        if not row.set_aside:
+            raise ValueError("only a reply that was set aside is stored here")
+        files = self.arm_card(row.arm_id, row.card_id)
+        append_jsonl(files.set_aside_generations_jsonl, row)
+        append_frame(files.set_aside_tier0_frames, tier0)
+        self._note_generation(row)
+
+    def _note_generation(self, row: GenerationRow) -> None:
         self.store.notify_usage(
             UsageNote(
                 run_id=self.run_id,
@@ -150,7 +239,8 @@ class RunStore:
         )
 
     def append_tier0(self, arm_id: str, card_id: str, records: Iterable[RowLike]) -> int:
-        return append_jsonl(self.arm_card(arm_id, card_id).tier0_jsonl, records)
+        """Append the token records of one reply: one frame, read whole or not at all."""
+        return append_frame(self.arm_card(arm_id, card_id).tier0_frames, records)
 
     def append_judge(
         self, arm_id: str, card_id: str, row: JudgeRow, *, on_engine: bool = False
@@ -204,9 +294,7 @@ class RunStore:
         A caller that holds its own copy of the run must go on from the returned
         record: writing an older copy afterwards would drop the halt.
         """
-        run = self.read_run().with_halt(halt)
-        self.write_run(run)
-        return run
+        return self.update_run(lambda run: run.with_halt(halt))
 
     def stamp_resumed(self, at: datetime) -> Run:
         """Stamp ``resumed_at`` on every open halt of the ``run.json`` on disk.
@@ -216,9 +304,7 @@ class RunStore:
         run = self.read_run()
         if not run.open_halts():
             return run
-        run = run.with_halts_resumed(at)
-        self.write_run(run)
-        return run
+        return self.update_run(lambda stored: stored.with_halts_resumed(at))
 
     # -- reads -------------------------------------------------------------
 
@@ -229,7 +315,25 @@ class RunStore:
         return [GenerationRow.model_validate(r) for r in self.iter_generation_rows(arm_id, card_id)]
 
     def iter_tier0_rows(self, arm_id: str, card_id: str) -> Iterator[Row]:
-        return iter_jsonl(self.arm_card(arm_id, card_id).tier0_jsonl)
+        """The token rows of ``(arm, card)``, also those of a run that stored them plain."""
+        return iter_token_rows(self.arm_card(arm_id, card_id).path)
+
+    def iter_set_aside_rows(self, arm_id: str, card_id: str) -> Iterator[Row]:
+        """The replies of ``(arm, card)`` that the fallback rule set aside, oldest first."""
+        return iter_jsonl(self.arm_card(arm_id, card_id).set_aside_generations_jsonl)
+
+    def set_aside_counts(self, arm_id: str, card_id: str) -> dict[str, int]:
+        """``sample_ref -> replies set aside`` for ``(arm, card)``.
+
+        The runner reads it when it plans: a sample's next reply is attempt
+        number ``count + 1``, also after a resume or a restart.
+        """
+        counts: dict[str, int] = {}
+        for row in self.iter_set_aside_rows(arm_id, card_id):
+            ref = row.get("sample_ref")
+            if isinstance(ref, str):
+                counts[ref] = counts.get(ref, 0) + 1
+        return counts
 
     def judge_rows(self, arm_id: str, card_id: str, judge_id: str) -> list[JudgeRow]:
         path = self.arm_card(arm_id, card_id).judge_jsonl(judge_id)
@@ -241,7 +345,12 @@ class RunStore:
     # -- resume (spec §2.5) ------------------------------------------------
 
     def completed_refs(self, arm_id: str, card_id: str) -> set[str]:
-        """``sample_ref``s already generated for ``(arm, card)``; the runner skips them."""
+        """``sample_ref``s already generated for ``(arm, card)``; the runner skips them.
+
+        A sample whose only completed replies were set aside under the
+        fallback rule is not among them: those replies are in files of their
+        own, and the sample is still to be generated.
+        """
         return completed_refs(self.arm_card(arm_id, card_id).generations_jsonl)
 
     def completed_judge_refs(self, arm_id: str, card_id: str, judge_id: str) -> set[str]:
@@ -291,7 +400,7 @@ class RunStore:
     # -- invalidation ------------------------------------------------------
 
     def withdraw(self, reason: str, *, now: datetime | None = None) -> Run:
-        return withdraw(self.run_dir, reason, index=self.index, now=now)
+        return withdraw(self.run_dir, reason, index=self.index, now=now, update=self.update_run)
 
 
 class Store:
@@ -401,17 +510,25 @@ class Store:
         return RunStore(self, study_dir, run_dir)
 
     def find_run(self, run_id: str) -> RunStore | None:
-        """Locate a run by id via the index (falls back to scanning the studies)."""
+        """Locate a run by id through the index.
+
+        An id that cannot be a folder name names no run: it is answered at
+        once, without a look at the index or the disk. Neither does an id the
+        index has no row for: every run is indexed when it is created, and the
+        index is rebuilt from the disk when it is lost (``python -m
+        qr_llm_evals.store reindex``), so
+        an unknown id is answered without a walk over every study folder.
+        """
+        try:
+            safe_segment(run_id, what="run_id")
+        except ValueError:
+            return None
         indexed = self.index.get_run(run_id)
         if indexed is not None:
             try:
                 return self.run(str(indexed["study_id"]), run_id)
             except FileNotFoundError:
                 pass
-        for sid in self.study_ids():
-            run_dir = self.root.study(sid).run(run_id)
-            if run_dir.run_json.is_file():
-                return RunStore(self, self.root.study(sid), run_dir)
         return None
 
     def list_runs(self, *, study_id: str | None = None, state: str | None = None) -> list[Run]:
@@ -474,4 +591,4 @@ class Store:
         return rs.withdraw(reason, now=now)
 
 
-__all__ = ["RunStore", "Store", "UsageHook", "UsageNote"]
+__all__ = ["RunStore", "Store", "UsageHook", "UsageNote", "run_lock"]

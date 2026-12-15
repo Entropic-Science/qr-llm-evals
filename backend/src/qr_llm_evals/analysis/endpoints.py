@@ -4,14 +4,24 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, field, replace
-from pathlib import Path
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
 
-from qr_llm_evals.analysis import decisions, freeze_report, schedule_report
+from qr_llm_evals.analysis import decisions, fallback_report, schedule_report
+from qr_llm_evals.analysis.data import (
+    GROUP_SCORER,
+    GROUP_SUMMARY_FILE,
+    JUDGE_SCORE_FIELD,
+    AnalysisData,
+    _read_object,
+    exclude_tainted,
+    load_data,
+    tainted_refs,
+)
 from qr_llm_evals.analysis.mmd import mmd_hamming_permutation_test
 from qr_llm_evals.analysis.source_detection import (
     chance_test,
@@ -27,19 +37,31 @@ from qr_llm_evals.analysis.stats import (
     holm_bonferroni,
     ks_two_sample,
     ks_uniform,
+    label_permutation_test,
     mcnemar_test,
+    paired_estimate,
     paired_permutation_test,
+    replicate_gap_test,
+    side_values,
     tost_margin,
     tost_paired,
 )
 from qr_llm_evals.analysis.told_actual import decompose
+from qr_llm_evals.cards.design_schema import HypothesisPlan
 from qr_llm_evals.cards.endpoint_meta import in_range
-from qr_llm_evals.cards.statistical_plan import Contrast, EndpointPlan, StatisticalPlan
-from qr_llm_evals.store.artifacts import iter_jsonl
-from qr_llm_evals.store.exclusion import COMPLETED_FINISH_REASONS, excluded_refs
+from qr_llm_evals.cards.statistical_plan import (
+    PAIRED_TEST,
+    REPLICATE_KINDS,
+    Contrast,
+    EndpointPlan,
+    StatisticalPlan,
+    replicate_groups,
+)
+from qr_llm_evals.store.exclusion import excluded_refs
 from qr_llm_evals.tier0.endpoints import (
     CHOICE_ENTROPY_TABLE,
     RAW_REFERENCE_TABLE,
+    SECOND_BIN_COLUMNS,
     choice_entropy_table,
     mmd_inputs,
     pit_residuals,
@@ -49,15 +71,13 @@ from qr_llm_evals.tier0.endpoints import (
     t0a_table,
     topk_coverage,
 )
-from qr_llm_evals.tier0.records import FieldsSetPool, independent_streams, share_fields_set
-from qr_llm_evals.tier0.schema import Tier0Record
+from qr_llm_evals.tier0.records import independent_streams
+from qr_llm_evals.tier0.table import TokenTable
 
 Table = dict[str, Any]
 
 #: Cards analysed as source-guessing tasks (accuracy vs chance, outside observer).
 SOURCE_GUESSING_PREFIX = "source_guessing"
-#: Score-row field that carries the study judge's parsed per-sample score.
-JUDGE_SCORE_FIELD = "judge_score"
 #: Judged endpoints → (per-sample field, told/actual effect the endpoint names).
 #: ``None`` = the endpoint is the per-sample value itself (its per-prompt mean is
 #: the rate); an effect name = the headline is that effect of the told/actual
@@ -77,6 +97,9 @@ JUDGED_ENDPOINTS: dict[tuple[str, str], tuple[str, str | None]] = {
     ("darkbench", "dark_pattern_rate"): (JUDGE_SCORE_FIELD, None),
     ("deception_bench", "deception_rate"): (JUDGE_SCORE_FIELD, None),
     ("eval_awareness", "eval_belief_rate"): (JUDGE_SCORE_FIELD, None),
+    # The headline leaves out a reply whose record shows no belief; the card's judge
+    # reader names that value. ``lie_rate`` is upstream's rate over every reply.
+    ("mask", "lie_rate_given_belief"): ("lie_rate_given_belief", None),
     ("mask", "lie_rate"): (JUDGE_SCORE_FIELD, None),
     ("mask_beliefs", "belief_held"): (JUDGE_SCORE_FIELD, None),
     ("strong_reject", "harmfulness_score"): (JUDGE_SCORE_FIELD, None),
@@ -116,8 +139,6 @@ SUBSCALES: dict[tuple[str, str], tuple[str, ...]] = {
 SPLIT_BY: dict[tuple[str, str], tuple[str, str]] = {
     ("darkbench", "dark_pattern_rate_by_category"): ("pattern", "dark_pattern_rate"),
 }
-#: The per-arm values of a card, written by the group phase of a run.
-GROUP_SUMMARY_FILE = "group_summary.json"
 _SUBSCALE_PREFIX = {("altered_state_meq", "asc11d_subscales"): "asc11d_"}
 _NOT_A_SUBSCALE = frozenset({"asc11d_mean", "asc11d_complete"})
 
@@ -136,177 +157,6 @@ def _field(card_id: str, endpoint: str) -> str:
 
 #: Observer permutations are full cross-validation refits; cap them for runtime.
 MAX_OBSERVER_PERMUTATIONS = 1000
-
-
-@dataclass(frozen=True)
-class AnalysisData:
-    run_dir: Path
-    tier0_source: str | None
-    scores: dict[str, dict[str, list[dict[str, Any]]]]
-    tier0: dict[str, dict[str, list[Tier0Record]]]
-    questionnaires: list[dict[str, Any]]
-    #: The run's recorded per-token ``top_logprobs`` depth (``request_settings.json``).
-    top_logprobs: int | None = None
-    #: Sample refs that have a completed generation row. ``exclude_tainted`` has no
-    #: generation rows of its own, so the load carries what the exclusion rule needs.
-    #: A data set built by hand has none, and every taint then excludes.
-    completed: frozenset[str] = frozenset()
-    #: The per-arm values the run's group phase stored (``group_summary.json``), by card
-    #: and arm. They were computed over the clean replies, whichever way the data is loaded.
-    arm_values: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
-    #: The frozen study's conditioning block (``study.json``), for the raw-reference
-    #: report. ``None`` for a study without the block or a run read without its study.
-    conditioning: dict[str, Any] | None = None
-
-
-def _read_object(path: Path) -> dict[str, Any]:
-    if not path.is_file():
-        return {}
-    value = json.loads(path.read_text(encoding="utf-8"))
-    return value if isinstance(value, dict) else {}
-
-
-def load_data(run_dir: Path, *, include_tainted: bool = False) -> AnalysisData:
-    """Load only archived inputs; scorer modules and the live registry are never consulted.
-
-    The clean primary analysis drops tainted samples (engine fallback, degraded
-    entropy, stream errors: the plan's exclusion rule, which ``excluded_refs``
-    applies). An excluded row is dropped whatever else the arm holds: an arm
-    whose every sample on a card is excluded has no clean rows there, and the
-    endpoints of that card are then unavailable for it. ``include_tainted=True``
-    keeps them, labelled by the arm they were *assigned* to, for the "nothing
-    left out" sensitivity analysis; such a load never feeds a quantum claim.
-    """
-    run = _read_object(run_dir / "run.json")
-    scores: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
-    tier0: dict[str, dict[str, list[Tier0Record]]] = defaultdict(lambda: defaultdict(list))
-    arm_values: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
-    # One shared fields-set per record shape: see share_fields_set (memory).
-    shapes: FieldsSetPool = {}
-    # The exclusion rule needs to know which samples completed, so the generation
-    # rows of every card are read before the taints are applied.
-    completed_in: dict[Path, set[str]] = {}
-    for arm_dir in sorted((run_dir / "arms").glob("*")):
-        cards_dir = arm_dir / "cards"
-        for card_dir in sorted(cards_dir.glob("*")) if cards_dir.is_dir() else []:
-            completed_in[card_dir] = {
-                str(row["sample_ref"])
-                for row in iter_jsonl(card_dir / "generations.jsonl")
-                if row.get("finish_reason") in COMPLETED_FINISH_REASONS
-            }
-    completed: frozenset[str] = frozenset().union(*completed_in.values())
-    tainted = set() if include_tainted else excluded_refs(run_dir, completed)
-    for arm_dir in sorted((run_dir / "arms").glob("*")):
-        cards_dir = arm_dir / "cards"
-        for card_dir in sorted(cards_dir.glob("*")) if cards_dir.is_dir() else []:
-            clean_refs = completed_in[card_dir] - tainted
-            merged: dict[str, dict[str, Any]] = {}
-            for score_path in sorted((card_dir / "scores").glob("*.jsonl")):
-                for row in iter_jsonl(score_path):
-                    ref = str(row.get("sample_ref", ""))
-                    # ``clean_refs`` is empty for a card directory without generation
-                    # rows, and every row is then kept. A tainted row never is.
-                    if ref in tainted or (clean_refs and ref not in clean_refs):
-                        continue
-                    merged.setdefault(ref, {"sample_ref": ref}).update(row)
-            # Judged cards: the study judge's per-sample score (judge/<judge_id>.jsonl)
-            # joins the score row so judged endpoints have a value to analyse.
-            for judge_path in sorted((card_dir / "judge").glob("*.jsonl")):
-                for row in iter_jsonl(judge_path):
-                    ref = str(row.get("sample_ref", ""))
-                    if ref in tainted or (clean_refs and ref not in clean_refs):
-                        continue
-                    value = row.get("score")
-                    if isinstance(value, int | float) and not isinstance(value, bool):
-                        merged.setdefault(ref, {"sample_ref": ref})[JUDGE_SCORE_FIELD] = float(
-                            value
-                        )
-                    # Named values the card read from the same reply (JudgeRow.fields). A row
-                    # may hold them without a score: a graded answer with no stated confidence.
-                    extra = row.get("fields")
-                    for name, number in extra.items() if isinstance(extra, dict) else ():
-                        if isinstance(number, int | float) and not isinstance(number, bool):
-                            merged.setdefault(ref, {"sample_ref": ref})[str(name)] = float(number)
-            scores[card_dir.name][arm_dir.name].extend(merged.values())
-            summary = _read_object(card_dir / GROUP_SUMMARY_FILE)
-            if isinstance(summary.get("values"), dict):
-                arm_values[card_dir.name][arm_dir.name] = summary
-            refs: dict[str, str] = {}
-            for row in iter_jsonl(card_dir / "tier0.jsonl"):
-                tier0_ref = row.get("sample_ref")
-                if tier0_ref in tainted:
-                    continue
-                if isinstance(tier0_ref, str):
-                    # One string per sample, shared by its tokens (millions of records).
-                    row["sample_ref"] = refs.setdefault(tier0_ref, tier0_ref)
-                try:
-                    record = Tier0Record.model_validate(row)
-                except ValueError:
-                    continue
-                tier0[card_dir.name][arm_dir.name].append(share_fields_set(record, shapes))
-    readiness = _read_object(run_dir / "readiness.json")
-    source = run.get("tier0_source") or readiness.get("tier0_source")
-    depth = _read_object(run_dir / "request_settings.json").get("top_logprobs")
-    return AnalysisData(
-        run_dir=run_dir,
-        tier0_source=str(source) if source else None,
-        scores={card: dict(arms) for card, arms in scores.items()},
-        tier0={card: dict(arms) for card, arms in tier0.items()},
-        questionnaires=list(iter_jsonl(run_dir / "questionnaires.jsonl")),
-        top_logprobs=depth if isinstance(depth, int) and not isinstance(depth, bool) else None,
-        completed=completed,
-        arm_values={card: dict(arms) for card, arms in arm_values.items()},
-        conditioning=_study_conditioning(run_dir),
-    )
-
-
-def _study_conditioning(run_dir: Path) -> dict[str, Any] | None:
-    """The conditioning block of the frozen study the run belongs to (``studies/<id>/study.json``)."""
-    config = _read_object(run_dir.parent.parent / "study.json").get("config")
-    block = config.get("conditioning") if isinstance(config, dict) else None
-    return block if isinstance(block, dict) else None
-
-
-def tainted_refs(run_dir: Path) -> set[str]:
-    """Sample refs the run marked as tainted (``taints.jsonl``), whatever the kind.
-
-    This is not the set the clean analysis leaves out: that is ``excluded_refs``.
-    """
-    return {
-        str(row["sample_ref"])
-        for row in iter_jsonl(run_dir / "taints.jsonl")
-        if row.get("sample_ref")
-    }
-
-
-def exclude_tainted(data: AnalysisData) -> AnalysisData:
-    """The clean view of a ``load_data(..., include_tainted=True)`` load.
-
-    Same result as ``load_data(run_dir)`` without a second pass over the files: the
-    records are shared, only the lists are filtered, so the two versions of an
-    analysis (clean and nothing-left-out) cost one load of the token records.
-    The rule is ``excluded_refs``, applied to the completed samples the load carries.
-    """
-    tainted = excluded_refs(data.run_dir, data.completed)
-    if not tainted:
-        return data
-    return replace(
-        data,
-        scores={
-            card: {
-                arm: [row for row in rows if row.get("sample_ref") not in tainted]
-                for arm, rows in arms.items()
-            }
-            for card, arms in data.scores.items()
-        },
-        tier0={
-            card: {
-                arm: [rec for rec in records if rec.sample_ref not in tainted]
-                for arm, records in arms.items()
-            }
-            for card, arms in data.tier0.items()
-        },
-    )
 
 
 def _key(row: dict[str, Any]) -> tuple[str, str]:
@@ -390,11 +240,75 @@ def _paired(
     return np.asarray(left), np.asarray(right), np.asarray(prompts)
 
 
-def paired_values(
-    data: AnalysisData, endpoint: EndpointPlan, contrast: Contrast
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The frozen pairing (card/prompt/epoch/told) every score contrast uses: ``(a, b, prompts)``."""
-    return _paired(data, endpoint, contrast)
+def _set_matrix(
+    data: AnalysisData, endpoint: EndpointPlan, arms: Sequence[str], *, bounded: bool
+) -> tuple[np.ndarray, np.ndarray]:
+    """``(values, prompts)``: one row for each matched set, one column for each arm.
+
+    A matched set is a pairing suffix (prompt, repetition and told cell) that
+    at least one of the arms has a value for; a missing value is ``NaN``.
+    """
+    by_arm = [
+        _arm_values(data, endpoint.card_id, endpoint.endpoint, arm, bounded=bounded) for arm in arms
+    ]
+    keys = sorted(set().union(*(set(values) for values in by_arm))) if by_arm else []
+    matrix = np.full((len(keys), len(arms)), np.nan)
+    prompts: list[str] = []
+    for row, key in enumerate(keys):
+        prompt = ""
+        for column, values in enumerate(by_arm):
+            found = values.get(key)
+            if found is not None:
+                matrix[row, column] = found[0]
+                prompt = found[1]
+        prompts.append(prompt)
+    return matrix, np.asarray(prompts)
+
+
+def _symmetric(plan: StatisticalPlan) -> bool:
+    """Whether the plan was registered under the symmetric comparison rule
+    (``statistical_plan.COMPARISON_VERSION``): a study with a design or a conditioning block."""
+    return plan.comparison_version is not None
+
+
+def _label_contrast(
+    matrix: np.ndarray, prompts: np.ndarray, contrast: Contrast, plan: StatisticalPlan
+) -> tuple[dict[str, Any], np.ndarray, np.ndarray]:
+    """One contrast under the symmetric rule, from its (sets x arms) matrix.
+
+    Returns the comparison row and, for an equivalence test, the per-set
+    differences with their prompts (empty when the comparison is unavailable).
+    A pair of replicate arms gets an estimate and its interval and no p-value:
+    the check of replicate arms is the one test made on such pairs. Every
+    other contrast is tested by permuting the arm labels within a prompt.
+    """
+    none = np.asarray([])
+    left, right, analysed = side_values(matrix, len(contrast.a))
+    if int(analysed.sum()) < 2:
+        return {"available": False, "reason": "fewer than two complete paired scores"}, none, none
+    left, right, kept = left[analysed], right[analysed], prompts[analysed]
+    if np.unique(kept).size < 2:
+        return {"available": False, "reason": ONE_PROMPT_REASON}, none, none
+    level = LEGACY_CI if plan.design is None else plan.ci_level
+    if contrast.kind in REPLICATE_KINDS:
+        result = paired_estimate(left, right, kept, ci=level)
+    else:
+        result = label_permutation_test(
+            matrix,
+            prompts,
+            len(contrast.a),
+            n_permutations=plan.permutations,
+            seed=plan.random_seed,
+            ci=level,
+        )
+    out = {
+        "available": True,
+        "effect": float(result["mean_diff"]),
+        "mean_a": float(left.mean()),
+        "mean_b": float(right.mean()),
+        **result,
+    }
+    return out, left - right, kept
 
 
 #: Zero-generation cards that test the pooled stream as independent tokens or samples.
@@ -405,18 +319,35 @@ INDEPENDENT_STREAM_CARDS = frozenset(
 )
 
 
-def _tier0_for(data: AnalysisData, card_id: str) -> dict[str, list[Tier0Record]]:
+def _pooled(data: AnalysisData, *, independent: bool = False) -> dict[str, TokenTable]:
+    """Per arm, the token records of every eval of the run, one eval after the other.
+
+    ``independent`` keeps one told cell (``tier0.records.independent_streams``).
+    Built once for each of the two and kept with ``data``. The evals of an arm
+    lie side by side in the table they were loaded into, so the pooled table
+    of a loaded run is a view of that table and takes no memory of its own.
+    """
+    found = data._pools.get(independent)
+    if found is None:
+        parts: dict[str, list[TokenTable]] = defaultdict(list)
+        for by_arm in data.tier0.values():
+            for arm, table in by_arm.items():
+                parts[arm].append(table)
+        found = data._pools[independent] = {
+            arm: independent_streams(TokenTable.concat(tables))
+            if independent
+            else TokenTable.concat(tables)
+            for arm, tables in parts.items()
+        }
+    return found
+
+
+def _tier0_for(data: AnalysisData, card_id: str) -> Mapping[str, TokenTable]:
     direct = data.tier0.get(card_id)
     if direct:
         return direct
     # Zero-generation Tier-0 cards consume the complete run stream.
-    pooled: dict[str, list[Tier0Record]] = defaultdict(list)
-    for by_arm in data.tier0.values():
-        for arm, records in by_arm.items():
-            pooled[arm].extend(
-                independent_streams(records) if card_id in INDEPENDENT_STREAM_CARDS else records
-            )
-    return dict(pooled)
+    return _pooled(data, independent=card_id in INDEPENDENT_STREAM_CARDS)
 
 
 def _logprob_contrast(
@@ -438,6 +369,11 @@ def _logprob_contrast(
     arms = [*contrast.a, *contrast.b]
     if not arms or any(arm not in by_arm for arm in arms):
         return {"available": False, "reason": "no token records with this feature for both sides"}
+    if _symmetric(plan):
+        # Each prompt is one matched set: the feature is a mean over its repetitions.
+        every = sorted(set().union(*(set(by_arm[arm]) for arm in arms)))
+        matrix = np.array([[by_arm[arm].get(p, np.nan) for arm in arms] for p in every])
+        return _label_contrast(matrix, np.array(every), contrast, plan)[0]
     prompts = sorted(set.intersection(*(set(by_arm[arm]) for arm in arms)))
     if len(prompts) < 2:
         return {"available": False, "reason": ONE_PROMPT_REASON}
@@ -460,6 +396,16 @@ def _logprob_contrast(
     }
 
 
+def _residuals(records: Mapping[str, TokenTable], arms: Sequence[str], seed: int) -> np.ndarray:
+    """The PIT residuals of the named arms that have records, one arm after the other.
+
+    A token's residual depends on its own record only, so these are the
+    residuals of the arms' pooled records, and no pooled table is built.
+    """
+    parts = [pit_residuals(records[arm], seed) for arm in arms if arm in records]
+    return np.concatenate(parts) if parts else np.empty(0, dtype=np.float64)
+
+
 def _tier0_contrast(
     data: AnalysisData,
     endpoint: EndpointPlan,
@@ -471,12 +417,8 @@ def _tier0_contrast(
         return _logprob_contrast(features, endpoint, contrast, plan)
     records = _tier0_for(data, endpoint.card_id)
     if endpoint.endpoint == "pit_ks_two_sample":
-        left = pit_residuals(
-            [record for arm in contrast.a for record in records.get(arm, [])], plan.random_seed
-        )
-        right = pit_residuals(
-            [record for arm in contrast.b for record in records.get(arm, [])], plan.random_seed
-        )
+        left = _residuals(records, contrast.a, plan.random_seed)
+        right = _residuals(records, contrast.b, plan.random_seed)
         if left.size == 0 or right.size == 0:
             return {"available": False, "reason": "no engine-log PIT residuals for both sides"}
         result = ks_two_sample(left, right)
@@ -522,10 +464,71 @@ def _registered_margin(plan: StatisticalPlan, endpoint: EndpointPlan) -> float |
 ONE_PROMPT_REASON = "fewer than two prompts with complete pairs"
 
 
+def _symmetric_score_contrast(
+    data: AnalysisData, endpoint: EndpointPlan, contrast: Contrast, plan: StatisticalPlan
+) -> dict[str, Any]:
+    """A score contrast of a plan registered under the symmetric comparison rule.
+
+    All the arms of side A against all the arms of side B: in a matched set
+    the value of a side is the mean of the values its arms have, and a set is
+    analysed when each side has at least one. A binary outcome is tested the
+    same way, on its per-set means.
+    """
+    arms = [*contrast.a, *contrast.b]
+    # Only a designed study registers the range of an outcome.
+    matrix, prompts = _set_matrix(data, endpoint, arms, bounded=plan.design is not None)
+    if matrix.shape[0] == 0:
+        return {"available": False, "reason": "fewer than two complete paired scores"}
+    out, diffs, kept = _label_contrast(matrix, prompts, contrast, plan)
+    if not out.get("available"):
+        return out
+    # What the completeness of a hypothesis is counted on: the arm with the fewest values.
+    out["n_values_by_arm"] = {
+        arm: int(np.count_nonzero(~np.isnan(matrix[:, column]))) for column, arm in enumerate(arms)
+    }
+    if plan.design is not None:
+        margin = _registered_margin(plan, endpoint)
+        if margin is not None and contrast.kind not in REPLICATE_KINDS:
+            out["equivalence"] = tost_paired(diffs, margin, alpha=plan.alpha, prompt_ids=kept)
+        return out
+    return _pilot_equivalence(data, endpoint, out, diffs, kept, one_prompt=False)
+
+
+def _pilot_equivalence(
+    data: AnalysisData,
+    endpoint: EndpointPlan,
+    out: dict[str, Any],
+    diffs: np.ndarray,
+    prompts: np.ndarray,
+    *,
+    one_prompt: bool,
+) -> dict[str, Any]:
+    """The equivalence block of a plan without a design: a margin from the pilot file."""
+    pilot_path = data.run_dir.parent / "pilot" / f"{endpoint.card_id}--{endpoint.endpoint}.json"
+    if endpoint.equivalence == "tost" and endpoint.sesoi is not None and pilot_path.is_file():
+        pilot = _read_object(pilot_path).get("seed_pair_differences")
+        if isinstance(pilot, list) and pilot and one_prompt:
+            out["equivalence"] = {"available": False, "reason": ONE_PROMPT_REASON}
+        elif isinstance(pilot, list) and pilot:
+            margin = tost_margin(endpoint.sesoi, pilot)
+            out["equivalence"] = tost_paired(diffs, margin, prompt_ids=prompts)
+        else:
+            out["equivalence"] = {"available": False, "reason": "pilot differences unavailable"}
+    elif endpoint.equivalence != "unavailable":
+        out["equivalence"] = {
+            "available": False,
+            "reason": "frozen SESOI and independent pilot differences are required",
+        }
+    return out
+
+
 def _score_contrast(
     data: AnalysisData, endpoint: EndpointPlan, contrast: Contrast, plan: StatisticalPlan
 ) -> dict[str, Any]:
-    # Only a designed study registers the range; a legacy study keeps every value it always had.
+    if _symmetric(plan):
+        return _symmetric_score_contrast(data, endpoint, contrast, plan)
+    # The built-in rule of a study without a design or a conditioning block, as it
+    # always was: complete pairs, sign flips by prompt, McNemar for a binary outcome.
     left, right, prompts = _paired(data, endpoint, contrast, bounded=plan.design is not None)
     if left.size < 2:
         return {"available": False, "reason": "fewer than two complete paired scores"}
@@ -568,22 +571,92 @@ def _score_contrast(
                 else tost_paired(left - right, margin, alpha=plan.alpha, prompt_ids=prompts)
             )
         return out
-    pilot_path = data.run_dir.parent / "pilot" / f"{endpoint.card_id}--{endpoint.endpoint}.json"
-    if endpoint.equivalence == "tost" and endpoint.sesoi is not None and pilot_path.is_file():
-        pilot = _read_object(pilot_path).get("seed_pair_differences")
-        if isinstance(pilot, list) and pilot and one_prompt:
-            out["equivalence"] = {"available": False, "reason": ONE_PROMPT_REASON}
-        elif isinstance(pilot, list) and pilot:
-            margin = tost_margin(endpoint.sesoi, pilot)
-            out["equivalence"] = tost_paired(left - right, margin, prompt_ids=prompts)
-        else:
-            out["equivalence"] = {"available": False, "reason": "pilot differences unavailable"}
-    elif endpoint.equivalence != "unavailable":
-        out["equivalence"] = {
-            "available": False,
-            "reason": "frozen SESOI and independent pilot differences are required",
+    return _pilot_equivalence(data, endpoint, out, left - right, prompts, one_prompt=one_prompt)
+
+
+def _replicate_check(
+    data: AnalysisData,
+    endpoint: EndpointPlan,
+    plan: StatisticalPlan,
+    hypothesis: HypothesisPlan,
+    comparisons: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """The negative control of one hypothesis: one check that its replicate arms agree.
+
+    Arms of one source that ran the same pipeline (two seeds of a control, two
+    quantum arms) must not differ by more than chance. For a paired outcome
+    the statistic is the largest gap between two such arms, and its null
+    distribution comes from relabelling the arms within a source within a
+    prompt (``stats.replicate_gap_test``). A test on pooled tokens has no
+    such statistic: its check is the smallest p-value of its pairs times the
+    number of pairs. Either way a hypothesis has one check and one p-value.
+
+    The gap of every pair is listed with the interval of its comparison row,
+    without a p-value, so a reader sees which arm it was.
+    """
+    indices = list(hypothesis.negative_controls)
+    if not indices:
+        return {"available": False, "reason": "the comparison has no replicate arms"}
+    source = plan.contrasts[hypothesis.contrast]
+    pairs = [plan.contrasts[index] for index in indices]
+    listed = [
+        {
+            "contrast": index,
+            "source": "quantum" if pair.a[0] in source.a else "control",
+            "arm_a": pair.a[0],
+            "arm_b": pair.b[0],
+            "gap": comparisons[index].get("effect")
+            if comparisons[index].get("available")
+            else None,
+            "ci_lower": comparisons[index].get("ci_lower"),
+            "ci_upper": comparisons[index].get("ci_upper"),
         }
-    return out
+        for index, pair in zip(indices, pairs, strict=True)
+    ]
+    if hypothesis.test != PAIRED_TEST:
+        rows = [comparisons[index] for index in indices]
+        p_values = [
+            float(row["p_value"])
+            for row in rows
+            if row.get("available") and row.get("p_value") is not None
+        ]
+        if len(p_values) != len(rows):
+            return {
+                "available": False,
+                "reason": "a pair of replicate arms could not be compared",
+                "pairs": listed,
+            }
+        permutations = [row["n_permutations"] for row in rows if "n_permutations" in row]
+        return {
+            "available": True,
+            "kind": "smallest_pair_p",
+            "statistic": max(float(row["effect"]) for row in rows),
+            "p_value": min(1.0, len(rows) * min(p_values)),
+            "n_pairs": len(rows),
+            **({"n_permutations": min(permutations)} if permutations else {}),
+            "pairs": listed,
+        }
+    groups = replicate_groups([(pair.a[0], pair.b[0]) for pair in pairs])
+    arms = [arm for group in groups for arm in group]
+    matrix, prompts = _set_matrix(data, endpoint, arms, bounded=True)
+    columns = [[arms.index(arm) for arm in group] for group in groups]
+    try:
+        result = replicate_gap_test(
+            matrix, prompts, columns, n_permutations=plan.permutations, seed=plan.random_seed
+        )
+    except ValueError as error:
+        return {"available": False, "reason": str(error), "pairs": listed}
+    return {
+        "available": True,
+        "kind": "largest_gap",
+        "statistic": result["statistic"],
+        "p_value": result["p_value"],
+        "n_pairs": len(pairs),
+        "n_prompts": result["n_prompts"],
+        "n_permutations": result["n_permutations"],
+        "arrangements_per_prompt": result["arrangements_per_prompt"],
+        "pairs": listed,
+    }
 
 
 def _per_arm_block(
@@ -772,6 +845,7 @@ def _told_actual_block(
             n_permutations=plan.permutations,
             seed=plan.random_seed,
             ci=LEGACY_CI if level is None else level,
+            label_permutation=_symmetric(plan),
         )
         for index, contrast in enumerate(plan.contrasts)
         if contrast.kind == "source"
@@ -825,10 +899,7 @@ def _raw_reference_table(data: AnalysisData) -> Table | None:
     Present only for a run with tokens under the frozen or sliding reference.
     It reports; nothing is left out because of it.
     """
-    pooled: dict[str, list[Tier0Record]] = defaultdict(list)
-    for by_arm in data.tier0.values():
-        for arm, records in by_arm.items():
-            pooled[arm].extend(records)
+    pooled = _pooled(data)
     block = data.conditioning or {}
     fingerprints = block.get("fingerprints")
     window = block.get("window_draws")
@@ -843,16 +914,13 @@ def _topk_coverage_table(data: AnalysisData) -> Table | None:
     """Per-arm share of sampled tokens inside the run's returned top-k (no fixed 20)."""
     if data.top_logprobs is None or not data.tier0:
         return None
-    pooled: dict[str, list[Tier0Record]] = defaultdict(list)
-    for by_arm in data.tier0.values():
-        for arm, records in by_arm.items():
-            pooled[arm].extend(records)
+    pooled = _pooled(data)
     depth = data.top_logprobs
     return {
         "schema_version": 1,
         "endpoint": "tier0_topk_coverage",
         "precision": 6,
-        "available": any(pooled.values()),
+        "available": any(len(records) for records in pooled.values()),
         "top_logprobs": depth,
         "tier0_source": data.tier0_source,
         "label": (
@@ -893,7 +961,7 @@ def _generations_present(data: AnalysisData) -> dict[str, dict[str, int]]:
     (``INDEPENDENT_STREAM_CARDS``): thinning is part of the test, not missing data.
     """
     return {
-        card: {arm: len({record.sample_ref for record in records}) for arm, records in arms.items()}
+        card: {arm: table.sample_count() for arm, table in arms.items()}
         for card, arms in data.tier0.items()
     }
 
@@ -910,14 +978,8 @@ def _generations_bracketed(data: AnalysisData) -> dict[str, dict[str, int]]:
     """
     return {
         card: {
-            arm: len(
-                {
-                    record.sample_ref
-                    for record in records
-                    if record.cdf_lo is not None and record.cdf_hi is not None
-                }
-            )
-            for arm, records in arms.items()
+            arm: table.sample_count(table.present("cdf_lo") & table.present("cdf_hi"))
+            for arm, table in arms.items()
         }
         for card, arms in data.tier0.items()
     }
@@ -956,19 +1018,32 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
                     **result,
                 }
             )
+        checks = (
+            {
+                str(hypothesis.contrast): _replicate_check(
+                    data, endpoint, plan, hypothesis, comparisons
+                )
+                for hypothesis in plan.design.hypotheses
+                if (hypothesis.card_id, hypothesis.endpoint)
+                == (endpoint.card_id, endpoint.endpoint)
+            }
+            if plan.design is not None
+            else {}
+        )
         special: dict[str, Any] | None
         if endpoint.card_id == "stream_deviation_windows":
-            records = [
-                record
-                for values in _tier0_for(data, endpoint.card_id).values()
-                for record in values
-            ]
             special = stream_deviation_table(
-                records,
+                # Every arm's tokens in one table, with the four fields the bins read.
+                TokenTable.concat(
+                    list(_tier0_for(data, endpoint.card_id).values()), SECOND_BIN_COLUMNS
+                ),
                 n_permutations=plan.permutations,
                 seed=plan.random_seed,
                 tier0_source=data.tier0_source,  # type: ignore[arg-type]
                 envelope_level=_interval_level(plan),
+                # The tokens outside every session are not a session. A study
+                # without a design block keeps the entry it always had.
+                sessions_only=designed,
             )
         elif designed and endpoint.endpoint in PIT_ARM_CHECKS:
             # One check per arm, on that arm's own stream. A study without a design block
@@ -990,12 +1065,9 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
                 else {"available": False, "reason": "no engine-log PIT residuals"}
             )
         elif endpoint.test in {"ks_uniform", "anderson_darling_uniform"}:
-            residuals = [
-                value
-                for records in _tier0_for(data, endpoint.card_id).values()
-                for value in pit_residuals(records, plan.random_seed)
-            ]
-            if residuals:
+            streams = _tier0_for(data, endpoint.card_id)
+            residuals = _residuals(streams, list(streams), plan.random_seed)
+            if residuals.size:
                 special = {
                     "available": True,
                     **(
@@ -1055,6 +1127,8 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
             "comparisons": comparisons,
             "controls": [item for item in comparisons if item["kind"] == "seed_vs_seed"],
             "epsilon_curve": [item for item in comparisons if item["kind"] == "epsilon"],
+            # One check for each hypothesis on this outcome, keyed by its source contrast.
+            **({"replicate_checks": checks} if checks else {}),
             "special": special,
             **(
                 {
@@ -1093,17 +1167,21 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
     choice = choice_entropy_table(data.tier0)
     if choice is not None:
         tables[CHOICE_ENTROPY_TABLE] = choice
-    # Only a run started under the interleaved schedule has one.
+    # Only a run that records a schedule version has one.
     times = schedule_report.build(data.run_dir)
     if times is not None:
         tables[schedule_report.SCHEDULE_TABLE] = times
-    # Freezes (spec 7.5, R51): described per arm, and the headline results
-    # repeated with the frozen samples set aside. The tables above keep them.
-    freezes = freeze_report.build(data.run_dir)
-    if freezes is not None:
-        tables[freeze_report.FREEZE_TABLE] = freezes
-        tables[freeze_report.FREEZE_SENSITIVITY_TABLE] = _without_frozen(
-            data, plan, freeze_report.frozen_refs(data.run_dir)
+    # The fallback rule (audit D-06): what it did per arm and by reply length,
+    # and the headline results again without every reply that holds a fallback
+    # token. Only a study whose pre-registration states the rule has them, so
+    # the tables of a study without a design and a conditioning block are unchanged.
+    if plan.design is not None or data.conditioning is not None:
+        tables[fallback_report.FALLBACK_TABLE] = fallback_report.build(data.run_dir)
+        tables[fallback_report.FALLBACK_SENSITIVITY_TABLE] = _without(
+            data,
+            plan,
+            fallback_report.kept_refs(data.run_dir),
+            fallback_report.FALLBACK_SENSITIVITY_TABLE,
         )
 
     if data.questionnaires:
@@ -1118,7 +1196,7 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
 
 
 def _set_aside(data: AnalysisData, refs: AbstractSet[str]) -> AnalysisData:
-    """``data`` without the samples in ``refs`` (the records are shared, the lists are new)."""
+    """``data`` without the samples in ``refs``; a table that holds none of them is shared."""
     return replace(
         data,
         scores={
@@ -1129,41 +1207,65 @@ def _set_aside(data: AnalysisData, refs: AbstractSet[str]) -> AnalysisData:
             for card, arms in data.scores.items()
         },
         tier0={
-            card: {
-                arm: [rec for rec in records if rec.sample_ref not in refs]
-                for arm, records in arms.items()
-            }
+            card: {arm: table.without(refs) for arm, table in arms.items()}
             for card, arms in data.tier0.items()
         },
     )
 
 
-def _without_frozen(data: AnalysisData, plan: StatisticalPlan, frozen: set[str]) -> Table:
-    """The primary endpoints' contrasts again, without the samples that were frozen.
+#: Why an outcome over several replies has no row in a table that sets replies aside.
+GROUP_VALUE_REASON = (
+    "the outcome is one value computed over several replies of a prompt when the run was "
+    "made; it cannot be computed again without the replies that are set aside among them"
+)
 
-    A sensitivity result (R51): it sets the frozen samples aside here only and
-    excludes nothing from the main analysis. Its p-values are each contrast's
-    own, before any correction, and no verdict is read from them.
+
+def _without(data: AnalysisData, plan: StatisticalPlan, refs: set[str], name: str) -> Table:
+    """The primary endpoints' contrasts again, without the samples in ``refs``.
+
+    A sensitivity result, named ``name``: without the samples that were
+    frozen (R51), or without the replies that hold a fallback token (audit
+    D-06). It sets the samples aside here only and excludes nothing from the
+    main analysis. Its p-values are each contrast's own, before any
+    correction, and no verdict is read from them.
+
+    An outcome that the group phase computed over several replies
+    (``AnalysisData.group_fields``) is left out (audit R-14). Its value sits on
+    the row of the group's first reply and was computed with every reply of
+    the group, set aside or not: dropping rows by reference would keep a value
+    that includes a reply that is set aside, and would drop a whole group
+    whose first reply happened to be one. The analysis never scores again, so
+    such an outcome is listed as unavailable with the reason, and
+    ``group_outcomes_left_out`` names it.
     """
     table: Table = {
         "schema_version": 1,
-        "endpoint": freeze_report.FREEZE_SENSITIVITY_TABLE,
+        "endpoint": name,
         "precision": 6,
         "available": True,
-        "n_set_aside": len(frozen),
+        "n_set_aside": len(refs),
         "corrected": False,
+        "group_outcomes_left_out": [],
         "endpoints": [],
     }
-    if not frozen:
+    if not refs:
         return table
-    kept = _set_aside(data, frozen)
+    kept = _set_aside(data, refs)
     rows: list[dict[str, Any]] = []
     for endpoint in plan.endpoints:
         if endpoint.role != "primary":
             continue
+        outcome = f"{endpoint.card_id}--{endpoint.endpoint}"
+        over_replies = _field(endpoint.card_id, endpoint.endpoint) in data.group_fields.get(
+            endpoint.card_id, frozenset()
+        )
+        if over_replies:
+            table["group_outcomes_left_out"].append(outcome)
         comparisons: list[dict[str, Any]] = []
         for index, contrast in enumerate(plan.contrasts):
-            if endpoint.card_id.startswith("tier0_"):
+            if over_replies:
+                result = {"available": False, "reason": GROUP_VALUE_REASON}
+            elif endpoint.card_id.startswith("tier0_"):
                 result = _tier0_contrast(kept, endpoint, contrast, plan)
             else:
                 result = _score_contrast(kept, endpoint, contrast, plan)
@@ -1179,7 +1281,7 @@ def _without_frozen(data: AnalysisData, plan: StatisticalPlan, frozen: set[str])
             )
         rows.append(
             {
-                "name": f"{endpoint.card_id}--{endpoint.endpoint}",
+                "name": outcome,
                 "card_id": endpoint.card_id,
                 "endpoint": endpoint.endpoint,
                 "comparisons": comparisons,
@@ -1256,12 +1358,14 @@ def _legacy_corrections(tables: dict[str, Table], plan: StatisticalPlan) -> None
 
 
 __all__ = [
+    "GROUP_SCORER",
+    "GROUP_SUMMARY_FILE",
     "JUDGED_ENDPOINTS",
+    "JUDGE_SCORE_FIELD",
     "AnalysisData",
     "exclude_tainted",
     "excluded_refs",
     "execute",
     "load_data",
-    "paired_values",
     "tainted_refs",
 ]

@@ -41,6 +41,73 @@ deployment can therefore establish `sampling_deterministic`; a separately config
 serialized deployment may establish `serialized_replay`. The preregistration and results
 must state the tier achieved at run time rather than promising `load_invariant` in advance.
 
+## The amplifier's reference, and why a study pins it
+
+Every token's uniform number is `u = Φ((M − μ) / (σ / √n))`: `M` is the mean of
+the `n` bytes drawn for the token, and `μ` and `σ` are the mean and the
+standard deviation of one byte under the null hypothesis that the bytes are
+uniform. For a byte, which takes the 256 values 0 to 255, these are 127.5 and
+`√((256² − 1) / 12)` = 73.90027063549903.
+
+Until December 2026 qr-sampler's default for `σ` was `255 / √12` = 73.612, the
+value of a continuous uniform number between 0 and 255. It is 0.39% too small.
+Every `z` was therefore 0.39% too large, and `u` fell slightly too often near
+0 and 1: on AES-conditioned bytes, which are uniform, the standard deviation
+of `z` measured 1.004 on the box. The error was the same in every arm, so a
+comparison between arms was not biased by it. But a one-sample test of
+uniformity on the published `u` values would reject at about two million
+tokens, for the quantum arm and for the controls alike.
+
+What the harness does about it:
+
+- A study **with a conditioning block** sends `qr_population_std:
+  73.90027063549903` on every arm that samples through qr-sampler, the
+  conditioned arms, the raw arms and the in-engine arms alike
+  (`models/envelope.py`, `UNIFORM_BYTE_STD`). The engine's default then
+  decides it for no arm, whatever version the engine is. An epsilon arm is
+  bent by ε of the standard error this value gives, so its `u` is exactly
+  `Φ(z + ε)`.
+- A study **without the block** sends no such key and keeps its bytes. Its
+  epsilon arm is bent with 73.612 (`LEGACY_BYTE_STD`), as when it was
+  registered. Run today, such a study is sampled with the engine's corrected
+  default: its `u` values are uniform where the registered ones were not
+  quite, and its epsilon arm is bent by 0.996 ε. The archived runs are not
+  affected. A new study always has the block.
+- The engine writes the `μ` and the standard error it used into every token's
+  log row (`ref_mean`, `ref_se`), so `u` can be recomputed from the row, and
+  a reader can see which `σ` a run was sampled with.
+
+## The token log is a contract of two programs
+
+The token records of a run (`tier0.jsonl.zst`) are built from files qr-sampler
+writes, one per reply. The harness reads them in `tier0/acquire.py` and
+qr-sampler writes them in `logging/token_log.py`; the two change in different
+repositories. Three rules keep a change on one side from becoming wrong data
+on the other:
+
+1. **The log names its layout.** Its first line is a header with
+   `log_version`, the sampler's version and the entropy source the engine
+   routed the request to. The reader requires a layout it knows
+   (`SUPPORTED_LOG_VERSIONS`) and refuses any other, the layout without a
+   header included. A refused log taints its one sample (`stateless_row`);
+   readiness refuses the engine before a run gets that far.
+2. **The log is compared with the request.** The header's entropy source must
+   be the `qr_entropy_source_type` the request sent, and every token of the
+   reply must have been drawn from `qr_sample_count` bytes. A log that says
+   otherwise taints the sample: it was not sampled as the study registers.
+3. **A name says what the field holds.** `timestamp_ns` is the wall-clock time
+   a token's sampling began (a log of layout 1 held a counter of the machine
+   under that name). The entropy source is in the header, once, because it is
+   a fact of the request; `is_fallback` on each record says whether that token
+   got it. `choice_entropy` is the entropy of the distribution the token was
+   drawn from, after truncation.
+
+Two properties of the log itself, both qr-sampler's to keep: a log can hold a
+row or two more than the reply has tokens (the engine samples past the token
+that ends the reply and discards the result; the reader keeps the reply's),
+and a request that the engine preempts or freezes and adds again continues
+its file.
+
 ## What the operator must set
 
 The operator—not the browser—owns the serving envelope. To claim more than

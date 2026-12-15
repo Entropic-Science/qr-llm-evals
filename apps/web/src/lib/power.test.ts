@@ -2,29 +2,41 @@ import type { SampleSize } from "@qr-evals/contracts";
 import fixture from "../../../../packages/contracts/fixtures/power.json";
 import {
   EQUIVALENCE_SIDE_POWER, MARGIN_CAP_FRACTION, MARGIN_FLOOR_FRACTION, MARGINAL_POWER, MIN_COMPLETENESS, POWER, PRECISION,
-  REFERENCE_EFFECT, controlFloor, equivalenceFloor, kNeeded, mdeStandardized, nFloor, powerAt, promptsNeeded, rate, sdBound, z,
-  type Level, type RateArgs,
+  REFERENCE_EFFECT, arrangements, controlFloor, equivalenceFloor, kNeeded, labellings, mdeStandardized, nFloor, powerAt, promptsNeeded,
+  rate, sdBound, z, type Level, type RateArgs,
 } from "./power";
 
-/** The designed Study 1 probe: 30 prompts, k = 24 of 20..30, three told cells, three seeds, nine seed-pair tests. */
+/**
+ * A judged outcome of one quantum arm against three seeded runs whose told cells share a seed (a study without
+ * a conditioning block): 30 prompts, k = 24 of 20..30, three told cells, three checks of replicate arms over
+ * the three seeds (six relabellings of a prompt).
+ */
 const PROBE: RateArgs = {
   level: "sample", range: [0, 1], margin: 0.05, n: 30, dataset_items: 30, k: 24, told_cells: 3, pooled_seeds: 3,
-  alpha: 0.05, m: 3, m_e: 1, m_control: 9, k_default: 20, k_max: 30,
+  alpha: 0.05, m: 3, m_e: 1, m_control: 3, k_default: 20, k_max: 30, arrangements: 6,
 };
 
+type Args = Record<string, number | string | number[] | undefined>;
+const optional = (value: Args[string]) => (value === undefined ? undefined : value as number);
+
 /** The mirror of one backend function, called with a fixture row's named arguments. */
-const FUNCTIONS: Record<string, (args: Record<string, number | string>) => number | null> = {
+const FUNCTIONS: Record<string, (args: Args) => number | null> = {
   z: (a) => z(a.p as number),
-  n_floor: (a) => nFloor(a.alpha as number, a.m as number),
-  control_floor: (a) => controlFloor(a.alpha as number, a.m_control as number),
+  n_floor: (a) => nFloor(a.alpha as number, a.m as number, optional(a.labellings)),
+  control_floor: (a) => controlFloor(a.alpha as number, a.m_control as number, optional(a.arrangements)),
+  labellings: (a) => labellings(a.quantum_arms as number, a.controls as number),
+  arrangements: (a) => arrangements(a.group_sizes as number[]),
   mde_standardized: (a) => mdeStandardized(a.n as number, a.alpha as number, a.m as number),
-  sd_bound: (a) => sdBound(a.lo as number, a.hi as number, a.level as Level, a.k as number, a.told_cells as number, a.pooled_seeds as number),
+  sd_bound: (a) => sdBound(
+    a.lo as number, a.hi as number, a.level as Level, a.k as number, a.told_cells as number, a.pooled_seeds as number,
+    optional(a.quantum_arms), optional(a.control_told_cells),
+  ),
   power_at: (a) => powerAt(a.effect as number, a.sd as number, a.n as number, a.alpha as number, a.m as number),
   prompts_needed: (a) => promptsNeeded(a.effect_over_sd as number, a.alpha as number, a.m as number),
   equivalence_floor: (a) => equivalenceFloor(a.sd as number, a.n as number, a.alpha as number, a.m_e as number),
   k_needed: (a) => kNeeded(
     a.lo as number, a.hi as number, a.margin as number, a.n as number, a.told_cells as number, a.pooled_seeds as number,
-    a.alpha as number, a.m as number, a.k_from as number, a.k_to as number,
+    a.alpha as number, a.m as number, a.k_from as number, a.k_to as number, optional(a.quantum_arms), optional(a.control_told_cells),
   ),
 };
 
@@ -75,16 +87,30 @@ describe("power: parity with cards/power.py", () => {
     for (const p of [0, 1, -0.1, 1.5, Number.NaN]) expect(() => z(p)).toThrow(RangeError);
   });
 
-  it("nFloor", () => {
-    expect(fixture.n_floor.length).toBeGreaterThan(0);
-    for (const { args, value } of fixture.n_floor) expect(nFloor(args.alpha, args.m), JSON.stringify(args)).toBe(value);
+  it("labellings and arrangements: the relabellings of one prompt", () => {
+    expect(fixture.labellings.length).toBeGreaterThan(0);
+    for (const { args, value } of fixture.labellings) expect(labellings(args.quantum_arms, args.controls), JSON.stringify(args)).toBe(value);
+    expect(fixture.arrangements.length).toBeGreaterThan(0);
+    for (const { args, value } of fixture.arrangements) expect(arrangements(args.group_sizes), JSON.stringify(args)).toBe(value);
+    // Three and three arms: 20 ways to call three of six arms quantum, 36 ways to relabel within the sources.
+    expect([labellings(3, 3), arrangements([3, 3]), labellings(1, 1), arrangements([1, 1])]).toEqual([20, 36, 2, 1]);
   });
 
-  it("controlFloor: one prompt above the exact bound of the seed-pair family", () => {
+  it("nFloor", () => {
+    expect(fixture.n_floor.length).toBeGreaterThan(0);
+    for (const { args, value } of fixture.n_floor) expect(nFloor(args.alpha, args.m, args.labellings), JSON.stringify(args)).toBe(value);
+    // With one arm on each side it is the floor of the sign flip, as it always was.
+    for (const alpha of [0.05, 0.01, 0.005]) for (const m of [1, 3, 8, 16, 32, 100]) {
+      expect(nFloor(alpha, m), `${alpha}/${m}`).toBe(Math.floor(1 + Math.log2(m / alpha)) + 1);
+    }
+  });
+
+  it("controlFloor: one prompt above the exact bound of the family of checks", () => {
     expect(fixture.control_floor.length).toBeGreaterThan(0);
     for (const { args, value } of fixture.control_floor) {
-      expect(controlFloor(args.alpha, args.m_control), JSON.stringify(args)).toBe(value);
-      expect(value).toBe(nFloor(args.alpha, args.m_control) + 1);
+      expect(controlFloor(args.alpha, args.m_control, args.arrangements), JSON.stringify(args)).toBe(value);
+      // Two relabellings of a prompt (two seeds, one quantum arm) are the floor of the sign flip plus one.
+      if (args.arrangements === 2) expect(value).toBe(nFloor(args.alpha, args.m_control) + 1);
     }
   });
 
@@ -94,7 +120,10 @@ describe("power: parity with cards/power.py", () => {
     expect(values.some((value) => value !== null)).toBe(true);
     for (const { args, value } of fixture.k_needed) {
       expect(
-        kNeeded(args.lo, args.hi, args.margin, args.n, args.told_cells, args.pooled_seeds, args.alpha, args.m, args.k_from, args.k_to),
+        kNeeded(
+          args.lo, args.hi, args.margin, args.n, args.told_cells, args.pooled_seeds, args.alpha, args.m, args.k_from, args.k_to,
+          args.quantum_arms, args.control_told_cells,
+        ),
         JSON.stringify(args),
       ).toBe(value);
     }
@@ -108,7 +137,7 @@ describe("power: parity with cards/power.py", () => {
     for (const row of fixture.hand_derived) {
       const mirror = FUNCTIONS[row.function];
       expect(mirror, row.function).toBeDefined();
-      const got = mirror!(row.args as Record<string, number | string>);
+      const got = mirror!(row.args as Args);
       const what = `${row.function}(${JSON.stringify(row.args)})`;
       if ("tolerance" in row && typeof row.tolerance === "number") {
         expect(Math.abs((got as number) - row.value), `${what}: got ${got}, by hand ${row.value}`).toBeLessThanOrEqual(row.tolerance);
@@ -128,7 +157,10 @@ describe("power: parity with cards/power.py", () => {
   it("sdBound", () => {
     expect(fixture.sd_bound.length).toBeGreaterThan(0);
     for (const { args, value } of fixture.sd_bound) {
-      close(sdBound(args.lo, args.hi, args.level as Level, args.k, args.told_cells, args.pooled_seeds), value, JSON.stringify(args));
+      close(
+        sdBound(args.lo, args.hi, args.level as Level, args.k, args.told_cells, args.pooled_seeds, args.quantum_arms, args.control_told_cells),
+        value, JSON.stringify(args),
+      );
     }
   });
 
@@ -160,7 +192,7 @@ describe("power: parity with cards/power.py", () => {
   it("rate reproduces the worked example: at k = 24 all 30 prompts are sufficient for ±0.05", () => {
     const size = rate(PROBE);
     expect(size).toMatchObject({
-      rating: "sufficient", basis: "margin_worst_case", n_floor: 7, control_floor: 10, n_recommended: 30, reachable: true, k_recommended: 24,
+      rating: "sufficient", basis: "margin_worst_case", n_floor: 4, control_floor: 5, n_recommended: 30, reachable: true, k_recommended: 24,
     });
     expect(size.sd_bound).toBeCloseTo(1 / 12, 9);
     expect(size.mde_raw).toBeCloseTo(0.0492, 4);
@@ -179,6 +211,16 @@ describe("power: parity with cards/power.py", () => {
     expect(sdBound(0, 1, "sample", 10, 1, 3)).toBeCloseTo(0.5 * Math.sqrt((1 + 1 / 3) / 10), 12);
   });
 
+  it("counts the told cells alike on both sides where the told cell is part of a control's seed", () => {
+    // A study with a conditioning block: every told cell of a seeded run is a draw of its own.
+    expect(sdBound(0, 1, "sample", 20, 3, 3, 1, 3)).toBeCloseTo(0.5 * Math.sqrt(1 / 60 + 1 / 180), 12);
+    const size = rate({ ...PROBE, k: 20, control_told_cells: 3 });
+    expect(size).toMatchObject({ rating: "sufficient", reachable: true, k_recommended: 20 });
+    // Three quantum arms against three controls: (range / 2) * sqrt(1 / (k * told * q) + 1 / (k * told * c)).
+    expect(sdBound(0, 1, "sample", 10, 3, 3, 3, 3)).toBeCloseTo(0.5 * Math.sqrt(1 / 90 + 1 / 90), 12);
+    expect(rate({ ...PROBE, k: 20, control_told_cells: 3, quantum_arms: 3, arrangements: 36 })).toMatchObject({ n_floor: 2, control_floor: 4, rating: "sufficient" });
+  });
+
   it("refuses an effect too small to plan for, as the backend does", () => {
     expect(() => promptsNeeded(1e-160, 0.05, 3)).toThrow(/too small to plan for/);
     expect(promptsNeeded(1e-3, 0.05, 3)).toBe(10_469_115);
@@ -189,7 +231,7 @@ describe("power: what a rating may say", () => {
   const levels: Level[] = ["sample", "prompt_group"];
   const ranges: (readonly [number, number] | null)[] = [null, [0, 1], [-1, 1]];
   const margins = [null, 0.02, 0.05, 0.2];
-  const sizes = [0, 1, 6, 7, 30, 300, 5000];
+  const sizes = [0, 1, 3, 4, 30, 300, 5000];
 
   it("never returns sufficient without both a range and a margin", () => {
     let rated = 0;
@@ -211,27 +253,27 @@ describe("power: what a rating may say", () => {
     for (const range of ranges) for (const margin of margins) for (const n of sizes) {
       const size = rate({ ...PROBE, level: "token_stream", range, margin, n, k: null, told_cells: 1, k_default: null, k_max: null });
       expect(size).toEqual({
-        n, n_floor: 7, control_floor: null, mde_standardized: null, sd_bound: null, mde_raw: null, power_at_margin: null,
+        n, n_floor: 4, control_floor: null, mde_standardized: null, sd_bound: null, mde_raw: null, power_at_margin: null,
         equivalence_floor: null, n_recommended: null, reachable: null, k_recommended: null, rating: "unknown", basis: "no_closed_form",
       });
     }
   });
 
   it("rates anything below the floor insufficient, whatever the margin", () => {
-    const size = rate({ ...PROBE, margin: 0.1, n: 6 });
-    expect(size.n_floor).toBe(7);
+    const size = rate({ ...PROBE, margin: 0.1, n: 3 });
+    expect(size.n_floor).toBe(4);
     expect(size.rating).toBe("insufficient");
   });
 
-  it("rates anything below the control floor insufficient and never recommends it", () => {
-    // Seven to nine prompts can reach significance, but no seed pair among nine could fail its control.
+  it("reports the control floor and caps no rating with it", () => {
+    // Decision matrix version 3: the check of replicate arms decides no verdict. Two relabellings of a prompt
+    // in a family of nine ask for ten prompts, and seven to nine are rated on their power alone.
     for (const n of [7, 8, 9]) {
-      const size = rate({ ...PROBE, margin: 0.1, n, k: 30 });
-      expect(size).toMatchObject({ n_floor: 7, control_floor: 10, rating: "insufficient" });
-      expect(size.n_recommended).toBeGreaterThanOrEqual(10);
+      const size = rate({ ...PROBE, margin: 1.0, n, k: 30, m_control: 9, arrangements: 2 });
+      expect(size).toMatchObject({ n_floor: 4, control_floor: 10, rating: "sufficient", n_recommended: 4 });
     }
-    expect(rate({ ...PROBE, margin: 0.1, n: 10, k: 30 })).toMatchObject({ rating: "sufficient", n_recommended: 10 });
-    // A draft without a seed pair has no control floor.
+    // A draft without replicate arms has no check and no floor for one.
     expect(rate({ ...PROBE, m_control: 0 }).control_floor).toBeNull();
+    expect(rate({ ...PROBE, pooled_seeds: 1, arrangements: 1 }).control_floor).toBeNull();
   });
 });

@@ -22,6 +22,7 @@ from typing import Any, Final
 
 import httpx
 
+from qr_llm_evals.cards.result_checks import COMPLETED_FINISH_REASONS
 from qr_llm_evals.client.openai_client import Completion, OpenAIClient, UpstreamError
 from qr_llm_evals.models.envelope import TOP_LOGPROBS, SampleContext, build_request_body
 from qr_llm_evals.models.schema import Arm, Conditioning, ModelRef
@@ -90,7 +91,12 @@ def request_id(arm_id: str, *parts: str | int) -> str:
 
 
 class EngineProbe:
-    """Sends prepared bodies to the shared vLLM and classifies the answer."""
+    """Sends prepared bodies to the shared vLLM and classifies the answer.
+
+    Nothing here holds a probe back: several probes of a quantum arm share the
+    entropy server's cards, as the replies of a run do. The API makes no
+    check beside a run that generates (``api/routes/readiness.py``).
+    """
 
     def __init__(
         self,
@@ -160,6 +166,9 @@ class EngineProbe:
         body = self.body(
             arm, ctx, request_id=request_id, extra_xargs=extra_xargs, conditioning=conditioning
         )
+        return self._send(body, request_id)
+
+    def _send(self, body: dict[str, Any], request_id: str) -> ProbeResult:
         try:
             completion = self._client.generate(body)
         except UpstreamError as err:
@@ -177,7 +186,7 @@ class EngineProbe:
                 accepted=False,
                 reason=f"engine unreachable: {type(err).__name__}: {err}",
             )
-        if completion.cancelled or completion.finish_reason not in {"stop", "length"}:
+        if completion.cancelled or completion.finish_reason not in COMPLETED_FINISH_REASONS:
             return ProbeResult(
                 request_id=request_id,
                 accepted=False,

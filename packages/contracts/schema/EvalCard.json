@@ -125,6 +125,7 @@
             }
           ],
           "default": null,
+          "description": "Must be 0 for an LLM judge. A judge model the eval names itself is called at it; the study's shared judge is sent a temperature only when the study sets one.",
           "title": "Temperature"
         },
         "rubric": {

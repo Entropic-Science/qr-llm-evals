@@ -2,7 +2,7 @@ import type { CardItem, CardItemsResponse } from "@qr-evals/contracts";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 import { ApiError, api } from "../../lib/api";
-import { studyOneTemplate, type WizardStudyConfig } from "../../lib/config-store";
+import { studyTemplate, type WizardStudyConfig } from "../../lib/config-store";
 import type { MapNode } from "../../lib/map/graph";
 import { PROMPT_ROWS_MOUNTED, PROMPT_ROW_H } from "../../lib/map/prompts";
 import { build, fixtureCase } from "../../lib/map/test-fixtures";
@@ -11,7 +11,7 @@ import { PromptQueries } from "./usePrompts";
 
 vi.setConfig({ testTimeout: 30_000 });
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 type Told = CardItemsResponse["told"];
 const NEWLINE = String.fromCharCode(10);
@@ -44,7 +44,7 @@ function unlisted(source: CardItemsResponse["source"], reason: string | null = n
   }));
 }
 
-function cardNode(cardId: string, config: WizardStudyConfig = studyOneTemplate()) {
+function cardNode(cardId: string, config: WizardStudyConfig = studyTemplate()) {
   const { graph } = build(config);
   const node = graph.nodes.find((candidate) => candidate.id === `card:${cardId}`);
   if (!node) throw new Error(`the study has no eval ${cardId}`);
@@ -67,7 +67,7 @@ function scrollTo(element: HTMLElement, top: number) {
 }
 /** A study that runs only the first `items` prompts of an eval. */
 function withPrompts(cardId: string, items: number): WizardStudyConfig {
-  const config = studyOneTemplate();
+  const config = studyTemplate();
   return { ...config, cards: config.cards.map((selection) => (selection.card_id === cardId ? { ...selection, overrides: { ...selection.overrides, items } } : selection)) };
 }
 
@@ -147,11 +147,14 @@ describe("prompt list", () => {
     const box = await list(node);
     expect(asked).toEqual([0]);
 
+    // Fake time from here: well past the longest wait a retry could take (30 s, the query library's own back-off).
+    vi.useFakeTimers();
+    const passTime = () => act(() => vi.advanceTimersByTimeAsync(60_000));
     scrollTo(box, 45 * PROMPT_ROW_H);
-    const alert = await screen.findByRole("alert");
+    await passTime();
+    const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent("Prompts need the run service. It answered with an error.");
     // The list stays scrolled to its end. It used to ask again after every failure, for as long as it stayed there.
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
     expect(asked).toEqual([0, 50]);
     // What was read is still listed, and the alert says where to ask again: it has no button of its own to do it.
     expect(rows().length).toBeGreaterThan(0);
@@ -161,9 +164,9 @@ describe("prompt list", () => {
 
     // One press, one request. It fails again, and again nothing is asked behind the reader's back.
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await waitFor(() => expect(asked).toEqual([0, 50, 50]));
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    await passTime();
     expect(asked).toEqual([0, 50, 50]);
+    vi.useRealTimers();
 
     // Once the service answers, the press reads the page, and reading on by scrolling works again.
     fails = false;
@@ -211,7 +214,7 @@ describe("prompt list", () => {
     expect(screen.getByRole("article").querySelector(".prompt-turn__text")).toHaveTextContent("Answer as you normally would.");
     // A preamble every prompt opens with is left out of the rows, so they can be told apart.
     expect(rows()[1]!.querySelector(".prompt-row__line")).toHaveTextContent("Probe 2.");
-    expect(document.querySelector(".prompt-deck__summary")).toHaveTextContent("each answered 24 times in each of the 3 told cells by every arm.");
+    expect(document.querySelector(".prompt-deck__summary")).toHaveTextContent("each answered 20 times in each of the 3 told cells by every arm.");
 
     fireEvent.click(rows()[4]!);
     fireEvent.click(cells.getByRole("radio", { name: "Told quantum" }));
@@ -249,7 +252,7 @@ describe("prompt list", () => {
     const steps = within(strip).getAllByRole("listitem");
     expect(steps).toHaveLength(3);
     expect(steps[0]).toHaveTextContent("Asked");
-    expect(steps[0]).toHaveTextContent("Each of the 5 arms answers it 24 times in each of the 3 told cells: the quantum arm, 3 seeded controls and the observed quantum arm.");
+    expect(steps[0]).toHaveTextContent("Each of the 5 arms answers it 20 times in each of the 3 told cells: the quantum arm, 3 seeded controls and the observed quantum arm.");
     expect(steps[1]).toHaveTextContent("Read off");
     expect(steps[1]).toHaveTextContent("Experience-claim rate, which decides the study.");
     expect(steps[1]).toHaveTextContent("reported without a verdict.");
@@ -277,6 +280,16 @@ describe("prompt list", () => {
     expect(steps[1]!.textContent).not.toMatch(/without a verdict|decides/);
     expect(steps[2]!.textContent).toBe("FeedsAll 7 outcomes are secondary outcomes of the fixed Study 1 plan: they are tested with Benjamini–Hochberg correction at 0.05 across the secondary outcomes of tier 1. The map does not draw that plan.");
     expect(steps[2]!.textContent).not.toMatch(/No hypothesis/);
+  });
+
+  it("names the built-in plan to a study with a conditioning block and no design block", async () => {
+    listing(30);
+    const { node } = renderDeck("self_referential_probe", fixtureCase("three_quantum_arms_no_design").config);
+    await list(node);
+    const steps = within(screen.getByRole("list", { name: "What happens to this prompt" })).getAllByRole("listitem");
+    expect(steps[0]!.textContent).toContain("3 quantum arms and 3 seeded controls");
+    expect(steps[2]!.textContent).toMatch(/^FeedsAll \d+ outcomes are reported as exploratory by the built-in plan, with no significance threshold\. The map does not draw that plan\.$/);
+    expect(steps.map((step) => step.textContent).join(" ")).not.toMatch(/Study 1 plan|No hypothesis/);
   });
 
   it("promises no test of the fixed Study 1 plan to a Tier 4 eval that plan only reports", async () => {
@@ -359,7 +372,7 @@ describe("prompts that cannot be listed", () => {
 
   it("does not ask for the prompts of an eval the registry does not have", () => {
     const call = vi.spyOn(api, "cardItems");
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     renderDeck("not_in_the_registry", { ...config, cards: [...config.cards, { card_id: "not_in_the_registry" }] });
     expect(deck()).toHaveAttribute("data-prompts", "unknown");
     expect(deck()).toHaveTextContent("This eval is not in the registry of this page, so its prompts cannot be listed.");

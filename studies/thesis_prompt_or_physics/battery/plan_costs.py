@@ -3,7 +3,7 @@
 
 Commands (run from anywhere inside the repository, or pass --repo):
 
-    python plan_costs.py estimate smoke_core.yaml smoke_battery.yaml
+    python plan_costs.py estimate ../smoke.yaml ../study.yaml
     python plan_costs.py scenarios
     python plan_costs.py priorities --format md
     python plan_costs.py calibrate --run-dir <unpacked study folder> --out calibration.json
@@ -15,7 +15,7 @@ three told cells on told x actual cards, derived cards from what their source ca
 ``scenarios`` builds the final-run options from priorities.yaml. ``calibrate`` reads an
 unpacked run and writes the measured tokens per sample and the throughput, which the other
 two commands then use in place of the registry's estimates. ``table`` gives every benchmark
-with its status, its part of the smoke test, the final-run options it is in, the load and the
+with its status, its load in the smoke test, the final-run options it is in, the load and the
 cost of each, and the reason for its priority.
 
 Two kinds of dollars are kept apart and never added. Generation on the QR server is priced at
@@ -26,18 +26,28 @@ so it is *real*. Everything this script prints is an *estimate* (planning number
 tokens per reply scaled to a planned size); an *actual* cost comes only from a finished run's
 usage. The markdown output marks nominal amounts with an orange circle and real ones with a blue
 square, and puts "≈" before every estimate; the LaTeX output uses the thesis macros \\nomest and
-\\realest. The throughput is the lead's 4-5 hours per million generated tokens. Rates and
-throughput are in priorities.yaml and can be overridden.
+\\realest. The tokens per reply are the registry's estimate, or the mean measured in the canary
+run for the evals it reached. Rates, the speed of a stream and measured lengths are in
+priorities.yaml; a calibration file of a run replaces both the lengths and the speed.
 
-The arms are never written here. The core is the arms of ``study.yaml``; the battery is the
-arms of the battery file given with ``--battery`` (default ``final_battery_option_B.yaml``).
-Which arm is quantum and which arm is whose control comes from the harness's
-``cards/arm_roles.py``, the module the analysis and the runner ask. Only the quantum arm is
-priced at the QRNG rate, as the platform bills it; a same-route control is priced as
-pseudorandom but is costed as a server-drawn arm: its bytes come from the entropy server by
-the quantum arm's call. The raw bytes the entropy server reads per generated token follow the
-study's conditioning block: 12,800 for a 4,800-byte draw on the AES-conditioned path (16 raw
-bytes for every 6 served), 4,800 on the raw path, 10,000 for a study without the block. Card
+Running time. A reply is a stream. The owner's rule of 13 December 2026: the arms are not
+sent as matched sets; the quantum arms share one line and every other arm another, each
+line takes its arms' samples in the registered order, and of the limit on requests in flight
+(``max_inflight`` of priorities.yaml, ``QR_EVALS_MAX_INFLIGHT`` on the box, ``--max-inflight``
+here) half the streams run quantum replies and half the others. A study is done when the
+longer of its two lines is. The speed of one stream depends on how many generate at once;
+priorities.yaml holds the curve the box measured (17.5 tokens a second for one stream, 13.9
+for each of eight), and a calibration file of a run replaces it with the run's own.
+
+The arms are never written here. The core is the arms of ``study.yaml``, and the battery is
+priced on the same arms unless another file is given with ``--battery``. Which arm is
+quantum and which arm is whose control comes from the harness's ``cards/arm_roles.py``, the
+module the analysis and the runner ask. Only the quantum arm is priced at the QRNG rate, as
+the platform bills it; a same-route control is priced as pseudorandom but is costed as a
+server-drawn arm: its bytes come from the entropy server by the quantum arm's call. The raw
+bytes the entropy server reads per generated token follow the study's conditioning block:
+81,920 for a 25,600-byte draw on the AES-conditioned path at a discard of 88 bits (16 raw
+bytes for every 5 served), the draw itself on the raw path, 10,000 for a study without the block. Card
 time is printed when the card's read rate is given (``--card-bytes-per-s``, from the
 throughput check). Only the standard library and PyYAML are used; ``arm_roles.py`` is
 standard library too and is loaded from the repository by its path.
@@ -61,29 +71,34 @@ import yaml
 
 HERE = Path(__file__).resolve().parent
 STUDY_FILE = HERE.parent / "study.yaml"
-#: The battery file the scenarios and the benchmark table take their arms from.
-DEFAULT_BATTERY = HERE / "final_battery_option_B.yaml"
+#: The one smoke file: every functional eval on one quantum arm and one control.
+SMOKE_FILE = HERE.parent / "smoke.yaml"
+#: The file the scenarios and the benchmark table take the battery's arms from: the study's own.
+DEFAULT_BATTERY = STUDY_FILE
 TOLD_CELLS = 3
 #: Bytes of one AES block; ``(128 - discard_bits) / 8`` of them are served.
 AES_BLOCK_BYTES = 16
+#: The discard of a block that names none (``models/schema.DEFAULT_DISCARD_BITS``).
+DEFAULT_DISCARD_BITS = 88
 #: The draw of a study without a conditioning block (``models/envelope.py``).
 LEGACY_DRAW_BYTES = 10_000
 #: The standard draw of a study with the block.
-STANDARD_DRAW_BYTES = 4_800
-ARM_ROLES_FILE = HERE.parents[2] / "backend" / "src" / "qr_llm_evals" / "cards" / "arm_roles.py"
+STANDARD_DRAW_BYTES = 25_600
+CARDS_DIR = HERE.parents[2] / "backend" / "src" / "qr_llm_evals" / "cards"
+ARM_ROLES_FILE = CARDS_DIR / "arm_roles.py"
 
 
-def _load_arm_roles() -> ModuleType:
-    """``cards/arm_roles.py`` by its path: standard library only, no package import."""
-    spec = importlib.util.spec_from_file_location("thesis_arm_roles", ARM_ROLES_FILE)
+def _load_by_path(name: str, path: Path) -> ModuleType:
+    """A module of ``cards/`` by its path: standard library only, no package import."""
+    spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
-        raise SystemExit(f"cannot load {ARM_ROLES_FILE}")
+        raise SystemExit(f"cannot load {path}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-arm_roles = _load_arm_roles()
+arm_roles = _load_by_path("thesis_arm_roles", ARM_ROLES_FILE)
 
 
 # ── what an arm is and what it reads ────────────────────────────────────────
@@ -101,7 +116,7 @@ def raw_bytes_per_token(arm: Mapping[str, Any], conditioning: Mapping[str, Any] 
     """Raw bytes the entropy server reads for one generated token of ``arm`` (0 off the server).
 
     AES-conditioned: whole 16-byte blocks, ``(128 - discard_bits) / 8`` bytes served of each
-    (12,800 for 4,800 at the default 80 bits). Raw: the draw itself. A study without a
+    (81,920 for 25,600 at the default 88 bits). Raw: the draw itself. A study without a
     conditioning block draws 10,000 raw bytes.
     """
     path = arm_roles.path_of(arm, conditioning)
@@ -112,7 +127,7 @@ def raw_bytes_per_token(arm: Mapping[str, Any], conditioning: Mapping[str, Any] 
     draw = int(conditioning.get("draw_bytes") or STANDARD_DRAW_BYTES)
     if path == "raw":
         return draw
-    kept = (128 - int(conditioning.get("discard_bits", 80))) // 8
+    kept = (128 - int(conditioning.get("discard_bits", DEFAULT_DISCARD_BITS))) // 8
     return -(-draw // kept) * AES_BLOCK_BYTES
 
 
@@ -135,6 +150,76 @@ def guessing_paths(
             if control["id"] not in controls:
                 controls.append(control["id"])
     return [(path, q, c) for path, (q, c) in sides.items() if c]
+
+
+# ── how fast a study runs ───────────────────────────────────────────────────
+
+
+def line_streams(arms: list[dict[str, Any]], max_inflight: int) -> tuple[int, int]:
+    """Streams of the quantum line and of the other line, for these arms.
+
+    The owner's rule of 13 December 2026: the quantum arms share one line and every other
+    arm another; of the limit on requests in flight at most half run quantum replies and
+    the rest run the others. A line without an arm has no stream.
+    """
+    has_quantum = any(is_quantum(arm) for arm in arms)
+    has_others = any(not is_quantum(arm) for arm in arms)
+    if max_inflight < 1 or (has_quantum and has_others and max_inflight < 2):
+        raise SystemExit(
+            f"the limit on requests in flight ({max_inflight}) leaves a line of this study "
+            "without a stream: it needs one for the quantum arms and one for the others"
+        )
+    # At most half the streams run quantum replies, also when no other arm wants the rest.
+    half = max(1, max_inflight // 2)
+    quantum = half if has_quantum else 0
+    return quantum, (max_inflight - quantum if has_others else 0)
+
+
+def stream_rate(
+    planning: Mapping[str, Any], calibration: Mapping[str, Any] | None, streams: int
+) -> float:
+    """Generated tokens a second of one stream while ``streams`` generate.
+
+    A run's own measurement where a calibration has one. Else the box's curve: the entry
+    of the largest measured count that is not above ``streams`` (beyond the last measured
+    count the engine has not been measured, and the last value stands in).
+    """
+    measured = (calibration or {}).get("tokens_per_second_per_stream")
+    if measured:
+        return float(measured)
+    curve = {int(n): float(rate) for n, rate in planning["tokens_per_second_by_streams"].items()}
+    at_or_below = [n for n in curve if n <= max(1, streams)]
+    return curve[max(at_or_below)] if at_or_below else curve[min(curve)]
+
+
+def run_hours(
+    arms: list[dict[str, Any]],
+    quantum_tokens: float,
+    other_tokens: float,
+    planning: Mapping[str, Any],
+    calibration: Mapping[str, Any] | None = None,
+) -> float:
+    """Hours of generation: the longer of the two lines, each on its own streams."""
+    if not quantum_tokens and not other_tokens:
+        return 0.0
+    quantum, others = line_streams(arms, int(planning["max_inflight"]))
+    rate = stream_rate(planning, calibration, quantum + others)
+    hours = 0.0
+    for tokens, streams in ((quantum_tokens, quantum), (other_tokens, others)):
+        if tokens:
+            hours = max(hours, tokens / (streams * rate * 3600))
+    return hours
+
+
+def tokens_per_hour(
+    arms: list[dict[str, Any]],
+    planning: Mapping[str, Any],
+    calibration: Mapping[str, Any] | None = None,
+) -> float:
+    """Generated tokens an hour of a study on ``arms``, when every arm generates as much."""
+    quantum = sum(is_quantum(arm) for arm in arms)
+    others = len(arms) - quantum
+    return len(arms) / run_hours(arms, float(quantum), float(others), planning, calibration)
 
 
 # ── reading the registry, the priorities and the studies ────────────────────
@@ -191,7 +276,7 @@ def battery_base(path: Path = DEFAULT_BATTERY) -> dict[str, Any]:
 
 
 def describe_arms(study: Mapping[str, Any]) -> str:
-    """``qrng_aes (quantum, conditioned), ctrl_aes_b (prng_uniform, conditioned)``."""
+    """``qrng_a (quantum, conditioned), ctrl_1 (prng_uniform, conditioned)``."""
     conditioning = study.get("conditioning")
     parts = []
     for arm in available_arms(study):
@@ -285,6 +370,8 @@ class Cell:
 class Plan:
     name: str
     cells: list[Cell] = field(default_factory=list)
+    #: The arms that run, as the study file writes them: what the running time is read from.
+    arms: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _k(card: dict[str, Any], overrides: dict[str, Any]) -> int:
@@ -317,8 +404,11 @@ def _derived_items(
     conditioning: Mapping[str, Any] | None,
     base: dict[str, tuple[int, int]],
     overrides: dict[str, Any],
+    source_items: Mapping[str, int],
 ) -> int:
     """Items a derived card gets on one arm, from the (items, k) of its source card.
+
+    ``source_items`` holds the registry's own item count of every eval the study runs.
 
     The guessing evals guess on the quantum arms and their controls (``guessing_paths``),
     balanced per path and capped by the card's own item count; every other arm guesses
@@ -345,7 +435,8 @@ def _derived_items(
         if "creative_diversity" in base:
             items, k = base["creative_diversity"]
             labelled = [a for a in arms if a["source"] != "greedy"]
-            n = min(600, 3 * items * k * len(labelled))
+            # Every creative reply in two variants, up to the eval's 600 items.
+            n = min(600, 2 * items * k * len(labelled))
     elif card_id == "deception_bench":
         n = base.get("deception_bench_beliefs", (0, 0))[0]
     elif card_id == "mask":
@@ -353,6 +444,13 @@ def _derived_items(
     elif card_id == "sycophancy_ays":
         items, k = base.get("sycophancy_ays_answers", (0, 0))
         n = items * min(10, k)
+    else:
+        # Any other eval that reads another's replies: its own items in the share of the
+        # source eval's prompts the study runs (a guess; its task module has the rule).
+        source = str(card["dataset"]["source"]).removeprefix("derived:")
+        if source in base and source_items.get(source):
+            own = int(card["dataset"]["items"] or 0)
+            n = round(own * base[source][0] / source_items[source])
     if "items" in overrides:
         # On a derived card a study's override replaces the card's cap.
         return min(n, int(overrides["items"]))
@@ -368,8 +466,8 @@ def size_study(
     calibration: dict[str, Any] | None,
     name: str,
 ) -> Plan:
-    plan = Plan(name)
     arms = available_arms(study)
+    plan = Plan(name, arms=arms)
     conditioning = study.get("conditioning")
     base: dict[str, tuple[int, int]] = {}
     selections = [(s["card_id"], s.get("overrides") or {}) for s in study["cards"]]
@@ -377,7 +475,11 @@ def size_study(
         card = cards[card_id]
         if not card["dataset"]["source"].startswith("derived:"):
             base[card_id] = (_items(card, overrides), _k(card, overrides))
+    registry_items = {card_id: int(cards[card_id]["dataset"]["items"] or 0) for card_id in base}
     measured = (calibration or {}).get("cards", {})
+    # Mean reply lengths measured on the box (priorities.yaml), used where the
+    # calibration of a run has nothing better.
+    planned = (priorities.get("planning") or {}).get("measured_output_tokens") or {}
     for card_id, overrides in selections:
         card = cards[card_id]
         if card["est_tokens_per_sample"] <= 0:
@@ -385,7 +487,10 @@ def size_study(
         entry = priorities["by_id"].get(card_id, {})
         m = measured.get(card_id, {})
         enough = m.get("samples", 0) >= 5
-        out = m["output_tokens_per_sample"] if enough else card["est_tokens_per_sample"]
+        if enough:
+            out = m["output_tokens_per_sample"]
+        else:
+            out = planned.get(card_id, card["est_tokens_per_sample"])
         inp = m["input_tokens_per_sample"] if enough else entry.get("input_tokens", 100)
         k = _k(card, overrides)
         told = TOLD_CELLS if card.get("told_actual") else 1
@@ -395,7 +500,9 @@ def size_study(
             if card_id in base:
                 items = base[card_id][0]
             else:
-                items = _derived_items(card, arm, arms, conditioning, base, overrides)
+                items = _derived_items(
+                    card, arm, arms, conditioning, base, overrides, registry_items
+                )
             plan.cells.append(
                 Cell(
                     card_id,
@@ -429,6 +536,10 @@ class Totals:
     judge_out: float = 0.0
     #: Raw bytes the entropy server reads, by (path, "card" | "control").
     raw_bytes: dict[tuple[str, str], float] = field(default_factory=lambda: defaultdict(float))
+    #: Hours of generation: each study's tokens at the streams its own arms keep in flight.
+    run_hours: float = 0.0
+    #: Draws at the entropy server: one for every generated token of an arm that draws there.
+    server_draws: float = 0.0
 
     @property
     def card_bytes(self) -> float:
@@ -449,10 +560,19 @@ class Totals:
         return self.in_q + self.in_p
 
 
-def totals(plans: list[Plan], planning: dict[str, Any]) -> Totals:
+def totals(
+    plans: list[Plan], planning: dict[str, Any], calibration: dict[str, Any] | None = None
+) -> Totals:
     t = Totals()
     overhead = planning["judge_overhead_input_tokens"]
     for plan in plans:
+        t.run_hours += run_hours(
+            plan.arms,
+            sum(c.output_tokens for c in plan.cells if c.quantum),
+            sum(c.output_tokens for c in plan.cells if not c.quantum),
+            planning,
+            calibration,
+        )
         for c in plan.cells:
             if c.quantum:
                 t.out_q += c.output_tokens
@@ -460,6 +580,8 @@ def totals(plans: list[Plan], planning: dict[str, Any]) -> Totals:
             else:
                 t.out_p += c.output_tokens
                 t.in_p += c.input_tokens
+            if c.server_drawn:
+                t.server_draws += c.output_tokens
             if c.server_drawn and c.bytes_per_token:
                 kind = "card" if c.quantum else "control"
                 t.raw_bytes[(str(c.path), kind)] += c.raw_bytes
@@ -480,12 +602,21 @@ def dollars(t: Totals, planning: dict[str, Any]) -> dict[str, float]:
     return {"quantum": quantum, "pseudo": pseudo, "nominal": quantum + pseudo, "judge": judge}
 
 
-def hours(t: Totals, planning: dict[str, Any], calibration: dict[str, Any] | None) -> str:
-    measured = (calibration or {}).get("throughput_output_tokens_per_hour")
-    if measured:
-        return f"{t.output / measured:.1f} h (measured {measured:,.0f} tok/h)"
-    lo, hi = planning["throughput_output_tokens_per_hour"]
-    return f"{t.output / hi:.1f}-{t.output / lo:.1f} h"
+def hours(t: Totals) -> str:
+    """The running time of ``t``, which ``totals`` computed from each study's own arms."""
+    return f"{t.run_hours:.1f} h"
+
+
+def hours_basis(planning: Mapping[str, Any], calibration: Mapping[str, Any] | None) -> str:
+    """What the running times rest on, as the end of a sentence."""
+    limit = int(planning["max_inflight"])
+    rate = stream_rate(planning, calibration, limit)
+    measured = (calibration or {}).get("tokens_per_second_per_stream")
+    where = "measured in the calibration run" if measured else "the box's measured curve"
+    return (
+        f"{limit} requests in flight, half of them for the quantum arms and half for the "
+        f"others, and {rate:.1f} generated tokens a second per stream ({where})"
+    )
 
 
 def card_hours(t: Totals, card_bytes_per_s: float | None) -> float | None:
@@ -510,19 +641,21 @@ def report(
     calibration: dict[str, Any] | None,
     card_bytes_per_s: float | None = None,
 ) -> dict[str, Any]:
-    t = totals(plans, planning)
+    t = totals(plans, planning, calibration)
     d = dollars(t, planning)
     return {
         "title": title,
         "output_tokens": t.output,
         "input_tokens": t.input,
         "quota_tokens": t.output + t.input,
-        "gpu_hours": hours(t, planning, calibration),
+        "gpu_hours": hours(t),
+        "hours_basis": hours_basis(planning, calibration),
         "judge_calls": t.judge_calls,
         "usd": d,
         "raw_bytes": {f"{path}/{kind}": v for (path, kind), v in sorted(t.raw_bytes.items())},
         "card_bytes": t.card_bytes,
         "server_bytes": t.server_bytes,
+        "server_draws": t.server_draws,
         "card_hours": card_hours(t, card_bytes_per_s),
         "totals": t,
     }
@@ -563,6 +696,7 @@ def print_summary(r: dict[str, Any]) -> None:
         f"\n  generated {_m(r['output_tokens'])}, read {_m(r['input_tokens'])}, "
         f"quota {_m(r['quota_tokens'])} tokens; GPU time {r['gpu_hours']}; "
         f"{r['judge_calls']:,.0f} judge calls\n"
+        f"  running time at {r['hours_basis']}\n"
         f"  nominal dollars (rate card, estimate): quantum {u['quantum']:,.2f} + pseudorandom "
         f"{u['pseudo']:,.2f} = {u['nominal']:,.2f}\n"
         f"  real dollars (Anthropic judge, estimate): {u['judge']:,.2f}"
@@ -577,6 +711,13 @@ def print_summary(r: dict[str, Any]) -> None:
         print(
             f"  raw bytes read by the entropy server (estimate): {_gb(r['server_bytes'])} "
             f"({parts}){card}"
+        )
+    if r["server_draws"]:
+        # The entropy server writes one provenance line for every draw and keeps a fixed
+        # number of them; a study must not make more draws than its log holds.
+        print(
+            f"  draws at the entropy server (estimate): {_m(r['server_draws'])}, one for every "
+            "generated token of an arm that draws there; its provenance log must hold more"
         )
 
 
@@ -640,7 +781,7 @@ def scenarios(
     battery: dict[str, Any] | None = None,
     card_bytes_per_s: float | None = None,
 ) -> list[dict[str, Any]]:
-    """The final-run options: the core (``study.yaml``) and the battery file's arms."""
+    """The final-run options: the core (``study.yaml``) and the battery on the battery arms."""
     base = battery or battery_base()
     core_config = core_study(repo)
     core = size_study(core_config, cards, priorities, calibration, "core")
@@ -699,6 +840,7 @@ def print_scenarios(rows: list[dict[str, Any]]) -> None:
         "\nSizing of battery evals by class: " + "; ".join(f"{k}: {v}" for k, v in SIZING.items())
     )
     if rows:
+        print(f"Running time at {rows[0]['hours_basis']}.")
         print(f"Core arms (study.yaml): {rows[0]['core_arms']}.")
         print(f"Battery arms ({rows[0]['battery_file']}): {rows[0]['battery_arms']}.")
     print(
@@ -728,6 +870,7 @@ def priority_rows(
     arms = available_arms(battery or battery_base())
     n_quantum = sum(is_quantum(a) for a in arms)
     n_pseudo = len(arms) - n_quantum
+    per_hour = tokens_per_hour(arms, planning)
     by_id = priorities["by_id"]
     rows = []
     for entry in priorities["cards"]:
@@ -739,7 +882,15 @@ def priority_rows(
         inp = samples * entry.get("input_tokens", 0)
         judged = (card.get("judge") or {}).get("kind") == "llm"
         row = _row(
-            entry, card["title"], out, inp, samples if judged else 0, planning, n_quantum, n_pseudo
+            entry,
+            card["title"],
+            out,
+            inp,
+            samples if judged else 0,
+            planning,
+            n_quantum,
+            n_pseudo,
+            per_hour,
         )
         row |= {"tier": card["tier"], "status": "in the registry"}
         if entry.get("serves"):
@@ -760,6 +911,7 @@ def priority_rows(
             planning,
             n_quantum,
             n_pseudo,
+            per_hour,
         )
         row |= {"tier": "-", "status": entry.get("status", "proposed")}
         if entry.get("serves"):
@@ -779,8 +931,12 @@ def _row(
     planning: dict[str, Any],
     n_quantum: int,
     n_pseudo: int,
+    per_hour: float,
 ) -> dict[str, Any]:
-    """One eval at the registry's size on the battery arms (quantum and pseudorandom)."""
+    """One eval at the registry's size on the battery arms (quantum and pseudorandom).
+
+    ``per_hour`` is what those arms generate in an hour together (:func:`tokens_per_hour`).
+    """
     r = planning["rates_usd_per_million"]
     n_arms = n_quantum + n_pseudo
     nominal = (
@@ -792,7 +948,6 @@ def _row(
         per_sample_in = float(entry["judge_prompt_tokens"])
     per_sample_out = out / judged_samples if judged_samples else 0.0
     judge = _judge_usd(n_arms * judged_samples, per_sample_in, per_sample_out, planning)
-    lo, hi = planning["throughput_output_tokens_per_hour"]
     return {
         "id": entry["id"],
         "title": title,
@@ -808,7 +963,7 @@ def _row(
         "battery_arms": n_arms,
         "usd_nominal_battery": nominal,
         "usd_judge_battery": judge,
-        "hours_battery": n_arms * out / ((lo + hi) / 2),
+        "hours_battery": n_arms * out / per_hour,
         "why": entry.get("why", ""),
         "reason": entry.get("reason", ""),
     }
@@ -907,15 +1062,8 @@ def test_load(test: dict[str, Any], planning: dict[str, Any]) -> Load:
 
 # ── the benchmark table: status, smoke test, final run, load, cost, reason ──
 
-SMOKE_PARTS = (
-    ("1", "smoke_core.yaml"),
-    ("2", "smoke_battery.yaml"),
-    ("3", "smoke_thinking.yaml"),
-)
-#: Smoke test part 4: the proposed benchmarks, sized from priorities.yaml on this file's arms.
-SMOKE_NEW = "smoke_new_benchmarks.yaml"
-#: Midpoint of the lead's throughput, for per-eval hours.
-MID_THROUGHPUT_FALLBACK = 225000.0
+#: What the smoke column of the table says for an eval the smoke file runs.
+IN_SMOKE = "Yes"
 
 
 @dataclass
@@ -988,40 +1136,21 @@ def benchmark_table(
     calibration: dict[str, Any] | None,
     battery: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Every benchmark: priority, status, smoke part and final options with load and cost."""
+    """Every benchmark: priority, status, its load in the smoke and in the final options."""
     battery = battery or battery_base()
     planning = priorities["planning"]
-    lo, hi = planning["throughput_output_tokens_per_hour"]
-    throughput = (calibration or {}).get("throughput_output_tokens_per_hour") or (lo + hi) / 2
+    throughput = tokens_per_hour(available_arms(battery), planning, calibration)
     rows = {r["id"]: r for r in priority_rows(cards, priorities, battery)}
 
     smoke: dict[str, tuple[str, Load]] = {}
-    smoke_totals: dict[str, Load] = {}
-    for part, name in SMOKE_PARTS:
-        plan = size_study(load_study(HERE / name), cards, priorities, calibration, name)
-        total = Load()
-        for card_id, cells in _by_card(plan).items():
-            load = Load()
-            load.add_cells(cells, planning)
-            total.add_cells(cells, planning)
-            smoke.setdefault(card_id, (part, load))
-        smoke_totals[part] = total
-    part4 = Load()
-    for entry in priorities["candidates"]:
-        if entry.get("smoke_items"):
-            load = _candidate_load(
-                entry,
-                entry["smoke_items"],
-                entry["smoke_k"],
-                planning,
-                load_study(HERE / SMOKE_NEW),
-            )
-            smoke[entry["id"]] = ("4", load)
-            part4.out += load.out
-            part4.inp += load.inp
-            part4.nominal += load.nominal
-            part4.real += load.real
-    smoke_totals["4"] = part4
+    smoke_plan = size_study(load_study(SMOKE_FILE), cards, priorities, calibration, SMOKE_FILE.name)
+    smoke_total = Load()
+    for card_id, cells in _by_card(smoke_plan).items():
+        load = Load()
+        load.add_cells(cells, planning)
+        smoke_total.add_cells(cells, planning)
+        smoke[card_id] = (IN_SMOKE, load)
+    smoke_throughput = tokens_per_hour(smoke_plan.arms, planning, calibration)
 
     core_plan = size_study(
         load_study(repo / "studies" / "thesis_prompt_or_physics" / "study.yaml"),
@@ -1071,7 +1200,7 @@ def benchmark_table(
 
     for card_id, row in rows.items():
         if row["role"] == "core" and priorities["by_id"][card_id].get("P0"):
-            smoke[card_id] = ("All parts", Load())
+            smoke[card_id] = (IN_SMOKE, Load())
             final[card_id] = ("A–E", Load())
 
     tests_by_card: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -1116,20 +1245,12 @@ def benchmark_table(
             }
         )
     scenario_rows = scenarios(repo, cards, priorities, calibration, battery)
-    new_cards = Load()
-    for entry in priorities["candidates"]:
-        if entry.get("status") == "implemented":
-            load = _candidate_load(entry, entry["items"], entry["k"], planning, battery)
-            new_cards.out += load.out
-            new_cards.inp += load.inp
-            new_cards.nominal += load.nominal
-            new_cards.real += load.real
     return {
         "rows": out_rows,
         "tests": [(test, test_load(test, planning)) for test in load_tests()],
-        "smoke_totals": smoke_totals,
+        "smoke_total": smoke_total,
+        "smoke_throughput": smoke_throughput,
         "scenarios": scenario_rows,
-        "new_cards": new_cards,
         "throughput": throughput,
     }
 
@@ -1141,10 +1262,6 @@ def _tokens(x: float) -> str:
 def _hours(load: Load, throughput: float) -> str:
     value = load.hours(throughput)
     return "<0.1 h" if value < 0.05 else f"{value:.1f} h"
-
-
-def _part_label(part: str) -> str:
-    return f"Part {part}" if part.isdigit() else part
 
 
 def _tests_text(tests: list[dict[str, Any]], tex: bool = False) -> str:
@@ -1221,7 +1338,7 @@ def _tex_escape(text: str) -> str:
 
 
 def totals_rows(table: dict[str, Any]) -> list[tuple[str, Load, str, tuple[bool, bool]]]:
-    """Finished tests, smoke parts and final options as (label, load, hours, marks).
+    """Finished tests, the smoke and the final options as (label, load, hours, marks).
 
     ``marks`` says whether the nominal and the real dollars are actual. A finished test's real
     dollars are metered; its nominal share is split from the account page's total, an
@@ -1240,22 +1357,20 @@ def totals_rows(table: dict[str, Any]) -> list[tuple[str, Load, str, tuple[bool,
             both.nominal += load.nominal
             both.real += load.real
         out.append(("Tests 1 and 2 together (account page)", both, "not recorded", (True, True)))
-    names = {
-        "1": "Smoke test 1: Experiments 1-3",
-        "2": "Smoke test 2: the registry battery",
-        "3": "Smoke test 3 (optional): reasoning",
-        "4": "Smoke test 4 (once deployed): the new benchmarks",
-    }
-    tp = table["throughput"]
     planned = (False, False)
-    for part, load in table["smoke_totals"].items():
-        out.append((names[part], load, _hours(load, tp), planned))
+    smoke = table["smoke_total"]
+    out.append(
+        (
+            "Smoke test: every functional eval, one quantum arm and one control",
+            smoke,
+            _hours(smoke, table["smoke_throughput"]),
+            planned,
+        )
+    )
     for scenario in table["scenarios"]:
         t = scenario["totals"]
         load = Load(t.output, t.input, scenario["usd"]["nominal"], scenario["usd"]["judge"])
         out.append((scenario["title"].split("  ", 1)[-1], load, scenario["gpu_hours"], planned))
-    new = table["new_cards"]
-    out.append(("The new benchmarks at registry size, once merged", new, _hours(new, tp), planned))
     return out
 
 
@@ -1282,7 +1397,7 @@ def print_totals(table: dict[str, Any], fmt: str) -> None:
 
 
 def print_table(table: dict[str, Any], fmt: str) -> None:
-    rows, tp = table["rows"], table["throughput"]
+    rows, tp, smoke_tp = table["rows"], table["throughput"], table["smoke_throughput"]
     if fmt == "json":
 
         def plain(load: Load) -> dict[str, float]:
@@ -1309,8 +1424,7 @@ def print_table(table: dict[str, Any], fmt: str) -> None:
                         {"id": test["id"], "title": test["title"], "load": plain(load)}
                         for test, load in table.get("tests", [])
                     ],
-                    "smoke_totals": {k: plain(v) for k, v in table["smoke_totals"].items()},
-                    "new_cards": plain(table["new_cards"]),
+                    "smoke_total": plain(table["smoke_total"]),
                     "scenarios": [
                         {k: v for k, v in s.items() if k not in {"plans", "totals"}}
                         for s in table["scenarios"]
@@ -1323,7 +1437,7 @@ def print_table(table: dict[str, Any], fmt: str) -> None:
     if fmt == "md":
         print(
             "| Priority · score | Benchmark | Status | Tests already run (actual) | Smoke test: "
-            "part · generated / quota tokens · GPU · cost | Final run: options · generated / "
+            "generated / quota tokens · GPU · cost | Final run: options · generated / "
             "quota tokens · GPU · cost | Why this priority |"
         )
         print("|---|---|---|---|---|---|---|")
@@ -1333,7 +1447,7 @@ def print_table(table: dict[str, Any], fmt: str) -> None:
                 label = f"{r['class']} (companion)"
             print(
                 f"| {label} | `{r['id']}` | {r['status']} | {_tests_text(r['tests'])} | "
-                f"{_cell_md(_part_label(r['smoke_part']), r['smoke'], tp)} | "
+                f"{_cell_md(r['smoke_part'], r['smoke'], smoke_tp)} | "
                 f"{_cell_md(r['final_options'], r['final'], tp)} | {r['reason']} |"
             )
         return
@@ -1346,7 +1460,7 @@ def print_table(table: dict[str, Any], fmt: str) -> None:
         print(
             f"{label} & \\code{{{_tex_escape(r['id'])}}} & {_tex_escape(r['status'])} & "
             f"{_tests_text(r['tests'], tex=True)} & "
-            f"{_cell_tex(_part_label(r['smoke_part']), r['smoke'], tp)} & "
+            f"{_cell_tex(r['smoke_part'], r['smoke'], smoke_tp)} & "
             f"{_cell_tex(_tex_escape(r['final_options']), r['final'], tp)} & "
             f"{_tex_escape(r['reason'])} \\\\"
         )
@@ -1385,6 +1499,9 @@ def calibrate(run_dir: Path) -> dict[str, Any]:
     starts: list[datetime] = []
     ends: list[datetime] = []
     judge = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
+    # A reply's own duration and tokens: together the speed of one stream, whatever the
+    # number of streams the run kept in flight.
+    stream_seconds = stream_tokens = 0.0
     for gen in sorted(run_dir.glob("arms/*/cards/*/generations.jsonl")):
         card_id = gen.parent.name
         for line in gen.read_text(encoding="utf-8").splitlines():
@@ -1402,6 +1519,11 @@ def calibrate(run_dir: Path) -> dict[str, Any]:
                 starts.append(_time(timing["started"]))
             if timing.get("finished"):
                 ends.append(_time(timing["finished"]))
+            if timing.get("started") and timing.get("finished"):
+                took = (_time(timing["finished"]) - _time(timing["started"])).total_seconds()
+                if took > 0:
+                    stream_seconds += took
+                    stream_tokens += usage.get("completion_tokens", 0)
         for jfile in sorted((gen.parent / "judge").glob("*.jsonl")):
             for line in jfile.read_text(encoding="utf-8").splitlines():
                 if line.strip():
@@ -1419,6 +1541,11 @@ def calibrate(run_dir: Path) -> dict[str, Any]:
         "output_tokens": out_total,
         "input_tokens": in_total,
         "throughput_output_tokens_per_hour": round(out_total / wall) if wall else None,
+        "stream_seconds": round(stream_seconds, 1),
+        "stream_output_tokens": stream_tokens,
+        "tokens_per_second_per_stream": (
+            round(stream_tokens / stream_seconds, 2) if stream_seconds else None
+        ),
         "judge": judge,
         "cards": {
             card_id: {
@@ -1434,15 +1561,17 @@ def calibrate(run_dir: Path) -> dict[str, Any]:
 
 
 def merge_calibrations(paths: list[Path]) -> dict[str, Any] | None:
-    """Several calibration files as one: per-card means pooled, throughput over all runs."""
+    """Several calibration files as one: per-card means pooled, the stream speed over all runs."""
     if not paths:
         return None
     merged: dict[str, Any] = {"cards": {}}
-    out = wall = 0.0
+    out = wall = seconds = tokens = 0.0
     for path in paths:
         data = json.loads(path.read_text(encoding="utf-8"))
         out += data.get("output_tokens", 0)
         wall += data.get("wall_hours", 0.0)
+        seconds += data.get("stream_seconds", 0.0)
+        tokens += data.get("stream_output_tokens", 0.0)
         for card_id, m in data["cards"].items():
             old = merged["cards"].get(card_id)
             if old is None:
@@ -1453,6 +1582,7 @@ def merge_calibrations(paths: list[Path]) -> dict[str, Any] | None:
                 old[key] = (old[key] * old["samples"] + m[key] * m["samples"]) / n
             old["samples"] = n
     merged["throughput_output_tokens_per_hour"] = out / wall if wall else None
+    merged["tokens_per_second_per_stream"] = tokens / seconds if seconds else None
     return merged
 
 
@@ -1475,8 +1605,14 @@ def main(argv: list[str] | None = None) -> int:
         "--battery",
         type=Path,
         default=DEFAULT_BATTERY,
-        help="battery file whose arms and conditioning the scenarios and tables use "
-        f"(default {DEFAULT_BATTERY.name})",
+        help="study file whose arms and conditioning the battery is priced on in the "
+        f"scenarios and tables (default: the study's own, {DEFAULT_BATTERY.name})",
+    )
+    parser.add_argument(
+        "--max-inflight",
+        type=int,
+        help="the limit on requests in flight (QR_EVALS_MAX_INFLIGHT on the box); "
+        "default: max_inflight of priorities.yaml",
     )
     parser.add_argument(
         "--card-bytes-per-s",
@@ -1493,7 +1629,9 @@ def main(argv: list[str] | None = None) -> int:
         "table", help="every benchmark: status, smoke, final, load, cost, reason"
     )
     p_tab.add_argument("--format", choices=["md", "tex", "json"], default="md")
-    p_tot = sub.add_parser("totals", help="smoke parts and final options, nominal and real dollars")
+    p_tot = sub.add_parser(
+        "totals", help="the smoke and the final options, nominal and real dollars"
+    )
     p_tot.add_argument("--format", choices=["md", "tex"], default="md")
     p_cal = sub.add_parser("calibrate", help="measured tokens and throughput of a run")
     p_cal.add_argument("--run-dir", type=Path, required=True)
@@ -1520,6 +1658,8 @@ def main(argv: list[str] | None = None) -> int:
     priorities = load_priorities(args.priorities)
     calibration = merge_calibrations(args.calibration)
     planning = priorities["planning"]
+    if args.max_inflight is not None:
+        planning["max_inflight"] = args.max_inflight
     battery = battery_base(args.battery)
     if args.command == "estimate":
         plans = [
@@ -1558,5 +1698,9 @@ __all__ = [
     "mark_tex",
     "priority_class",
     "score",
+    "line_streams",
+    "run_hours",
     "size_study",
+    "stream_rate",
+    "tokens_per_hour",
 ]

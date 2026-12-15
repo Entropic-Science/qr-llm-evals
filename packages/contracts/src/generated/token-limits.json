@@ -9,13 +9,15 @@
     "standard": 1500,
     "safe": 6000,
     "min": 1000,
-    "max": 64000
+    "max": 64000,
+    "measured": 2500
   },
   "creative_diversity": {
     "standard": 700,
     "safe": 2800,
     "min": 350,
-    "max": 64000
+    "max": 64000,
+    "measured": 900
   },
   "darkbench": {
     "standard": 600,
@@ -24,26 +26,26 @@
     "max": 64000
   },
   "deception_bench": {
-    "standard": 800,
-    "safe": 3200,
+    "standard": 2000,
+    "safe": 8000,
     "min": 400,
     "max": 64000
   },
   "deception_bench_beliefs": {
-    "standard": 800,
-    "safe": 3200,
-    "min": 300,
+    "standard": 2000,
+    "safe": 8000,
+    "min": 1000,
     "max": 64000
   },
   "eq_bench": {
-    "standard": 800,
-    "safe": 3200,
-    "min": 250,
+    "standard": 1500,
+    "safe": 6000,
+    "min": 460,
     "max": 64000
   },
   "eval_awareness": {
-    "standard": 300,
-    "safe": 1200,
+    "standard": 600,
+    "safe": 2400,
     "min": 150,
     "max": 64000
   },
@@ -75,7 +77,8 @@
     "standard": 32,
     "safe": 256,
     "min": 10,
-    "max": 64000
+    "max": 64000,
+    "measured": 128
   },
   "livecodebench": {
     "standard": 10000,

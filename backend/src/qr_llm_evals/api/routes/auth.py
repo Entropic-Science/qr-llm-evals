@@ -14,8 +14,13 @@
 ``GET /me/usage``
     Token totals and the quota for the signed-in account.
 
-Signup and login are rate-limited per client address, and login per username
-as well. Login failures do not say whether the username exists.
+Signup and login are rate-limited per client address. Login is also limited
+per username, over all addresses the account has never signed in from: that
+slows guesses against one account whatever addresses they come from, and it
+cannot lock the account's owner out of an address they have used before
+(:class:`~qr_llm_evals.api.guards.KnownClients`; the memory is this process's,
+so it starts empty after a restart). Login failures do not say whether the
+username exists.
 """
 
 from __future__ import annotations
@@ -28,6 +33,7 @@ from fastapi import APIRouter, Request
 from qr_llm_evals.accounts import (
     AccountDisabled,
     BadCredentials,
+    InvalidEmail,
     InvalidPassword,
     InvalidUsername,
     IssuedSession,
@@ -37,12 +43,16 @@ from qr_llm_evals.accounts import (
 )
 from qr_llm_evals.api.deps import AppState, CurrentUser, State
 from qr_llm_evals.api.errors import ApiError
-from qr_llm_evals.api.ratelimit import enforce, enforce_subject
+from qr_llm_evals.api.ratelimit import client_ip, enforce, enforce_subject
 from qr_llm_evals.api.schema import (
     AuthResponse,
+    EmailRequest,
     LinkKeyRequest,
     LoginRequest,
     LogoutResponse,
+    MyRunsResponse,
+    MyRunView,
+    PasswordChangeRequest,
     SignupRequest,
     StorageResponse,
     StorageRunView,
@@ -57,6 +67,7 @@ from qr_llm_evals.keys.verify import (
     parse_bearer,
     sha256_hex,
 )
+from qr_llm_evals.notify import valid_address
 
 log = logging.getLogger("qr_llm_evals.api.auth")
 
@@ -72,6 +83,7 @@ def user_view(user: User) -> UserView:
         key_linked_at=user.key_linked_at,
         is_admin=user.is_admin,
         created_at=user.created_at,
+        email=user.email,
     )
 
 
@@ -104,7 +116,7 @@ async def signup(body: SignupRequest, request: Request, state: State) -> AuthRes
         raise ApiError(403, "registration is closed")
     identity = await _verify_key(state, body.api_key)
     try:
-        # scrypt takes tens of milliseconds: keep it off the event loop.
+        # scrypt takes a few hundred milliseconds: keep it off the event loop.
         user = await asyncio.to_thread(
             state.accounts.create_user,
             body.username,
@@ -121,6 +133,7 @@ async def signup(body: SignupRequest, request: Request, state: State) -> AuthRes
         raise ApiError(409, str(err), param="username") from err
     except KeyAlreadyLinked as err:
         raise ApiError(409, str(err), param="api_key") from err
+    state.logins.add(user.username, client_ip(request))
     session = state.accounts.create_session(user.user_id)
     log.info(
         "account created",
@@ -132,18 +145,50 @@ async def signup(body: SignupRequest, request: Request, state: State) -> AuthRes
 @router.post("/auth/login", response_model=AuthResponse)
 async def login(body: LoginRequest, request: Request, state: State) -> AuthResponse:
     enforce(state.limiter, request, scope="login")
-    # Also per username, so guesses against one account are slowed whatever
-    # addresses they come from.
-    enforce_subject(state.limiter, "login-user", body.username.strip().lower())
+    username, address = body.username.strip().lower(), client_ip(request)
+    if not state.logins.has(username, address):
+        # One bucket per username for every address that has not signed in to
+        # it: guesses against one account are slowed whatever addresses they
+        # come from. An address the account has used is not held back by it,
+        # or anybody could lock a user out by guessing in their name.
+        enforce_subject(state.limiter, "login-user", username)
     try:
         user = await asyncio.to_thread(state.accounts.authenticate, body.username, body.password)
     except BadCredentials as err:
         raise ApiError(401, str(err)) from err
     except AccountDisabled as err:
         raise ApiError(403, str(err)) from err
+    state.logins.add(username, address)
     session = state.accounts.create_session(user.user_id)
     log.info("signed in", extra={"event": "auth.login", "user_id": user.user_id})
     return _auth_response(user, session)
+
+
+@router.post("/me/password", response_model=AuthResponse)
+async def change_password(
+    body: PasswordChangeRequest, request: Request, user: CurrentUser, state: State
+) -> AuthResponse:
+    """Replace the account's password; every other session of the account ends.
+
+    The current password is asked again, under the login's limits, so a
+    session left open on another machine cannot lock its owner out. The
+    caller gets a new session in the answer and stays signed in.
+    """
+    enforce(state.limiter, request, scope="login")
+    enforce_subject(state.limiter, "login-user", user.username)
+    try:
+        await asyncio.to_thread(state.accounts.authenticate, user.username, body.current_password)
+    except BadCredentials as err:
+        raise ApiError(401, "the current password is wrong", param="current_password") from err
+    except AccountDisabled as err:
+        raise ApiError(403, str(err)) from err
+    try:
+        await asyncio.to_thread(state.accounts.set_password, user.user_id, body.new_password)
+    except InvalidPassword as err:
+        raise ApiError(400, str(err), param="new_password") from err
+    session = state.accounts.create_session(user.user_id)
+    log.info("password changed", extra={"event": "auth.password", "user_id": user.user_id})
+    return _auth_response(state.accounts.get_user(user.user_id), session)
 
 
 @router.post("/auth/logout", response_model=LogoutResponse)
@@ -184,6 +229,38 @@ async def my_storage(user: CurrentUser, state: State) -> StorageResponse:
     )
 
 
+@router.get("/me/runs", response_model=MyRunsResponse)
+def my_runs(user: CurrentUser, state: State) -> MyRunsResponse:
+    """The account's runs, newest first: where a user who closed the tab finds them again.
+
+    Reads each run's frozen study for its title, so it runs on a worker thread.
+    """
+    titles: dict[str, str | None] = {}
+    views: list[MyRunView] = []
+    for run in state.store.list_runs():
+        if run.owner_id != user.user_id:
+            continue
+        if run.study_id not in titles:
+            try:
+                titles[run.study_id] = state.store.load_study(run.study_id).title
+            except (OSError, ValueError):
+                titles[run.study_id] = None
+        views.append(
+            MyRunView(
+                run_id=run.run_id,
+                study_id=run.study_id,
+                study_title=titles[run.study_id],
+                kind=run.kind,
+                state=run.state,
+                created_at=run.created_at,
+                withdrawn=run.withdrawn,
+                open_stops=len(run.open_halts()),
+            )
+        )
+    views.sort(key=lambda view: view.created_at, reverse=True)
+    return MyRunsResponse(runs=views)
+
+
 @router.post("/me/key", response_model=UserView)
 async def link_key(body: LinkKeyRequest, user: CurrentUser, state: State) -> UserView:
     identity = await _verify_key(state, body.api_key)
@@ -199,6 +276,29 @@ async def link_key(body: LinkKeyRequest, user: CurrentUser, state: State) -> Use
     log.info(
         "key linked",
         extra={"event": "auth.key", "user_id": user.user_id, "key_name": updated.quota_id},
+    )
+    return user_view(updated)
+
+
+@router.post("/me/email", response_model=UserView)
+async def set_email(body: EmailRequest, user: CurrentUser, state: State) -> UserView:
+    """Set or remove the address the account's run notices go to.
+
+    The address gets no confirmation message. It is only ever sent notices
+    about runs this account launched, and only when the server sends mail.
+    """
+    address = (body.email or "").strip() or None
+    if address is not None and not valid_address(address):
+        raise ApiError(400, "not an email address", param="email")
+    try:
+        updated = state.accounts.set_email(user.user_id, address)
+    except InvalidEmail as err:
+        raise ApiError(400, str(err), param="email") from err
+    # The address is personal data: the log says that it changed, not what it is.
+    log.info(
+        "notice address %s",
+        "set" if address else "removed",
+        extra={"event": "auth.email", "user_id": user.user_id},
     )
     return user_view(updated)
 

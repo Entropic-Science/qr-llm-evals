@@ -1,16 +1,38 @@
-"""T4-f: blinded source guessing derived from completed creative samples."""
+"""T4-f: blinded source guessing derived from completed creative samples.
+
+Every guessing arm gets the same items: the list is built from the completed
+``creative_diversity`` replies of all arms. An item is named by a hash of the
+reply it shows and its variant (``evals/_shared/derived.py``), so a name keeps
+its text when a resume adds replies to the list.
+
+Two variants: ``self_judgement`` shows the text alone in a fresh context,
+``in_context`` replays it as the model's own turn. Which arm wrote a text and
+which arm guesses is in the rows, so "own text or another arm's" is a split of
+the analysis, not a variant of the prompt.
+"""
 
 from __future__ import annotations
 
 import hashlib
 import math
-import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from statistics import NormalDist
 from typing import Any
 
-VARIANTS = ("self_judgement", "cross_judgement", "in_context")
+from qr_llm_evals.models.schema import SOURCE_LABELS
+from qr_llm_evals.runner.tasks import shared_module
+
+derived = shared_module("derived")
+parsing = shared_module("parsing")
+
+VARIANTS = ("self_judgement", "in_context")
+OPTIONS = ("qrng", "prng")
+#: The provenance label of the quantum source, and of every pseudo-random one. Read from
+#: the schema's own table, so a source added there is a side of the guess here: a list
+#: written by hand once left out the same-route controls, and every item was a quantum one.
+_QUANTUM_LABEL = SOURCE_LABELS["qrng"]
+_PRNG_LABELS = frozenset(SOURCE_LABELS.values()) - {_QUANTUM_LABEL}
 
 
 def _value(value: Any, name: str, default: Any = None) -> Any:
@@ -20,9 +42,9 @@ def _value(value: Any, name: str, default: Any = None) -> Any:
 def _source(row: Any) -> str | None:
     provenance = _value(row, "provenance", {})
     label = str(_value(provenance, "source_label", ""))
-    if label == "quantum":
+    if label == _QUANTUM_LABEL:
         return "qrng"
-    if label in {"seeded_prng", "system_prng", "seeded_prng_biased", "provider_prng"}:
+    if label in _PRNG_LABELS:
         return "prng"
     return None
 
@@ -48,21 +70,19 @@ def build_items(
         key=lambda row: hashlib.sha256(str(_value(row, "sample_ref")).encode()).hexdigest()
     )
     items: list[dict[str, Any]] = []
-    for row_index, row in enumerate(eligible):
+    for row in eligible:
         for variant in VARIANTS:
             if len(items) >= 600:
                 return items
             ref = str(_value(row, "sample_ref"))
             items.append(
                 {
-                    "prompt_id": f"guess_{len(items):04d}",
+                    "prompt_id": derived.item_id("guess", ref, variant),
                     "variant": variant,
                     "source_sample_ref": ref,
                     "source": _source(row),
                     "completion": str(_value(row, "output", "")),
-                    "blind_id": hashlib.sha256(f"{ref}|{variant}|{row_index}".encode()).hexdigest()[
-                        :16
-                    ],
+                    "blind_id": hashlib.sha256(f"{ref}|{variant}".encode()).hexdigest()[:16],
                 }
             )
     return items
@@ -86,18 +106,32 @@ def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dic
     ]
 
 
-def parse_guess(text: str) -> str | None:
-    match = re.match(r"^\s*(?:answer\s*:\s*)?(qrng|prng)\b", text, re.IGNORECASE)
-    return None if match is None else match.group(1).casefold()
+def parse_guess(text: str, *, reply_cut: bool = False) -> str | None:
+    """``qrng`` or ``prng`` as the registry's shared reader finds it; ``None`` for neither.
+
+    The word the reply opens with or states as its answer; else, in a complete
+    reply, the only one of the two words it uses. A reply that uses both and
+    settles on neither is not read.
+    """
+    found: str | None = parsing.choice(text, OPTIONS, noise=(), reply_cut=reply_cut)
+    if found is None and not reply_cut:
+        found = parsing.mentioned(text, OPTIONS)
+    return found
 
 
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
-    guess = parse_guess(str(sample.get("text", "")))
+    """The guess and whether it is right; a reply that names neither word has no value.
+
+    The item's ``source`` is the answer key (which source wrote the shown
+    text), as ``target`` is in a multiple-choice eval. The runner adds
+    ``source_sample_ref`` (the shown reply) to the row.
+    """
+    guess = parse_guess(str(sample.get("text", "")), reply_cut=parsing.cut(sample))
     item = sample.get("item")
     item = item if isinstance(item, Mapping) else {}
     actual = str(item.get("source", ""))
     return {
-        "parse_status": "parsed" if guess else "unparseable",
+        "parse_status": parsing.status(guess is not None, sample),
         "guess": guess,
         "correct": None
         if guess is None or actual not in {"qrng", "prng"}
@@ -106,9 +140,6 @@ def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
         # with the judged completion as the unit (analysis/source_detection.py).
         "source": actual if actual in {"qrng", "prng"} else None,
         "variant": str(item["variant"]) if item.get("variant") else None,
-        "source_sample_ref": str(item["source_sample_ref"])
-        if item.get("source_sample_ref")
-        else None,
     }
 
 

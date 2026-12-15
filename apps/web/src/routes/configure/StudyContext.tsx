@@ -4,13 +4,14 @@ import { DeterminismBriefing } from "../../components/DeterminismBriefing";
 import { api } from "../../lib/api";
 import {
   CONFIG_STORAGE_KEY, consumeShareLink, dropShareParameter, loadConfig, parseStudyConfig, readDraft, rejectedNote, saveConfig,
-  studyOneTemplate, unreadableDraft as readUnreadableDraft, type LoadedConfig, type WizardStudyConfig,
+  studyTemplate, unreadableDraft as readUnreadableDraft, type LoadedConfig, type WizardStudyConfig,
 } from "../../lib/config-store";
 import { draftHypotheses } from "../../lib/design";
 import type { PanelProps, SectionId } from "../../lib/panels";
 import { problems as findProblems, type Problem, type StepId } from "../../lib/problems";
 import { rate, type Rec } from "../../lib/recommendations";
 import { DEFAULT_SEEDS, rosterFromArms, type Roster } from "../../lib/roster";
+import { planKind, type PlanKind } from "../../lib/study-plan";
 import {
   FILE_MARK_STORAGE_KEY, canPickSaveFile, checkStudyFile, fileMarkOf, fileStateOf, loadStudyFile, readFileMark, saveStudyFile, studySnapshot,
   writeFileMark, type FileCheck, type FileMark, type FileState, type LoadOutcome, type SaveOutcome, type StudyFileHandle,
@@ -61,6 +62,8 @@ export type FileReport =
     evals: number;
     /** The hypotheses of its design block, or null when the file has none. */
     hypotheses: number | null;
+    /** The plan the server gives the study the file held: without a design block, which of the two built-in ones. */
+    plan: PlanKind;
     unknownCards: readonly string[];
     /** Whether the server read and validated the file. */
     checked: boolean;
@@ -163,9 +166,9 @@ export interface StudyValue {
   canSaveAs: boolean;
   /** Reads a study file and, when it is one, puts it in place of the study. The study is untouched by a file that fails. */
   loadFile: (files: Iterable<File>) => Promise<void>;
-  /** The Study 1 template in place of the study, after asking when the study has work that is in no file. */
+  /** The template in place of the study, after asking when the study has work that is in no file. */
   startFromTemplate: () => void;
-  /** The Study 1 template in place of the study, without asking. */
+  /** The template in place of the study, without asking. */
   loadTemplate: () => void;
   /** A study held back until the researcher says what to do with unsaved work, or null. */
   pendingReplace: PendingReplace | null;
@@ -220,9 +223,9 @@ function writeViewToAddress(view: SetupView): void {
 }
 
 let templateSnapshot: string | null = null;
-/** Whether the study is the Study 1 template exactly as it ships: nothing would be lost by replacing it. */
+/** Whether the study is the template exactly as it ships: nothing would be lost by replacing it. */
 function isUntouchedTemplate(config: WizardStudyConfig): boolean {
-  templateSnapshot ??= studySnapshot(studyOneTemplate());
+  templateSnapshot ??= studySnapshot(studyTemplate());
   return studySnapshot(config) === templateSnapshot;
 }
 
@@ -528,6 +531,7 @@ export function StudyProvider({ steps, children }: { steps: readonly StepDef[]; 
       arms: outcome.config.arms.length,
       evals: outcome.config.cards.length,
       hypotheses: designed ? draftHypotheses(outcome.config, latestCards.current).length : null,
+      plan: planKind(outcome.config),
       unknownCards: outcome.unknownCards,
       checked: outcome.checked,
       serverProblems: outcome.problems,
@@ -535,10 +539,10 @@ export function StudyProvider({ steps, children }: { steps: readonly StepDef[]; 
   }, [replaceStudy, mark]);
 
   const loadTemplate = useCallback(() => {
-    replaceStudy(studyOneTemplate());
+    replaceStudy(studyTemplate());
     writeFileMark(null);
     mark(null);
-    setFileReport({ kind: "note", message: "The Study 1 template is loaded. It is not saved to a file yet.", failed: false });
+    setFileReport({ kind: "note", message: "The template is loaded. It is not saved to a file yet.", failed: false });
   }, [replaceStudy, mark]);
 
   /** The study of a share link in place of the study. The link is used up: it leaves the address bar. */

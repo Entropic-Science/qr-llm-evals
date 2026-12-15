@@ -9,6 +9,7 @@ import {
   TEST_TEXT,
   VERDICT_STAMP,
   epsilonText,
+  gapText,
   negativeControlText,
   pRelation,
   pText,
@@ -70,7 +71,20 @@ function Gate({ name, state, word, children }: { name: string; state: GateState;
 
 function NegativeControlGate({ row, table }: { row: DecisionRow; table: DecisionsTable }) {
   const { passed, text } = negativeControlText(row, table);
-  return <Gate name="Negative control (seed against seed)" state={passed ? "passed" : "failed"} word={passed ? "Passed" : "Failed"}>{text}</Gate>;
+  return <Gate name="Negative control (replicate arms)" state={passed ? "passed" : "failed"} word={passed ? "Passed" : "Failed"}>{text}</Gate>;
+}
+
+/** The gap of every pair of replicate arms: estimates that show which arm it was, and decide nothing. */
+function ReplicateGaps({ row }: { row: DecisionRow }) {
+  const gaps = row.negative_control.gaps ?? [];
+  if (gaps.length === 0) return null;
+  return <div className="results-gaps">
+    <h4>Gaps between replicate arms</h4>
+    <p>Each gap is an estimate with its interval. It has no p-value, and no rule reads a single gap: the check above is one test over all of them.</p>
+    <ul>
+      {gaps.map((gap) => <li key={`${gap.arm_a}/${gap.arm_b}`}>{gapText(gap, row.ci_level)}</li>)}
+    </ul>
+  </div>;
 }
 
 function PositiveControlGate({ row, precision }: { row: DecisionRow; precision: number }) {
@@ -183,12 +197,12 @@ function Hypothesis({ row, table, registered }: { row: DecisionRow; table: Decis
               />
               : <Figure term="Planned sensitivity" text="Unknown: no closed-form power for this test." />}
           <Figure
-            term="Above seed noise"
-            text={row.above_seed_noise === null
+            term="Above the gaps between replicate arms"
+            text={row.above_replicate_gaps === null
               ? "Not reported."
-              : row.above_seed_noise
-                ? "Yes: the estimate is larger than every seed-against-seed difference of its comparison."
-                : "No: the estimate is not larger than every seed-against-seed difference of its comparison."}
+              : row.above_replicate_gaps
+                ? "Yes: the estimate is larger than every gap between two replicate arms of its comparison."
+                : "No: the estimate is not larger than every gap between two replicate arms of its comparison."}
             note="Reported beside the verdict. It is not a condition."
           />
         </dl>
@@ -198,6 +212,7 @@ function Hypothesis({ row, table, registered }: { row: DecisionRow; table: Decis
           <PositiveControlGate row={row} precision={precision} />
           <CompletenessGate row={row} required={table.min_completeness} />
         </ul>
+        <ReplicateGaps row={row} />
       </div>
     </article>
   </li>;
@@ -246,8 +261,8 @@ export function Verdicts({ table, plan, preregHref }: VerdictsProps) {
       {table.claim === "difference_or_equivalence"
         ? "The study registered a claim of difference, or of absence within a margin."
         : "The study registered a claim of difference only."}{" "}
-      A script resolved each hypothesis under decision matrix version {table.matrix_version ?? 1}, at α = {tableNumber(table.alpha)} across all confirmatory tests.
-      Holm–Bonferroni families: {tests(table.families.difference, "difference")}, {tests(table.families.equivalence, "equivalence")}, {tests(table.families.negative_control, "seed-pair")}.
+      A script resolved each hypothesis under decision matrix version {table.matrix_version ?? 2}, at α = {tableNumber(table.alpha)} across all confirmatory tests.
+      Holm–Bonferroni families: {tests(table.families.difference, "difference")}, {tests(table.families.equivalence, "equivalence")}, {tests(table.families.negative_control, "replicate-arm")}.
       Every number is the one in <code>tables/decisions.json</code>.
       {preregHref ? <> <Link className="text-link" href={preregHref}>Read the decision rules in the pre-registration</Link>.</> : null}
     </p>

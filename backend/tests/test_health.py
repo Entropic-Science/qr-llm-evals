@@ -218,6 +218,12 @@ def test_the_summary_counts_what_each_arm_and_card_pair_holds(store: Store) -> N
         "taints": {"engine_fallback": 1, "stream_error": 3},
         "flags": {"truncated": 8, "repetition": 1},
         "judgements": {"failed": 1, "ok": 8, "out_of_range": 1, "unreadable": 1},
+        # The fallback rule set nothing aside in this run and kept no reply with a share.
+        "set_aside": 0,
+        "generated_again": 0,
+        "fallback_kept": 0,
+        "max_fallback_share": None,
+        "resumed": 0,
     }
     seeded = _cells(summary)[("prng7", CARD)]
     assert (seeded.role, seeded.planned, seeded.completed, seeded.errored) == (
@@ -515,3 +521,53 @@ def test_a_run_in_a_state_this_harness_does_not_know_is_still_summarised(store: 
     rs.run_dir.run_json.write_text(json.dumps(record), encoding="utf-8", newline="\n")
     known = summarise_run_dir(rs.run_dir)
     assert known.state == "aborted" and "the state aborted, not complete" in known.cautions[0].text
+
+
+def test_lines_that_cannot_be_read_are_counted_and_said(store: Store) -> None:
+    """A damaged row is missing from every count: the summary says how many, and where."""
+    rs = _new_run(store, state="complete")
+    path = rs.arm_card("qrng", CARD).generations_jsonl
+    for n in range(2):
+        _generate(rs, "qrng", n)
+    with open(path, "a", encoding="utf-8", newline="\n") as fh:
+        fh.write('{"sample_ref": "qrng/eval_awareness/p2/0", "finish_re')  # a crash cut this line
+    _generate(rs, "qrng", 3)  # the run went on after it
+    _flag(rs, _ref("qrng", 0), "truncated")
+    with open(rs.run_dir.flags_jsonl, "a", encoding="utf-8", newline="\n") as fh:
+        fh.write("not json at all\n[]\n")
+    _flag(rs, _ref("qrng", 1), "truncated")
+
+    summary = summarise(rs)
+    assert _cells(summary)[("qrng", CARD)].completed == 3
+    (caution,) = [c for c in summary.cautions if c.kind == "unreadable_lines"]
+    assert caution.text.startswith("3 lines of this run's files cannot be read and were skipped")
+    assert f"arms/qrng/cards/{CARD}/generations.jsonl (1)" in caution.text
+    assert "flags.jsonl (2)" in caution.text
+    assert (caution.card_id, caution.flag, caution.arms) == (None, None, [])
+
+    # A last line that is still being written is not a damaged row.
+    writing = _new_run_named(store, "run2")
+    _generate(writing, "qrng", 0)
+    with open(writing.arm_card("qrng", CARD).generations_jsonl, "a", encoding="utf-8") as fh:
+        fh.write('{"sample_ref": "qrng/eval_awareness/p1/0", "finish_re')
+    assert "unreadable_lines" not in [c.kind for c in summarise(writing).cautions]
+
+
+def _new_run_named(store: Store, run_id: str) -> RunStore:
+    study = _study()
+    study_id = store.freeze_study(study, "# Prereg\n").study_id
+    return store.create_run(
+        Run.model_validate(
+            {
+                "run_id": run_id,
+                "study_id": study_id,
+                "kind": "full",
+                "created_at": NOW,
+                "key_name": "k",
+                "host_token_hash": H,
+                "config_hash": config_hash(study),
+                "checks_version": 1,
+                "state": "complete",
+            }
+        )
+    )

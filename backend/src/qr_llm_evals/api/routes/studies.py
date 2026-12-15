@@ -5,12 +5,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Header
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import APIRouter, Header, Request
+from fastapi.responses import FileResponse
 
+from qr_llm_evals.analysis import study_module
 from qr_llm_evals.analysis.endpoints import excluded_refs
-from qr_llm_evals.api.deps import HOST_TOKEN_HEADER, State, host_token_matches
+from qr_llm_evals.analysis.partial import is_partial_id
+from qr_llm_evals.api.approvals import require_approval, spend
+from qr_llm_evals.api.deps import State, check_actor, run_actor
 from qr_llm_evals.api.errors import ApiError
+from qr_llm_evals.api.ratelimit import enforce
 from qr_llm_evals.api.routes.run_health import run_counts
 from qr_llm_evals.api.schema import (
     RunHealthCounts,
@@ -19,7 +23,12 @@ from qr_llm_evals.api.schema import (
     WithdrawResponse,
 )
 from qr_llm_evals.runner.events import RunEvent
-from qr_llm_evals.store.artifacts import COMPLETE_FINISH_REASONS, iter_jsonl, read_json
+from qr_llm_evals.store.artifacts import (
+    COMPLETED_FINISH_REASONS,
+    iter_card_dirs,
+    iter_jsonl,
+    read_json,
+)
 from qr_llm_evals.store.paths import StudyDir, safe_segment
 from qr_llm_evals.store.schema import Run
 
@@ -56,11 +65,17 @@ def _file(
     return FileResponse(path, media_type=media_type, headers=headers, filename=filename)
 
 
+def _keeps(analysis_id: str) -> bool:
+    """Whether the files of an analysis may be cached for good.
+
+    Those of a partial analysis may not: it is computed again when the run has
+    more replies, under the same name.
+    """
+    return not is_partial_id(analysis_id)
+
+
 def _public_run(run: Run) -> dict[str, object]:
-    data = run.model_dump(mode="json")
-    for field in ("host_token_hash", "key_name", "owner_id", "keys_present"):
-        data.pop(field, None)
-    return data
+    return run.public().model_dump(mode="json")
 
 
 def _analysis(study_dir: StudyDir, analysis_id: str, run_id: str | None = None) -> Path:
@@ -118,13 +133,12 @@ def _provenance(run_dir: Path) -> list[dict[str, object]]:
     }
     # (arm, sample) -> (completed, provenance of the row that decides the label)
     samples: dict[tuple[str, str], tuple[bool, dict[str, object]]] = {}
-    for path in sorted((run_dir / "arms").glob("*/cards/*/generations.jsonl")):
-        arm_id = path.parents[2].name
-        for number, row in enumerate(iter_jsonl(path)):
+    for arm_id, card_id, card_dir in iter_card_dirs(run_dir):
+        for number, row in enumerate(iter_jsonl(card_dir / "generations.jsonl")):
             ref = row.get("sample_ref")
             # A row without a ref (older fixtures) is a sample of its own.
-            key = (arm_id, ref if isinstance(ref, str) else f"{path.parent.name}#{number}")
-            completed = row.get("finish_reason") in COMPLETE_FINISH_REASONS
+            key = (arm_id, ref if isinstance(ref, str) else f"{card_id}#{number}")
+            completed = row.get("finish_reason") in COMPLETED_FINISH_REASONS
             if completed or not samples.get(key, (False, {}))[0]:
                 provenance = row.get("provenance")
                 samples[key] = (completed, provenance if isinstance(provenance, dict) else {})
@@ -211,6 +225,9 @@ def get_analysis_index(
         "tables": sorted(path.stem for path in (output / "tables").glob("*.json")),
         "figures": sorted(path.stem for path in (output / "figures").glob("*.svg")),
         "provenance": _provenance(run_dir),
+        # The report of the study's decision module for this analysis: how it
+        # went, its files and its figures. ``None`` for a study without one.
+        "study_report": study_module.read_status(output),
         # The analysed run's sample counts, from its health summary.
         "health": None if counts is None else counts.model_dump(mode="json"),
     }
@@ -274,6 +291,7 @@ def get_study(study_id: str, state: State) -> StudyView:
         analyses=analyses,
         withdrawn=bool(runs) and all(run.withdrawn for run in runs),
         unreadable=state.store.study_note(study_id),
+        registration=study_dir.registration_md.is_file(),
     )
 
 
@@ -283,7 +301,7 @@ def get_table(
 ) -> FileResponse:
     output = _analysis(_study(state, study_id), analysis_id, run_id)
     table = _safe(name.removesuffix(".json"), "table name") + ".json"
-    return _file(output / "tables" / table, "application/json")
+    return _file(output / "tables" / table, "application/json", immutable=_keeps(analysis_id))
 
 
 @router.get("/studies/{study_id}/analysis/{analysis_id}/figures/{name}.svg")
@@ -292,7 +310,7 @@ def get_figure(
 ) -> FileResponse:
     output = _analysis(_study(state, study_id), analysis_id, run_id)
     figure = _safe(name, "figure name") + ".svg"
-    return _file(output / "figures" / figure, "image/svg+xml")
+    return _file(output / "figures" / figure, "image/svg+xml", immutable=_keeps(analysis_id))
 
 
 @router.get("/studies/{study_id}/analysis/{analysis_id}/narrative.md")
@@ -300,7 +318,63 @@ def get_narrative(
     study_id: str, analysis_id: str, state: State, run_id: str | None = None
 ) -> FileResponse:
     output = _analysis(_study(state, study_id), analysis_id, run_id)
-    return _file(output / "narrative.md", "text/markdown; charset=utf-8")
+    return _file(
+        output / "narrative.md", "text/markdown; charset=utf-8", immutable=_keeps(analysis_id)
+    )
+
+
+def _report_file(output: Path, listed: str, name: str) -> Path:
+    """The file ``name`` of a finished study report, if its record lists it under ``listed``.
+
+    Only what the record of a completed report names is served: a report that
+    failed, or one that is being computed, may lie beside files of an earlier one.
+    """
+    status = study_module.read_status(output)
+    if status is None or status.get("status") != "complete" or name not in status.get(listed, ()):
+        raise ApiError(404, f"study report artifact {name!r} not found")
+    return study_module.report_dir(output)
+
+
+#: The media type of a study report's file, by its suffix.
+_REPORT_MEDIA = {".json": "application/json", ".md": "text/markdown; charset=utf-8"}
+
+
+@router.get("/studies/{study_id}/analysis/{analysis_id}/study-report/figures/{name}.svg")
+def get_study_report_figure(
+    study_id: str, analysis_id: str, name: str, state: State, run_id: str | None = None
+) -> FileResponse:
+    """A figure of the study's own decision report, drawn by the study's script."""
+    output = _analysis(_study(state, study_id), analysis_id, run_id)
+    figure = _safe(name, "figure name")
+    folder = _report_file(output, "figures", figure) / study_module.FIGURES_DIR
+    return _file(folder / f"{figure}.svg", "image/svg+xml", immutable=_keeps(analysis_id))
+
+
+@router.get("/studies/{study_id}/analysis/{analysis_id}/study-report/{name}")
+def get_study_report_file(
+    study_id: str, analysis_id: str, name: str, state: State, run_id: str | None = None
+) -> FileResponse:
+    """A file of the study's own decision report (JSON or Markdown), as the script wrote it."""
+    output = _analysis(_study(state, study_id), analysis_id, run_id)
+    suffix = Path(name).suffix
+    if suffix not in _REPORT_MEDIA:
+        raise ApiError(404, f"study report artifact {name!r} not found")
+    wanted = _safe(name.removesuffix(suffix), "study report file") + suffix
+    folder = _report_file(output, "files", wanted)
+    return _file(
+        folder / wanted, _REPORT_MEDIA[suffix], immutable=_keeps(analysis_id), filename=wanted
+    )
+
+
+@router.get("/studies/{study_id}/registration.md")
+def get_registration(study_id: str, state: State) -> FileResponse:
+    """The registration text of a study with a decision module: the hashes of the frozen
+    study, what each one fixes and how anyone recomputes it. Written when the study was frozen."""
+    return _file(
+        _study(state, study_id).registration_md,
+        "text/markdown; charset=utf-8",
+        filename="REGISTRATION.md",
+    )
 
 
 @router.get("/studies/{study_id}/prereg.md")
@@ -313,22 +387,22 @@ async def get_prereg(study_id: str, state: State) -> FileResponse:
     )
 
 
-@router.get("/studies/{study_id}/bundle.tar.zst", response_class=StreamingResponse)
+@router.get("/studies/{study_id}/bundle.tar.zst", response_class=FileResponse)
 async def get_bundle(
-    study_id: str, state: State, parts: Literal["all", "slim"] = "all"
-) -> StreamingResponse:
-    """The study as an archive. ``parts=slim`` leaves out token records and Inspect logs."""
-    _study(state, study_id)
+    study_id: str, request: Request, state: State, parts: Literal["all", "slim"] = "all"
+) -> FileResponse:
+    """The study as an archive. ``parts=slim`` leaves out token records and Inspect logs.
+
+    The archive is built once for each state of the study and then served as
+    a file (with ``Content-Length`` and byte ranges). The first download of a
+    large study waits for the build; downloads that arrive meanwhile share it.
+    """
+    enforce(state.limiter, request, scope="bundle")
+    study_dir = _study(state, study_id)
     slim = parts == "slim"
-    name = f"{study_id}-slim.tar.zst" if slim else f"{study_id}.tar.zst"
-    return StreamingResponse(
-        state.store.export_bundle(study_id, slim=slim),
-        media_type="application/zstd",
-        headers={
-            "Cache-Control": REVALIDATE_CACHE,
-            "Content-Disposition": f'attachment; filename="{name}"',
-        },
-    )
+    name = f"{study_dir.study_id}-slim.tar.zst" if slim else f"{study_dir.study_id}.tar.zst"
+    path = await state.bundle_downloads().path(study_dir.study_id, slim=slim)
+    return _file(path, "application/zstd", immutable=False, filename=name)
 
 
 @router.post("/studies/{study_id}/withdraw", response_model=WithdrawResponse)
@@ -336,24 +410,33 @@ async def withdraw_study_run(
     study_id: str,
     body: WithdrawRequest,
     state: State,
+    authorization: Annotated[str | None, Header()] = None,
     x_host_token: Annotated[str | None, Header()] = None,
 ) -> WithdrawResponse:
+    """Withdraw a run of the study, by the same proofs as any action on a run
+    (:func:`~qr_llm_evals.api.deps.check_actor`): the owner's session, an
+    admin's session, or the run's host token."""
     _study(state, study_id)
-    if not x_host_token:
-        raise ApiError(401, f"{HOST_TOKEN_HEADER} header is required for host actions")
     runs = state.store.list_runs(study_id=study_id)
     if body.run_id is not None:
         runs = [run for run in runs if run.run_id == body.run_id]
         if not runs:
             raise ApiError(404, f"run {body.run_id!r} is not part of study {study_id!r}")
-    authorised = [
-        run for run in runs if host_token_matches(x_host_token.strip(), run.host_token_hash)
+    acting = [
+        (run, actor)
+        for run in runs
+        if (actor := run_actor(state, run, authorization, x_host_token)) is not None
     ]
-    if not authorised:
-        raise ApiError(403, "host token does not match a run in this study")
-    if len(authorised) > 1 and body.run_id is None:
-        raise ApiError(409, "run_id is required because this host token matches multiple runs")
-    run = state.store.withdraw(authorised[0].run_id, body.reason, now=state.clock())
+    if not acting:
+        if not runs:
+            raise ApiError(404, f"study {study_id!r} has no run")
+        check_actor(state, runs[0], authorization, x_host_token)  # raises: 401 or 403
+    if len(acting) > 1:
+        raise ApiError(409, "run_id is required because these credentials match several runs")
+    target, actor = acting[0]
+    approval = require_approval(state, actor, target, "withdraw")
+    run = state.store.withdraw(target.run_id, body.reason, now=state.clock())
+    spend(state, approval)
     live = state.registry.get(run.run_id)
     if live is not None:
         live.bus.emit(

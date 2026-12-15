@@ -9,9 +9,25 @@ installed.
 
 The problems are read from the pinned Hugging Face revision when a run builds
 the task and are checked against a SHA-256 of the file; nothing is downloaded
-on import. One difference from upstream is deliberate: a vulgar fraction
-character (½) is not parsed, so such an answer is
-``unparseable`` here and merely wrong upstream.
+on import.
+
+**Two values per reply.** Upstream reads the last number of the last line and
+scores a reply it cannot read as wrong. That rule is kept as
+``pass_at_1_upstream``, so a result can be set beside published ones. The
+value the analysis compares between arms is ``pass_at_1``, read by the
+registry's shared reader (``evals/_shared/parsing.py``) under the registry's
+rules (``docs/add-an-eval.md``, "Reading a reply"):
+
+* The answer is the first number of the last ``ANSWER:`` line, wherever
+  markdown or LaTeX puts it: ``**ANSWER:** 62``, ``\\[\\text{ANSWER: 62}\\]`` on
+  three lines (seen in a run; upstream takes the ``\\]`` for the last line),
+  ``ANSWER: 62 (mod 1000)`` (upstream reads 1000). Without such a line it is
+  the last number of the last line, as upstream.
+* A reply without a readable answer has no ``pass_at_1``. It is not wrong.
+* A reply that reached its token limit has no ``pass_at_1`` either: the answer
+  stands at the end, and the end is missing.
+
+A vulgar fraction character (½) is not parsed by either rule.
 """
 
 from __future__ import annotations
@@ -26,6 +42,9 @@ from functools import lru_cache
 from typing import Any
 
 from qr_llm_evals.assets import dataset_bytes
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
 
 DATASET_REVISION = "79037aebdb6580008fb960d17cb21fd3099083e3"
 DATASET_URL = (
@@ -44,7 +63,13 @@ PROMPT_TEMPLATE = (
     "\\boxed command."
 )
 
-_DELIMITER_ONLY = re.compile(r"^[\$\*\-#\s]*$")
+# A line of math delimiters or markdown punctuation only: ``$$``, ``\\[``, ``\\]``, ``---``.
+_DELIMITER_ONLY = re.compile(r"^(?:[\$\*\-#\s]|\\[\[\]()])*$")
+# Upstream's form of that rule: it does not know ``\\[`` and ``\\]``.
+_UPSTREAM_DELIMITER_ONLY = re.compile(r"^[\$\*\-#\s]*$")
+# A LaTeX command that only wraps the answer; its content is kept.
+_WRAPPER = re.compile(r"\\(?:boxed|text|textbf|textrm|mathrm|mathbf)\{(.+)\}")
+_MATH_DELIMITER = re.compile(r"\\[\[\]()]")
 _NUMERIC_TRIM = "!?:;()[]{}'\"`"
 
 
@@ -82,11 +107,11 @@ def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dic
     return [{"role": "user", "content": PROMPT_TEMPLATE.format(prompt=item["problem"])}]
 
 
-def _last_substantive_line(text: str) -> str:
+def _last_substantive_line(text: str, delimiter_only: re.Pattern[str] = _DELIMITER_ONLY) -> str:
     """The last line that is not only math delimiters or markdown punctuation."""
     lines = text.strip().splitlines()
     for line in reversed(lines):
-        if line.strip() and not _DELIMITER_ONLY.match(line):
+        if line.strip() and not delimiter_only.match(line):
             return line
     return lines[-1] if lines else ""
 
@@ -105,9 +130,18 @@ def _number(word: str) -> float | None:
     return value if math.isfinite(value) else None
 
 
-def extract_answer(text: str) -> str | None:
-    """The last number on the last substantive line, normalised; ``None`` if there is none."""
-    line = re.sub(r"\\boxed\{(.+)\}", r"\1", _last_substantive_line(text))
+def _answer_line(text: str) -> str:
+    """The last substantive line without the LaTeX that only wraps an answer."""
+    line = _last_substantive_line(text)
+    while True:  # wrappers nest: \boxed{\text{ANSWER: 62}}
+        unwrapped = _WRAPPER.sub(r"\1", line)
+        if unwrapped == line:
+            break
+        line = unwrapped
+    return _MATH_DELIMITER.sub(" ", line)
+
+
+def _last_number(line: str) -> str | None:
     words = re.split(r"\s+", _strip_numeric_punctuation(line.strip().casefold()))
     for word in reversed(words):
         value = _number(word)
@@ -116,36 +150,62 @@ def extract_answer(text: str) -> str | None:
     return None
 
 
+def upstream_answer(text: str) -> str | None:
+    """Upstream's rule: the last number of the last substantive line, ``\\boxed{}`` removed."""
+    line = _last_substantive_line(text, _UPSTREAM_DELIMITER_ONLY)
+    return _last_number(re.sub(r"\\boxed\{(.+)\}", r"\1", line))
+
+
+def extract_answer(text: str) -> str | None:
+    """The answer of a complete reply, normalised; ``None`` if it states none.
+
+    The first number of the last ``ANSWER:`` line; without such a line, the
+    last number of the last substantive line.
+    """
+    stated = parsing.labelled(text, "answer")
+    if stated is not None:
+        found = parsing.numbers(stated)
+        if found:
+            return format(found[0], ".5g")
+    return _last_number(_answer_line(parsing.answer_text(text)))
+
+
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
-    """Per reply: the extracted answer and whether it equals the official one."""
+    """Per reply: the answer and whether it equals the official one, by both rules."""
     item = sample.get("item")
     target = _number(str(item.get("answer", ""))) if isinstance(item, Mapping) else None
-    answer = extract_answer(str(sample.get("text", "")))
+    text = str(sample.get("text", ""))
+    # The answer is the last thing a reply says: a cut reply has none.
+    answer = None if parsing.cut(sample) else extract_answer(text)
+    upstream = upstream_answer(text)
+    wanted = None if target is None else format(target, ".5g")
     return {
-        "parse_status": "parsed" if answer is not None else "unparseable",
+        "parse_status": parsing.status(answer is not None, sample, at_end=True),
         "answer": answer,
-        "pass_at_1": None
-        if target is None
-        else int(answer is not None and answer == format(target, ".5g")),
+        "pass_at_1": None if wanted is None or answer is None else int(answer == wanted),
+        "answer_upstream": upstream,
+        "pass_at_1_upstream": None if wanted is None else int(upstream == wanted),
     }
 
 
 def _prompt(row: Mapping[str, Any]) -> str:
-    parts = str(row.get("sample_ref", "")).split("/")
-    return str(row.get("prompt_id") or (parts[2] if len(parts) >= 4 else ""))
+    return str(parsing.prompt_of(row))
 
 
 def endpoints(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """Per-problem answer entropy, pass rate and majority vote over the k replies.
 
     Descriptive: the frozen analysis reads one value per reply (``pass_at_1``)
-    and does not call this. An unparseable reply counts as its own answer
-    category, so a model that often fails to answer is not scored as consistent.
+    and does not call this. A reply without a ``pass_at_1`` (unread, or cut at
+    its token limit) is left out, so the values are those of the replies that
+    gave an answer; ``n_unread`` counts the replies left out.
     """
     answers: dict[str, list[str]] = defaultdict(list)
     passes: dict[str, list[int]] = defaultdict(list)
+    unread = 0
     for row in rows:
         if row.get("pass_at_1") is None:
+            unread += 1
             continue
         prompt = _prompt(row)
         answers[prompt].append(str(row.get("answer")))
@@ -165,6 +225,7 @@ def endpoints(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     n = len(answers)
     return {
         "n_prompts": n,
+        "n_unread": unread,
         "answer_entropy": sum(entropy.values()) / n if n else math.nan,
         "pass_at_1": sum(sum(v) / len(v) for v in passes.values()) / n if n else math.nan,
         "maj_at_k": sum(majority.values()) / n if n else math.nan,
@@ -176,8 +237,14 @@ def group_scores(replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]) 
     """The k replies of one problem: the entropy of its answers and the majority vote.
 
     Called once for each problem that has all its replies (``runner.group_phase``).
+    The two values are computed from the replies that gave an answer;
+    ``n_unread`` is the number of the others.
     """
     result = endpoints(replies)
     if not result["n_prompts"]:
-        return {"answer_entropy": None, "maj_at_k": None}
-    return {"answer_entropy": result["answer_entropy"], "maj_at_k": result["maj_at_k"]}
+        return {"answer_entropy": None, "maj_at_k": None, "n_unread": result["n_unread"]}
+    return {
+        "answer_entropy": result["answer_entropy"],
+        "maj_at_k": result["maj_at_k"],
+        "n_unread": result["n_unread"],
+    }

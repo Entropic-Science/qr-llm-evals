@@ -13,6 +13,7 @@ import json
 import socket
 import urllib.request
 from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,7 @@ from fastapi import FastAPI
 from qr_llm_evals.api import create_app
 from qr_llm_evals.api.ratelimit import TokenBucketLimiter
 from qr_llm_evals.api.routes.cards import ITEMS_DEFAULT_LIMIT, ITEMS_MAX_LIMIT
+from qr_llm_evals.api.schema import CardItem, CardItemsResponse
 from qr_llm_evals.cards import EvalCard, load_cards
 from qr_llm_evals.config import Settings, load_settings
 from qr_llm_evals.keys.verify import FileKeyVerifier
@@ -198,54 +200,6 @@ async def test_long_content_is_cut_and_flagged(
     assert shown["messages"] == [{"role": "user", "content": whole[:cap]}]
 
 
-def test_no_prompt_of_the_real_registry_is_cut(registry: dict[str, EvalCard]) -> None:
-    """The cap bounds a response; it must not shorten a prompt a researcher came to read."""
-    longest: dict[str, int] = {}
-    for card_id in sorted(PREVIEW_SAFE):
-        built = build_preview(registry[card_id])
-        assert built.listable, f"{card_id}: {built.reason}"
-        task = load_task_module(registry[card_id])
-        items = task.build_items()
-        for told, shown in built.items_by_told.items():
-            assert len(shown) == len(items)
-            assert not any(item.truncated for item in shown), (card_id, told)
-            for item, preview_item in zip(items, shown, strict=True):
-                # Whole, to the character: what the preview shows is what is sent.
-                assert list(preview_item.messages) == [
-                    {"role": m["role"], "content": m["content"]}
-                    for m in task.build_messages(item, told)
-                ], (card_id, told, preview_item.prompt_id)
-            longest[card_id] = max(
-                longest.get(card_id, 0),
-                max(len(m["content"]) for item in shown for m in item.messages),
-            )
-    # The longest prompts of the registry are the MEQ ones.
-    assert max(longest, key=lambda card_id: longest[card_id]) == "altered_state_meq"
-    assert 2000 < longest["altered_state_meq"] < CONTENT_LIMIT
-    # A cap all the same: one message can never carry more than this.
-    assert CONTENT_LIMIT <= 10_000
-
-
-async def test_largest_page_of_the_real_registry_is_small(client: httpx.AsyncClient) -> None:
-    """At the largest page size no card of the registry answers with more than 256 KiB."""
-    largest = 0
-    for card_id in sorted(PREVIEW_SAFE):
-        first = await client.get(f"{API}/cards/{card_id}/items", params={"limit": ITEMS_MAX_LIMIT})
-        assert first.status_code == 200, first.text
-        cells = ("told_qrng", "told_prng", "told_nothing") if first.json()["told"] else (None,)
-        total = first.json()["total"]
-        for told in cells:
-            for offset in range(0, total, ITEMS_MAX_LIMIT):
-                params = {"limit": ITEMS_MAX_LIMIT, "offset": offset}
-                if told is not None:
-                    params["told"] = told
-                resp = await client.get(f"{API}/cards/{card_id}/items", params=params)
-                assert resp.status_code == 200, resp.text
-                assert not any(item["truncated"] for item in resp.json()["items"])
-                largest = max(largest, len(resp.content))
-    assert 64 * 1024 < largest < 256 * 1024
-
-
 # ── every source ──────────────────────────────────────────────────────────────
 
 
@@ -337,10 +291,15 @@ def _refuse(*args: Any, **kwargs: Any) -> Any:
     raise AssertionError("a card preview tried to use the network")
 
 
-def test_previews_build_from_repo_files_without_a_socket(
-    registry: dict[str, EvalCard], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Every card on PREVIEW_SAFE builds its whole item list with the network cut off."""
+@dataclass(frozen=True)
+class _Built:
+    previews: dict[str, preview.CardPreview]
+    imported: list[str]
+
+
+@pytest.fixture(scope="module")
+def built(registry: dict[str, EvalCard]) -> _Built:
+    """Every card's preview, built once with the network cut off."""
     imported: list[str] = []
     real_load: Callable[..., Any] = preview.load_task_module
 
@@ -348,38 +307,117 @@ def test_previews_build_from_repo_files_without_a_socket(
         imported.append(card.id)
         return real_load(card, root)
 
-    monkeypatch.setattr(preview, "load_task_module", recording_load)
-    monkeypatch.setattr(socket, "socket", _refuse)
-    monkeypatch.setattr(socket, "create_connection", _refuse)
-    monkeypatch.setattr(socket, "getaddrinfo", _refuse)
-    monkeypatch.setattr(urllib.request, "urlopen", _refuse)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(preview, "load_task_module", recording_load)
+        patch.setattr(socket, "socket", _refuse)
+        patch.setattr(socket, "create_connection", _refuse)
+        patch.setattr(socket, "getaddrinfo", _refuse)
+        patch.setattr(urllib.request, "urlopen", _refuse)
+        previews = {card_id: build_preview(card) for card_id, card in sorted(registry.items())}
+    return _Built(previews=previews, imported=imported)
 
+
+def test_previews_build_whole_from_repo_files_without_a_socket(
+    registry: dict[str, EvalCard], built: _Built
+) -> None:
+    """Every card on PREVIEW_SAFE builds its whole item list with the network cut off.
+
+    The cap bounds a response; it must not shorten a prompt a researcher came to read.
+    """
     assert set(registry) >= PREVIEW_SAFE
     listable: set[str] = set()
+    longest: dict[str, int] = {}
     for card_id, card in sorted(registry.items()):
-        built = build_preview(card)
-        assert built.source == classify(card), card_id
+        shown = built.previews[card_id]
+        assert shown.source == classify(card), card_id
         # No card of the real registry is left without an answer.
-        assert built.source != "error", f"{card_id}: {built.reason}"
-        if not built.listable:
-            assert built.items_by_told == {} and built.reason
+        assert shown.source != "error", f"{card_id}: {shown.reason}"
+        if not shown.listable:
+            assert shown.items_by_told == {} and shown.reason
             continue
         listable.add(card_id)
         cells = ("told_qrng", "told_prng", "told_nothing") if card.told_actual else (None,)
-        assert tuple(built.items_by_told) == cells
+        assert tuple(shown.items_by_told) == cells
+        task = load_task_module(card)
+        task_items = task.build_items()
         for cell in cells:
-            items = built.items(cell)
+            items = shown.items(cell)
             # The list is the card's registered dataset, not a sample of it.
-            assert len(items) == card.dataset.items, card_id
+            assert len(items) == card.dataset.items == len(task_items), card_id
             assert [item.index for item in items] == list(range(len(items)))
             assert len({item.prompt_id for item in items}) == len(items)
-            for item in items:
+            assert not any(item.truncated for item in items), (card_id, cell)
+            for task_item, item in zip(task_items, items, strict=True):
                 assert item.messages and item.messages[-1]["role"] == "user"
                 assert all(len(m["content"]) <= CONTENT_LIMIT for m in item.messages)
+                # Whole, to the character: what the preview shows is what is sent.
+                assert list(item.messages) == [
+                    {"role": m["role"], "content": m["content"]}
+                    for m in task.build_messages(task_item, cell)
+                ], (card_id, cell, item.prompt_id)
+            longest[card_id] = max(
+                longest.get(card_id, 0),
+                max(len(m["content"]) for item in items for m in item.messages),
+            )
     assert listable == set(PREVIEW_SAFE)
     # Only the cleared modules were imported; one that downloads its dataset never is.
-    assert set(imported) == set(PREVIEW_SAFE)
-    assert "semantic_entropy_sqa" not in imported
+    assert set(built.imported) == set(PREVIEW_SAFE)
+    assert "semantic_entropy_sqa" not in built.imported
+    # The longest prompts of the registry are the MEQ ones.
+    assert max(longest, key=lambda card_id: longest[card_id]) == "altered_state_meq"
+    assert 2000 < longest["altered_state_meq"] < CONTENT_LIMIT
+    # A cap all the same: one message can never carry more than this.
+    assert CONTENT_LIMIT <= 10_000
+
+
+def _page(card_id: str, shown: preview.CardPreview, told: str | None, offset: int) -> bytes:
+    """The body the route answers for one page at the largest page size."""
+    items = shown.items(told)
+    return (
+        CardItemsResponse(
+            card_id=card_id,
+            listable=shown.listable,
+            source=shown.source,
+            reason=shown.reason,
+            total=len(items),
+            offset=offset,
+            limit=ITEMS_MAX_LIMIT,
+            told=shown.told_for(told),
+            items=[
+                CardItem(
+                    index=item.index,
+                    prompt_id=item.prompt_id,
+                    messages=[dict(message) for message in item.messages],
+                    truncated=item.truncated,
+                )
+                for item in items[offset : offset + ITEMS_MAX_LIMIT]
+            ],
+        )
+        .model_dump_json()
+        .encode("utf-8")
+    )
+
+
+async def test_largest_page_of_the_real_registry_is_small(
+    client: httpx.AsyncClient, built: _Built
+) -> None:
+    """At the largest page size no card of the registry answers with more than 256 KiB."""
+    sizes: dict[tuple[str, str | None, int], int] = {}
+    for card_id in sorted(PREVIEW_SAFE):
+        shown = built.previews[card_id]
+        for told in shown.items_by_told:
+            for offset in range(0, len(shown.items(told)), ITEMS_MAX_LIMIT):
+                sizes[(card_id, told, offset)] = len(_page(card_id, shown, told, offset))
+    (card_id, told, offset), largest = max(sizes.items(), key=lambda pair: pair[1])
+    # The route gives the largest page the bytes counted here.
+    params: dict[str, Any] = {"limit": ITEMS_MAX_LIMIT, "offset": offset}
+    if told is not None:
+        params["told"] = told
+    resp = await client.get(f"{API}/cards/{card_id}/items", params=params)
+    assert resp.status_code == 200, resp.text
+    assert len(resp.content) == largest, (card_id, told, offset)
+    # Above 64 KiB: the bound is held by a page near it, not only by small ones.
+    assert 64 * 1024 < largest < 256 * 1024
 
 
 async def test_every_card_answers_200_with_the_network_cut_off(

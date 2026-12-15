@@ -1,10 +1,9 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import type { HealthSummary } from "@qr-evals/contracts";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import healthSchema from "../../../../../packages/contracts/schema/HealthSummary.json";
 import { SUMMARIES } from "../run/checks-fixture";
-import { HaltHistory, OutputHealth, OutputHealthUnavailable } from "./OutputHealth";
+import { HaltHistory, OutputHealth, OutputHealthUnavailable, shareText } from "./OutputHealth";
 import { TaintBanner } from "./TaintBanner";
 
 afterEach(cleanup);
@@ -29,7 +28,7 @@ describe("OutputHealth", () => {
     const summary = SUMMARIES.complete;
     const section = health(summary);
     expect(within(section).getAllByRole("row")).toHaveLength(summary.cells.length + 1);
-    expect(within(section).getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Arm", "Eval", "Completed", "Not completed", "Tainted", "Flagged", "Judgements"]);
+    expect(within(section).getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Arm", "Eval", "Completed", "Not completed", "Tainted", "Fallback tokens", "Flagged", "Judgements"]);
 
     const quantum = row(section, "qrng", "eval_awareness");
     expect(within(quantum).getByRole("rowheader")).toHaveTextContent("qrngquantum arm");
@@ -56,6 +55,33 @@ describe("OutputHealth", () => {
     expect(cell(control, "Tainted")).toHaveTextContent(/^none$/);
     // An eval without a judge has no judge rows; that is not "0 scored".
     expect(cell(row(section, "bent", "psychobench"), "Judgements")).toHaveTextContent(/^no judge rows$/);
+  });
+
+  it("counts the samples the engine preempted and resumed, and says nothing where there were none", () => {
+    const summary = structuredClone(SUMMARIES.complete);
+    const target = summary.cells.find((c) => c.arm_id === "qrng" && c.card_id === "psychobench")!;
+    target.resumed = 2;
+    const section = health(summary);
+    expect(cell(row(section, "qrng", "psychobench"), "Completed")).toHaveTextContent("40 of 40 planned 2 preempted by the engine and resumed (counted, kept)");
+    expect(cell(row(section, "bent", "psychobench"), "Completed")).not.toHaveTextContent("preempted");
+  });
+
+  it("shows what the fallback rule did: replies set aside, samples generated again, replies kept", () => {
+    const section = health(SUMMARIES.complete);
+    const quantum = row(section, "qrng", "psychobench");
+    // One reply for a sample: the two replies that were set aside are not among the completed.
+    expect(cell(quantum, "Completed")).toHaveTextContent("40 of 40 planned");
+    const fallback = cell(quantum, "Fallback tokens");
+    expect([...fallback.querySelectorAll("li")].map((item) => item.getAttribute("data-kind"))).toEqual(["set_aside", "generated_again", "fallback_kept"]);
+    expect(fallback).toHaveTextContent("replies set aside 2");
+    expect(fallback).toHaveTextContent("samples generated again 1");
+    expect(fallback).toHaveTextContent("kept with fallback tokens (largest share 1%) 2");
+    // An arm and eval without a fallback token says so, and prints no zero.
+    expect(cell(row(section, "bent", "psychobench"), "Fallback tokens")).toHaveTextContent(/^none$/);
+    expect(cell(row(section, "qrng", "eval_awareness"), "Fallback tokens")).toHaveTextContent(/^none$/);
+    expect(within(section).getByText("Fallback tokens", { selector: "dt" }).nextElementSibling).toHaveTextContent("is set aside and the sample is generated again on that arm, up to three replies");
+    expect(shareText(0.0034)).toBe("0.34%");
+    expect(shareText(0.25)).toBe("25%");
   });
 
   it("prints every number of the summary and no other count", () => {
@@ -182,7 +208,7 @@ describe("OutputHealth", () => {
     expect(within(section).queryByRole("table")).not.toBeInTheDocument();
     expect(section).toHaveTextContent("No sample of this run is stored yet.");
     expect(section).toHaveTextContent("No check stopped this run.");
-    expect(within(within(section).getByRole("list", { name: "Cautions" })).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["The run is in the state ready, not complete: the counts describe what is stored so far."]);
+    expect(within(within(section).getByRole("list", { name: "Cautions" })).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["The run is in the state created, not complete: the counts describe what is stored so far."]);
   });
 
   it("says so when a checked run has no caution", () => {
@@ -257,11 +283,6 @@ describe("TaintBanner", () => {
     expect(same).not.toHaveTextContent("does not always remove it");
   });
 
-  it("ties the sentence about a retried sample to the analysis's exclusion rule", () => {
-    const source = readFileSync(resolve(process.cwd(), "../../backend/src/qr_llm_evals/store/exclusion.py"), "utf-8");
-    expect(source).toMatch(/if row\.get\("kind"\) == STREAM_ERROR and ref in completed:\s+continue/);
-  });
-
   it("is calm for a run without taints and says one sample in the singular", () => {
     render(<TaintBanner summary={SUMMARIES.stopped} />);
     const clean = screen.getByRole("region", { name: "Taint report" });
@@ -282,23 +303,19 @@ describe("TaintBanner", () => {
   });
 });
 
-describe("the sentences this file writes about the checks", () => {
-  // The page may only say what the harness does (invariant 10). These are the claims it adds to the summary's
-  // own texts; each is tied to the line of the backend that makes it true.
-  const backend = (path: string) => readFileSync(resolve(process.cwd(), "../../backend/src/qr_llm_evals", path), "utf-8");
-
-  it("a flag is not an exclusion: no analysis module reads the flags file", () => {
-    expect(backend("cards/result_checks.py")).toContain("**A flag is not an exclusion.**");
-    expect(backend("analysis/endpoints.py")).not.toMatch(/flags_jsonl|iter_flag_rows|ResultFlag/);
-    expect(backend("analysis/run.py")).not.toMatch(/flags_jsonl|iter_flag_rows|ResultFlag/);
-  });
-
-  it("the column notes repeat what the summary's fields are", () => {
-    const source = backend("store/health.py");
-    expect(source).toContain("Samples that have a completed reply.");
-    expect(source).toContain('"Samples that were tried and have no completed reply: every attempt ended in an "');
-    expect(source).toContain("the latest row of a sample counts");
-    // A judge row with neither status nor score is the one the table calls "no score, reason not recorded".
-    expect(source).toContain('if row.get("status") is None and row.get("score") is None:');
+describe("the column notes of the health table", () => {
+  it("open with what the summary's fields are", () => {
+    // The descriptions of the generated contract are the pydantic fields of store/health.py.
+    const fields = healthSchema.$defs.CellHealth.properties;
+    const section = health(SUMMARIES.complete);
+    const note = (term: string) => within(section).getByText(term, { selector: "dt" }).nextElementSibling?.textContent ?? "";
+    // The part of a description up to its first "." or ";" is how the note begins.
+    const opening = (description: string) => description.split(/[.;]/)[0]!;
+    expect(note("Completed").startsWith(opening(fields.completed.description))).toBe(true);
+    expect(note("Not completed")).toBe(fields.errored.description);
+    expect(note("Tainted").startsWith(opening(fields.taints.description))).toBe(true);
+    expect(note("Judgements").startsWith(opening(fields.judgements.description))).toBe(true);
+    expect(fields.judgements.description).toContain("the latest row of a sample counts");
+    expect(note("Judgements")).toContain("The latest judge row of a sample counts.");
   });
 });

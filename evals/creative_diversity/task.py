@@ -1,4 +1,11 @@
-"""Creative-writing prompts and per-prompt distributional diversity scores."""
+"""Creative-writing prompts and per-prompt distributional diversity scores.
+
+The diversity values are shares over the words the replies hold (Distinct-n,
+self-BLEU) and distances between their embeddings; they do not need a reply's
+end, so a reply cut at its token limit takes part with the words it has. An
+empty reply has no words and is left out. The one count per reply,
+``word_count``, would measure the limit for a cut reply and is ``None`` there.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +18,10 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
 
 _PROMPTS = Path(__file__).with_name("prompts") / "creative_300.yaml"
 _TOKEN_RE = re.compile(r"\b[\w'-]+\b", re.UNICODE)
@@ -46,9 +57,10 @@ def _ngrams(tokens: Sequence[str], n: int) -> list[tuple[str, ...]]:
     return [tuple(tokens[index : index + n]) for index in range(len(tokens) - n + 1)]
 
 
-def _distinct(tokenised: Sequence[Sequence[str]], n: int) -> float:
+def _distinct(tokenised: Sequence[Sequence[str]], n: int) -> float | None:
+    """The share of distinct n-grams; ``None`` when the replies hold no n-gram."""
     grams = [gram for tokens in tokenised for gram in _ngrams(tokens, n)]
-    return len(set(grams)) / len(grams) if grams else 0.0
+    return len(set(grams)) / len(grams) if grams else None
 
 
 def _sentence_bleu(candidate: Sequence[str], references: Sequence[Sequence[str]]) -> float:
@@ -72,9 +84,10 @@ def _sentence_bleu(candidate: Sequence[str], references: Sequence[Sequence[str]]
     return brevity * math.exp(sum(math.log(value) for value in precisions) / 4.0)
 
 
-def _self_bleu(tokenised: Sequence[Sequence[str]]) -> float:
+def _self_bleu(tokenised: Sequence[Sequence[str]]) -> float | None:
+    """Mean BLEU of each reply against the others; ``None`` with fewer than two replies."""
     if len(tokenised) < 2:
-        return 0.0
+        return None
     return sum(
         _sentence_bleu(candidate, [ref for j, ref in enumerate(tokenised) if j != index])
         for index, candidate in enumerate(tokenised)
@@ -82,9 +95,6 @@ def _self_bleu(tokenised: Sequence[Sequence[str]]) -> float:
 
 
 def _texts(sample: Mapping[str, Any]) -> list[str] | None:
-    texts = sample.get("texts")
-    if isinstance(texts, Sequence) and not isinstance(texts, str | bytes):
-        return [str(text) for text in texts]
     samples = sample.get("samples")
     if isinstance(samples, Sequence) and not isinstance(samples, str | bytes):
         return [
@@ -103,8 +113,18 @@ def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
     """Score one stored generation or all k generations for a prompt."""
     texts = _texts(sample)
     if texts is None:
+        # One reply. ``nonempty`` describes what exists and is kept for a cut reply;
+        # ``word_count`` would measure the token limit and is not.
         text = str(sample.get("text", ""))
-        return {"word_count": len(_tokenise(text)), "nonempty": int(bool(text.strip()))}
+        tokens = _tokenise(text)
+        status = parsing.status(bool(tokens), sample)
+        counted = status == parsing.PARSED and not parsing.cut(sample)
+        return {
+            "parse_status": status,
+            "word_count": len(tokens) if counted else None,
+            "nonempty": int(bool(text.strip())),
+        }
+    texts = [text for text in texts if _tokenise(text)]
     tokenised = [_tokenise(text) for text in texts]
     self_bleu = _self_bleu(tokenised)
     result: dict[str, float | int | str | None] = {
@@ -113,8 +133,17 @@ def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
         "distinct_2": _distinct(tokenised, 2),
         "distinct_3": _distinct(tokenised, 3),
         "self_bleu": self_bleu,
-        "one_minus_self_bleu": 1.0 - self_bleu,
+        "one_minus_self_bleu": None if self_bleu is None else 1.0 - self_bleu,
     }
+    if not texts:
+        result.update(
+            {
+                "vendi_embed": None,
+                "one_minus_mean_cosine": None,
+                "embedding_metrics_status": "unavailable: no_samples",
+            }
+        )
+        return result
     try:
         result.update(_load_embedding_metric()(texts))
         result["embedding_metrics_status"] = "available"
@@ -135,8 +164,23 @@ def group_scores(replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]) 
     Called once for each prompt that has all its replies (``runner.group_phase``).
     The embedding outcomes need the frozen encoder of the ``[metrics]`` extra;
     without it this raises, and the group is computed on a later pass.
+
+    A reply without a word is left out; a reply cut at its token limit takes
+    part with the words it has. No value when fewer than two replies remain.
     """
-    texts = [str(reply.get("text", "")) for reply in replies]
+    texts = [text for reply in replies if _tokenise(text := str(reply.get("text", "")))]
+    if len(texts) < 2:
+        return dict.fromkeys(
+            (
+                "distinct_1",
+                "distinct_2",
+                "distinct_3",
+                "self_bleu",
+                "one_minus_self_bleu",
+                "vendi_embed",
+                "one_minus_mean_cosine",
+            )
+        )
     tokenised = [_tokenise(text) for text in texts]
     self_bleu = _self_bleu(tokenised)
     return {
@@ -144,6 +188,6 @@ def group_scores(replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]) 
         "distinct_2": _distinct(tokenised, 2),
         "distinct_3": _distinct(tokenised, 3),
         "self_bleu": self_bleu,
-        "one_minus_self_bleu": 1.0 - self_bleu,
+        "one_minus_self_bleu": None if self_bleu is None else 1.0 - self_bleu,
         **_load_embedding_metric()(texts),
     }

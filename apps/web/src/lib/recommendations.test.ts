@@ -1,6 +1,6 @@
 import { cards, type StudyDesign } from "@qr-evals/contracts";
 import fixture from "../../../../packages/contracts/fixtures/design.json";
-import { parseStudyConfig, studyOneTemplate, type WizardStudyConfig } from "./config-store";
+import { parseStudyConfig, studyTemplate, type WizardStudyConfig } from "./config-store";
 import { draftHypotheses } from "./design";
 import { problems } from "./problems";
 import { REC_STATES, rate, recFor, throughAmplifier, type Rec, type RecState } from "./recommendations";
@@ -42,27 +42,23 @@ describe("REC_STATES", () => {
 });
 
 describe("rate: sample sizes", () => {
-  const template = studyOneTemplate();
+  const template = studyTemplate();
 
   it("rates Study 1's probe sufficient, with the numbers behind it", () => {
     const probe = rec(template, "cards.self_referential_probe.items");
     expect(probe).toMatchObject({ state: "sufficient", label: "Prompts", value: "30 prompts", recommended: "30", stepId: "design", nodeId: "card:self_referential_probe" });
     expect(lines(probe)).toEqual([
-      "30 prompts detect ≥ 0.049 at 80% power.",
-      "±0.05 needs ≥ 30.",
-      "Paired sign-flip test, Holm over 3 tests (α′ = 0.0167), worst-case variance.",
+      "30 prompts detect ≥ 0.044 at 80% power.",
+      "±0.05 needs ≥ 24.",
+      "Permutation of the arm labels within a prompt, Holm over 3 tests (α′ = 0.0167), worst-case variance.",
     ]);
   });
 
-  it("says of too few prompts for the control what the backend's problem says, not that the control cannot fail", () => {
+  it("rates too few prompts for the control on their power, as the check decides no verdict", () => {
     const probe = rec(named("control_below_floor"), "cards.self_referential_probe.items");
     expect(probe.state).toBe("insufficient");
-    expect(probe.have).toBe("With 8 prompts it is not certain that the seed-against-seed control can fail, so the analysis does not count it as passed and the outcome could only come out invalid.");
-    expect(probe.need).toMatch(/^At least 10 are needed/);
-    // The same clause as the problem the backend lists for this study.
-    const message = (fixture.cases as unknown as { name: string; problems: { code: string; message: string }[] }[])
-      .find((item) => item.name === "control_below_floor")!.problems.find((problem) => problem.code === "design.control_below_floor")!.message;
-    expect(message).toContain(probe.have.slice("With 8 prompts ".length, -1));
+    // The sentence of any short sample, not one about the control floor (decision matrix version 3).
+    expect(probe.have).toBe("4 prompts detect ≥ 0.121 at 80% power.");
   });
 
   it("never rates a KS or MMD outcome: PIT and MMD are unknown", () => {
@@ -108,10 +104,10 @@ describe("rate: sample sizes", () => {
   });
 
   it("rates a card by its worst hypothesis, and says so when no effect could reach significance", () => {
-    const few = rec(withOverride(template, "self_referential_probe", { items: 6 }), "cards.self_referential_probe.items");
+    const few = rec(withOverride(template, "self_referential_probe", { items: 3 }), "cards.self_referential_probe.items");
     expect(few.state).toBe("insufficient");
-    expect(few.have).toBe("6 prompts cannot reach significance at any effect size.");
-    expect(few.need).toBe("At least 7 are needed.");
+    expect(few.have).toBe("3 prompts cannot reach significance at any effect size.");
+    expect(few.need).toBe("At least 4 are needed.");
     // In the two-comparison study every card has two hypotheses; the card is as good as the worse one.
     const two = named("too_many_tests");
     const ratings = draftHypotheses(two, cards).filter((hypothesis) => hypothesis.card_id === "self_referential_probe").map((hypothesis) => hypothesis.sample_size.rating);
@@ -128,33 +124,36 @@ describe("rate: sample sizes", () => {
 });
 
 describe("rate: repetitions", () => {
-  const template = studyOneTemplate();
+  const template = studyTemplate();
 
   it("is recommended at the card's k, custom inside its bounds and invalid outside", () => {
-    const k = rec(template, "cards.self_referential_probe.k");
-    // The template runs the probe at the recommended k = 24: at the eval's own 20 its 30 prompts are too few.
+    // The template runs the probe at the eval's own k = 20, which is enough for its 30 prompts.
+    expect(rec(template, "cards.self_referential_probe.k")).toMatchObject({ state: "recommended", value: "k = 20", recommended: "20", nodeId: "card:self_referential_probe" });
+    // At α = 0.005 the eval's own 20 leave its 30 prompts too few, and k = 24 is recommended.
+    const strict = withOverride(withDesign(template, { alpha: 0.005 }), "self_referential_probe", { k: 24 });
+    const k = rec(strict, "cards.self_referential_probe.k");
     expect(k).toMatchObject({ state: "recommended", value: "k = 24", recommended: "24", nodeId: "card:self_referential_probe" });
     // Fewer repetitions than recommended leave the eval's prompts short of enough. The chip names the k that is
     // enough and is not called the researcher's choice; how short is the rating of the outcome it follows.
-    const fewer = withOverride(template, "self_referential_probe", { k: 20 });
+    const fewer = withOverride(strict, "self_referential_probe", { k: 20 });
     expect(rec(fewer, "cards.self_referential_probe.k")).toMatchObject({
       state: "marginal", value: "k = 20", recommended: "24",
       have: "Each prompt's value is the mean of 20 repetitions.",
       need: "With k = 24, the 30 prompts of this eval are enough for its margin.",
     });
     expect(stateOf(fewer, "cards.self_referential_probe.items")).toBe("marginal");
-    expect(rec(fewer, "cards.self_referential_probe.items").need).toBe("±0.05 needs ≥ 35; this eval has 30. With k = 24, they are enough.");
+    expect(rec(fewer, "cards.self_referential_probe.items").need).toBe("±0.05 needs ≥ 36; this eval has 30. With k = 24, they are enough.");
     // An eval whose own k is enough keeps it as the recommended value.
-    expect(rec(template, "cards.altered_state_meq.k")).toMatchObject({ state: "recommended", value: "k = 10", recommended: "10" });
+    expect(rec(strict, "cards.altered_state_meq.k")).toMatchObject({ state: "recommended", value: "k = 10", recommended: "10" });
     // The tooltip does not say that k adds no evidence: the rating divides the variance by it.
     expect(lines(k)).toEqual([
       "Each prompt's value is the mean of 24 repetitions.",
       "Fewer repetitions call for more prompts; more repetitions call for fewer.",
       "The unit of analysis is the prompt; the sample-size rating takes k into account.",
     ]);
-    for (const item of rate(template, cards)) expect(`${item.have} ${item.need} ${item.basis}`).not.toMatch(/adds no evidence/);
-    expect(stateOf(withOverride(template, "self_referential_probe", { k: 25 }), "cards.self_referential_probe.k")).toBe("custom");
-    expect(stateOf(withOverride(template, "self_referential_probe", { k: 31 }), "cards.self_referential_probe.k")).toBe("invalid");
+    for (const item of rate(strict, cards)) expect(`${item.have} ${item.need} ${item.basis}`).not.toMatch(/adds no evidence/);
+    expect(stateOf(withOverride(strict, "self_referential_probe", { k: 25 }), "cards.self_referential_probe.k")).toBe("custom");
+    expect(stateOf(withOverride(strict, "self_referential_probe", { k: 31 }), "cards.self_referential_probe.k")).toBe("invalid");
   });
 
   it("is rated by the outcome it follows: the repetitions, the prompts and the problem list never disagree", () => {
@@ -164,7 +163,7 @@ describe("rate: repetitions", () => {
     const studies = [
       template,
       ...[10, 16, 20, 22, 24, 27, 30].map((k) => withOverride(template, "self_referential_probe", { k })),
-      // With a second comparison there are twice the tests, and the probe needs more repetitions than the template's 24.
+      // With a second comparison there are twice the tests, and the probe needs more repetitions than the template's 20.
       second,
       ...[10, 20, 24].map((k) => withOverride(second, "self_referential_probe", { k })),
     ];
@@ -184,8 +183,8 @@ describe("rate: repetitions", () => {
     }
     // The cases above reach both rated states, and the two unrated ones.
     expect([...seen].sort()).toEqual(["custom", "insufficient", "marginal", "recommended"]);
-    // The case the review found: two comparisons at k = 24 were a red k beside yellow prompts and no problem.
-    const atTemplateK = withOverride(second, "self_referential_probe", { k: 24 });
+    // The case the review found: two comparisons at the template's k were a red k beside yellow prompts and no problem.
+    const atTemplateK = withOverride(second, "self_referential_probe", { k: 20 });
     expect(stateOf(atTemplateK, "cards.self_referential_probe.k")).toBe("marginal");
     expect(stateOf(atTemplateK, "cards.self_referential_probe.items")).toBe("marginal");
   });
@@ -204,15 +203,20 @@ describe("rate: repetitions", () => {
 
 describe("rate: control seeds", () => {
   const withSeeds = (keep: number[]): WizardStudyConfig => {
-    const template = studyOneTemplate();
+    const template = studyTemplate();
     return { ...template, arms: template.arms.filter((arm) => arm.source !== "prng_uniform" || keep.includes(arm.study_seed ?? -1)) };
   };
   const inEngine = (config: WizardStudyConfig): WizardStudyConfig => ({
     ...config, arms: config.arms.map((arm) => (arm.source === "prng_uniform" ? { ...arm, source: "prng_seeded" as const } : arm)),
   });
 
-  it("is invalid with one and recommended from two same-route controls on", () => {
-    expect(rec(withSeeds([1]), "roster.seeds")).toMatchObject({ state: "invalid", value: "1 seed", stepId: "compare", nodeId: "deck:qr-llm/creative" });
+  it("is invalid with none, the researcher's choice with one, and recommended from two same-route controls on", () => {
+    expect(rec(withSeeds([]), "roster.seeds")).toMatchObject({ state: "invalid", value: "0 seeds", need: "Each comparison needs at least 1.", nodeId: "deck:qr-llm/creative" });
+    // One seed beside one quantum arm runs, but leaves no replicate arms to check.
+    expect(rec(withSeeds([1]), "roster.seeds")).toMatchObject({
+      state: "custom", value: "1 seed", stepId: "compare", nodeId: "deck:qr-llm/creative",
+      need: "With one seed and one quantum arm there are no replicate arms: no check can be made, and every outcome that decides the study resolves to invalid. Two are recommended.",
+    });
     expect(rec(withSeeds([1, 7]), "roster.seeds")).toMatchObject({ state: "recommended", value: "2 seeds", recommended: "2 same-route" });
     expect(rec(withSeeds([1, 7, 42]), "roster.seeds")).toMatchObject({ state: "recommended", value: "3 seeds" });
   });
@@ -228,10 +232,10 @@ describe("rate: control seeds", () => {
 });
 
 describe("rate: design", () => {
-  const template = studyOneTemplate();
+  const template = studyTemplate();
   const DESIGN_PATHS = ["design.claim", "design.confirmatory", "design.alpha", "design.sensitivity_epsilon"];
 
-  it("is recommended throughout for the Study 1 template", () => {
+  it("is recommended throughout for the template", () => {
     for (const path of DESIGN_PATHS) expect(stateOf(template, path), path).toBe("recommended");
     expect(rec(template, "design.alpha").value).toBe("α = 0.05");
     expect(rec(template, "design.claim").value).toBe("A difference only");
@@ -291,7 +295,8 @@ describe("rate: design", () => {
     expect(rec(template, "fixed.permutations").value).toBe("10000");
     expect(rec(withDesign(template, { alpha: 0.01 }), "fixed.ci_level").value).toBe("99%");
     expect(all.filter((item) => item.path === "fixed.envelope").map((item) => item.nodeId)).toEqual(template.arms.map((arm) => `arm:${arm.id}`));
-    expect(rec(template, "roster.quantum")).toMatchObject({ state: "locked", value: "1 per comparison" });
+    // The number of quantum arms is not fixed by the harness: it is the researcher's, with nothing recommended.
+    expect(rec(template, "roster.quantum")).toMatchObject({ state: "custom", label: "Quantum arms", value: "1 per comparison", recommended: null });
   });
 
   it("prints the confidence level the plan registers at α = 0.005: 99.5%, not 100%", () => {
@@ -304,18 +309,19 @@ describe("rate: design", () => {
     expect(rec(template, "fixed.completeness").value).toBe("≥ 90%");
   });
 
-  it("sizes the permutations on the difference tests, and on the seed-pair controls where those need more", () => {
+  it("sizes the permutations on the difference tests, and on the checks of replicate arms where those need more", () => {
     const withSeeds = (extra: number[]) => withDesign({ ...template, seeds: [1, 7, 42, ...extra, 1001], arms: [...template.arms, ...extra.map((seed) => ({ id: `prng_uniform_${seed}`, model: "qr-llm", sampling: "creative" as const, source: "prng_uniform" as const, study_seed: seed, deterministic: true }))] }, { alpha: 0.005 });
     const controls = (study: WizardStudyConfig) => draftHypotheses(study, cards).reduce((total, hypothesis) => total + hypothesis.negative_controls.length, 0);
     // Five control seeds: ten seed pairs for each of three outcomes. The three difference tests decide: 20 × 3 / 0.005.
+    // The check of the MMD outcome, three checks of ten pairs, asks for no more: 2 × 3 × 10 / 0.005.
     const five = withSeeds([2, 3]);
     expect(controls(five)).toBe(30);
     expect(rec(five, "fixed.permutations").value).toBe("12000");
-    // Seven control seeds: 63 seed pairs, which 12 000 permutations could not fail. They decide: 2 × 63 / 0.005.
+    // Seven control seeds: 21 seed pairs in each of three checks, which 12 000 permutations could not fail. They decide: 2 × 3 × 21 / 0.005.
     const seven = withSeeds([2, 3, 4, 5]);
     expect(controls(seven)).toBe(63);
     expect(rec(seven, "fixed.permutations").value).toBe("25200");
-    expect(rec(seven, "fixed.permutations").basis).toBe("The largest of three numbers: 10 000, 20 × the difference tests ÷ α, and 2 × the seed-pair controls ÷ α.");
+    expect(rec(seven, "fixed.permutations").basis).toBe("The largest of three numbers: 10 000, 20 × the difference tests ÷ α, and 2 × the checks of replicate arms ÷ α (times its pairs for the check of an MMD outcome).");
   });
 
   it("says the sampling envelope is pinned only of arms that sample through the amplifier, and what is bent in a biased arm", () => {
@@ -340,7 +346,7 @@ describe("rate: design", () => {
 });
 
 describe("rate: a study on the built-in plan", () => {
-  const legacy = parseStudyConfig({ ...studyOneTemplate(), design: null })!;
+  const legacy = parseStudyConfig({ ...studyTemplate(), design: null })!;
 
   it("has no design settings and rates no sample size", () => {
     const all = rate(legacy, cards);
@@ -354,7 +360,7 @@ describe("rate: a study on the built-in plan", () => {
 
 describe("rate: every rec", () => {
   it("names a step, a node and a known state, with three tooltip lines", () => {
-    for (const { name, config } of [...fixtureConfigs, { name: "template", config: studyOneTemplate() }]) {
+    for (const { name, config } of [...fixtureConfigs, { name: "template", config: studyTemplate() }]) {
       for (const item of rate(config, cards)) {
         expect(Object.keys(REC_STATES), `${name}: ${item.path}`).toContain(item.state);
         expect(["compare", "measure", "design", "instruments", "review"]).toContain(item.stepId);
@@ -367,7 +373,7 @@ describe("rate: every rec", () => {
   });
 
   it("accepts the problem list the caller already has", () => {
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     expect(rate(config, cards, [])).toEqual(rate(config, cards));
   });
 });

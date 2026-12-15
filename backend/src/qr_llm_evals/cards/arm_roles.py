@@ -28,6 +28,13 @@ mode is what lets a study with intent be the same file with one setting
 changed: when the quantum arm and its controls are all supervised, the
 source contrast is still formed.
 
+A cell may hold several quantum arms. Unsupervised quantum arms of one path
+are replicates of one another: same model, sampling, path and observer mode,
+and no seed. :func:`comparisons` puts the quantum arms that share their
+controls on one side and those controls on the other; that is the comparison
+a study with a ``design`` or a ``conditioning`` block tests, with any number
+of arms on either side.
+
 Layer 0, standard library only. Arms and the conditioning block arrive as
 dumped JSON (``model_dump(mode="json")``), as in ``cards/design.py``, because
 ``cards`` may not import ``models``. ``apps/web/src/lib/roster.ts`` mirrors
@@ -128,6 +135,29 @@ def controls_of(
     return same_route if same_route else in_engine_controls(_cell(quantum_arm), arms)
 
 
+def comparisons(
+    cell_arms: Sequence[Arm], conditioning: Mapping[str, Any] | None
+) -> list[tuple[list[Arm], list[Arm]]]:
+    """The source comparisons of one cell: ``(quantum arms, their controls)``, in arm order.
+
+    The quantum arms are the cell's available unsupervised ones; a cell whose
+    quantum arms are all supervised compares those. Quantum arms with the
+    same controls (:func:`controls_of`) are replicates and form one
+    comparison, so a cell on one path has one comparison whatever its number
+    of quantum arms, and a cell with quantum arms on two paths has two. A
+    comparison whose quantum arms have no control is returned with an empty
+    second list.
+    """
+    quantum = [a for a in cell_arms if a["source"] == QUANTUM_SOURCE and _available(a)]
+    baseline = [a for a in quantum if _mode(a) == "unsupervised"]
+    grouped: dict[tuple[str, ...], tuple[list[Arm], list[Arm]]] = {}
+    for arm in baseline or quantum:
+        controls = controls_of(arm, cell_arms, conditioning)
+        key = tuple(str(c["id"]) for c in controls)
+        grouped.setdefault(key, ([], controls))[0].append(arm)
+    return list(grouped.values())
+
+
 def has_same_route_controls(
     quantum_arm: Arm, arms: Sequence[Arm], conditioning: Mapping[str, Any] | None
 ) -> bool:
@@ -167,6 +197,7 @@ __all__ = [
     "SAME_ROUTE_CONTROLS",
     "SERVER_DRAWN",
     "Path",
+    "comparisons",
     "control_pairs",
     "controls_of",
     "has_same_route_controls",

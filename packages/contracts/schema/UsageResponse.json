@@ -73,10 +73,17 @@
       "additionalProperties": false,
       "properties": {
         "limit": {
-          "description": "Lifetime token budget; 0 = unlimited.",
-          "minimum": 0,
-          "title": "Limit",
-          "type": "integer"
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Lifetime token budget an admin set; null = no limit.",
+          "title": "Limit"
         },
         "used": {
           "minimum": 0,
@@ -92,7 +99,7 @@
               "type": "null"
             }
           ],
-          "description": "None when unlimited.",
+          "description": "None when there is no limit.",
           "title": "Remaining"
         },
         "exhausted": {

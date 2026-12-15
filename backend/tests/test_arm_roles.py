@@ -264,10 +264,25 @@ def test_the_control_rule_counts_controls_of_one_kind() -> None:
     data["arms"].append({**data["arms"][-1], "id": "s7", "source": "prng_seeded", "study_seed": 7})
     data["arms"][-1].update(epsilon=None, availability="available", unavailable_reason=None)
     data["arms"].append({**data["arms"][-1], "id": "s42", "study_seed": 42})
-    # One same-route control comes first, and alone it has no seed pair.
-    assert "compare.too_few_seeds" in _codes(data)
-    with pytest.raises(ValueError, match="control arms of one kind"):
-        StudyConfig.model_validate(data)
+    # One same-route control comes first: the two seeded arms are not the quantum arm's
+    # controls, so the comparison has one arm on each side and no replicate arms.
+    codes = _codes(data)
+    assert "compare.no_replicates" in codes and "compare.too_few_seeds" not in codes
+    found = [p for p in design.problems(data, load_cards()) if p["code"] == "compare.no_replicates"]
+    assert [p["severity"] for p in found] == ["warning"]
+    # It is a valid study: one control is enough to run, and the document says what follows.
+    plan = StatisticalPlan.from_config(StudyConfig.model_validate(data), load_cards())
+    assert plan.design is not None
+    assert all(h.negative_controls == () for h in plan.design.hypotheses)
+    source = next(c for c in plan.contrasts if c.kind == "source")
+    assert source.b == ("prng_uniform_1",)
+    # Two controls of one kind on one seed are one reply twice, not two replicates.
+    twice = copy.deepcopy(data)
+    twice["arms"].append(
+        {**next(a for a in twice["arms"] if a["id"] == "prng_uniform_1"), "id": "prng_uniform_1b"}
+    )
+    with pytest.raises(ValueError, match="control arms of one kind .* must run on distinct seeds"):
+        StudyConfig.model_validate(twice)
 
 
 def test_a_biased_arm_may_not_share_a_same_route_control_s_seed() -> None:
@@ -345,14 +360,19 @@ def _same_route_study() -> StudyConfig:
 def test_a_fallback_token_row_taints_the_same_route_control_as_the_quantum_arm(
     tmp_path: Path,
 ) -> None:
-    """Acceptance 15: the engine fell back on one token of each arm."""
+    """Acceptance 15: the engine fell back on one token of each arm, in every reply of the sample.
+
+    One token of six is over the share of the fallback rule, so each sample
+    gets its three replies and is tainted for the last: the control exactly
+    as the quantum arm.
+    """
     fell = {f"{arm}/{h.CARD}/p1/1/told_nothing" for arm in ("qrng", "uniform_7")}
     engine = StubEngine()
     log_dir = tmp_path / "token-log"
 
-    def rows_for(ref: str) -> list[dict[str, Any]]:
+    def rows_for(request_id: str) -> list[dict[str, Any]]:
         rows = [h.log_row(i) for i in range(engine.n_tokens)]
-        if ref in fell:
+        if request_id.split("@")[0] in fell:
             rows[2]["entropy_is_fallback"] = True
         return rows
 
@@ -371,6 +391,14 @@ def test_a_fallback_token_row_taints_the_same_route_control_as_the_quantum_arm(
     assert {(t.sample_ref, t.kind) for t in rs.taints()} == {
         (ref, "engine_fallback") for ref in fell
     }
+    for arm_id in ("qrng", "uniform_7"):
+        aside = list(rs.iter_set_aside_rows(arm_id, h.CARD))
+        assert [(row["sample_ref"] in fell, row["attempt"]) for row in aside] == [
+            (True, 1),
+            (True, 2),
+        ]
+        (stored,) = [r for r in rs.generations(arm_id, h.CARD) if r.sample_ref in fell]
+        assert stored.attempt == 3 and stored.provenance.quantum is False
     control = {r.sample_ref: r for r in rs.generations("uniform_7", h.CARD)}
     assert control and all(not r.provenance.quantum for r in control.values())
     assert all(r.provenance.source_label == "server_uniform_prng" for r in control.values())
@@ -381,7 +409,8 @@ def test_an_entropy_server_outage_taints_both_sides_alike(tmp_path: Path) -> Non
     engine = StubEngine(degrade_refs=degraded)
     config = _same_route_study()
     rs = h.run_store(tmp_path / "data", config)
-    orch = h.orchestrator(rs, config, {h.CARD: h.card()}, engine)
+    # A study that registers its entropy is started only with the engine's token log found.
+    orch = h.orchestrator(rs, config, {h.CARD: h.card()}, engine, tier0_source="engine_log")
     assert orch.run().state == "complete"
     taints = {(t.sample_ref, t.kind): t for t in rs.taints()}
     for ref in degraded:
@@ -394,3 +423,63 @@ def test_the_breaker_watches_every_server_drawn_arm(tmp_path: Path) -> None:
     rs = h.run_store(tmp_path / "data", config)
     orch = h.orchestrator(rs, config, {h.CARD: h.card()}, StubEngine())
     assert orch._breaker._server_arms == frozenset({"qrng", "uniform_7"})
+
+
+# ── several quantum arms of one comparison ───────────────────────────────────
+
+
+def _cell(data: dict[str, Any]) -> list[dict[str, Any]]:
+    return [a for a in data["arms"] if (a["model"], a["sampling"]) == ("qr-llm", "creative")]
+
+
+def test_quantum_arms_that_share_their_controls_are_one_comparison() -> None:
+    data = _designed()
+    quantum = next(a for a in data["arms"] if a["id"] == "qrng_unsupervised")
+    data["arms"] += [{**quantum, "id": "qrng_b"}, {**quantum, "id": "qrng_c"}]
+    found = arm_roles.comparisons(_cell(data), data["conditioning"])
+    assert [([a["id"] for a in q], [c["id"] for c in controls]) for q, controls in found] == [
+        (
+            ["qrng_unsupervised", "qrng_b", "qrng_c"],
+            ["prng_uniform_1", "prng_uniform_7", "prng_uniform_42"],
+        )
+    ]
+    # The observed quantum arm is in no comparison while an unobserved one exists.
+    assert "qrng_supervised" not in {a["id"] for q, _ in found for a in q}
+
+
+def test_quantum_arms_on_two_paths_are_two_comparisons() -> None:
+    data = _designed()
+    quantum = next(a for a in data["arms"] if a["id"] == "qrng_unsupervised")
+    control = next(a for a in data["arms"] if a["id"] == "prng_uniform_1")
+    data["arms"] += [
+        {**quantum, "id": "qrng_raw", "entropy": "raw"},
+        {**control, "id": "resample_1", "source": "prng_resample", "entropy": "raw"},
+        {
+            **control,
+            "id": "resample_7",
+            "source": "prng_resample",
+            "entropy": "raw",
+            "study_seed": 7,
+        },
+    ]
+    found = arm_roles.comparisons(_cell(data), data["conditioning"])
+    assert [([a["id"] for a in q], [c["id"] for c in controls]) for q, controls in found] == [
+        (["qrng_unsupervised"], ["prng_uniform_1", "prng_uniform_7", "prng_uniform_42"]),
+        (["qrng_raw"], ["resample_1", "resample_7"]),
+    ]
+
+
+def test_a_cell_of_observed_quantum_arms_compares_those() -> None:
+    data = _designed()
+    data["arms"] = [a for a in data["arms"] if a["id"] != "qrng_unsupervised"]
+    for arm in data["arms"]:
+        if arm["source"] == "prng_uniform":
+            arm["observer_mode"] = "supervised"
+    found = arm_roles.comparisons(_cell(data), data["conditioning"])
+    assert [[a["id"] for a in q] for q, _ in found] == [["qrng_supervised"]]
+    assert [len(controls) for _, controls in found] == [3]
+    # An arm that is switched off is in no comparison.
+    for arm in data["arms"]:
+        if arm["id"] == "qrng_supervised":
+            arm.update(availability="unavailable", unavailable_reason="off")
+    assert arm_roles.comparisons(_cell(data), data["conditioning"]) == []

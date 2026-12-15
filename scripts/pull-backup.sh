@@ -10,8 +10,10 @@
 #   bash pull-backup.sh --fresh    # take a new backup on the box first
 #   bash pull-backup.sh --runs --study <study_id>   # the runs of one study only
 #   bash pull-backup.sh --runs --slim               # without token records and Inspect logs
+#   bash pull-backup.sh --pilot                     # the runs of the pilot instance instead
 #
-# --slim leaves out every tier0.jsonl and *.eval, which are most of the bytes. The
+# --slim leaves out the token records (tier0.jsonl.zst, and tier0.jsonl of a run made
+# before December 2026) and every *.eval, which are most of the bytes. The
 # archive is then named runs-slim-…, and it is not a full backup: the outcomes computed
 # from the token records cannot be reproduced from it. Options combine. Set QR_BOX to use another ssh host name than "qr".
 #
@@ -19,29 +21,33 @@
 #   accounts-<UTC>.sqlite, etc-<UTC>.tgz   checked against the box's SHA-256
 #   runs-<UTC>.tar.gz                      the box's copy of every run, checked by
 #                                          reading the archive back and counting files
-#                                          (runs-slim-…, and …-<study_id>-… with --study)
+#                                          (runs-slim-…, and …-<study_id>-… with --study;
+#                                          runs-pilot-… with --pilot)
 #
 # The copies hold password hashes, key digests, the tunnel token and study
 # data. Keep them private and out of any repository. Nothing is ever removed on
 # the box; a download that fails its check is removed here and the script stops.
 set -euo pipefail
+umask 077 # the archives hold the mail password and the key digests
 BOX=${QR_BOX:-qr}
 REMOTE=/var/backups/qr-llm-evals
 fresh=0
 runs=0
 slim=0
 study=
+folder=runs # the copy of the service's data root; runs-pilot is the pilot instance's
 while (( $# )); do
   case $1 in
     --fresh) fresh=1 ;;
     --runs) runs=1 ;;
     --slim) slim=1; runs=1 ;;
+    --pilot) folder=runs-pilot; runs=1 ;;
     --study)
       study=${2:-}; runs=1
       # The id is put into a command on the box, so only the characters of a study id pass.
       [[ $study =~ ^[A-Za-z0-9._-]+$ && $study != .* ]] || { echo "--study needs a study id" >&2; exit 2; }
       shift ;;
-    *) echo "unknown option: $1 (use --fresh, --runs, --slim, --study <study_id>)" >&2; exit 2 ;;
+    *) echo "unknown option: $1 (use --fresh, --runs, --slim, --pilot, --study <study_id>)" >&2; exit 2 ;;
   esac
   shift
 done
@@ -59,31 +65,31 @@ for link in accounts-latest.sqlite etc-latest.tgz; do
 done
 
 if (( runs )); then
-  if ! ssh "$BOX" "sudo test -d $REMOTE/runs/studies"; then
-    echo "no run artifacts are backed up on the box yet ($REMOTE/runs/studies is missing)" >&2
+  if ! ssh "$BOX" "sudo test -d $REMOTE/$folder/studies"; then
+    echo "no run artifacts are backed up on the box yet ($REMOTE/$folder/studies is missing)" >&2
     exit 1
   fi
   what=studies
-  name=runs
+  name=$folder
   if [[ -n $study ]]; then
     what=studies/$study
-    if ! ssh "$BOX" "sudo test -d $REMOTE/runs/$what"; then
-      echo "study $study is not in the box's backup ($REMOTE/runs/$what is missing)" >&2
+    if ! ssh "$BOX" "sudo test -d $REMOTE/$folder/$what"; then
+      echo "study $study is not in the box's backup ($REMOTE/$folder/$what is missing)" >&2
       exit 1
     fi
   fi
   skip_find=
   skip_tar=
   if (( slim )); then
-    name=runs-slim
-    skip_find='! -name tier0.jsonl ! -name \*.eval'
-    skip_tar='--exclude=tier0.jsonl --exclude=\*.eval'
+    name=$folder-slim
+    skip_find='! -name tier0.jsonl ! -name tier0.jsonl.zst ! -name \*.eval'
+    skip_tar='--exclude=tier0.jsonl --exclude=tier0.jsonl.zst --exclude=\*.eval'
   fi
   out="$name${study:+-$study}-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
   # Count first: a run that is generating may add files while the archive is
   # read, so the archive must hold at least this many, never fewer.
-  want=$(ssh "$BOX" "sudo find $REMOTE/runs/$what -type f $skip_find | wc -l")
-  ssh "$BOX" "sudo tar -C $REMOTE/runs $skip_tar -czf - $what" > "$out.part"
+  want=$(ssh "$BOX" "sudo find $REMOTE/$folder/$what -type f $skip_find | wc -l")
+  ssh "$BOX" "sudo tar -C $REMOTE/$folder $skip_tar -czf - $what" > "$out.part"
   got=$(tar -tzf "$out.part" | grep -vc '/$' || true)
   if (( got < want )); then
     rm -f -- "$out.part"

@@ -8,15 +8,18 @@ import {
   excludedSamples,
   figureCaption,
   isEndpointTable,
+  isPartialAnalysis,
   loadAnalysis,
   loadStudy,
   loadText,
+  PARTIAL_ANALYSIS_NOTE,
   studyPath,
   type DescriptiveTableData,
 } from "../../lib/results";
 import { ComparisonRows } from "../../components/results/ComparisonRows";
 import { ConfigSummary } from "../../components/results/ConfigSummary";
 import { Downloads } from "../../components/results/Downloads";
+import { ExactJson } from "../../components/results/ExactJson";
 import { HashPanel } from "../../components/results/HashPanel";
 import { NarrativePanel } from "../../components/results/NarrativePanel";
 import {
@@ -34,11 +37,12 @@ import {
   CHOICE_ENTROPY_TABLE,
   ChoiceEntropy,
 } from "../../components/results/ChoiceEntropy";
+import { StudyReport } from "../../components/results/StudyReport";
 import { SvgFigure } from "../../components/results/SvgFigure";
 import { TaintBanner } from "../../components/results/TaintBanner";
 import { Verdicts } from "../../components/results/Verdicts";
 import { WithdrawnBanner } from "../../components/results/WithdrawnBanner";
-import { PreregRenderer, preregSectionId } from "../Prereg";
+import { PreregRenderer, preregSectionId } from "../../components/prereg/PreregRenderer";
 import "../../styles/results.css";
 
 /** The table a designed analysis writes its verdicts to (`tables/decisions.json`). */
@@ -46,6 +50,12 @@ const DECISIONS_TABLE = "decisions";
 
 export function Study({ params }: { params: { studyId: string } }) {
   return <StudyPage studyId={params.studyId} page="results" />;
+}
+export function StudyData({ params }: { params: { studyId: string } }) {
+  return <StudyPage studyId={params.studyId} page="data" />;
+}
+export function StudyPrereg({ params }: { params: { studyId: string } }) {
+  return <StudyPage studyId={params.studyId} page="prereg" />;
 }
 export function StudyPage({
   studyId,
@@ -113,9 +123,14 @@ export function StudyPage({
   const analysis = analysisQuery.data;
   // A designed analysis carries a decisions table, which is not an endpoint
   // table: it is shown as verdicts and kept out of the endpoint lists.
+  // The index decides, so a decisions table that failed to load still makes
+  // the analysis a designed one.
   const designed =
     analysis !== undefined &&
-    (DECISIONS_TABLE in analysis.loadedTables || analysis.plan.design != null);
+    (analysis.tables.includes(DECISIONS_TABLE) || analysis.plan.design != null);
+  const decisionsFailed =
+    analysis?.failedTables.some((failure) => failure.name === DECISIONS_TABLE) ??
+    false;
   const decisions = designed
     ? DecisionsTableSchema.safeParse(analysis.loadedTables[DECISIONS_TABLE])
     : null;
@@ -125,7 +140,7 @@ export function StudyPage({
   const tables = loaded.map(([, table]) => table).filter(isEndpointTable);
   // A table without comparison rows or a tier describes the run and tests
   // nothing (the top-k coverage of the token records). It is listed apart.
-  // The schedule report of an interleaved run and the choice entropy per arm
+  // The time report of a scheduled run and the choice entropy per arm
   // have views of their own.
   const descriptive = loaded.filter(
     ([name, table]) =>
@@ -217,6 +232,7 @@ export function StudyPage({
               {options.map((option) => (
                 <option key={option.key} value={option.key}>
                   {option.run.kind} | {option.run.run_id} | {option.analysisId}
+                  {isPartialAnalysis(option.analysisId) ? " | partial, not a result" : ""}
                   {option.run.withdrawn ? " | withdrawn" : ""}
                 </option>
               ))}
@@ -235,6 +251,20 @@ export function StudyPage({
               </p>
             )}
           </section>
+          {selected && isPartialAnalysis(selected.analysisId) && (
+            <div className="run-alert run-alert--warning" role="alert">
+              <strong>Partial analysis. Not a result of the study.</strong>
+              <span>
+                {analysis?.manifest.partial?.note ?? PARTIAL_ANALYSIS_NOTE}{" "}
+                {typeof analysis?.manifest.partial?.replies_planned === "number" &&
+                analysis.manifest.partial.replies_planned > 0
+                  ? `${analysis.manifest.partial.replies_stored ?? 0} of ${analysis.manifest.partial.replies_planned} planned replies were stored. `
+                  : ""}
+                Every table and figure below carries the same label, and no
+                summary is written for it.
+              </span>
+            </div>
+          )}
           {!selected ? (
             <p role="status">
               No analysis has been published for this study yet.
@@ -273,6 +303,32 @@ export function StudyPage({
                     message={healthQuery.error?.message}
                   />
                 )}
+                {analysis.failedTables.length > 0 && (
+                  <section role="alert" className="results-notice">
+                    <h2>
+                      {analysis.failedTables.length} of {analysis.tables.length}{" "}
+                      tables could not be loaded
+                    </h2>
+                    <p>
+                      What follows is incomplete. An outcome that is absent
+                      below may be in one of these tables, so read nothing
+                      from its absence.
+                    </p>
+                    <ul>
+                      {analysis.failedTables.map((failure) => (
+                        <li key={failure.name}>
+                          <code>{failure.name}</code>: {failure.message}
+                        </li>
+                      ))}
+                    </ul>
+                    <button
+                      className="button button--secondary"
+                      onClick={() => void analysisQuery.refetch()}
+                    >
+                      Load the tables again
+                    </button>
+                  </section>
+                )}
                 {designed ? (
                   <>
                     {decisions?.success ? (
@@ -286,8 +342,11 @@ export function StudyPage({
                         <h2>Verdicts</h2>
                         <p>
                           This analysis belongs to a designed study, but its
-                          decisions table is missing or could not be read. No
-                          verdict is shown.
+                          decisions table{" "}
+                          {decisionsFailed
+                            ? "could not be loaded"
+                            : "is missing or could not be read"}
+                          . No verdict is shown.
                         </p>
                       </section>
                     )}
@@ -328,6 +387,19 @@ export function StudyPage({
                     )}
                   </section>
                 )}
+                {analysis.study_report && (
+                  <StudyReport
+                    key={`${selected.key}-study-report`}
+                    report={analysis.study_report}
+                    summary={analysis.studyReportSummary}
+                    fileUrl={(name) =>
+                      `${API_BASE}${artifactPath(studyId, selected.analysisId, selected.run.run_id, `study-report/${encodeURIComponent(name)}`)}`
+                    }
+                    figureUrl={(name) =>
+                      `${API_BASE}${artifactPath(studyId, selected.analysisId, selected.run.run_id, `study-report/figures/${encodeURIComponent(name)}.svg`)}`
+                    }
+                  />
+                )}
                 {tiers.map((tier) => (
                   <section key={tier}>
                     <h2>Tier {tier} | secondary & exploratory endpoints</h2>
@@ -366,12 +438,7 @@ export function StudyPage({
                                 : null
                             }
                           />
-                          <details>
-                            <summary>Exact table JSON</summary>
-                            <pre className="results-json">
-                              {JSON.stringify(table, null, 2)}
-                            </pre>
-                          </details>
+                          <ExactJson value={table} />
                         </article>
                         ),
                       )}
@@ -417,7 +484,7 @@ export function StudyPage({
           )}
         </>
       )}
-      <Downloads studyId={studyId} />
+      <Downloads studyId={studyId} registration={study.registration === true} />
     </div>
   );
 }
@@ -482,10 +549,7 @@ function DescriptiveTable({
           </table>
         </div>
       )}
-      <details>
-        <summary>Exact table JSON</summary>
-        <pre className="results-json">{JSON.stringify(table, null, 2)}</pre>
-      </details>
+      <ExactJson value={table} />
     </article>
   );
 }

@@ -76,8 +76,6 @@ class Completion:
     chunks: int = 0
     cancelled: bool = False
     cancel_reason: str | None = None
-    #: Seconds of silence the engine reported as a freeze (only under an idle rule).
-    frozen_s: float = 0.0
 
     def absorb(self, chunk: ChatChunk) -> None:
         self.text += chunk.delta_text
@@ -224,7 +222,7 @@ class OpenAIClient:
         before every frame), exits the ``httpx`` stream context and aborts the
         upstream sequence. Under an idle rule the stream is read by
         :meth:`_watched_lines`; ``watch`` (made here when not given) keeps its
-        idle clock and the time the engine reported as a freeze.
+        idle clock.
         """
         if cancel is not None:
             cancel.raise_if_cancelled()
@@ -329,7 +327,6 @@ class OpenAIClient:
                 else:
                     return
         finally:
-            watch.close()
             with lock:
                 stop.set()
                 for resp in held:
@@ -376,9 +373,8 @@ class OpenAIClient:
         sequence); it does not raise. Upstream errors do raise.
         """
         completion = Completion()
-        watch = IdleWatch(self.idle_rule) if self.idle_rule is not None else None
         try:
-            for chunk in self.stream_chat_completion(body, cancel=cancel, watch=watch):
+            for chunk in self.stream_chat_completion(body, cancel=cancel):
                 completion.absorb(chunk)
                 if on_delta is not None:
                     on_delta(chunk)
@@ -386,9 +382,6 @@ class OpenAIClient:
             completion.cancelled = True
             completion.cancel_reason = err.reason
             completion.finish_reason = "cancelled"
-        finally:
-            if watch is not None:
-                completion.frozen_s = watch.frozen_s
         return completion
 
     async def agenerate(

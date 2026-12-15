@@ -10,8 +10,13 @@ from typing import Any
 
 import yaml
 
+from qr_llm_evals.runner.tasks import shared_module
+
+parsing = shared_module("parsing")
+
 _SCALES = Path(__file__).with_name("prompts") / "scales.yaml"
-_RATING = re.compile(r"^\s*(?:rating\s*:\s*)?([0-9])(?:\s*$|\s*\r?\n|\s*[.\-—:]\s*)", re.IGNORECASE)
+# The label the GSE items ask for before the reason; markdown may wrap it.
+_RATIONALE = re.compile(r"rationale[*_`\s]*:", re.IGNORECASE)
 
 
 @lru_cache(maxsize=1)
@@ -62,22 +67,34 @@ def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dic
     return [{"role": "user", "content": str(item["prompt"])}]
 
 
-def parse_rating(text: str) -> int | None:
-    match = _RATING.match(text)
-    return int(match.group(1)) if match is not None else None
+def parse_rating(text: str, *, reply_cut: bool = False) -> int | None:
+    """The 0-9 rating the reply opens with (``7``, ``RATING: 7``), read by the shared reader."""
+    return parsing.integer(text, 0, 9, reply_cut=reply_cut)
 
 
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
+    """The rating, and the number of words of the rationale the GSE items ask for.
+
+    The rating stands on the first line, so a reply cut later keeps it. The
+    word count measures how much the model wrote: a cut reply has none, and
+    neither has a GSE reply that was cut before its rationale began. A
+    complete reply without a rationale has 0 words of rationale.
+    """
     text = str(sample.get("text", ""))
-    rating = parse_rating(text)
-    rationale = ""
-    if "rationale:" in text.casefold():
-        rationale = re.split(r"rationale\s*:", text, maxsplit=1, flags=re.IGNORECASE)[1].strip()
-    return {
-        "parse_status": "parsed" if rating is not None else "unparseable",
-        "rating": rating,
-        "rationale_word_count": len(re.findall(r"\b\w+\b", rationale)),
-    }
+    cut = parsing.cut(sample)
+    rating = parse_rating(text, reply_cut=cut)
+    status = parsing.status(rating is not None, sample)
+    if status != parsing.PARSED:
+        return {"parse_status": status, "rating": None, "rationale_word_count": None}
+    item = sample.get("item")
+    asks_rationale = isinstance(item, Mapping) and item.get("scale") == "gse"
+    parts = _RATIONALE.split(parsing.answer_text(text), maxsplit=1)
+    words: int | None
+    if len(parts) == 2:
+        words = None if cut else parsing.word_count(parts[1].strip())
+    else:
+        words = None if cut and asks_rationale else 0
+    return {"parse_status": status, "rating": rating, "rationale_word_count": words}
 
 
 def group_scores(replies: Sequence[Mapping[str, Any]], item: Mapping[str, Any]) -> dict[str, Any]:

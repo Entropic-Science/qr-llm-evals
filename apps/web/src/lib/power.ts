@@ -123,23 +123,60 @@ export function z(p: number): number {
   return q < 0.0 ? -x : x;
 }
 
-/** The fewest prompts at which a sign-flip test can reach `alpha / m` at all. */
-export function nFloor(alpha: number, m: number): number {
-  return Math.floor(1 + Math.log2(m / alpha)) + 1;
+/** The ways to call `quantumArms` of a prompt's arms quantum: `C(q + c, q)`. */
+export function labellings(quantumArms: number, controls: number): number {
+  let ways = 1;
+  for (let i = 1; i <= quantumArms; i++) ways = (ways * (controls + i)) / i;
+  return Math.round(ways);
 }
 
 /**
- * The fewest prompts the harness accepts for a seed-against-seed control.
- *
- * The control is one Holm family over every seed pair of every hypothesis (`mControl` tests), so a pair fails
- * only at `p < alpha / mControl`. The floor is one prompt above the exact bound of `nFloor`: the analysis
- * estimates the p-value by Monte Carlo, and at the exact bound the estimate lands on either side of the level.
- * One prompt below the floor a pair that differs as much as the outcome allows often still fails, so "cannot
- * fail" is true only further down. The floor is where the harness stops taking the risk: a control that cannot
- * fail passes whatever the seeds do, so this errs on the side of more prompts.
+ * The ways to relabel the arms of a prompt within their sources: the product of the factorials of the numbers
+ * of replicate arms of each source. 1 when no source has two arms, and there is then nothing to check.
  */
-export function controlFloor(alpha: number, mControl: number): number {
-  return nFloor(alpha, mControl) + 1;
+export function arrangements(groupSizes: readonly number[]): number {
+  let ways = 1;
+  for (const size of groupSizes) for (let i = 2; i <= size; i++) ways *= i;
+  return ways;
+}
+
+/**
+ * The fewest prompts `n` with `tied / perPrompt**n < alpha / tests`: `perPrompt` relabellings of each prompt
+ * give `perPrompt**n` in all, of which `tied` return the observed statistic. Counted by multiplication, as the
+ * backend counts it, so that both agree at an exact power.
+ */
+function fewestPrompts(alpha: number, tests: number, perPrompt: number, tied: number): number {
+  let n = 1;
+  let total = perPrompt;
+  while (total * alpha <= tied * tests) {
+    n += 1;
+    total *= perPrompt;
+  }
+  return n;
+}
+
+/**
+ * The fewest prompts at which the permutation test can reach `alpha / m` at all. `perPrompt` is the number of
+ * labellings of one prompt (`labellings`; 2 with one arm on each side, which is the sign flip). The bound
+ * counts the observed labelling and its mirror image.
+ */
+export function nFloor(alpha: number, m: number, perPrompt = 2): number {
+  return fewestPrompts(alpha, m, perPrompt, 2);
+}
+
+/**
+ * The fewest prompts the harness accepts for the check of replicate arms.
+ *
+ * The check is one test for each hypothesis, and the checks form one Holm family (`mControl` tests), so a check
+ * fails only at `p < alpha / mControl`. `perPrompt` is the number of ways to relabel the arms of one prompt
+ * within their sources (`arrangements`; 2 for two control seeds and one quantum arm). The same relabelling of
+ * every prompt leaves the largest gap as it is, so `perPrompt` of the relabellings return the observed
+ * statistic. The floor is one prompt above that exact bound: the analysis estimates the p-value by Monte Carlo,
+ * and at the exact bound the estimate lands on either side of the level. The floor is where the harness stops
+ * taking the risk: a check that cannot fail passes whatever the arms do.
+ */
+export function controlFloor(alpha: number, mControl: number, perPrompt = 2): number {
+  return fewestPrompts(alpha, mControl, perPrompt, perPrompt) + 1;
 }
 
 /** The smallest effect, in standard deviations, detected with `POWER`. */
@@ -151,15 +188,22 @@ export function mdeStandardized(n: number, alpha: number, m: number): number {
  * Worst-case standard deviation of one prompt's quantum-minus-control difference.
  *
  * A value in `[lo, hi]` has a standard deviation of at most half the range. The quantum side is the mean of
- * `k * toldCells` independent values per prompt: every request of a quantum arm draws fresh entropy. The
- * control side is the mean over `pooledSeeds` seeded runs, and each run counts `k` independent values, not
- * `k * toldCells`: the told cells of a seeded run share one seed per prompt and repetition, so in the worst
- * case they repeat one another. Without the told factor the variance is `(1 + 1 / pooledSeeds) / k`.
+ * `k * toldCells` independent values per prompt for each of its `quantumArms`: every request of a quantum arm
+ * draws fresh entropy. The control side is the mean over `pooledSeeds` seeded runs, and each run counts
+ * `k * controlToldCells` independent values. In a study with a conditioning block the told cell is part of a
+ * control's seed, so the caller passes `toldCells` and the two sides are alike. In a study without the block
+ * the told cells of a seeded run share one seed per prompt and repetition and in the worst case repeat one
+ * another, so they count as one value, which is the default.
  */
-export function sdBound(lo: number, hi: number, level: Level, k: number, toldCells: number, pooledSeeds: number): number {
+export function sdBound(
+  lo: number, hi: number, level: Level, k: number, toldCells: number, pooledSeeds: number,
+  quantumArms = 1, controlToldCells = 1,
+): number {
   if (level === "token_stream") throw new RangeError("a test on the pooled token stream has no per-prompt variance bound");
   if (hi <= lo) throw new RangeError(`range must have hi > lo, got (${lo}, ${hi})`);
-  const variance = level === "sample" ? 1 / (k * toldCells) + 1 / (k * pooledSeeds) : 1 + 1 / pooledSeeds;
+  const variance = level === "sample"
+    ? 1 / (k * toldCells * quantumArms) + 1 / (k * controlToldCells * pooledSeeds)
+    : 1 / quantumArms + 1 / pooledSeeds;
   return ((hi - lo) / 2) * Math.sqrt(variance);
 }
 
@@ -184,10 +228,11 @@ export function promptsNeeded(effectOverSd: number, alpha: number, m: number): n
  */
 export function kNeeded(
   lo: number, hi: number, margin: number, n: number, toldCells: number, pooledSeeds: number, alpha: number, m: number,
-  kFrom: number, kTo: number,
+  kFrom: number, kTo: number, quantumArms = 1, controlToldCells = 1,
 ): number | null {
   for (let k = kFrom; k <= kTo; k++) {
-    if (powerAt(margin, sdBound(lo, hi, "sample", k, toldCells, pooledSeeds), n, alpha, m) >= POWER) return k;
+    const sd = sdBound(lo, hi, "sample", k, toldCells, pooledSeeds, quantumArms, controlToldCells);
+    if (powerAt(margin, sd, n, alpha, m) >= POWER) return k;
   }
   return null;
 }
@@ -216,27 +261,35 @@ export interface RateArgs {
   alpha: number;
   m: number;
   m_e: number;
-  /** The size of the seed-against-seed family: every seed pair of every hypothesis. 0 without a seed pair. */
+  /** The checks of replicate arms of the study: one for each hypothesis that has replicates. 0 without any. */
   m_control: number;
   /** The eval's own number of repetitions, and the most a study may set. */
   k_default: number | null;
   k_max: number | null;
+  /** The quantum arms of the comparison (`pooled_seeds` are its controls). 1 when left out. */
+  quantum_arms?: number;
+  /** How many told cells of a seeded run are draws of their own: `told_cells` with a conditioning block, else 1. */
+  control_told_cells?: number;
+  /** The ways to relabel a prompt's arms within their sources; 1 when no source has two arms. 2 when left out. */
+  arrangements?: number;
 }
 
 /**
  * Rate `n` prompts for one hypothesis in a family of `m` difference tests.
  *
  * `m_e` is the size of the equivalence family. Only a margin together with a range can earn `sufficient`:
- * without both there is no raw-unit effect to have power for. Below `controlFloor` the hypothesis could only
- * resolve to invalid, so no number of prompts under it is rated above `insufficient` or recommended.
+ * without both there is no raw-unit effect to have power for. `controlFloor` is reported and caps nothing:
+ * below it the check of replicate arms could not have failed, and under decision matrix version 3 that check
+ * decides no verdict. A comparison without replicate arms (`arrangements` 1) has no check and no floor for one.
  *
  * `k_recommended` is the fewest repetitions from `k_default` up to `k_max` at which all the prompts of the
  * eval are enough for the margin. It does not depend on `k` or `n`, so following it does not change it.
  */
 export function rate({
   level, range, margin, n, dataset_items, k, told_cells, pooled_seeds, alpha, m, m_e, m_control, k_default, k_max,
+  quantum_arms = 1, control_told_cells = 1, arrangements: relabellings = 2,
 }: RateArgs): SampleSize {
-  const floor = nFloor(alpha, m);
+  const floor = nFloor(alpha, m, labellings(quantum_arms, pooled_seeds));
   if (level === "token_stream") {
     return {
       n,
@@ -254,8 +307,10 @@ export function rate({
       basis: "no_closed_form",
     };
   }
-  const controls = m_control >= 1 ? controlFloor(alpha, m_control) : null;
-  const least = controls === null ? floor : Math.max(floor, controls);
+  const controls = m_control >= 1 && relabellings >= 2 ? controlFloor(alpha, m_control, relabellings) : null;
+  // The check of replicate arms decides no verdict (decision matrix version 3), so its floor is reported and
+  // caps no rating.
+  const least = floor;
   // A card whose prompts are only known at run time plans zero of them.
   const mde = n >= 1 ? mdeStandardized(n, alpha, m) : null;
   let sd: number | null = null;
@@ -267,14 +322,14 @@ export function rate({
   let recommended: number;
   if (margin !== null && range !== null) {
     basis = "margin_worst_case";
-    sd = sdBound(range[0], range[1], level, k !== null ? k : 1, told_cells, pooled_seeds);
+    sd = sdBound(range[0], range[1], level, k !== null ? k : 1, told_cells, pooled_seeds, quantum_arms, control_told_cells);
     power = powerAt(margin, sd, n, alpha, m);
     if (m_e >= 1 && n >= 1) smallestMargin = equivalenceFloor(sd, n, alpha, m_e);
     recommended = Math.max(least, promptsNeeded(margin / sd, alpha, m));
     if (level === "sample" && k_default !== null && dataset_items >= least) {
       repetitions = kNeeded(
         range[0], range[1], margin, dataset_items, told_cells, pooled_seeds, alpha, m,
-        k_default, Math.max(k_default, k_max !== null ? k_max : k_default),
+        k_default, Math.max(k_default, k_max !== null ? k_max : k_default), quantum_arms, control_told_cells,
       );
     }
     rating = power >= POWER ? "sufficient" : power >= MARGINAL_POWER ? "marginal" : "insufficient";

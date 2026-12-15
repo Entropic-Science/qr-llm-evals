@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { useRef, useState } from "react";
 import { afterEach, vi } from "vitest";
 import { api } from "../../lib/api";
-import { studyOneTemplate, type WizardStudyConfig } from "../../lib/config-store";
+import { studyTemplate, type WizardStudyConfig } from "../../lib/config-store";
 import { STATIONS, visible, type MapNode } from "../../lib/map/graph";
 import { layoutGraph } from "../../lib/map/layout";
 import { buildNotes, layoutNotes } from "../../lib/map/notes";
@@ -12,7 +12,7 @@ import { REC_STATES, type RecState } from "../../lib/recommendations";
 import { Configure } from "../../routes/configure";
 import { STEPS } from "../../routes/configure/steps";
 import { StudyProvider, useStudy } from "../../routes/configure/StudyContext";
-import { captureDownloads, resetBrowser, storeDraft, storedDraft } from "../study/study-test-kit";
+import { resetBrowser, storeDraft, storedDraft } from "../study/study-test-kit";
 import { newMapMemory, problemWords } from "./model";
 import { StudyMap, type StudyMapProps } from "./StudyMap";
 
@@ -53,7 +53,7 @@ function Shell(props: StudyMapProps) {
   </div>;
 }
 
-function renderMap(config: WizardStudyConfig = studyOneTemplate(), props: StudyMapProps = {}) {
+function renderMap(config: WizardStudyConfig = studyTemplate(), props: StudyMapProps = {}) {
   storeDraft(config);
   return render(<StudyProvider steps={STEPS}><Shell {...props} /></StudyProvider>);
 }
@@ -75,9 +75,9 @@ const key = (element: Element, name: string, more: Partial<KeyboardEventInit> = 
 const focus = (element: HTMLElement) => act(() => element.focus());
 
 describe("study map: the diagram", () => {
-  it("draws the Study 1 template with its seven stations, every node of the design and its ink", () => {
+  it("draws the template with its seven stations, every node of the design and its ink", () => {
     renderMap();
-    const { graph } = build(studyOneTemplate());
+    const { graph } = build(studyTemplate());
     const expected = visible(graph, NONE, "design").nodes.map((node) => node.id);
 
     expect(map()).toHaveAttribute("data-zoom", "design");
@@ -114,7 +114,7 @@ describe("study map: the diagram", () => {
 
   it("places every node where the layout says, under one transform with the ink", () => {
     renderMap();
-    const { graph } = build(studyOneTemplate());
+    const { graph } = build(studyTemplate());
     const layout = layoutGraph(graph);
     for (const [id, box] of Object.entries(layout.boxes)) {
       const element = nodeEl(id)!;
@@ -130,7 +130,7 @@ describe("study map: the diagram", () => {
 
   it("colours every node and every value by the state of its settings, with a glyph and a border as well", () => {
     renderMap();
-    const { graph } = build(studyOneTemplate());
+    const { graph } = build(studyTemplate());
     const drawn = visible(graph, NONE, "design");
     const seen = new Set<RecState>();
     for (const node of drawn.nodes) {
@@ -182,12 +182,12 @@ describe("study map: the diagram", () => {
     expect(badge).toHaveClass("map-node__problems--error");
     // The badge counts the problems the setup puts on the study: the placeholder contact, which blocks the launch,
     // and its warnings. (The count was pinned at two before the setup gained warnings about the pre-registration.)
-    const own = build(studyOneTemplate()).problems.filter((problem) => problem.nodeId === "study");
+    const own = build(studyTemplate()).problems.filter((problem) => problem.nodeId === "study");
     expect(own.filter((problem) => problem.severity === "error").map((problem) => problem.code)).toEqual(["review.contact_placeholder"]);
     expect(own.length).toBeGreaterThanOrEqual(2);
     expect(badge).toHaveTextContent(`✕${own.length}`);
     expect(problemWords(own)).toMatch(/^1 problem blocks the launch, \d+ warnings?$/);
-    expect(badge.getAttribute("aria-label")).toBe(`${problemWords(own)} on ${studyOneTemplate().title}. Show them in the settings.`);
+    expect(badge.getAttribute("aria-label")).toBe(`${problemWords(own)} on ${studyTemplate().title}. Show them in the settings.`);
     expect(document.querySelector(".map-station[data-station='question'] .map-station__problems--error")).toHaveTextContent(problemWords(own));
 
     // Several problems lead to the list of them.
@@ -246,24 +246,24 @@ describe("study map: the diagram", () => {
   it("unfolds an eval into its outcomes and a tier into its evals", () => {
     renderMap();
     const card = "card:self_referential_probe";
-    const hidden = build(studyOneTemplate()).graph.nodes.filter((node) => node.parent === card && !node.pinned).map((node) => node.id);
+    const hidden = build(studyTemplate()).graph.nodes.filter((node) => node.parent === card && !node.pinned).map((node) => node.id);
     expect(hidden.length).toBeGreaterThan(0);
     for (const id of hidden) expect(nodeEl(id)).toBeNull();
     fireEvent.click(title(card));
     for (const id of hidden) expect(nodeEl(id)).toHaveAttribute("data-kind", "endpoint");
 
-    const group = drawnIds().find((id) => id.startsWith("group:tier"))!;
+    const group = drawnIds().find((id) => id.startsWith("group:"))!;
     const count = drawnIds().length;
     fireEvent.click(title(group));
     expect(drawnIds().length).toBeGreaterThan(count);
     expect(toolbar().getByRole("button", { name: "Fold all" })).toBeInTheDocument();
     fireEvent.click(toolbar().getByRole("button", { name: "Fold all" }));
-    expect(drawnIds()).toHaveLength(visible(build(studyOneTemplate()).graph, NONE, "design").nodes.length);
+    expect(drawnIds()).toHaveLength(visible(build(studyTemplate()).graph, NONE, "design").nodes.length);
   });
 
   it("is walked with the keyboard: one tab stop, arrows between neighbours, Enter and Escape", () => {
     renderMap();
-    const { graph } = build(studyOneTemplate());
+    const { graph } = build(studyTemplate());
     const layout = layoutGraph(graph);
     const stops = () => [...document.querySelectorAll<HTMLButtonElement>(".map-node__title")].filter((button) => button.tabIndex === 0);
     expect(stops().map((button) => button.closest<HTMLElement>("[data-node]")!.dataset.node)).toEqual(["study"]);
@@ -400,11 +400,11 @@ describe("study map: the diagram", () => {
 
   it("shows the sentence of each node in the story, its numbers in the design and everything in the detail", () => {
     renderMap();
-    const { graph } = build(studyOneTemplate());
+    const { graph } = build(studyTemplate());
     const card = graph.nodes.find((node) => node.id === "card:self_referential_probe")!;
     const element = () => nodeEl(card.id)!;
     // Design: the numbers.
-    expect(element().querySelector(".map-node__sub")).toHaveTextContent("30 prompts × k = 24");
+    expect(element().querySelector(".map-node__sub")).toHaveTextContent("30 prompts × k = 20");
     expect([...element().querySelectorAll(".map-node__chips .rec")].map((chip) => chip.textContent)).toEqual(expect.arrayContaining(["✓30 prompts"]));
     expect(element().querySelector(".map-node__facts")).toBeNull();
     expect(nodeEl("family")!.querySelector(".map-node__sub")).toHaveTextContent("m = 3 · α 0.05");
@@ -437,15 +437,15 @@ describe("study map: the diagram", () => {
 describe("study map: an open node", () => {
   it("opens a node on a sheet with its hypothesis card, mirrors it in the address and gives the focus back", () => {
     const opened: (string | null)[] = [];
-    renderMap(studyOneTemplate(), { onOpenNode: (node) => opened.push(node?.id ?? null) });
+    renderMap(studyTemplate(), { onOpenNode: (node) => opened.push(node?.id ?? null) });
     focus(title("test:H3"));
     fireEvent.click(title("test:H3"));
-    const sheet = screen.getByRole("dialog", { name: "Paired sign-flip test" });
+    const sheet = screen.getByRole("dialog", { name: "Permutation of the arm labels" });
     expect(sheet).toHaveAttribute("data-sheet", "test:H3");
     expect(window.location.search).toBe("?open=test%3AH3");
     expect(map()).toHaveClass("has-open");
     expect(nodeEl("test:H3")).toHaveClass("is-open");
-    expect(document.activeElement).toBe(within(sheet).getByRole("button", { name: "Close the details of Paired sign-flip test" }));
+    expect(document.activeElement).toBe(within(sheet).getByRole("button", { name: "Close the details of Permutation of the arm labels" }));
     // The Design step's own card and stamps.
     const card = sheet.querySelector(".hypothesis-card[data-hypothesis='H3']")!;
     expect(card).toHaveTextContent("Experience-claim rate");
@@ -453,7 +453,7 @@ describe("study map: an open node", () => {
     expect(opened).toEqual(["test:H3"]);
 
     key(document.activeElement!, "Escape");
-    expect(screen.queryByRole("dialog", { name: "Paired sign-flip test" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Permutation of the arm labels" })).not.toBeInTheDocument();
     expect(window.location.search).toBe("");
     expect(document.activeElement).toBe(title("test:H3"));
     expect(opened).toEqual(["test:H3", null]);
@@ -469,10 +469,10 @@ describe("study map: an open node", () => {
 
     // The question's node is not unfoldable, so its own click opens it.
     fireEvent.click(title("study"));
-    const study = screen.getByRole("dialog", { name: studyOneTemplate().title });
-    const problems = within(study).getByRole("list", { name: `Problems on ${studyOneTemplate().title}` });
+    const study = screen.getByRole("dialog", { name: studyTemplate().title });
+    const problems = within(study).getByRole("list", { name: `Problems on ${studyTemplate().title}` });
     // Every problem the setup puts on the study, and no other.
-    const own = build(studyOneTemplate()).problems.filter((problem) => problem.nodeId === "study");
+    const own = build(studyTemplate()).problems.filter((problem) => problem.nodeId === "study");
     expect(within(problems).getAllByRole("listitem").map((item) => item.getAttribute("data-code"))).toEqual(own.map((problem) => problem.code));
     expect(problems.querySelector("[data-code='review.contact_placeholder']")).toHaveTextContent("Blocks launch");
     expect(within(study).getByRole("button", { name: "Open in all settings" })).toBeInTheDocument();
@@ -480,7 +480,7 @@ describe("study map: an open node", () => {
   });
 
   it("opens the details of a node that unfolds from its own button, and draws what the mount adds", () => {
-    renderMap(studyOneTemplate(), { inspector: (node: MapNode) => <p>More about {node.id}.</p> });
+    renderMap(studyTemplate(), { inspector: (node: MapNode) => <p>More about {node.id}.</p> });
     const card = "card:self_referential_probe";
     fireEvent.click(nodeEl(card)!.querySelector(".map-node__tool[aria-label^='Details of']")!);
     const sheet = screen.getByRole("dialog", { name: "T4-a Self-referential experience probe" });
@@ -502,7 +502,7 @@ describe("study map: an open node", () => {
 
   it("tells whoever mounts it which node the pointer is over", () => {
     const hovered: (string | null)[] = [];
-    renderMap(studyOneTemplate(), { onHoverNode: (node) => hovered.push(node?.id ?? null) });
+    renderMap(studyTemplate(), { onHoverNode: (node) => hovered.push(node?.id ?? null) });
     fireEvent.pointerEnter(nodeEl("family")!);
     fireEvent.pointerLeave(nodeEl("family")!);
     expect(hovered).toEqual(["family", null]);
@@ -516,7 +516,7 @@ describe("study map: what it keeps", () => {
     key(viewport(), "ArrowRight");
     fireEvent.click(title(DECK));
     const before = camera();
-    expect(nodeEl("study")!.querySelector(".map-node__label")).toHaveTextContent(studyOneTemplate().title);
+    expect(nodeEl("study")!.querySelector(".map-node__label")).toHaveTextContent(studyTemplate().title);
 
     fireEvent.click(screen.getByRole("button", { name: "Rename the study" }));
     expect(nodeEl("study")!.querySelector(".map-node__label")).toHaveTextContent("Renamed on the way");
@@ -545,22 +545,12 @@ describe("study map: what it keeps", () => {
     expect(title("arm:prng_uniform_42").tabIndex).toBe(0);
   });
 
-  it("stays under the study bar in the setup, with Save and the gear, across both views", async () => {
-    const downloads = captureDownloads();
-    storeDraft(studyOneTemplate());
+  it("in the setup, opens a node's settings over the map and leaves the map for Review", async () => {
+    // The bar, the estimate, Save and the camera across the views are configure.test.tsx's and the test above.
+    storeDraft(studyTemplate());
     const { container } = render(<Configure />);
-    const bar = () => within(screen.getByRole("region", { name: "Study" }));
-    fireEvent.click(bar().getByRole("radio", { name: "Map" }));
-    expect(window.location.search).toBe("?view=map");
-    const slot = container.querySelector("#study-map-slot")!;
-    expect(slot.querySelector(".study-map")).toBeInTheDocument();
-    expect(container.querySelectorAll(".map-station")).toHaveLength(7);
-    // The estimate stays beside the map, and the bar above it.
-    expect(screen.getByLabelText("Live study estimates")).toBeInTheDocument();
-    expect(bar().getByRole("button", { name: "Save study file" })).toBeEnabled();
-    expect(bar().getByRole("button", { name: "All settings" })).toBeEnabled();
-    fireEvent.click(bar().getByRole("button", { name: "Save study file" }));
-    expect(downloads.names).toHaveLength(1);
+    fireEvent.click(within(screen.getByRole("region", { name: "Study" })).getByRole("radio", { name: "Map" }));
+    expect(container.querySelector("#study-map-slot .study-map")).toBeInTheDocument();
 
     // A node's own settings button opens the settings dialog on its setting, over the map.
     fireEvent.click(nodeEl(DECK)!.querySelector<HTMLButtonElement>(".map-node__tool[data-setting='roster.seeds']")!);
@@ -569,17 +559,6 @@ describe("study map: what it keeps", () => {
     expect(container.querySelector(".study-map")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Everything in this study" })).not.toBeInTheDocument());
-    // The validity pill is the bar's own button over the map as over the steps.
-    expect(container.querySelector("button.validity-pill")).toBeInTheDocument();
-
-    fireEvent.click(toolbar().getByRole("button", { name: "Zoom in" }));
-    fireEvent.click(title(DECK));
-    const before = camera();
-    fireEvent.click(bar().getByRole("radio", { name: "Steps" }));
-    expect(container.querySelector(".study-map")).toBeNull();
-    fireEvent.click(bar().getByRole("radio", { name: "Map" }));
-    expect(camera()).toEqual(before);
-    expect(title(DECK)).toHaveAttribute("aria-expanded", "true");
 
     // "Review & launch" leaves the map for the last step.
     fireEvent.click(toolbar().getByRole("button", { name: "Review & launch" }));
@@ -608,7 +587,7 @@ describe("study map: Fit", () => {
     // The diagram of a 1440-wide window.
     const size = { w: 1024, h: 560 };
     sizeViewport(size.w, size.h);
-    const config = studyOneTemplate();
+    const config = studyTemplate();
     renderMap(config);
     const built = build(config);
     const unfolded = built.graph.nodes.filter((node) => node.kind === "card_group" || node.kind === "control_deck" || node.kind === "tier0_band").map((node) => node.id);
@@ -648,7 +627,7 @@ describe("study map: Fit", () => {
     renderMap();
     fireEvent.click(toolbar().getByRole("button", { name: "Fit" }));
     expect(map()).toHaveAttribute("data-zoom", "design");
-    const layout = layoutGraph(build(studyOneTemplate()).graph);
+    const layout = layoutGraph(build(studyTemplate()).graph);
     for (const [id, box] of Object.entries(layout.boxes)) {
       const at = onScreen(box);
       expect(at.left >= 0 && at.top >= 0 && at.right <= 2400 && at.bottom <= 1300, id).toBe(true);
@@ -739,7 +718,7 @@ describe("study map: the open node and the address", () => {
     expect(window.location.search).toBe("");
 
     fireEvent.click(screen.getByRole("button", { name: "Switch the view" }));
-    expect(screen.getByRole("dialog", { name: "Paired sign-flip test" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Permutation of the arm labels" })).toBeInTheDocument();
     expect(window.location.search).toBe("?open=test%3AH3");
 
     // A node that was closed stays closed.
@@ -788,7 +767,7 @@ describe("study map: motion", () => {
 describe("study map: the outline", () => {
   it("lists every node of the graph once, with the state it has in the diagram and the same way into the settings", () => {
     renderMap();
-    const { graph } = build(studyOneTemplate());
+    const { graph } = build(studyTemplate());
     const inDiagram = Object.fromEntries(drawnIds().map((id) => [id, nodeEl(id)!.dataset.state]));
     fireEvent.click(toolbar().getByRole("button", { name: "Outline" }));
     expect(map()).toHaveAttribute("data-mode", "outline");
@@ -895,9 +874,15 @@ describe("study map: legend, and studies that are not Study 1", () => {
   });
 
   it("draws a study without a design as placeholders and offers to declare one", () => {
-    renderMap({ ...studyOneTemplate(), design: null });
+    // The template has a conditioning block: without its design it is on the built-in plan, and the banner says
+    // what that plan does with the arms the study has.
+    renderMap({ ...studyTemplate(), design: null });
     const banner = document.querySelector(".map-banner")!;
-    expect(banner).toHaveTextContent("This draft uses the fixed Study 1 plan. Tests, gates and verdicts are not drawn.");
+    expect(banner).toHaveTextContent(
+      "This draft uses the built-in plan, which resolves no hypothesis to a verdict. For each outcome it tests the sources once in a comparison: "
+      + "all the quantum arms together against all the controls. Here that is 1 quantum arm against 3 controls. Tests, gates and verdicts are not drawn.",
+    );
+    expect(banner).not.toHaveTextContent("Study 1 plan");
     expect(document.querySelector(".map-node--test")).toBeNull();
     expect(document.querySelector(".map-node--verdict")).toBeNull();
     expect(nodeEl("ghost:gates")).toHaveClass("is-ghost");
@@ -908,7 +893,7 @@ describe("study map: legend, and studies that are not Study 1", () => {
     fireEvent.click(within(banner as HTMLElement).getByRole("button", { name: "Declare a design" }));
     expect(document.querySelector(".map-banner")).toBeNull();
     expect(nodeEl("test:H1")).toBeInTheDocument();
-    expect(storedDraft().design).toBeTruthy();
+    expect(storedDraft().design).toMatchObject({ claim: "difference", alpha: 0.05 });
   });
 
   it("draws one lane per comparison, and leads the positive control to its gate around the evals", () => {

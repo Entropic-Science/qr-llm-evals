@@ -11,9 +11,12 @@ form. Guarantees (AGENTS.md invariant 3):
   scrubs it from any log line or traceback that mentions it by accident.
 * **Scoped to a run.** :meth:`SecretBag.clear` unregisters the values; a backend
   restart loses the bag, which is exactly why a restarted run is ``needs_keys``.
+  :meth:`SecretBag.redact` cleans a text with this run's keys and the known
+  key shapes, and with nothing another run holds.
 
 The provider names are the launch-body keys (``provider_keys: {openai?,
-anthropic?, custom?}``); the bag is otherwise an opaque mapping.
+anthropic?, custom?}``). :func:`clean_provider_keys` is the one rule for what
+a request may hand over: those slots only, each value of a bounded length.
 """
 
 from __future__ import annotations
@@ -25,12 +28,44 @@ from qr_llm_evals.logging_utils import (
     REDACTED,
     SecretFilter,
     redact,
+    redact_shapes,
     register_secret,
     unregister_secret,
 )
 
-#: The launch-body provider slots (spec §2.4). Others are accepted but reported too.
+#: The provider slots a request may fill (spec §2.4): one per kind of external target.
 KNOWN_PROVIDERS: tuple[str, ...] = ("openai", "anthropic", "custom")
+#: The longest key a request may hand over. Provider keys are a few hundred characters at most.
+MAX_SECRET_LENGTH = 512
+
+
+def clean_provider_keys(provider_keys: Mapping[str, str | None]) -> dict[str, str]:
+    """The keys of a request, checked: ``{slot: key}`` for every slot that was filled.
+
+    A slot left empty (``None`` or blank) is dropped. Raises ``ValueError``
+    for a slot that is not one of :data:`KNOWN_PROVIDERS` and for a key
+    shorter than :data:`~qr_llm_evals.logging_utils.MIN_SECRET_LENGTH` or
+    longer than :data:`MAX_SECRET_LENGTH`. The bounds are what keeps the
+    redaction honest: a shorter value would not be scrubbed from the log at
+    all, and without the other two a request could fill the process with
+    strings that are then blanked out of every log line. The message never
+    quotes a value.
+    """
+    cleaned: dict[str, str] = {}
+    for name, value in provider_keys.items():
+        if name not in KNOWN_PROVIDERS:
+            raise ValueError(
+                f"unknown provider key slot; the slots are {', '.join(KNOWN_PROVIDERS)}"
+            )
+        key = value.strip() if isinstance(value, str) else ""
+        if not key:
+            continue
+        if not MIN_SECRET_LENGTH <= len(key) <= MAX_SECRET_LENGTH:
+            raise ValueError(
+                f"the {name} key must have {MIN_SECRET_LENGTH} to {MAX_SECRET_LENGTH} characters"
+            )
+        cleaned[name] = key
+    return cleaned
 
 
 class SecretBag:
@@ -102,18 +137,19 @@ class SecretBag:
         return present
 
     def redact(self, text: str) -> str:
-        """``text`` without this bag's values, registered secrets and known key shapes.
+        """``text`` without this bag's values and without anything shaped like a key.
 
         Every text that came from outside the harness (an upstream error body,
         an exception message, a judge reply) passes through this before it is
-        stored in the run folder or sent as an event. The bag's own values are
-        removed here as well as through the log registry, so a stored text does
-        not depend on the state of a process-wide filter.
+        stored in the run folder or sent as an event. Only this run's keys are
+        taken out, with the known key shapes: the process-wide registry holds
+        what every other run registered, and a string another launch handed
+        over must not blank out words of this run's records.
         """
         for value in sorted(self._values.values(), key=len, reverse=True):
             if len(value) >= MIN_SECRET_LENGTH and value in text:
                 text = text.replace(value, REDACTED)
-        return redact(text)
+        return redact_shapes(text)
 
     # ── never leak ────────────────────────────────────────────────────────
 
@@ -135,4 +171,11 @@ class SecretBag:
         raise TypeError("SecretBag is never pickled or serialised")
 
 
-__all__ = ["KNOWN_PROVIDERS", "SecretBag", "SecretFilter", "redact"]
+__all__ = [
+    "KNOWN_PROVIDERS",
+    "MAX_SECRET_LENGTH",
+    "SecretBag",
+    "SecretFilter",
+    "clean_provider_keys",
+    "redact",
+]

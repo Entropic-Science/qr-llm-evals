@@ -53,6 +53,8 @@ class UsageRecorder:
         self._clock = clock
         self._owners: dict[str, str | None] = {}
         self._lock = threading.Lock()
+        #: Called with ``(run_id, used, limit)`` when a run is paused for a spent quota.
+        self.on_quota_pause: Callable[[str, int, int], None] | None = None
 
     def owner_of(self, run_id: str) -> str | None:
         """The run's ``owner_id`` (cached: it never changes after launch)."""
@@ -147,13 +149,26 @@ class UsageRecorder:
         ``run.json``, which lags a host resume and would refuse here.
         """
         live = self._registry.get(run_id)
-        if live is None or live.control.paused:
+        # The judge and group phases spend no engine tokens: nothing to pause.
+        if live is None or live.control.paused or live.control.generation_over:
             return False
         try:
             live.control.pause()
         except RunControlError:
             return False
         return True
+
+    def pause_owner(self, user_id: str) -> list[str]:
+        """Pause every live run of ``user_id`` now; the ids this call paused.
+
+        For an account an admin disables: its runs stop sending at once rather
+        than at their next stored reply.
+        """
+        paused: list[str] = []
+        for live in self._registry.values():
+            if self.owner_of(live.run_id) == user_id and self._pause(live.run_id):
+                paused.append(live.run_id)
+        return paused
 
     def _pause_if_blocked(self, run_id: str, owner: str) -> None:
         try:
@@ -167,16 +182,21 @@ class UsageRecorder:
                     extra={"event": "usage.owner_disabled", "run_id": run_id, "user_id": owner},
                 )
             return
-        if self.ledger.limit_for(user) == 0:
-            return  # unlimited: no need to total the ledger on every row
+        if self.ledger.limit_for(user) is None:
+            return  # no limit: no need to total the ledger on every row
         quota = self.ledger.quota(user)
-        if not quota.exhausted or not self._pause(run_id):
+        if quota.limit is None or not quota.exhausted or not self._pause(run_id):
             return
         live = self._registry.get(run_id)
         if live is not None:
             live.bus.emit(
                 RunEvent(QUOTA_EVENT, {"run_id": run_id, "limit": quota.limit, "used": quota.used})
             )
+        if self.on_quota_pause is not None:
+            try:
+                self.on_quota_pause(run_id, quota.used, quota.limit)
+            except Exception:  # noqa: BLE001 - telling somebody must not undo the pause
+                log.warning("quota hook raised; ignoring", exc_info=True)
         log.warning(
             "run paused: token quota exhausted",
             extra={

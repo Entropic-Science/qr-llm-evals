@@ -1,6 +1,6 @@
 import { cards } from "@qr-evals/contracts";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { studyOneTemplate } from "../lib/config-store";
+import { studyTemplate } from "../lib/config-store";
 import { REC_STATES, rate, recFor, type Rec, type RecState } from "../lib/recommendations";
 import { RecChip, RecGlyph } from "./RecChip";
 
@@ -90,7 +90,7 @@ describe("RecChip", () => {
   });
 
   it("draws the recs of a real study: the probe green, PIT and MMD never", () => {
-    const recs = rate(studyOneTemplate(), cards);
+    const recs = rate(studyTemplate(), cards);
     render(<>
       <RecChip rec={recFor(recs, "cards.self_referential_probe.items")!} />
       <RecChip rec={recFor(recs, "cards.tier0_pit_residuals.items")!} />

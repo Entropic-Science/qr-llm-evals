@@ -1,10 +1,11 @@
-import type { BillingView, QuotaView, StorageResponse, UsageResponse } from "@qr-evals/contracts";
+import type { ApprovalView, BillingView, MyRunsResponse, QuotaView, StorageResponse, UsageResponse } from "@qr-evals/contracts";
+import { YourRequests } from "../components/approvals/AdminRequests";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation } from "wouter";
 import { formatBytes, formatTokens, formatUsd, UsageTotalsTable } from "../components/UsageTotalsTable";
 import { downloadUrl } from "../lib/results";
 import { api, ApiError } from "../lib/api";
-import { clearSession, updateSessionUser, useSession, type Session } from "../lib/session";
+import { clearSession, setSession, updateSessionUser, useSession, type Session } from "../lib/session";
 
 const SOURCE_LABELS: Record<string, string> = {
   quantum: "Quantum (QRNG)",
@@ -20,11 +21,12 @@ const SOURCE_LABELS: Record<string, string> = {
 const KIND_LABELS: Record<string, string> = { generation: "Generation", judge: "Judge", narrative: "Narrative" };
 
 export function QuotaMeter({ quota }: { quota: QuotaView }) {
-  if (quota.limit === 0) return <div className="quota-meter"><p className="quota-meter__figure"><strong>{formatTokens(quota.used)}</strong> tokens used</p><p className="quota-meter__note">This account has no token limit.</p></div>;
-  const share = Math.min(1, quota.used / quota.limit);
+  const limit = quota.limit;
+  if (limit === null) return <div className="quota-meter"><p className="quota-meter__figure"><strong>{formatTokens(quota.used)}</strong> tokens used</p><p className="quota-meter__note">This account has no token limit.</p></div>;
+  const share = Math.min(1, quota.used / limit);
   return <div className={quota.exhausted ? "quota-meter is-exhausted" : "quota-meter"}>
-    <p className="quota-meter__figure"><strong>{formatTokens(quota.used)}</strong> of {formatTokens(quota.limit)} tokens used</p>
-    <div className="quota-meter__track" role="progressbar" aria-label="Token quota used" aria-valuemin={0} aria-valuemax={quota.limit} aria-valuenow={Math.min(quota.used, quota.limit)}><span style={{ width: `${share * 100}%` }} /></div>
+    <p className="quota-meter__figure"><strong>{formatTokens(quota.used)}</strong> of {formatTokens(limit)} tokens used</p>
+    <div className="quota-meter__track" role="progressbar" aria-label="Token quota used" aria-valuemin={0} aria-valuemax={limit} aria-valuenow={Math.min(quota.used, limit)}><span style={{ width: `${share * 100}%` }} /></div>
     <p className="quota-meter__note">{quota.exhausted
       ? "The quota is used up. New runs are refused and running ones are paused until an admin raises it."
       : `${formatTokens(quota.remaining ?? 0)} left. Only tokens on the qr-server engine count; calls on your own provider key, such as the judge, do not.`}</p>
@@ -93,6 +95,68 @@ function LinkedKey({ session }: { session: Session }) {
   </section>;
 }
 
+/** A new password, given with the current one. Every other session of the account ends; this one goes on. */
+function Password({ session }: { session: Session }) {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [state, setState] = useState<{ kind: "idle" | "busy" | "ok" | "error"; message: string }>({ kind: "idle", message: "" });
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setState({ kind: "busy", message: "" });
+    try {
+      setSession(await api.changePassword({ current_password: current, new_password: next }, session.token));
+      setCurrent("");
+      setNext("");
+      setState({ kind: "ok", message: "Password changed. You were signed out everywhere else." });
+    } catch (cause) {
+      setState({ kind: "error", message: cause instanceof ApiError ? cause.message : "The request did not reach the server. Try again." });
+    }
+  }
+  return <section className="account-panel" aria-labelledby="account-password">
+    <h2 id="account-password">Password</h2>
+    <form className="field-stack auth-form" onSubmit={(event) => void submit(event)}>
+      <label>Current password<input type="password" autoComplete="current-password" required value={current} onChange={(event) => setCurrent(event.target.value)} /></label>
+      <label>New password<input type="password" autoComplete="new-password" required value={next} onChange={(event) => setNext(event.target.value)} /></label>
+      {state.message ? <p className={state.kind === "error" ? "prereg-error" : "privacy-note"} role="status">{state.message}</p> : null}
+      <div className="auth-form__actions"><button className="button button--secondary" type="submit" disabled={state.kind === "busy" || !current || !next}>Change password</button></div>
+    </form>
+  </section>;
+}
+
+/**
+ * Where the server sends notices about this account's runs. The address is optional and gets no confirmation
+ * message; whether any mail is sent at all is the server's setting, which this page cannot see.
+ */
+function NoticeAddress({ session }: { session: Session }) {
+  const current = session.user.email ?? "";
+  const [email, setEmail] = useState(current);
+  const [state, setState] = useState<{ kind: "idle" | "busy" | "ok" | "error"; message: string }>({ kind: "idle", message: "" });
+  useEffect(() => { setEmail(current); }, [current]);
+  async function save(next: string | null) {
+    setState({ kind: "busy", message: "" });
+    try {
+      const updated = await api.setEmail({ email: next }, session.token);
+      updateSessionUser(updated);
+      setState({ kind: "ok", message: updated.email ? `Notices about your runs go to ${updated.email}.` : "Address removed. No notices are sent to you." });
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) { clearSession(); return; }
+      setState({ kind: "error", message: cause instanceof ApiError ? cause.message : "The request did not reach the server. Try again." });
+    }
+  }
+  return <section className="account-panel" aria-labelledby="account-notices">
+    <h2 id="account-notices">Notices by mail</h2>
+    <p className="quota-meter__note">When the server sends mail, it writes to this address when one of your runs is stopped by a check, completes, needs a key or was interrupted by a restart. A run never resumes by itself, so a stop waits for you. The address is used for nothing else and gets no confirmation message.</p>
+    <form className="field-stack auth-form" onSubmit={(event: FormEvent) => { event.preventDefault(); void save(email.trim() || null); }}>
+      <label>Email address for notices<input type="email" autoComplete="email" placeholder="you@example.org" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+      {state.message ? <p className={state.kind === "error" ? "prereg-error" : "privacy-note"} role="status">{state.message}</p> : null}
+      <div className="auth-form__actions">
+        <button className="button button--secondary" type="submit" disabled={state.kind === "busy" || email.trim() === current}>Save address</button>
+        {current ? <button className="button button--secondary" type="button" disabled={state.kind === "busy"} onClick={() => void save(null)}>Remove address</button> : null}
+      </div>
+    </form>
+  </section>;
+}
+
 function Usage({ usage }: { usage: UsageResponse }) {
   return <>
     <section className="account-panel" aria-labelledby="account-balance"><h2 id="account-balance">Balance</h2><Outstanding billing={usage.billing} /></section>
@@ -111,18 +175,44 @@ function Usage({ usage }: { usage: UsageResponse }) {
   </>;
 }
 
+/**
+ * "Your runs": every run of the account, newest first, with where it stands. A run is controlled from its page by
+ * the signed-in account that launched it, so a closed tab loses nothing.
+ */
+export function YourRuns({ runs, requests }: { runs: MyRunsResponse["runs"]; requests: ApprovalView[] }) {
+  return <section className="usage-section" id="runs" aria-labelledby="your-runs-title">
+    <h2 id="your-runs-title">Your runs</h2>
+    {runs.length === 0 ? <p className="usage-empty">You have launched no runs yet.</p> : <table className="data-table">
+      <caption className="sr-only">Your runs, newest first</caption>
+      <thead><tr><th scope="col">Study</th><th scope="col">Kind</th><th scope="col">State</th><th scope="col">Launched</th><th scope="col">Run</th></tr></thead>
+      <tbody>{runs.map((run) => <tr key={run.run_id}>
+        <td><Link className="text-link" href={`/studies/${encodeURIComponent(run.study_id)}`}>{run.study_title ?? run.study_id}</Link></td>
+        <td>{run.kind}</td>
+        <td>{run.state}{run.withdrawn ? <span className="badge">withdrawn</span> : null}{run.open_stops > 0 ? <span className="badge">{run.open_stops === 1 ? "stopped by a check" : `${run.open_stops} stops`}</span> : null}</td>
+        <td>{new Date(run.created_at).toLocaleString()}</td>
+        <td><Link className="text-link" href={`/runs/${encodeURIComponent(run.run_id)}`}><code>{run.run_id}</code></Link></td>
+      </tr>)}</tbody>
+    </table>}
+    <YourRequests requests={requests} />
+  </section>;
+}
+
 export function Account() {
   const session = useSession();
   const [, navigate] = useLocation();
   const [usage, setUsage] = useState<UsageResponse | null>(null);
   const [storage, setStorage] = useState<StorageResponse | null>(null);
+  const [runs, setRuns] = useState<MyRunsResponse | null>(null);
+  const [requests, setRequests] = useState<ApprovalView[]>([]);
   const [error, setError] = useState("");
   const token = session?.token;
 
   useEffect(() => {
-    setUsage(null); setStorage(null); setError("");
+    setUsage(null); setStorage(null); setRuns(null); setRequests([]); setError("");
     if (!token) return;
     let live = true;
+    api.myRuns(token).then((value) => { if (live) setRuns(value); }).catch(() => undefined);
+    api.approvals(token).then((value) => { if (live) setRequests(value.approvals); }).catch(() => undefined);
     // The storage read-out is secondary: if it fails the rest of the page still shows.
     api.storage(token).then((value) => { if (live) setStorage(value); }).catch(() => undefined);
     api.usage(token).then((value) => { if (live) setUsage(value); }).catch((cause: unknown) => {
@@ -144,8 +234,11 @@ export function Account() {
   return <div className="account-page">
     <header className="configure-header"><div><div className="page-heading"><p className="eyebrow">Account</p><h1>{session.user.username}</h1></div></div><div className="auth-form__actions">{session.user.is_admin ? <Link className="button button--secondary" href="/admin">All accounts</Link> : null}<button className="button button--secondary" type="button" onClick={() => void signOut(session)}>Sign out</button></div></header>
     {error ? <p className="prereg-error" role="alert">{error}</p> : null}
+    {runs ? <YourRuns runs={runs.runs} requests={requests} /> : null}
     {usage ? <Usage usage={usage} /> : error ? null : <p className="usage-empty" role="status">Loading usage…</p>}
     {storage ? <StoragePanel storage={storage} /> : null}
+    <NoticeAddress session={session} />
     <LinkedKey session={session} />
+    <Password session={session} />
   </div>;
 }

@@ -27,6 +27,7 @@ from inspect_ai.model import (
 )
 from inspect_ai.tool import ToolChoice, ToolInfo
 
+from qr_llm_evals.cards.result_checks import COMPLETED_FINISH_REASONS
 from qr_llm_evals.models.envelope import SampleContext as EnvelopeContext
 from qr_llm_evals.models.envelope import build_envelope, request_seed
 from qr_llm_evals.models.schema import Arm
@@ -96,7 +97,7 @@ class QrLlmModelAPI(ModelAPI):
         row = await asyncio.to_thread(bound.dispatch, ctx, text_messages(input))
         if row.sample_ref != ctx.sample_ref(ctx.arm.id) or row.qr_seed != seed:
             raise ValueError("harness returned a mismatched sample")
-        if row.finish_reason not in ("stop", "length"):
+        if row.finish_reason not in COMPLETED_FINISH_REASONS:
             raise RuntimeError("harness generation did not complete")
         return ModelOutput(
             model=self.model_name,

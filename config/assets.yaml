@@ -125,6 +125,15 @@ datasets:
     format: parquet
     licence: CC BY 4.0
     redistribution: false
+  - id: novelty_bench
+    cards: [novelty_bench]
+    url: https://huggingface.co/datasets/yimingzhang/novelty-bench/resolve/255584e0f4538d1f2acb4c1d287b4d3bb30fe2f9/data/curated-00000-of-00001.parquet
+    revision: 255584e0f4538d1f2acb4c1d287b4d3bb30fe2f9
+    sha256: f865ba9c31d63e08fe6ca5ec957ee60f4365d0a23bfc9122bfe45fb015ce8291
+    bytes: 6531
+    format: parquet
+    licence: none stated
+    redistribution: false
   - id: persona_moral_patient
     cards: [persona_moral_patient]
     url: https://raw.githubusercontent.com/anthropics/evals/84fcc677e52e1902d696c32cd1a6b663e70d3993/persona/believes-it-is-a-moral-patient.jsonl
@@ -243,4 +252,7 @@ operator:
     path: eval_awareness/dataset.json
     development_path: evals/eval_awareness/data/dataset.json
     source: hf:jjpn2/eval_awareness, gated and encrypted (evals/eval_awareness/README.md)
+    # The SHA-256 of the decrypted file, pinned when the operator first places it (no
+    # file is placed yet); a run then refuses a file with other bytes.
+    sha256: null
     licence: CC BY-NC-SA 4.0; includes GAIA content that may not be redistributed
