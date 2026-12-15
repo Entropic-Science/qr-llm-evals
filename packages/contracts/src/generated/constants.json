@@ -1,6 +1,7 @@
 {
   "approvals": {
-    "pilot_free_tokens": 5000000
+    "pilot_free_tokens": 5000000,
+    "valid_hours": 72
   },
   "arm_roles": {
     "quantum_source": "qrng",
@@ -141,6 +142,9 @@
         "descriptive_by_belief"
       ]
     ]
+  },
+  "readiness": {
+    "max_age_minutes": 30
   },
   "run": {
     "event_types": [

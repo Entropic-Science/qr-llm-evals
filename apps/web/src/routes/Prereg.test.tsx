@@ -8,7 +8,8 @@ import type * as ApiModule from "../lib/api";
 import { CONFIG_STORAGE_KEY, decodeShareConfig, encodeShareConfig, rejectedNote, studyTemplate } from "../lib/config-store";
 import { renderMarkdown } from "../lib/markdown";
 import { normalizePreregMarkdown, preregMarkdownHash, verifiedPreregBytes } from "../lib/prereg";
-import { Prereg, PreregRenderer, anchorPreregSections, preregSectionId } from "./Prereg";
+import { PreregRenderer, anchorPreregSections, preregSectionId } from "../components/prereg/PreregRenderer";
+import { Prereg } from "./Prereg";
 
 const preregMock = vi.hoisted(() => vi.fn());
 

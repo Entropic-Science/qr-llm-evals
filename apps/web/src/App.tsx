@@ -25,8 +25,8 @@ const NotFound = page(() => import("./routes/NotFound"), "NotFound");
 const Prereg = page(() => import("./routes/Prereg"), "Prereg");
 const Run = page(() => import("./routes/Run"), "Run");
 const Study = page(() => import("./routes/studies/Study"), "Study");
-const StudyData = page(() => import("./routes/studies/StudyData"), "StudyData");
-const StudyPrereg = page(() => import("./routes/studies/StudyPrereg"), "StudyPrereg");
+const StudyData = page(() => import("./routes/studies/Study"), "StudyData");
+const StudyPrereg = page(() => import("./routes/studies/Study"), "StudyPrereg");
 
 function PageLoading() {
   return <section className="run-loading page-loading" role="status"><span aria-hidden="true" /><p>Loading…</p></section>;
@@ -39,5 +39,5 @@ function PageUnavailable() {
 
 export function App() {
   const [location] = useLocation();
-  return <Layout><LoadBoundary resetKey={location} fallback={<PageUnavailable />}><Suspense fallback={<PageLoading />}><Switch><Route path="/" component={Configure} /><Route path="/login" component={Login} /><Route path="/signup" component={Signup} /><Route path="/account" component={Account} /><Route path="/admin" component={Admin} /><Route path="/prereg" component={Prereg} /><Route path="/runs/:runId/live" component={Live} /><Route path="/runs/:runId" component={Run} /><Route path="/s/:joinCode" component={Join} /><Route path="/studies/:studyId/prereg" component={StudyPrereg} /><Route path="/studies/:studyId/data" component={StudyData} /><Route path="/studies/:studyId" component={Study} /><Route path="/evals/add" component={EvalsAdd} /><Route path="/evals" component={Evals} /><Route path="/docs/:rest*" component={Docs} /><Route path="/docs" component={Docs} /><Route component={NotFound} /></Switch></Suspense></LoadBoundary></Layout>;
+  return <Layout><LoadBoundary resetKey={location} fallback={<PageUnavailable />}><Suspense fallback={<PageLoading />}><Switch><Route path="/" component={Configure} /><Route path="/login" component={Login} /><Route path="/signup" component={Signup} /><Route path="/account" component={Account} /><Route path="/admin" component={Admin} /><Route path="/prereg" component={Prereg} /><Route path="/runs/:runId/live" component={Live} /><Route path="/runs/:runId" component={Run} /><Route path="/s/:joinCode" component={Join} /><Route path="/studies/:studyId/prereg" component={StudyPrereg} /><Route path="/studies/:studyId/data" component={StudyData} /><Route path="/studies/:studyId" component={Study} /><Route path="/evals/add" component={EvalsAdd} /><Route path="/evals" component={Evals} /><Route path="/docs/*?" component={Docs} /><Route component={NotFound} /></Switch></Suspense></LoadBoundary></Layout>;
 }

@@ -685,3 +685,4 @@ button.validity-pill:hover { background: var(--color-surface); }
 .eval-checklist .eval-check__body strong { flex: 0 1 auto; max-width: 100%; }
 .eval-checklist .eval-check__body em { flex: 1 1 9rem; }
 /* ── end of eval rows ── */
+.eval-filter { margin: 1rem 0; }

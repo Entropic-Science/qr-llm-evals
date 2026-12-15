@@ -31,9 +31,10 @@ other line. Nothing else couples the lines: no reply waits for a reply of the
 other source, and a line does not wait for the other line to finish a prompt
 or an eval. A study with no quantum arm has one line and may use every
 stream for it; quantum replies never have more than half. So a prompt's
-replies on two arms are generated near each other in time, without being
-coupled, and the time report of an analysis (``analysis/schedule_report.py``)
-shows how near. Replies of quantum arms share the entropy server's cards; the
+replies on two arms are not held together in time: the two lines run at
+their own speeds and may reach the same prompt hours apart, which the
+pre-registration states as a limit. The time report of an analysis
+(``analysis/schedule_report.py``) shows how far apart they started. Replies of quantum arms share the entropy server's cards; the
 server gives a new reply the card with the fewest active replies and keeps
 the reply there.
 

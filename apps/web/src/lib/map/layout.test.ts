@@ -166,8 +166,8 @@ describe("map layout: the template", () => {
     const outcomes = ["experience_claim_rate", "semantic_entropy", "vendi_embed", "told_main_effect"].map((name) => box(open, `endpoint:self_referential_probe/${name}`));
     expect(outcomes.map((item) => item.y - card.y)).toEqual([0, 72, 144, 216]);
     // The next row starts under the taller of the eval and its outcomes.
-    expect(box(open, "group:tier1").y).toBe(card.y + 4 * 56 + 3 * GAP + GAP);
-    expect(box(layout, "group:tier1").y).toBe(box(layout, "card:self_referential_probe").y + 96 + GAP);
+    expect(box(open, "group:capabilities").y).toBe(card.y + 4 * 56 + 3 * GAP + GAP);
+    expect(box(layout, "group:capabilities").y).toBe(box(layout, "card:self_referential_probe").y + 96 + GAP);
   });
 
   it("gives the same numbers for the same input", () => {
@@ -195,7 +195,7 @@ describe("map layout: the template", () => {
 
   it("leads the arrow keys along the flow", () => {
     expect(layout.neighbors["study"]).toMatchObject({ right: "arm:qrng_unsupervised" });
-    expect(layout.neighbors["card:self_referential_probe"]).toMatchObject({ right: "endpoint:self_referential_probe/experience_claim_rate", up: "card:tier0_mmd_hamming", down: "group:tier1" });
+    expect(layout.neighbors["card:self_referential_probe"]).toMatchObject({ right: "endpoint:self_referential_probe/experience_claim_rate", up: "card:tier0_mmd_hamming", down: "group:capabilities" });
     expect(layout.neighbors["test:H1"]).toMatchObject({ down: "test:H2", right: `gate:neg:${LANE}` });
     expect(layout.neighbors["verdict:H2"]).toMatchObject({ up: "verdict:H1", down: "verdict:H3" });
   });
@@ -205,7 +205,7 @@ describe("map layout: what the story zoom draws", () => {
   it("does not grow with the evals that are unfolded, which the story leaves out", () => {
     const { graph } = build(studyTemplate());
     const folded = layoutGraph(graph);
-    const unfolded = layoutGraph(graph, new Set(["group:tier1", "group:tier4"]));
+    const unfolded = layoutGraph(graph, new Set(["group:capabilities", "group:alignment", "group:awareness", "group:creativity", "group:experimental"]));
     expect(unfolded.bounds.h).toBeGreaterThan(folded.bounds.h * 2);
     expect(unfolded.storyBounds).toEqual(folded.storyBounds);
     expect(folded.storyBounds.y).toBe(-(HEADER_H + HEADER_GAP));

@@ -24,10 +24,10 @@ _Env = Mapping[str, str]
 
 DEFAULT_CORS_ORIGINS: tuple[str, ...] = ("https://evals.entropic.science", "http://localhost:5173")
 
-#: The systemd units the box watchdog looks at when none are configured: the
-#: harness, the shared engine, the entropy server and the nightly backup.
 DEFAULT_WATCH_STATE_FILE = "/var/lib/qr-llm-evals-watch/state.json"
 DEFAULT_PUBLIC_URL = "https://evals.entropic.science"
+#: The systemd units the box watchdog looks at when none are configured: the
+#: harness, the shared engine, the entropy server and the nightly backup.
 DEFAULT_WATCH_UNITS: tuple[str, ...] = (
     "qr-llm-evals.service",
     "qr-sampler-vllm.service",

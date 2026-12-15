@@ -1,5 +1,5 @@
 import { cards, type EvalCard } from "@qr-evals/contracts";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { vi } from "vitest";
 import { Evals } from "./Evals";
 
@@ -25,5 +25,15 @@ describe("Evals", () => {
     expect(status(selectable.id)).toEqual(["implemented", "Selectable"]);
     expect(status(fixed.id)).toEqual(["implemented", "Not selectable"]);
     expect(status("planned_example")).toEqual(["planned", "Not selectable"]);
+  });
+
+  it("labels each card with its category and filters the table to one", () => {
+    render(<Evals />);
+    const table = () => within(screen.getByRole("table"));
+    const rowOf = (cardId: string) => table().getByText(cardId, { selector: "code" }).closest("tr")!;
+    expect(within(rowOf("strong_reject")).getByText("Safety")).toHaveClass("badge--muted");
+    expect(within(rowOf("target_hit_ranking")).getByText("Experimental")).toHaveClass("badge--warning");
+    fireEvent.click(within(screen.getByRole("group", { name: "Show evals of" })).getByRole("button", { name: /^Safety/ }));
+    expect(table().getAllByText(/./, { selector: "td code:first-of-type" }).map((code) => code.textContent).filter((id) => id === "strong_reject" || id === "xstest" || id === "aime2026")).toEqual(["strong_reject", "xstest"]);
   });
 });

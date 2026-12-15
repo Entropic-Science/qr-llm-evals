@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **Audit fixes (package A3 of AUDIT-2: the researcher's view and the documents).**
+  - **Eval categories.** Every eval has one category (capabilities, coding,
+    alignment, safety, awareness and self-report, creativity and diversity,
+    token stream, experimental), kept in `cards/eval_groups.py` outside the
+    card snapshot, so no `cards_hash` moves. The eval picker, the registry page
+    and the study map group by it, show it as a label and filter by it;
+    unusual evals are marked experimental. `docs/evals.md` is grouped by it.
+  - **Run page.** A run record shows when the run was created, its config and
+    pre-registration hashes and a restart that interrupted it. The strip that
+    could only say "Source unavailable" is gone.
+  - **Web app.** The readiness and approval durations come from the backend
+    (`constants.json`); the launch dialog says that runs and studies are
+    public to anyone with their id; every bundled document, the privacy note
+    among them, is in the docs index; a partial study report is marked once.
+  - **Accounts.** Disabling an account pauses its running run at once.
+  - **Documents.** AGENTS.md, DESIGN.md, the schedule and validation
+    docstrings, the env reference and the analysis plan say what the code
+    does; the sibling repositories' docs give the engine its 16 slots.
+
 - **Audit fixes (package A2 of AUDIT-2).**
   - **Decision matrix version 3.** The check that replicate arms agree is
     reported beside the verdict and decides nothing (`negative_control.gate`

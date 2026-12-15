@@ -161,6 +161,7 @@ def test_package_imports_side_effect_free() -> None:
 #: each other and nothing else of the harness.
 STANDALONE: tuple[tuple[str, ...], ...] = (
     ("cards", "arm_roles.py"),
+    ("cards", "eval_groups.py"),
     ("cards", "result_checks"),
     ("cards", "schedule.py"),
     ("cards", "shelved.py"),
@@ -191,7 +192,7 @@ def test_standalone_modules_import_nothing_internal() -> None:
             assert not target.startswith(PACKAGE), f"{rel}: imports internal {target}"
     # A module that was renamed would be held to nothing.
     assert all(SRC.joinpath(*parts).exists() for parts in STANDALONE)
-    assert len(allowed) == 7
+    assert len(allowed) == 8
 
 
 @pytest.mark.parametrize("parts", [f for f, _ in _standalone_files()], ids=lambda p: "/".join(p))

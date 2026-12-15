@@ -1,4 +1,5 @@
 import type { ReadinessResponse, StudyConfig } from "@qr-evals/contracts";
+import { durations } from "@qr-evals/contracts";
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import { api, ApiError } from "../../lib/api";
@@ -98,7 +99,8 @@ export function LaunchDialog({ open, config, providerKeys, onClose, onClearKeys,
     }
   }
   return <Modal open={open} onClose={state === "checking" || state === "launching" ? () => undefined : onClose} eyebrow="Final launch gate" title="Readiness before generation" footer={<div className="launch-dialog__actions"><button className="button button--secondary" type="button" disabled={state === "checking" || state === "launching"} onClick={onClose}>Cancel</button><button className="button button--primary" type="button" disabled={state === "checking" || state === "launching"} onClick={() => void launch()}>{held ? "Launch anyway" : <>Check readiness &amp; launch</>}</button></div>}>
-    <p>This performs the preregistered readiness check first, then creates the run. <strong>It does not start generation.</strong> The host must explicitly press Start on the run page. Start goes by this check for 30 minutes and makes a new one after that; every Resume makes a new one.</p>
+    <p>This performs the preregistered readiness check first, then creates the run. <strong>It does not start generation.</strong> The host must explicitly press Start on the run page. Start goes by this check for {durations.readinessMaxAgeMinutes} minutes and makes a new one after that; every Resume makes a new one.</p>
+    <p>Anyone who has the id of a run can open its page, and anyone who has the id of its study can download the study's data. Put nothing private in the study.</p>
     <fieldset className="launch-kind"><legend>Kind of run</legend>
       <label><input type="radio" name="run-kind" checked={kind === "pilot"} onChange={() => setKind("pilot")} /> <span>{labels.pilot}</span></label>
       <label><input type="radio" name="run-kind" checked={kind === "full"} onChange={() => setKind("full")} /> <span>{labels.full}</span></label>

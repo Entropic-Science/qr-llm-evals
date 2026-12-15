@@ -158,6 +158,18 @@ class UsageRecorder:
             return False
         return True
 
+    def pause_owner(self, user_id: str) -> list[str]:
+        """Pause every live run of ``user_id`` now; the ids this call paused.
+
+        For an account an admin disables: its runs stop sending at once rather
+        than at their next stored reply.
+        """
+        paused: list[str] = []
+        for live in self._registry.values():
+            if self.owner_of(live.run_id) == user_id and self._pause(live.run_id):
+                paused.append(live.run_id)
+        return paused
+
     def _pause_if_blocked(self, run_id: str, owner: str) -> None:
         try:
             user = self._accounts.get_user(owner)

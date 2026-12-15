@@ -1,7 +1,9 @@
 import type { CardSelection, EvalCard } from "@qr-evals/contracts";
+import { useState } from "react";
 import { Badge } from "../../../components/Badge";
 import { setCardItems, setCardK, toggleCard } from "../../../lib/config-edits";
 import { shelvedText } from "../../../lib/shelved";
+import { EXPERIMENTAL, groupOf, groupsOf } from "../../../lib/eval-groups";
 import type { WizardStudyConfig } from "../../../lib/config-store";
 import { eligible, metaFor } from "../../../lib/design";
 import { itemsCeiling, tokensPerArm } from "../../../lib/estimates";
@@ -64,13 +66,21 @@ function sizeText(card: EvalCard, selection: CardSelection | undefined): string 
   return k === null || k === undefined ? `${items} prompts` : `${items} prompts × ${k}`;
 }
 
-/** The evals of the study: the token-level measures that always run, and the checklist of the rest, by tier. */
+const ALL = "all";
+
+/** The evals of the study: the token-level measures that always run, and the checklist of the rest, by category. */
 export function EvalChecklistField(props: FieldProps) {
   const { config, updateConfig, cards } = props;
+  const [shown, setShown] = useState(ALL);
   const selected = new Set(config.cards.map((selection) => selection.card_id));
   const tokenAudits = cards.filter((card) => card.tier === 0 && card.status === "implemented");
   const rest = cards.filter((card) => !tokenAudits.includes(card));
-  const tiers = [...new Set(rest.map((card) => card.tier))].sort((a, b) => a - b);
+  const groups = groupsOf(rest.map((card) => card.id));
+  const ungrouped = rest.filter((card) => groupOf(card.id) === undefined);
+  const sections = [
+    ...groups.map((group) => ({ id: group.id, label: group.label, note: group.description, members: rest.filter((card) => groupOf(card.id)?.id === group.id) })),
+    ...(ungrouped.length > 0 ? [{ id: "other", label: "Other", note: "Evals without a category.", members: ungrouped }] : []),
+  ];
   // An eval the study names and this registry does not have can still be taken out.
   const unknown = config.cards.filter((selection) => !cards.some((card) => card.id === selection.card_id));
 
@@ -87,10 +97,17 @@ export function EvalChecklistField(props: FieldProps) {
         </li>)}
       </ul>
     </section>
-    {tiers.map((tier) => <section key={tier} aria-label={`Tier ${tier}`}>
-      <h4>Tier {tier}</h4>
+    <div className="chip-row eval-filter" role="group" aria-label="Show evals of">
+      {[{ id: ALL, label: "All", count: rest.length }, ...sections.map((section) => ({ id: section.id, label: section.label, count: section.members.length }))].map((chip) =>
+        <button type="button" key={chip.id} className={`chip-toggle${shown === chip.id ? " is-on" : ""}`} aria-pressed={shown === chip.id} onClick={() => setShown(chip.id)}>
+          {chip.label} <small>{chip.count}</small>
+        </button>)}
+    </div>
+    {sections.filter((section) => shown === ALL || shown === section.id).map((section) => <section key={section.id} aria-label={section.label}>
+      <h4>{section.label}{section.id === EXPERIMENTAL ? <> <Badge tone="warning">experimental</Badge></> : null}</h4>
+      <p className="field-note">{section.note}</p>
       <div className="eval-selector">
-        {rest.filter((card) => card.tier === tier).map((card) => {
+        {section.members.map((card) => {
           const selection = selectionOf(props, card.id);
           const on = selection !== undefined;
           const status = standing(card);
@@ -103,6 +120,8 @@ export function EvalChecklistField(props: FieldProps) {
               <small>{outcomeLabel(card)} · {sizeText(card, selection)} · {perArmText(card, selection)}</small>
               {shelved !== undefined ? <small role="note">{shelved}</small> : null}
               <span className="eval-check__meta">
+                <Badge tone={groupOf(card.id)?.id === EXPERIMENTAL ? "warning" : "muted"}>{groupOf(card.id)?.label ?? "Other"}</Badge>
+                <small>Tier {card.tier}</small>
                 {shelved !== undefined
                   ? <Badge tone="muted">shelved</Badge>
                   : card.status === "implemented" ? <Badge tone={status.decides ? "positive" : "muted"}>{status.text}</Badge> : <Badge tone="muted">{card.status}</Badge>}

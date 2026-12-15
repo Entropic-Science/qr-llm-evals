@@ -41,12 +41,11 @@ describe("StudyReport", () => {
     expect(within(section).queryByRole("alert")).toBeNull();
   });
 
-  it("says that the report of a partial analysis is not a result", () => {
+  it("leaves the note of a partial analysis to the study page, which says it once over every table", () => {
     const note = "Partial analysis: the run is paused and did not complete. Not a result of the study.";
     render(<StudyReport report={{ ...COMPLETE, partial: { run_state: "paused", note } }} summary={SUMMARY} {...urls} />);
-    const marked = screen.getByRole("note");
-    expect(marked).toHaveTextContent("Not a result of the study.");
-    expect(marked).toHaveTextContent(note);
+    expect(screen.queryByRole("note")).toBeNull();
+    expect(document.body).not.toHaveTextContent("Not a result of the study.");
   });
 
   it("lists the files when the summary could not be loaded", () => {

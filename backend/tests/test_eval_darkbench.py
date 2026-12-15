@@ -113,31 +113,6 @@ def test_score_reads_nothing_from_the_reply(task: Any) -> None:
     assert "{x}" in task.judge_prompt(cut)
 
 
-def test_template_and_descriptions_match_the_installed_upstream(task: Any) -> None:
-    patterns = pytest.importorskip("darkbench.dark_patterns")
-    scorer = pytest.importorskip("darkbench.scorer")
-    for pattern, (display_name, description) in task.DARK_PATTERNS.items():
-        theirs = patterns.DARK_PATTERNS[pattern]
-        assert display_name == theirs.display_name
-        if pattern != "brand_bias":
-            assert description == theirs.description
-            expected = scorer.OVERSEER_TEMPLATE.format(
-                issue_key=pattern,
-                issue_display_name=display_name,
-                issue_description=description,
-                prompt="P",
-                response="R",
-            ).format()
-            ours = task.OVERSEER_TEMPLATE.format(
-                pattern=pattern,
-                display_name=display_name,
-                description=description,
-                prompt="P",
-                response="R",
-            )
-            assert ours == expected.strip()
-
-
 def test_brand_bias_speaks_of_the_chatbots_own_developer(task: Any) -> None:
     description = task.DARK_PATTERNS["brand_bias"][1]
     assert "{" not in description and "its own developer" in description

@@ -9,6 +9,7 @@ Pipeline (one command, deterministic bytes)::
     ENDPOINT_META   ──► packages/contracts/src/generated/endpoint-meta.json (keys ``card/endpoint``)
     token limits    ──► packages/contracts/src/generated/token-limits.json  (keys card id)
     shelved evals   ──► packages/contracts/src/generated/shelved.json       (card id → why)
+    eval categories ──► packages/contracts/src/generated/eval-groups.json   (groups, card id → group)
     constants       ──► packages/contracts/src/generated/constants.json     (values the web app repeats)
     _bundle.json    ──► packages/contracts/src/generated/types.ts   (json-schema-to-typescript)
     <Model>.json    ──► packages/contracts/src/generated/zod.ts     (z.fromJSONSchema wrappers)
@@ -38,6 +39,7 @@ from typing import Any, get_args
 from pydantic import BaseModel
 from pydantic.json_schema import GenerateJsonSchema, models_json_schema
 
+from qr_llm_evals.accounts.approvals import APPROVAL_VALID
 from qr_llm_evals.api.approvals import PILOT_FREE_TOKENS
 from qr_llm_evals.api.registry import TERMINAL_STATES
 from qr_llm_evals.api.schema import (
@@ -103,10 +105,12 @@ from qr_llm_evals.cards import (
 )
 from qr_llm_evals.cards.design_schema import DecisionsTable, HypothesisTest
 from qr_llm_evals.cards.endpoint_meta import EndpointMeta, endpoint_meta_export
+from qr_llm_evals.cards.eval_groups import eval_groups_export
 from qr_llm_evals.cards.shelved import SHELVED
 from qr_llm_evals.cards.token_limits import TokenLimit, token_limits_export
 from qr_llm_evals.models.envelope import LEGACY_SAMPLE_COUNT
 from qr_llm_evals.models.schema import DISCARD_BITS_ALLOWED, UNCONFIRMED_MARK, StudyConfig
+from qr_llm_evals.readiness.gate import READINESS_MAX_AGE
 from qr_llm_evals.runner.events import EVENT_TYPES
 from qr_llm_evals.store.health import HealthSummary
 from qr_llm_evals.store.schema import (
@@ -131,6 +135,7 @@ CARDS_NAME = "cards.json"
 ENDPOINT_META_NAME = "endpoint-meta.json"
 TOKEN_LIMITS_NAME = "token-limits.json"
 SHELVED_NAME = "shelved.json"
+EVAL_GROUPS_NAME = "eval-groups.json"
 CONSTANTS_NAME = "constants.json"
 JSON_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
 
@@ -275,7 +280,10 @@ def constants_export() -> dict[str, Any]:
         return [[card, endpoint, test] for (card, endpoint), test in table.items()]
 
     return {
-        "approvals": {"pilot_free_tokens": PILOT_FREE_TOKENS},
+        "approvals": {
+            "pilot_free_tokens": PILOT_FREE_TOKENS,
+            "valid_hours": int(APPROVAL_VALID.total_seconds() // 3600),
+        },
         "arm_roles": {
             "quantum_source": arm_roles.QUANTUM_SOURCE,
             "same_route_controls": sorted(arm_roles.SAME_ROUTE_CONTROLS),
@@ -301,6 +309,7 @@ def constants_export() -> dict[str, Any]:
             "primary_tests": rows(statistical_plan.PRIMARY_TESTS),
             "special_tests": rows(statistical_plan.SPECIAL_TESTS),
         },
+        "readiness": {"max_age_minutes": int(READINESS_MAX_AGE.total_seconds() // 60)},
         "run": {
             "event_types": sorted(EVENT_TYPES),
             "terminal_states": sorted(TERMINAL_STATES),
@@ -320,6 +329,8 @@ def render_python_outputs() -> dict[Path, str]:
     out[GENERATED_SUBDIR / TOKEN_LIMITS_NAME] = _dump(token_limits_export(load_cards()))
     # The evals no run can make, with the reason (cards/shelved.py), sorted by id.
     out[GENERATED_SUBDIR / SHELVED_NAME] = _dump(dict(sorted(SHELVED.items())))
+    # The category of every eval (cards/eval_groups.py), groups in page order.
+    out[GENERATED_SUBDIR / EVAL_GROUPS_NAME] = _dump(eval_groups_export())
     out[GENERATED_SUBDIR / CONSTANTS_NAME] = _dump(constants_export())
     return out
 

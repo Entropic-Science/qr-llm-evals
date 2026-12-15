@@ -136,9 +136,9 @@ describe("study graph: the template", () => {
     expect(node(graph, "card:tier0_logprob_endpoints")).toMatchObject({ parent: "tier0", pinned: false });
     expect(node(graph, "card:self_referential_probe")).toMatchObject({ parent: null, sub: "30 prompts × k = 20", stepId: "design" });
     expect(node(graph, "card:self_referential_probe").ref).toMatchObject({ type: "card", prompts: 30, datasetPrompts: 30, k: 20, toldCells: 3, tokensPerArm: 720_000, decides: true, judged: true });
-    // Eighteen evals are more than twelve: the rest fold into their tiers.
-    expect(node(graph, "group:tier1")).toMatchObject({ kind: "card_group", label: "Tier 1", sub: "4 evals", expandable: true });
-    expect(node(graph, "card:novelty_bench")).toMatchObject({ parent: "group:tier1", pinned: false, stepId: "measure" });
+    // Eighteen evals are more than twelve: the rest fold into their categories.
+    expect(node(graph, "group:creativity")).toMatchObject({ kind: "card_group", label: "Creativity and diversity", sub: "3 evals", expandable: true });
+    expect(node(graph, "card:novelty_bench")).toMatchObject({ parent: "group:creativity", pinned: false, stepId: "measure" });
     expect(node(graph, "ghost:evals")).toMatchObject({ kind: "ghost_stack", label: `+ ${selectableCards.length - config.cards.filter((item) => selectableCards.some((card) => card.id === item.card_id)).length} more evals` });
     expect(nodeById(graph, "ghost:measures")).toBeUndefined();
   });
@@ -250,7 +250,7 @@ describe("study graph: the template", () => {
     expect(node(graph, "verdict:H3").describes).toBe("Comes from Negative control.");
     expect(node(graph, "family").describes).toBe("Applies to every test of the study.");
     expect(node(graph, "arm:prng_epsilon_010").describes).toBe("Switched off: the arm is listed, not run. No gate of this design depends on it.");
-    expect(node(graph, "group:tier1").describes).toMatch(/^Holds Creative diversity/);
+    expect(node(graph, "group:creativity").describes).toMatch(/^Holds Creative diversity/);
     expect(node(graph, "arm:prng_uniform_7").describes).toBe("One run of the control deck.");
     for (const item of graph.nodes) expect(item.describes, item.id).toMatch(/\.$/);
   });
@@ -296,9 +296,9 @@ describe("study graph: a study without a design block", () => {
       const drawn = visible(graph, NONE, tier).nodes;
       for (const station of STATIONS) expect(drawn.filter((item) => item.station === station.id).length, `${tier} ${station.id}`).toBeGreaterThan(0);
     }
-    // With no outcome pinned, every eval folds: the token band and one node per tier.
+    // With no outcome pinned, every eval folds: the token band and one node per category.
     expect(ids(visible(graph, NONE, "design").nodes.filter((item) => item.station === "prompts")))
-      .toEqual(["tier0", "group:tier1", "group:tier4", "ghost:evals"]);
+      .toEqual(["tier0", "group:capabilities", "group:alignment", "group:awareness", "group:creativity", "group:experimental", "ghost:evals"]);
   });
 });
 
@@ -512,7 +512,7 @@ describe("study graph: a study with problems", () => {
 
   it("shows a problem inside a folded node on the node it folds into", () => {
     const { graph, problems } = build(fixtureCase("draft_not_eligible").config);
-    // The margin is declared on an outcome that does not decide the study; its eval sits in the tier 4 group.
+    // The margin is declared on an outcome that does not decide the study; its eval sits in the awareness group.
     const hidden = "endpoint:self_referential_probe/experience_claim_rate";
     // What the setup puts on that outcome: the refused margin, and whatever else it finds wrong with it. (The
     // list was pinned to the one code before the setup also said that the margin has no outcome to go with.)
@@ -521,11 +521,11 @@ describe("study graph: a study with problems", () => {
     expect(node(graph, hidden).problems.map((problem) => problem.code)).toEqual(own);
     const folded = visible(graph, NONE, "design");
     expect(ids(folded.nodes)).not.toContain(hidden);
-    expect(folded.folded["group:tier4"]).toMatchObject({ severity: "error" });
-    expect(folded.folded["group:tier4"]!.problems.map((problem) => problem.code)).toEqual(own);
-    const open = visible(graph, new Set(["group:tier4"]), "design");
+    expect(folded.folded["group:awareness"]).toMatchObject({ severity: "error" });
+    expect(folded.folded["group:awareness"]!.problems.map((problem) => problem.code)).toEqual(own);
+    const open = visible(graph, new Set(["group:awareness"]), "design");
     expect(ids(open.nodes)).toContain(hidden);
-    expect(open.folded["group:tier4"]).toBeUndefined();
+    expect(open.folded["group:awareness"]).toBeUndefined();
     // Its eval is drawn now, and answers for the outcomes still folded into it.
     expect(open.folded["card:self_referential_probe"]).toMatchObject({ count: 3, severity: null });
   });
@@ -610,7 +610,7 @@ describe("study graph: folding", () => {
     return config;
   };
 
-  it("draws every eval on its own up to twelve, and folds them by tier beyond that", () => {
+  it("draws every eval on its own up to twelve, and folds them by category beyond that", () => {
     expect(FOLD_ABOVE).toBe(12);
     const twelve = build(withEvals(12)).graph;
     expect(twelve.nodes.filter((item) => item.kind === "card_group")).toEqual([]);
@@ -618,7 +618,7 @@ describe("study graph: folding", () => {
     const thirteen = build(withEvals(13)).graph;
     const groups = thirteen.nodes.filter((item) => item.kind === "card_group");
     expect(groups.length).toBeGreaterThan(0);
-    expect(thirteen.nodes.filter((item) => item.kind === "card").every((item) => item.parent?.startsWith("group:tier"))).toBe(true);
+    expect(thirteen.nodes.filter((item) => item.kind === "card").every((item) => item.parent?.startsWith("group:"))).toBe(true);
     expect(groups.flatMap((group) => group.children)).toHaveLength(13);
   });
 
@@ -636,7 +636,7 @@ describe("study graph: what is drawn", () => {
     expect(ids(visible(graph, NONE, "design").nodes)).toEqual([
       "study",
       "arm:qrng_unsupervised", "arm:qrng_supervised", `deck:${LANE}`, "arm:prng_epsilon_001", "arm:prng_epsilon_003", "arm:prng_epsilon_010",
-      "tier0", "card:tier0_pit_residuals", "card:tier0_mmd_hamming", "card:self_referential_probe", "group:tier1", "group:tier4", "ghost:evals",
+      "tier0", "card:tier0_pit_residuals", "card:tier0_mmd_hamming", "card:self_referential_probe", "group:capabilities", "group:alignment", "group:awareness", "group:creativity", "group:experimental", "ghost:evals",
       "endpoint:tier0_pit_residuals/pit_ks_two_sample", "endpoint:tier0_mmd_hamming/mmd_hamming", "endpoint:self_referential_probe/experience_claim_rate",
       "family", "test:H1", "test:H2", "test:H3",
       "gate:completeness", `gate:neg:${LANE}`, `gate:pos:${LANE}`,
@@ -693,26 +693,26 @@ describe("study graph: what is drawn", () => {
     expect(band.filter((id) => !before.includes(id))).toEqual(["card:tier0_logprob_endpoints"]);
     // A node inside a folded node stays folded, whatever is said about it.
     expect(ids(visible(graph, new Set(["card:novelty_bench"]), "design").nodes)).toEqual(before);
-    const nested = ids(visible(graph, new Set(["group:tier1", "card:novelty_bench"]), "design").nodes);
+    const nested = ids(visible(graph, new Set(["group:creativity", "card:novelty_bench"]), "design").nodes);
     expect(nested).toEqual(expect.arrayContaining(["card:novelty_bench", "endpoint:novelty_bench/distinct_k", "endpoint:novelty_bench/utility_k"]));
   });
 
   it("ends an edge to a folded node on the node it folds into", () => {
     const folded = visible(graph, NONE, "design");
-    expect(folded.edges.find((edge) => edge.id === "arm:qrng_unsupervised>group:tier1")).toMatchObject({ kind: "flow", dashed: true, hypotheses: [] });
-    expect(folded.edges.filter((edge) => edge.to === "group:tier1")).toHaveLength(2);
+    expect(folded.edges.find((edge) => edge.id === "arm:qrng_unsupervised>group:creativity")).toMatchObject({ kind: "flow", dashed: true, hypotheses: [] });
+    expect(folded.edges.filter((edge) => edge.to === "group:creativity")).toHaveLength(2);
     expect(folded.edges.some((edge) => edge.to === "card:novelty_bench")).toBe(false);
-    const open = visible(graph, new Set(["group:tier1"]), "design");
-    expect(open.edges.some((edge) => edge.to === "group:tier1")).toBe(false);
+    const open = visible(graph, new Set(["group:creativity"]), "design");
+    expect(open.edges.some((edge) => edge.to === "group:creativity")).toBe(false);
     expect(open.edges.filter((edge) => edge.to === "card:novelty_bench").map((edge) => edge.from)).toEqual(["arm:qrng_unsupervised", `deck:${LANE}`]);
     // The graph's own edges are left as they were.
-    expect(graph.edges.some((edge) => edge.to === "group:tier1")).toBe(false);
+    expect(graph.edges.some((edge) => edge.to === "group:creativity")).toBe(false);
   });
 
   it("counts what is folded into a node", () => {
     const folded = visible(graph, NONE, "design").folded;
     expect(folded[`deck:${LANE}`]).toMatchObject({ count: 3, state: null, severity: null });
-    expect(folded["group:tier1"]).toMatchObject({ state: "recommended", severity: null });
+    expect(folded["group:creativity"]).toMatchObject({ state: "recommended", severity: null });
     expect(folded["study"]).toBeUndefined();
     expect(visible(graph, new Set([`deck:${LANE}`]), "design").folded[`deck:${LANE}`]).toBeUndefined();
   });
@@ -793,9 +793,9 @@ describe("study graph: lineage", () => {
 
   it("works on what is drawn, whose edges end on drawn nodes", () => {
     const drawn = visible(graph, NONE, "design");
-    const group = lineage(drawn, "group:tier1");
+    const group = lineage(drawn, "group:creativity");
     expect(group.upstream.nodes).toEqual(["study", "arm:qrng_unsupervised", `deck:${LANE}`]);
-    expect(group.upstream.edges).toEqual(["study>arm:qrng_unsupervised", `study>deck:${LANE}`, "arm:qrng_unsupervised>group:tier1", `deck:${LANE}>group:tier1`]);
+    expect(group.upstream.edges).toEqual(["study>arm:qrng_unsupervised", `study>deck:${LANE}`, "arm:qrng_unsupervised>group:creativity", `deck:${LANE}>group:creativity`]);
     const story = lineage(visible(graph, NONE, "story"), "verdict:H3");
     expect(story.upstream.nodes).toEqual([
       "study", "arm:qrng_unsupervised", `deck:${LANE}`, "card:self_referential_probe", "endpoint:self_referential_probe/experience_claim_rate", "test:H3",
@@ -865,10 +865,10 @@ describe("study graph: what the story zoom leaves out", () => {
     const config: WizardStudyConfig = { ...base, cards: base.cards.map((selection) => (selection.card_id === "novelty_bench" ? { ...selection, overrides: { items: 5000 } } : selection)) };
     const { graph } = build(config);
     expect(codes(node(graph, "card:novelty_bench").problems)).toEqual(["measure.out_of_bounds"]);
-    // Folded into its tier, which the story leaves out.
+    // Folded into its category, which the story leaves out.
     expect(codes(visible(graph, NONE, "story").left.prompts!.problems)).toContain("measure.out_of_bounds");
     // Unfolded, it is itself left out.
-    expect(codes(visible(graph, new Set(["group:tier1"]), "story").left.prompts!.problems)).toContain("measure.out_of_bounds");
+    expect(codes(visible(graph, new Set(["group:creativity"]), "story").left.prompts!.problems)).toContain("measure.out_of_bounds");
   });
 
   it("hands what the story leaves out under a drawn node to that node", () => {
@@ -919,14 +919,14 @@ describe("study graph: a study on the fixed Study 1 plan", () => {
     // No test is named for it: the test a design would register is not the fixed plan's to state.
     expect(outcome.facts.design).toEqual([]);
     expect(node(graph, "tier0").facts.design).toEqual(["The fixed Study 1 plan states which of them it tests."]);
-    expect(node(graph, "group:tier4").facts).toMatchObject({ story: "11 evals of tier 4.", design: ["The fixed Study 1 plan states how their outcomes are analysed."] });
+    expect(node(graph, "group:awareness").facts).toMatchObject({ story: "5 evals of awareness and self-report.", design: ["The fixed Study 1 plan states how their outcomes are analysed."] });
     expect(node(graph, "ghost:measures").facts.story).toBe("The outcomes are folded into their evals.");
   });
 
   it("still calls them exploratory in a designed study, where it is true", () => {
     const designed = build(studyTemplate()).graph;
     expect(node(designed, "card:novelty_bench").facts.story).toBe("Measured for exploration: no outcome of this eval decides the study.");
-    expect(node(designed, "group:tier1").facts.design).toEqual(["No outcome of these evals decides the study."]);
+    expect(node(designed, "group:creativity").facts.design).toEqual(["No outcome of these evals decides the study."]);
   });
 
   it("says that the fixed plan tests the observed quantum arm, which a designed study does not", () => {

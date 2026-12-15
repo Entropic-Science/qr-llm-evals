@@ -35,13 +35,7 @@ export function StudyReport({
       </p>
       {report.status === "complete" ? (
         <>
-          {report.partial && (
-            <p className="validation-note" role="note">
-              <strong>Not a result of the study.</strong>{" "}
-              {report.partial.note ??
-                "This report belongs to a partial analysis of a run that did not complete."}
-            </p>
-          )}
+          {/* A partial report is said once, by the study page's alert over the whole analysis. */}
           {summary !== null ? (
             <Markdown source={summary} />
           ) : (

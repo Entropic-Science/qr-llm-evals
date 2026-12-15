@@ -11,6 +11,7 @@
  * - `endpoint-meta.json` — what each headline endpoint is (`cards/endpoint_meta.py`).
  * - `token-limits.json` — the token limits a study may set per eval (`cards/token_limits.py`).
  * - `shelved.json` — the evals no run can make, with the reason (`cards/shelved.py`).
+ * - `eval-groups.json` — the category of every eval, categories in page order (`cards/eval_groups.py`).
  * - `constants.json` — values the web app repeats by hand, each from the module that owns it;
  *   the web tests compare their copies with it (`scripts/export_schemas.py`, `constants_export`).
  */
@@ -18,7 +19,9 @@
 import { z } from "zod";
 
 import cardsJson from "./generated/cards.json";
+import constantsJson from "./generated/constants.json";
 import endpointMetaJson from "./generated/endpoint-meta.json";
+import evalGroupsJson from "./generated/eval-groups.json";
 import shelvedJson from "./generated/shelved.json";
 import tokenLimitsJson from "./generated/token-limits.json";
 import type { EndpointMeta, EvalCard, TokenLimit } from "./generated/types";
@@ -65,3 +68,27 @@ export const tokenLimits: Readonly<Record<string, TokenLimit>> = z
  * names one still loads and runs; the eval produces nothing.
  */
 export const shelved: Readonly<Record<string, string>> = z.record(z.string(), z.string()).parse(shelvedJson);
+
+/** A category of evals: what kind of thing they measure (`cards/eval_groups.py`). */
+export interface EvalGroup { id: string; label: string; description: string }
+
+const EvalGroupsSchema = z.object({
+  groups: z.array(z.object({ id: z.string(), label: z.string(), description: z.string() })),
+  of: z.record(z.string(), z.string()),
+});
+const evalGroupsData = EvalGroupsSchema.parse(evalGroupsJson);
+
+/** The categories, in the order the pages list them. */
+export const evalGroups: readonly EvalGroup[] = evalGroupsData.groups;
+
+/** Eval id → category id; every card of the registry has one. */
+export const evalGroupOf: Readonly<Record<string, string>> = evalGroupsData.of;
+
+/** Durations the pages state, from the modules that own them (`constants.json`). */
+export const durations = z.object({
+  approvalValidHours: z.number().int().positive(),
+  readinessMaxAgeMinutes: z.number().int().positive(),
+}).parse({
+  approvalValidHours: constantsJson.approvals.valid_hours,
+  readinessMaxAgeMinutes: constantsJson.readiness.max_age_minutes,
+});

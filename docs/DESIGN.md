@@ -2,11 +2,10 @@
 
 This is the repository-facing design summary of approved spec v1 (2026-09-14),
 D-1 through D-14, and of D-15, D-16 and D-17 (November 2026), which were decided
-after that spec and are recorded only here. The binding task inputs remain
-`.\.zenflow\tasks\plz-follow-the-following-workflo-a741\requirements.md` and
-`.\.zenflow\tasks\plz-follow-the-following-workflo-a741\spec.md`.
-Those task artifacts are local, not required at runtime. This tracked document preserves their system
-shape and decisions; detailed API, analysis, and operator contracts live in
+after that spec and are recorded only here. The spec and its requirements were
+local task files of the original build in September 2026; they are history,
+not in the repository and not binding. This tracked document is the binding
+design: it preserves their system shape and decisions; detailed API, analysis, and operator contracts live in
 `.\docs\API.md`, `.\docs\ANALYSIS_PLAN.md`, and `.\docs\SETUP_GUIDE.md`.
 
 ## System shape
@@ -82,10 +81,10 @@ oracle. Composition roots wire adapters without upward package imports.
   imports nothing of the package, so every layer can use it.
 - **Layer 1**: tier0, store, prereg. The health summary of a run,
   `store/health.py`, is here.
-- **Layer 2**: runner, inspect_bridge, supervised; analysis has its separately
-  constrained store/cards/tier0 boundary and leaf statistics functions.
-- **Composition/API**: readiness, preflight, entrypoint, and API assemble the
-  lower layers. No domain module imports API.
+- **Layer 2**: runner, inspect_bridge, supervised, readiness; analysis has its
+  separately constrained store/cards/tier0 boundary and leaf statistics functions.
+- **Composition/API**: preflight, entrypoint, and API assemble the lower layers.
+  No domain module imports API.
 
 Never import `openai`, `vllm`, or `modal` anywhere under the backend. Heavy ML
 libraries belong only under the lazily loaded analysis metrics area; they must

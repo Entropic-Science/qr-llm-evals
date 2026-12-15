@@ -1724,6 +1724,15 @@ A reply that has no token records of the engine cannot be read this way. It
 keeps the older rule: it is tainted when the engine's count of fallbacks rose
 while it was generated, and it is not generated again.
 
+A note on the rule, which is not part of its registered text: the share is
+counted over the reply's own tokens, so the same number of fallback tokens
+weighs more in a short reply than in a long one. One fallback token is more
+than 1% of a 50-token reply and sets it aside; it is 0.2% of a 500-token reply,
+which stays in. The rule reads no length, but where fallbacks happen at a
+steady rate per token a short reply is the likelier to be set aside. The
+analysis counts what the rule did per arm and reply length (table
+`fallback_replies`), so such a tilt is visible.
+
 The rule selects on the entropy path and not on what a reply says. It can
 still select on length, because a longer reply has more tokens that can fall
 back, though a share depends on the length far less than a single token would.

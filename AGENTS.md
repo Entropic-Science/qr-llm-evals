@@ -225,7 +225,8 @@ runner/scoring.py           layer 2: score_reply(), the one function that makes 
 runner/repair.py            layer 2: a completed reply that a crash left without its score row (the
                             row written last) is scored and looked at by the checks when its eval
                             is planned again; token records are never rebuilt
-api/routes/run_health.py    GET /runs/{id}/health and the per-run counts, kept until a file changes
+api/routes/run_health.py    the health summary and the per-run counts, kept until a file changes; the
+                            route GET /runs/{id}/health is in api/routes/runs.py
 ```
 
 A sample's `engine_fallback` taint comes from its own token records
@@ -233,7 +234,7 @@ A sample's `engine_fallback` taint comes from its own token records
 arm a record that names no card). The engine's count of fallbacks is read
 only for a sample that has no such records. The orchestrator refuses to start
 a run for the reasons `Orchestrator.start_refusals()` lists, before it writes
-anything; `RunnerConfig.allow_split_sets` lifts the in-flight reason for a
+anything; `RunnerConfig.allow_shared_streams` lifts the in-flight reason for a
 test that wants one request at a time, and nothing in the service sets it. A
 line of a run's JSONL file that cannot be read and is not the last is a
 damaged row: `store.artifacts.iter_jsonl` logs it and the health summary
@@ -468,18 +469,19 @@ package must be side-effect free (no network, no writes, no downloads).
    The top-p guard of `creative` (`qr_top_p: 0.95`, `CREATIVE_GUARD`) belongs
    to a study without a conditioning block; a study with the block sends no
    `qr_top_p` on `creative` (`sampling_pins`, `provider_sampling`).
-   **Raw conditioning and the `prng_resample` arm are study-file-only.** The
-   backend, the schema, the envelope and the pre-registration support both,
+   **Raw conditioning and the `prng_resample` and `prng_markov` arms are
+   study-file-only.** The backend, the schema, the envelope and the
+   pre-registration support them,
    and they are kept for future experiments. The web app makes
    AES-conditioned studies only: it has no control that sets
    `conditioning.mode: raw`, no control that sets `entropy: raw` on an arm
-   and no picker that offers `prng_resample` (`FILE_ONLY_SOURCES` in
+   and no picker that offers `prng_resample` or `prng_markov` (`FILE_ONLY_SOURCES` in
    `apps/web/src/routes/configure/fields/compare.tsx`). It must still load,
-   show and run a study file that names either, and must never turn a raw
+   show and run a study file that names any of them, and must never turn a raw
    study (or a study without the block) into an AES-conditioned one unless
    the user presses "Use AES-conditioned entropy". Do not add a way from
-   AES-conditioned to raw to the page, and do not remove either option from
-   the backend.
+   AES-conditioned to raw to the page, and do not remove any of these options
+   from the backend.
 2. **Never label PRNG output as quantum.** Provenance `quantum=true` only for
    the `qrng` source with zero engine fallbacks: a reply in which one token
    fell back is never labelled quantum, whatever else becomes of it. What
