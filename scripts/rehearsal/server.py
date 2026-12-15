@@ -42,8 +42,8 @@ from qr_llm_evals.store import Store  # noqa: E402
 from stub_engine import Reply, StubEngine, StubJudge  # noqa: E402
 
 #: Synthetic keys of the two accounts the rehearsal signs up; they open nothing anywhere else.
-ADMIN_KEY = "qrk_rehearsal_admin_0123456789abcdef"
-USER_KEY = "qrk_rehearsal_user_0123456789abcdef"
+ADMIN_KEY = "qrk_rehearsal_admin"
+USER_KEY = "qrk_rehearsal_user"
 
 
 def _keys_file(work: Path) -> Path:
