@@ -337,6 +337,13 @@ def wait_state(
     wait_for(f"run {run_id} to be {what}", lambda: wanted(*state(stack, run_id)), timeout, 2)
 
 
+def press_pause(user: Browser) -> None:
+    """Pause once the page offers it: right after Start the page still shows Start."""
+    wait_for("the Pause button", lambda: 'button "Pause"' in user.run("snapshot", "-i"), 60)
+    user.click("button", "Pause")
+    user.see("Paused", timeout=120)
+
+
 def ask(user: Browser, action: str, reason: str) -> None:
     user.click("button", f"Ask an admin to {action} this run")
     user.fill("Your reason, for the admin", reason)
@@ -410,7 +417,7 @@ def walk(stack: Stack, user: Browser, admin: Browser, study: Path) -> None:
     wait_state(stack, run_id, lambda s, live, h: s == "running", "running", 120)
 
     step("pause; close the tab; resume from a new one")
-    user.click("button", "Pause")
+    press_pause(user)
     user.see("Paused", "Resume")
     user.run("tab", "new", f"{stack.web}/runs/{run_id}")
     # The tab list marks the active tab with an arrow; close every other one.
@@ -461,7 +468,7 @@ def walk(stack: Stack, user: Browser, admin: Browser, study: Path) -> None:
     stack.engine(fail=False)
     user.click("button", "Start")
     user.see("Start accepted.")
-    user.click("button", "Pause")
+    press_pause(user)
     user.see("Paused")
     ask(user, "abort", "Rehearsal of an abort.")
     approve(admin, stack, "abort")
@@ -487,13 +494,16 @@ def walk(stack: Stack, user: Browser, admin: Browser, study: Path) -> None:
     step("a start above the free size: refused until an admin approves")
     load_file(user, stack, files["big"])
     big = launch(user, stack, kind="Pilot")
+    seen = user.see("Ask an admin to start this run")
+    if "\nStart\n" in seen:
+        raise Failed("a start above the free size shows Start before an admin approved")
     ask(user, "start", "Rehearsal of a large start.")
     approve(admin, stack, "start")
     user.run("reload")
     user.see("Approved by an admin until", timeout=60)
     user.click("button", "Start")
     wait_state(stack, big, lambda s, live, h: s == "running", "running", 120)
-    user.click("button", "Pause")
+    press_pause(user)
     wait_state(stack, big, lambda s, live, h: s == "paused", "paused", 300)
     print("PASS approved start", flush=True)
 
