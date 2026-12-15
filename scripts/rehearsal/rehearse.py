@@ -21,7 +21,7 @@ fills one); the evals that need a checkpoint report it in readiness and are stil
 from __future__ import annotations
 
 import argparse
-import json
+import contextlib
 import os
 import shutil
 import socket
@@ -127,17 +127,13 @@ class Browser:
 
     def screenshot(self, name: str) -> Path:
         path = self.shots / f"{self.session}-{name}.png"
-        try:
+        with contextlib.suppress(Failed, subprocess.SubprocessError):
             self.run("screenshot", str(path))
-        except (Failed, subprocess.SubprocessError):
-            pass
         return path
 
     def close(self) -> None:
-        try:
+        with contextlib.suppress(Failed, subprocess.SubprocessError):
             self.run("close", timeout=30)
-        except (Failed, subprocess.SubprocessError):
-            pass
 
 
 class Stack:
@@ -241,7 +237,7 @@ def step(name: str) -> None:
     print(f"-- {name}", flush=True)
 
 
-def walk(stack: Stack, user: Browser, admin: Browser, study: Path) -> None:
+def sign_ups(stack: Stack, user: Browser, admin: Browser) -> None:
     step("sign up the admin and the researcher")
     sign_up(admin, stack, ADMIN, ADMIN_KEY)
     stack.make_admin(ADMIN)
@@ -249,10 +245,19 @@ def walk(stack: Stack, user: Browser, admin: Browser, study: Path) -> None:
     print("PASS accounts", flush=True)
 
 
+def walk(stack: Stack, user: Browser, admin: Browser, study: Path) -> None:
+    sign_ups(stack, user, admin)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--study", type=Path, default=DEFAULT_STUDY)
     parser.add_argument("--keep", action="store_true", help="keep the work folder")
+    parser.add_argument(
+        "--hold",
+        action="store_true",
+        help="after the sign-ups, print the addresses and wait (for writing a new step by hand)",
+    )
     args = parser.parse_args(argv)
     assets = Path(os.environ.get("QR_EVALS_ASSETS_DIR", "/var/lib/qr-llm-evals-assets"))
     work = Path(tempfile.mkdtemp(prefix="qr-rehearsal-"))
@@ -263,7 +268,15 @@ def main(argv: list[str] | None = None) -> int:
     started = time.monotonic()
     try:
         stack.start()
+        if args.hold:
+            sign_ups(stack, user, admin)
+            print(f"HOLD web {stack.web} api {stack.api} sessions {user.session} {admin.session}")
+            print(f"HOLD work {work}", flush=True)
+            while True:
+                time.sleep(60)
         walk(stack, user, admin, args.study.resolve())
+    except KeyboardInterrupt:
+        return 130
     except (Failed, subprocess.SubprocessError, httpx.HTTPError) as err:
         print(f"FAIL {err}", flush=True)
         for browser in (user, admin):

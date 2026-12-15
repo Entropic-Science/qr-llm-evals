@@ -49,6 +49,7 @@ from __future__ import annotations
 import json
 import math
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -59,7 +60,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gen_registry_canary as canary  # noqa: E402
-from qr_llm_evals.cards import design, load_cards  # noqa: E402
+from qr_llm_evals.cards import design, load_cards, power  # noqa: E402
 from qr_llm_evals.cards.endpoint_meta import meta_for  # noqa: E402
 from qr_llm_evals.cards.schema import EvalCard  # noqa: E402
 from qr_llm_evals.cards.shelved import SHELVED  # noqa: E402
@@ -249,6 +250,20 @@ def study(scale: float = 1.0) -> dict[str, Any]:
     # The design rules read the study as the backend holds it, so it is validated first.
     full = StudyConfig.model_validate(config).model_dump(mode="json")
     config["design"] = design.recommend(full, load_cards())
+    # A smaller file keeps a hypothesis's own prompts at the fewest at which its test can reach
+    # significance at all: below that the design rules refuse the launch (design.below_floor).
+    plan = config["design"]
+    sides = Counter("quantum" if arm["source"] == "qrng" else "control" for arm in config["arms"])
+    floor = power.n_floor(
+        plan["alpha"],
+        len(plan["confirmatory"]),
+        power.labellings(sides["quantum"], sides["control"]),
+    )
+    registered = {h["card_id"] for h in plan["confirmatory"]}
+    for entry in config["cards"]:
+        items = entry.get("overrides", {}).get("items")
+        if entry["card_id"] in registered and items is not None and items < floor:
+            entry["overrides"]["items"] = floor
     StudyConfig.model_validate(config)  # the file is a study the backend accepts as written
     return config
 
