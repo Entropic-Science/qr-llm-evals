@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "SaveKeyRequest.json",
+  "additionalProperties": false,
+  "properties": {
+    "api_key": {
+      "description": "Kept only encrypted.",
+      "maxLength": 512,
+      "minLength": 8,
+      "title": "Api Key",
+      "type": "string"
+    }
+  },
+  "required": [
+    "api_key"
+  ],
+  "title": "SaveKeyRequest",
+  "type": "object"
+}

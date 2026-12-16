@@ -63,6 +63,8 @@ import AdminUsersResponseJson from "../../schema/AdminUsersResponse.json";
 import AdminUserUpdateJson from "../../schema/AdminUserUpdate.json";
 import SettleRequestJson from "../../schema/SettleRequest.json";
 import StorageResponseJson from "../../schema/StorageResponse.json";
+import SavedKeysResponseJson from "../../schema/SavedKeysResponse.json";
+import SaveKeyRequestJson from "../../schema/SaveKeyRequest.json";
 import MyRunsResponseJson from "../../schema/MyRunsResponse.json";
 import ApprovalRequestJson from "../../schema/ApprovalRequest.json";
 import ApprovalDecisionJson from "../../schema/ApprovalDecision.json";
@@ -135,6 +137,8 @@ export const AdminUsersResponseSchema = z.fromJSONSchema(AdminUsersResponseJson 
 export const AdminUserUpdateSchema = z.fromJSONSchema(AdminUserUpdateJson as unknown as Schema) as unknown as z.ZodType<T.AdminUserUpdate>;
 export const SettleRequestSchema = z.fromJSONSchema(SettleRequestJson as unknown as Schema) as unknown as z.ZodType<T.SettleRequest>;
 export const StorageResponseSchema = z.fromJSONSchema(StorageResponseJson as unknown as Schema) as unknown as z.ZodType<T.StorageResponse>;
+export const SavedKeysResponseSchema = z.fromJSONSchema(SavedKeysResponseJson as unknown as Schema) as unknown as z.ZodType<T.SavedKeysResponse>;
+export const SaveKeyRequestSchema = z.fromJSONSchema(SaveKeyRequestJson as unknown as Schema) as unknown as z.ZodType<T.SaveKeyRequest>;
 export const MyRunsResponseSchema = z.fromJSONSchema(MyRunsResponseJson as unknown as Schema) as unknown as z.ZodType<T.MyRunsResponse>;
 export const ApprovalRequestSchema = z.fromJSONSchema(ApprovalRequestJson as unknown as Schema) as unknown as z.ZodType<T.ApprovalRequest>;
 export const ApprovalDecisionSchema = z.fromJSONSchema(ApprovalDecisionJson as unknown as Schema) as unknown as z.ZodType<T.ApprovalDecision>;
@@ -207,6 +211,8 @@ export const schemas = {
   AdminUserUpdate: AdminUserUpdateSchema,
   SettleRequest: SettleRequestSchema,
   StorageResponse: StorageResponseSchema,
+  SavedKeysResponse: SavedKeysResponseSchema,
+  SaveKeyRequest: SaveKeyRequestSchema,
   MyRunsResponse: MyRunsResponseSchema,
   ApprovalRequest: ApprovalRequestSchema,
   ApprovalDecision: ApprovalDecisionSchema,

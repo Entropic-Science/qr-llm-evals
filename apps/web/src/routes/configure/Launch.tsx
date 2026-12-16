@@ -14,6 +14,14 @@ import { useStudy } from "./StudyContext";
 export interface VolatileKeys {
   anthropic: string;
   external: string;
+  /** "Save this key for future runs": the typed judge key is saved on the account once the run is created. */
+  saveAnthropic: boolean;
+}
+
+/** The judge key the account saved, as the server describes it; never the key. */
+export interface SavedJudgeKey {
+  last4: string;
+  fingerprint: string;
 }
 
 interface LaunchValue {
@@ -23,9 +31,13 @@ interface LaunchValue {
   note: string;
   /** Opens the launch dialog, or says in `note` what is missing. */
   launch: () => void;
+  /** Whether this server saves keys, and the account's saved judge key if it has one. */
+  saved: { enabled: boolean; key: SavedJudgeKey | null };
+  setSaved: (saved: { enabled: boolean; key: SavedJudgeKey | null }) => void;
 }
 
-const NO_KEYS: VolatileKeys = { anthropic: "", external: "" };
+const NO_KEYS: VolatileKeys = { anthropic: "", external: "", saveAnthropic: false };
+const NO_SAVED = { enabled: false, key: null };
 const LaunchContext = createContext<LaunchValue | null>(null);
 
 export function useLaunch(): LaunchValue {
@@ -40,14 +52,17 @@ export function LaunchProvider({ children }: { children: ReactNode }) {
   const [keys, setKeys] = useState<VolatileKeys>(NO_KEYS);
   const [note, setNote] = useState("");
   const [open, setOpen] = useState(false);
+  const [saved, setSaved] = useState<{ enabled: boolean; key: SavedJudgeKey | null }>(NO_SAVED);
+  // A typed key wins over the saved one; the saved one is used only while the field is empty.
+  const useSavedKey = !keys.anthropic && saved.key !== null;
 
   const launch = useCallback(() => {
     if (hasErrors(problems)) { setNote("This study has problems that block a launch. Fix them first."); return; }
     if (!getSession()) { setNote("Sign in before launching; the link is under Access keys on this step. The study configuration is kept; provider keys need typing again."); return; }
-    if (needsStudyJudge(config, cards) && !keys.anthropic) { setNote("This study has evals scored by the judge, which runs on your own Anthropic key. Add the key under Access keys, then launch."); return; }
+    if (needsStudyJudge(config, cards) && !keys.anthropic && !useSavedKey) { setNote("This study has evals scored by the judge, which runs on your own Anthropic key. Add the key under Access keys, then launch."); return; }
     setNote("");
     setOpen(true);
-  }, [config, cards, problems, keys.anthropic]);
+  }, [config, cards, problems, keys.anthropic, useSavedKey]);
 
   const providerKeys = useMemo(() => {
     const sent: Record<string, string> = {};
@@ -61,10 +76,10 @@ export function LaunchProvider({ children }: { children: ReactNode }) {
     return sent;
   }, [keys, config.models]);
 
-  const value = useMemo<LaunchValue>(() => ({ keys, setKeys, note, launch }), [keys, note, launch]);
+  const value = useMemo<LaunchValue>(() => ({ keys, setKeys, note, launch, saved, setSaved }), [keys, note, launch, saved]);
   return <LaunchContext.Provider value={value}>
     {children}
     {/* Drawn only while it is open: the kind of run it starts on is read from the study as it stands at each opening, not as it stood when the page loaded. */}
-    {open ? <LaunchDialog open config={config} providerKeys={providerKeys} onClose={() => setOpen(false)} onClearKeys={() => setKeys(NO_KEYS)} onLaunched={(runId) => navigate(`/runs/${encodeURIComponent(runId)}`)} /> : null}
+    {open ? <LaunchDialog open config={config} providerKeys={providerKeys} useSavedKey={useSavedKey} saveKey={saved.enabled && keys.saveAnthropic && keys.anthropic !== ""} onClose={() => setOpen(false)} onClearKeys={() => setKeys(NO_KEYS)} onLaunched={(runId) => navigate(`/runs/${encodeURIComponent(runId)}`)} /> : null}
   </LaunchContext.Provider>;
 }

@@ -979,6 +979,18 @@
       },
       "title": "Provider Keys",
       "type": "object"
+    },
+    "use_saved_key": {
+      "default": false,
+      "description": "Judge with the Anthropic key the account saved (GET /me/saved-keys), in place of one in provider_keys. Needs a signed-in account.",
+      "title": "Use Saved Key",
+      "type": "boolean"
+    },
+    "save_key": {
+      "default": false,
+      "description": "Save provider_keys.anthropic for the account's future runs, encrypted, once the run is created. Needs a signed-in account and a server that saves keys.",
+      "title": "Save Key",
+      "type": "boolean"
     }
   },
   "required": [

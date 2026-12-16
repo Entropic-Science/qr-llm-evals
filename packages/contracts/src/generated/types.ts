@@ -66,6 +66,8 @@ export interface Contracts {
   AdminUserUpdate: AdminUserUpdate;
   SettleRequest: SettleRequest;
   StorageResponse: StorageResponse;
+  SavedKeysResponse: SavedKeysResponse;
+  SaveKeyRequest: SaveKeyRequest;
   MyRunsResponse: MyRunsResponse;
   ApprovalRequest: ApprovalRequest;
   ApprovalDecision: ApprovalDecision;
@@ -1910,6 +1912,14 @@ export interface LaunchRequest {
   provider_keys?: {
     [k: string]: string | null | undefined;
   };
+  /**
+   * Judge with the Anthropic key the account saved (GET /me/saved-keys), in place of one in provider_keys. Needs a signed-in account.
+   */
+  use_saved_key?: boolean;
+  /**
+   * Save provider_keys.anthropic for the account's future runs, encrypted, once the run is created. Needs a signed-in account and a server that saves keys.
+   */
+  save_key?: boolean;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema
@@ -2630,6 +2640,45 @@ export interface StorageRunView {
   state: string;
   created_at: string;
   size_bytes: number;
+}
+/**
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "SavedKeysResponse".
+ */
+export interface SavedKeysResponse {
+  /**
+   * Whether this server can save keys at all.
+   */
+  enabled: boolean;
+  keys: SavedKeyView[];
+}
+/**
+ * A key the account saved: which provider, and how to recognise it. Never the key.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "SavedKeyView".
+ */
+export interface SavedKeyView {
+  provider: "anthropic";
+  /**
+   * First 8 hex of the key's SHA-256.
+   */
+  fingerprint: string;
+  /**
+   * The key's last four characters.
+   */
+  last4: string;
+  saved_at: string;
+}
+/**
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "SaveKeyRequest".
+ */
+export interface SaveKeyRequest {
+  /**
+   * Kept only encrypted.
+   */
+  api_key: string;
 }
 /**
  * This interface was referenced by `Contracts`'s JSON-Schema

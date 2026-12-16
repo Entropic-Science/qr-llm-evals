@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "SavedKeysResponse.json",
+  "$defs": {
+    "SavedKeyView": {
+      "additionalProperties": false,
+      "description": "A key the account saved: which provider, and how to recognise it. Never the key.",
+      "properties": {
+        "provider": {
+          "const": "anthropic",
+          "title": "Provider",
+          "type": "string"
+        },
+        "fingerprint": {
+          "description": "First 8 hex of the key's SHA-256.",
+          "title": "Fingerprint",
+          "type": "string"
+        },
+        "last4": {
+          "description": "The key's last four characters.",
+          "title": "Last4",
+          "type": "string"
+        },
+        "saved_at": {
+          "format": "date-time",
+          "title": "Saved At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "fingerprint",
+        "last4",
+        "saved_at"
+      ],
+      "title": "SavedKeyView",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "enabled": {
+      "description": "Whether this server can save keys at all.",
+      "title": "Enabled",
+      "type": "boolean"
+    },
+    "keys": {
+      "items": {
+        "$ref": "#/$defs/SavedKeyView"
+      },
+      "title": "Keys",
+      "type": "array"
+    }
+  },
+  "required": [
+    "enabled",
+    "keys"
+  ],
+  "title": "SavedKeysResponse",
+  "type": "object"
+}

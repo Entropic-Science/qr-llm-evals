@@ -13,6 +13,10 @@ interface LaunchDialogProps {
   open: boolean;
   config: StudyConfig;
   providerKeys: Record<string, string>;
+  /** Judge with the key the account saved; the server adds it, the browser never holds it. */
+  useSavedKey?: boolean;
+  /** Save the typed judge key on the account once the run is created. */
+  saveKey?: boolean;
   onClose: () => void;
   onClearKeys: () => void;
   onLaunched: (runId: string) => void;
@@ -32,7 +36,7 @@ export const LEGACY_KIND_LABELS = {
   full: "Full run: runs the study as configured.",
 } as const;
 
-export function LaunchDialog({ open, config, providerKeys, onClose, onClearKeys, onLaunched }: LaunchDialogProps) {
+export function LaunchDialog({ open, config, providerKeys, useSavedKey = false, saveKey = false, onClose, onClearKeys, onLaunched }: LaunchDialogProps) {
   const [state, setState] = useState<"idle" | "checking" | "missing" | "refused" | "launching" | "error">("idle");
   // The readiness check of a server that lacks something a selected eval needs. The host
   // sees the list and decides; "Launch anyway" continues with this same check.
@@ -87,7 +91,7 @@ export function LaunchDialog({ open, config, providerKeys, onClose, onClearKeys,
       // and the run would be marked as launched under a stale pre-registration.
       const prereg = await api.prereg({ config });
       // The launch names the report; the server uses its own copy and takes none from here.
-      const result = await api.launch({ config, readiness_id: issued.report_id, kind, prereg_hash: prereg.prereg_hash, provider_keys: providerKeys }, launchKey);
+      const result = await api.launch({ config, readiness_id: issued.report_id, kind, prereg_hash: prereg.prereg_hash, provider_keys: providerKeys, use_saved_key: useSavedKey, save_key: saveKey }, launchKey);
       setHostToken(result.run_id, result.host_token);
       onClearKeys();
       onLaunched(result.run_id);
@@ -105,7 +109,7 @@ export function LaunchDialog({ open, config, providerKeys, onClose, onClearKeys,
       <label><input type="radio" name="run-kind" checked={kind === "pilot"} onChange={() => setKind("pilot")} /> <span>{labels.pilot}</span></label>
       <label><input type="radio" name="run-kind" checked={kind === "full"} onChange={() => setKind("full")} /> <span>{labels.full}</span></label>
     </fieldset>
-    <dl className="launch-ledger"><div><dt>Arms</dt><dd>{config.arms.length}</dd></div><div><dt>Evaluations</dt><dd>{config.cards.length}</dd></div><div><dt>Provider keys</dt><dd>Sent once · cleared after success</dd></div></dl>
+    <dl className="launch-ledger"><div><dt>Arms</dt><dd>{config.arms.length}</dd></div><div><dt>Evaluations</dt><dd>{config.cards.length}</dd></div><div><dt>Provider keys</dt><dd>{useSavedKey ? "Your saved judge key" : saveKey ? "Sent once · the judge key is saved on your account" : "Sent once · cleared after success"}</dd></div></dl>
     {needsApproval ? <p className="launch-dialog__approval" role="note">{APPROVAL_TEXT.launchNeeds(PILOT_FREE_TOKENS.toLocaleString("en-US"))}</p> : null}
     {message ? <p className={state === "error" || state === "refused" ? "prereg-error" : "launch-dialog__status"} role={state === "error" || state === "refused" ? "alert" : "status"}>{message}{signedOut ? <> <Link className="text-link" href="/login?next=/">Sign in</Link> (provider keys need typing again).</> : null}</p> : null}
     {state === "refused" ? <ul className="launch-dialog__missing" aria-label="Why the study cannot start">{refused.map((reason) => <li key={reason}>{reason}</li>)}</ul> : null}

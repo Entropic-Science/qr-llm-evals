@@ -1,4 +1,4 @@
-import type { AdminUsersResponse, StorageResponse, UsageResponse } from "@qr-evals/contracts";
+import type { AdminUsersResponse, SavedKeysResponse, StorageResponse, UsageResponse } from "@qr-evals/contracts";
 import { cleanup, within, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, vi } from "vitest";
 import { App } from "../App";
@@ -48,6 +48,48 @@ beforeEach(() => {
   vi.spyOn(api, "approvals").mockResolvedValue({ approvals: [] });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.pushState({}, "", "/"); });
+
+describe("saved judge key", () => {
+  const withKey: SavedKeysResponse = { enabled: true, keys: [{ provider: "anthropic", fingerprint: "0a1b2c3d", last4: "6789", saved_at: "2026-12-16T10:00:00Z" }] };
+
+  it("shows the saved key by its fingerprint and deletes it", async () => {
+    setSession(authResponse());
+    vi.spyOn(api, "usage").mockResolvedValue(usage);
+    vi.spyOn(api, "savedKeys").mockResolvedValue(withKey);
+    const remove = vi.spyOn(api, "deleteSavedKey").mockResolvedValue({ enabled: true, keys: [] });
+    await renderAt("/account");
+    const panel = await screen.findByRole("region", { name: "Saved judge key" });
+    expect(within(panel).getByText("0a1b2c3d (…6789)")).toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole("button", { name: "Delete" }));
+    expect(await within(panel).findByText("Key deleted.")).toBeInTheDocument();
+    expect(remove).toHaveBeenCalledWith(getSession()!.token);
+    expect(within(panel).getByText(/^No key is saved\./)).toBeInTheDocument();
+  });
+
+  it("replaces the saved key with the one typed", async () => {
+    setSession(authResponse());
+    vi.spyOn(api, "usage").mockResolvedValue(usage);
+    vi.spyOn(api, "savedKeys").mockResolvedValue(withKey);
+    const save = vi.spyOn(api, "saveKey").mockResolvedValue({ enabled: true, keys: [{ ...withKey.keys[0]!, last4: "wxyz" }] });
+    await renderAt("/account");
+    const panel = await screen.findByRole("region", { name: "Saved judge key" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Replace" }));
+    fireEvent.change(within(panel).getByLabelText("Anthropic judge key"), { target: { value: "  sk-ant-new-wxyz " } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Save key" }));
+    expect(await within(panel).findByText("0a1b2c3d (…wxyz)")).toBeInTheDocument();
+    expect(save).toHaveBeenCalledWith({ api_key: "sk-ant-new-wxyz" }, getSession()!.token);
+  });
+
+  it("is not shown where the server saves no keys", async () => {
+    setSession(authResponse());
+    vi.spyOn(api, "usage").mockResolvedValue(usage);
+    const asked = vi.spyOn(api, "savedKeys").mockResolvedValue({ enabled: false, keys: [] });
+    await renderAt("/account");
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    expect(await screen.findByRole("region", { name: "Notices by mail" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Saved judge key" })).not.toBeInTheDocument();
+  });
+});
 
 describe("sign in and sign up", () => {
   it("signs in, stores the session, and shows the account", async () => {

@@ -179,6 +179,12 @@
     "StorageResponse": {
       "$ref": "#/$defs/StorageResponse"
     },
+    "SavedKeysResponse": {
+      "$ref": "#/$defs/SavedKeysResponse"
+    },
+    "SaveKeyRequest": {
+      "$ref": "#/$defs/SaveKeyRequest"
+    },
     "MyRunsResponse": {
       "$ref": "#/$defs/MyRunsResponse"
     },
@@ -272,6 +278,8 @@
     "AdminUserUpdate",
     "SettleRequest",
     "StorageResponse",
+    "SavedKeysResponse",
+    "SaveKeyRequest",
     "MyRunsResponse",
     "ApprovalRequest",
     "ApprovalDecision",
@@ -4420,6 +4428,18 @@
           },
           "title": "Provider Keys",
           "type": "object"
+        },
+        "use_saved_key": {
+          "default": false,
+          "description": "Judge with the Anthropic key the account saved (GET /me/saved-keys), in place of one in provider_keys. Needs a signed-in account.",
+          "title": "Use Saved Key",
+          "type": "boolean"
+        },
+        "save_key": {
+          "default": false,
+          "description": "Save provider_keys.anthropic for the account's future runs, encrypted, once the run is created. Needs a signed-in account and a server that saves keys.",
+          "title": "Save Key",
+          "type": "boolean"
         }
       },
       "required": [
@@ -7088,6 +7108,80 @@
         "basis"
       ],
       "title": "SampleSize",
+      "type": "object"
+    },
+    "SaveKeyRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "api_key": {
+          "description": "Kept only encrypted.",
+          "maxLength": 512,
+          "minLength": 8,
+          "title": "Api Key",
+          "type": "string"
+        }
+      },
+      "required": [
+        "api_key"
+      ],
+      "title": "SaveKeyRequest",
+      "type": "object"
+    },
+    "SavedKeyView": {
+      "additionalProperties": false,
+      "description": "A key the account saved: which provider, and how to recognise it. Never the key.",
+      "properties": {
+        "provider": {
+          "const": "anthropic",
+          "title": "Provider",
+          "type": "string"
+        },
+        "fingerprint": {
+          "description": "First 8 hex of the key's SHA-256.",
+          "title": "Fingerprint",
+          "type": "string"
+        },
+        "last4": {
+          "description": "The key's last four characters.",
+          "title": "Last4",
+          "type": "string"
+        },
+        "saved_at": {
+          "format": "date-time",
+          "title": "Saved At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "fingerprint",
+        "last4",
+        "saved_at"
+      ],
+      "title": "SavedKeyView",
+      "type": "object"
+    },
+    "SavedKeysResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "Whether this server can save keys at all.",
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "keys": {
+          "items": {
+            "$ref": "#/$defs/SavedKeyView"
+          },
+          "title": "Keys",
+          "type": "array"
+        }
+      },
+      "required": [
+        "enabled",
+        "keys"
+      ],
+      "title": "SavedKeysResponse",
       "type": "object"
     },
     "SelectionEstimate": {

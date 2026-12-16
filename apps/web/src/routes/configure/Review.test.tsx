@@ -1,9 +1,10 @@
-import type { PreregRenderResponse } from "@qr-evals/contracts";
+import type { LaunchResponse, PreregRenderResponse, ReadinessReport, SavedKeysResponse } from "@qr-evals/contracts";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 import { api, ApiError } from "../../lib/api";
 import { CONFIG_STORAGE_KEY, decodeShareConfig, studyTemplate, type WizardStudyConfig } from "../../lib/config-store";
-import { clearSession } from "../../lib/session";
+import { clearSession, setSession } from "../../lib/session";
+import { authResponse } from "../../lib/session-fixture";
 import { memoryStorage, pinnedTemplate } from "../../components/study/study-test-kit";
 import { Configure } from "./index";
 import { SERVER_RECORD_DEBOUNCE_MS } from "./ServerRecord";
@@ -337,6 +338,48 @@ describe("people, share link and keys", () => {
     open("Review & launch");
     fireEvent.click(screen.getByRole("button", { name: "Copy share link" }));
     expect(await screen.findByText("The share link could not be copied. The browser refused access to the clipboard.")).toBeInTheDocument();
+  });
+
+  const savedKey = (enabled: boolean, last4: string | null): SavedKeysResponse => ({
+    enabled,
+    keys: last4 === null ? [] : [{ provider: "anthropic", fingerprint: "0a1b2c3d", last4, saved_at: "2026-12-16T10:00:00Z" }],
+  });
+
+  it("launches with the account's saved judge key, which the browser never holds", async () => {
+    setSession(authResponse());
+    vi.spyOn(api, "savedKeys").mockResolvedValue(savedKey(true, "6789"));
+    vi.spyOn(api, "readiness").mockResolvedValue({ report_id: "rdy_" + "0".repeat(32), expires_at: "2026-12-16T12:30:00Z", report: {} as ReadinessReport, blocking: [] });
+    const launched: LaunchResponse = { run_id: "run_1", study_id: "study_1", host_token: "host_" + "token", join_code: null, prereg_stale: false };
+    vi.spyOn(api, "prereg").mockResolvedValue(answer("a"));
+    const send = vi.spyOn(api, "launch").mockResolvedValue(launched);
+    render(<Configure />);
+    open("Review & launch");
+    fixContact();
+    expect(await screen.findByPlaceholderText("saved key (…6789)")).toHaveValue("");
+    // With the field empty there is nothing to save, so no tick box.
+    expect(screen.queryByRole("checkbox", { name: /Save this key for future runs/ })).not.toBeInTheDocument();
+    fireEvent.click(launch());
+    fireEvent.click(await screen.findByRole("button", { name: "Check readiness & launch" }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    const body = send.mock.calls[0]![0];
+    expect([body.use_saved_key, body.save_key, body.provider_keys]).toEqual([true, false, {}]);
+  });
+
+  it("offers to save a typed key, off until ticked, only where the server saves keys", async () => {
+    setSession(authResponse());
+    const asked = vi.spyOn(api, "savedKeys").mockResolvedValue(savedKey(true, null));
+    const view = render(<Configure />);
+    open("Review & launch");
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    fireEvent.change(screen.getByLabelText("Anthropic judge key"), { target: { value: "sk-ant-typed" } });
+    expect(await screen.findByRole("checkbox", { name: "Save this key for future runs" })).not.toBeChecked();
+    view.unmount();
+    asked.mockResolvedValue(savedKey(false, null));
+    render(<Configure />);
+    open("Review & launch");
+    await waitFor(() => expect(asked).toHaveBeenCalledTimes(2));
+    fireEvent.change(screen.getByLabelText("Anthropic judge key"), { target: { value: "sk-ant-typed" } });
+    expect(screen.queryByRole("checkbox", { name: /Save this key/ })).not.toBeInTheDocument();
   });
 
   it("links to the pre-registration document once nothing blocks", () => {

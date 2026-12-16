@@ -1,6 +1,6 @@
 import type {
   AnalyseResponse, AdminPasswordReset, AdminUsersResponse, AdminUserUpdate, AdminUserView, AuthResponse, LinkKeyRequest, LoginRequest,
-  PasswordChangeRequest, SettleRequest, SignupRequest, StorageResponse, UsageResponse, UserView,
+  PasswordChangeRequest, SavedKeysResponse, SaveKeyRequest, SettleRequest, SignupRequest, StorageResponse, UsageResponse, UserView,
   CardsResponse, ConfigParseRequest, ConfigParseResponse, CreateSessionRequest, JudgeCheckRequest, JudgeCheckResponse, EstimatesResponse, LaunchRequest, LaunchResponse,
   ModelsResponse, PreregRenderRequest, PreregRenderResponse, ReadinessRequest, ReadinessResponse,
   RunControlRequest, RunControlResponse, RunKeysRequest, RunKeysResponse, RunView,
@@ -27,7 +27,7 @@ export class ApiError extends Error {
 type Headers = { bearer?: string; hostToken?: string; observerToken?: string | undefined; observerId?: string };
 type ErrorEnvelope = { error?: { message?: string; code?: string | null; type?: string | null; param?: string | null } };
 
-export async function apiFetch<Response, Body = never>(path: string, options: { method?: "GET" | "POST"; body?: Body; auth?: Headers; signal?: AbortSignal } = {}): Promise<Response> {
+export async function apiFetch<Response, Body = never>(path: string, options: { method?: "GET" | "POST" | "PUT" | "DELETE"; body?: Body; auth?: Headers; signal?: AbortSignal } = {}): Promise<Response> {
   const headers = new globalThis.Headers({ Accept: "application/json" });
   if (options.body !== undefined) headers.set("Content-Type", "application/json");
   if (options.auth?.bearer) headers.set("Authorization", `Bearer ${options.auth.bearer}`);
@@ -53,6 +53,10 @@ export const api = {
   adminResetPassword: (userId: string, body: AdminPasswordReset, bearer: string) => apiFetch<AdminUserView, AdminPasswordReset>(`/api/admin/users/${encodeURIComponent(userId)}/password`, { body, auth: { bearer } }),
   setEmail: (body: { email: string | null }, bearer: string) => apiFetch<UserView, { email: string | null }>("/api/me/email", { body, auth: { bearer } }),
   usage: (bearer: string) => apiFetch<UsageResponse>("/api/me/usage", { auth: { bearer } }),
+  /** The judge key the account saved, by fingerprint and last four characters; `enabled` is false where the server saves none. */
+  savedKeys: (bearer: string) => apiFetch<SavedKeysResponse>("/api/me/saved-keys", { auth: { bearer } }),
+  saveKey: (body: SaveKeyRequest, bearer: string) => apiFetch<SavedKeysResponse, SaveKeyRequest>("/api/me/saved-keys/anthropic", { method: "PUT", body, auth: { bearer } }),
+  deleteSavedKey: (bearer: string) => apiFetch<SavedKeysResponse>("/api/me/saved-keys/anthropic", { method: "DELETE", auth: { bearer } }),
   storage: (bearer: string) => apiFetch<StorageResponse>("/api/me/storage", { auth: { bearer } }),
   /** The account's runs, newest first: where a user who closed the tab that launched a run finds it again. */
   myRuns: (bearer: string) => apiFetch<MyRunsResponse>("/api/me/runs", { auth: { bearer } }),

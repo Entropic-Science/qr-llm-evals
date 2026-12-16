@@ -1,4 +1,4 @@
-import type { ApprovalView, BillingView, MyRunsResponse, QuotaView, StorageResponse, UsageResponse } from "@qr-evals/contracts";
+import type { ApprovalView, BillingView, MyRunsResponse, QuotaView, SavedKeysResponse, StorageResponse, UsageResponse } from "@qr-evals/contracts";
 import { YourRequests } from "../components/approvals/AdminRequests";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation } from "wouter";
@@ -157,6 +157,42 @@ function NoticeAddress({ session }: { session: Session }) {
   </section>;
 }
 
+export function SavedJudgeKey({ session, initial }: { session: Session; initial: SavedKeysResponse }) {
+  const [saved, setSaved] = useState(initial);
+  const [replacing, setReplacing] = useState(false);
+  const [key, setKey] = useState("");
+  const [state, setState] = useState<{ kind: "idle" | "busy" | "ok" | "error"; message: string }>({ kind: "idle", message: "" });
+  const current = saved.keys.find((one) => one.provider === "anthropic");
+  async function act(request: () => Promise<SavedKeysResponse>, done: string) {
+    setState({ kind: "busy", message: "" });
+    try {
+      setSaved(await request());
+      setKey(""); setReplacing(false);
+      setState({ kind: "ok", message: done });
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) { clearSession(); return; }
+      setState({ kind: "error", message: cause instanceof ApiError ? cause.message : "The request did not reach the server. Try again." });
+    }
+  }
+  return <section className="account-panel" aria-labelledby="account-saved-key">
+    <h2 id="account-saved-key">Saved judge key</h2>
+    <p className="quota-meter__note">A saved key judges your runs without being typed at each launch. It is kept encrypted on this server and is opened only for a run you launch with it.</p>
+    {current
+      ? <dl className="launch-ledger"><div><dt>Provider</dt><dd>Anthropic</dd></div><div><dt>Fingerprint</dt><dd>{current.fingerprint} (…{current.last4})</dd></div><div><dt>Saved</dt><dd>{new Date(current.saved_at).toLocaleString()}</dd></div></dl>
+      : <p className="usage-empty">No key is saved. Tick "Save this key for future runs" when you launch, or save one here.</p>}
+    {replacing || !current
+      ? <form className="field-stack auth-form" onSubmit={(event: FormEvent) => { event.preventDefault(); void act(() => api.saveKey({ api_key: key.trim() }, session.token), "Key saved."); }}>
+        <label>Anthropic judge key<input type="password" autoComplete="off" placeholder="sk-ant-…" value={key} onChange={(event) => setKey(event.target.value)} /></label>
+        <div className="auth-form__actions"><button className="button button--secondary" type="submit" disabled={state.kind === "busy" || key.trim().length < 8}>Save key</button>{replacing ? <button className="button button--secondary" type="button" onClick={() => { setReplacing(false); setKey(""); }}>Cancel</button> : null}</div>
+      </form>
+      : <div className="auth-form__actions">
+        <button className="button button--secondary" type="button" disabled={state.kind === "busy"} onClick={() => setReplacing(true)}>Replace</button>
+        <button className="button button--secondary" type="button" disabled={state.kind === "busy"} onClick={() => void act(() => api.deleteSavedKey(session.token), "Key deleted.")}>Delete</button>
+      </div>}
+    {state.message ? <p className={state.kind === "error" ? "prereg-error" : "privacy-note"} role="status">{state.message}</p> : null}
+  </section>;
+}
+
 function Usage({ usage }: { usage: UsageResponse }) {
   return <>
     <section className="account-panel" aria-labelledby="account-balance"><h2 id="account-balance">Balance</h2><Outstanding billing={usage.billing} /></section>
@@ -204,17 +240,19 @@ export function Account() {
   const [storage, setStorage] = useState<StorageResponse | null>(null);
   const [runs, setRuns] = useState<MyRunsResponse | null>(null);
   const [requests, setRequests] = useState<ApprovalView[]>([]);
+  const [savedKeys, setSavedKeys] = useState<SavedKeysResponse | null>(null);
   const [error, setError] = useState("");
   const token = session?.token;
 
   useEffect(() => {
-    setUsage(null); setStorage(null); setRuns(null); setRequests([]); setError("");
+    setUsage(null); setStorage(null); setRuns(null); setRequests([]); setSavedKeys(null); setError("");
     if (!token) return;
     let live = true;
     api.myRuns(token).then((value) => { if (live) setRuns(value); }).catch(() => undefined);
     api.approvals(token).then((value) => { if (live) setRequests(value.approvals); }).catch(() => undefined);
     // The storage read-out is secondary: if it fails the rest of the page still shows.
     api.storage(token).then((value) => { if (live) setStorage(value); }).catch(() => undefined);
+    api.savedKeys(token).then((value) => { if (live) setSavedKeys(value); }).catch(() => undefined);
     api.usage(token).then((value) => { if (live) setUsage(value); }).catch((cause: unknown) => {
       if (!live) return;
       if (cause instanceof ApiError && cause.status === 401) { clearSession(); return; }
@@ -238,6 +276,8 @@ export function Account() {
     {usage ? <Usage usage={usage} /> : error ? null : <p className="usage-empty" role="status">Loading usage…</p>}
     {storage ? <StoragePanel storage={storage} /> : null}
     <NoticeAddress session={session} />
+    {/* Off, and not shown, on a server without the key file. */}
+    {savedKeys?.enabled ? <SavedJudgeKey session={session} initial={savedKeys} /> : null}
     <LinkedKey session={session} />
     <Password session={session} />
   </div>;
