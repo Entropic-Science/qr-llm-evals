@@ -66,7 +66,6 @@ from qr_llm_evals.cards import design, load_cards, power  # noqa: E402
 from qr_llm_evals.cards.endpoint_meta import meta_for  # noqa: E402
 from qr_llm_evals.cards.schema import EvalCard  # noqa: E402
 from qr_llm_evals.cards.shelved import SHELVED  # noqa: E402
-from qr_llm_evals.cards.token_limits import recommended_max_tokens  # noqa: E402
 from qr_llm_evals.models.schema import Conditioning, StudyConfig  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -160,10 +159,6 @@ def selection(card: EvalCard, scale: float = 1.0) -> dict[str, Any]:
     items = overrides.get("items", card.dataset.items)
     if scale != 1.0 and items > 1:
         overrides["items"] = max(1, math.ceil(items * scale))
-    # The measured limit, where the card's own proved too low (cards/token_limits.py).
-    limit = recommended_max_tokens(card)
-    if limit is not None:
-        overrides["max_tokens"] = limit
     entry: dict[str, Any] = {"card_id": card.id}
     if overrides:
         entry["overrides"] = overrides

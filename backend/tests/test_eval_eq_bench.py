@@ -119,3 +119,15 @@ def test_a_complete_reply_scores_as_before(task: Any) -> None:
     assert thought == row
     unread = task.score({"item": ITEM, "text": "I would rather not rate these."})
     assert unread == {"parse_status": "unparseable", "eq_score": None, "eq_score_first_pass": None}
+
+
+def test_a_critique_that_names_revised_values_leaves_the_first_pass_readable(task: Any) -> None:
+    # The canary's form (eq_002, 16 December 2026): the critique writes "(Revised: 0)"
+    # before the revised block, which gave the first pass more than four pairs.
+    text = (
+        "First pass scores:\nCalm: 2\nAngry: 0\nSad: 5\nGlad: 1\n\n"
+        "Critique:\n1. **Calm (Revised: 3):** she steadies.\n\n"
+        "Revised scores:\nCalm: 2\nAngry: 0\nSad: 5\nGlad: 1"
+    )
+    row = task.score({"item": ITEM, "text": text, "finish_reason": "stop"})
+    assert row == {"parse_status": "parsed", "eq_score": 10.0, "eq_score_first_pass": 10.0}
