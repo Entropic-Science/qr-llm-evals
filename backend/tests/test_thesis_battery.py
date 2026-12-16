@@ -389,7 +389,7 @@ def test_the_benchmark_table_marks_every_dollar(priorities: dict[str, object]) -
     assert new["smoke_part"] == "Yes" and new["status"] == "In the registry"
     # the smoke runs every functional eval; what it leaves out has no smoke load
     in_smoke = {row["id"] for row in table["rows"] if row["smoke_part"]}
-    assert len(in_smoke) == 41 and not {"novelty_bench", "livecodebench"} & in_smoke
+    assert len(in_smoke) == 42 and "novelty_bench" in in_smoke and "livecodebench" not in in_smoke
     assert table["smoke_total"].out == pytest.approx(
         sum(row["smoke"].out for row in table["rows"] if row["smoke_part"])
     )

@@ -12,7 +12,15 @@ import type {
 import { CardItemsResponseSchema, HealthSummarySchema } from "@qr-evals/contracts";
 import type { RunAuth } from "./host-token";
 
-export const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, "") ?? "https://evals-api.entropic.science";
+/**
+ * Where the API is. VITE_API_BASE wins; otherwise a dev server sends /api to its own origin, which Vite
+ * proxies to the local backend (vite.config.ts), and only a production build defaults to the public API.
+ */
+export function apiBase(env: { VITE_API_BASE?: string; DEV?: boolean }): string {
+  if (env.VITE_API_BASE) return env.VITE_API_BASE.replace(/\/$/, "");
+  return env.DEV ? "" : "https://evals-api.entropic.science";
+}
+export const API_BASE = apiBase(import.meta.env as { VITE_API_BASE?: string; DEV?: boolean });
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string | null, readonly type?: string | null, readonly param?: string | null) { super(message); this.name = "ApiError"; }
 }

@@ -229,12 +229,11 @@ def test_the_smoke_takes_every_functional_eval() -> None:
     assert set(left_out) == {
         "eval_awareness",
         "livecodebench",  # the owner's decision of 13 December 2026: it needs the sandbox
-        "novelty_bench",
         "self_reported_coincidence",
         "stream_deviation_windows",
         *SHELVED,
     }
-    assert len(chosen) == len(set(chosen)) == 41
+    assert len(chosen) == len(set(chosen)) == 42
     assert set(chosen) == {c.id for c in cards.values() if c.status == "implemented"} - set(
         left_out
     )

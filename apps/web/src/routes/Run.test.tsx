@@ -136,6 +136,9 @@ describe("Run page: stopped by a check", () => {
     // The answer names the state the record had when the request was taken, so the page does not repeat it as the state now.
     await waitFor(() => expect(controlBar).toHaveTextContent("Resume accepted. The run state above changes to running when the run has taken up its work again."));
     expect(controlBar).not.toHaveTextContent("Run is paused.");
+    // Once the run is running, the note about the request is out of date and goes.
+    act(() => source().emit("run.state", { run_id: RUN_ID, state: "running", at: "2026-11-22T13:00:00Z" }));
+    await waitFor(() => expect(controlBar).not.toHaveTextContent("Resume accepted."));
   });
 
   it("follows the open stop, not the run's state", async () => {

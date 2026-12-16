@@ -95,6 +95,9 @@ function RunRecord({ runId }: { runId: string }) {
   const [connection, setConnection] = useState<Connection>("connecting");
   const [controlBusy, setControlBusy] = useState(false);
   const [controlMessage, setControlMessage] = useState("");
+  // A note on a control request speaks of the state the run had then: once the state moves on, it is out of date.
+  const shownState = view?.run.state;
+  useEffect(() => { setControlMessage(""); }, [shownState]);
 
   useEffect(() => { if (query.data) dispatch(query.data); }, [query.data]);
   useEffect(() => {
