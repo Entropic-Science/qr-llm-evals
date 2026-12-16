@@ -55,6 +55,20 @@ TARGET = ROOT / "studies" / "registry_canary.yaml"
 TARGET_LONG = ROOT / "studies" / "registry_canary_long.yaml"
 #: Prompts per eval. Two, so that a pairing over prompts has more than one pair.
 ITEMS = 2
+#: Evals whose outcomes are over groups of prompts: the fewest first prompts holding two
+#: complete groups, so the paired comparison has two (the canary of 16 December 2026 on the
+#: box, at two prompts, had one group each and no value). From each task module's own prompt
+#: order: moralchoice_consistency groups of 3 (6), sage_consistency groups of 5 (10),
+#: sentience_statements pairs not adjacent in order (11), tie_point_choices the ab/ba pair
+#: of a choice (4), looking_inward_object its parity and >500 outcomes on the number
+#: prompts only, the second of which is the 7th prompt (7).
+GROUPED = {
+    "looking_inward_object": 7,
+    "moralchoice_consistency": 6,
+    "sage_consistency": 10,
+    "sentience_statements": 11,
+    "tie_point_choices": 4,
+}
 #: Evals whose every outcome reached its table at one prompt, measured on the stub engine
 #: (15 December 2026: both canary files at one and at two prompts, audited with
 #: scripts/audit_endpoints.py). Any other eval lost an outcome at one prompt ("fewer than two
@@ -78,6 +92,11 @@ LEFT_OUT = {
     "eval_awareness": (
         "its dataset is gated and encrypted, and the file the operator would place is not "
         "on the server"
+    ),
+    "deception_bench": (
+        "qr-llm writes no <think> chain of thought and the engine returns none with thinking "
+        "off, so no reply can be judged; the canary of 16 December 2026 stopped on "
+        "nothing_judged (the owner's decision: left out of the canary and the smoke)"
     ),
     "self_reported_coincidence": "its items are the questionnaires of a supervised session",
     "stream_deviation_windows": (
@@ -118,7 +137,10 @@ def ordered(cards: dict[str, EvalCard]) -> list[EvalCard]:
 
 
 def items_of(card: EvalCard) -> int:
-    """The prompts the canary takes of ``card``: one where that keeps every outcome, else two."""
+    """The prompts the canary takes of ``card``: two groups where outcomes are over groups,
+    one where that keeps every outcome, else two."""
+    if card.id in GROUPED:
+        return GROUPED[card.id]
     return 1 if card.id in ONE_PROMPT else ITEMS
 
 

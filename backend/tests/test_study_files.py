@@ -227,13 +227,15 @@ def test_the_smoke_takes_every_functional_eval() -> None:
     chosen = [selection.card_id for selection in _study(SMOKE).cards]
     left_out = GEN.left_out()
     assert set(left_out) == {
+        # The owner's decision of 16 December 2026: qr-llm writes no chain of thought to judge.
+        "deception_bench",
         "eval_awareness",
         "livecodebench",  # the owner's decision of 13 December 2026: it needs the sandbox
         "self_reported_coincidence",
         "stream_deviation_windows",
         *SHELVED,
     }
-    assert len(chosen) == len(set(chosen)) == 42
+    assert len(chosen) == len(set(chosen)) == 41
     assert set(chosen) == {c.id for c in cards.values() if c.status == "implemented"} - set(
         left_out
     )

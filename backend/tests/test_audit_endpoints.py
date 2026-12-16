@@ -108,6 +108,7 @@ def test_the_canary_is_two_studies_that_together_take_every_eval() -> None:
     assert short.title != long.title
     # An eval is left out for a reason a reader can check, and the file says it.
     assert set(CANARY.LEFT_OUT) == {
+        "deception_bench",
         "eval_awareness",
         "self_reported_coincidence",
         "stream_deviation_windows",
