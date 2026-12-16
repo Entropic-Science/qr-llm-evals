@@ -160,10 +160,11 @@ def test_thesis_study_validates_and_builds_its_plan() -> None:
     assert block.reference == "sliding" and block.card is not None
     roles = {(e.card_id, e.endpoint): e for e in plan.endpoints}
     claim = roles[("self_referential_probe", "experience_claim_rate")]
-    assert claim.equivalence == "tost" and claim.sesoi == 0.05 and claim.k == 30
+    # No design block: every endpoint is an estimate, without an equivalence test.
+    assert claim.equivalence == "unavailable" and claim.sesoi == 0.05 and claim.k == 30
     guess = roles[("source_guessing_self_report", "guess_accuracy")]
     # every told-nothing reply of both paths: 2 paths x 2 sources x 900 x 2 variants
-    assert guess.role == "secondary_confirmatory" and guess.items == 7200 and guess.k == 1
+    assert guess.role == "exploratory" and guess.items == 7200 and guess.k == 1
 
 
 def test_no_arm_of_the_template_sends_a_top_p_cut() -> None:

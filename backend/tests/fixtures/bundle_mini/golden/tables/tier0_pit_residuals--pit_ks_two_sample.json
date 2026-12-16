@@ -12,17 +12,15 @@
         "prng_seed_42"
       ],
       "available": true,
-      "claim_supported": false,
       "effect": 0.333333,
       "epsilon": null,
-      "exceeds_all_seed_controls": false,
       "id": "source:0",
       "kind": "source",
+      "model": "fixture",
       "n_x": 3,
       "n_y": 9,
-      "p_adjusted": 1.0,
       "p_value": 0.963636,
-      "significant": false,
+      "sampling": "creative",
       "statistic": 0.333333
     },
     {
@@ -37,9 +35,11 @@
       "epsilon": null,
       "id": "seed_vs_seed:1",
       "kind": "seed_vs_seed",
+      "model": "fixture",
       "n_x": 3,
       "n_y": 3,
       "p_value": 1.0,
+      "sampling": "creative",
       "statistic": 0.333333
     },
     {
@@ -54,9 +54,11 @@
       "epsilon": null,
       "id": "seed_vs_seed:2",
       "kind": "seed_vs_seed",
+      "model": "fixture",
       "n_x": 3,
       "n_y": 3,
       "p_value": 1.0,
+      "sampling": "creative",
       "statistic": 0.333333
     },
     {
@@ -71,9 +73,11 @@
       "epsilon": null,
       "id": "seed_vs_seed:3",
       "kind": "seed_vs_seed",
+      "model": "fixture",
       "n_x": 3,
       "n_y": 3,
       "p_value": 1.0,
+      "sampling": "creative",
       "statistic": 0.333333
     },
     {
@@ -88,11 +92,11 @@
       "epsilon": null,
       "id": "supervised:4",
       "kind": "supervised",
+      "model": "fixture",
       "n_x": 3,
       "n_y": 3,
-      "p_adjusted": 1.0,
       "p_value": 1.0,
-      "significant": false,
+      "sampling": "creative",
       "statistic": 0.333333
     }
   ],
@@ -109,9 +113,11 @@
       "epsilon": null,
       "id": "seed_vs_seed:1",
       "kind": "seed_vs_seed",
+      "model": "fixture",
       "n_x": 3,
       "n_y": 3,
       "p_value": 1.0,
+      "sampling": "creative",
       "statistic": 0.333333
     },
     {
@@ -126,9 +132,11 @@
       "epsilon": null,
       "id": "seed_vs_seed:2",
       "kind": "seed_vs_seed",
+      "model": "fixture",
       "n_x": 3,
       "n_y": 3,
       "p_value": 1.0,
+      "sampling": "creative",
       "statistic": 0.333333
     },
     {
@@ -143,9 +151,11 @@
       "epsilon": null,
       "id": "seed_vs_seed:3",
       "kind": "seed_vs_seed",
+      "model": "fixture",
       "n_x": 3,
       "n_y": 3,
       "p_value": 1.0,
+      "sampling": "creative",
       "statistic": 0.333333
     }
   ],

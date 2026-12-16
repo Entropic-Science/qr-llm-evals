@@ -71,11 +71,11 @@ describe("entropy conditioning", () => {
     expect(conditioningProblems({ mode: "raw", draw_bytes: 4801 })).toEqual([]);
   });
 
-  it("edits one setting and keeps the rest, and gives a study without the block one", () => {
+  it("edits one setting and keeps the rest, and gives a study without the block the default one", () => {
     const template = studyTemplate();
     expect(setConditioning(template, { discard_bits: 64 }).conditioning).toEqual({ ...AES_DEFAULT, discard_bits: 64 });
-    const legacy = { ...template, conditioning: null };
-    expect(setConditioning(legacy, { key: "1".repeat(32) }).conditioning).toEqual({ ...AES_DEFAULT, mode: "raw", draw_bytes: 10_000, key: "1".repeat(32) });
+    const { conditioning: _dropped, ...without } = template;
+    expect(setConditioning(without, { key: "1".repeat(32) }).conditioning).toEqual({ ...AES_DEFAULT, key: "1".repeat(32) });
   });
 
   it("lists a refused setting among the study's problems, on the compare step", () => {

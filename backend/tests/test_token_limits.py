@@ -252,12 +252,12 @@ def test_the_designed_pre_registration_prints_the_study_limit_and_whose_it_is() 
     assert len([text for text in changed if "max_tokens=" in text]) == 1
 
 
-def test_the_legacy_pre_registration_prints_the_study_limit() -> None:
+def test_a_pre_registration_without_a_design_prints_the_study_limit() -> None:
     renderer = load_renderer()
     limited = renderer.render(
         StudyConfig.model_validate(_with_limit(_study("study1.json"), "novelty_bench", 2_400))
     )
-    assert "- **Generation:** max_tokens=2400, thinking=" in limited
+    assert "- **Generation:** max_tokens=2400 \\(set by this study; the card has 600\\)" in limited
 
 
 # ── limits measured on the engine ────────────────────────────────────────────

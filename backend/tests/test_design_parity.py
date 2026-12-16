@@ -228,7 +228,7 @@ def test_design_fixture_covers_the_contract(payload: dict[str, Any]) -> None:
     # A study on the built-in plan is warned about its comparison, where a designed one is
     # refused for having none: the severity is what the server does with the study.
     for name, code in (
-        ("no_design_one_seed", "compare.too_few_seeds"),
+        ("no_design_one_seed", "compare.no_replicates"),
         ("no_design_no_cell", "compare.no_cell"),
     ):
         case = cases[name]

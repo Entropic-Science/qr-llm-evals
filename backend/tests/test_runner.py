@@ -298,23 +298,17 @@ def test_a_resume_says_when_the_envelope_is_not_the_one_readiness_recorded(
 
 
 def test_taints_are_scoped_to_the_affected_samples(tmp_path: Path) -> None:
-    fallback_ref = "qrng/stub_free/p1/0/told_qrng"
     degrade_ref = "qrng/stub_free/p2/1/told_nothing"
-    engine = StubEngine(fallback_refs={fallback_ref}, degrade_refs={degrade_ref})
+    engine = StubEngine(degrade_refs={degrade_ref})
     orch = _orchestrator(_run_store(tmp_path), engine, max_inflight=1)
     run = orch.run()
     assert run.state == "complete"
     taints = orch.store.taints()
-    assert {(t.sample_ref, t.kind) for t in taints} == {
-        (fallback_ref, "engine_fallback"),
-        (degrade_ref, "qrng_degraded"),
-    }
+    assert {(t.sample_ref, t.kind) for t in taints} == {(degrade_ref, "qrng_degraded")}
     rows = {r.sample_ref: r for r in orch.store.generations("qrng", "stub_free")}
-    assert rows[fallback_ref].provenance.engine_fallback_delta == 1
-    assert rows[fallback_ref].provenance.quantum is False
     assert rows[degrade_ref].provenance.engine_degraded is True
     assert rows[degrade_ref].provenance.quantum is False
-    clean = [r for ref, r in rows.items() if ref not in (fallback_ref, degrade_ref)]
+    clean = [r for ref, r in rows.items() if ref != degrade_ref]
     assert clean and all(r.provenance.quantum for r in clean)
     # the seeded arm is never quantum and its rows stay untainted by the qrng events
     assert all(not r.provenance.quantum for r in orch.store.generations("prng_seed_7", "stub_free"))
@@ -614,19 +608,3 @@ def test_a_progress_write_keeps_what_another_writer_put_in_run_json(tmp_path: Pa
     stored = rs.read_run()
     assert stored.prereg_stale is True
     assert stored.progress.by_arm["qrng"].by_card["stub_free"].total == 4
-
-
-def test_without_a_log_directory_no_request_asks_for_a_log(tmp_path: Path) -> None:
-    seen: list[dict[str, object]] = []
-
-    def record(body: dict[str, object]) -> None:
-        xargs = body["vllm_xargs"]
-        assert isinstance(xargs, dict)
-        seen.append(xargs)
-
-    _orchestrator(
-        _run_store(tmp_path), StubEngine(on_request=record), max_inflight=1
-    ).run_generation()
-    assert seen and not any("qr_token_log" in x for x in seen)
-    # the reply's id is sent all the same (spec 6.1)
-    assert all(isinstance(x["qr_request_id"], str) for x in seen)

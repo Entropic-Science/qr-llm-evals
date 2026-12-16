@@ -196,8 +196,8 @@ async def test_a_study_file_with_raw_entropy_and_a_resampled_arm_loads_without_a
         assert body["problems"] == []
         assert body["config"]["conditioning"]["mode"] == "raw"
         assert body["config"]["arms"][-1]["source"] == "prng_resample"
-    # The same file without the block stays without one: it is not turned into an AES-conditioned study.
+    # The same file without the block gets the default block of every study (AES-128, 88).
     del config["conditioning"]
     loaded = await client.post("/api/config/parse", json={"text": json.dumps(config)})
     assert loaded.status_code == 200, loaded.text
-    assert loaded.json()["config"].get("conditioning") is None
+    assert loaded.json()["config"]["conditioning"]["mode"] == "aes128"

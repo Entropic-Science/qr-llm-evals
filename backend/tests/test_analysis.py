@@ -13,7 +13,8 @@ from qr_llm_evals.analysis.cli import main
 from qr_llm_evals.analysis.run import load_plan, run
 
 FIXTURE = Path(__file__).parent / "fixtures" / "bundle_mini"
-ANALYSIS_ID = "a_c93ab9c741ab01fb"
+#: ``a_`` and the first 16 hex digits of the plan hash of ``bundle_mini/prereg-plan.json``.
+ANALYSIS_ID = "a_b9dc3f9e7b73f069"
 
 
 def _copy(tmp_path: Path) -> Path:
@@ -37,7 +38,8 @@ def analysed(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def test_cli_reanalysis_gives_the_golden_tables(
     analysed: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # test_legacy_bytes.py checks that run() gives the golden tables. Here the CLI
+    # ``golden/tables`` are the tables ``run()`` gives this bundle (regenerated in 5b-2,
+    # when the plan of a study without a design became estimates only). Here the CLI
     # analyses a copy that already holds its analysis: it overwrites the deterministic
     # analysis id with the same table bytes.
     bundle = tmp_path / "bundle_mini"

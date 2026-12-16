@@ -366,8 +366,8 @@ def test_executor_passes_the_registered_level_to_source_detection(
         "/privileged_access/ci_level",
     }
 
-    # A study without a design block: 95% everywhere, named only where it was.
-    assert _levels(blocks["legacy"]) == {"/privileged_access/ci_level": 0.95}
+    # A study without a design block: its own level (95%) everywhere, named as in a designed one.
+    assert _levels(blocks["legacy"]) == dict.fromkeys(found, 0.95)
     for part in ("chance_test", "outside_observer"):
         wide = blocks["designed"][part]
         key = "raw_accuracy_ci" if part == "chance_test" else "accuracy_ci"

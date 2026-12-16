@@ -138,15 +138,6 @@ def _legacy_plan(config: Config, cards: dict[str, EvalCard]) -> StatisticalPlan:
     return StatisticalPlan.from_config(StudyConfig.model_validate(legacy), cards)
 
 
-def _neither_block(config: Config) -> Config:
-    """The same study without a design and without a conditioning block: the built-in plan."""
-    return {key: value for key, value in config.items() if key not in {"design", "conditioning"}}
-
-
-def _built_in_plan(config: Config, cards: dict[str, EvalCard]) -> StatisticalPlan:
-    return StatisticalPlan.from_config(StudyConfig.model_validate(_neither_block(config)), cards)
-
-
 def _add_quantum(config: Config, count: int) -> list[str]:
     """``count`` more unsupervised quantum arms in the template's cell. Returns their ids."""
     ids = [f"qrng_unsupervised_{n}" for n in range(2, 2 + count)]
@@ -266,22 +257,14 @@ def test_designed_contrasts_are_the_symmetric_ones(
         "its runs (qr-llm · creative)."
     )
 
-    # The symmetric contrasts differ from the built-in ones exactly where a cell has several
-    # quantum arms: the built-in plan compares each with the controls on its own, and the
-    # supervised arm with each; the symmetric rule puts them on one side, once.
+    # Where a cell has several quantum arms they are one side, once, and the supervised
+    # arm is held against all of them together.
     several = copy.deepcopy(designed)
     quantum = ("qrng_unsupervised", *_add_quantum(several, 2))
-    plan, built_in = _plan(several, cards), _built_in_plan(several, cards)
-    assert plan.contrasts != built_in.contrasts
+    plan = _plan(several, cards)
     assert [(c.a, c.b) for c in plan.contrasts if c.kind == "source"] == [(quantum, CONTROLS)]
-    assert [(c.a, c.b) for c in built_in.contrasts if c.kind == "source"] == [
-        ((arm,), CONTROLS) for arm in quantum
-    ]
     assert [(c.a, c.b) for c in plan.contrasts if c.kind == "supervised"] == [
         (("qrng_supervised",), quantum)
-    ]
-    assert [(c.a, c.b) for c in built_in.contrasts if c.kind == "supervised"] == [
-        (("qrng_supervised",), (arm,)) for arm in quantum
     ]
     assert _kinds(plan) == {
         "source": 1,
@@ -289,9 +272,6 @@ def test_designed_contrasts_are_the_symmetric_ones(
         "quantum_vs_quantum": 3,
         "supervised": 1,
     }
-    assert _kinds(built_in) == {"source": 3, "seed_vs_seed": 3, "supervised": 3}
-    seed_pairs = [c for c in plan.contrasts if c.kind == "seed_vs_seed"]
-    assert seed_pairs == [c for c in built_in.contrasts if c.kind == "seed_vs_seed"]
 
 
 def test_epsilon_never_on_quantum_side(designed: Config, cards: dict[str, EvalCard]) -> None:
@@ -1520,14 +1500,14 @@ def test_a_study_on_the_built_in_plan_is_not_blocked_for_its_comparison(
     So there both problems are said and do not block. One control seed is
     never refused, with a design block or without: it is advised against.
     """
-    legacy = _neither_block(designed)
+    legacy = {key: value for key, value in designed.items() if key != "design"}
     one_seed = copy.deepcopy(legacy)
     _one_seed(one_seed)
     no_quantum = copy.deepcopy(legacy)
     no_quantum["arms"] = [a for a in no_quantum["arms"] if a["source"] != "qrng"]
     no_quantum["supervised"] = None
 
-    for config, code in ((one_seed, "compare.too_few_seeds"), (no_quantum, "compare.no_cell")):
+    for config, code in ((one_seed, "compare.no_replicates"), (no_quantum, "compare.no_cell")):
         study = StudyConfig.model_validate(config)
         plan = StatisticalPlan.from_config(study, cards)
         assert plan.design is None
@@ -1915,16 +1895,7 @@ def test_recommend_k(designed: Config, cards: dict[str, EvalCard]) -> None:
     size = _hypotheses(_plan(strict, cards))[2].sample_size
     assert (size.rating, size.n_recommended, size.reachable) == ("marginal", 36, False)
 
-    # Without the block a seeded run's told cells count once: sd**2 = 0.25 * (1/(3k) + 1/(3k))
-    # = 1/(6k), and at alpha 0.05 sd <= 0.273861 / 3.235601 = 0.084640 needs
-    # k >= 1 / (6 * 0.084640**2) = 23.3, so 24.
-    no_block = {key: value for key, value in designed.items() if key != "conditioning"}
-    assert design.recommend_k(no_block, cards) == {probe: 24}
-    assert _hypotheses(_plan(no_block, cards))[2].sample_size.k_recommended == 24
-    # A study without a design block is told what the recommended design needs, under the
-    # same rule: 24 with neither block, nothing with a conditioning block.
-    legacy = _neither_block(designed)
-    assert design.recommend_k(legacy, cards) == {probe: 24}
+    # A study without a design block is told what the recommended design needs.
     with_conditioning = {key: value for key, value in designed.items() if key != "design"}
     assert design.recommend_k(with_conditioning, cards) == {}
     # A larger family needs more repetitions: two cells at alpha 0.005, z(1 - 0.005/12)
@@ -1932,10 +1903,11 @@ def test_recommend_k(designed: Config, cards: dict[str, EvalCard]) -> None:
     two_cells = copy.deepcopy(strict)
     _add_cell(two_cells, "t1_minp", (1, 7, 42))
     assert design.recommend_k(two_cells, cards) == {probe: 26}
-    # A level no k within the bounds can meet, none: without the block at alpha 0.005,
-    # k >= 1 / (6 * 0.068713**2) = 35.3, above the bound of 30.
-    hopeless = copy.deepcopy(no_block)
-    hopeless["design"]["alpha"] = 0.005
+    # A level no k within the bounds can meet, none: one control seed at alpha 0.005,
+    # sd**2 = 0.25 * (1/(3k) + 1/(3k)) = 1/(6k), k >= 1 / (6 * 0.068713**2) = 35.3,
+    # above the bound of 30.
+    hopeless = copy.deepcopy(strict)
+    _one_seed(hopeless)
     assert design.recommend_k(hopeless, cards) == {}
     assert _hypotheses(_plan(hopeless, cards))[2].sample_size.k_recommended is None
     # An eval whose own k is enough is not listed, and nothing is when nothing decides the study.
@@ -1944,7 +1916,7 @@ def test_recommend_k(designed: Config, cards: dict[str, EvalCard]) -> None:
     wide["design"].update(confirmatory=[PIT, MEQ], margins=[{**MEQ, "margin": 0.1}])
     assert _hypotheses(_plan(wide, cards))[1].sample_size.k_recommended == cards[MEQ["card_id"]].k
     assert design.recommend_k(wide, cards) == {}
-    nothing = copy.deepcopy(legacy)
+    nothing = copy.deepcopy(with_conditioning)
     nothing["cards"] = [
         {"card_id": "introspection_scales", "overrides": {"k": None, "items": None}}
     ]
@@ -2333,13 +2305,3 @@ def test_a_conditioning_block_alone_registers_the_comparison(
     assert _kinds(plan)["quantum_vs_quantum"] == 3
     # A binary paired outcome is permuted like any other under the rule.
     assert "paired_binomial" not in {e.test for e in plan.endpoints}
-
-    built_in = _built_in_plan(config, cards)
-    assert built_in.design is None and built_in.comparison_version is None
-    assert "comparison_version" not in built_in.model_dump(mode="json")
-    # One source contrast for each quantum arm, and no pair of quantum arms.
-    assert [(c.a, c.b) for c in built_in.contrasts if c.kind == "source"] == [
-        ((arm,), CONTROLS) for arm in quantum
-    ]
-    assert "quantum_vs_quantum" not in _kinds(built_in)
-    assert "paired_binomial" in {e.test for e in built_in.endpoints}

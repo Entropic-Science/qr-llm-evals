@@ -124,9 +124,6 @@ describe("the caption", () => {
     expect(storyOf(build(fixtureCase("study1_no_design").config).graph).arms).toBe(`One comparison, ${lane}: the quantum arm against the seeded pseudo-random controls.`);
     expect(storyOf(build(fixtureCase("three_quantum_arms_no_design").config).graph).arms).toBe(`One comparison, ${lane}: the 3 quantum arms together against the seeded pseudo-random controls.`);
     expect(storyOf(build(fixtureCase("three_quantum_arms").config).graph).arms).toBe(`One comparison, ${lane}: the 3 quantum arms together against the seeded pseudo-random controls.`);
-    // On the fixed Study 1 plan each quantum arm is a contrast of its own.
-    const fixed = fixtureCase("three_quantum_arms_no_design").config;
-    expect(storyOf(build({ ...fixed, conditioning: null }).graph).arms).toBe(`One comparison, ${lane}: each quantum arm against the seeded pseudo-random controls.`);
   });
 
   it("lists as prose", () => {

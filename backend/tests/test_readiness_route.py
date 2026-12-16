@@ -147,12 +147,15 @@ def test_an_aes_study_on_a_healthy_server_passes_every_route_check(tmp_path: Pat
     assert probes[0]["messages"] == probes[1]["messages"]
 
 
-def test_a_study_without_server_controls_or_the_block_is_asked_for_the_card_only(
+def test_a_study_without_server_controls_is_asked_for_the_card_and_the_conditioning_only(
     tmp_path: Path,
 ) -> None:
     engine = StubEngine(n_tokens=8, token_log_dir=tmp_path)
     report = _run(_study([QRNG, SEEDED]), engine, tmp_path)
-    assert [(c.name, c.arm_id, c.ok) for c in report.checks] == [("quantum_card", "qrng", True)]
+    assert [(c.name, c.arm_id, c.ok) for c in report.checks] == [
+        ("quantum_card", "qrng", True),
+        ("conditioning_applied", "qrng", True),
+    ]
     assert report.warnings == []
     assert not any("/route/" in rid for rid in engine.request_ids)
 
@@ -374,7 +377,8 @@ def test_the_route_checks_are_written_and_absent_when_there_are_none(tmp_path: P
     assert {c["name"] for c in data["checks"]} >= {"server_control", "route_test"}
     assert data["warnings"] and ReadinessReport.model_validate(data) == healthy
 
-    legacy = _run(_study([QRNG, SEEDED]), StubEngine(n_tokens=8), None)
+    # A study whose arms all draw inside the engine has no check of the route.
+    legacy = _run(_study([SEEDED]), StubEngine(n_tokens=8), None)
     legacy_data = dump_row(legacy)
     assert "checks" not in legacy_data and "warnings" not in legacy_data
     # nested in a run record the empty fields are left out too, so run.json keeps its bytes
@@ -431,11 +435,6 @@ def test_without_the_token_log_a_quantum_arm_cannot_be_confirmed(tmp_path: Path)
     check = _checks(report, "quantum_card")["qrng"]
     assert not check.ok and "QR_EVALS_TOKEN_LOG_DIR is unset" in check.detail
     assert not report.arms["qrng"].available
-
-    # A study without a conditioning block, where no token log is read, is checked as it
-    # always was: nothing on such a deployment says what served a draw.
-    legacy = _run(_study([QRNG, SEEDED]), StubEngine(n_tokens=8), None)
-    assert legacy.checks == [] and legacy.arms["qrng"].available
 
 
 # ── the limit on requests in flight ──────────────────────────────────────────

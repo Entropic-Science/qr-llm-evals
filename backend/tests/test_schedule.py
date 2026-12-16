@@ -115,6 +115,7 @@ def _store(root: Path, config: StudyConfig) -> RunStore:
             key_name="test",
             host_token_hash=h.H,
             config_hash=config_hash(config),
+            tier0_source="engine_log",
         )
     )
 

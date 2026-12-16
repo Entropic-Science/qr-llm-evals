@@ -126,21 +126,6 @@ def test_a_sample_that_asked_for_a_token_log_and_got_none_is_flagged_not_tainted
     assert rs.taints() == []
 
 
-def test_a_run_not_recorded_as_engine_log_keeps_the_api_records_and_raises_no_flag(
-    tmp_path: Path,
-) -> None:
-    """Without a record that says ``engine_log`` a missing file is the degraded path, as before."""
-    engine = StubEngine()
-    log_dir = tmp_path / "token-log"
-    h.engine_writes_logs(engine, log_dir, lambda ref: None)
-    config, cards = h.study(), {h.CARD: h.card()}
-    rs = h.run_store(tmp_path / "data", config)
-    orch = h.orchestrator(rs, config, cards, engine, runner_config=h.log_config(log_dir))
-    assert orch.run().state == "complete"
-    assert h.flags(rs) == [] and rs.taints() == []
-    assert len(_tier0_refs(rs, "qrng")) == 12
-
-
 def test_a_token_without_a_log_probability_gets_no_records_and_a_flag(tmp_path: Path) -> None:
     bad = f"{PRNG}/p2/1/told_nothing"
     config, cards = h.study(), {h.CARD: h.card()}
@@ -343,38 +328,6 @@ def test_an_attempt_that_did_not_complete_writes_only_its_stream_error_taint(
     assert quantum and all(r.provenance.quantum for r in quantum)
 
 
-def test_a_token_record_marked_fallback_taints_the_sample_and_withholds_quantum(
-    tmp_path: Path,
-) -> None:
-    fell = f"{QRNG}/p1/1/told_nothing"
-    engine = StubEngine()
-    log_dir = tmp_path / "token-log"
-
-    def rows_for(ref: str) -> list[dict[str, Any]]:
-        rows = [h.log_row(i) for i in range(engine.n_tokens)]
-        if ref == fell:
-            rows[3]["entropy_is_fallback"] = True
-        return rows
-
-    h.engine_writes_logs(engine, log_dir, rows_for)
-    config, cards = h.study(), {h.CARD: h.card()}
-    rs = h.run_store(tmp_path / "data", config)
-    orch = h.orchestrator(
-        rs, config, cards, engine, runner_config=h.log_config(log_dir), tier0_source="engine_log"
-    )
-    assert orch.run().state == "complete"
-
-    # The engine's health counter never moved, so before this the sample was labelled quantum.
-    assert engine.fallback_count == 0
-    (taint,) = rs.taints()
-    assert (taint.sample_ref, taint.kind) == (fell, "engine_fallback")
-    assert "1 of 6 token records" in taint.detail
-    rows = _rows(rs, "qrng")
-    assert rows[fell].provenance.quantum is False
-    assert rows[fell].provenance.engine_fallback_delta == 1
-    assert all(row.provenance.quantum for ref, row in rows.items() if ref != fell)
-
-
 @pytest.mark.parametrize(
     "bad",
     [
@@ -425,7 +378,7 @@ def test_taints_are_on_disk_before_the_generation_row(tmp_path: Path) -> None:
     engine = StubEngine()
     orch = h.orchestrator(rs, config, cards, engine)
     ref = h.planned(orch)[0].sample_ref  # the first sample that is sent
-    engine.fallback_refs.add(ref)
+    engine.degrade_refs.add(ref)
 
     def disk_full(*args: Any, **kwargs: Any) -> int:
         raise OSError("no space left on device")
@@ -438,7 +391,7 @@ def test_taints_are_on_disk_before_the_generation_row(tmp_path: Path) -> None:
         ("generation_error", {"OSError": 1})
     ]
     assert ref in rs.completed_refs("qrng", h.CARD), "the row was written before the failure"
-    assert [(t.sample_ref, t.kind) for t in rs.taints()] == [(ref, "engine_fallback")]
+    assert [(t.sample_ref, t.kind) for t in rs.taints()] == [(ref, "qrng_degraded")]
 
 
 # ── the event sink changes nothing ───────────────────────────────────────────
@@ -466,7 +419,7 @@ def test_artifacts_with_flags_and_a_stop_are_byte_identical_with_and_without_a_s
 
     def go(root: Path, sink: Any) -> Any:
         rs = h.per_arm_order(h.run_store(root, config))
-        engine = StubEngine(script=_by_ref(replies), fallback_refs={f"{QRNG}/p1/1/told_prng"})
+        engine = StubEngine(script=_by_ref(replies), degrade_refs={f"{QRNG}/p1/1/told_prng"})
         orch = h.orchestrator(rs, config, cards, engine, sink=sink)
         h.with_task(orch, cards[h.CARD], score=score)
         assert orch.run().state == "paused"
@@ -478,7 +431,7 @@ def test_artifacts_with_flags_and_a_stop_are_byte_identical_with_and_without_a_s
     for rs in (headless, viewed):
         assert [halt.rule for halt in rs.read_run().halts] == ["scorer_errors"]
         assert h.flag_kinds(rs) == {"empty_output": 1, "truncated": 1, "score_error": 10}
-        assert h.taint_kinds(rs) == {"stream_error": 1, "engine_fallback": 1}
+        assert h.taint_kinds(rs) == {"stream_error": 1, "qrng_degraded": 1}
     a, b = headless.arm_card("qrng", h.CARD), viewed.arm_card("qrng", h.CARD)
     for name in ("generations_jsonl", "tier0_frames"):
         assert getattr(a, name).read_bytes() == getattr(b, name).read_bytes(), name
@@ -506,7 +459,7 @@ def test_a_log_that_contradicts_the_request_taints_the_sample(tmp_path: Path) ->
     log_dir = tmp_path / "token-log"
 
     def rows_for(ref: str) -> list[dict[str, Any]]:
-        rows = [h.log_row(i, sample_count=10_000) for i in range(engine.n_tokens)]
+        rows = [h.log_row(i, sample_count=25_600) for i in range(engine.n_tokens)]
         if ref == rerouted:
             header = {
                 "event": "header",
@@ -533,7 +486,7 @@ def test_a_log_that_contradicts_the_request_taints_the_sample(tmp_path: Path) ->
     assert "routed the request to 'system' where it asked for 'quantum_grpc'" in (
         taints[rerouted].detail
     )
-    assert "drawn from 5000 bytes where the request asked for 10000" in taints[short_draw].detail
+    assert "drawn from 5000 bytes where the request asked for 25600" in taints[short_draw].detail
     # No token records for the two, every record for the rest; the replies are kept.
     refs = _tier0_refs(rs, "qrng")
     assert rerouted not in refs and short_draw not in refs and len(refs) == 10

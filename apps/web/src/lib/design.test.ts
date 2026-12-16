@@ -3,7 +3,7 @@ import fixture from "../../../../packages/contracts/fixtures/design.json";
 import {
   MATRIX_VERSION, MAX_PERMUTATIONS, cardMargin, checkPairs, controlPermutations, draftHypotheses, eligible, familySizes, hasReplicates,
   ineligibleReason, marginRefusal, metaFor, planContrasts, planPermutations, plannedPermutations, plannedTest, positiveControlShift,
-  reachableVerdicts, followsControlRecommendation, recommendDesign, recommendK, registersComparison, replicateGroups, sourceCells,
+  reachableVerdicts, followsControlRecommendation, recommendDesign, recommendK, replicateGroups, sourceCells,
 } from "./design";
 
 const TOLERANCE = 1e-9;
@@ -365,12 +365,9 @@ describe("design: what the mirror must hold to", () => {
     expect(hasReplicates(named("three_quantum_one_control").config, ["qr-llm", "creative"])).toBe(true);
   });
 
-  it("keeps the built-in contrasts for a study with neither a design nor a conditioning block", () => {
-    const legacy = named("study1_no_design").config;
-    expect(registersComparison(legacy)).toBe(false);
-    expect(planContrasts(legacy).some((contrast) => contrast.kind === "quantum_vs_quantum")).toBe(false);
-    expect(planContrasts(legacy)).toEqual(named("study1_no_design").contrasts);
-    expect(registersComparison(designed)).toBe(true);
+  it("plans the contrasts of a study without a design block as the backend does", () => {
+    const plain = named("study1_no_design").config;
+    expect(planContrasts(plain)).toEqual(named("study1_no_design").contrasts);
   });
 
   it("recommends the repetitions that make an eval's prompts enough, and nothing where its own k is", () => {
@@ -385,14 +382,8 @@ describe("design: what the mirror must hold to", () => {
     for (const k of [null, 10, 20, 24, 30]) expect(recommendK(withK(k), cards), `k = ${k}`).toEqual({});
     const own = draftHypotheses(withK(null), cards).find((hypothesis) => hypothesis.card_id === probe);
     expect(own?.sample_size).toMatchObject({ rating: "sufficient", reachable: true, k_recommended: 20 });
-    // Without a conditioning block the told cells of a seeded run share a seed and count once: 30 prompts
-    // need k = 24, whatever k the study set.
-    const shared = (k: number | null): StudyConfig => ({ ...withK(k), conditioning: null });
-    for (const k of [null, 10, 20, 24, 30]) expect(recommendK(shared(k), cards), `k = ${k}`).toEqual({ [probe]: 24 });
-    const counted = draftHypotheses(shared(null), cards).find((hypothesis) => hypothesis.card_id === probe);
-    expect(counted?.sample_size).toMatchObject({ rating: "marginal", n_recommended: 35, reachable: false, k_recommended: 24 });
     // A study without a design block is told what the recommended design would need.
-    expect(recommendK(named("study1_no_design").config, cards)).toEqual({ [probe]: 24 });
+    expect(recommendK(named("study1_no_design").config, cards)).toEqual({});
     expect(recommendK(named("nothing_eligible").config, cards)).toEqual({});
   });
 

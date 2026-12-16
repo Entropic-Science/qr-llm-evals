@@ -12,30 +12,30 @@
         "prng_seed_42"
       ],
       "available": true,
-      "ci_level": 0.95,
-      "ci_lower": -1.042639,
-      "ci_upper": 1.487083,
-      "claim_supported": false,
+      "ci_level": 0.9,
+      "ci_lower": -0.636173,
+      "ci_upper": 1.080617,
       "effect": 0.222222,
       "epsilon": null,
-      "equivalence": {
-        "available": false,
-        "reason": "frozen SESOI and independent pilot differences are required"
-      },
-      "exceeds_all_seed_controls": false,
       "id": "source:0",
       "kind": "source",
+      "labellings_per_prompt": 4,
       "mean_a": 0.666667,
       "mean_b": 0.444444,
       "mean_diff": 0.222222,
+      "model": "fixture",
       "n_pairs": 3,
       "n_permutations": 2000,
       "n_prompts": 3,
-      "p_adjusted": 1.0,
-      "p_value": 0.726137,
+      "n_values_by_arm": {
+        "prng_seed_1": 3,
+        "prng_seed_42": 3,
+        "prng_seed_7": 3,
+        "qrng_unsupervised": 3
+      },
+      "p_value": 1.0,
+      "sampling": "creative",
       "se_clustered": 0.293972,
-      "significant": false,
-      "significant_at_05": false,
       "t_clustered": 0.755929
     },
     {
@@ -46,27 +46,25 @@
         "prng_seed_7"
       ],
       "available": true,
-      "ci_level": 0.95,
-      "ci_lower": -2.484138,
-      "ci_upper": 2.484138,
+      "ci_level": 0.9,
+      "ci_lower": -1.685854,
+      "ci_upper": 1.685854,
       "effect": 0.0,
       "epsilon": null,
-      "equivalence": {
-        "available": false,
-        "reason": "frozen SESOI and independent pilot differences are required"
-      },
       "id": "seed_vs_seed:1",
       "kind": "seed_vs_seed",
       "mean_a": 0.333333,
       "mean_b": 0.333333,
       "mean_diff": 0.0,
+      "model": "fixture",
       "n_pairs": 3,
-      "n_permutations": 2000,
       "n_prompts": 3,
-      "p_value": 1.0,
-      "se_clustered": 0.57735,
-      "significant_at_05": false,
-      "t_clustered": 0.0
+      "n_values_by_arm": {
+        "prng_seed_1": 3,
+        "prng_seed_7": 3
+      },
+      "sampling": "creative",
+      "se_clustered": 0.57735
     },
     {
       "arms_a": [
@@ -76,27 +74,25 @@
         "prng_seed_42"
       ],
       "available": true,
-      "ci_level": 0.95,
-      "ci_lower": -1.767551,
-      "ci_upper": 1.100884,
+      "ci_level": 0.9,
+      "ci_lower": -1.306662,
+      "ci_upper": 0.639995,
       "effect": -0.333333,
       "epsilon": null,
-      "equivalence": {
-        "available": false,
-        "reason": "frozen SESOI and independent pilot differences are required"
-      },
       "id": "seed_vs_seed:2",
       "kind": "seed_vs_seed",
       "mean_a": 0.333333,
       "mean_b": 0.666667,
       "mean_diff": -0.333333,
+      "model": "fixture",
       "n_pairs": 3,
-      "n_permutations": 2000,
       "n_prompts": 3,
-      "p_value": 1.0,
-      "se_clustered": 0.333333,
-      "significant_at_05": false,
-      "t_clustered": -1.0
+      "n_values_by_arm": {
+        "prng_seed_1": 3,
+        "prng_seed_42": 3
+      },
+      "sampling": "creative",
+      "se_clustered": 0.333333
     },
     {
       "arms_a": [
@@ -106,27 +102,25 @@
         "prng_seed_42"
       ],
       "available": true,
-      "ci_level": 0.95,
-      "ci_lower": -3.201768,
-      "ci_upper": 2.535102,
+      "ci_level": 0.9,
+      "ci_lower": -2.27999,
+      "ci_upper": 1.613324,
       "effect": -0.333333,
       "epsilon": null,
-      "equivalence": {
-        "available": false,
-        "reason": "frozen SESOI and independent pilot differences are required"
-      },
       "id": "seed_vs_seed:3",
       "kind": "seed_vs_seed",
       "mean_a": 0.333333,
       "mean_b": 0.666667,
       "mean_diff": -0.333333,
+      "model": "fixture",
       "n_pairs": 3,
-      "n_permutations": 2000,
       "n_prompts": 3,
-      "p_value": 1.0,
-      "se_clustered": 0.666667,
-      "significant_at_05": false,
-      "t_clustered": -0.5
+      "n_values_by_arm": {
+        "prng_seed_42": 3,
+        "prng_seed_7": 3
+      },
+      "sampling": "creative",
+      "se_clustered": 0.666667
     },
     {
       "arms_a": [
@@ -136,28 +130,28 @@
         "qrng_unsupervised"
       ],
       "available": true,
-      "ci_level": 0.95,
-      "ci_lower": -1.100884,
-      "ci_upper": 1.767551,
+      "ci_level": 0.9,
+      "ci_lower": -0.639995,
+      "ci_upper": 1.306662,
       "effect": 0.333333,
       "epsilon": null,
-      "equivalence": {
-        "available": false,
-        "reason": "frozen SESOI and independent pilot differences are required"
-      },
       "id": "supervised:4",
       "kind": "supervised",
+      "labellings_per_prompt": 2,
       "mean_a": 1.0,
       "mean_b": 0.666667,
       "mean_diff": 0.333333,
+      "model": "fixture",
       "n_pairs": 3,
       "n_permutations": 2000,
       "n_prompts": 3,
-      "p_adjusted": 1.0,
+      "n_values_by_arm": {
+        "qrng_supervised": 3,
+        "qrng_unsupervised": 3
+      },
       "p_value": 1.0,
+      "sampling": "creative",
       "se_clustered": 0.333333,
-      "significant": false,
-      "significant_at_05": false,
       "t_clustered": 1.0
     }
   ],
@@ -170,27 +164,25 @@
         "prng_seed_7"
       ],
       "available": true,
-      "ci_level": 0.95,
-      "ci_lower": -2.484138,
-      "ci_upper": 2.484138,
+      "ci_level": 0.9,
+      "ci_lower": -1.685854,
+      "ci_upper": 1.685854,
       "effect": 0.0,
       "epsilon": null,
-      "equivalence": {
-        "available": false,
-        "reason": "frozen SESOI and independent pilot differences are required"
-      },
       "id": "seed_vs_seed:1",
       "kind": "seed_vs_seed",
       "mean_a": 0.333333,
       "mean_b": 0.333333,
       "mean_diff": 0.0,
+      "model": "fixture",
       "n_pairs": 3,
-      "n_permutations": 2000,
       "n_prompts": 3,
-      "p_value": 1.0,
-      "se_clustered": 0.57735,
-      "significant_at_05": false,
-      "t_clustered": 0.0
+      "n_values_by_arm": {
+        "prng_seed_1": 3,
+        "prng_seed_7": 3
+      },
+      "sampling": "creative",
+      "se_clustered": 0.57735
     },
     {
       "arms_a": [
@@ -200,27 +192,25 @@
         "prng_seed_42"
       ],
       "available": true,
-      "ci_level": 0.95,
-      "ci_lower": -1.767551,
-      "ci_upper": 1.100884,
+      "ci_level": 0.9,
+      "ci_lower": -1.306662,
+      "ci_upper": 0.639995,
       "effect": -0.333333,
       "epsilon": null,
-      "equivalence": {
-        "available": false,
-        "reason": "frozen SESOI and independent pilot differences are required"
-      },
       "id": "seed_vs_seed:2",
       "kind": "seed_vs_seed",
       "mean_a": 0.333333,
       "mean_b": 0.666667,
       "mean_diff": -0.333333,
+      "model": "fixture",
       "n_pairs": 3,
-      "n_permutations": 2000,
       "n_prompts": 3,
-      "p_value": 1.0,
-      "se_clustered": 0.333333,
-      "significant_at_05": false,
-      "t_clustered": -1.0
+      "n_values_by_arm": {
+        "prng_seed_1": 3,
+        "prng_seed_42": 3
+      },
+      "sampling": "creative",
+      "se_clustered": 0.333333
     },
     {
       "arms_a": [
@@ -230,27 +220,25 @@
         "prng_seed_42"
       ],
       "available": true,
-      "ci_level": 0.95,
-      "ci_lower": -3.201768,
-      "ci_upper": 2.535102,
+      "ci_level": 0.9,
+      "ci_lower": -2.27999,
+      "ci_upper": 1.613324,
       "effect": -0.333333,
       "epsilon": null,
-      "equivalence": {
-        "available": false,
-        "reason": "frozen SESOI and independent pilot differences are required"
-      },
       "id": "seed_vs_seed:3",
       "kind": "seed_vs_seed",
       "mean_a": 0.333333,
       "mean_b": 0.666667,
       "mean_diff": -0.333333,
+      "model": "fixture",
       "n_pairs": 3,
-      "n_permutations": 2000,
       "n_prompts": 3,
-      "p_value": 1.0,
-      "se_clustered": 0.666667,
-      "significant_at_05": false,
-      "t_clustered": -0.5
+      "n_values_by_arm": {
+        "prng_seed_42": 3,
+        "prng_seed_7": 3
+      },
+      "sampling": "creative",
+      "se_clustered": 0.666667
     }
   ],
   "correction": "holm",

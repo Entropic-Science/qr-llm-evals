@@ -159,22 +159,18 @@ describe("problems, one case per code", () => {
     expect(found[0]).toMatchObject({ severity: "error", stepId: "measure", nodeId: "card:novelty_bench" });
   });
 
-  it("design.legacy_plan, with the way to a design", () => {
-    const legacy = study((config) => ({ ...config, design: null }));
-    const problem = find(legacy, "design.legacy_plan");
-    // The template has a conditioning block, so without its design it is on the built-in plan under the
-    // symmetric rule; only a study with neither block is on the fixed Study 1 plan.
-    expect(legacy.conditioning ?? null).not.toBeNull();
-    expect(problem).toMatchObject({ severity: "warning", message: "This draft uses the built-in plan, which resolves no hypothesis to a verdict.", stepId: "design", nodeId: "family" });
-    expect(find({ ...legacy, conditioning: null }, "design.legacy_plan").message).toBe("This draft uses the fixed Study 1 plan.");
+  it("design.estimates_only, with the way to a design", () => {
+    const plain = study((config) => ({ ...config, design: null }));
+    const problem = find(plain, "design.estimates_only");
+    expect(problem).toMatchObject({ severity: "warning", message: "This draft registers no hypothesis: its results are estimates with intervals, and no verdict is reached.", stepId: "design", nodeId: "family" });
     expect(problem.fix?.label).toBe("Declare a design");
-    const declared = problem.fix!.apply(legacy, cards);
+    const declared = problem.fix!.apply(plain, cards);
     expect(declared.design).toEqual(study().design);
     // Declaring adds the design block and nothing else, so the study it was taken from comes back whole.
     expect(declared).toEqual(study());
-    expect({ ...declared, design: null }).toEqual(legacy);
-    // A legacy study is asked for nothing else about a design it does not have.
-    expect(codes(legacy).filter((code) => code.startsWith("design."))).toEqual(["design.legacy_plan"]);
+    expect({ ...declared, design: null }).toEqual(plain);
+    // A study without a design is asked for nothing else about a design it does not have.
+    expect(codes(plain).filter((code) => code.startsWith("design."))).toEqual(["design.estimates_only"]);
   });
 
   it("design.no_outcome", () => {
@@ -672,10 +668,7 @@ describe("the cross-references the server checks", () => {
   it("asks none of the roles of a study on the built-in plan, and does not block it for a comparison the server does not ask of it", () => {
     const legacy = study((config) => ({ ...config, design: null }));
     const oneSeed = withArms((arms) => arms.filter((arm) => arm.id !== "prng_uniform_7" && arm.id !== "prng_uniform_42"))(legacy);
-    // The template registers its entropy, so it is told that it has no replicate arms; a study with neither
-    // block is told what it always was.
     expect(find(oneSeed, "compare.no_replicates").severity).toBe("warning");
-    expect(find({ ...oneSeed, conditioning: null }, "compare.too_few_seeds")).toMatchObject({ severity: "warning", message: "Each comparison needs at least 2 control seeds." });
     const noQuantum = withArms((arms) => arms.filter((arm) => arm.source !== "qrng"))({ ...legacy, supervised: null });
     expect(find(noQuantum, "compare.no_cell").severity).toBe("warning");
     expect(hasErrors(problems(oneSeed, cards))).toBe(false);

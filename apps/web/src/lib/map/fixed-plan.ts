@@ -70,15 +70,15 @@ export function observedArmInFixedPlan(
   // Observed same-route controls on its path are its controls, as in a study with intent (`controlsOf`).
   if (hasSameRouteControls(arm, running, conditioning)) {
     return {
-      sub: "tested against its same-route controls",
-      story: `This comparison has no unobserved quantum arm, and the same-route controls on this arm's path are observed with it, so ${plan} tests this arm against them.`,
+      sub: "compared with its same-route controls",
+      story: `This comparison has no unobserved quantum arm, and the same-route controls on this arm's path are observed with it, so ${plan} compares this arm with them.`,
       design: "Compared with the observed same-route controls, pooled.",
     };
   }
   if (controlsOf(arm, running, conditioning).length > 0) {
     return {
-      sub: "tested against the seeded controls",
-      story: `This comparison has no unobserved quantum arm, so ${plan} tests this arm against the seeded controls in its place.`,
+      sub: "compared with the seeded controls",
+      story: `This comparison has no unobserved quantum arm, so ${plan} compares this arm with the seeded controls in its place.`,
       design: "Compared with the seeded controls, pooled.",
     };
   }

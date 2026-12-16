@@ -98,22 +98,6 @@ def test_a_fallback_of_somebody_else_does_not_taint_a_sample_that_has_its_token_
     )
 
 
-def test_without_token_records_the_engines_count_still_taints(tmp_path: Path) -> None:
-    """Records from the API's log-probabilities say nothing about the source of a token."""
-    config, cards = h.study(), {h.CARD: h.card(judged=False)}
-    rs = h.run_store(tmp_path, config)
-    run = h.orchestrator(rs, config, cards, StubEngine(), entropy_probe=RisingCount()).run()
-
-    taints = rs.taints()
-    assert taints and {taint.kind for taint in taints} == {"engine_fallback"}
-    assert all("fallback_count rose by 1" in taint.detail for taint in taints)
-    assert all(not row.provenance.quantum for row in _generations(rs, QRNG).values())
-    # Ten tainted samples in a row on the quantum arm stop the run, as before.
-    (halt,) = run.halts
-    assert run.state == "paused"
-    assert (halt.rule, halt.scope_id) == ("entropy_degraded", QRNG)
-
-
 # ── a quantum arm's tokens name a card ───────────────────────────────────────
 
 
@@ -140,50 +124,6 @@ def test_the_tally_counts_a_samples_tokens_by_where_they_came_from() -> None:
     # No row carries the engine's mark: the records say nothing about the source.
     assert rc.entropy_tally([(None, None, None)] * 3, quantum=True) is None
     assert rc.entropy_tally([], quantum=True) is None
-
-
-@pytest.mark.parametrize(
-    ("device", "keying"),
-    [
-        ("prng_uniform", "seed"),  # the quantum lane's key is bound to a pseudo-random source
-        ("dragonfly-0", "seed"),  # a card is named, and the bytes were keyed
-        (None, None),  # the engine does not say what served the draw
-    ],
-)
-def test_a_quantum_sample_whose_tokens_name_no_card_is_tainted_and_never_labelled_quantum(
-    tmp_path: Path, device: str | None, keying: str | None
-) -> None:
-    engine, log_dir = StubEngine(), tmp_path / "token-log"
-
-    def rows_for(ref: str) -> list[dict[str, Any]]:
-        if not ref.startswith(QRNG + "/"):
-            return [h.log_row(i, entropy_device=None) for i in range(engine.n_tokens)]
-        return [h.log_row(i, entropy_device=device, keying=keying) for i in range(engine.n_tokens)]
-
-    h.engine_writes_logs(engine, log_dir, rows_for)
-    config, cards = h.study(), {h.CARD: h.card(judged=False)}
-    rs = h.run_store(tmp_path / "data", config)
-    orch = h.orchestrator(
-        rs, config, cards, engine, runner_config=h.log_config(log_dir), tier0_source="engine_log"
-    )
-    run = orch.run()
-
-    # The engine never reported a fallback: before this, every one of these was labelled quantum.
-    assert engine.fallback_count == 0
-    quantum = _generations(rs, QRNG)
-    assert quantum and all(not row.provenance.quantum for row in quantum.values())
-    assert all(row.provenance.engine_fallback_delta == 6 for row in quantum.values())
-    taints = rs.taints()
-    assert {taint.kind for taint in taints} == {"engine_fallback"}
-    assert {taint.sample_ref for taint in taints} == set(quantum)
-    assert all("6 of 6 token records of this quantum arm name no card" in t.detail for t in taints)
-    # The seeded arm draws inside the engine and is asked for no card.
-    assert h.taint_kinds(rs, None) == {"engine_fallback": len(quantum)}
-    # A lane that is bound wrongly stops the run after ten replies; it is not found at the end.
-    (halt,) = run.halts
-    assert run.state == "paused" and len(quantum) == rc.ENTROPY_DEGRADED_STREAK
-    assert (halt.rule, halt.scope_id) == ("entropy_degraded", QRNG)
-    assert halt.causes == {"engine_fallback": rc.ENTROPY_DEGRADED_STREAK}
 
 
 # ── what the runner refuses to start ─────────────────────────────────────────
@@ -239,6 +179,7 @@ def test_a_study_that_registers_its_entropy_is_not_started_without_the_engines_t
 ) -> None:
     config, cards = designed_study(quantum=1, seeds=(1,)), {h.CARD: h.card(judged=False)}
     rs = h.run_store(tmp_path / "data", config)
+    rs.write_run(rs.read_run().model_copy(update={"tier0_source": None}))
     engine = StubEngine(token_log_dir=tmp_path / "logs")
     runner = h.log_config(tmp_path / "logs", max_inflight=2)
     orch = h.orchestrator(rs, config, cards, engine, runner_config=runner)
@@ -254,15 +195,6 @@ def test_a_study_that_registers_its_entropy_is_not_started_without_the_engines_t
     again = h.orchestrator(h.reopen(rs), config, cards, engine, runner_config=runner)
     assert again.start_refusals() == []
     assert again.run().state == "complete"
-
-    # A study without the block is started as it always was.
-    legacy = h.study()
-    assert (
-        h.orchestrator(
-            h.run_store(tmp_path / "legacy", legacy), legacy, cards, engine
-        ).start_refusals()
-        == []
-    )
 
 
 # ── a completed reply a crash left half stored ───────────────────────────────

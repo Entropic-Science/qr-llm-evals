@@ -15,8 +15,9 @@
       "epsilon": null,
       "id": "source:0",
       "kind": "source",
-      "p_adjusted": 1.0,
-      "reason": "fewer than two complete paired scores"
+      "model": "fixture",
+      "reason": "fewer than two complete paired scores",
+      "sampling": "creative"
     },
     {
       "arms_a": [
@@ -29,7 +30,9 @@
       "epsilon": null,
       "id": "seed_vs_seed:1",
       "kind": "seed_vs_seed",
-      "reason": "fewer than two complete paired scores"
+      "model": "fixture",
+      "reason": "fewer than two complete paired scores",
+      "sampling": "creative"
     },
     {
       "arms_a": [
@@ -42,7 +45,9 @@
       "epsilon": null,
       "id": "seed_vs_seed:2",
       "kind": "seed_vs_seed",
-      "reason": "fewer than two complete paired scores"
+      "model": "fixture",
+      "reason": "fewer than two complete paired scores",
+      "sampling": "creative"
     },
     {
       "arms_a": [
@@ -55,7 +60,9 @@
       "epsilon": null,
       "id": "seed_vs_seed:3",
       "kind": "seed_vs_seed",
-      "reason": "fewer than two complete paired scores"
+      "model": "fixture",
+      "reason": "fewer than two complete paired scores",
+      "sampling": "creative"
     },
     {
       "arms_a": [
@@ -68,7 +75,9 @@
       "epsilon": null,
       "id": "supervised:4",
       "kind": "supervised",
-      "reason": "fewer than two complete paired scores"
+      "model": "fixture",
+      "reason": "fewer than two complete paired scores",
+      "sampling": "creative"
     }
   ],
   "controls": [
@@ -83,7 +92,9 @@
       "epsilon": null,
       "id": "seed_vs_seed:1",
       "kind": "seed_vs_seed",
-      "reason": "fewer than two complete paired scores"
+      "model": "fixture",
+      "reason": "fewer than two complete paired scores",
+      "sampling": "creative"
     },
     {
       "arms_a": [
@@ -96,7 +107,9 @@
       "epsilon": null,
       "id": "seed_vs_seed:2",
       "kind": "seed_vs_seed",
-      "reason": "fewer than two complete paired scores"
+      "model": "fixture",
+      "reason": "fewer than two complete paired scores",
+      "sampling": "creative"
     },
     {
       "arms_a": [
@@ -109,7 +122,9 @@
       "epsilon": null,
       "id": "seed_vs_seed:3",
       "kind": "seed_vs_seed",
-      "reason": "fewer than two complete paired scores"
+      "model": "fixture",
+      "reason": "fewer than two complete paired scores",
+      "sampling": "creative"
     }
   ],
   "correction": "bh",

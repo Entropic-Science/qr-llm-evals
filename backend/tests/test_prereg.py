@@ -939,10 +939,9 @@ def test_designed_document_states_the_control_floor_and_the_way_out() -> None:
     # seeds ask for more repetitions than the probe allows.
     data = design_case("fewer_repetitions").model_dump(mode="json")
     data["design"]["alpha"] = 0.005
-    data.pop("conditioning")
-    for arm in data["arms"]:
-        if arm["source"] == "prng_uniform":
-            arm["source"] = "prng_seeded"
+    # One control seed: the variance bound is 1 / (6k), and no k within 10..30 is enough.
+    uniform = [arm for arm in data["arms"] if arm["source"] == "prng_uniform"]
+    data["arms"] = [arm for arm in data["arms"] if arm not in uniform[1:]]
     sizes = _section(render(StudyConfig.model_validate(data)), "Sample size")
     assert (
         "more than the dataset of the eval holds. No number of repetitions the eval "
