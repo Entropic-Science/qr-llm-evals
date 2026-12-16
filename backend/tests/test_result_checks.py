@@ -85,7 +85,7 @@ def test_every_stop_rule_has_the_scope_and_resume_behaviour_the_design_gives_it(
 
 def test_the_thresholds_are_the_ones_the_design_states() -> None:
     """Changing one of these changes what is flagged or stopped: raise CHECKS_VERSION with it."""
-    assert rc.CHECKS_VERSION == 8
+    assert rc.CHECKS_VERSION == 9
     assert rc.JUDGE_READER_VERSION == rc.CHECKS_VERSION
     assert (rc.REPETITION_MAX_UNIT, rc.REPETITION_MIN_COPIES, rc.REPETITION_MIN_CHARS) == (
         200,
