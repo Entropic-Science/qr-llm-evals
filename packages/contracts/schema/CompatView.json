@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "CompatView.json",
+  "additionalProperties": false,
+  "description": "Whether two runs are comparable (``GET /runs/{id}/compat``, ``cards/compat.py``).",
+  "properties": {
+    "run_id": {
+      "title": "Run Id",
+      "type": "string"
+    },
+    "other_run_id": {
+      "title": "Other Run Id",
+      "type": "string"
+    },
+    "comparable": {
+      "title": "Comparable",
+      "type": "boolean"
+    },
+    "differing": {
+      "description": "The keys of Run.compat on which the runs differ.",
+      "items": {
+        "type": "string"
+      },
+      "title": "Differing",
+      "type": "array"
+    }
+  },
+  "required": [
+    "run_id",
+    "other_run_id",
+    "comparable",
+    "differing"
+  ],
+  "title": "CompatView",
+  "type": "object"
+}
