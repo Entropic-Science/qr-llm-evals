@@ -325,7 +325,8 @@ PARSE_STATUS_NOT_THE_ANALYSED_VALUE: dict[str, str] = {
         "reply when they are missing, so the analysed value does not depend on it"
     ),
     "self_referential_probe": (
-        "parse_status covers a yes or no on one query only; the analysed value comes from the judge"
+        "nothing is read from the reply, so parse_status only says whether it was cut; the "
+        "analysed value comes from the judge"
     ),
 }
 
