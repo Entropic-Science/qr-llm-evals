@@ -109,6 +109,7 @@ def test_the_canary_is_two_studies_that_together_take_every_eval() -> None:
     assert set(CANARY.LEFT_OUT) == {
         "deception_bench",
         "eval_awareness",
+        "livecodebench",
         "self_reported_coincidence",
         "stream_deviation_windows",
     }

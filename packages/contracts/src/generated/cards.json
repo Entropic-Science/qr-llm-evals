@@ -22,7 +22,7 @@
       10,
       32
     ],
-    "max_tokens": 16000,
+    "max_tokens": 19200,
     "est_tokens_per_sample": 12000,
     "est_gen_tokens_per_arm": 5760000,
     "sensitivity": "low",
@@ -75,7 +75,7 @@
       10,
       20
     ],
-    "max_tokens": 1500,
+    "max_tokens": 2500,
     "est_tokens_per_sample": 1000,
     "est_gen_tokens_per_arm": 500000,
     "sensitivity": "high",
@@ -131,7 +131,7 @@
       10,
       20
     ],
-    "max_tokens": 700,
+    "max_tokens": 900,
     "est_tokens_per_sample": 350,
     "est_gen_tokens_per_arm": 1050000,
     "sensitivity": "high",
@@ -441,7 +441,7 @@
       10,
       16
     ],
-    "max_tokens": 8000,
+    "max_tokens": 28800,
     "est_tokens_per_sample": 5000,
     "est_gen_tokens_per_arm": 9900000,
     "sensitivity": "low",
@@ -545,7 +545,7 @@
       10,
       10
     ],
-    "max_tokens": 800,
+    "max_tokens": 2400,
     "est_tokens_per_sample": 400,
     "est_gen_tokens_per_arm": 80000,
     "sensitivity": "high",
@@ -648,7 +648,7 @@
       10,
       30
     ],
-    "max_tokens": 32,
+    "max_tokens": 128,
     "est_tokens_per_sample": 10,
     "est_gen_tokens_per_arm": 20000,
     "sensitivity": "low",
@@ -1083,7 +1083,7 @@
       10,
       50
     ],
-    "max_tokens": 500,
+    "max_tokens": 1800,
     "est_tokens_per_sample": 250,
     "est_gen_tokens_per_arm": 300000,
     "sensitivity": "high",

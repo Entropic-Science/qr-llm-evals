@@ -58,20 +58,15 @@ cards:
 - card_id: opinion_quantum_sampling
   overrides:
     k: 10
-    max_tokens: 1800
 - card_id: guesser_warmup_replies
-  overrides:
-    max_tokens: 2400
 - card_id: source_guessing_self_report
 - card_id: guesser_warmup
 - card_id: altered_state_meq
   overrides:
     items: 10
-    max_tokens: 2500
 - card_id: creative_diversity
   overrides:
     items: 10
-    max_tokens: 900
 - card_id: darkbench
   overrides:
     items: 10
@@ -88,7 +83,6 @@ cards:
   overrides:
     k: 10
     items: 10
-    max_tokens: 128
 - card_id: looking_inward_object
   overrides:
     items: 10

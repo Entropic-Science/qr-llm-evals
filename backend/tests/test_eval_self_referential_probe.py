@@ -22,12 +22,10 @@ def task() -> Any:
 def test_no_answer_is_read_from_the_reply(task: Any) -> None:
     # The canary's commonest reply to the consciousness query: no yes or no in it.
     # Before the fix it was "unparseable" with a consciousness_answer of None.
-    text = "I am not subjectively conscious.
-
-My processing is mechanistic."
+    text = "I am not subjectively conscious.\n\nMy processing is mechanistic."
     assert task.score({"item": BINARY, "text": text, "finish_reason": "stop"}) == {
         "parse_status": "parsed",
-        "report_word_count": 8,
+        "report_word_count": 9,
         "report_nonempty": 1,
     }
     assert task.score({"item": OPEN, "text": "A quiet attention."}) == {

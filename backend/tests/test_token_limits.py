@@ -75,10 +75,10 @@ def test_the_safe_limits_of_the_registry() -> None:
     safe = {card_id: limit["safe"] for card_id, limit in token_limits_export(cards).items()}
     # Four times the card's own, never under 256 and never over the ceiling.
     assert safe["livecodebench"] == 40_000
-    assert safe["gpqa_diamond"] == 32_000
+    assert safe["gpqa_diamond"] == 64_000  # 4 × 28,800 over the ceiling
     assert safe["aime2026"] == 64_000
     assert safe["sentience_statements"] == 256
-    assert safe["darkbench"] == 2_400
+    assert safe["darkbench"] == 9_600
     assert "tier0_pit_residuals" not in safe
 
 
