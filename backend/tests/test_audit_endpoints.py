@@ -14,7 +14,6 @@ import yaml
 from qr_llm_evals.cards import load_cards
 from qr_llm_evals.cards.endpoint_meta import meta_for
 from qr_llm_evals.cards.estimates import tokens_per_arm
-from qr_llm_evals.cards.token_limits import MEASURED_LIMITS, recommended_max_tokens
 from qr_llm_evals.models.schema import StudyConfig
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -108,7 +107,9 @@ def test_the_canary_is_two_studies_that_together_take_every_eval() -> None:
     assert short.title != long.title
     # An eval is left out for a reason a reader can check, and the file says it.
     assert set(CANARY.LEFT_OUT) == {
+        "deception_bench",
         "eval_awareness",
+        "livecodebench",
         "self_reported_coincidence",
         "stream_deviation_windows",
     }
@@ -117,19 +118,15 @@ def test_the_canary_is_two_studies_that_together_take_every_eval() -> None:
         assert all(f"#   {card_id}: " in header for card_id in CANARY.LEFT_OUT)
 
 
-def test_the_canary_sets_the_measured_token_limit_where_the_card_cannot_change() -> None:
-    cards = load_cards()
-    limits = {
-        selection.card_id: selection.overrides.max_tokens
+def test_the_canary_sets_no_token_limit_of_its_own() -> None:
+    """A limit a run showed too low is corrected on the card, so the canary runs each card's own."""
+    limits = [
+        selection.card_id
         for study in (_canary(CANARY.TARGET), _canary(CANARY.TARGET_LONG))
         for selection in study.cards
-    }
-    assert {card_id: limit for card_id, limit in limits.items() if limit is not None} == {
-        card_id: recommended_max_tokens(cards[card_id])
-        for card_id in MEASURED_LIMITS
-        if card_id in limits
-    }
-    assert limits["altered_state_meq"] == 2500 and limits["creative_diversity"] == 900
+        if selection.overrides.max_tokens is not None
+    ]
+    assert limits == []
 
 
 @pytest.mark.parametrize("target", ["TARGET", "TARGET_LONG"])

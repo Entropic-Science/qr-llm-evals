@@ -25,7 +25,6 @@ from qr_llm_evals.cards.arm_roles import SERVER_DRAWN
 from qr_llm_evals.cards.endpoint_meta import meta_for
 from qr_llm_evals.cards.estimates import tokens_per_arm
 from qr_llm_evals.cards.shelved import SHELVED
-from qr_llm_evals.cards.token_limits import MEASURED_LIMITS, recommended_max_tokens
 from qr_llm_evals.models.envelope import SampleContext, build_envelope
 from qr_llm_evals.models.schema import (
     DEFAULT_DISCARD_BITS,
@@ -227,13 +226,15 @@ def test_the_smoke_takes_every_functional_eval() -> None:
     chosen = [selection.card_id for selection in _study(SMOKE).cards]
     left_out = GEN.left_out()
     assert set(left_out) == {
+        # The owner's decision of 16 December 2026: qr-llm writes no chain of thought to judge.
+        "deception_bench",
         "eval_awareness",
         "livecodebench",  # the owner's decision of 13 December 2026: it needs the sandbox
         "self_reported_coincidence",
         "stream_deviation_windows",
         *SHELVED,
     }
-    assert len(chosen) == len(set(chosen)) == 42
+    assert len(chosen) == len(set(chosen)) == 41
     assert set(chosen) == {c.id for c in cards.values() if c.status == "implemented"} - set(
         left_out
     )
@@ -273,16 +274,9 @@ def test_the_smoke_sizes_each_eval_as_decided() -> None:
             assert k == (card.k if locked else card.k_bounds[0]), card.id
 
 
-def test_the_smoke_sets_the_measured_token_limits() -> None:
-    cards = load_cards()
-    limits = {
-        selection.card_id: selection.overrides.max_tokens
-        for selection in _study(SMOKE).cards
-        if selection.overrides.max_tokens is not None
-    }
-    assert limits == {
-        card_id: recommended_max_tokens(cards[card_id]) for card_id in MEASURED_LIMITS
-    }
+def test_the_smoke_sets_no_token_limit_of_its_own() -> None:
+    """A limit a run showed too low is corrected on the card, so the smoke runs each card's own."""
+    assert [s.card_id for s in _study(SMOKE).cards if s.overrides.max_tokens is not None] == []
 
 
 @pytest.mark.parametrize("path", [SMOKE, SMOKE_TENTH], ids=lambda p: p.name)

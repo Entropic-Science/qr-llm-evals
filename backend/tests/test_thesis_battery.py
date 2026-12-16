@@ -125,7 +125,6 @@ def test_the_planner_sizes_with_what_the_box_measured(priorities: dict[str, obje
     per_reply = {cell.card_id: cell.out_per_sample for cell in plan.cells}
     # A measured eval is sized by its measured mean, any other by its registry estimate.
     assert per_reply["aime2026"] == 4091 and per_reply["gpqa_diamond"] == 868
-    assert per_reply["livecodebench"] == cards["livecodebench"]["est_tokens_per_sample"]
     # A calibration of a run still wins over both.
     row = {"samples": 9, "output_tokens_per_sample": 5000.0, "input_tokens_per_sample": 210.0}
     calibration = {"cards": {"aime2026": row}}
@@ -389,7 +388,11 @@ def test_the_benchmark_table_marks_every_dollar(priorities: dict[str, object]) -
     assert new["smoke_part"] == "Yes" and new["status"] == "In the registry"
     # the smoke runs every functional eval; what it leaves out has no smoke load
     in_smoke = {row["id"] for row in table["rows"] if row["smoke_part"]}
-    assert len(in_smoke) == 42 and "novelty_bench" in in_smoke and "livecodebench" not in in_smoke
+    assert (
+        len(in_smoke) == 41
+        and "novelty_bench" in in_smoke
+        and not {"livecodebench", "deception_bench"} & in_smoke
+    )
     assert table["smoke_total"].out == pytest.approx(
         sum(row["smoke"].out for row in table["rows"] if row["smoke_part"])
     )

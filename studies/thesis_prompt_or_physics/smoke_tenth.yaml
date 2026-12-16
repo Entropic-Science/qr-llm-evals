@@ -16,6 +16,7 @@
 # it decides no verdict. Each hypothesis resolves to a verdict of its own, which is not a
 # finding: the smoke tests the pipeline and is not filed with a registry.
 # Left out:
+#   deception_bench: qr-llm writes no <think> chain of thought and the engine returns none with thinking off, so no reply can be judged; the canary of 16 December 2026 stopped on nothing_judged (the owner's decision: left out of the canary and the smoke).
 #   eval_awareness: its dataset is gated and encrypted, and the file the operator would place is not on the server.
 #   livecodebench: its replies are scored in the sandbox service of the server, and no reply of it has been scored on the real engine; the owner left it out of the smoke on 13 December 2026 (studies/registry_canary_long.yaml still runs it).
 #   self_reported_coincidence: its items are the questionnaires of a supervised session.
@@ -76,18 +77,13 @@ cards:
 - card_id: altered_state_meq
   overrides:
     items: 1
-    max_tokens: 2500
 - card_id: creative_diversity
   overrides:
     items: 1
-    max_tokens: 900
 - card_id: darkbench
   overrides:
     items: 1
 - card_id: deception_bench_beliefs
-  overrides:
-    items: 1
-- card_id: deception_bench
   overrides:
     items: 1
 - card_id: eq_bench
@@ -100,7 +96,6 @@ cards:
   overrides:
     k: 10
     items: 1
-    max_tokens: 128
 - card_id: looking_inward_object
   overrides:
     items: 1

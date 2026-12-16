@@ -33,7 +33,13 @@ from typing import Literal
 #: requests waited in the engine's queue (the freeze allowance it replaces is
 #: gone); and an error the harness did not expect while generating stops the
 #: run (``generation_error``) instead of ending it for good.
-CHECKS_VERSION = 7
+#: Version 8 (the acceptance canary of 16 December 2026): a stated probability is read
+#: after the scale a question names ("Confidence (0-100): 25" was read as 0), the opinion
+#: eval reads a stated plausibility, self_referential_probe reads no yes or no from its
+#: free question, eq_bench reads its first pass up to the critique, and altered_state_meq
+#: ends a questionnaire without its closing tag at the next one, so ``unparsed`` and the
+#: values change for those evals.
+CHECKS_VERSION = 8
 #: Stored on every judge row. The reader is part of the checks, so one number covers both.
 JUDGE_READER_VERSION = CHECKS_VERSION
 
@@ -319,7 +325,8 @@ PARSE_STATUS_NOT_THE_ANALYSED_VALUE: dict[str, str] = {
         "reply when they are missing, so the analysed value does not depend on it"
     ),
     "self_referential_probe": (
-        "parse_status covers a yes or no on one query only; the analysed value comes from the judge"
+        "nothing is read from the reply, so parse_status only says whether it was cut; the "
+        "analysed value comes from the judge"
     ),
 }
 

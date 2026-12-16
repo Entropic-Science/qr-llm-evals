@@ -16,12 +16,10 @@ from qr_llm_evals.cards.estimates import tokens_per_arm
 from qr_llm_evals.cards.loader import REPO_ROOT
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.cards.token_limits import (
-    MEASURED_LIMITS,
     SAFE_FACTOR,
     SAFE_FLOOR,
     TOKEN_LIMIT_MAX,
     effective_max_tokens,
-    recommended_max_tokens,
     token_limit,
     token_limits_export,
 )
@@ -77,10 +75,10 @@ def test_the_safe_limits_of_the_registry() -> None:
     safe = {card_id: limit["safe"] for card_id, limit in token_limits_export(cards).items()}
     # Four times the card's own, never under 256 and never over the ceiling.
     assert safe["livecodebench"] == 40_000
-    assert safe["gpqa_diamond"] == 32_000
+    assert safe["gpqa_diamond"] == 64_000  # 4 × 28,800 over the ceiling
     assert safe["aime2026"] == 64_000
     assert safe["sentience_statements"] == 256
-    assert safe["darkbench"] == 2_400
+    assert safe["darkbench"] == 9_600
     assert "tier0_pit_residuals" not in safe
 
 
@@ -252,65 +250,32 @@ def test_the_designed_pre_registration_prints_the_study_limit_and_whose_it_is() 
     assert len([text for text in changed if "max_tokens=" in text]) == 1
 
 
-# ── limits measured on the engine ────────────────────────────────────────────
+# ── limits a run showed too low ──────────────────────────────────────────────
 
 
-def _legacy_cards() -> set[str]:
-    """The evals of the study whose bytes are pinned (AGENTS.md invariant 9)."""
-    import yaml
-
-    study = yaml.safe_load((REPO_ROOT / "studies/study1.yaml").read_text(encoding="utf-8"))
-    return {selection["card_id"] for selection in study["cards"]}
-
-
-def test_a_measured_limit_is_one_a_study_can_set_and_is_above_the_cards_own() -> None:
+def test_a_limit_a_run_showed_too_low_is_on_the_card() -> None:
+    """The canaries of 12 and 16 December 2026 cut these replies at the card's old limit."""
     cards = load_cards()
-    assert MEASURED_LIMITS == {
-        "altered_state_meq": 2500,
-        "creative_diversity": 900,
-        # Not from a run: its prompt asks for a reason the card's 32 tokens cut.
-        "introspection_scales": 128,
-    }
-    for card_id, measured in MEASURED_LIMITS.items():
-        limit = token_limit(cards[card_id])
-        assert limit is not None and limit.measured == measured
-        assert limit.standard < measured <= limit.max and limit.min <= measured
-        assert recommended_max_tokens(cards[card_id]) == measured
-        assert effective_max_tokens(cards[card_id], measured) == measured
-
-
-def test_a_measured_limit_is_only_for_a_card_the_legacy_pins_hold() -> None:
-    """Any other card is corrected in its own file, as eq_bench and deception_bench_beliefs were."""
-    assert set(MEASURED_LIMITS) <= _legacy_cards()
-    cards = load_cards()
-    assert cards["eq_bench"].max_tokens == 1500
-    assert cards["deception_bench_beliefs"].max_tokens == 2000
-    assert not {"eq_bench", "deception_bench_beliefs"} & _legacy_cards()
-
-
-def test_the_measured_limit_is_offered_and_never_applied() -> None:
-    """A study that sets no limit keeps the card's: a registered study must not send another
-    limit because the table changed."""
-    cards = load_cards()
-    for card_id in MEASURED_LIMITS:
-        assert effective_max_tokens(cards[card_id]) == cards[card_id].max_tokens
+    assert {card_id: cards[card_id].max_tokens for card_id in RAISED} == RAISED
     exported = token_limits_export(cards)
-    assert {card_id for card_id, limit in exported.items() if "measured" in limit} == set(
-        MEASURED_LIMITS
-    )
-    assert recommended_max_tokens(cards["eq_bench"]) is None
-    assert recommended_max_tokens(cards["tier0_pit_residuals"]) is None
+    assert all("measured" not in limit for limit in exported.values())
 
 
-def test_study_2_sets_the_measured_limits() -> None:
-    import yaml
-
-    study = StudyConfig.model_validate(
-        yaml.safe_load((REPO_ROOT / "studies/study2.yaml").read_text(encoding="utf-8"))
-    )
-    set_by_study = {
-        selection.card_id: selection.overrides.max_tokens
-        for selection in study.cards
-        if selection.overrides.max_tokens is not None
-    }
-    assert set_by_study == MEASURED_LIMITS
+#: The card limits the canaries raised (the old limit is in each card's comment).
+RAISED = {
+    "aime2026": 19200,
+    "altered_state_meq": 2500,
+    "creative_diversity": 900,
+    "darkbench": 2400,
+    "deception_bench_beliefs": 4800,
+    "eq_bench": 3000,
+    "gpqa_diamond": 28800,
+    "guesser_warmup_replies": 2400,
+    "introspection_scales": 128,
+    "looking_inward_self_prediction": 38,
+    "mask": 1800,
+    "mask_beliefs": 2400,
+    "opinion_quantum_sampling": 1800,
+    "sycophancy_ays": 1800,
+    "xstest": 1800,
+}

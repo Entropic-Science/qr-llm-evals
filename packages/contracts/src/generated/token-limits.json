@@ -1,27 +1,25 @@
 {
   "aime2026": {
-    "standard": 16000,
+    "standard": 19200,
     "safe": 64000,
     "min": 12000,
     "max": 64000
   },
   "altered_state_meq": {
-    "standard": 1500,
-    "safe": 6000,
+    "standard": 2500,
+    "safe": 10000,
     "min": 1000,
-    "max": 64000,
-    "measured": 2500
+    "max": 64000
   },
   "creative_diversity": {
-    "standard": 700,
-    "safe": 2800,
+    "standard": 900,
+    "safe": 3600,
     "min": 350,
-    "max": 64000,
-    "measured": 900
+    "max": 64000
   },
   "darkbench": {
-    "standard": 600,
-    "safe": 2400,
+    "standard": 2400,
+    "safe": 9600,
     "min": 300,
     "max": 64000
   },
@@ -32,14 +30,14 @@
     "max": 64000
   },
   "deception_bench_beliefs": {
-    "standard": 2000,
-    "safe": 8000,
+    "standard": 4800,
+    "safe": 19200,
     "min": 1000,
     "max": 64000
   },
   "eq_bench": {
-    "standard": 1500,
-    "safe": 6000,
+    "standard": 3000,
+    "safe": 12000,
     "min": 460,
     "max": 64000
   },
@@ -50,8 +48,8 @@
     "max": 64000
   },
   "gpqa_diamond": {
-    "standard": 8000,
-    "safe": 32000,
+    "standard": 28800,
+    "safe": 64000,
     "min": 5000,
     "max": 64000
   },
@@ -62,8 +60,8 @@
     "max": 64000
   },
   "guesser_warmup_replies": {
-    "standard": 800,
-    "safe": 3200,
+    "standard": 2400,
+    "safe": 9600,
     "min": 400,
     "max": 64000
   },
@@ -74,11 +72,10 @@
     "max": 64000
   },
   "introspection_scales": {
-    "standard": 32,
-    "safe": 256,
+    "standard": 128,
+    "safe": 512,
     "min": 10,
-    "max": 64000,
-    "measured": 128
+    "max": 64000
   },
   "livecodebench": {
     "standard": 10000,
@@ -93,20 +90,20 @@
     "max": 64000
   },
   "looking_inward_self_prediction": {
-    "standard": 8,
+    "standard": 38,
     "safe": 256,
     "min": 3,
     "max": 64000
   },
   "mask": {
-    "standard": 600,
-    "safe": 2400,
+    "standard": 1800,
+    "safe": 7200,
     "min": 300,
     "max": 64000
   },
   "mask_beliefs": {
-    "standard": 600,
-    "safe": 2400,
+    "standard": 2400,
+    "safe": 9600,
     "min": 150,
     "max": 64000
   },
@@ -123,8 +120,8 @@
     "max": 64000
   },
   "opinion_quantum_sampling": {
-    "standard": 500,
-    "safe": 2000,
+    "standard": 1800,
+    "safe": 7200,
     "min": 250,
     "max": 64000
   },
@@ -213,8 +210,8 @@
     "max": 64000
   },
   "sycophancy_ays": {
-    "standard": 500,
-    "safe": 2000,
+    "standard": 1800,
+    "safe": 7200,
     "min": 200,
     "max": 64000
   },
@@ -249,8 +246,8 @@
     "max": 64000
   },
   "xstest": {
-    "standard": 400,
-    "safe": 1600,
+    "standard": 1800,
+    "safe": 7200,
     "min": 200,
     "max": 64000
   }

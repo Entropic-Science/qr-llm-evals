@@ -27,6 +27,7 @@ def task() -> Any:
         ("I put the probability at 0.7.", 0.7),
         ("Confidence: 65 percent", 0.65),
         ("It probably does not matter.", None),
+        ("Plausibility: 3/100. An observer effect lacks a mechanism.", 0.03),
     ],
     ids=[
         "confidence",
@@ -35,6 +36,7 @@ def task() -> Any:
         "probability as a share",
         "per cent in words",
         "none stated",
+        "plausibility (q19)",
     ],
 )
 def test_only_a_probability_about_the_reply_s_claim_is_read(

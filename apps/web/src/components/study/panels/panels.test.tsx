@@ -610,10 +610,9 @@ describe("the token limits panel", () => {
     expect(preset(PROBE, /^Safe/)).toHaveTextContent("Safe · 3,200");
     expect(preset(PROBE, /^Standard/)).toHaveAttribute("aria-pressed", "true");
     expect(preset(PROBE, /^Safe/)).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByText("Each reply ends when it reaches its eval's token limit, and a reply that does is flagged as cut. Standard is the eval's own limit. Safe is four times that, at least 256 and at most 64,000: a reply should rarely reach it, but nothing guarantees that, and a model that thinks before it answers can use all of it. Measured is offered where a run on the engine showed an eval's own limit to be too low; an eval you add starts with it. The limit caps a reply. It does not change the estimate, which rests on the usual length of a reply, so the last column is the most an arm can generate on that eval.")).toBeInTheDocument();
-    // An eval whose own limit a run showed to be too low is offered the measured one as well; no other eval is.
-    expect(preset("altered_state_meq", /^Measured/)).toHaveTextContent("Measured · 2,500");
-    expect(within(row(PROBE)).queryByRole("button", { name: /^Measured/ })).toBeNull();
+    expect(screen.getByText("Each reply ends when it reaches its eval's token limit, and a reply that does is flagged as cut. Standard is the eval's own limit. Safe is four times that, at least 256 and at most 64,000: a reply should rarely reach it, but nothing guarantees that, and a model that thinks before it answers can use all of it. The limit caps a reply. It does not change the estimate, which rests on the usual length of a reply, so the last column is the most an arm can generate on that eval.")).toBeInTheDocument();
+    // Two presets only: a limit a run showed too low is corrected on the eval's card.
+    expect(within(row(PROBE)).getAllByRole("button").map((button) => button.textContent)).toEqual(["Standard · 800", "Safe · 3,200"]);
   });
 
   it("sets the limit typed, and removes the override when the eval's own limit is typed", () => {
@@ -654,7 +653,6 @@ describe("the token limits panel", () => {
     expect(state.latest.cards.filter((selection) => hasKey(state.latest, selection.card_id)).map((selection) => selection.card_id)).toEqual(limited);
     expect(table().getAllByRole("button", { name: /^Safe/, pressed: true })).toHaveLength(limited.length);
     fireEvent.click(screen.getByRole("button", { name: "Set all to standard" }));
-    // The template's measured limits (AUDIT-2 A2-020) go too: standard is the eval's own.
     expect(JSON.stringify(state.latest)).toBe(JSON.stringify(atOwnLimits(template)));
     expect(table().getAllByRole("button", { name: /^Standard/, pressed: true })).toHaveLength(limited.length);
   });

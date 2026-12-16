@@ -48,5 +48,8 @@ STUDY1_DESIGNED_CONFIG_HASH = "1eeebb84a3eb2e93e11b5c5b89f390923322e50314ab04851
 #: The plan of the designed fixture, written by scripts/gen_design_fixtures.py. Moved on
 #: 14 December 2026: a new plan is made under decision matrix version 3 (the check of
 #: replicate arms reported, not a gate; AUDIT-2 A2-008), so the plan names version 3
-#: and the claim rule says so. The config hash did not move.
-STUDY1_DESIGNED_PLAN_HASH = "3b8a78f2edabbe3f9b7640191e2f42c0a7164a8a67b5c0ac4d44c90a7b9d753d"
+#: and the claim rule says so. The config hash did not move. Moved on 16 December 2026: the
+#: canary's raised token limits are on four of the template's cards (altered_state_meq,
+#: creative_diversity, introspection_scales, opinion_quantum_sampling), so the card snapshot
+#: the plan names moved.
+STUDY1_DESIGNED_PLAN_HASH = "79b702532a20a6e8c6277d67bc16c728a0fbbb2017a087f24597bc9fd6c29f5c"

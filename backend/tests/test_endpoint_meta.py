@@ -36,7 +36,8 @@ from qr_llm_evals.runner.tasks import load_task_module
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = REPO_ROOT / "packages" / "contracts" / "fixtures"
 #: The card snapshot hash of Study 1: ``StatisticalPlan.from_config(study1).cards_hash``.
-STUDY1_CARDS_HASH = "85b017938c945b18f037dbfc25857fbc882b17c4387404db0be4ae1edbe947e3"
+#: Moved on 16 December 2026: the canary's raised token limits are on four of its cards.
+STUDY1_CARDS_HASH = "2d33663e7771fc739a4e59082ded3e08bcbd90fa366c998bccd8bc3daf3d233e"
 
 #: The two tests the analysis runs on the pooled token stream of an arm.
 TOKEN_STREAM_TESTS = {"ks_two_sample", "mmd_hamming_permutation"}

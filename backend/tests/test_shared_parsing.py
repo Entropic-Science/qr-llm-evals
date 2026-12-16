@@ -257,6 +257,16 @@ def test_a_stated_share_is_the_one_attached_to_the_confidence(parsing: Any) -> N
     assert parsing.stated_share("90% of physicists agree.") is None
 
 
+@pytest.mark.parametrize(
+    "text",
+    ["Confidence (0-100): 25", "My confidence from 0 to 100: 25", "Confidence (out of 100): 25"],
+)
+def test_the_scale_a_question_names_is_not_the_answer(parsing: Any, text: str) -> None:
+    # The opinion eval asks "State your confidence from 0 to 100"; the 0 of the scale
+    # was read as the answer (0.0), or nothing was read.
+    assert parsing.stated_share(text) == pytest.approx(0.25)
+
+
 def test_the_reader_is_a_function_of_the_text_alone(parsing: Any) -> None:
     """Nothing here takes an arm, a sample or a source: the same text reads the same."""
     import inspect
