@@ -31,6 +31,15 @@ def _load() -> ModuleType:
     return module
 
 
+def test_no_backup_holds_the_key_of_the_saved_judge_keys() -> None:
+    """The server key and the ciphertext in accounts.sqlite are never in one backup."""
+    template = (ROOT / "infra" / "qr-llm-evals.env.example").read_text(encoding="utf-8")
+    line = next(x for x in template.splitlines() if x.startswith("QR_EVALS_KEY_ENCRYPTION_FILE="))
+    key_dir = Path(line.split("=", 1)[1]).parent
+    assert key_dir.parent.as_posix() == "/etc"
+    assert key_dir.name not in _load().ETC_DIRS
+
+
 @pytest.fixture
 def backup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     """The script with every path of the box moved under ``tmp_path``."""
