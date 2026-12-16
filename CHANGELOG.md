@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **Open items of Phase 5.**
+  - A dev build of the web app talks to the local backend (through Vite's proxy)
+    unless `VITE_API_BASE` says otherwise; only a production build defaults to the
+    public API.
+  - The run page drops its "Start accepted." / "Resume accepted." note once the run
+    state changes.
+  - The smoke takes `novelty_bench` (its dataset is a local asset now, and the canary
+    ran it): 42 evals.
+
 - **Found by the scripted rehearsal (Phase 5).**
   - A withdrawn run no longer counts as an active run, so its owner can launch
     again and `/health` reports `active_runs` truly.

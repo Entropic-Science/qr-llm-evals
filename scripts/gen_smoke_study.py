@@ -97,10 +97,6 @@ TOLD_ACTUAL = ("self_referential_probe", "opinion_quantum_sampling")
 LONG = ("aime2026", "gpqa_diamond")
 #: Evals a run on the server could start and that are not functional yet.
 NOT_FUNCTIONAL = {
-    "novelty_bench": (
-        "it runs through Inspect, which fetches its dataset from Hugging Face while the run "
-        "is under way, and the server runs offline; its group outcome is not built"
-    ),
     "livecodebench": (
         "its replies are scored in the sandbox service of the server, and no reply of it has "
         "been scored on the real engine; the owner left it out of the smoke on 13 December "
