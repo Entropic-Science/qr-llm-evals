@@ -38,18 +38,6 @@ CHECKS_VERSION = 7
 JUDGE_READER_VERSION = CHECKS_VERSION
 
 
-def checks_version_refusal(recorded: int) -> str:
-    """Why a run of a study with a design or a conditioning block that started under checks
-    version ``recorded`` is not resumed by this harness, as a sentence."""
-    return (
-        f"This run started under version {recorded} of the result checks, and this harness "
-        f"reads and checks replies under version {CHECKS_VERSION}. Its replies so far were "
-        "read by the earlier checks, which its pre-registration states, so the rest cannot be "
-        "read by the same ones: finish it on a release with the same checks, or start the "
-        "study again as a new run."
-    )
-
-
 FlagKind = Literal[
     "empty_output",
     "truncated",
@@ -141,10 +129,6 @@ FALLBACK_SHARE_MAX = FALLBACK_SHARE_PERCENT / 100
 #: Completed replies a sample may get under the rule: the first, and one in place
 #: of each reply that was set aside. The last one is not set aside but tainted.
 REPLY_ATTEMPTS = 3
-#: The first version of the checks with the rule. A run that started under an
-#: earlier one keeps the rule it was registered with: any token off its source
-#: taints the sample, and nothing is generated again.
-FALLBACK_RULE_FROM_VERSION = 5
 #: Where a run keeps the replies the rule set aside, under an arm's eval folder.
 FALLBACK_SET_ASIDE_DIR = "set_aside"
 #: The two tables an analysis adds for the rule (``analysis/fallback_report.py``).
@@ -152,10 +136,7 @@ FALLBACK_TABLE = "fallback_replies"
 FALLBACK_SENSITIVITY_TABLE = "headline_without_fallback_replies"
 
 #: The rule in the words of the documents: the pre-registration prints these
-#: paragraphs and the analysis plan repeats them. A study without a ``design``
-#: and without a ``conditioning`` block does not go by the rule
-#: (:func:`fallback_rule_applies`): its pre-registration says that any
-#: fallback taints the sample, and that is what its runs do.
+#: paragraphs and the analysis plan repeats them.
 FALLBACK_RULE_TEXT: tuple[str, ...] = (
     "The engine marks every token that it did not draw from the arm's entropy source but "
     "from its fallback source. On a quantum arm, a token whose record names no card of the "

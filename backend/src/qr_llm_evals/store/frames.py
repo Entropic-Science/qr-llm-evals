@@ -23,10 +23,6 @@ What an append-only file of lines promised is kept:
   reader logs it once and hands its byte offset to a caller that asks. The
   reader finds the frame after it by the four bytes every frame begins with.
 
-A run made before this format has its token records in a plain ``tier0.jsonl``.
-:func:`iter_token_rows` reads the plain file and then the file of frames, so
-such a run is read as it always was, and a run that was begun before and
-resumed after has its rows in both.
 """
 
 from __future__ import annotations
@@ -39,8 +35,8 @@ from typing import IO
 
 import zstandard
 
-from qr_llm_evals.store.artifacts import Row, RowLike, encode_line, iter_jsonl, note_damage
-from qr_llm_evals.store.paths import TOKEN_FILE_NAMES, TOKEN_FRAMES_NAME, TOKEN_ROWS_NAME
+from qr_llm_evals.store.artifacts import Row, RowLike, encode_line, note_damage
+from qr_llm_evals.store.paths import TOKEN_FRAMES_NAME
 
 #: Measured on the canary's records: level 9 writes 73 MB a second, and no level
 #: up to 12 is more than 2% smaller. A long reply is 750 KB of rows, about 10 ms.
@@ -166,23 +162,19 @@ def iter_framed_rows(path: Path, *, unreadable: list[int] | None = None) -> Iter
 
 
 def iter_token_rows(folder: Path, *, unreadable: list[int] | None = None) -> Iterator[Row]:
-    """The token rows stored in ``folder``: the plain file's, then the frames'.
+    """The token rows stored in ``folder``.
 
     ``folder`` is the folder of an arm's eval, or its ``set_aside`` folder.
     """
-    yield from iter_jsonl(folder / TOKEN_ROWS_NAME, unreadable=unreadable)
     yield from iter_framed_rows(folder / TOKEN_FRAMES_NAME, unreadable=unreadable)
 
 
 def has_token_rows(folder: Path) -> bool:
     """Whether ``folder`` holds a token file with something in it."""
-    for name in TOKEN_FILE_NAMES:
-        try:
-            if (folder / name).stat().st_size > 0:
-                return True
-        except OSError:
-            continue
-    return False
+    try:
+        return (folder / TOKEN_FRAMES_NAME).stat().st_size > 0
+    except OSError:
+        return False
 
 
 __all__ = [

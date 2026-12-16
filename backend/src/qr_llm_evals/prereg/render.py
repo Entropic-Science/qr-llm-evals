@@ -4,12 +4,11 @@
 ``load_renderer`` is the I/O boundary; the convenience ``render`` loads the
 repository inputs unless a previously loaded renderer is supplied.
 
-There are two templates. A study without a ``design`` block renders from
-``docs/prereg-template.md.j2``, whose bytes are frozen with the studies already
-registered from it. A study with a design block renders from
-``docs/prereg-design-template.md.j2``, which prints what that study registered:
-its hypotheses, the decision rules, the sample sizes and the controls, all read
-from ``plan.design``.
+There is one template, ``docs/prereg-template.md.j2``. For a study with a
+``design`` block it prints what that study registered: its hypotheses, the
+decision rules, the sample sizes and the controls, all read from
+``plan.design``. A study without one registers no hypothesis, and the document
+says that every result is an estimate.
 """
 
 from __future__ import annotations
@@ -56,11 +55,9 @@ from qr_llm_evals.models.schema import (
     config_hash,
 )
 from qr_llm_evals.prereg.entropy_text import (
-    _HASHES_HEADING,
     SHARED_CARDS_LIMIT,
     creative_sentence,
     entropy_paragraphs,
-    registered_rules_section,
     schedule_paragraphs,
     seed_sentence,
 )
@@ -79,12 +76,9 @@ def _text(value: object) -> str:
 
 
 def _design_text(value: object) -> str:
-    """``_text`` for the design template, with apostrophes that stay readable.
+    """Keep user strings from creating Markdown headings, HTML or table cells.
 
-    ``_text`` escapes HTML first, so the ``#`` of the apostrophe's entity is then
-    escaped as Markdown and a reader sees ``&#x27;`` spelled out. That output is
-    frozen with the legacy template. Escaping the Markdown first protects the
-    same characters and leaves the entity whole.
+    The Markdown is escaped first, so the entity of an apostrophe stays whole.
     """
     text = str(value)
     for char in _MARKDOWN_PUNCTUATION:
@@ -605,26 +599,45 @@ def _design_context(
     tier0: Any,
     verified: bool,
 ) -> dict[str, Any]:
-    """What the design template prints beyond the legacy context, all from ``plan.design``."""
+    """The roles of the endpoints, and everything the template prints from ``plan.design``."""
     design = plan.design
-    if design is None:
-        return {}
-    hypotheses = design.hypotheses
-    epsilon = design.sensitivity_epsilon
+    hypotheses = design.hypotheses if design is not None else ()
     confirmatory: dict[str, dict[str, list[str]]] = {}
     for hypothesis in hypotheses:
         confirmatory.setdefault(hypothesis.card_id, {}).setdefault(hypothesis.endpoint, []).append(
             hypothesis.id
         )
+    selected = [cards[selection.card_id] for selection in config.cards]
+    common = {
+        "design": design,
+        "confirmatory_endpoints": {
+            card_id: "; ".join(f"{endpoint} ({_arms(ids)})" for endpoint, ids in endpoints.items())
+            for card_id, endpoints in confirmatory.items()
+        },
+        # Per selected card: its endpoints with the role each has in this
+        # study, and its task arguments without the permutation count, which
+        # the statistical plan sets for every test.
+        "card_endpoints": {
+            card.id: _design_endpoints(card, confirmatory.get(card.id, {}), tier0, verified)
+            for card in selected
+        },
+        "card_task_args": {
+            card.id: {key: value for key, value in card.task_args.items() if key != "permutations"}
+            for card in selected
+        },
+        "result_checks": _result_checks(),
+    }
+    if design is None:
+        return common
+    epsilon = design.sensitivity_epsilon
     paired = [h for h in hypotheses if h.test == _PAIRED_TEST]
     # The floors differ between comparisons with different numbers of arms, so
     # each paired hypothesis is printed with its own.
     floors = [h for h in paired if h.sample_size.control_floor is not None]
-    selected = [cards[selection.card_id] for selection in config.cards]
     without_check = [h.id for h in hypotheses if not h.negative_controls]
     rules = verdict_rules(design.matrix_version)
     return {
-        "design": design,
+        **common,
         "hypotheses": [
             _hypothesis_row(h, plan.contrasts[h.contrast], design.claim, design.matrix_version)
             for h in hypotheses
@@ -648,21 +661,6 @@ def _design_context(
         ],
         "controls": _control_rows(config, plan),
         "fixed_rules": _fixed_rules(plan),
-        "confirmatory_endpoints": {
-            card_id: "; ".join(f"{endpoint} ({_arms(ids)})" for endpoint, ids in endpoints.items())
-            for card_id, endpoints in confirmatory.items()
-        },
-        # Per selected card: its endpoints with the role each has in this
-        # study, and its task arguments without the permutation count, which
-        # the statistical plan sets for every test.
-        "card_endpoints": {
-            card.id: _design_endpoints(card, confirmatory.get(card.id, {}), tier0, verified)
-            for card in selected
-        },
-        "card_task_args": {
-            card.id: {key: value for key, value in card.task_args.items() if key != "permutations"}
-            for card in selected
-        },
         # What the registered design cannot conclude, by hypothesis id.
         "never_equivalent": _arms(
             [
@@ -690,8 +688,6 @@ def _design_context(
         # The hypotheses whose comparison has one arm on each side: no check, so invalid.
         "without_check": _arms(without_check),
         "all_without_check": bool(hypotheses) and len(without_check) == len(hypotheses),
-        # Whether the told cell is part of a control's seed (a study that registers its entropy).
-        "told_in_seed": config.conditioning is not None,
         # Levels as the document prints them. ε keeps two decimals and a margin
         # its shortest form, as in the result sentences of the analysis.
         "levels": {
@@ -702,7 +698,6 @@ def _design_context(
             "reference_effect": f"{design.reference_effect:g}",
             "epsilon": None if epsilon is None else f"{epsilon:.2f}",
         },
-        "result_checks": _result_checks(),
     }
 
 
@@ -711,8 +706,6 @@ class Renderer:
     template: str
     cards: Mapping[str, EvalCard]
     asset_hashes: Mapping[str, str | None]
-    #: The template of a study with a design block. ``template`` stays the legacy one.
-    design_template: str = ""
 
     def render(
         self,
@@ -723,10 +716,7 @@ class Renderer:
         if expectations is not None and expectations != study_config.expectations:
             raise ValueError("expectations must match the frozen StudyConfig.expectations")
         config = study_config
-        designed = config.design is not None
-        if designed and not self.design_template:
-            raise ValueError("this renderer was built without the design template")
-        template = self.design_template if designed else self.template
+        template = self.template
         plan = StatisticalPlan.from_config(config, self.cards)
         # As in ``readiness.json``: a report without route checks prints the bytes it
         # always did (AGENTS.md invariant 9).
@@ -897,7 +887,7 @@ class Renderer:
         # All untrusted prose is escaped explicitly for Markdown, not HTML output.
         from markupsafe import Markup
 
-        escape = _design_text if designed else _text
+        escape = _design_text
         environment.filters["md"] = lambda value: Markup(escape(value))  # nosec B704 - escaped above
         environment.filters["jsonblock"] = lambda value: Markup(_fence(value))  # nosec B704 - fenced JSON
         markdown = environment.from_string(template).render(
@@ -910,11 +900,10 @@ class Renderer:
             # Harness text, like the entropy paragraphs: printed as it is written.
             seed_rule=Markup(seed_sentence(config)),  # nosec B704
             shared_cards=Markup(SHARED_CARDS_LIMIT),  # nosec B704
-            schedule=(
-                [Markup(p) for p in schedule_paragraphs(config, plan, self.cards)]  # nosec B704
-                if designed
-                else []
-            ),
+            schedule=[
+                Markup(p)  # nosec B704
+                for p in schedule_paragraphs(config, plan, self.cards)
+            ],
             config_json=canonical_json(config),
             config_hash=config_hash(config),
             readiness_json=canonical_json(report) if report is not None else "null",
@@ -937,13 +926,7 @@ class Renderer:
             template_hash=prereg_hash(template),
             **_design_context(config, plan, self.cards, tier0, report is not None),
         )
-        markdown = normalize_lf(markdown)
-        added = registered_rules_section(config, plan, self.cards)
-        if added:
-            # Before the hashes, so that the document still ends with its frozen inputs.
-            head, heading, tail = markdown.rpartition(_HASHES_HEADING)
-            markdown = f"{head}{added}{heading}{tail}" if heading else f"{markdown}\n{added}"
-        return markdown
+        return normalize_lf(markdown)
 
 
 def load_renderer(
@@ -974,8 +957,7 @@ def load_renderer(
         else:
             assets[name] = None
     template = (REPO_ROOT / "docs/prereg-template.md.j2").read_text(encoding="utf-8")
-    design_template = (REPO_ROOT / "docs/prereg-design-template.md.j2").read_text(encoding="utf-8")
-    return Renderer(template, MappingProxyType(registry), MappingProxyType(assets), design_template)
+    return Renderer(template, MappingProxyType(registry), MappingProxyType(assets))
 
 
 def render(

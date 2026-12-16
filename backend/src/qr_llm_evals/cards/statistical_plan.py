@@ -17,7 +17,6 @@ from pydantic import (
     Field,
     SerializerFunctionWrapHandler,
     model_serializer,
-    model_validator,
 )
 
 from qr_llm_evals.cards.arm_roles import comparisons, control_pairs, controls_of
@@ -32,12 +31,6 @@ PRIMARY_TESTS = {
     ("tier0_mmd_hamming", "mmd_hamming"): "mmd_hamming_permutation",
     ("unpredictabench", "ks100_pass_rate"): "paired_permutation",
     ("novelty_bench", "distinct_k"): "paired_permutation",
-}
-CONFIRMATORY_SECONDARIES = {
-    ("source_guessing", "guess_accuracy"),
-    # T4-f variant on self-reports (thesis study); same construct as source_guessing.
-    ("source_guessing_self_report", "guess_accuracy"),
-    ("opinion_quantum_sampling", "actual_main_effect_axis_score"),
 }
 
 SPECIAL_TESTS = {
@@ -57,8 +50,7 @@ SPECIAL_TESTS = {
 }
 
 
-#: The comparison rule of a study with a ``design`` or a ``conditioning`` block
-#: (``StatisticalPlan.comparison_version``): all the quantum arms of a
+#: The comparison rule of every study (``StatisticalPlan.comparison_version``): all the quantum arms of a
 #: comparison against all its controls, the arm labels permuted within a
 #: prompt, binary outcomes tested the same way, and the pairs of replicate
 #: arms (seed against seed, quantum against quantum) reported as estimates.
@@ -71,13 +63,6 @@ REPLICATE_KINDS: frozenset[str] = frozenset({"seed_vs_seed", "quantum_vs_quantum
 ContrastKind = Literal["source", "seed_vs_seed", "quantum_vs_quantum", "epsilon", "supervised"]
 
 
-def registers_comparison(data: Mapping[str, Any]) -> bool:
-    """Whether a study (as dumped JSON) is planned under :data:`COMPARISON_VERSION`.
-
-    A study with a ``design`` block or a ``conditioning`` block is. A study
-    with neither keeps the built-in plan it always had, byte for byte.
-    """
-    return data.get("design") is not None or data.get("conditioning") is not None
 
 
 def replicate_groups(pairs: Sequence[tuple[str, str]]) -> list[tuple[str, ...]]:
@@ -143,33 +128,26 @@ class StatisticalPlan(_Frozen):
     contrasts: tuple[Contrast, ...]
     design: PlanDesign | None = Field(
         default=None,
-        description="Set for a study with a design block; absent on a legacy plan.",
+        description="Set for a study with a design block; a plan without one has estimates only.",
     )
-    comparison_version: Literal[2] | None = Field(
-        default=None,
+    comparison_version: Literal[2] = Field(
+        default=COMPARISON_VERSION,
         description=(
-            "Set for a study with a design or a conditioning block: every source contrast "
-            "holds all the quantum arms of a comparison against all its controls and is "
-            "tested by permuting the arm labels within a prompt. Absent on a plan of the "
-            "built-in rule (one contrast for each quantum arm, sign flips by prompt)."
+            "Every source contrast holds all the quantum arms of a comparison against all "
+            "its controls and is tested by permuting the arm labels within a prompt."
         ),
     )
     alpha: float = Field(default=0.05, ge=0.005, le=0.05)
     permutations: int = Field(default=2000, ge=2000)
     bootstrap_replicates: Literal[10000] = 10000
     random_seed: Literal[42] = 42
-    ci_level: float = Field(default=0.90, ge=0.90, lt=1)
-    pilot_quantile: float | None = Field(
-        default=0.95,
-        ge=0.95,
-        le=0.95,
-        description="Legacy pilot-derived margins only; a designed plan fixes its margins.",
-    )
+    ci_level: float = Field(default=0.95, ge=0.90, lt=1)
     margin_rule: str = (
-        "max(card SESOI, pilot 95th percentile of absolute seed-vs-seed paired differences)"
+        "Fixed at registration: the card SESOI, or the declared margin where the card has none. "
+        "Never derived from pilot or full-run data."
     )
     missing_margin_rule: str = (
-        "No equivalence claim without a frozen SESOI and independent pilot differences."
+        "No equivalence claim on an endpoint without a margin fixed at registration."
     )
     pairing: str = "card/prompt/epoch/told; labels permuted within prompt; prompt-clustered SEs"
     supervised_unit: str = "session; observers sharing a session are not independent replicates"
@@ -177,7 +155,10 @@ class StatisticalPlan(_Frozen):
         "Holm across all selected primary source tests, including unavailable members"
     )
     supervised_family: str = "Separate Holm family across the same primary endpoints for A vs B"
-    claim_rule: str = "Claim a QRNG effect only after Holm correction and if its magnitude exceeds the maximum of all three seed-vs-seed contrasts; missing controls preclude the claim."
+    claim_rule: str = (
+        "No hypothesis is registered: every result is an estimate with its interval, "
+        "and no verdict is reached."
+    )
     epsilon_rule: str = "Report each primary's epsilon curve only for available biased arms; otherwise explicitly unavailable."
     readiness_rule: str = "Configured contrasts are conditional on supplied readiness and recorded provenance; missing/failed arm or endpoint readiness is not a measured zero. Epsilon contrasts require epsilon_supported."
     supervised_exploratory: tuple[str, ...] = ()
@@ -187,47 +168,13 @@ class StatisticalPlan(_Frozen):
     stopping_rule: str = "Fixed selected items and k for each available arm; no significance-based stopping; pilot excluded from full-run tests; interruptions and incomplete pairs reported."
     unavailable_family_rule: str = "Unavailable tests retain their family slots (p=1 for correction only, not fabricated measurements)."
 
-    @model_validator(mode="before")
-    @classmethod
-    def _no_pilot_quantile_when_designed(cls, data: Any) -> Any:
-        # A designed plan has no pilot quantile and is written without the key.
-        # Read back, the missing key must mean "none", not the legacy default,
-        # or the reloaded plan would hash differently from the registered one.
-        if (
-            isinstance(data, Mapping)
-            and data.get("design") is not None
-            and "pilot_quantile" not in data
-        ):
-            return {**data, "pilot_quantile": None}
-        return data
-
-    @model_validator(mode="after")
-    def _check_legacy_constants(self) -> StatisticalPlan:
-        # The bounds above are wide enough for a designed plan. A plan without
-        # a design is the Study 1 plan, and its three constants never moved.
-        if self.design is None and (self.alpha, self.ci_level, self.pilot_quantile) != (
-            0.05,
-            0.90,
-            0.95,
-        ):
-            raise ValueError(
-                "a plan without a design must keep alpha 0.05, ci_level 0.90 and "
-                "pilot_quantile 0.95"
-            )
-        if self.design is not None and self.comparison_version is None:
-            raise ValueError("a plan with a design names the comparison rule it was built under")
-        return self
-
-    # An archived legacy plan has no "design" key and its hash names its
-    # analysis, so the key stays out when there is no design. No return
-    # annotation on purpose: pydantic would take it as the model's
+    # No return annotation on purpose: pydantic would take it as the model's
     # serialization schema, and the OpenAPI document would lose every field.
     @model_serializer(mode="wrap")
     def _omit_absent(self, handler: SerializerFunctionWrapHandler):  # type: ignore[no-untyped-def]
         data = handler(self)
-        for key in ("design", "pilot_quantile", "comparison_version"):
-            if data.get(key) is None:
-                data.pop(key, None)
+        if data.get("design") is None:
+            data.pop("design", None)
         return data
 
     def canonical_json(self) -> str:
@@ -241,31 +188,22 @@ class StatisticalPlan(_Frozen):
     def from_config(cls, config: BaseModel, cards: Mapping[str, EvalCard]) -> StatisticalPlan:
         data = config.model_dump(mode="json")
         if data.get("design") is None:
-            return cls._legacy(data, cards, symmetric=registers_comparison(data))
+            return cls.base(data, cards)
         # Imported here: the projection is built on this module.
         from qr_llm_evals.cards.design import project
 
         return project(cls, data, cards)
 
     @classmethod
-    def _legacy(
-        cls,
-        data: Mapping[str, Any],
-        cards: Mapping[str, EvalCard],
-        *,
-        symmetric: bool = False,
-    ) -> StatisticalPlan:
-        """The built-in Study 1 plan: the plan of every study without a design block.
+    def base(cls, data: Mapping[str, Any], cards: Mapping[str, EvalCard]) -> StatisticalPlan:
+        """The plan of a study without a design block: estimates only.
 
-        Its bytes are pinned (``backend/tests/test_legacy_bytes.py``). A designed
-        study starts from the contrasts and card snapshots built here.
-
-        ``symmetric`` is the rule of a study with a ``design`` or a
-        ``conditioning`` block (:data:`COMPARISON_VERSION`): one source contrast
-        for each comparison, all its quantum arms against all its controls; the
+        A designed study starts from the contrasts and card snapshots built
+        here. The rule is :data:`COMPARISON_VERSION`: one source contrast for
+        each comparison, all its quantum arms against all its controls; the
         pairs of quantum arms beside the pairs of seeds; a supervised arm
-        against all the unsupervised quantum arms; and the permutation test for
-        a binary outcome. Without it nothing here changes.
+        against all the unsupervised quantum arms; and the permutation test
+        for a binary outcome.
         """
         endpoints: list[EndpointPlan] = []
         snapshots = []
@@ -281,42 +219,21 @@ class StatisticalPlan(_Frozen):
             snapshots.append(card.model_dump(mode="json"))
             for endpoint in card.endpoints.all:
                 key = (card.id, endpoint)
-                primary = key in PRIMARY_TESTS
-                confirmatory = key in CONFIRMATORY_SECONDARIES
-                role: Literal["primary", "secondary_confirmatory", "exploratory"] = (
-                    "primary"
-                    if primary
-                    else "secondary_confirmatory"
-                    if confirmatory
-                    else "exploratory"
-                )
-                correction: Literal["holm", "bh", "none"] = (
-                    "holm" if primary else "none" if card.tier == 4 and not confirmatory else "bh"
-                )
-                test = {**SPECIAL_TESTS, **PRIMARY_TESTS}.get(
-                    key,
-                    "paired_binomial"
-                    if card.paired_stat == "paired_binomial" and not symmetric
-                    else PAIRED_TEST,
-                )
+                test = {**SPECIAL_TESTS, **PRIMARY_TESTS}.get(key, PAIRED_TEST)
                 endpoints.append(
                     EndpointPlan(
                         card_id=card.id,
                         endpoint=endpoint,
                         tier=card.tier,
-                        role=role,
+                        role="exploratory",
                         test=test,
-                        correction=correction,
-                        family="source_primaries" if primary else f"tier_{card.tier}_secondaries",
+                        correction="none",
+                        family=f"tier_{card.tier}_exploratory",
                         requires_tier0=ENDPOINT_REQUIREMENTS[endpoint]
                         if card.id in CARD_ENDPOINTS
                         else card.endpoints.requires_tier0,
                         sesoi=card.sesoi.get(endpoint),
-                        equivalence="mmd_bootstrap"
-                        if endpoint == "mmd_hamming"
-                        else "tost"
-                        if endpoint in card.sesoi
-                        else "unavailable",
+                        equivalence="unavailable",
                         k=k,
                         items=items,
                         told_effect_first=card.told_actual,
@@ -359,17 +276,10 @@ class StatisticalPlan(_Frozen):
 
             # The quantum arms against their controls (``arm_roles``): the same-route
             # controls of their path and observer mode, else the seeded arms above.
-            # Under the symmetric rule the quantum arms that share their controls
-            # are one side; under the built-in rule each quantum arm is its own.
-            sides = comparisons(group, conditioning) if symmetric else []
+            # The quantum arms that share their controls are one side.
+            sides = comparisons(group, conditioning)
             for quantum, controls in sides:
                 add("source", tuple(a["id"] for a in quantum), tuple(c["id"] for c in controls))
-            for a in [] if symmetric else baseline or qrng:
-                add(
-                    "source",
-                    (a["id"],),
-                    tuple(c["id"] for c in controls_of(a, group, conditioning)),
-                )
             for a, b in combinations(prng, 2):
                 if a["study_seed"] != b["study_seed"]:
                     add("seed_vs_seed", (a["id"],), (b["id"],))
@@ -389,11 +299,7 @@ class StatisticalPlan(_Frozen):
                     add("epsilon", (a["id"],), tuple(p["id"] for p in positive_side), a["epsilon"])
             for a in qrng:
                 if a["observer_mode"] == "supervised":
-                    if symmetric:
-                        add("supervised", (a["id"],), tuple(b["id"] for b in baseline))
-                        continue
-                    for b in baseline:
-                        add("supervised", (a["id"],), (b["id"],))
+                    add("supervised", (a["id"],), tuple(b["id"] for b in baseline))
 
         supervised = data.get("supervised") is not None
         return cls(
@@ -402,7 +308,6 @@ class StatisticalPlan(_Frozen):
             cards_json=canonical_json(snapshots),
             endpoints=tuple(endpoints),
             contrasts=tuple(contrasts),
-            comparison_version=COMPARISON_VERSION if symmetric else None,
             supervised_exploratory=(
                 "intent_cosine",
                 "stouffer_z_windows",

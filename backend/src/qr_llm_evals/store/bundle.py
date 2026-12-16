@@ -46,7 +46,7 @@ from qr_llm_evals.models.schema import (
     config_hash,
 )
 from qr_llm_evals.store.artifacts import read_json, write_json, write_text
-from qr_llm_evals.store.paths import TOKEN_FILE_NAMES, TOKEN_FRAMES_NAME, DataRoot, StudyDir
+from qr_llm_evals.store.paths import TOKEN_FRAMES_NAME, DataRoot, StudyDir
 
 BUNDLE_SCHEMA_VERSION = 1
 ZSTD_LEVEL = 10
@@ -89,7 +89,7 @@ _SKIP_SUFFIXES = {".tmp", ".lock", ".sqlite", ".sqlite-wal", ".sqlite-shm"}
 #: What a slim bundle leaves out: the token records of every reply and the logs Inspect
 #: writes. They are most of a study's bytes. The analysis needs the token records for the
 #: Tier 0 outcomes and for the evals that read them, and for nothing else.
-SLIM_SKIPPED_NAMES = frozenset(TOKEN_FILE_NAMES)
+SLIM_SKIPPED_NAMES = frozenset({TOKEN_FRAMES_NAME})
 SLIM_SKIPPED_SUFFIXES = frozenset({".eval"})
 #: The note a slim bundle carries at its root, so that it is not taken for a complete one.
 SLIM_NOTE_NAME = "SLIM.md"

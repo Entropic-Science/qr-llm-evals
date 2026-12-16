@@ -710,7 +710,7 @@ def check_server_route(
 
     findings = RouteFindings()
     check_equivalence(study, envelopes, findings)
-    check_server_arms(probe, study, accepted, read_rows, findings, token_log=engine_log)
+    check_server_arms(probe, study, accepted, read_rows, findings)
     check_raw_references(probe, study, accepted, read_rows, findings)
     check_route(probe, study, accepted, read_rows, findings, tier=tier)
     for check in findings.checks:
@@ -800,14 +800,14 @@ def detect_tier0_source(
 
 
 def detect_epsilon_support(
-    probe: EngineProbe, seeded_arm: Arm, conditioning: Conditioning | None = None
+    probe: EngineProbe, seeded_arm: Arm, conditioning: Conditioning
 ) -> tuple[bool, str]:
     """Can ε arms run: is a bent ``qr_population_mean`` accepted on the seeded source?
 
     The engine has no ``qr_bias_epsilon`` hook (DEP-2); ε arms bend ``u`` by
     shifting the amplifier's reference mean (``models/envelope.bent_population_mean``)
-    by the standard error of the study's own draw (its size and, in a study
-    with ``conditioning``, the pinned standard deviation of a byte).
+    by the standard error of the study's own draw (its size and the pinned
+    standard deviation of a byte).
     """
     eps = EPSILON_LEVELS[0]
     mean = bent_population_mean(eps, conditioning)

@@ -64,14 +64,12 @@ from qr_llm_evals.cards.design_schema import (
 from qr_llm_evals.cards.endpoint_meta import meta_for
 from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.cards.statistical_plan import (
-    COMPARISON_VERSION,
     PRIMARY_TESTS,
     REPLICATE_KINDS,
     SPECIAL_TESTS,
     Contrast,
     EndpointPlan,
     StatisticalPlan,
-    registers_comparison,
     replicate_groups,
 )
 from qr_llm_evals.cards.token_limits import token_limit
@@ -112,13 +110,7 @@ MarginSource = Literal["card_sesoi", "declared", "none"]
 Unreachable = Reason | Literal["below_n_floor", "control_cannot_fail", "no_replicates"]
 StepId = Literal["compare", "measure", "design", "instruments", "review"]
 
-#: Prose of a designed plan. The legacy wording describes pilot-derived margins
-#: and the three-seed claim rule, neither of which a designed study uses.
-MARGIN_RULE = (
-    "Fixed at registration: the card SESOI, or the declared margin where the card has none. "
-    "Never derived from pilot or full-run data."
-)
-MISSING_MARGIN_RULE = "No equivalence claim on an endpoint without a margin fixed at registration."
+#: Prose of a designed plan, beside the defaults of ``StatisticalPlan``.
 CLAIM_RULE = (
     "Each confirmatory hypothesis resolves by script to one verdict under decision matrix "
     "version 3."
@@ -890,7 +882,7 @@ def draft_hypotheses(
     if data.get("design") is None:
         return ()
     try:
-        contrasts = StatisticalPlan._legacy(_without_design(data), cards, symmetric=True).contrasts
+        contrasts = StatisticalPlan.base(_without_design(data), cards).contrasts
     except ValueError:
         return ()
     return _hypotheses(data, cards, contrasts)
@@ -946,11 +938,11 @@ def project(
     design = data.get("design")
     if design is None:
         raise ValueError("a plan can only be projected from a study with a design block")
-    legacy = plan_cls._legacy(_without_design(data), cards, symmetric=True)
+    base = plan_cls.base(_without_design(data), cards)
     refusals = _refusals(data, cards)
     if refusals:
         raise ValueError("; ".join(refusals))
-    hypotheses = _hypotheses(data, cards, legacy.contrasts)
+    hypotheses = _hypotheses(data, cards, base.contrasts)
     if not hypotheses:
         raise ValueError(
             "design has nothing to test: no (model, sampling) cell compares an available "
@@ -968,7 +960,7 @@ def project(
 
     resolved = {(h.card_id, h.endpoint): h for h in hypotheses}
     endpoints: list[EndpointPlan] = []
-    for endpoint in legacy.endpoints:
+    for endpoint in base.endpoints:
         hypothesis = resolved.get((endpoint.card_id, endpoint.endpoint))
         fields = endpoint.model_dump()
         if hypothesis is None:
@@ -991,11 +983,10 @@ def project(
 
     return plan_cls(
         config_hash=canonical_sha256(dict(data)),
-        cards_hash=legacy.cards_hash,
-        cards_json=legacy.cards_json,
+        cards_hash=base.cards_hash,
+        cards_json=base.cards_json,
         endpoints=tuple(endpoints),
-        contrasts=legacy.contrasts,
-        comparison_version=COMPARISON_VERSION,
+        contrasts=base.contrasts,
         design=PlanDesign(
             matrix_version=MATRIX_VERSION,
             claim=design["claim"],
@@ -1010,14 +1001,11 @@ def project(
         alpha=alpha,
         permutations=permutations,
         ci_level=round(1 - alpha, power.PRECISION),
-        pilot_quantile=None,
-        margin_rule=MARGIN_RULE,
-        missing_margin_rule=MISSING_MARGIN_RULE,
         source_family=SOURCE_FAMILY,
         supervised_family=SUPERVISED_FAMILY,
         claim_rule=CLAIM_RULE,
         stopping_rule=STOPPING_RULE,
-        supervised_exploratory=legacy.supervised_exploratory,
+        supervised_exploratory=base.supervised_exploratory,
     )
 
 
@@ -1134,7 +1122,6 @@ def problems(data: Mapping[str, Any], cards: Mapping[str, EvalCard]) -> list[Pro
     if not cells:
         add("compare.no_cell", comparison, "Tick at least one model and sampling preset.", "study")
     conditioning = data.get("conditioning")
-    symmetric = registers_comparison(data)
     for cell in cells:
         node = f"deck:{_lane(cell)}"
         baselines = _baselines(data, cell)
@@ -1144,7 +1131,7 @@ def problems(data: Mapping[str, Any], cards: Mapping[str, EvalCard]) -> list[Pro
         # Replicate arms are what the negative control checks. They are advised
         # and never demanded: a study without them runs, and a designed one
         # then says in its pre-registration what it cannot conclude.
-        if symmetric and not has_replicates(data, cell):
+        if not has_replicates(data, cell):
             add(
                 "compare.no_replicates",
                 "warning",
@@ -1161,9 +1148,7 @@ def problems(data: Mapping[str, Any], cards: Mapping[str, EvalCard]) -> list[Pro
                 f"{_cell_text(cell)} has one control seed. Its quantum arms are checked "
                 "against one another, and no two seeds of the control are: a difference that "
                 "comes from the seed could not be told from the source. Two control seeds are "
-                "recommended."
-                if symmetric
-                else "Each comparison needs at least 2 control seeds.",
+                "recommended.",
                 node,
             )
         paths = {
@@ -1254,14 +1239,11 @@ def problems(data: Mapping[str, Any], cards: Mapping[str, EvalCard]) -> list[Pro
 
     design = data.get("design")
     if design is None:
-        # A study with a conditioning block is planned under the symmetric rule,
-        # so it is not on the Study 1 plan as that plan always was.
         add(
-            "design.legacy_plan",
+            "design.estimates_only",
             "warning",
-            "This draft uses the built-in plan, which resolves no hypothesis to a verdict."
-            if symmetric
-            else "This draft uses the fixed Study 1 plan.",
+            "This draft registers no hypothesis: its results are estimates with intervals, "
+            "and no verdict is reached.",
             "family",
         )
         return out
@@ -1499,7 +1481,7 @@ PROBLEM_CODES: tuple[str, ...] = (
     "compare.in_engine_control",
     "measure.no_eval",
     "measure.out_of_bounds",
-    "design.legacy_plan",
+    "design.estimates_only",
     "design.no_outcome",
     "design.not_eligible",
     "design.equivalence_needs_control",

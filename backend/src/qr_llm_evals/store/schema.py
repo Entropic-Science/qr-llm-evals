@@ -747,6 +747,7 @@ class PublicRun(_Record):
             "halts",
             "checks_version",
             "schedule_version",
+            "compat",
             "sittings",
             "interrupted_at",
             "engine_preemptions",
@@ -799,6 +800,15 @@ class PublicRun(_Record):
             "had ended before the next began; a run of version 1 is not resumed under 2. "
             "Empty for a run started before the schedule; such a run keeps the order of its "
             "plan when resumed."
+        ),
+    )
+    compat: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "The run's compatibility key (cards/compat.py): the versions of the sampler, the "
+            "entropy server, the token log, the checks and the schedule, a hash of the "
+            "envelopes and one hash per eval card. Written when the run starts. Two runs are "
+            "comparable when their keys are equal."
         ),
     )
     sittings: list[AwareDatetime] = Field(

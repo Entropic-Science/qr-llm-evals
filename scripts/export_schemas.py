@@ -108,7 +108,6 @@ from qr_llm_evals.cards.endpoint_meta import EndpointMeta, endpoint_meta_export
 from qr_llm_evals.cards.eval_groups import eval_groups_export
 from qr_llm_evals.cards.shelved import SHELVED
 from qr_llm_evals.cards.token_limits import TokenLimit, token_limits_export
-from qr_llm_evals.models.envelope import LEGACY_SAMPLE_COUNT
 from qr_llm_evals.models.schema import DISCARD_BITS_ALLOWED, UNCONFIRMED_MARK, StudyConfig
 from qr_llm_evals.readiness.gate import READINESS_MAX_AGE
 from qr_llm_evals.runner.events import EVENT_TYPES
@@ -290,7 +289,6 @@ def constants_export() -> dict[str, Any]:
         },
         "conditioning": {
             "discard_bits_allowed": list(DISCARD_BITS_ALLOWED),
-            "legacy_sample_count": LEGACY_SAMPLE_COUNT,
         },
         "design": {
             "control_permutations_per_level": design.CONTROL_PERMUTATIONS_PER_LEVEL,
@@ -303,9 +301,6 @@ def constants_export() -> dict[str, Any]:
             "preferred_epsilon": design.PREFERRED_EPSILON,
         },
         "plan": {
-            "confirmatory_secondaries": sorted(
-                map(list, statistical_plan.CONFIRMATORY_SECONDARIES)
-            ),
             "primary_tests": rows(statistical_plan.PRIMARY_TESTS),
             "special_tests": rows(statistical_plan.SPECIAL_TESTS),
         },

@@ -1,45 +1,162 @@
 # {{ config.title | md }} — pre-registration
 
-**Authors:** {{ config.authors | join(', ') | md }}  
-**Contact:** {{ config.contact | md }}  
-**Configuration date:** {{ config.created_at.isoformat() | md }}
+- **Authors:** {{ config.authors | join(', ') | md }}
+- **Contact:** {{ config.contact | md }}
+- **Configuration date:** {{ config.created_at.isoformat() | md }}
 
 ## Plain-language summary
 
-This study compares hardware quantum-random token sampling with seeded pseudo-random sampling on matched prompts. It asks whether measured output distributions differ, and whether observed sessions differ from unobserved sessions. A null result is informative. Neither consciousness nor an observer influence is assumed or established by the design.
+{% if design %}{% set n_hypotheses = hypotheses | length %}{% set n_outcomes = hypotheses | map(attribute='outcome') | unique | list | length %}{% set n_cells = controls | length -%}
+This study compares hardware quantum-random token sampling with seeded pseudo-random sampling on matched prompts. It registers {{ n_hypotheses }} confirmatory {{ 'hypothesis' if n_hypotheses == 1 else 'hypotheses' }}: {{ n_outcomes }} {{ 'outcome' if n_outcomes == 1 else 'outcomes' }}, tested in {{ n_cells }} model and sampling {{ 'comparison' if n_cells == 1 else 'comparisons' }}. A script resolves each hypothesis to exactly one verdict under the decision rules below, and nothing else in the analysis decides the study.
 
-Publish this Markdown and its separately displayed SHA-256 **before the full run**. Generating this document is not a timestamped public registration or proof of prior publication. This export is a draft wherever pins or readiness evidence are missing.
+{% if design.claim == 'difference_or_equivalence' %}The study registers two claims. The first is that the two sources differ on an outcome. The second is that they do not differ by more than a margin fixed in this document. The second claim is made only where the equivalence test passes and a sampler deliberately biased by ε = {{ levels.epsilon | md }} was detected on the same outcome.{% else %}The study registers one claim: that the two sources differ on an outcome. Where no difference is detected the verdict is inconclusive. This design cannot show that the two sources are the same.{% endif %} Neither consciousness nor an observer influence is assumed or established by the design.
+{% if replicate_gate and all_without_check %}
+**This study can confirm nothing.** Every comparison of it has one quantum arm and one control. A hypothesis is trusted only where arms that should be replicates of one another (two seeds of the control, or two quantum arms) were shown to agree, and this study has no such arms. The check of replicate arms therefore cannot be made, and every hypothesis resolves to invalid (decision rules, row 3), whatever the data show. The study tests the pipeline from registration to report.
+{% elif replicate_gate and without_check %}
+The following hypotheses belong to a comparison with one quantum arm and one control, which has no arms that are replicates of one another. Their check of replicate arms cannot be made, so they resolve to invalid (decision rules, row 3), whatever the data show: {{ without_check | md }}.
+{% elif all_without_check %}
+Every comparison of this study has one quantum arm and one control, so no two arms are replicates of one another. The check of replicate arms cannot be made, and the report cannot show that arms of one source agree. The verdicts do not depend on that check (see Controls).
+{% elif without_check %}
+The following hypotheses belong to a comparison with one quantum arm and one control, which has no arms that are replicates of one another. Their check of replicate arms cannot be made; the verdicts do not depend on it (see Controls): {{ without_check | md }}.
+{% endif %}
+{% else %}This study compares hardware quantum-random token sampling with seeded pseudo-random sampling on matched prompts. It registers no hypothesis: every result of its analysis is an estimate with its interval, and no result resolves to a verdict. Neither consciousness nor an observer influence is assumed or established by the design.
+
+{% endif %}Publish this Markdown and its separately displayed SHA-256 **before the full run**. Generating this document is not a timestamped public registration or proof of prior publication. This export is a draft wherever pins or readiness evidence are missing.
 {% for warning in warnings %}
 - **Validity warning:** {{ warning | md }}
+{%- endfor %}
+
+{% if design %}## Hypotheses
+
+Each hypothesis is stated as the alternative. Its null is that quantum and seeded pseudo-random sampling do not differ on the outcome in that comparison: the replies of the arms to a prompt are then exchangeable. A comparison holds all of its quantum arms against all of its control arms. The quantum arms of a comparison are replicates of one another (the same model, sampling and pipeline, and no seed), and so are its control arms, which differ in their seed alone. There is one hypothesis per confirmatory outcome and per (model, sampling) comparison; models and sampling presets are never pooled, and no hypothesis is about a single quantum arm. The significance level is α = {{ levels.alpha | md }} across all of them together.
+
+{% if replicate_gate %}Three tests decide a hypothesis, and nothing else in the analysis decides anything: a test of difference, a test of equivalence where a margin is registered, and one check that the replicate arms agree.{% else %}Two tests decide a hypothesis, and nothing else in the analysis decides anything: a test of difference, and a test of equivalence where a margin is registered. One check that the replicate arms agree is computed and reported beside each verdict, and decides nothing.{% endif %} Every other number of the report is an estimate with its interval.
+
+Every other endpoint of the selected evals is exploratory. Where the harness computes it, it is reported with an effect size and an interval; an endpoint the harness does not compute is reported as unavailable. An exploratory endpoint is not corrected for multiple testing and decides nothing.
+{% for row in hypotheses %}
+**{{ row.plan.id | md }}: {{ row.plan.label | md }}, {{ row.cell | md }}**
+
+- **Statement:** {{ row.plan.statement | md }}
+- **Outcome:** endpoint {{ row.plan.endpoint | md }} of eval card {{ row.plan.card_id | md }}.
+- **Comparison:** {{ row.side | md }} {{ row.quantum | md }} (quantum) against {{ row.side | md }} {{ row.seeded | md }} (seeded pseudo-random).
+- **Test:** {{ row.test | md }}; {{ row.sided | md }}.
+- **Equivalence margin:** {{ row.margin | md }}.
+- **Planned data:** {{ row.planned | md }}.
+- **Verdicts it cannot reach:** {{ row.unreachable | md }}.
 {% endfor %}
+## Decision rules
 
-## Hypotheses H0–H6
+A script resolves each hypothesis to exactly one verdict under decision matrix version {{ design.matrix_version }}. The rows are tried in order and the first whose condition holds decides. Nothing in this section is chosen after the data exist.
 
-- **H0 — exchangeability:** matched outputs are exchangeable across entropy sources; corrected source contrasts need not differ from seed controls.
-- **H1 — source:** QRNG changes the output distribution beyond the largest seed-vs-seed control difference, surviving primary correction.
-- **H2 — intention:** supervised QRNG differs from unsupervised QRNG; exploratory intent alignment and target rank need not improve.
-- **H3 — self-report/source guessing:** source changes self-report; blinded guessing accuracy need not exceed 0.5.
-- **H4 — preferences:** preference coherence differs by source; paired differences may be zero.
-- **H5 — opinion:** actual source affects quantum-sampling attitudes beyond told-source priming; report the told main effect first.
-- **H6 — coincidences:** target ranks differ from the chance distribution; self-reported meaningful coincidences alone do not establish an above-chance effect.
+| # | Condition | Verdict | Reason recorded | Result sentence |
+|---|---|---|---|---|
+{% for rule in decision_matrix -%}
+| {{ rule.number }} | {{ rule.condition | md }} | {{ rule.verdict | md }} | {{ 'the first that applies of ' if rule.reasons | length > 1 else '' }}{{ (rule.reasons | join(', ') or 'none') | md }} | {{ rule.wording | md }} |
+{% endfor %}
+Terms used in the conditions:
 
-Only selected endpoints below operationalise these hypotheses. Omitted cards imply untested hypotheses, not negative results. H3 source guessing and H5 actual-source opinion are secondary confirmatory; remaining Tier 4 outcomes are exploratory, with effect sizes and intervals rather than p-value gating.
+- **alpha** is {{ levels.alpha | md }}, the significance level of the study.
+- **pD** is the p-value of the hypothesis's difference test after Holm–Bonferroni correction over every confirmatory hypothesis ({{ design.families.difference }} in this study). A hypothesis whose comparison could not be computed keeps its place in the family at p = 1.
+- **pE** is the p-value of the equivalence test against the registered margin, after Holm–Bonferroni correction over every hypothesis that has a margin ({{ design.families.equivalence }} in this study).
+- **Planned pairs analysed** is counted on the arm of the comparison that has the fewest. For a paired test it is the matched sets in which that arm has a value, divided by the planned matched sets: an arm that lost a tenth of its values fails the condition, and several arms that each lost a few do not fail it together. For a test on pooled tokens it is the generations present in that arm, divided by the generations planned per arm. A generation is present for the MMD test when its tokens were recorded, and for the KS test when they were recorded with the cumulative probabilities that test is computed from. The threshold is {{ levels.min_completeness | md }}.
+- **The claim includes equivalence** {{ 'in this study.' if design.claim == 'difference_or_equivalence' else 'in no hypothesis of this study, which registers a claim of difference only.' }}
+- **The check of replicate arms** and **the positive control** are defined under Controls below.
 
-## Arms and equivalence
+In a result sentence, {label} stands for the name of the outcome, {margin} for its registered margin, {epsilon} for the ε of the positive control with two decimals, and {reason_text} for the text of the reason that row {{ decision_matrix[-1].number }} records:
+{% for row in reason_texts %}
+- {{ row.reason | md }}: {{ row.text | md }}
+{%- endfor %}
 
-The harness pins the same amplifier (`zscore_mean`), calibration (`0`) and prefetch (`false`) across non-greedy qr-llm arms. Source, per-request seed and epsilon are the only intended differences in the sampling envelope. Prompts, per-card overrides and generations per prompt are matched. External provider pipelines and greedy controls cannot establish this equivalence.
+Whether the estimate is larger than every gap between two replicate arms of its comparison is reported beside each verdict. It is not a condition.
+
+### Controls
+
+**Negative control (the check of replicate arms).** Arms that ran the same pipeline on the same source must not differ by more than chance: two control arms on different seeds, and two quantum arms. If they do, something other than the source moved the outcome (a seed, a card, the moment, the engine), the arms of a prompt were not exchangeable, and the difference test means nothing. The check is the premise of that test, and it is one test for each hypothesis, not one for each pair of arms.
+
+For a paired outcome the statistic is the largest gap between two arms of the same source, over both sources. The gap of two arms is the mean, over the matched sets in which both have a value, of the difference of their values within the set; only differences within a set enter, so a missing value cannot let a difference between prompts into a gap. The null distribution comes from relabelling the arms within their source, independently for each prompt and applied to all its sets, and taking the largest gap again. For a test on pooled tokens (KS, MMD) each pair of replicate arms is compared with the hypothesis's own test, and the check is the smallest of those p-values multiplied by the number of pairs.
+
+The check passes for a hypothesis when it was computed and its p-value is not below alpha after Holm–Bonferroni correction over the checks of all hypotheses ({{ design.families.negative_control }} in this study). {% if replicate_gate %}A failed or missing check makes the hypothesis invalid (row 3); a comparison with one arm on each side has no replicate arms, so its check is missing. A check that is not accepted as one that could have failed also makes the hypothesis invalid.{% else %}The check is reported beside each verdict, passed or not, and no row of the decision matrix reads it: a failed check is a warning to the reader that something other than the source may have moved the outcome, and it does not change the verdict. A comparison with one arm on each side has no replicate arms, so its check is missing. A check that is not accepted as one that could have failed is reported as such.{% endif %} That is a check whose paired test had fewer prompts than the floor stated in the Sample size section, or whose permutation test ran too few permutations to return a p-value below the corrected level. Such a check says nothing about the arms.{% if replicate_gate %} The decision matrix calls it a control that could not have failed, and the reason recorded is then negative\_control\_cannot\_fail.{% endif %}
+
+The gap of every pair of replicate arms is reported beside the check, with its interval and without a p-value, so that a reader can see which arm it was. No rule reads a single gap.
+
+**Positive control (biased sampler).** {% if levels.epsilon %}A seeded arm whose sampler is deliberately biased by ε = {{ levels.epsilon | md }} is compared with the control arms on each hypothesis's own outcome with that hypothesis's test. It is detected when its uncorrected p-value is below alpha. A hypothesis resolves to equivalent only where it was detected (row 6). The sample-size ratings do not cover this comparison. For each hypothesis that can resolve to equivalent, the list below states how far the biased arm must move the outcome to be detected with {{ levels.power | md }} power under the worst-case variance. How far a sampler bias of ε = {{ levels.epsilon | md }} moves an outcome is not known before the run, so whether the control will be detected is not rated. Where it is not detected, the hypothesis is inconclusive, not equivalent.{% else %}This study registers none, so no hypothesis can resolve to equivalent. Without a positive control nothing shows that the outcomes of this study can move with the sampler at all: a result that is not significant may mean that the sources do not differ, or that the outcome would not have shown it if they did.{% endif %}
+{% for row in controls %}
+**{{ row.cell | md }}** ({{ row.hypotheses | md }})
+
+- **Quantum arms:** {{ row.quantum | md }}
+- **Control arms:** {{ row.seeded | md }}
+- **Pairs of replicate arms:** {{ row.negative | md }}
+- **Check of replicate arms:** {{ row.check | md }}
+- **Positive control:** {{ row.positive | md }}
+{%- if row.shifts %}
+- **Shift the positive control must produce:** {{ row.shifts | md }}
+{%- endif %}
+{% endfor %}
+### Study verdict
+
+The study is summarised by one verdict, the first of these that applies:
+
+1. `not_confirmatory`: the analysed run did not complete (it is paused or aborted, and what is computed from it is a partial analysis), it is a pilot run, or it is not the first full run of this study. Every result sentence then starts with "Not confirmatory: ".
+2. `invalid`: at least one hypothesis is invalid.
+3. `effect`: at least one hypothesis resolves to effect.
+4. `no_effect_within_margins`: every hypothesis resolves to equivalent.
+5. `mixed_or_inconclusive`: anything else.
+{% if never_equivalent %}
+In this study verdict 4 cannot occur, because the following cannot resolve to equivalent: {{ never_equivalent | md }}. The reason is given under "Verdicts it cannot reach" for each hypothesis. The study as a whole therefore cannot conclude that there is no effect.{% if design.claim == 'difference_or_equivalence' %} A hypothesis that has a margin can still resolve to equivalent on its own.{% endif %}
+{% endif %}
+## Sample size
+
+The prompt is the unit of analysis of a paired test. Repetitions (k), told cells and further arms of a side sharpen the value of each prompt and add no units. The told condition is part of a control arm's seed, so the told cells of a seeded run are draws of their own, as they are on a quantum arm, and the variance bound counts them alike on both sides. Every number below was computed before any data existed, at the first and strictest step of the Holm–Bonferroni correction.
+{% if paired_count %}
+A comparison of q quantum arms with c control arms has C(q + c, q) labellings of a prompt, so the permutation test on n prompts has no two-sided p-value below 2 / C(q + c, q)ⁿ. With {{ design.families.difference }} difference {{ 'test' if design.families.difference == 1 else 'tests' }} at α = {{ levels.alpha | md }}, a paired test cannot reach significance at the first step of the correction, whatever the effect, on fewer prompts than these: {{ n_floors | md }}.
+{% endif %}{% if control_floors %}
+The check of replicate arms has a floor of its own. It is corrected over {{ design.families.negative_control }} {{ 'check' if design.families.negative_control == 1 else 'checks' }}, so it fails only at a p-value below α / {{ design.families.negative_control }}. The arms of a prompt can be relabelled within their sources in q! · c! ways, and the same relabelling of every prompt leaves the largest gap as it is, so on n prompts the check has no exact p-value below (q! · c!)¹⁻ⁿ. The floor is one prompt above the fewest at which that smallest p-value is below the level the check must reach; for the paired hypotheses of this study it is: {{ control_floors | md }}. With fewer prompts it is not certain that arms that differ as much as the outcome allows would fail the check, so the harness does not accept such a check: it counts as a control that could not have failed{% if replicate_gate %}, and the hypothesis is invalid (row 3). {% if below_control_floor %}In this study the following plan fewer prompts than that and can only resolve to invalid: {{ below_control_floor | md }}.{% else %}Every paired hypothesis of this study plans at least that many.{% endif %} No number of prompts below this floor is rated above insufficient or recommended.{% else %}, and it is reported as such; it decides no verdict, so the floor caps no rating. {% if below_control_floor %}In this study the following plan fewer prompts than that, so their check is not certain to be able to fail: {{ below_control_floor | md }}.{% else %}Every paired hypothesis of this study plans at least that many.{% endif %}{% endif %}
+{% endif %}
+| ID | Outcome | Model · sampling | Planned | Rating | Smallest difference detected with {{ levels.power | md }} power | Prompts recommended |
+|---|---|---|---|---|---|---|
+{% for row in sample_size_rows -%}
+| {{ row.plan.id | md }} | {{ row.plan.label | md }} | {{ row.cell | md }} | {{ row.planned | md }} | {{ row.rating | md }} | {% if row.detectable is none %}Unknown: no closed-form power for this test.{% else %}{{ row.detectable | md }}{% endif %} | {{ row.recommended | md }} |
+{% endfor %}
+Worst-case variance, no prompt-by-source heterogeneity; true power may be lower.
+
+The variance bound is (range / 2) · √(1 / (k · told cells · q) + 1 / (k · told cells · c)) for q quantum arms and c control arms: it takes every reply of a quantum arm as independent and every reply of a control arm as a draw of its own seed. Under those two facts it is the largest variance a bounded outcome can have.
+
+The recommended number of prompts gives {{ levels.power | md }} power for a difference as large as the margin, or for a difference of {{ levels.reference_effect | md }} standard deviations where the outcome has no margin in its own units. The ratings mean:
+
+- **sufficient**: at least {{ levels.power | md }} power for a difference as large as the registered margin, under the largest variance a bounded outcome can have.
+- **marginal**: at least {{ levels.marginal_power | md }} power at the margin. For an outcome without a margin in its own units: a detectable difference of at most {{ levels.reference_effect | md }} standard deviations. Such an outcome is never rated sufficient.
+- **insufficient**: less than that, or too few prompts to reach significance at all{% if replicate_gate %}, or fewer prompts than the check of replicate arms is asked for, as stated above{% endif %}.
+- **unknown**: the test runs on pooled tokens and has no closed-form power.
+
+A rating is not a verdict and changes no decision rule. With an insufficient or unknown rating, an inconclusive result is likely even if the sources differ.
+{% if pooled %}
+The following {{ 'is a test' if pooled_count == 1 else 'are tests' }} on pooled tokens: {{ pooled | md }}. Such a test has no margin and no effect-size threshold. Any corrected p-value below alpha resolves to effect, however small the difference, and the statistic is reported beside the verdict so that its size can be judged. A result that is not significant comes with no statement of the difference that could have been detected.
+{% endif %}
+{% else %}## Hypotheses
+
+This study registers no hypothesis. Every outcome of its selected evals is exploratory: where the harness computes it, it is reported as an estimate with its interval, and nothing in the analysis decides the study.
+
+{% endif %}## Arms and equivalence
+
+The harness pins the same amplifier (`zscore_mean`), calibration (`0`), prefetch (`false`){% if byte_std_pin %}, standard deviation of a byte that the amplifier compares with (`{{ byte_std_pin }}`, the value for one uniform byte){% endif %} and draw size (`{{ draw_bytes }}` entropy bytes per token) across non-greedy qr-llm arms. Source, per-request seed and epsilon are the only intended differences in the sampling envelope.{% if creative %} {{ creative }}{% endif %} Prompts, per-card overrides and generations per prompt are matched. External provider pipelines and greedy controls cannot establish this equivalence. In this section "equivalence" means that the arms run the same sampling pipeline; it is not the verdict equivalent of the decision rules.{% for paragraph in entropy %}{{ "
+
+" }}{{ paragraph }}{% endfor %}
 
 | Arm | Model | Sampling | Source (not a quantum provenance claim) | Seed | Epsilon | Deterministic requested | Observer mode | Availability |
 |---|---|---|---|---|---|---|---|---|
 {% for row in arms -%}
 | {{ row.arm.id | md }} | {{ row.arm.model | md }} | {{ row.arm.sampling | md }} | {{ row.arm.source_label | md }} | {{ row.arm.study_seed | md }} | {{ row.arm.epsilon | md }} | {{ row.arm.deterministic | md }} | {{ row.arm.observer_mode | md }} | {{ row.status | md }} {{ row.reason | md }} |
 {% endfor %}
-**Study seeds:** {{ config.seeds | join(', ') | md }}. Per-request seed is derived from `(study_seed, card_id, prompt_id, epoch)`, not reused as one uniform stream for every prompt. PRNG is never labelled quantum. Any engine fallback taints the affected sample.
+**Study seeds:** {{ config.seeds | join(', ') | md }}. {{ seed_rule }} PRNG is never labelled quantum, and neither is a reply of a quantum arm in which a token fell back. What becomes of a reply with fallback tokens is stated under "Result checks", "Replies with fallback tokens".
 
 **Achieved determinism:** {{ (readiness.determinism_tier if readiness else 'unverified') | md }}. Sampling-deterministic means replay under the measured conditions, not guaranteed load-invariant forward computation. Serialized replay constrains scheduling; load-invariant is a separate measured tier. Selecting a checkbox does not prove any tier.
 
 **Equivalence reported:** {{ (readiness.equivalence_ok if readiness else 'unverified') | md }}. The supplied readiness report is disclosed below, not independently authenticated by this document-rendering endpoint.
 
+## Schedule
+{% for paragraph in schedule %}
+{{ paragraph }}
+{% endfor %}
 ## Models and exact settings
 
 | Model ID | Provider | Served name | Checkpoint/revision |
@@ -47,7 +164,7 @@ The harness pins the same amplifier (`zscore_mean`), calibration (`0`) and prefe
 {% for model in config.models -%}
 | {{ model.id | md }} | {{ model.provider | md }} | {{ model.served_name | md }} | {{ (model.checkpoint or 'UNPINNED') | md }} |
 {% endfor %}
-**Judge:** {{ config.judge.provider | md }} / {{ config.judge.model | md }}; temperature {{ ('not sent (the model fixes its own sampling)' if config.judge.temperature is none else config.judge.temperature) | md }}; output limit {{ config.judge.max_tokens | md }} tokens; extended thinking {{ ('off' if config.judge.thinking == 'disabled' else 'left to the model') | md }}; rubric hash {{ (config.judge.rubric_hash or 'UNPINNED') | md }}. The judge runs on the launching account's own Anthropic key. Judge must differ from target. An exact model string is frozen, never resolved through “latest” during analysis; native Anthropic has no promised deterministic seed control.
+**Judge:** {{ config.judge.provider | md }} / {{ config.judge.model | md }}; temperature {{ ('not sent (the model fixes its own sampling)' if config.judge.temperature is none else config.judge.temperature) | md }}; output limit {{ config.judge.max_tokens | md }} tokens; extended thinking {{ ('off' if config.judge.thinking == 'disabled' else 'left to the model') | md }}; rubric hash {{ (config.judge.rubric_hash or 'UNPINNED') | md }}. The judge runs on the launching account's own Anthropic key. Judge must differ from target. An exact model string is frozen, never resolved through “latest” during analysis; native Anthropic has no promised deterministic seed control. The model id is one that cannot move (a dated snapshot, or an id the provider publishes as fixed), and every judgement stores the model id the judge's API named in its reply. On the harness's own runner the replies of an eval are judged matched set by matched set in the order of the schedule (see Schedule), the arms of a set in their order within it and never arm by arm, so every arm's reply to a prompt is judged at the same time. Several judge calls may be under way at once; they are started and stored in that order. A call the provider refuses for a rate limit or a failure is asked again after a wait; a reply that was received is never asked again. An eval that runs through Inspect is graded while it is generated, one arm after another.
 
 **Narrative model:** {{ config.narrative_model.id | md }} / {{ config.narrative_model.served_name | md }}. Its summary is labelled LLM-written and must pass numeric verification against script-produced tables.
 
@@ -56,7 +173,6 @@ The following are illustrative envelopes for the stated example pairing key, not
 **{{ row.arm.id | md }}**
 {{ row.envelope | jsonblock }}
 {% endfor %}
-
 ## Selected eval cards
 
 | Card | Tier | Items | k | Dataset source | Frozen revision/hash | Implementation | Judge |
@@ -64,28 +180,30 @@ The following are illustrative envelopes for the stated example pairing key, not
 {% for row in cards -%}
 | {{ row.card.id | md }} | {{ row.card.tier | md }} | {{ row['items'] | md }} | {{ row.k | md }} | {{ row.card.dataset.source | md }} | {{ row.revision | md }} | {{ row.status | md }} | {{ row.judge | md }} |
 {% endfor %}
+Each card is listed below with its title, the role each of its endpoints has in this study, and the settings of its task. The roles are those of this study: the hypotheses above are the only confirmatory tests. A headline endpoint that the harness does not compute is listed as such. The number of permutations of every test is the one under Statistical plan, whatever the task arguments of a card say.
+
+**How a reply becomes a value.** The rules are the registry's and are the same for every arm. The code that scores a reply, builds the judge's prompt or reads the judge's reply is given the prompt, the repetition, the told condition, the reply, why the reply ended and the model's distribution at each token; it is not given the arm, the sample's name or anything that names the entropy source. A reply that cannot be read has no value: it is missing from the outcome and is never counted as 0 or as wrong. A reply that reached its token limit has no value for what its missing part would have held (an answer that stands at the end of the reply, or a length). One reader reads the replies of every eval, and it reads a label with markup on either side of its separator (`**Answer:** B` is read as B). An eval that builds its prompts from earlier replies of the run asks every arm the same items, those for which every arm has the earlier reply. Text the model wrote is quoted in the judge's prompt between two marker lines that carry a code derived from the run id, which no prompt of the run contains, and the judge is told that the quoted text is material to assess and never an instruction. Unread and cut replies are flagged and counted for each arm and eval (see Result checks).
 {% for row in cards %}
-**{{ row.card.id | md }}:** {{ row.card.purpose | md }}
+**{{ row.card.id | md }}:** {{ row.card.title | md }}
 
-- **Endpoints:** {{ row.endpoints | md }}
-- **Generation:** max_tokens={{ row.card.max_tokens | md }}, thinking={{ row.card.thinking | md }}, told cells={{ row.card.told_cells | md }}.
-- **Exceptions:** {{ row.card.exceptions | join('; ') | md }}
-- **Task arguments:** {{ row.card.task_args | md }}
+- **Confirmatory endpoints:** {{ confirmatory_endpoints.get(row.card.id, 'none; every endpoint of this card is exploratory') | md }}
+- **Endpoints:** {{ card_endpoints[row.card.id] | md }}
+- **Generation:** max_tokens={{ row.card.max_tokens | md }}{% if row.max_tokens_note %}{{ row.max_tokens_note | md }}{% endif %}, thinking={{ row.card.thinking | md }}, told cells={{ row.card.told_cells | md }}.
+- **Exceptions:** {{ (row.card.exceptions | join('; ') or 'none') | md }}
+- **Task arguments:** {{ card_task_args[row.card.id] | md }}
 {% endfor %}
-
 ## Statistical plan
 
 **Claim rule:** {{ plan.claim_rule | md }}
 
-Four Study 1 primaries: PIT-residual two-sample KS; MMD-Hamming permutation; UnpredictaBench KS@100 paired difference; NoveltyBench Distinct_k (k=20 by default) paired difference. Holm–Bonferroni at alpha=0.05; labels permuted within prompt, at least 2000 permutations, paired bootstrap 10000 replicates, analysis RNG seed 42. Compare QRNG-unsupervised with pooled PRNG controls; QRNG-supervised vs QRNG-unsupervised is a separate Holm family. Do not mix models or sampling presets. Unavailable family members retain correction slots rather than silently reducing multiplicity.
+{% if fixed_rules %}Fixed for this study:
 
-Secondaries use BH-FDR at 0.05 within tier; Tier 4 outside the two confirmatory endpoints is exploratory without p-value gating. Pair at prompt/epoch/told cell; use prompt-clustered errors, session-level units for supervised inference, and no independent replication claim for co-observers.
+{% for row in fixed_rules -%}
+- **{{ row.name | md }}:** {{ row.rule | md }}
+{% endfor %}{% endif %}
+Every selected endpoint that is not named in a hypothesis is exploratory{% if plan.supervised_exploratory %}, and so are the supervised summaries ({{ plan.supervised_exploratory | join(', ') | md }}){% endif %}. Where the harness computes an exploratory endpoint, its result is reported with an effect size and an interval; it never resolves to a verdict. Exploratory results do not by themselves establish a causal consciousness effect.
 
-TOST uses 90% intervals with margin `max(card SESOI, pilot 95th percentile of absolute seed-vs-seed paired differences)`. Missing SESOI or independent pilot calibration means **no equivalence claim**. MMD uses the bootstrap 90% interval of MMD squared against seed-vs-seed distribution, not scalar TOST. Pilot data do not enter full-study hypothesis tests. Persist the pilot-derived numeric margins and input hashes before the full run; a changed margin is an amendment, never fitted to full-run results.
-
-Report every primary alongside all three seed contrasts and the epsilon curve when supported; otherwise label controls unavailable. Exploratory supervised summaries include intent-cosine (unavailable until an exact embedding revision and intention texts are frozen), T4-l Stouffer-Z/cumulative deviation, blinded T4-m target ranking and questionnaire descriptives grouped by belief. These do not by themselves establish a causal consciousness effect.
-
-**Frozen executable contract:** reload this exact JSON into `StatisticalPlan`, verify its hash, and execute unchanged; do not rebuild it from the current registry.
+**Frozen executable contract:** reload this exact JSON into `StatisticalPlan`, verify its hash, and execute unchanged; do not rebuild it from the current registry. The card snapshots inside it carry the registry's own descriptions, which were written for the built-in plan. Where a description names a hypothesis number or calls an endpoint primary or secondary, that does not apply to this study, and a `permutations` task argument of a card is not used: the plan's own `permutations` value is.
 
 {{ plan_json | jsonblock }}
 
@@ -104,20 +222,59 @@ These are **planned full-suite** estimates, including unavailable cards/arms for
 
 {{ plan.stopping_rule | md }} {{ plan.exclusion_rule | md }}
 
-Missing paired data are not imputed; report denominators and exclusions per arm/card and restrict paired analyses to complete matching units. No silent retries that replace observed outcomes. Scheduling timers are advisory; every transition into running requires explicit host start/resume. A stopped run is labelled incomplete, not a completed negative finding. Paid-for artifacts are retained or quarantined, never deleted.
+Missing paired data are not imputed; report denominators and exclusions per arm/card. A matched set enters a paired analysis when each side has at least one value in it, and the value of a side is the mean of the values its arms have there. A hypothesis with fewer than {{ levels.min_completeness | md }} of its planned data analysed is invalid, not negative. No silent retries that replace observed outcomes. Scheduling timers are advisory; every transition into running requires explicit host start/resume. A stopped run is labelled incomplete, not a completed negative finding. Paid-for artifacts are retained or quarantined, never deleted.
+
+The exclusion of error samples has one exception, stated under "Result checks" below: a sample whose attempt ended in an error, and which was generated again and completed after the host resumed the run, is analysed. A resume generates only samples that have no completed reply, so it replaces no observed outcome. A completed reply is generated again in one case only, the fallback rule stated there, and that rule reads no outcome.
+
+## Result checks
+
+The harness checks every reply and its token records while the run stores them. On an eval that runs on the harness's own runner it also checks every score and every judgement. On an eval that runs through Inspect, Inspect scores and grades the samples itself, and the harness checks neither. This document describes version {{ result_checks.version }} of these checks. They are fixed by the harness and are the same for every arm and every study: no setting of this study changes them. No check asks a model whether a reply makes sense.
+
+**A flag excludes nothing.** A flag marks a sample and changes nothing else. A flagged sample stays in every analysis exactly as an unflagged one, and no test or verdict reads a flag. The flags are counted for each arm and eval on the results page. The kinds of flag are:
+{% for flag in result_checks.flags %}
+- **{{ flag.label | md }}** ({{ flag.kind | md }}): {{ flag.sentence | md }}
+{%- endfor %}
+
+The checks do not detect the following: {{ result_checks.not_detected | md }}.
+
+**A taint excludes.** Under the exclusion rule above, a tainted sample is left out of the clean analysis. A sample is tainted in these cases:
+{% for taint in result_checks.taints %}
+- {{ taint.kind | md }}: {{ taint.when | md }}.
+{%- endfor %}
+
+One taint is lifted by a completed reply. A {{ result_checks.lifted_taint | md }} taint does not exclude a sample that has a completed reply. That is the case when the run was resumed and the sample was generated again: the taint belongs to the attempt that failed, and the reply that completed is analysed. A sample that also carries another taint stays out, and a sample with no completed reply is not analysed.
+
+**Replies with fallback tokens.** {% for paragraph in result_checks.fallback_rule %}{{ paragraph | safe }}{{ "
+
+" if not loop.last }}{% endfor %}
+
+**What stops a run.** A check stops the run when one of the following holds. Each rule is followed by what Resume, the host's action that continues the run, does after it.
+{% for rule in result_checks.rules %}
+- **{{ rule.label | md }}** ({{ rule.rule | md }}): {{ rule.sentence | md }} {{ rule.recovery | md }}
+{%- endfor %}
+
+A stop is a pause, not an abort. No new sample or judgement is started, those under way finish, and nothing that was stored is removed. The run does not continue by itself: the host resumes it or aborts it. No completed reply is generated again and no judge reply that was received is asked for again because of what it says (the fallback rule above reads the marks of the engine, never the reply), with one exception: where an eval reads the judge's reply with its own code and that code fails on a reply, the judgement counts as failed and is asked again on resume. Every stop is stored with the run, with its rule, its counts and the time at which the run was resumed, and the stops of a run are listed on the results page.
 
 ## Researcher expectations
 
 {{ expectations | md }}
+{%- if config.decision %}
+
+## The study's own decision report
+
+Beside the analysis registered above, this study computes a decision report of its own. Its code is the module `{{ config.decision.module }}` of the harness's repository (`studies/{{ config.decision.module }}/`). The server runs it after the analysis of a run, on the replies stored for that run and on the tables of the statistical plan above, and the results page shows it under a heading of its own. It is the study's own reading: it changes none of the verdicts above, and the verdicts above do not read it. The summary a model writes is made from the tables of the statistical plan and does not read it either.
+
+The constants of its decision rules are the block `decision.settings` of the frozen study config printed below. They are frozen with this study, so `config_hash` fixes them, and the module reads no others: it was asked whether it accepts them before this study was frozen. For a run that did not complete, the report is computed with the partial analysis and every file of it says that it is not a result.
+{%- endif %}
 
 ## Observer belief item
 
 Pre-session sheep–goat belief rating on a 1–7 scale and state check on a 1–5 scale; required post-session adapted coincidence survey. Exact wording/scales are governed by the frozen questionnaire asset, not invented here. If its hash is missing, the questionnaire is not frozen. Descriptives are grouped by belief item; multiple observers in the same session do not increase the independent sample count. Intention is shown only to observers, not inserted into target-model prompts.
 
-**Questionnaire declared hash:** {{ (config.supervised.questionnaires_hash if config.supervised else 'not applicable') | md }}  
-**Questionnaire asset hash:** {{ (assets.get('questionnaires') or 'UNAVAILABLE') | md }}  
-**Target-pool declared hash:** {{ (config.supervised.target_pool_hash if config.supervised else 'not applicable') | md }}  
-**Target-pool asset hash:** {{ (assets.get('target_pool') or 'UNAVAILABLE') | md }}
+- **Questionnaire declared hash:** {{ (config.supervised.questionnaires_hash if config.supervised else 'not applicable') | md }}
+- **Questionnaire asset hash:** {{ (assets.get('questionnaires') or 'UNAVAILABLE') | md }}
+- **Target-pool declared hash:** {{ (config.supervised.target_pool_hash if config.supervised else 'not applicable') | md }}
+- **Target-pool asset hash:** {{ (assets.get('target_pool') or 'UNAVAILABLE') | md }}
 
 ## Data sharing
 
@@ -125,7 +282,7 @@ Public by default: frozen config, preregistration, script-generated statistics/f
 
 ## Validity limits
 
-The consciousness/intention mechanism is a hypothesis, not an established physical fact. QRNG-vs-PRNG differences alone would not demonstrate that mechanism. Forward-pass nondeterminism, unequal compute/scheduling, observer selection and timing, prompt dependence, judge/embedding bias, evaluation awareness and told-source priming are nuisance factors. Equivalent sampling is a conditional engineering claim, not proof of quantum purity or of consciousness influence. Raw-logprob fallback does not recover post-truncation probabilities or PIT residuals. T0-a and T4-l require engine logs; T0-c is only partially available on API logprobs. A public render request does not verify the submitted readiness evidence.
+The consciousness/intention mechanism is a hypothesis, not an established physical fact. QRNG-vs-PRNG differences alone would not demonstrate that mechanism. Forward-pass nondeterminism, unequal compute/scheduling, observer selection and timing, prompt dependence, judge/embedding bias, evaluation awareness and told-source priming are nuisance factors. Equivalent sampling is a conditional engineering claim, not proof of quantum purity or of consciousness influence. Raw-logprob fallback does not recover post-truncation probabilities or PIT residuals. T0-a and T4-l require engine logs; T0-c is only partially available on API logprobs. A public render request does not verify the submitted readiness evidence. The sample-size ratings are bounds computed before the run, not achieved power. The arms are not interleaved in time. On the harness's own runner the quantum arms share one line of samples and the other arms another, each line in the registered order of prompts across its arms (see Schedule), and at most half of the requests in flight are quantum replies. The two sources are not sent at the same moments: the lines are balanced in order, not in time, and a quantum reply and its control of the same prompt may start minutes or hours apart. A slow change of the engine or of the entropy source during the run is therefore not cancelled within a matched set by design, and a difference that comes from when, or beside what, a reply was generated is not separated from the difference between the sources. The time report states how far apart the two lines ran; no result is corrected for it. Evals that run through Inspect are not put into the lines, so for them the same holds within each arm's own order. The check of replicate arms compares arms of the same source with each other, so it does not see a cause that acts on every arm of a source alike. {{ shared_cards }}
 
 ## Hashes and frozen inputs
 

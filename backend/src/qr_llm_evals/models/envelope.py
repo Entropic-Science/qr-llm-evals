@@ -16,16 +16,13 @@ Invariants enforced here (AGENTS.md invariant 1):
   the QRNG arm and the seeded arm could sample through different pipelines,
   and a token could draw another number of bytes than the study states. The
   draw size belongs to the study (:func:`sample_count`): the block's
-  ``draw_bytes`` (25,600 by default), and 10,000 for a study without the block.
-* **A study with a conditioning block pins the byte's standard deviation**
+  ``draw_bytes`` (25,600 by default).
+* **Every arm pins the byte's standard deviation**
   (``qr_population_std``, :data:`UNIFORM_BYTE_STD`), the value of one uniform
   byte. The engine's default was 0.39% too small until December 2026, and a
   default can change again: the pin makes the amplifier the registered one on
-  any engine. A study without the block sends no such key and keeps its bytes
-  (:func:`byte_std`).
-* **The sampling pins belong to the study too** (:func:`sampling_pins`):
-  ``creative`` carries the top-p guard (:data:`CREATIVE_GUARD`) only in a study
-  without the block; a study with the block samples ``creative`` without a cut.
+  any engine.
+* **``creative`` is sampled without a top-p cut** (:func:`sampling_pins`).
 * **Arms differ only in the entropy keys** (:data:`EQUIVALENCE_KEYS`);
   :func:`equivalence_violations` is what the readiness check asserts.
 * **Conditioning belongs to the study, and every arm says its mode.** A
@@ -34,8 +31,7 @@ Invariants enforced here (AGENTS.md invariant 1):
   and is not put on the raw path (``entropy: raw``); a seeded or system PRNG
   is made inside the engine and is never conditioned. A server-drawn arm on
   the raw path of a study with the block sends ``qr_conditioning_mode: "raw"``
-  with its reference (and the card pin on a quantum arm). Every other arm, and
-  every arm of a study without the block, sends ``qr_conditioning_mode:
+  with its reference (and the card pin on a quantum arm). Every other arm sends ``qr_conditioning_mode:
   "raw"`` alone, which means the ideal byte, so the engine's process default
   never decides the mode. These keys are therefore entropy keys.
 * **Biased (epsilon) arms bend the numbers, nothing else.** The engine has no
@@ -77,15 +73,6 @@ from qr_llm_evals.models.seeds import derive_seed
 
 # ── constants copied from sibling repositories (kept in lockstep) ────────────
 
-#: The creative lane's former top-p guard, now the guard of a study without a
-#: conditioning block only (:func:`sampling_pins`), which keeps its bytes
-#: (AGENTS.md invariant 9). It was added (qr-llm-api ``CREATIVE_GUARD``, owui's
-#: creative envelope) because raw quantum draws were skewed and landed on
-#: far-tail tokens; with uniform conditioned numbers that reason is gone and
-#: the cut removes real choices, so qr-llm-api and owui dropped theirs and a
-#: study with the block sends no ``qr_top_p`` on ``creative``.
-CREATIVE_GUARD: Final[dict[str, float]] = {"qr_top_p": 0.95}
-
 #: SOURCE: qr-llm-api ``src/qr_llm_api/lanes.py`` ``DETERMINISTIC_ENVELOPE`` —
 #: the seeded control envelope owui's compare proxy composes on top of the
 #: ``deterministic_prng`` preset (``qr_seed`` is added per request).
@@ -105,67 +92,49 @@ POPULATION_MEAN: Final[float] = 127.5
 #: qr-sampler's, so the pin equals the engine's default and a raw arm with a
 #: server reference, which may not move the baseline, still accepts it.
 UNIFORM_BYTE_STD: Final[float] = 73.90027063549903
-#: ``255 / sqrt(12)``, the standard deviation of a continuous uniform on
-#: [0, 255]: qr-sampler's default until December 2026, and so what every study
-#: without a conditioning block was sampled with. Such a study sends no
-#: standard deviation; the harness bends its epsilon arm with this value, as it
-#: always did. It is 0.39% too small for a byte.
-LEGACY_BYTE_STD: Final[float] = 73.61215932167728
-#: Bytes drawn per token by a study without a conditioning block (it keeps its
-#: bytes, AGENTS.md invariant 9).
-LEGACY_SAMPLE_COUNT: Final[int] = 10_000
 #: SOURCE: qr-sampler ``sample_count`` default: the standard draw of a study
 #: with the block, 800 AES blocks at the default discard (spec 4).
 STANDARD_SAMPLE_COUNT: Final[int] = STANDARD_DRAW_BYTES
 
 
-def sample_count(conditioning: Conditioning | None) -> int:
+def sample_count(conditioning: Conditioning) -> int:
     """Bytes the amplifier draws per token in a study with this conditioning."""
-    return LEGACY_SAMPLE_COUNT if conditioning is None else conditioning.draw_bytes
+    return conditioning.draw_bytes
 
 
-def byte_std(conditioning: Conditioning | None) -> float:
-    """The standard deviation of one byte the amplifier of such a study compares with.
-
-    :data:`UNIFORM_BYTE_STD` for a study with a conditioning block, which pins
-    it; :data:`LEGACY_BYTE_STD` for a study without the block, which sends none.
-    """
-    return LEGACY_BYTE_STD if conditioning is None else UNIFORM_BYTE_STD
-
-
-def sample_mean_se(conditioning: Conditioning | None) -> float:
+def sample_mean_se(conditioning: Conditioning) -> float:
     """Standard error of one token's byte mean in a study with this conditioning.
 
-    ``byte_std / sqrt(sample_count)``, both the study's own.
+    ``UNIFORM_BYTE_STD / sqrt(sample_count)``.
     """
-    return byte_std(conditioning) / math.sqrt(sample_count(conditioning))
+    return UNIFORM_BYTE_STD / math.sqrt(sample_count(conditioning))
 
 
 def envelope_se(envelope: Mapping[str, Any]) -> float:
     """The standard error the amplifier has under ``envelope``, read from its pins.
 
-    The inverse of what :func:`build_envelope` wrote: an envelope without
-    ``qr_population_std`` is a study's without a conditioning block.
+    The inverse of what :func:`build_envelope` wrote.
     """
-    std = float(envelope.get("qr_population_std", LEGACY_BYTE_STD))
+    std = float(envelope["qr_population_std"])
     return std / math.sqrt(int(envelope["qr_sample_count"]))
 
 
-def amplifier_pins(conditioning: Conditioning | None) -> dict[str, Any]:
+def amplifier_pins(conditioning: Conditioning) -> dict[str, Any]:
     """D-7: the amplifier triple and the study's draw size, pinned on every qr-llm arm.
 
     Including the QRNG arm, so all arms share one pipeline up to the source
     and :func:`bent_population_mean` bends by the standard error the engine
-    really has. A study with a conditioning block also pins the byte's
-    standard deviation (:data:`UNIFORM_BYTE_STD`).
+    really has. It also pins the byte's standard deviation
+    (:data:`UNIFORM_BYTE_STD`).
     """
-    pins = {**DETERMINISTIC_ENVELOPE, "qr_sample_count": sample_count(conditioning)}
-    if conditioning is not None:
-        pins["qr_population_std"] = UNIFORM_BYTE_STD
-    return pins
+    return {
+        **DETERMINISTIC_ENVELOPE,
+        "qr_sample_count": sample_count(conditioning),
+        "qr_population_std": UNIFORM_BYTE_STD,
+    }
 
 
-def bent_population_mean(epsilon: float, conditioning: Conditioning | None) -> float:
+def bent_population_mean(epsilon: float, conditioning: Conditioning) -> float:
     """Reference mean that turns every ``u = Φ(z)`` into ``Φ(z + epsilon)`` in such a study.
 
     The amplifier computes ``z = (M − μ0) / SE``; lowering ``μ0`` by
@@ -221,9 +190,7 @@ RETIRED_QR_KEYS: Final[frozenset[str]] = frozenset(
 
 # ── the sampling / source tables (spec §2.2) ─────────────────────────────────
 
-#: Sampling → (qr_preset, extra pins) of a study with a conditioning block.
-#: Greedy has no preset (it bypasses the plugin). A study without the block adds
-#: :data:`CREATIVE_GUARD` to ``creative`` (:func:`sampling_pins`).
+#: Sampling → (qr_preset, extra pins). Greedy has no preset (it bypasses the plugin).
 SAMPLING_TABLE: Final[dict[Sampling, tuple[str | None, dict[str, Any]]]] = {
     "creative": ("creative_sampling", {}),
     "t1_minp": ("normal_t1", {"qr_min_p_base": 0.10}),
@@ -270,16 +237,15 @@ EQUIVALENCE_KEYS: Final[frozenset[str]] = frozenset(
 )
 
 
-def on_raw_path(arm: Arm, conditioning: Conditioning | None) -> bool:
+def on_raw_path(arm: Arm, conditioning: Conditioning) -> bool:
     """Whether ``arm`` draws raw bytes from the entropy server in a study with the block."""
     return (
-        conditioning is not None
-        and arm.source in CONDITIONED_SOURCES
+        arm.source in CONDITIONED_SOURCES
         and (conditioning.mode == "raw" or arm.entropy == "raw")
     )
 
 
-def conditioning_xargs(arm: Arm, conditioning: Conditioning | None) -> dict[str, Any]:
+def conditioning_xargs(arm: Arm, conditioning: Conditioning) -> dict[str, Any]:
     """The conditioning keys of ``arm`` under the study's conditioning (spec 3.6).
 
     * a server-drawn arm on the conditioned path: ``qr_conditioning_mode:
@@ -287,12 +253,11 @@ def conditioning_xargs(arm: Arm, conditioning: Conditioning | None) -> dict[str,
     * a server-drawn arm on the raw path of a study that has the block:
       ``qr_conditioning_mode: raw``, ``qr_reference`` and, on a quantum arm of
       a study that pins a card, ``qr_entropy_card``;
-    * every other case (a study without the block, a seeded or system
-      source): ``qr_conditioning_mode: raw`` alone, which means the ideal byte.
+    * every other arm (a seeded or system source): ``qr_conditioning_mode: raw`` alone, which means the ideal byte.
 
     The mode is always sent, so no process default of the engine decides it.
     """
-    if conditioning is None or arm.source not in CONDITIONED_SOURCES:
+    if arm.source not in CONDITIONED_SOURCES:
         return {"qr_conditioning_mode": "raw"}
     if not on_raw_path(arm, conditioning):
         return {
@@ -309,18 +274,9 @@ def conditioning_xargs(arm: Arm, conditioning: Conditioning | None) -> dict[str,
     return out
 
 
-def sampling_pins(
-    sampling: Sampling, conditioning: Conditioning | None
-) -> tuple[str | None, dict[str, Any]]:
-    """``(qr_preset, extra pins)`` of ``sampling`` in a study with this conditioning.
-
-    Like the draw size (:func:`sample_count`), the creative guard follows the
-    study: a study without the block keeps ``qr_top_p: 0.95`` on ``creative``
-    and its bytes; a study with the block sends no ``qr_top_p``.
-    """
+def sampling_pins(sampling: Sampling) -> tuple[str | None, dict[str, Any]]:
+    """``(qr_preset, extra pins)`` of ``sampling``."""
     preset, pins = SAMPLING_TABLE[sampling]
-    if sampling == "creative" and conditioning is None:
-        return preset, {**pins, **CREATIVE_GUARD}
     return preset, dict(pins)
 
 
@@ -333,10 +289,8 @@ GREEDY_QRNG_REASON: Final[str] = "greedy consults no randomness"
 TOP_LOGPROBS: Final[int] = DEFAULT_TOP_LOGPROBS
 
 #: Closest OpenAI-surface approximation of each sampling mode for external
-#: providers, in a study with a conditioning block. ``creative`` cannot be
-#: reproduced outside qr-sampler (HVH drift is engine-side); its provider form
-#: is a fixed T=1, and a study without the block adds the same far-tail guard
-#: as on the engine (:func:`provider_sampling`).
+#: providers. ``creative`` cannot be reproduced outside qr-sampler (HVH drift is
+#: engine-side); its provider form is a fixed T=1.
 PROVIDER_SAMPLING: Final[dict[Sampling, dict[str, float]]] = {
     "creative": {"temperature": 1.0},
     "t1_minp": {"temperature": 1.0, "min_p": 0.10},
@@ -344,16 +298,9 @@ PROVIDER_SAMPLING: Final[dict[Sampling, dict[str, float]]] = {
 }
 
 
-def provider_sampling(sampling: Sampling, conditioning: Conditioning | None) -> dict[str, float]:
-    """The provider form of ``sampling`` in a study with this conditioning.
-
-    ``creative`` is ``temperature 1.0`` with ``top_p 0.95`` in a study without
-    the block, and ``temperature 1.0`` alone in a study with it.
-    """
-    out = dict(PROVIDER_SAMPLING[sampling])
-    if sampling == "creative" and conditioning is None:
-        out["top_p"] = CREATIVE_GUARD["qr_top_p"]
-    return out
+def provider_sampling(sampling: Sampling) -> dict[str, float]:
+    """The provider form of ``sampling``."""
+    return dict(PROVIDER_SAMPLING[sampling])
 
 
 class EnvelopeError(ValueError):
@@ -413,21 +360,19 @@ def validate_overrides(overrides: Mapping[str, Any] | None) -> dict[str, Any]:
     return out
 
 
-def request_seed(
-    arm: Arm, ctx: SampleContext, conditioning: Conditioning | None = None
-) -> int | None:
+def request_seed(arm: Arm, ctx: SampleContext) -> int | None:
     """The derived per-request seed for seeded arms, else ``None`` (D-6).
 
-    In a study with a ``conditioning`` block the told condition of the sample
-    is part of the key, so the told cells of a prompt are separate draws on a
-    seeded arm as they are on the quantum arm (``models/seeds.py``). A sample
-    without a told condition, and every sample of a study without the block,
-    keeps the key of four fields.
+    The told condition of the sample is part of the key, so the told cells of a
+    prompt are separate draws on a seeded arm as they are on the quantum arm
+    (``models/seeds.py``). A sample without a told condition keeps the key of
+    four fields.
     """
     if arm.study_seed is None:
         return None
-    told = ctx.told_condition if conditioning is not None else None
-    return derive_seed(arm.study_seed, ctx.card_id, ctx.prompt_id, ctx.epoch, told or None)
+    return derive_seed(
+        arm.study_seed, ctx.card_id, ctx.prompt_id, ctx.epoch, ctx.told_condition or None
+    )
 
 
 def build_envelope(
@@ -435,7 +380,7 @@ def build_envelope(
     ctx: SampleContext,
     overrides: Mapping[str, Any] | None = None,
     *,
-    conditioning: Conditioning | None = None,
+    conditioning: Conditioning,
 ) -> dict[str, Any]:
     """The ``vllm_xargs`` dict for one generation on a qr-llm target.
 
@@ -451,7 +396,7 @@ def build_envelope(
         raise EnvelopeError(f"arm {arm.id!r}: {GREEDY_QRNG_REASON}")
     extra = validate_overrides(overrides)
 
-    preset, pins = sampling_pins(arm.sampling, conditioning)
+    preset, pins = sampling_pins(arm.sampling)
     if arm.sampling == "greedy":
         # qr_bypass hands sampling to vLLM's native sampler; qr-sampler refuses
         # a seed alongside bypass, and no entropy is drawn, so nothing else is sent.
@@ -460,7 +405,7 @@ def build_envelope(
     envelope: dict[str, Any] = {"qr_entropy_source_type": SOURCE_TYPES[arm.source]}
     envelope["qr_preset"] = preset
     envelope.update(pins)
-    seed = request_seed(arm, ctx, conditioning)
+    seed = request_seed(arm, ctx)
     if seed is not None:
         envelope["qr_seed"] = seed
     envelope.update(amplifier_pins(conditioning))
@@ -573,13 +518,12 @@ def _provider_sampling(
     ctx: SampleContext,
     profile: ProviderProfile,
     top_logprobs: int = TOP_LOGPROBS,
-    conditioning: Conditioning | None = None,
 ) -> dict[str, Any]:
     body: dict[str, Any] = {}
-    for key, value in provider_sampling(arm.sampling, conditioning).items():
+    for key, value in provider_sampling(arm.sampling).items():
         if profile.accepts(key):
             body[key] = value
-    seed = request_seed(arm, ctx, conditioning)
+    seed = request_seed(arm, ctx)
     if seed is not None and profile.accepts("seed"):
         body["seed"] = seed
     if profile.wants_logprobs:
@@ -601,7 +545,7 @@ def build_request_body(
     profile: ProviderProfile | None = None,
     top_logprobs: int = TOP_LOGPROBS,
     token_log: bool = False,
-    conditioning: Conditioning | None = None,
+    conditioning: Conditioning,
     request_class: str = "research",
     request_id: str | None = None,
 ) -> dict[str, Any]:
@@ -667,17 +611,14 @@ def build_request_body(
             f"arm {arm.id!r}: source {arm.source!r} needs the pinned qr-llm target, "
             f"not provider {model.provider!r}"
         )
-    body.update(_provider_sampling(arm, ctx, profile or UNKNOWN_PROFILE, depth, conditioning))
+    body.update(_provider_sampling(arm, ctx, profile or UNKNOWN_PROFILE, depth))
     return body
 
 
 __all__ = [
-    "CREATIVE_GUARD",
     "DETERMINISTIC_ENVELOPE",
     "EQUIVALENCE_KEYS",
     "GREEDY_QRNG_REASON",
-    "LEGACY_BYTE_STD",
-    "LEGACY_SAMPLE_COUNT",
     "MAX_TOP_LOGPROBS",
     "POPULATION_MEAN",
     "PROVIDER_SAMPLING",
@@ -697,7 +638,6 @@ __all__ = [
     "bent_population_mean",
     "build_envelope",
     "build_request_body",
-    "byte_std",
     "check_top_logprobs",
     "conditioning_xargs",
     "envelope_hash",

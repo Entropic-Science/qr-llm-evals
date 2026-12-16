@@ -54,7 +54,6 @@ COLUMN_KINDS: dict[str, Kind] = {
     "p_post": "float",
     "rank_post": "int",
     "n_candidates": "int",
-    "entropy_post": "float",
     "entropy_raw_top20": "float",
     "temperature": "float",
     "min_p": "float",

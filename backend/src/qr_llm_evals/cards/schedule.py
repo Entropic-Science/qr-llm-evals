@@ -63,10 +63,6 @@ prefix names the order, which is the same in both:
   most two replies of quantum arms were in flight, each on a card of its own.
 * **2**: the two lines, as described above.
 
-A run that recorded version 1 is not resumed under version 2: its replies so
-far were sent by the earlier rule, and its pre-registration states that rule
-(:func:`version_refusal`). It is started again as a new run.
-
 Layer 0, standard library only.
 """
 
@@ -193,16 +189,6 @@ def line_streams(quantum_arms: int, other_arms: int, max_inflight: int) -> dict[
     }
 
 
-def version_refusal(recorded: int) -> str:
-    """Why a run that recorded schedule version ``recorded`` is not resumed, as a sentence."""
-    return (
-        f"This run started under version {recorded} of the schedule, and this harness sends "
-        f"replies under version {SCHEDULE_VERSION} (a quantum line and a pseudo-random line). "
-        "Its replies so far were sent by the earlier rule, which its pre-registration states, "
-        "so the rest cannot be sent under the same rule: start the study again as a new run."
-    )
-
-
 def inflight_problem(quantum_arms: int, other_arms: int, max_inflight: int) -> str | None:
     """Why ``max_inflight`` does not carry a run of these arms; else ``None``.
 
@@ -241,5 +227,4 @@ __all__ = [
     "schedule_key",
     "set_id",
     "set_rank",
-    "version_refusal",
 ]

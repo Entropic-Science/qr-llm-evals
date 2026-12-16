@@ -464,8 +464,7 @@ def _engine_record(
             None if row.get("entropy_is_fallback") is None else bool(row["entropy_is_fallback"])
         ),
         # Optional: a log written before qr-sampler reported it has no key, and
-        # the record then has no value (it is never computed here). The log's
-        # only entropy: ``entropy_post`` is not filled from it or from anything.
+        # the record then has no value (it is never computed here).
         choice_entropy=_choice_entropy(row),
         **_server_fields(row),
     )
