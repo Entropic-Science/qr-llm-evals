@@ -100,8 +100,6 @@ def _next_attempt(orch: Orchestrator, job: SampleJob) -> int:
     or an earlier one: a resume does not give a sample more replies than
     the rule allows.
     """
-    if not orch.fallback_rule:
-        return 1
     with orch._set_aside_lock:
         done = orch._set_aside_counts(job.arm.id, job.card.id).get(job.sample_ref, 0)
     return min(done + 1, rc.REPLY_ATTEMPTS)
@@ -169,9 +167,7 @@ def _dispatch(
         if model.provider == "qr_server"
         else {}
     )
-    qr_seed = (
-        request_seed(arm, ctx, orch.study.conditioning) if model.provider == "qr_server" else None
-    )
+    qr_seed = request_seed(arm, ctx) if model.provider == "qr_server" else None
     is_qr = model.provider == "qr_server"
 
     orch._emit(
@@ -254,7 +250,7 @@ def _dispatch(
         finished,
         taints,
         completed=completed,
-        attempt=attempt if orch.fallback_rule else None,
+        attempt=attempt,
     )
     set_aside = fallback.verdict == "set_aside"
     provenance = Provenance.model_validate(

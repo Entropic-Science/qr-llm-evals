@@ -18,6 +18,7 @@ import SessionJson from "../../schema/Session.json";
 import ObserverJson from "../../schema/Observer.json";
 import QuestionnaireJson from "../../schema/Questionnaire.json";
 import HealthResponseJson from "../../schema/HealthResponse.json";
+import CompatViewJson from "../../schema/CompatView.json";
 import CardViewJson from "../../schema/CardView.json";
 import PreregRenderRequestJson from "../../schema/PreregRenderRequest.json";
 import PreregRenderResponseJson from "../../schema/PreregRenderResponse.json";
@@ -90,6 +91,7 @@ export const SessionSchema = z.fromJSONSchema(SessionJson as unknown as Schema) 
 export const ObserverSchema = z.fromJSONSchema(ObserverJson as unknown as Schema) as unknown as z.ZodType<T.Observer>;
 export const QuestionnaireSchema = z.fromJSONSchema(QuestionnaireJson as unknown as Schema) as unknown as z.ZodType<T.Questionnaire>;
 export const HealthResponseSchema = z.fromJSONSchema(HealthResponseJson as unknown as Schema) as unknown as z.ZodType<T.HealthResponse>;
+export const CompatViewSchema = z.fromJSONSchema(CompatViewJson as unknown as Schema) as unknown as z.ZodType<T.CompatView>;
 export const CardViewSchema = z.fromJSONSchema(CardViewJson as unknown as Schema) as unknown as z.ZodType<T.CardView>;
 export const PreregRenderRequestSchema = z.fromJSONSchema(PreregRenderRequestJson as unknown as Schema) as unknown as z.ZodType<T.PreregRenderRequest>;
 export const PreregRenderResponseSchema = z.fromJSONSchema(PreregRenderResponseJson as unknown as Schema) as unknown as z.ZodType<T.PreregRenderResponse>;
@@ -162,6 +164,7 @@ export const schemas = {
   Observer: ObserverSchema,
   Questionnaire: QuestionnaireSchema,
   HealthResponse: HealthResponseSchema,
+  CompatView: CompatViewSchema,
   CardView: CardViewSchema,
   PreregRenderRequest: PreregRenderRequestSchema,
   PreregRenderResponse: PreregRenderResponseSchema,

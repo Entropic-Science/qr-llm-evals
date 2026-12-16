@@ -477,11 +477,9 @@ T0C_ENDPOINTS: tuple[str, ...] = CARD_ENDPOINTS["tier0_logprob_endpoints"]
 def _selection_entropy(table: TokenTable) -> FloatArray:
     """Per row, the entropy of the distribution the token was drawn from (``NaN`` without one).
 
-    ``choice_entropy`` where the record has it, else the ``entropy_post`` of an
-    archived record: what ``records.selection_entropy`` gives for one record.
+    ``choice_entropy``: what ``records.selection_entropy`` gives for one record.
     """
-    choice = table.column("choice_entropy")
-    result: FloatArray = np.where(np.isnan(choice), table.column("entropy_post"), choice)
+    result: FloatArray = table.column("choice_entropy")
     return result
 
 
@@ -765,8 +763,7 @@ def stream_deviation_table(
     ``sessions_only`` leaves out the tokens that belong to no session. Without
     it they are reported as a session of their own, named ``None``: every
     second of the rest of the run, with no supervised second to compare, which
-    is a series as long as the run. A study without a design block keeps that
-    entry, because its tables are pinned (AGENTS.md invariant 9).
+    is a series as long as the run.
     """
     half_width = (
         1.96 if envelope_level is None else float(sp.norm.ppf(1 - (1 - envelope_level) / 2))

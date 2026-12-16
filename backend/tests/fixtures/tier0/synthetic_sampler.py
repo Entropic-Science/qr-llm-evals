@@ -84,7 +84,7 @@ def synthesize(
                         p_post=p,
                         rank_post=rank,
                         n_candidates=VOCAB,
-                        entropy_post=float(-(probs * np.log(probs)).sum()),
+                        choice_entropy=float(-(probs * np.log(probs)).sum()),
                         entropy_raw_top20=float(-(top * np.log(top)).sum()),
                         temperature=1.0,
                         min_p=0.0,

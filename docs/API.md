@@ -634,7 +634,7 @@ p-values, margin, completeness, negative and positive control, verdict,
 reason and sentence. Its `plan.json` carries the hypotheses under `design`.
 The endpoint tables of such a study have no `p_adjusted`, `significant`,
 `claim_supported` or `significant_at_05` fields; the verdicts live only in
-`decisions`. A study without the block has no `decisions` table, and
+`decisions`. A study without a design block has no `decisions` table, and
 requesting it is a `404`. The meaning of every field is in
 `docs/ANALYSIS_PLAN.md` ("Designed studies").
 

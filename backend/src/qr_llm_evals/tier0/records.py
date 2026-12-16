@@ -168,13 +168,10 @@ def choice_entropy_summary(
 def selection_entropy(record: Tier0Record) -> float | None:
     """Entropy in nats of the distribution the token was drawn from, after truncation.
 
-    ``choice_entropy`` where the record has it. An archived record written
-    before that field holds the same quantity as ``entropy_post``. ``None``
-    when the record has neither (the API path): nothing is computed here.
+    ``choice_entropy``; ``None`` when the record has none (the API path):
+    nothing is computed here.
     """
-    if record.choice_entropy is not None:
-        return record.choice_entropy
-    return record.entropy_post
+    return record.choice_entropy
 
 
 def records_from_rows(rows: Iterable[Mapping[str, Any]]) -> list[Tier0Record]:

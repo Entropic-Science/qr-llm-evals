@@ -44,6 +44,9 @@
     "HealthResponse": {
       "$ref": "#/$defs/HealthResponse"
     },
+    "CompatView": {
+      "$ref": "#/$defs/CompatView"
+    },
     "CardView": {
       "$ref": "#/$defs/CardView"
     },
@@ -227,6 +230,7 @@
     "Observer",
     "Questionnaire",
     "HealthResponse",
+    "CompatView",
     "CardView",
     "PreregRenderRequest",
     "PreregRenderResponse",
@@ -1640,6 +1644,40 @@
         "judgements"
       ],
       "title": "CellHealth",
+      "type": "object"
+    },
+    "CompatView": {
+      "additionalProperties": false,
+      "description": "Whether two runs are comparable (``GET /runs/{id}/compat``, ``cards/compat.py``).",
+      "properties": {
+        "run_id": {
+          "title": "Run Id",
+          "type": "string"
+        },
+        "other_run_id": {
+          "title": "Other Run Id",
+          "type": "string"
+        },
+        "comparable": {
+          "title": "Comparable",
+          "type": "boolean"
+        },
+        "differing": {
+          "description": "The keys of Run.compat on which the runs differ.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Differing",
+          "type": "array"
+        }
+      },
+      "required": [
+        "run_id",
+        "other_run_id",
+        "comparable",
+        "differing"
+      ],
+      "title": "CompatView",
       "type": "object"
     },
     "Components": {
@@ -5775,6 +5813,14 @@
           "description": "Version of the schedule (cards/schedule.py) the run started under. Every version generates the matched sets of an eval in the order fixed by the config and plan hashes. Under 2 the quantum arms share one line and the other arms another, each line in that order across its arms and on its own streams (at most half of the limit on requests in flight for the quantum line); under 1 the arms of a set were started together and a set had ended before the next began; a run of version 1 is not resumed under 2. Empty for a run started before the schedule; such a run keeps the order of its plan when resumed.",
           "title": "Schedule Version"
         },
+        "compat": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The run's compatibility key (cards/compat.py): the versions of the sampler, the entropy server, the token log, the checks and the schedule, a hash of the envelopes and one hash per eval card. Written when the run starts. Two runs are comparable when their keys are equal.",
+          "title": "Compat",
+          "type": "object"
+        },
         "sittings": {
           "description": "When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets whose replies were generated in more than one sitting. Empty for a run without a schedule_version.",
           "items": {
@@ -6554,6 +6600,14 @@
           "default": null,
           "description": "Version of the schedule (cards/schedule.py) the run started under. Every version generates the matched sets of an eval in the order fixed by the config and plan hashes. Under 2 the quantum arms share one line and the other arms another, each line in that order across its arms and on its own streams (at most half of the limit on requests in flight for the quantum line); under 1 the arms of a set were started together and a set had ended before the next began; a run of version 1 is not resumed under 2. Empty for a run started before the schedule; such a run keeps the order of its plan when resumed.",
           "title": "Schedule Version"
+        },
+        "compat": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The run's compatibility key (cards/compat.py): the versions of the sampler, the entropy server, the token log, the checks and the schedule, a hash of the envelopes and one hash per eval card. Written when the run starts. Two runs are comparable when their keys are equal.",
+          "title": "Compat",
+          "type": "object"
         },
         "sittings": {
           "description": "When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets whose replies were generated in more than one sitting. Empty for a run without a schedule_version.",
@@ -7637,21 +7691,14 @@
             }
           ],
           "default": null,
-          "description": "Set for a study with a design block; absent on a legacy plan."
+          "description": "Set for a study with a design block; a plan without one has estimates only."
         },
         "comparison_version": {
-          "anyOf": [
-            {
-              "const": 2,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Set for a study with a design or a conditioning block: every source contrast holds all the quantum arms of a comparison against all its controls and is tested by permuting the arm labels within a prompt. Absent on a plan of the built-in rule (one contrast for each quantum arm, sign flips by prompt).",
-          "title": "Comparison Version"
+          "const": 2,
+          "default": 2,
+          "description": "Every source contrast holds all the quantum arms of a comparison against all its controls and is tested by permuting the arm labels within a prompt.",
+          "title": "Comparison Version",
+          "type": "integer"
         },
         "alpha": {
           "default": 0.05,
@@ -7679,34 +7726,19 @@
           "type": "integer"
         },
         "ci_level": {
-          "default": 0.9,
+          "default": 0.95,
           "exclusiveMaximum": 1,
           "minimum": 0.9,
           "title": "Ci Level",
           "type": "number"
         },
-        "pilot_quantile": {
-          "anyOf": [
-            {
-              "maximum": 0.95,
-              "minimum": 0.95,
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": 0.95,
-          "description": "Legacy pilot-derived margins only; a designed plan fixes its margins.",
-          "title": "Pilot Quantile"
-        },
         "margin_rule": {
-          "default": "max(card SESOI, pilot 95th percentile of absolute seed-vs-seed paired differences)",
+          "default": "Fixed at registration: the card SESOI, or the declared margin where the card has none. Never derived from pilot or full-run data.",
           "title": "Margin Rule",
           "type": "string"
         },
         "missing_margin_rule": {
-          "default": "No equivalence claim without a frozen SESOI and independent pilot differences.",
+          "default": "No equivalence claim on an endpoint without a margin fixed at registration.",
           "title": "Missing Margin Rule",
           "type": "string"
         },
@@ -7731,7 +7763,7 @@
           "type": "string"
         },
         "claim_rule": {
-          "default": "Claim a QRNG effect only after Holm correction and if its magnitude exceeds the maximum of all three seed-vs-seed contrasts; missing controls preclude the claim.",
+          "default": "No hypothesis is registered: every result is an estimate with its interval, and no verdict is reached.",
           "title": "Claim Rule",
           "type": "string"
         },
@@ -7936,19 +7968,11 @@
             }
           ],
           "default": null,
-          "description": "Absent on studies from before the design block; never serialized as null."
+          "description": "The registered hypotheses. A study without one reports estimates only; never serialized as null."
         },
         "conditioning": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Conditioning"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Entropy conditioning of the arms that draw from the entropy server. Absent on studies from before the field (they ran on raw bytes); never serialized as null."
+          "$ref": "#/$defs/Conditioning",
+          "description": "Entropy conditioning of the arms that draw from the entropy server. A study file without the block gets the default (AES-128, 88 bits discarded)."
         },
         "decision": {
           "anyOf": [
@@ -8045,7 +8069,7 @@
     },
     "StudyDesign": {
       "additionalProperties": false,
-      "description": "What the study claims and tests, declared by the researcher before launch.\n\nWithout this block the analysis plan is the built-in one: the Study 1 plan,\nand in a study with a ``conditioning`` block that plan with all the quantum\narms of a comparison held against all its controls. With this block,\nthe plan is projected from these declarations: the confirmatory endpoints,\nthe significance level, whether the absence of an effect may be claimed, and\nthe biased-sampler level that has to be detected for that claim to stand.\nWhether an endpoint can carry a confirmatory test is a property of its card\nand is checked where the plan is built; this layer cannot see the cards.",
+      "description": "What the study claims and tests, declared by the researcher before launch.\n\nWithout this block the study registers no hypothesis: every endpoint is\nexploratory and reported as an estimate with its interval. With this block,\nthe plan is projected from these declarations: the confirmatory endpoints,\nthe significance level, whether the absence of an effect may be claimed, and\nthe biased-sampler level that has to be detected for that claim to stand.\nWhether an endpoint can carry a confirmatory test is a property of its card\nand is checked where the plan is built; this layer cannot see the cards.",
       "properties": {
         "version": {
           "const": 1,
@@ -8515,20 +8539,6 @@
           ],
           "default": null,
           "title": "N Candidates"
-        },
-        "entropy_post": {
-          "anyOf": [
-            {
-              "minimum": 0,
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Entropy after truncation, on archived records only; see choice_entropy.",
-          "title": "Entropy Post"
         },
         "entropy_raw_top20": {
           "minimum": 0,

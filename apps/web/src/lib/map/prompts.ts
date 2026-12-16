@@ -160,7 +160,7 @@ function unprefixed(statement: string, id: string): string {
  * What happens to a prompt of the eval `cardId`: which arms answer it and how often, what is read off the
  * answers, and which hypotheses that feeds. Read off the graph, so it says only what the map draws; of a study
  * without a design, whose plan the map does not draw, it adds what that plan does with the outcomes. A graph
- * that names no plan is read as one on the fixed Study 1 plan.
+ * that names no plan is read as one on the built-in plan.
  */
 export function promptLineage(graph: Pick<StudyGraph, "nodes"> & Partial<Pick<StudyGraph, "legacy" | "plan">>, cardId: string): PromptLineage {
   const card = graph.nodes.find((node) => node.id === `card:${cardId}`);
@@ -185,7 +185,7 @@ export function promptLineage(graph: Pick<StudyGraph, "nodes"> & Partial<Pick<St
       : []
   ));
   const legacy = graph.legacy === true;
-  const kind: BuiltInKind = graph.plan?.kind === "symmetric" ? "symmetric" : "fixed";
+  const kind: BuiltInKind = "estimates";
   const tier = ref?.tier ?? null;
   const uses = endpoints.flatMap((node) => (node.ref.type === "endpoint" ? [{ label: node.label, use: fixedPlanUse(cardId, node.ref.endpoint, tier) }] : []));
   return {

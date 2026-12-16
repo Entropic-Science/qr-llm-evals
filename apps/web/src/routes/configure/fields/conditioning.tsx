@@ -13,16 +13,14 @@ const count = (value: number) => value.toLocaleString("en-US");
 const UNUSED = "Not used for raw bytes.";
 /** What the page says of a raw study. It has no control: the mode of a raw study is written in its file. */
 export const RAW_STATEMENT = "This study runs on raw entropy: the quantum arm samples from the bytes exactly as the card measured them, compared with the reference the study names. Raw entropy is set in the study file only; this page makes AES-conditioned studies and has no setting for it.";
-export const RAW_ABSENT = "This study has no conditioning block: it is from before the setting, and it runs on raw bytes compared with a fair byte.";
 export const CONVERT_BUTTON = "Use AES-conditioned entropy";
 
 /**
  * The arms of the study that are on the raw path: every arm that draws from the entropy server in a raw study, and
  * the `entropy: raw` arms of an AES-conditioned one (`on_raw_path` of `models/envelope.py`). A study without the
- * block has no reference to show, so it lists none.
+ * block gets the default AES block, which has no raw arm.
  */
 export function rawArmIds(config: WizardStudyConfig): string[] {
-  if (config.conditioning === null || config.conditioning === undefined) return [];
   return config.arms.filter((arm) => pathOf(arm, config.conditioning) === "raw").map((arm) => arm.id);
 }
 
@@ -38,12 +36,11 @@ function toAes(config: WizardStudyConfig): WizardStudyConfig {
 
 /**
  * What the quantum arm is served, as a statement. The page makes AES-conditioned studies only and has no
- * control that sets raw: a raw study comes from a study file (or from before the setting, without the block).
+ * control that sets raw: a raw study comes from a study file.
  * It is shown as what it is and stays raw through every other edit; the one change offered is to AES.
  */
 export function ConditioningModeField({ config, updateConfig }: FieldProps) {
   const { mode, discard_bits } = resolveConditioning(config.conditioning);
-  const absent = config.conditioning === null || config.conditioning === undefined;
   if (mode === "aes128") {
     return <ReadOnlyField
       path="conditioning.mode"
@@ -54,7 +51,7 @@ export function ConditioningModeField({ config, updateConfig }: FieldProps) {
   }
   return <>
     <ReadOnlyField path="conditioning.mode" label="Entropy served to the quantum arm" value={modeLabel(config.conditioning)} />
-    <p className="validation-note" role="note">{RAW_STATEMENT}{absent ? ` ${RAW_ABSENT}` : ""}</p>
+    <p className="validation-note" role="note">{RAW_STATEMENT}</p>
     <div className="field">
       <button type="button" className="button button--secondary" onClick={() => updateConfig(toAes(config))}>{CONVERT_BUTTON}</button>
       <p className="field-note">This changes the study to AES-conditioned entropy. The page has no way back to raw.</p>

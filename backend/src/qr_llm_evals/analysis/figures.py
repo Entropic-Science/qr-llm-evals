@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from qr_llm_evals.cards.statistical_plan import PRIMARY_TESTS
+
 PALETTE = {
     "source": "#16a085",
     "seed_vs_seed": "#6b7280",
@@ -128,7 +130,10 @@ def write_figures(
     directory.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     for name, table in sorted(tables.items()):
-        if table.get("role") == "primary":
+        # The registered outcomes of a design, and the headline outcomes of a study
+        # without one (it registers none, and reports them as estimates).
+        headline = (table.get("card_id"), table.get("endpoint")) in PRIMARY_TESTS
+        if table.get("role") == "primary" or (table.get("role") == "exploratory" and headline):
             path = directory / f"{name}.svg"
             _primary_figure(table, path, stamp)
             written.append(path)

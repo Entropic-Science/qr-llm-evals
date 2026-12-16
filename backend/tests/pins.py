@@ -4,7 +4,8 @@ from __future__ import annotations
 
 #: Pinned vectors. If you changed the fixture or the canonicalisation on
 #: purpose, recompute with ``config_hash(StudyConfig.model_validate(fixture))``.
-STUDY1_CONFIG_HASH = "2d17abd8a998e06ffa95c3bba98d248a8b49f2cd886e03a270cdb55ee5d9c4e7"
+#: Moved in 5b-2: the fixture gained the default conditioning block (AES-128, 88).
+STUDY1_CONFIG_HASH = "b3e6de9d479ca05c470949f9f345549e2db3c0789c90364b120f2483e28553a9"
 
 
 #: The designed Study 1 template, written by ``scripts/gen_design_fixtures.py``.

@@ -1260,19 +1260,11 @@
             }
           ],
           "default": null,
-          "description": "Absent on studies from before the design block; never serialized as null."
+          "description": "The registered hypotheses. A study without one reports estimates only; never serialized as null."
         },
         "conditioning": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Conditioning"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Entropy conditioning of the arms that draw from the entropy server. Absent on studies from before the field (they ran on raw bytes); never serialized as null."
+          "$ref": "#/$defs/Conditioning",
+          "description": "Entropy conditioning of the arms that draw from the entropy server. A study file without the block gets the default (AES-128, 88 bits discarded)."
         },
         "decision": {
           "anyOf": [
@@ -1369,7 +1361,7 @@
     },
     "StudyDesign": {
       "additionalProperties": false,
-      "description": "What the study claims and tests, declared by the researcher before launch.\n\nWithout this block the analysis plan is the built-in one: the Study 1 plan,\nand in a study with a ``conditioning`` block that plan with all the quantum\narms of a comparison held against all its controls. With this block,\nthe plan is projected from these declarations: the confirmatory endpoints,\nthe significance level, whether the absence of an effect may be claimed, and\nthe biased-sampler level that has to be detected for that claim to stand.\nWhether an endpoint can carry a confirmatory test is a property of its card\nand is checked where the plan is built; this layer cannot see the cards.",
+      "description": "What the study claims and tests, declared by the researcher before launch.\n\nWithout this block the study registers no hypothesis: every endpoint is\nexploratory and reported as an estimate with its interval. With this block,\nthe plan is projected from these declarations: the confirmatory endpoints,\nthe significance level, whether the absence of an effect may be claimed, and\nthe biased-sampler level that has to be detected for that claim to stand.\nWhether an endpoint can carry a confirmatory test is a property of its card\nand is checked where the plan is built; this layer cannot see the cards.",
       "properties": {
         "version": {
           "const": 1,

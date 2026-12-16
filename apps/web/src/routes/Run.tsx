@@ -4,6 +4,7 @@ import { useEffect, useMemo, useReducer, useState } from "react";
 import { Link } from "wouter";
 import { OutputHealth, OutputHealthUnavailable } from "../components/results/OutputHealth";
 import { flagKindsOfEvent, haltFromEvent, openHalts, withHalt } from "../components/run/checks";
+import { CompatLine } from "../components/run/CompatLine";
 import { ControlBar } from "../components/run/ControlBar";
 import { KeyForm } from "../components/run/KeyForm";
 import { NoticeList } from "../components/run/NoticeList";
@@ -167,6 +168,7 @@ function RunRecord({ runId }: { runId: string }) {
     <ControlBar canControl={canControl} state={pausing ? "pausing" : run.state} busy={controlBusy} message={controlMessage} onAction={(action) => void control(action)} approvals={view.approvals} runId={runId} bearer={sessionToken} onApprovalChanged={refreshRecord} />
     {canControl && run.study_id && !run.withdrawn ? <WithdrawForm studyId={run.study_id} runId={runId} auth={auth} approval={approvalFor(view.approvals, "withdraw")} onWithdrawn={refreshRecord} /> : null}
     <StoredRecord run={run} />
+    <CompatLine runId={runId} />
     <ReadinessPanel readiness={readiness} tier0Source={run.tier0_source} determinismTier={run.determinism_tier} />
     <ProgressGrid progress={run.progress} sourceByArm={liveState?.sourceByArm} />
     {health.data ? <OutputHealth summary={health.data} variant="run" /> : <OutputHealthUnavailable variant="run" loading={health.isPending} message={health.error instanceof Error ? health.error.message : undefined} />}

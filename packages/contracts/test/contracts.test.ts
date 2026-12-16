@@ -251,6 +251,7 @@ describe("run-time records", () => {
       "Observer",
       "Questionnaire",
       "HealthResponse",
+      "CompatView",
       "CardView",
       "PreregRenderRequest",
       "PreregRenderResponse",

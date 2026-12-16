@@ -19,7 +19,14 @@ from qr_llm_evals.models.provenance import (
     provenance_fields,
     quantum_claim,
 )
-from qr_llm_evals.models.schema import SOURCE_LABELS, Arm, ModelRef, Source, SourceLabel
+from qr_llm_evals.models.schema import (
+    SOURCE_LABELS,
+    Arm,
+    Conditioning,
+    ModelRef,
+    Source,
+    SourceLabel,
+)
 from qr_llm_evals.store.schema import Provenance
 
 QR_LLM = ModelRef(
@@ -55,7 +62,7 @@ def _fields(source: str, **kw: Any) -> dict[str, Any]:
         pinned = False
     else:
         model = QR_LLM
-        envelope = build_envelope(arm, CTX)
+        envelope = build_envelope(arm, CTX, conditioning=Conditioning())
         pinned = True
     kw.setdefault("pipeline_pinned", pinned)
     return provenance_fields(arm, model, envelope, qr_seed=envelope.get("qr_seed"), **kw)
@@ -136,10 +143,15 @@ def test_negative_fallback_delta_rejected() -> None:
 def test_seeded_fields_carry_study_and_request_seed() -> None:
     prov = Provenance.model_validate(_fields("prng_seeded"))
     assert prov.study_seed == 7
-    assert prov.qr_seed == build_envelope(_arm("prng_seeded"), CTX)["qr_seed"]
+    assert (
+        prov.qr_seed
+        == build_envelope(_arm("prng_seeded"), CTX, conditioning=Conditioning())["qr_seed"]
+    )
     assert prov.preset == "creative_sampling"
     assert prov.epsilon is None
-    assert prov.envelope_hash == envelope_hash(build_envelope(_arm("prng_seeded"), CTX))
+    assert prov.envelope_hash == envelope_hash(
+        build_envelope(_arm("prng_seeded"), CTX, conditioning=Conditioning())
+    )
     assert prov.checkpoint == "ckpt@rev" and prov.served_name == "qr-llm"
 
 

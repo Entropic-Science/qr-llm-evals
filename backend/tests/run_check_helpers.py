@@ -179,6 +179,8 @@ def run_store(root: Path, config: StudyConfig, run_id: str = "run1") -> RunStore
             key_name="test",
             host_token_hash=H,
             config_hash=config_hash(config),
+            # Every study draws from the entropy server and reads the engine's token log.
+            tier0_source="engine_log",
         )
     )
 
@@ -231,13 +233,20 @@ def orchestrator(
         ctl.start()
     # One request at a time is these tests' default, so that requests, stored rows
     # and what the Breaker sees have one order. A real run is refused that limit.
-    runner_config = kwargs.pop("runner_config", None) or RunnerConfig(
-        priority=0,
-        vllm_origin="http://stub",
-        max_inflight=max_inflight,
-        repo_root=FIXTURES,
-        allow_shared_streams=True,
-    )
+    runner_config = kwargs.pop("runner_config", None)
+    if runner_config is None:
+        if getattr(engine, "token_log_dir", "absent") is None:
+            engine.token_log_dir = rs.run_dir.path.parent / "_engine_logs"
+        log_dir = getattr(engine, "token_log_dir", None)
+        runner_config = RunnerConfig(
+            priority=0,
+            vllm_origin="http://stub",
+            max_inflight=max_inflight,
+            repo_root=FIXTURES,
+            allow_shared_streams=True,
+            token_log_dir=None if log_dir is None else str(log_dir),
+            token_log_wait_s=0.0,
+        )
     return Orchestrator(
         config,
         cards,

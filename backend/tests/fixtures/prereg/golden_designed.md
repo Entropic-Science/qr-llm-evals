@@ -536,7 +536,7 @@ The consciousness/intention mechanism is a hypothesis, not an established physic
 - **config_hash:** 1eeebb84a3eb2e93e11b5c5b89f390923322e50314ab04851d47a9f96d80366d
 - **plan_hash:** 3b8a78f2edabbe3f9b7640191e2f42c0a7164a8a67b5c0ac4d44c90a7b9d753d
 - **cards_hash:** f07bebd4eb260ecaba76e7e2ddfdb40e2158cbff8c735f857fe9f5a875cd7d39
-- **template_hash:** 2e79b2a8b3832e75bd3cdd1fe9b8d605153a8749d4334a99066187986bb1ef58
+- **template_hash:** efbae0a6d34b03a1abf88e514977201672df462cc491094e35a610d99b6154bb
 - **prereg_hash:** displayed separately as SHA-256 of these exact UTF-8 LF Markdown bytes; intentionally not embedded in its own preimage.
 
 ### Frozen study config

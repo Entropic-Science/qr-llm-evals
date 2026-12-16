@@ -38,7 +38,7 @@ import sqlite3
 from collections.abc import Mapping
 from typing import Annotated
 
-from fastapi import APIRouter, Header
+from fastapi import APIRouter, Header, Query
 from starlette.concurrency import run_in_threadpool
 
 from qr_llm_evals.analysis import study_module
@@ -66,6 +66,7 @@ from qr_llm_evals.api.routes.approvals import run_approvals
 from qr_llm_evals.api.routes.readiness import make_report, refusal
 from qr_llm_evals.api.routes.run_health import run_health
 from qr_llm_evals.api.schema import (
+    CompatView,
     LaunchRequest,
     LaunchResponse,
     NoticeView,
@@ -76,6 +77,7 @@ from qr_llm_evals.api.schema import (
     RunKeysResponse,
     RunView,
 )
+from qr_llm_evals.cards import compat
 from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.keys.secrets import SecretBag, clean_provider_keys
@@ -557,6 +559,26 @@ def get_run_health(run_id: str, state: State) -> HealthSummary:
     reads every stored row, so the handler runs on a worker thread.
     """
     return run_health(state.run_store(run_id))
+
+
+@router.get("/runs/{run_id}/compat", response_model=CompatView)
+def get_run_compat(
+    run_id: str, state: State, with_run: Annotated[str, Query(alias="with")]
+) -> CompatView:
+    """Whether the data of two runs are comparable: their compatibility keys are equal.
+
+    As open as ``GET /runs/{id}``. A run without a key (one that never started)
+    differs from every other run on every key the other has.
+    """
+    mine = state.run_store(run_id).read_run().compat
+    theirs = state.run_store(with_run).read_run().compat
+    differing = compat.comparable(mine, theirs)
+    return CompatView(
+        run_id=run_id,
+        other_run_id=with_run,
+        comparable=not differing and bool(mine),
+        differing=differing,
+    )
 
 
 async def _enter(state: AppState, live: LiveRun, action: Entry) -> Run:

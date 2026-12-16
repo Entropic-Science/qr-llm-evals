@@ -33,7 +33,7 @@ export function problemPath(problem: Problem): string | undefined {
     case "design.below_floor":
     case "design.control_below_floor":
     case "design.insufficient": return card === null ? "cards[].overrides" : `cards.${card}.items`;
-    case "design.legacy_plan": return "design";
+    case "design.estimates_only": return "design";
     case "design.no_outcome":
     case "design.not_eligible":
     case "design.too_many_tests": return "design.confirmatory";

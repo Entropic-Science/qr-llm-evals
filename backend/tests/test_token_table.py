@@ -60,7 +60,6 @@ def _records(seed: int, *, arm: str = "qrng", samples: int = 40) -> list[Tier0Re
                     p_post=rng.choice([0.004, rng.random()]) if engine else None,
                     rank_post=rng.randrange(3) if engine else None,
                     n_candidates=rng.randrange(1, 50) if engine else None,
-                    entropy_post=rng.random() if sample % 9 == 2 else None,
                     entropy_raw_top20=rng.random() * 2,
                     temperature=1.2 if engine else None,
                     u=u if engine else None,

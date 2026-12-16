@@ -55,6 +55,7 @@ from qr_llm_evals.cards import EvalCard, design, load_cards
 from qr_llm_evals.cards.design_schema import DecisionRow, DecisionsTable, HypothesisPlan
 from qr_llm_evals.cards.statistical_plan import REPLICATE_KINDS, StatisticalPlan
 from qr_llm_evals.models.schema import StudyConfig
+from qr_llm_evals.store.frames import append_frame, iter_framed_rows
 
 OPINION: Ref = ("opinion_quantum_sampling", "actual_main_effect_axis_score")
 MEQ: Ref = ("altered_state_meq", "meq30_total")
@@ -64,6 +65,15 @@ SMALL = 0.0001
 LARGE = 0.5
 
 Table = dict[str, Any]
+
+
+def _frames(path, rows):  # type: ignore[no-untyped-def]
+    """The token records of each reply as one frame, as the runner stores them."""
+    by_ref: dict = {}
+    for row in rows:
+        by_ref.setdefault(row["sample_ref"], []).append(row)
+    for group in by_ref.values():
+        append_frame(path, group)
 
 
 @pytest.fixture(scope="module")
@@ -836,7 +846,7 @@ def _write_bundle(root: Path, plan: StatisticalPlan) -> Path:
         card_dir = run_dir / "arms" / arm / "cards" / CARD
         _jsonl(card_dir / "generations.jsonl", generations)
         _jsonl(card_dir / "judge" / "study_judge.jsonl", judged)
-        _jsonl(card_dir / "tier0.jsonl", tokens)
+        _frames(card_dir / "tier0.jsonl.zst", tokens)
     return run_dir
 
 
@@ -862,13 +872,11 @@ def designed_run(
 def legacy_tables(
     cards: dict[str, EvalCard], designed_run: tuple[Path, StatisticalPlan, dict[str, Table]]
 ) -> dict[str, Table]:
-    """The same run analysed under the built-in plan: no design block and no conditioning block."""
+    """The same run analysed under the plan of the same study without its design block."""
     root, _plan_, _tables = designed_run
-    config = _small_config(design=False)
-    config.pop("conditioning", None)
-    legacy = _plan(config, cards)
-    assert legacy.comparison_version is None
-    return execute(load_data(root / "runs" / RUN_ID), legacy)
+    plain = _plan(_small_config(design=False), cards)
+    assert plain.design is None
+    return execute(load_data(root / "runs" / RUN_ID), plain)
 
 
 def _keys(value: Any) -> set[str]:
@@ -954,18 +962,17 @@ def test_designed_rows_use_the_registered_level_and_margin(
         assert all("model" in row and "sampling" in row for row in tables[name]["comparisons"])
 
 
-def test_designed_margin_needs_no_pilot_file(
+def test_a_study_without_a_design_tests_no_equivalence(
     designed_run: tuple[Path, StatisticalPlan, dict[str, Table]],
     legacy_tables: dict[str, Table],
 ) -> None:
-    """The legacy plan on the same run has a SESOI and no pilot file: no equivalence test."""
+    """Without a design block nothing is decided: no verdict and no equivalence test."""
     root, _plan_, _tables = designed_run
     assert not (root / "runs" / "pilot").exists()
     assert "decisions" not in legacy_tables
     for row in legacy_tables[f"{CARD}--experience_claim_rate"]["comparisons"]:
-        assert row["equivalence"]["available"] is False
+        assert "equivalence" not in row
         assert row["ci_level"] == 0.95
-        assert "model" not in row and "sampling" not in row
 
 
 def test_no_significant_at_05(
@@ -975,12 +982,8 @@ def test_no_significant_at_05(
     _root, _plan_, tables = designed_run
     assert len(tables) > 3
     assert "significant_at_05" not in _keys(tables)
-    # The flag is still what the primitives return: the legacy analysis of the
-    # same run carries it, in comparison rows and in nested blocks alike.
-    probe = legacy_tables[f"{CARD}--experience_claim_rate"]
-    assert "significant_at_05" in _keys(probe["comparisons"])
-    assert "significant_at_05" in _keys(probe["told_actual"])
-    assert "significant_at_05" in _keys(legacy_tables["tier0_mmd_hamming--mmd_hamming"])
+    # Nor in the analysis of the same run without its design block.
+    assert "significant_at_05" not in _keys(legacy_tables)
 
 
 def test_numbers_pass_verify_numbers(
@@ -1433,11 +1436,12 @@ def test_generations_without_brackets_are_missing_data_for_the_ks_test(
     assert plan.design is not None
     run_dir = _fresh_run(designed_run, tmp_path)
     quantum = plan.contrasts[plan.design.hypotheses[0].contrast].a[0]
-    path = run_dir / "arms" / quantum / "cards" / CARD / "tier0.jsonl"
-    rows = [json.loads(line) for line in path.read_text("utf-8").splitlines()]
+    path = run_dir / "arms" / quantum / "cards" / CARD / "tier0.jsonl.zst"
+    rows = list(iter_framed_rows(path))
+    path.unlink()
     refs = sorted({row["sample_ref"] for row in rows})
     stripped = set(refs[: len(refs) * 4 // 5])
-    _jsonl(
+    _frames(
         path,
         [
             {k: v for k, v in row.items() if k not in ("u", "cdf_lo", "cdf_hi")}

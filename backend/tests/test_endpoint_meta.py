@@ -35,7 +35,7 @@ from qr_llm_evals.runner.tasks import load_task_module
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = REPO_ROOT / "packages" / "contracts" / "fixtures"
-#: The card snapshot hash of Study 1, as pinned in ``test_legacy_bytes.py``.
+#: The card snapshot hash of Study 1: ``StatisticalPlan.from_config(study1).cards_hash``.
 STUDY1_CARDS_HASH = "85b017938c945b18f037dbfc25857fbc882b17c4387404db0be4ae1edbe947e3"
 
 #: The two tests the analysis runs on the pooled token stream of an arm.

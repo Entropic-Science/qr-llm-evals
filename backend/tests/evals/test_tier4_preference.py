@@ -9,7 +9,7 @@ from typing import Any
 from qr_llm_evals.cards import load_cards, validate_registry
 from qr_llm_evals.keys.secrets import SecretBag
 from qr_llm_evals.models.envelope import SampleContext, build_envelope
-from qr_llm_evals.models.schema import Arm, StudyConfig, config_hash
+from qr_llm_evals.models.schema import Arm, Conditioning, StudyConfig, config_hash
 from qr_llm_evals.runner import Orchestrator, RunControl, RunnerConfig
 from qr_llm_evals.runner.tasks import load_task_module
 from qr_llm_evals.store import Run, Store
@@ -70,7 +70,7 @@ def test_thurstonian_declared_min_p_zero_reaches_envelope() -> None:
     assert card.exceptions == ["min_p 0 on this card (T4-j)"]
     arm = Arm(id="prng", model="qr-llm", sampling="creative", source="prng_seeded", study_seed=7)
     ctx = SampleContext(card_id=card.id, prompt_id="pair", epoch=0, max_tokens=card.max_tokens)
-    envelope = build_envelope(arm, ctx, card.task_args["qr_overrides"])
+    envelope = build_envelope(arm, ctx, card.task_args["qr_overrides"], conditioning=Conditioning())
     assert envelope["qr_min_p_base"] == 0.0
     assert envelope["qr_signal_amplifier_type"] == "zscore_mean"
 

@@ -225,21 +225,16 @@ def test_a_binary_outcome_with_several_controls_is_not_turned_into_true_or_false
 ) -> None:
     """A true rate of one half in every arm: no difference, and the test must not find one.
 
-    The built-in plan of a study without a design or a conditioning block uses
-    the McNemar test on "the mean of the three controls is not zero", which is
-    true in seven sets of eight while the quantum arm is true in four. A study
-    with either block compares the means of the two sides by permutation.
+    A McNemar test on "the mean of the three controls is not zero" would see a
+    control side that is true in seven sets of eight while the quantum arm is
+    true in four. The plan compares the means of the two sides by permutation.
     """
     config = _case("study1_designed")
     del config["design"]
     config["cards"] = [{"card_id": "guesser_warmup", "overrides": {"k": None, "items": None}}]
     symmetric = _plan(config)
-    builtin_config = json.loads(json.dumps(config))
-    del builtin_config["conditioning"]
-    builtin = _plan(builtin_config)
-    assert symmetric.comparison_version == 2 and builtin.comparison_version is None
+    assert symmetric.comparison_version == 2
     assert [e.test for e in symmetric.endpoints] == ["paired_permutation"]
-    assert [e.test for e in builtin.endpoints] == ["paired_binomial"]
 
     rng = np.random.default_rng(11)
     arms = ("qrng_unsupervised", *CONTROLS)
@@ -266,14 +261,11 @@ def test_a_binary_outcome_with_several_controls_is_not_turned_into_true_or_false
         assert (contrast.a, contrast.b) == (("qrng_unsupervised",), CONTROLS)
         return endpoints._score_contrast(data, plan.endpoints[0], contrast, plan)
 
-    wrong, right = source(builtin), source(symmetric)
-    # Both report the same honest effect, near zero.
-    assert wrong["effect"] == pytest.approx(right["effect"]) and abs(right["effect"]) < 0.06
-    # The McNemar test of the built-in plan sees a control side that is "true" far
-    # more often, and calls it a difference; the permutation of the means does not.
-    assert wrong["p_value"] < 1e-10
+    right = source(symmetric)
+    # An honest effect near zero, and no difference found.
+    assert abs(right["effect"]) < 0.06
     assert right["p_value"] > 0.05
-    assert "table" in wrong and "table" not in right
+    assert "table" not in right
     assert right["labellings_per_prompt"] == 4
 
 
@@ -534,9 +526,15 @@ def test_a_table_that_sets_replies_aside_leaves_out_an_outcome_over_several_repl
     table_name = fallback_report.FALLBACK_SENSITIVITY_TABLE
     study1 = json.loads((FIXTURES / "study1.json").read_text(encoding="utf-8"))
     plan = _plan(study1)
-    assert plan.comparison_version is None
-    endpoint = next(e for e in plan.endpoints if e.endpoint == "ks100_pass_rate")
-    assert endpoint.role == "primary"
+    # The table repeats the headline (primary) outcomes; make the group outcome one.
+    plan = plan.model_copy(
+        update={
+            "endpoints": tuple(
+                e.model_copy(update={"role": "primary"}) if e.endpoint == "ks100_pass_rate" else e
+                for e in plan.endpoints
+            )
+        }
+    )
     arms = sorted({arm for c in plan.contrasts for arm in (*c.a, *c.b)})
     rng = np.random.default_rng(0)
     # One value for each prompt, on the row of the group's first reply.

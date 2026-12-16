@@ -108,6 +108,7 @@
     { "card_id": "target_hit_ranking", "overrides": { "k": null, "items": null } },
     { "card_id": "self_reported_coincidence", "overrides": { "k": null, "items": null } }
   ],
+  "conditioning": {"mode": "aes128", "key": "00000000000000000000000000000000", "discard_bits": 88, "draw_bytes": 25600},
   "judge": {
     "provider": "anthropic",
     "model": "claude-haiku-5-5",

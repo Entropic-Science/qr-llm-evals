@@ -47,7 +47,7 @@ function Evidence({ evidence, onOpenSetting }: { evidence: EvidencePreview; onOp
   return <section className="evidence-preview" aria-label="Evidence preview">
     <p className="eyebrow">Evidence · preview</p>
     {!designed
-      ? <p className="evidence-preview__note">{notRated ?? BUILT_IN_PLAN_TEXT.fixed.notRated}</p>
+      ? <p className="evidence-preview__note">{notRated ?? BUILT_IN_PLAN_TEXT.estimates.notRated}</p>
       : <>
         <dl>
           <div><dt>Hypotheses</dt><dd>{hypotheses} <small>({outcomes.length} {outcomes.length === 1 ? "outcome" : "outcomes"} × {comparisons} {comparisons === 1 ? "comparison" : "comparisons"})</small></dd></div>

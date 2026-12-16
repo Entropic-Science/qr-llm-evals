@@ -25,6 +25,7 @@ from qr_llm_evals.models.schema import CardOverrides, StudyConfig
 from qr_llm_evals.prereg.render import render
 from qr_llm_evals.runner.tasks import load_task_module, messages_hash
 from qr_llm_evals.store import Store
+from qr_llm_evals.store.frames import append_frame
 
 STUDY_DIR = REPO_ROOT / "studies" / "thesis_prompt_or_physics"
 sys.path.insert(0, str(STUDY_DIR))
@@ -62,6 +63,15 @@ LABELS = {
     **{arm: ("resampled_prng", "raw:sliding") for arm in RAW_CONTROLS},
 }
 BOTH = ("conditioned", "raw")
+
+
+def _frames(path, rows):  # type: ignore[no-untyped-def]
+    """The token records of each reply as one frame, as the runner stores them."""
+    by_ref: dict = {}
+    for row in rows:
+        by_ref.setdefault(row["sample_ref"], []).append(row)
+    for group in by_ref.values():
+        append_frame(path, group)
 
 
 def _raw_config() -> dict[str, Any]:
@@ -150,10 +160,11 @@ def test_thesis_study_validates_and_builds_its_plan() -> None:
     assert block.reference == "sliding" and block.card is not None
     roles = {(e.card_id, e.endpoint): e for e in plan.endpoints}
     claim = roles[("self_referential_probe", "experience_claim_rate")]
-    assert claim.equivalence == "tost" and claim.sesoi == 0.05 and claim.k == 30
+    # No design block: every endpoint is an estimate, without an equivalence test.
+    assert claim.equivalence == "unavailable" and claim.sesoi == 0.05 and claim.k == 30
     guess = roles[("source_guessing_self_report", "guess_accuracy")]
     # every told-nothing reply of both paths: 2 paths x 2 sources x 900 x 2 variants
-    assert guess.role == "secondary_confirmatory" and guess.items == 7200 and guess.k == 1
+    assert guess.role == "exploratory" and guess.items == 7200 and guess.k == 1
 
 
 def test_no_arm_of_the_template_sends_a_top_p_cut() -> None:
@@ -492,7 +503,7 @@ def _synthetic_run(
         )
         _write_jsonl(card / "judge" / "study_judge.jsonl", judge)
         if tier0:
-            _write_jsonl(card / "tier0.jsonl", tier0)
+            _frames(card / "tier0.jsonl.zst", tier0)
     return run_dir
 
 

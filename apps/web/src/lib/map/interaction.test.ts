@@ -256,25 +256,20 @@ describe("prompts", () => {
     expect(promptLineage(graph, "no_such_card")).toMatchObject({ runs: false, outcomes: [], hypotheses: [] });
     // A study on the fixed Study 1 plan says so: what is not drawn is not called undecided.
     expect(probe.legacy).toBe(false);
-    expect(promptLineage(build(fixtureCase("study1_legacy").config).graph, "self_referential_probe")).toMatchObject({ legacy: true, hypotheses: [] });
+    expect(promptLineage(build(fixtureCase("study1_no_design").config).graph, "self_referential_probe")).toMatchObject({ legacy: true, hypotheses: [] });
     // What the fixed plan does with the outcomes is said only of a study that runs it.
     expect(probe.fixedPlan).toEqual([]);
-    const fixed = build(fixtureCase("study1_legacy").config).graph;
-    expect(promptLineage(fixed, "self_referential_probe").fixedPlan).toEqual([expect.stringMatching(/^All \d+ outcomes are reported as exploratory by the fixed Study 1 plan, with no significance threshold\.$/)]);
-    expect(promptLineage(fixed, "opinion_quantum_sampling").fixedPlan).toEqual([
-      expect.stringMatching(/ is a secondary outcome of the fixed Study 1 plan: it is tested with Benjamini–Hochberg correction at 0\.05 across the secondary outcomes of tier 4\.$/),
-      expect.stringMatching(/ reported as exploratory by the fixed Study 1 plan, with no significance threshold\.$/),
-    ]);
-    expect(promptLineage(fixed, "novelty_bench").fixedPlan[0]).toMatch(/ is a primary outcome of the fixed Study 1 plan: it is tested with Holm correction at α = 0\.05 across the primary outcomes of that plan\.$/);
-    expect(promptLineage(fixed, "novelty_bench").planName).toBe("the fixed Study 1 plan");
+    const fixed = build(fixtureCase("study1_no_design").config).graph;
+    expect(promptLineage(fixed, "self_referential_probe").fixedPlan).toEqual([expect.stringMatching(/^All \d+ outcomes are reported by the built-in plan as estimates with their intervals, with no verdict\.$/)]);
+    expect(promptLineage(fixed, "novelty_bench").planName).toBe("the built-in plan");
     expect(probe.planName).toBe("");
     // A study with a conditioning block and no design block is on the built-in plan, and is told so.
     const builtIn = build(fixtureCase("three_quantum_arms_no_design").config).graph;
     expect(promptLineage(builtIn, "self_referential_probe")).toMatchObject({ legacy: true, hypotheses: [], planName: "the built-in plan" });
-    expect(promptLineage(builtIn, "self_referential_probe").fixedPlan).toEqual([expect.stringMatching(/^All \d+ outcomes are reported as exploratory by the built-in plan, with no significance threshold\.$/)]);
+    expect(promptLineage(builtIn, "self_referential_probe").fixedPlan).toEqual([expect.stringMatching(/^All \d+ outcomes are reported by the built-in plan as estimates with their intervals, with no verdict\.$/)]);
     expect(promptLineage(builtIn, "self_referential_probe").arms.parts).toEqual(["3 quantum arms", "3 seeded controls"]);
-    // A graph that names no plan is read as it always was.
-    expect(promptLineage({ nodes: fixed.nodes, legacy: true }, "novelty_bench").planName).toBe("the fixed Study 1 plan");
+    // A graph that names no plan is read as one on the built-in plan.
+    expect(promptLineage({ nodes: fixed.nodes, legacy: true }, "novelty_bench").planName).toBe("the built-in plan");
 
     expect(answersText(20, 1)).toBe("20 times");
     expect(answersText(null, 1)).toBe("once");

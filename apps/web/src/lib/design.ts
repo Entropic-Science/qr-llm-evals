@@ -240,11 +240,6 @@ export function cellControls(config: StudyConfig, cell: Cell): Arm[] {
   return cellComparison(config, cell)[1];
 }
 
-/** Whether a study is planned under the symmetric comparison rule: it has a design or a conditioning block. */
-export function registersComparison(config: Pick<StudyConfig, "design" | "conditioning">): boolean {
-  return (config.design ?? null) !== null || (config.conditioning ?? null) !== null;
-}
-
 /** Controls of one kind on at least two distinct seeds (`_seed_pair_possible` of `cards/design.py`). */
 export function seedPairPossible(controls: readonly Arm[]): boolean {
   const kinds = new Map<string, Set<number | null>>();
@@ -362,7 +357,7 @@ export function recommendK(config: StudyConfig, cards: readonly EvalCard[]): Rec
  * arms beside the pairs of seeds, and an observed arm against all the unobserved quantum arms. Without it each
  * quantum arm is a contrast of its own, as in every study made before.
  */
-export function planContrasts(config: StudyConfig, symmetric: boolean = registersComparison(config)): Contrast[] {
+export function planContrasts(config: StudyConfig, symmetric: boolean = true): Contrast[] {
   const contrasts: Contrast[] = [];
   for (const cell of sortedCells(config.arms)) {
     const group = cellArms(config, cell).filter((arm) => availability(arm) === "available");
@@ -601,7 +596,7 @@ export function draftHypotheses(config: StudyConfig, cards: readonly EvalCard[])
   const generations = generationsPerArm(config, registry);
   // In a study that registers its entropy the told cell is part of a control's seed, so a seeded run's told
   // cells are draws of their own (`sdBound`).
-  const toldInSeed = (config.conditioning ?? null) !== null;
+  const toldInSeed = true;
 
   const hypotheses: HypothesisPlan[] = [];
   refs.forEach(([cardId, endpoint], position) => {

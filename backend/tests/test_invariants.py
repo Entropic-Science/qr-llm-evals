@@ -72,7 +72,7 @@ def _arm(source: str) -> Arm:
 
 
 @pytest.mark.parametrize("source", [s for s in get_args(Source) if s != "provider"])
-@pytest.mark.parametrize("conditioning", [None, Conditioning()], ids=["no-block", "aes"])
+@pytest.mark.parametrize("conditioning", [Conditioning()], ids=["aes"])
 def test_only_the_bent_control_arm_carries_a_reference_mean(
     source: str, conditioning: Conditioning | None
 ) -> None:
@@ -178,13 +178,14 @@ async def test_every_request_of_a_run_carries_the_envelope_the_harness_built(
     arms = {arm.id: arm for arm in study.arms}
     assert len(harness.engine.requests) == 24
     for sent in harness.engine.requests:
-        arm_id, card_id, prompt_id, epoch, *_told = ref_of(sent).split("/")
+        arm_id, card_id, prompt_id, epoch, *told = ref_of(sent).split("/")
         ctx = SampleContext(
             card_id=card_id,
             prompt_id=prompt_id,
             epoch=int(epoch),
             max_tokens=sent["max_tokens"],
             thinking=False,
+            told_condition=told[0] if told else None,
         )
         expected = build_envelope(arms[arm_id], ctx, conditioning=study.conditioning)
         sampling = {k: v for k, v in sent["vllm_xargs"].items() if k in expected}

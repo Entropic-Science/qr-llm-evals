@@ -24,7 +24,7 @@ from qr_llm_evals.models.envelope import (
     check_top_logprobs,
 )
 from qr_llm_evals.models.providers import ProviderProfile
-from qr_llm_evals.models.schema import Arm, ModelRef, StudyConfig, config_hash
+from qr_llm_evals.models.schema import Arm, Conditioning, ModelRef, StudyConfig, config_hash
 from qr_llm_evals.runner import NullEventSink, Orchestrator, RunControl, RunnerConfig
 from qr_llm_evals.store import Run, Store
 from qr_llm_evals.tier0.endpoints import t0c_table, topk_coverage
@@ -53,8 +53,10 @@ def test_out_of_range_depth_fails_at_boot(raw: str) -> None:
 
 
 def test_request_body_uses_the_configured_depth() -> None:
-    default = build_request_body(ARM, MODEL, CTX, MESSAGES)
-    deep = build_request_body(ARM, MODEL, CTX, MESSAGES, top_logprobs=100)
+    default = build_request_body(ARM, MODEL, CTX, MESSAGES, conditioning=Conditioning())
+    deep = build_request_body(
+        ARM, MODEL, CTX, MESSAGES, top_logprobs=100, conditioning=Conditioning()
+    )
     assert default["top_logprobs"] == 20
     assert deep["top_logprobs"] == 100 and deep["logprobs"] is True
     # The depth never touches the engine envelope, so arm equivalence is unaffected.
@@ -70,7 +72,9 @@ def test_provider_depth_is_still_capped_by_profile() -> None:
         logprobs_honoured=True,
         top_logprobs_cap=5,
     )
-    body = build_request_body(arm, model, CTX, MESSAGES, profile=profile, top_logprobs=100)
+    body = build_request_body(
+        arm, model, CTX, MESSAGES, profile=profile, top_logprobs=100, conditioning=Conditioning()
+    )
     assert body["top_logprobs"] == 5
 
 
@@ -139,6 +143,7 @@ def test_run_sends_and_records_the_configured_depth(tmp_path: Path, recorded: in
             key_name="test",
             host_token_hash="b" * 64,
             config_hash=config_hash(study),
+            tier0_source="engine_log",
         )
     )
     if recorded is not None:

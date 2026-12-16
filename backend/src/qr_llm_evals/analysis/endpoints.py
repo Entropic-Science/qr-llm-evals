@@ -17,7 +17,6 @@ from qr_llm_evals.analysis.data import (
     GROUP_SUMMARY_FILE,
     JUDGE_SCORE_FIELD,
     AnalysisData,
-    _read_object,
     exclude_tainted,
     load_data,
     tainted_refs,
@@ -33,17 +32,12 @@ from qr_llm_evals.analysis.source_detection import (
 )
 from qr_llm_evals.analysis.stats import (
     anderson_darling_uniform,
-    bh_fdr,
-    holm_bonferroni,
     ks_two_sample,
     ks_uniform,
     label_permutation_test,
-    mcnemar_test,
     paired_estimate,
-    paired_permutation_test,
     replicate_gap_test,
     side_values,
-    tost_margin,
     tost_paired,
 )
 from qr_llm_evals.analysis.told_actual import decompose
@@ -214,32 +208,6 @@ def _arm_values(
     return out
 
 
-def _paired(
-    data: AnalysisData, endpoint: EndpointPlan, contrast: Contrast, *, bounded: bool = False
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    left_by_arm = [
-        _arm_values(data, endpoint.card_id, endpoint.endpoint, arm, bounded=bounded)
-        for arm in contrast.a
-    ]
-    right_by_arm = [
-        _arm_values(data, endpoint.card_id, endpoint.endpoint, arm, bounded=bounded)
-        for arm in contrast.b
-    ]
-    keys = (
-        set.intersection(*(set(values) for values in [*left_by_arm, *right_by_arm]))
-        if left_by_arm and right_by_arm
-        else set()
-    )
-    left: list[float] = []
-    right: list[float] = []
-    prompts: list[str] = []
-    for key in sorted(keys):
-        left.append(float(np.mean([values[key][0] for values in left_by_arm])))
-        right.append(float(np.mean([values[key][0] for values in right_by_arm])))
-        prompts.append(left_by_arm[0][key][1])
-    return np.asarray(left), np.asarray(right), np.asarray(prompts)
-
-
 def _set_matrix(
     data: AnalysisData, endpoint: EndpointPlan, arms: Sequence[str], *, bounded: bool
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -265,12 +233,6 @@ def _set_matrix(
     return matrix, np.asarray(prompts)
 
 
-def _symmetric(plan: StatisticalPlan) -> bool:
-    """Whether the plan was registered under the symmetric comparison rule
-    (``statistical_plan.COMPARISON_VERSION``): a study with a design or a conditioning block."""
-    return plan.comparison_version is not None
-
-
 def _label_contrast(
     matrix: np.ndarray, prompts: np.ndarray, contrast: Contrast, plan: StatisticalPlan
 ) -> tuple[dict[str, Any], np.ndarray, np.ndarray]:
@@ -289,7 +251,7 @@ def _label_contrast(
     left, right, kept = left[analysed], right[analysed], prompts[analysed]
     if np.unique(kept).size < 2:
         return {"available": False, "reason": ONE_PROMPT_REASON}, none, none
-    level = LEGACY_CI if plan.design is None else plan.ci_level
+    level = plan.ci_level
     if contrast.kind in REPLICATE_KINDS:
         result = paired_estimate(left, right, kept, ci=level)
     else:
@@ -369,31 +331,10 @@ def _logprob_contrast(
     arms = [*contrast.a, *contrast.b]
     if not arms or any(arm not in by_arm for arm in arms):
         return {"available": False, "reason": "no token records with this feature for both sides"}
-    if _symmetric(plan):
-        # Each prompt is one matched set: the feature is a mean over its repetitions.
-        every = sorted(set().union(*(set(by_arm[arm]) for arm in arms)))
-        matrix = np.array([[by_arm[arm].get(p, np.nan) for arm in arms] for p in every])
-        return _label_contrast(matrix, np.array(every), contrast, plan)[0]
-    prompts = sorted(set.intersection(*(set(by_arm[arm]) for arm in arms)))
-    if len(prompts) < 2:
-        return {"available": False, "reason": ONE_PROMPT_REASON}
-    left = np.array([np.mean([by_arm[arm][p] for arm in contrast.a]) for p in prompts])
-    right = np.array([np.mean([by_arm[arm][p] for arm in contrast.b]) for p in prompts])
-    result = paired_permutation_test(
-        left,
-        right,
-        np.array(prompts),
-        n_permutations=plan.permutations,
-        seed=plan.random_seed,
-        ci=LEGACY_CI if plan.design is None else plan.ci_level,
-    )
-    return {
-        "available": True,
-        "effect": float(result["mean_diff"]),
-        "mean_a": float(left.mean()),
-        "mean_b": float(right.mean()),
-        **result,
-    }
+    # Each prompt is one matched set: the feature is a mean over its repetitions.
+    every = sorted(set().union(*(set(by_arm[arm]) for arm in arms)))
+    matrix = np.array([[by_arm[arm].get(p, np.nan) for arm in arms] for p in every])
+    return _label_contrast(matrix, np.array(every), contrast, plan)[0]
 
 
 def _residuals(records: Mapping[str, TokenTable], arms: Sequence[str], seed: int) -> np.ndarray:
@@ -464,10 +405,10 @@ def _registered_margin(plan: StatisticalPlan, endpoint: EndpointPlan) -> float |
 ONE_PROMPT_REASON = "fewer than two prompts with complete pairs"
 
 
-def _symmetric_score_contrast(
+def _score_contrast(
     data: AnalysisData, endpoint: EndpointPlan, contrast: Contrast, plan: StatisticalPlan
 ) -> dict[str, Any]:
-    """A score contrast of a plan registered under the symmetric comparison rule.
+    """A score contrast (``statistical_plan.COMPARISON_VERSION``).
 
     All the arms of side A against all the arms of side B: in a matched set
     the value of a side is the mean of the values its arms have, and a set is
@@ -486,92 +427,10 @@ def _symmetric_score_contrast(
     out["n_values_by_arm"] = {
         arm: int(np.count_nonzero(~np.isnan(matrix[:, column]))) for column, arm in enumerate(arms)
     }
-    if plan.design is not None:
-        margin = _registered_margin(plan, endpoint)
-        if margin is not None and contrast.kind not in REPLICATE_KINDS:
-            out["equivalence"] = tost_paired(diffs, margin, alpha=plan.alpha, prompt_ids=kept)
-        return out
-    return _pilot_equivalence(data, endpoint, out, diffs, kept, one_prompt=False)
-
-
-def _pilot_equivalence(
-    data: AnalysisData,
-    endpoint: EndpointPlan,
-    out: dict[str, Any],
-    diffs: np.ndarray,
-    prompts: np.ndarray,
-    *,
-    one_prompt: bool,
-) -> dict[str, Any]:
-    """The equivalence block of a plan without a design: a margin from the pilot file."""
-    pilot_path = data.run_dir.parent / "pilot" / f"{endpoint.card_id}--{endpoint.endpoint}.json"
-    if endpoint.equivalence == "tost" and endpoint.sesoi is not None and pilot_path.is_file():
-        pilot = _read_object(pilot_path).get("seed_pair_differences")
-        if isinstance(pilot, list) and pilot and one_prompt:
-            out["equivalence"] = {"available": False, "reason": ONE_PROMPT_REASON}
-        elif isinstance(pilot, list) and pilot:
-            margin = tost_margin(endpoint.sesoi, pilot)
-            out["equivalence"] = tost_paired(diffs, margin, prompt_ids=prompts)
-        else:
-            out["equivalence"] = {"available": False, "reason": "pilot differences unavailable"}
-    elif endpoint.equivalence != "unavailable":
-        out["equivalence"] = {
-            "available": False,
-            "reason": "frozen SESOI and independent pilot differences are required",
-        }
+    margin = _registered_margin(plan, endpoint)
+    if margin is not None and contrast.kind not in REPLICATE_KINDS:
+        out["equivalence"] = tost_paired(diffs, margin, alpha=plan.alpha, prompt_ids=kept)
     return out
-
-
-def _score_contrast(
-    data: AnalysisData, endpoint: EndpointPlan, contrast: Contrast, plan: StatisticalPlan
-) -> dict[str, Any]:
-    if _symmetric(plan):
-        return _symmetric_score_contrast(data, endpoint, contrast, plan)
-    # The built-in rule of a study without a design or a conditioning block, as it
-    # always was: complete pairs, sign flips by prompt, McNemar for a binary outcome.
-    left, right, prompts = _paired(data, endpoint, contrast, bounded=plan.design is not None)
-    if left.size < 2:
-        return {"available": False, "reason": "fewer than two complete paired scores"}
-    # The permutation test and the equivalence test take the prompt as the unit
-    # that varies. Pairs that all lie on one prompt give them nothing to estimate
-    # a spread from, so the comparison is unavailable, as it is without pairs.
-    one_prompt = np.unique(prompts).size < 2
-    if one_prompt and endpoint.test != "paired_binomial":
-        return {"available": False, "reason": ONE_PROMPT_REASON}
-    if endpoint.test == "paired_binomial":
-        result = mcnemar_test(left.astype(bool), right.astype(bool))
-        effect = float(left.mean() - right.mean())
-    else:
-        result = paired_permutation_test(
-            left,
-            right,
-            prompts,
-            n_permutations=plan.permutations,
-            seed=plan.random_seed,
-            # The legacy plan states 90% and always computed 95%; that mismatch is
-            # frozen with its tables. A designed plan computes the level it registers.
-            ci=LEGACY_CI if plan.design is None else plan.ci_level,
-        )
-        effect = float(result["mean_diff"])
-    out: dict[str, Any] = {
-        "available": True,
-        "effect": effect,
-        "mean_a": float(left.mean()),
-        "mean_b": float(right.mean()),
-        **result,
-    }
-    if plan.design is not None:
-        # The margin was fixed at registration, so no pilot file is consulted and
-        # the test runs at the plan's own level.
-        margin = _registered_margin(plan, endpoint)
-        if margin is not None:
-            out["equivalence"] = (
-                {"available": False, "reason": ONE_PROMPT_REASON}
-                if one_prompt
-                else tost_paired(left - right, margin, alpha=plan.alpha, prompt_ids=prompts)
-            )
-        return out
-    return _pilot_equivalence(data, endpoint, out, left - right, prompts, one_prompt=one_prompt)
 
 
 def _replicate_check(
@@ -815,27 +674,11 @@ def _derived_source(snapshot: dict[str, Any] | None) -> str | None:
     return card_id if card_id and card_id.replace("_", "").isalnum() else None
 
 
-#: What every interval of a plan without a design was computed at. That plan
-#: states 90%; the mismatch is frozen with its tables.
-LEGACY_CI = 0.95
-
-
-def _interval_level(plan: StatisticalPlan) -> float | None:
-    """The level of every interval of a designed analysis; ``None`` without a design.
-
-    A designed study computes all its intervals at the level it registered.
-    ``None`` leaves the primitives at the 95% they always computed, so the
-    archived tables keep their bytes.
-    """
-    return None if plan.design is None else plan.ci_level
-
-
 def _told_actual_block(
     data: AnalysisData, endpoint: EndpointPlan, plan: StatisticalPlan
 ) -> dict[str, Any]:
     """Told priming, actual effect and interaction per source contrast (ANALYSIS_PLAN)."""
     rows = data.scores.get(endpoint.card_id, {})
-    level = _interval_level(plan)
     return {
         f"source:{index}": decompose(
             rows,
@@ -844,8 +687,8 @@ def _told_actual_block(
             contrast.b,
             n_permutations=plan.permutations,
             seed=plan.random_seed,
-            ci=LEGACY_CI if level is None else level,
-            label_permutation=_symmetric(plan),
+            ci=plan.ci_level,
+            label_permutation=True,
         )
         for index, contrast in enumerate(plan.contrasts)
         if contrast.kind == "source"
@@ -861,7 +704,7 @@ def _source_guessing_block(
     """Accuracy vs chance, the outside observer and privileged access for a guessing card."""
     rows = data.scores.get(endpoint.card_id, {})
     quantum = sorted({arm for c in plan.contrasts if c.kind == "source" for arm in c.a})
-    level = _interval_level(plan)
+    level = plan.ci_level
     chance = chance_test(
         rows,
         quantum_arms=quantum,
@@ -1007,11 +850,10 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
                 {
                     "id": f"{contrast.kind}:{index}",
                     "kind": contrast.kind,
-                    # A designed study may compare several (model, sampling) cells,
-                    # so each of its rows says which cell it belongs to.
-                    **(
-                        {"model": contrast.model, "sampling": contrast.sampling} if designed else {}
-                    ),
+                    # A study may compare several (model, sampling) cells,
+                    # so each row says which cell it belongs to.
+                    "model": contrast.model,
+                    "sampling": contrast.sampling,
                     "arms_a": list(contrast.a),
                     "arms_b": list(contrast.b),
                     "epsilon": contrast.epsilon,
@@ -1040,14 +882,12 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
                 n_permutations=plan.permutations,
                 seed=plan.random_seed,
                 tier0_source=data.tier0_source,  # type: ignore[arg-type]
-                envelope_level=_interval_level(plan),
-                # The tokens outside every session are not a session. A study
-                # without a design block keeps the entry it always had.
-                sessions_only=designed,
+                envelope_level=plan.ci_level,
+                # The tokens outside every session are not a session.
+                sessions_only=True,
             )
         elif designed and endpoint.endpoint in PIT_ARM_CHECKS:
-            # One check per arm, on that arm's own stream. A study without a design block
-            # keeps the tables it always had (invariant 9), so this is for designed studies.
+            # One check per arm, on that arm's own stream, for the hypotheses of a design.
             if pit_checks is None:
                 pit_checks = t0a_table(
                     _tier0_for(data, endpoint.card_id),
@@ -1144,10 +984,8 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
             **extras,
         }
 
-    if plan.design is None:
-        _legacy_corrections(tables, plan)
-    else:
-        tables = {name: _without_raw_flag(table) for name, table in tables.items()}
+    tables = {name: _without_raw_flag(table) for name, table in tables.items()}
+    if plan.design is not None:
         decisions.apply(
             tables,
             plan,
@@ -1173,16 +1011,14 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
         tables[schedule_report.SCHEDULE_TABLE] = times
     # The fallback rule (audit D-06): what it did per arm and by reply length,
     # and the headline results again without every reply that holds a fallback
-    # token. Only a study whose pre-registration states the rule has them, so
-    # the tables of a study without a design and a conditioning block are unchanged.
-    if plan.design is not None or data.conditioning is not None:
-        tables[fallback_report.FALLBACK_TABLE] = fallback_report.build(data.run_dir)
-        tables[fallback_report.FALLBACK_SENSITIVITY_TABLE] = _without(
-            data,
-            plan,
-            fallback_report.kept_refs(data.run_dir),
-            fallback_report.FALLBACK_SENSITIVITY_TABLE,
-        )
+    # token.
+    tables[fallback_report.FALLBACK_TABLE] = fallback_report.build(data.run_dir)
+    tables[fallback_report.FALLBACK_SENSITIVITY_TABLE] = _without(
+        data,
+        plan,
+        fallback_report.kept_refs(data.run_dir),
+        fallback_report.FALLBACK_SENSITIVITY_TABLE,
+    )
 
     if data.questionnaires:
         tables["questionnaire_descriptives_by_belief"] = {
@@ -1287,74 +1123,8 @@ def _without(data: AnalysisData, plan: StatisticalPlan, refs: set[str], name: st
                 "comparisons": comparisons,
             }
         )
-    table["endpoints"] = _without_raw_flag(rows) if plan.design is not None else rows
+    table["endpoints"] = _without_raw_flag(rows)
     return table
-
-
-def _legacy_corrections(tables: dict[str, Table], plan: StatisticalPlan) -> None:
-    """Holm, the three-seed claim rule and BH of a plan without a design block.
-
-    These are the corrections every study registered before the design block
-    was analysed with; their tables are pinned byte for byte, so the body is
-    kept as it was. A designed study is resolved by ``analysis.decisions``.
-    """
-    # Corrections are applied after all raw p-values exist. Unavailable primaries retain p=1 slots.
-    for kind, family_name in (
-        ("source", "source_primaries"),
-        ("supervised", "supervised_primaries"),
-    ):
-        slots: list[tuple[dict[str, Any], float]] = []
-        for table in tables.values():
-            if table["role"] != "primary":
-                continue
-            matches = [item for item in table["comparisons"] if item["kind"] == kind]
-            if matches:
-                item = matches[0]
-                slots.append(
-                    (item, float(item.get("p_value", 1.0)) if item.get("available") else 1.0)
-                )
-            else:
-                table.setdefault("correction_slots", {})[family_name] = {
-                    "available": False,
-                    "p_for_correction": 1.0,
-                }
-        if slots:
-            for (item, _), adjusted in zip(
-                slots, holm_bonferroni([p for _, p in slots]), strict=True
-            ):
-                item["p_adjusted"] = float(adjusted)
-                item["significant"] = bool(item.get("available") and adjusted < plan.alpha)
-
-    # The preregistered claim rule also requires a treatment magnitude larger than
-    # every seed-pair control. Missing controls always preclude a claim.
-    for table in tables.values():
-        if table.get("role") != "primary":
-            continue
-        treatment = next((item for item in table["comparisons"] if item["kind"] == "source"), None)
-        controls = table["controls"]
-        if treatment is not None:
-            controls_complete = len(controls) == 3 and all(
-                item.get("available") and item.get("effect") is not None for item in controls
-            )
-            exceeds = bool(
-                controls_complete
-                and treatment.get("effect") is not None
-                and abs(float(treatment["effect"]))
-                > max(abs(float(item["effect"])) for item in controls)
-            )
-            treatment["exceeds_all_seed_controls"] = exceeds
-            treatment["claim_supported"] = bool(treatment.get("significant") and exceeds)
-
-    by_tier: dict[int, list[tuple[dict[str, Any], float]]] = defaultdict(list)
-    for table in tables.values():
-        if table["correction"] != "bh":
-            continue
-        source = next((item for item in table["comparisons"] if item["kind"] == "source"), None)
-        if source is not None:
-            by_tier[int(table["tier"])].append((source, float(source.get("p_value", 1.0))))
-    for members in by_tier.values():
-        for (item, _), adjusted in zip(members, bh_fdr([p for _, p in members]), strict=True):
-            item["p_adjusted"] = float(adjusted)
 
 
 __all__ = [

@@ -281,7 +281,7 @@ describe("map layout: every study of the design fixture", () => {
 describe("map layout: unfolding a node", () => {
   const cases = [
     ["template", build(studyTemplate()).graph] as const,
-    ...["study1_legacy", "two_cells", "equivalence_claim", "draft_not_eligible", "too_many_tests"].map((name) => [name, build(fixtureCase(name).config).graph] as const),
+    ...["study1_no_design", "two_cells", "equivalence_claim", "draft_not_eligible", "too_many_tests"].map((name) => [name, build(fixtureCase(name).config).graph] as const),
   ];
 
   it.each(cases)("%s: moves only what is below it, and only downward", (name, graph) => {

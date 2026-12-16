@@ -99,10 +99,9 @@ class RouteFindings:
         return out
 
 
-def _dumped(study: StudyConfig) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+def _dumped(study: StudyConfig) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     arms = [a.model_dump(mode="json") for a in study.arms]
-    block = None if study.conditioning is None else study.conditioning.model_dump(mode="json")
-    return arms, block
+    return arms, study.conditioning.model_dump(mode="json")
 
 
 def _probe(
@@ -112,7 +111,7 @@ def _probe(
     *,
     max_tokens: int = PROBE_TOKENS,
     extra_xargs: Mapping[str, Any] | None = None,
-    conditioning: Conditioning | None | EllipsisType = ...,
+    conditioning: Conditioning | EllipsisType = ...,
 ) -> ProbeResult:
     return probe.generate(
         arm,
@@ -213,27 +212,20 @@ def check_server_arms(
     available: Mapping[str, bool],
     read_rows: ReadRows,
     findings: RouteFindings,
-    *,
-    token_log: bool = True,
 ) -> None:
     """One token-log probe per server-drawn arm that has something to confirm.
 
-    ``token_log`` says whether readiness found the engine's token log
-    (``tier0_source == "engine_log"``). A quantum arm is asked for its card
-    where the study registers its entropy (a conditioning block: such a study
-    needs the log anyway) and wherever the log was found. A study without the
-    block on an engine without the log is checked as it always was: nothing
-    there can say what served a draw.
+    Every quantum arm is asked for its card.
     """
     _arms, block = _dumped(study)
-    canonical = None if study.conditioning is None else study.conditioning.canonical()
+    canonical = study.conditioning.canonical()
     for arm in study.arms:
         dumped = arm.model_dump(mode="json")
         if not available.get(arm.id) or not arm_roles.server_drawn(dumped):
             continue
         keyed_control = arm_roles.same_route_control(dumped) and arm.study_seed is not None
         conditioned = arm_roles.path_of(dumped, block) == "conditioned"
-        quantum = arm.source == arm_roles.QUANTUM_SOURCE and (block is not None or token_log)
+        quantum = arm.source == arm_roles.QUANTUM_SOURCE
         if not (keyed_control or conditioned or quantum):
             continue
         rows, problem = _rows_of(_probe(probe, arm, "server_route"), read_rows)
@@ -245,7 +237,7 @@ def check_server_arms(
                 arm.id,
                 *_control_verdict(arm, rows, problem),
             )
-        if conditioned and canonical is not None:
+        if conditioned:
             findings.add(
                 "conditioning_applied",
                 arm.id,
@@ -408,10 +400,8 @@ def _reference_problem(
 # ── route_test ───────────────────────────────────────────────────────────────
 
 
-def route_conditioning(block: Conditioning | None) -> Conditioning | None:
+def route_conditioning(block: Conditioning) -> Conditioning:
     """The study's block made raw with the ideal reference; the draw size stays."""
-    if block is None:
-        return None
     return Conditioning(
         mode="raw", key=block.key, discard_bits=block.discard_bits, draw_bytes=block.draw_bytes
     )

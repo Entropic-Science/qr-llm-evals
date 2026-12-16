@@ -71,7 +71,7 @@ def _study() -> StudyConfig:
                 },
             ],
             "cards": [{"card_id": CARD}, {"card_id": "creative_diversity"}],
-            "judge": {"model": "claude-sonnet-4"},
+            "judge": {"model": "claude-sonnet-4-6"},
             "narrative_model": model,
             "expectations": "None.",
         }

@@ -69,6 +69,11 @@ arms:
     deterministic: true
     availability: unavailable
     unavailable_reason: Optional DEP-2 control; enable only after epsilon readiness succeeds.
+conditioning:
+  mode: aes128
+  key: "00000000000000000000000000000000"
+  discard_bits: 88
+  draw_bytes: 25600
 cards:
   - card_id: tier0_pit_residuals
   - card_id: tier0_mmd_hamming

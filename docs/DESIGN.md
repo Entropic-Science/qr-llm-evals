@@ -299,9 +299,10 @@ designed study:
   beside the verdict as `above_replicate_gaps`. Both are reported and decide
   nothing.
 
-**What does not change.** A study without a `design` block keeps the Study 1
-plan, its claim rule, its bytes and its hashes
-(`.\backend\tests\test_legacy_bytes.py`). A design never changes which arms
+**What does not change.** A study without a `design` block is planned by
+the same code and registers no hypothesis: its endpoints are estimates with
+their intervals (amended 16 December 2026, when the legacy pins were replaced
+by the compatibility key of a run, AGENTS.md invariant 9). A design never changes which arms
 are compared, and comparisons are never pooled: a comparison is the arms of
 one model and sampling preset, and its source contrast holds all its quantum
 arms against all its controls. With one quantum arm that is the contrast of
@@ -532,8 +533,7 @@ the judge's replies choose which samples get a second answer.
 no longer excludes a sample that has a completed reply. The taint belongs to
 an attempt that failed. Since a resume now tries such a sample again, leaving
 the taint in force would exclude every sample that was recovered. The rule
-applies to a study without a design block as well; its pinned bytes
-(`.\backend\tests\test_legacy_bytes.py`) did not move with it.
+applies to a study without a design block as well.
 
 **Not built.** No check asks a model whether a reply makes sense. Flags of
 runs made before the checks are not reconstructed, and stored judge rows are

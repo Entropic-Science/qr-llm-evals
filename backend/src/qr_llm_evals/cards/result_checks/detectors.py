@@ -12,7 +12,6 @@ from dataclasses import dataclass
 from typing import Any, Literal, get_args
 
 from .catalogue import (
-    FALLBACK_RULE_FROM_VERSION,
     FALLBACK_SHARE_PERCENT,
     FLAG_PHASE,
     GARBLED_MIN_CHARS,
@@ -311,19 +310,6 @@ def entropy_tally(
 #: * ``excluded``: more than the threshold on the last reply the sample may get. It
 #:   is the sample's reply and carries the ``engine_fallback`` taint.
 FallbackVerdict = Literal["clean", "kept", "set_aside", "excluded"]
-
-
-def fallback_rule_applies(checks_version: int | None, *, registered: bool = True) -> bool:
-    """Whether a run that started under ``checks_version`` goes by the fallback rule.
-
-    ``registered`` is whether the study's pre-registration states the rule: a
-    study with a ``design`` or a ``conditioning`` block. A study without
-    either is from before the rule, and its document says that any fallback
-    taints the sample.
-    """
-    return (
-        registered and checks_version is not None and checks_version >= FALLBACK_RULE_FROM_VERSION
-    )
 
 
 def fallback_verdict(tally: EntropyTally, attempt: int) -> FallbackVerdict:

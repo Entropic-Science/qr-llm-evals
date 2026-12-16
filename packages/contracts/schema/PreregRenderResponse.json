@@ -584,21 +584,14 @@
             }
           ],
           "default": null,
-          "description": "Set for a study with a design block; absent on a legacy plan."
+          "description": "Set for a study with a design block; a plan without one has estimates only."
         },
         "comparison_version": {
-          "anyOf": [
-            {
-              "const": 2,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Set for a study with a design or a conditioning block: every source contrast holds all the quantum arms of a comparison against all its controls and is tested by permuting the arm labels within a prompt. Absent on a plan of the built-in rule (one contrast for each quantum arm, sign flips by prompt).",
-          "title": "Comparison Version"
+          "const": 2,
+          "default": 2,
+          "description": "Every source contrast holds all the quantum arms of a comparison against all its controls and is tested by permuting the arm labels within a prompt.",
+          "title": "Comparison Version",
+          "type": "integer"
         },
         "alpha": {
           "default": 0.05,
@@ -626,34 +619,19 @@
           "type": "integer"
         },
         "ci_level": {
-          "default": 0.9,
+          "default": 0.95,
           "exclusiveMaximum": 1,
           "minimum": 0.9,
           "title": "Ci Level",
           "type": "number"
         },
-        "pilot_quantile": {
-          "anyOf": [
-            {
-              "maximum": 0.95,
-              "minimum": 0.95,
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": 0.95,
-          "description": "Legacy pilot-derived margins only; a designed plan fixes its margins.",
-          "title": "Pilot Quantile"
-        },
         "margin_rule": {
-          "default": "max(card SESOI, pilot 95th percentile of absolute seed-vs-seed paired differences)",
+          "default": "Fixed at registration: the card SESOI, or the declared margin where the card has none. Never derived from pilot or full-run data.",
           "title": "Margin Rule",
           "type": "string"
         },
         "missing_margin_rule": {
-          "default": "No equivalence claim without a frozen SESOI and independent pilot differences.",
+          "default": "No equivalence claim on an endpoint without a margin fixed at registration.",
           "title": "Missing Margin Rule",
           "type": "string"
         },
@@ -678,7 +656,7 @@
           "type": "string"
         },
         "claim_rule": {
-          "default": "Claim a QRNG effect only after Holm correction and if its magnitude exceeds the maximum of all three seed-vs-seed contrasts; missing controls preclude the claim.",
+          "default": "No hypothesis is registered: every result is an estimate with its interval, and no verdict is reached.",
           "title": "Claim Rule",
           "type": "string"
         },

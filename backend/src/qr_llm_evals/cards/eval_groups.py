@@ -3,7 +3,7 @@
 A researcher picks evals by kind (the coding ones, the safety ones) before by
 name. The category is kept here, beside the cards, and not in ``evals/*.yaml``:
 a field of a card file is part of the card snapshot, so adding one would move
-every ``cards_hash`` and the pins of the studies registered with them
+every ``cards_hash`` and the ``card:`` keys of every run's compatibility key
 (AGENTS.md invariant 9). Like ``cards/endpoint_meta.py`` and
 ``cards/token_limits.py``, this module is outside the snapshot and changes
 nothing a study registers.

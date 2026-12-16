@@ -879,7 +879,7 @@ describe("study map: legend, and studies that are not Study 1", () => {
     renderMap({ ...studyTemplate(), design: null });
     const banner = document.querySelector(".map-banner")!;
     expect(banner).toHaveTextContent(
-      "This draft uses the built-in plan, which resolves no hypothesis to a verdict. For each outcome it tests the sources once in a comparison: "
+      "This draft registers no hypothesis: its results are estimates with intervals, and no verdict is reached. For each outcome it tests the sources once in a comparison: "
       + "all the quantum arms together against all the controls. Here that is 1 quantum arm against 3 controls. Tests, gates and verdicts are not drawn.",
     );
     expect(banner).not.toHaveTextContent("Study 1 plan");

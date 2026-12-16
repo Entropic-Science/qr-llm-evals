@@ -21,6 +21,7 @@ export interface Contracts {
   Observer: Observer;
   Questionnaire: Questionnaire;
   HealthResponse: HealthResponse;
+  CompatView: CompatView;
   CardView: CardView;
   PreregRenderRequest: PreregRenderRequest;
   PreregRenderResponse: PreregRenderResponse;
@@ -106,13 +107,10 @@ export interface StudyConfig {
    */
   cards: CardSelection[];
   /**
-   * Absent on studies from before the design block; never serialized as null.
+   * The registered hypotheses. A study without one reports estimates only; never serialized as null.
    */
   design?: StudyDesign | null;
-  /**
-   * Entropy conditioning of the arms that draw from the entropy server. Absent on studies from before the field (they ran on raw bytes); never serialized as null.
-   */
-  conditioning?: Conditioning | null;
+  conditioning?: Conditioning;
   /**
    * The study's own decision report: a module of studies/ and its constants. Absent on a study that has none; never serialized as null.
    */
@@ -215,9 +213,8 @@ export interface CardOverrides {
 /**
  * What the study claims and tests, declared by the researcher before launch.
  *
- * Without this block the analysis plan is the built-in one: the Study 1 plan,
- * and in a study with a ``conditioning`` block that plan with all the quantum
- * arms of a comparison held against all its controls. With this block,
+ * Without this block the study registers no hypothesis: every endpoint is
+ * exploratory and reported as an estimate with its interval. With this block,
  * the plan is projected from these declarations: the confirmatory endpoints,
  * the significance level, whether the absence of an effect may be claimed, and
  * the biased-sampler level that has to be detected for that claim to stand.
@@ -264,22 +261,7 @@ export interface MarginDecl {
   margin: number;
 }
 /**
- * How entropy-server bytes reach every arm that draws them (spec 2.1, 3.6).
- *
- * ``aes128`` (the default of a new study): the server reads fresh raw bytes,
- * cuts them into 16-byte blocks, encrypts every block on its own with
- * AES-128 under ``key`` and serves the first ``16 - discard_bits / 8`` bytes
- * of each result. No chaining, no key renewal, no secret: the key is public.
- * ``raw`` serves the measured bytes untouched; the AES parameters are then
- * unused and keep their defaults.
- *
- * ``draw_bytes`` is what the amplifier draws per token, on both paths.
- * ``reference``, ``window_draws``, ``fingerprints`` and ``card`` describe the
- * raw path (spec 5) and are allowed only in a study that has a raw arm;
- * they are never serialized as null, so a study without them keeps its bytes.
- *
- * This interface was referenced by `Contracts`'s JSON-Schema
- * via the `definition` "Conditioning".
+ * Entropy conditioning of the arms that draw from the entropy server. A study file without the block gets the default (AES-128, 88 bits discarded).
  */
 export interface Conditioning {
   mode?: "raw" | "aes128";
@@ -655,6 +637,12 @@ export interface Run {
    * Version of the schedule (cards/schedule.py) the run started under. Every version generates the matched sets of an eval in the order fixed by the config and plan hashes. Under 2 the quantum arms share one line and the other arms another, each line in that order across its arms and on its own streams (at most half of the limit on requests in flight for the quantum line); under 1 the arms of a set were started together and a set had ended before the next began; a run of version 1 is not resumed under 2. Empty for a run started before the schedule; such a run keeps the order of its plan when resumed.
    */
   schedule_version?: number | null;
+  /**
+   * The run's compatibility key (cards/compat.py): the versions of the sampler, the entropy server, the token log, the checks and the schedule, a hash of the envelopes and one hash per eval card. Written when the run starts. Two runs are comparable when their keys are equal.
+   */
+  compat?: {
+    [k: string]: string | undefined;
+  };
   /**
    * When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets whose replies were generated in more than one sitting. Empty for a run without a schedule_version.
    */
@@ -1262,10 +1250,6 @@ export interface Tier0Record {
   p_post?: number | null;
   rank_post?: number | null;
   n_candidates?: number | null;
-  /**
-   * Entropy after truncation, on archived records only; see choice_entropy.
-   */
-  entropy_post?: number | null;
   entropy_raw_top20: number;
   temperature?: number | null;
   min_p?: number | null;
@@ -1451,6 +1435,21 @@ export interface EngineStatus {
   checked_at: string;
 }
 /**
+ * Whether two runs are comparable (``GET /runs/{id}/compat``, ``cards/compat.py``).
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "CompatView".
+ */
+export interface CompatView {
+  run_id: string;
+  other_run_id: string;
+  comparable: boolean;
+  /**
+   * The keys of Run.compat on which the runs differ.
+   */
+  differing: string[];
+}
+/**
  * This interface was referenced by `Contracts`'s JSON-Schema
  * via the `definition` "CardView".
  */
@@ -1550,22 +1549,18 @@ export interface StatisticalPlan {
   endpoints: EndpointPlan[];
   contrasts: Contrast[];
   /**
-   * Set for a study with a design block; absent on a legacy plan.
+   * Set for a study with a design block; a plan without one has estimates only.
    */
   design?: PlanDesign | null;
   /**
-   * Set for a study with a design or a conditioning block: every source contrast holds all the quantum arms of a comparison against all its controls and is tested by permuting the arm labels within a prompt. Absent on a plan of the built-in rule (one contrast for each quantum arm, sign flips by prompt).
+   * Every source contrast holds all the quantum arms of a comparison against all its controls and is tested by permuting the arm labels within a prompt.
    */
-  comparison_version?: 2 | null;
+  comparison_version?: 2;
   alpha?: number;
   permutations?: number;
   bootstrap_replicates?: 10000;
   random_seed?: 42;
   ci_level?: number;
-  /**
-   * Legacy pilot-derived margins only; a designed plan fixes its margins.
-   */
-  pilot_quantile?: number | null;
   margin_rule?: string;
   missing_margin_rule?: string;
   pairing?: string;
@@ -1834,13 +1829,10 @@ export interface StudyConfig1 {
    */
   cards: CardSelection[];
   /**
-   * Absent on studies from before the design block; never serialized as null.
+   * The registered hypotheses. A study without one reports estimates only; never serialized as null.
    */
   design?: StudyDesign | null;
-  /**
-   * Entropy conditioning of the arms that draw from the entropy server. Absent on studies from before the field (they ran on raw bytes); never serialized as null.
-   */
-  conditioning?: Conditioning | null;
+  conditioning?: Conditioning;
   /**
    * The study's own decision report: a module of studies/ and its constants. Absent on a study that has none; never serialized as null.
    */
@@ -2000,6 +1992,12 @@ export interface PublicRun {
    * Version of the schedule (cards/schedule.py) the run started under. Every version generates the matched sets of an eval in the order fixed by the config and plan hashes. Under 2 the quantum arms share one line and the other arms another, each line in that order across its arms and on its own streams (at most half of the limit on requests in flight for the quantum line); under 1 the arms of a set were started together and a set had ended before the next began; a run of version 1 is not resumed under 2. Empty for a run started before the schedule; such a run keeps the order of its plan when resumed.
    */
   schedule_version?: number | null;
+  /**
+   * The run's compatibility key (cards/compat.py): the versions of the sampler, the entropy server, the token log, the checks and the schedule, a hash of the envelopes and one hash per eval card. Written when the run starts. Two runs are comparable when their keys are equal.
+   */
+  compat?: {
+    [k: string]: string | undefined;
+  };
   /**
    * When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets whose replies were generated in more than one sitting. Empty for a run without a schedule_version.
    */
@@ -3119,4 +3117,59 @@ export interface FlagLegend {
    * False for a kind that never raises a caution.
    */
   cautions: boolean;
+}
+/**
+ * How entropy-server bytes reach every arm that draws them (spec 2.1, 3.6).
+ *
+ * ``aes128`` (the default of a new study): the server reads fresh raw bytes,
+ * cuts them into 16-byte blocks, encrypts every block on its own with
+ * AES-128 under ``key`` and serves the first ``16 - discard_bits / 8`` bytes
+ * of each result. No chaining, no key renewal, no secret: the key is public.
+ * ``raw`` serves the measured bytes untouched; the AES parameters are then
+ * unused and keep their defaults.
+ *
+ * ``draw_bytes`` is what the amplifier draws per token, on both paths.
+ * ``reference``, ``window_draws``, ``fingerprints`` and ``card`` describe the
+ * raw path (spec 5) and are allowed only in a study that has a raw arm;
+ * they are never serialized as null, so a study without them keeps its bytes.
+ *
+ * This interface was referenced by `Contracts`'s JSON-Schema
+ * via the `definition` "Conditioning".
+ */
+export interface Conditioning1 {
+  mode?: "raw" | "aes128";
+  /**
+   * AES-128 key: 32 hexadecimal characters, stored lower case. Public.
+   */
+  key?: string;
+  /**
+   * Bits thrown away of each 128-bit block: one of [64, 72, 80, 88, 96, 104, 112, 120].
+   */
+  discard_bits?: number;
+  /**
+   * Bytes the amplifier draws per token (qr_sample_count).
+   */
+  draw_bytes?: number;
+  /**
+   * What a raw draw is compared with. Raw arms only.
+   */
+  reference?: ("ideal" | "frozen" | "sliding") | null;
+  /**
+   * The entropy server's sliding window W this study registers. Sliding only.
+   */
+  window_draws?: number | null;
+  /**
+   * Fingerprint file hash per card: the frozen reference and sliding's cold start.
+   */
+  fingerprints?: {
+    /**
+     * This interface was referenced by `undefined`'s JSON-Schema definition
+     * via the `patternProperty` "^[A-Za-z0-9][A-Za-z0-9_.-]*$".
+     */
+    [k: string]: string | undefined;
+  } | null;
+  /**
+   * The card every raw quantum draw is pinned to.
+   */
+  card?: string | null;
 }

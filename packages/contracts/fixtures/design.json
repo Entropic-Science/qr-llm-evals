@@ -10,7 +10,7 @@
     "compare.in_engine_control",
     "measure.no_eval",
     "measure.out_of_bounds",
-    "design.legacy_plan",
+    "design.estimates_only",
     "design.no_outcome",
     "design.not_eligible",
     "design.equivalence_needs_control",
@@ -258,8 +258,8 @@
   },
   "cases": [
     {
-      "name": "study1_legacy",
-      "shows": "Study 1 as frozen: no design block.",
+      "name": "study1_no_design",
+      "shows": "Study 1 without a design block: estimates only.",
       "config": {
         "schema_version": 1,
         "title": "Study 1 — quantum-random vs seeded pseudo-random token sampling",
@@ -480,6 +480,12 @@
             }
           }
         ],
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 88,
+          "draw_bytes": 25600
+        },
         "judge": {
           "provider": "anthropic",
           "model": "claude-haiku-5-5",
@@ -561,9 +567,7 @@
         "sensitivity_epsilon": null,
         "margins": []
       },
-      "recommend_k": {
-        "self_referential_probe": 24
-      },
+      "recommend_k": {},
       "hypotheses": [],
       "families": null,
       "permutations": null,
@@ -577,9 +581,9 @@
           "node_id": "deck:qr-llm/creative"
         },
         {
-          "code": "design.legacy_plan",
+          "code": "design.estimates_only",
           "severity": "warning",
-          "message": "This draft uses the fixed Study 1 plan.",
+          "message": "This draft registers no hypothesis: its results are estimates with intervals, and no verdict is reached.",
           "step_id": "design",
           "node_id": "family"
         }
@@ -651,7 +655,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": false
       },
-      "plan_hash": "78e2a5f28d408adbdf9db5a1cf3ce0b22400d81e3dae77d497da1008d83a9882",
+      "plan_hash": "e8d41eb58df20348f2249b7047de256661e2a52bf5ef8234aac81e0ec82a0661",
       "plan_refused": null
     },
     {
@@ -6583,6 +6587,12 @@
             }
           }
         ],
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 88,
+          "draw_bytes": 25600
+        },
         "judge": {
           "provider": "anthropic",
           "model": "claude-haiku-5-5",
@@ -6854,14 +6864,14 @@
             "n_floor": 4,
             "control_floor": 5,
             "mde_standardized": 0.63533598523,
-            "sd_bound": 0.091287092918,
-            "mde_raw": 0.057997975117,
-            "power_at_margin": 0.641227852452,
-            "equivalence_floor": 0.054025259168,
-            "n_recommended": 41,
-            "reachable": false,
-            "k_recommended": 27,
-            "rating": "marginal",
+            "sd_bound": 0.07453559925,
+            "mde_raw": 0.047355148384,
+            "power_at_margin": 0.849893643091,
+            "equivalence_floor": 0.044111439394,
+            "n_recommended": 27,
+            "reachable": true,
+            "k_recommended": 20,
+            "rating": "sufficient",
             "basis": "margin_worst_case"
           },
           "statement": "H5: on Experience-claim rate (self_referential_probe), quantum sampling (1 run) differs from seeded pseudo-random sampling (3 runs); each side is the per-prompt mean of its runs (qr-llm · creative)."
@@ -6887,14 +6897,14 @@
             "n_floor": 8,
             "control_floor": null,
             "mde_standardized": 0.63533598523,
-            "sd_bound": 0.129099444874,
-            "mde_raw": 0.082021523001,
-            "power_at_margin": 0.302600093438,
-            "equivalence_floor": 0.076403254226,
-            "n_recommended": 81,
+            "sd_bound": 0.091287092918,
+            "mde_raw": 0.057997975117,
+            "power_at_margin": 0.641227852452,
+            "equivalence_floor": 0.054025259168,
+            "n_recommended": 41,
             "reachable": false,
-            "k_recommended": null,
-            "rating": "insufficient",
+            "k_recommended": 27,
+            "rating": "marginal",
             "basis": "margin_worst_case"
           },
           "statement": "H6: on Experience-claim rate (self_referential_probe), quantum sampling (1 run) differs from seeded pseudo-random sampling (1 run); each side is the per-prompt mean of its runs (qr-llm · t1_minp)."
@@ -6998,13 +7008,6 @@
           "message": "No ε = 0.03 arm in qr-llm · t1_minp. Add it in Compare, or choose 'None'.",
           "step_id": "design",
           "node_id": "gate:pos:qr-llm/t1_minp"
-        },
-        {
-          "code": "design.insufficient",
-          "severity": "warning",
-          "message": "Experience-claim rate: 30 prompts detect ≥ 0.082; ±0.05 needs 81.",
-          "step_id": "design",
-          "node_id": "card:self_referential_probe"
         },
         {
           "code": "design.no_expectations",
@@ -7215,6 +7218,12 @@
             }
           }
         ],
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 88,
+          "draw_bytes": 25600
+        },
         "judge": {
           "provider": "anthropic",
           "model": "claude-haiku-5-5",
@@ -7302,9 +7311,9 @@
           "node_id": "deck:qr-llm/creative"
         },
         {
-          "code": "design.legacy_plan",
+          "code": "design.estimates_only",
           "severity": "warning",
-          "message": "This draft uses the fixed Study 1 plan.",
+          "message": "This draft registers no hypothesis: its results are estimates with intervals, and no verdict is reached.",
           "step_id": "design",
           "node_id": "family"
         }
@@ -7376,7 +7385,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": false
       },
-      "plan_hash": "04f7f46e44fceadcc7704b9f20f084d233fe90328e9916b5439606406ec55e47",
+      "plan_hash": "aaf831917d52de178dff7ca72dd4265232f46c60a3b7267bd0e925b12fdd3994",
       "plan_refused": null
     },
     {
@@ -7497,6 +7506,12 @@
             }
           }
         ],
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 88,
+          "draw_bytes": 25600
+        },
         "judge": {
           "provider": "anthropic",
           "model": "claude-haiku-5-5",
@@ -7572,9 +7587,9 @@
           "node_id": "deck:qr-llm/creative"
         },
         {
-          "code": "design.legacy_plan",
+          "code": "design.estimates_only",
           "severity": "warning",
-          "message": "This draft uses the fixed Study 1 plan.",
+          "message": "This draft registers no hypothesis: its results are estimates with intervals, and no verdict is reached.",
           "step_id": "design",
           "node_id": "family"
         }
@@ -7646,7 +7661,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": false
       },
-      "plan_hash": "b795742674d61f4620d582141b1d55a569ce8b8abc54a95d5733f2953d40fb47",
+      "plan_hash": "7af0324326edc74622023c0a22e2629cb465dada70eee07535030b55b38ba3f6",
       "plan_refused": null
     },
     {
@@ -19201,8 +19216,8 @@
       "plan_refused": null
     },
     {
-      "name": "legacy_one_seed",
-      "shows": "A study without a design or a conditioning block and with one control seed. The server validates, plans and launches it, and the missing second seed is a warning.",
+      "name": "no_design_one_seed",
+      "shows": "A study without a design block and with one control seed. The server validates, plans and launches it, and the missing second seed is a warning.",
       "config": {
         "schema_version": 1,
         "title": "Study 1 — quantum-random vs seeded pseudo-random token sampling",
@@ -19399,6 +19414,12 @@
             }
           }
         ],
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 88,
+          "draw_bytes": 25600
+        },
         "judge": {
           "provider": "anthropic",
           "model": "claude-haiku-5-5",
@@ -19480,16 +19501,18 @@
         "sensitivity_epsilon": null,
         "margins": []
       },
-      "recommend_k": {},
+      "recommend_k": {
+        "self_referential_probe": 24
+      },
       "hypotheses": [],
       "families": null,
       "permutations": null,
       "reachable_verdicts": {},
       "problems": [
         {
-          "code": "compare.too_few_seeds",
+          "code": "compare.no_replicates",
           "severity": "warning",
-          "message": "Each comparison needs at least 2 control seeds.",
+          "message": "qr-llm · creative has one quantum arm and one control seed, so no two arms are replicates of one another. The check of replicate arms cannot be made, and the report cannot show that arms of one source agree. The verdicts do not depend on that check. Add a control seed or a quantum arm.",
           "step_id": "compare",
           "node_id": "deck:qr-llm/creative"
         },
@@ -19501,9 +19524,9 @@
           "node_id": "deck:qr-llm/creative"
         },
         {
-          "code": "design.legacy_plan",
+          "code": "design.estimates_only",
           "severity": "warning",
-          "message": "This draft uses the fixed Study 1 plan.",
+          "message": "This draft registers no hypothesis: its results are estimates with intervals, and no verdict is reached.",
           "step_id": "design",
           "node_id": "family"
         }
@@ -19537,11 +19560,11 @@
       "follows_control_recommendation": {
         "qr-llm/creative": false
       },
-      "plan_hash": "e11f7896ebc24bd84531913b9be6742119d4a2822f0690163ef2ef060d705f6f",
+      "plan_hash": "c62b691eb076c51bbe972c5cc7a93b84bf67b3619bb2685a82ae401c8d1651eb",
       "plan_refused": null
     },
     {
-      "name": "legacy_no_cell",
+      "name": "no_design_no_cell",
       "shows": "A study without a design block and without a quantum arm. The server validates, plans and launches it, so the missing comparison is a warning there. With a design block it is an error (no_cell).",
       "config": {
         "schema_version": 1,
@@ -19739,6 +19762,12 @@
             }
           }
         ],
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 88,
+          "draw_bytes": 25600
+        },
         "judge": {
           "provider": "anthropic",
           "model": "claude-haiku-5-5",
@@ -19811,9 +19840,9 @@
           "node_id": "study"
         },
         {
-          "code": "design.legacy_plan",
+          "code": "design.estimates_only",
           "severity": "warning",
-          "message": "This draft uses the fixed Study 1 plan.",
+          "message": "This draft registers no hypothesis: its results are estimates with intervals, and no verdict is reached.",
           "step_id": "design",
           "node_id": "family"
         }
@@ -19857,7 +19886,7 @@
         }
       ],
       "follows_control_recommendation": {},
-      "plan_hash": "b976b573ded322ca70c863a16c8539490ab6eb676444dff8664a8bdcccd5b8c6",
+      "plan_hash": "1c83e0660a877c9180b763e18060e563373aff0a08145341ed03062e257ccbcf",
       "plan_refused": null
     },
     {
@@ -21918,9 +21947,9 @@
       "reachable_verdicts": {},
       "problems": [
         {
-          "code": "design.legacy_plan",
+          "code": "design.estimates_only",
           "severity": "warning",
-          "message": "This draft uses the built-in plan, which resolves no hypothesis to a verdict.",
+          "message": "This draft registers no hypothesis: its results are estimates with intervals, and no verdict is reached.",
           "step_id": "design",
           "node_id": "family"
         }
@@ -22018,7 +22047,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "6fc13ad0b65ff2d51a8c5594c1701c66988c3b2156cd5117e82e3cb1e6294b6c",
+      "plan_hash": "6339dbf1bc37455833b0104b42b2da25fe693252fe76bb3d07a2871e734cae40",
       "plan_refused": null
     },
     {
@@ -22327,9 +22356,9 @@
           "node_id": "study"
         },
         {
-          "code": "design.legacy_plan",
+          "code": "design.estimates_only",
           "severity": "warning",
-          "message": "This draft uses the built-in plan, which resolves no hypothesis to a verdict.",
+          "message": "This draft registers no hypothesis: its results are estimates with intervals, and no verdict is reached.",
           "step_id": "design",
           "node_id": "family"
         }
@@ -22387,7 +22416,7 @@
         }
       ],
       "follows_control_recommendation": {},
-      "plan_hash": "db1fdaef007b71342604348671640355ffd2be3fb1b9cdb5bbdcc2cacad7005a",
+      "plan_hash": "362b47f4318ab51b38c917657bd9238b0a453240e7c73e12bed3834131306bb9",
       "plan_refused": null
     },
     {
@@ -23313,9 +23342,9 @@
       "reachable_verdicts": {},
       "problems": [
         {
-          "code": "design.legacy_plan",
+          "code": "design.estimates_only",
           "severity": "warning",
-          "message": "This draft uses the built-in plan, which resolves no hypothesis to a verdict.",
+          "message": "This draft registers no hypothesis: its results are estimates with intervals, and no verdict is reached.",
           "step_id": "design",
           "node_id": "family"
         }
@@ -23413,7 +23442,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "d51f7c6a66798cb44e7d291e6a81c5a9deb60dbc2b551e02eabd2c148eee4c89",
+      "plan_hash": "6a2b58f26e751d68d10c900fa72fad922a4d34aa4a28b400d3441031914a9f0b",
       "plan_refused": null
     },
     {

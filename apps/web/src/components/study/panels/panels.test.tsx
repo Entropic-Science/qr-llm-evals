@@ -1,3 +1,4 @@
+import { BUILT_IN_PLAN_TEXT } from "../../../lib/study-plan";
 import { cards, tokenLimits, type Arm, type ModelRef } from "@qr-evals/contracts";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
@@ -5,7 +6,6 @@ import { vi } from "vitest";
 import studyOneJson from "../../../../../../packages/contracts/fixtures/study1.json";
 import { setMargin, toggleConfirmatory } from "../../../lib/config-edits";
 import { parseStudyConfig, studyTemplate, type WizardStudyConfig } from "../../../lib/config-store";
-import { observedArmInFixedPlan } from "../../../lib/map/fixed-plan";
 import { PANELS, type PanelDef } from "../../../lib/panels";
 import { rate } from "../../../lib/recommendations";
 import { rosterFromArms } from "../../../lib/roster";
@@ -247,28 +247,13 @@ describe("the comparisons panel", () => {
     expect(parseStudyConfig(state.latest)).not.toBeNull();
   });
 
-  it("says of the observed arm what the study's own plan does with it: tested by the fixed plan, exploratory in a design", () => {
-    const tested = "Adds an observed quantum arm. The fixed Study 1 plan tests it against the unobserved quantum arm of the same comparison on the primary outcomes of that plan, corrected with Holm in a family of their own. In a comparison without an unobserved quantum arm it is tested against the seeded controls instead.";
+  it("says of the observed arm what the study's own plan does with it: an estimate without a design, exploratory in a design", () => {
     const note = () => screen.getByLabelText("Supervised sessions").closest(".field")!.querySelector(".field-note")!;
     mount(["comparison"], legacy());
-    expect(note().textContent).toBe(tested);
-    expect(note().textContent).not.toMatch(/exploratory|verdict/);
-    // The map says the same of the arm of this study, in the case it is in.
-    const arms = legacy().arms;
-    const observed = arms.find((arm) => arm.observer_mode === "supervised")!;
-    expect(tested).toContain(observedArmInFixedPlan(observed, arms.filter((arm) => arm.model === observed.model && arm.sampling === observed.sampling)).story.replace("the unobserved quantum arm on", "the unobserved quantum arm of the same comparison on"));
+    expect(note().textContent).toBe(`Adds an observed quantum arm. ${BUILT_IN_PLAN_TEXT.estimates.observedArm}`);
     cleanup();
     mount(["comparison"]);
     expect(note().textContent).toBe("Adds an observed quantum arm. Its comparison is exploratory and gets no verdict.");
-    // A study with a conditioning block and no design block is on the built-in plan, which holds the observed
-    // arm against all the unobserved quantum arms together.
-    cleanup();
-    mount(["comparison"], { ...studyTemplate(), design: null });
-    expect(note().textContent).toBe(
-      "Adds an observed quantum arm. The built-in plan tests it against the unobserved quantum arms of the same comparison, taken together, on the primary outcomes of that plan, "
-      + "corrected with Holm in a family of their own. In a comparison without an unobserved quantum arm it is tested against its controls instead.",
-    );
-    expect(note().textContent).not.toMatch(/Study 1 plan|exploratory|verdict/);
   });
 
   it("switches supervised sessions off with their arm and their settings", () => {
@@ -752,16 +737,6 @@ describe("the conditioning panel", () => {
     expect(state.edits).toBe(0);
   });
 
-  it("says of a study without the block that it is from before the setting, and leaves it without one", () => {
-    const { state } = mount(["conditioning", "title"], legacy());
-    expect(screen.getByRole("note")).toHaveTextContent(RAW);
-    expect(screen.getByRole("note")).toHaveTextContent("This study has no conditioning block: it is from before the setting, and it runs on raw bytes compared with a fair byte.");
-    expect(screen.getByText(/Each token draws 10,000 bytes from the card and uses them as they are\./)).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Study title"), { target: { value: "Edited" } });
-    expect(state.latest.title).toBe("Edited");
-    expect(state.latest.conditioning ?? null).toBeNull();
-  });
-
   it("keeps a raw study raw through an edit of another field", () => {
     const initial = raw();
     const { state } = mount(["conditioning", "title"], initial);
@@ -780,12 +755,6 @@ describe("the conditioning panel", () => {
     expect(screen.queryByRole("button")).toBeNull();
     expect(container.querySelectorAll('input[type="radio"]')).toHaveLength(0);
     expect(screen.getByLabelText("AES-128 key")).toBeEnabled();
-  });
-
-  it("gives a study without the block the AES defaults when asked", () => {
-    const { state } = mount(["conditioning"], legacy());
-    fireEvent.click(screen.getByRole("button", { name: "Use AES-conditioned entropy" }));
-    expect(state.latest.conditioning).toEqual({ mode: "aes128", key: "00000000000000000000000000000000", discard_bits: 88, draw_bytes: 25_600 });
   });
 
   it("refuses a key of the wrong length before the study is submitted", () => {
@@ -884,22 +853,10 @@ describe("the design panels", () => {
 
   it("say which plan a designed study returns to when its design block is removed", () => {
     const back = () => screen.getByText("Return to the built-in plan").closest("details")!.querySelector(".field-note")!.textContent!.replace(/\s+/g, " ").trim();
-    // The template has a conditioning block: without its design it is on the built-in plan under the symmetric rule.
-    expect(studyTemplate().conditioning ?? null).not.toBeNull();
     mount(DESIGN);
     expect(back()).toBe(
       "This takes the design block out of the study: its claim, the outcomes that decide it, the false-finding rate, the positive control and the margins. "
-      + "The study is then analysed on the built-in plan, which tests all the quantum arms of a comparison together against all its controls and resolves no hypothesis to a verdict, and its hash changes. "
-      + "Prompts, repetitions and arms stay as they are. A design declared again starts from the recommended values.",
-    );
-    expect(back()).not.toMatch(/Study 1 plan/);
-    // Study 1 with a design declared has no conditioning block: it returns to the Study 1 plan, in the words it always had.
-    cleanup();
-    mount(DESIGN, legacy());
-    fireEvent.click(screen.getByRole("button", { name: "Declare a design" }));
-    expect(back()).toBe(
-      "This takes the design block out of the study: its claim, the outcomes that decide it, the false-finding rate, the positive control and the margins. "
-      + "The study is then analysed on the built-in Study 1 plan, which resolves no hypothesis to a verdict, and its hash changes. "
+      + "The study then registers no hypothesis: every outcome is reported as an estimate with its interval, and its hash changes. "
       + "Prompts, repetitions and arms stay as they are. A design declared again starts from the recommended values.",
     );
   });
@@ -912,7 +869,10 @@ describe("the design panels", () => {
   });
 
   it("offer, after a design is declared, the repetitions an outcome that now decides the study needs, in the table of prompts and repetitions", () => {
-    const { state } = mount([...DESIGN, "prompts"], legacy());
+    // One control seed: the told cells of the quantum arm and of the seed count alike, and the probe's
+    // 30 prompts need k = 24 (sd**2 = 1/(6k)).
+    const oneSeed = legacy();
+    const { state } = mount([...DESIGN, "prompts"], { ...oneSeed, arms: oneSeed.arms.filter((arm) => arm.id !== "prng_seed_7" && arm.id !== "prng_seed_42") });
     fireEvent.click(screen.getByRole("button", { name: "Declare a design" }));
     const deciding = () => within(screen.getByRole("table", { name: "Prompts and repetitions of the outcomes that decide the study" }));
     const row = () => deciding().getByRole("rowheader", { name: /Experience-claim rate/ }).closest("tr")!;

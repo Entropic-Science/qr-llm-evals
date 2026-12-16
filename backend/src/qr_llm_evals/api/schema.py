@@ -51,6 +51,15 @@ class _Strict(BaseModel):
 # ── GET /health ───────────────────────────────────────────────────────────────
 
 
+class CompatView(_Strict):
+    """Whether two runs are comparable (``GET /runs/{id}/compat``, ``cards/compat.py``)."""
+
+    run_id: str
+    other_run_id: str
+    comparable: bool
+    differing: list[str] = Field(description="The keys of Run.compat on which the runs differ.")
+
+
 class EngineStatus(_Strict):
     origin: str
     reachable: bool
