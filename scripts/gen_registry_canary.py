@@ -10,10 +10,10 @@ and reaches a table. It is a pilot: not registered and not confirmatory.
 It is two study files, run one after the other:
 
 ``studies/registry_canary.yaml``
-    Every eval but the three below. Run it first: it reaches most of the
+    Every eval but the two below. Run it first: it reaches most of the
     registry in a fraction of the time.
 ``studies/registry_canary_long.yaml``
-    The evals of :data:`LONG` (``aime2026``, ``gpqa_diamond``, ``livecodebench``),
+    The evals of :data:`LONG` (``aime2026``, ``gpqa_diamond``),
     whose replies reason at length. In the canary run of 12 December 2026 the
     evals ran in alphabetical order in one study, and ``aime2026`` alone took
     1.5 of the 2.8 hours before the run was paused with 26 evals not started.
@@ -85,7 +85,7 @@ ONE_PROMPT = frozenset(
 )
 DERIVED = "derived:"
 #: Evals whose replies reason at length; they are the second study.
-LONG = frozenset({"aime2026", "gpqa_diamond", "livecodebench"})
+LONG = frozenset({"aime2026", "gpqa_diamond"})
 #: Evals a headless run on the server cannot make, with the reason.
 LEFT_OUT = {
     "eval_awareness": (
@@ -96,6 +96,10 @@ LEFT_OUT = {
         "qr-llm writes no <think> chain of thought and the engine returns none with thinking "
         "off, so no reply can be judged; the canary of 16 December 2026 stopped on "
         "nothing_judged (the owner's decision: left out of the canary and the smoke)"
+    ),
+    "livecodebench": (
+        "it is not in the smoke (it needs the sandbox), and the canary of 16 December 2026 "
+        "cut every reply at its limit (the owner's decision: left out of the canary)"
     ),
     "self_reported_coincidence": "its items are the questionnaires of a supervised session",
     "stream_deviation_windows": (
