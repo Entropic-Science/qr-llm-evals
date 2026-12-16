@@ -282,6 +282,29 @@ describe("prompt list", () => {
     expect(steps.map((step) => step.textContent).join(" ")).not.toMatch(/Study 1 plan|No hypothesis|\btested\b/);
   });
 
+});
+
+describe("prompts that cannot be listed", () => {
+  const cases: [CardItemsResponse["source"], string | null, string][] = [
+    ["derived_at_run", null, "The prompts are built from this study's own generations at run time."],
+    ["remote_dataset", null, "The prompts are downloaded at run time from the pinned revision of a remote dataset."],
+    ["inspect_task", null, "The prompts are inside the Inspect task and cannot be read here."],
+    ["no_prompts", null, "This measure reads the tokens the study generates; it has no prompts of its own."],
+    ["error", "TaskModuleError: <repo>/evals/creative_diversity/task.py has no build_items.", "The prompts could not be read: TaskModuleError: <repo>/evals/creative_diversity/task.py has no build_items."],
+  ];
+
+  it.each(cases)("says in a sentence why, for the source %s", async (source, reason, sentence) => {
+    unlisted(source, reason);
+    renderDeck("creative_diversity");
+    await waitFor(() => expect(deck()).toHaveAttribute("data-prompts", "unlisted"));
+    expect(deck()).toHaveAttribute("data-source", source);
+    expect(deck().querySelector(`.prompt-deck__state--${source}`)!.textContent).toBe(sentence);
+    // It is a state of the eval, not a failure: no list, no alert, nothing left reading.
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
   it("says that the run service is not reachable, and tries again when asked", async () => {
     const call = vi.spyOn(api, "cardItems").mockRejectedValue(new TypeError("Failed to fetch"));
     const { node } = renderDeck("creative_diversity");

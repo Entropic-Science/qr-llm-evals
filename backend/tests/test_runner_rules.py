@@ -98,6 +98,28 @@ def test_a_fallback_of_somebody_else_does_not_taint_a_sample_that_has_its_token_
     )
 
 
+def test_without_token_records_the_engines_count_still_taints(tmp_path: Path) -> None:
+    """Records from the API's log-probabilities say nothing about the source of a token."""
+    config, cards = h.study(), {h.CARD: h.card(judged=False)}
+    rs = h.run_store(tmp_path, config)
+    # The engine is asked for its token log and writes none.
+    run = h.orchestrator(
+        rs,
+        config,
+        cards,
+        StubEngine(),
+        entropy_probe=RisingCount(),
+        runner_config=h.log_config(tmp_path / "no-logs"),
+    ).run()
+
+    taints = rs.taints()
+    assert taints and {taint.kind for taint in taints} == {"engine_fallback"}
+    assert all("fallback_count rose by 1" in taint.detail for taint in taints)
+    assert all(not row.provenance.quantum for row in _generations(rs, QRNG).values())
+    # The run is stopped; which rule fired first does not matter here.
+    assert run.state == "paused"
+
+
 # ── a quantum arm's tokens name a card ───────────────────────────────────────
 
 

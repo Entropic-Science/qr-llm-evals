@@ -872,13 +872,11 @@ def designed_run(
 def legacy_tables(
     cards: dict[str, EvalCard], designed_run: tuple[Path, StatisticalPlan, dict[str, Table]]
 ) -> dict[str, Table]:
-    """The same run analysed under the built-in plan: no design block and no conditioning block."""
+    """The same run analysed under the plan of the same study without its design block."""
     root, _plan_, _tables = designed_run
-    config = _small_config(design=False)
-    config.pop("conditioning", None)
-    legacy = _plan(config, cards)
-    assert legacy.comparison_version is None
-    return execute(load_data(root / "runs" / RUN_ID), legacy)
+    plain = _plan(_small_config(design=False), cards)
+    assert plain.design is None
+    return execute(load_data(root / "runs" / RUN_ID), plain)
 
 
 def _keys(value: Any) -> set[str]:
@@ -964,18 +962,17 @@ def test_designed_rows_use_the_registered_level_and_margin(
         assert all("model" in row and "sampling" in row for row in tables[name]["comparisons"])
 
 
-def test_designed_margin_needs_no_pilot_file(
+def test_a_study_without_a_design_tests_no_equivalence(
     designed_run: tuple[Path, StatisticalPlan, dict[str, Table]],
     legacy_tables: dict[str, Table],
 ) -> None:
-    """The legacy plan on the same run has a SESOI and no pilot file: no equivalence test."""
+    """Without a design block nothing is decided: no verdict and no equivalence test."""
     root, _plan_, _tables = designed_run
     assert not (root / "runs" / "pilot").exists()
     assert "decisions" not in legacy_tables
     for row in legacy_tables[f"{CARD}--experience_claim_rate"]["comparisons"]:
-        assert row["equivalence"]["available"] is False
+        assert "equivalence" not in row
         assert row["ci_level"] == 0.95
-        assert "model" not in row and "sampling" not in row
 
 
 def test_no_significant_at_05(
@@ -985,12 +982,8 @@ def test_no_significant_at_05(
     _root, _plan_, tables = designed_run
     assert len(tables) > 3
     assert "significant_at_05" not in _keys(tables)
-    # The flag is still what the primitives return: the legacy analysis of the
-    # same run carries it, in comparison rows and in nested blocks alike.
-    probe = legacy_tables[f"{CARD}--experience_claim_rate"]
-    assert "significant_at_05" in _keys(probe["comparisons"])
-    assert "significant_at_05" in _keys(probe["told_actual"])
-    assert "significant_at_05" in _keys(legacy_tables["tier0_mmd_hamming--mmd_hamming"])
+    # Nor in the analysis of the same run without its design block.
+    assert "significant_at_05" not in _keys(legacy_tables)
 
 
 def test_numbers_pass_verify_numbers(

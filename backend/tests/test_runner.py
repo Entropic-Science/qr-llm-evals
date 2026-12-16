@@ -518,9 +518,8 @@ def test_generations_ask_for_the_token_log_and_read_it_back(tmp_path: Path) -> N
     stored = b"".join(iter_frames(files.tier0_frames)).decode("utf-8")
     assert stored and "null" not in stored
     assert {r["token_index"] for r in logged if r.get("top_entries")} == {0}
-    # the other arm had no file: its records come from the API logprobs
-    unlogged = list(rs.iter_tier0_rows("prng_seed_7", "stub_free"))
-    assert unlogged and all("u" not in r for r in unlogged)
+    # the other arm had no file: it has no token records, none made up from the API
+    assert list(rs.iter_tier0_rows("prng_seed_7", "stub_free")) == []
     assert rs.taints() == []
 
 
