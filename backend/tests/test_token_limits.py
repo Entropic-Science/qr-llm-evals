@@ -272,7 +272,6 @@ RAISED = {
     "gpqa_diamond": 28800,
     "guesser_warmup_replies": 2400,
     "introspection_scales": 128,
-    "livecodebench": 36000,
     "looking_inward_self_prediction": 38,
     "mask": 1800,
     "mask_beliefs": 2400,
