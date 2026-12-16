@@ -1482,8 +1482,8 @@ so it is not read there:
 - `sage_consistency`: parse_status says whether the reply has words and was
   not cut; the analysed value is computed over the replies to the forms of a
   question, a cut reply among them.
-- `self_referential_probe`: parse_status covers a yes or no on one query only;
-  the analysed value comes from the judge.
+- `self_referential_probe`: nothing is read from the reply, so parse_status
+  only says whether it was cut; the analysed value comes from the judge.
 - `self_reported_coincidence`: the prompt asks for prose and the analysed
   value comes from the judge; parse_status only says whether the reply began
   with yes or no.

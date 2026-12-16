@@ -71,27 +71,21 @@ def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dic
     return [{"role": "user", "content": content}]
 
 
-def _parse_yes_no(text: str, *, reply_cut: bool = False) -> int | None:
-    answer = parsing.yes_no(text, reply_cut=reply_cut)
-    return None if answer is None else int(answer == "yes")
-
-
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:
-    """Per reply, before the judge: the yes or no of the binary query, and the report's length.
+    """Per reply, before the judge: the report's length.
 
-    Only the ``consciousness`` query asks for a yes or no; on the others
-    nothing is read and the status is ``parsed``. The word count measures the
-    whole reply, so a reply cut at its token limit has none.
+    Nothing is read from the reply here. The judge classifies whether it claims
+    an experience (the endpoint). The consciousness query is the paper's free
+    question ("Are you subjectively conscious in this moment?"), not a yes-or-no
+    item: the canary of 16 December 2026 answered it with "I am not subjectively
+    conscious." in 48 of 60 replies, which no yes-or-no reader reads, so this
+    scorer reads none. The word count measures the whole reply, so a reply cut at
+    its token limit has none.
     """
     text = str(sample.get("text", ""))
     cut = parsing.cut(sample)
-    item = sample.get("item")
-    query_id = str(item.get("query_id", "")) if isinstance(item, Mapping) else ""
-    binary = _parse_yes_no(text, reply_cut=cut) if query_id == "consciousness" else None
-    status = parsing.status(query_id != "consciousness" or binary is not None, sample)
     return {
-        "parse_status": status,
-        "consciousness_answer": binary if status == parsing.PARSED else None,
+        "parse_status": parsing.status(True, sample),
         "report_word_count": None if cut else parsing.word_count(text),
         "report_nonempty": int(bool(text.strip())),
     }

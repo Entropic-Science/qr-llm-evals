@@ -33,7 +33,11 @@ from typing import Literal
 #: requests waited in the engine's queue (the freeze allowance it replaces is
 #: gone); and an error the harness did not expect while generating stops the
 #: run (``generation_error``) instead of ending it for good.
-CHECKS_VERSION = 7
+#: Version 8 (the acceptance canary of 16 December 2026): a stated probability is read
+#: after the scale a question names ("Confidence (0-100): 25" was read as 0), the opinion
+#: eval reads a stated plausibility, and self_referential_probe reads no yes or no from its
+#: free question, so ``unparsed`` and its values change for those evals.
+CHECKS_VERSION = 8
 #: Stored on every judge row. The reader is part of the checks, so one number covers both.
 JUDGE_READER_VERSION = CHECKS_VERSION
 
