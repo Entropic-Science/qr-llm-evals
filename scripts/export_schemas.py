@@ -55,6 +55,7 @@ from qr_llm_evals.api.schema import (
     CardItemsResponse,
     CardsResponse,
     CardView,
+    CompatView,
     ConfigParseRequest,
     ConfigParseResponse,
     CreateSessionRequest,
@@ -155,6 +156,7 @@ EXPORTS: tuple[type[BaseModel], ...] = (
     Questionnaire,
     # HTTP wire shapes (spec §4.7), from api/schema.py
     HealthResponse,
+    CompatView,
     CardView,
     PreregRenderRequest,
     PreregRenderResponse,

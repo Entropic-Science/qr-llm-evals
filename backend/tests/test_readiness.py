@@ -20,7 +20,7 @@ import pytest
 
 from qr_llm_evals.config import load_settings
 from qr_llm_evals.models.envelope import EQUIVALENCE_KEYS
-from qr_llm_evals.models.schema import Arm, StudyConfig, config_hash
+from qr_llm_evals.models.schema import Arm, Conditioning, StudyConfig, config_hash
 from qr_llm_evals.readiness import (
     EngineProbe,
     EquivalenceError,
@@ -215,7 +215,12 @@ def test_study1_report_all_green(tmp_path: Path) -> None:
 def test_probe_bodies_are_harness_owned() -> None:
     """Probe bodies come from build_request_body: logprobs on, thinking off, envelope pinned."""
     engine = StubEngine()
-    probe = EngineProbe(OpenAIClientFor(engine), {"qr-llm": _study1().models[0]}, priority=3)
+    probe = EngineProbe(
+        OpenAIClientFor(engine),
+        {"qr-llm": _study1().models[0]},
+        priority=3,
+        conditioning=Conditioning(),
+    )
     arm = _study1().arms[1]
     body = probe.body(arm, probe_context("x"), request_id="readiness/x")
     assert body["logprobs"] is True and body["top_logprobs"] == 20
@@ -489,7 +494,9 @@ def test_synthetic_probe_arms_when_study_lacks_seeded_or_qrng_arm() -> None:
 
 def test_measure_determinism_without_seeded_arm() -> None:
     engine = StubEngine()
-    probe = EngineProbe(OpenAIClientFor(engine), {"qr-llm": _study1().models[0]})
+    probe = EngineProbe(
+        OpenAIClientFor(engine), {"qr-llm": _study1().models[0]}, conditioning=Conditioning()
+    )
     outcome = measure_determinism(probe, None, None)
     assert outcome.tier == "none" and outcome.solo_identical is None
     assert engine.requests == []
@@ -582,7 +589,9 @@ def test_throughput_probe_opt_in() -> None:
 def test_measure_throughput_none_when_nothing_generated() -> None:
     engine = StubEngine()
     engine.on_request = lambda body: engine.fail_refs.add(body["request_id"])
-    probe = EngineProbe(OpenAIClientFor(engine), {"qr-llm": _study1().models[0]})
+    probe = EngineProbe(
+        OpenAIClientFor(engine), {"qr-llm": _study1().models[0]}, conditioning=Conditioning()
+    )
     result = measure_throughput(probe, _study1().arms[0], streams=2, max_tokens=4)
     assert result.accepted == 0 and result.tps is None
 
@@ -683,7 +692,9 @@ def test_probe_ids_are_unique_without_changing_sampling_context() -> None:
     engine = StubEngine()
     study = _study1()
     for _ in range(2):
-        probe = EngineProbe(OpenAIClientFor(engine), {"qr-llm": study.models[0]})
+        probe = EngineProbe(
+            OpenAIClientFor(engine), {"qr-llm": study.models[0]}, conditioning=Conditioning()
+        )
         for _ in range(2):
             result = probe.generate(
                 study.arms[1], probe_context("replay"), request_id="readiness/repeated"
@@ -710,7 +721,9 @@ def test_incomplete_probe_is_not_replay_evidence(finish_reason: str | None) -> N
         def generate(self, body: Any) -> Completion:
             return Completion(text="partial", finish_reason=finish_reason)
 
-    probe = EngineProbe(IncompleteClient(), {"qr-llm": _study1().models[0]})  # type: ignore[arg-type]
+    probe = EngineProbe(
+        IncompleteClient(), {"qr-llm": _study1().models[0]}, conditioning=Conditioning()
+    )  # type: ignore[arg-type]
     result = probe.generate(_study1().arms[1], probe_context("x"), request_id="readiness/x")
     assert not result.accepted
     assert not replays_identical([result] * 5)

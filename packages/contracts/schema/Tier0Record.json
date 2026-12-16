@@ -72,20 +72,6 @@
       "default": null,
       "title": "N Candidates"
     },
-    "entropy_post": {
-      "anyOf": [
-        {
-          "minimum": 0,
-          "type": "number"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "description": "Entropy after truncation, on archived records only; see choice_entropy.",
-      "title": "Entropy Post"
-    },
     "entropy_raw_top20": {
       "minimum": 0,
       "title": "Entropy Raw Top20",

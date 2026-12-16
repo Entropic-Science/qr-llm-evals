@@ -25,7 +25,7 @@ from qr_llm_evals.cards.statistical_plan import StatisticalPlan, plan_hash
 from qr_llm_evals.config import load_settings
 from qr_llm_evals.models.envelope import sample_count
 from qr_llm_evals.models.schema import StudyConfig, config_hash
-from qr_llm_evals.prereg import Renderer, load_renderer, prereg_hash, render
+from qr_llm_evals.prereg import load_renderer, prereg_hash, render
 from qr_llm_evals.prereg.render import _design_text
 from qr_llm_evals.store.schema import ReadinessReport
 
@@ -33,7 +33,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 CONTRACT_FIXTURES = REPO_ROOT / "packages/contracts/fixtures"
 SECTIONS = (
     "Plain-language summary",
-    "Hypotheses H0–H6",
+    "Hypotheses",
     "Arms and equivalence",
     "Models and exact settings",
     "Selected eval cards",
@@ -105,48 +105,6 @@ def readiness(config: StudyConfig, source: str = "api_logprobs") -> ReadinessRep
     )
 
 
-def test_deterministic_and_golden_bytes() -> None:
-    config = small_study()
-    renderer = load_renderer(
-        cards=load_cards(FIXTURES / "registry/evals"), repo_root=FIXTURES / "registry"
-    )
-    document = renderer.render(config)
-    assert document == renderer.render(StudyConfig.model_validate_json(config.model_dump_json()))
-    assert document.encode("utf-8") == (FIXTURES / "prereg/golden.md").read_bytes()
-    assert "built-in method" not in document
-    assert "\r" not in document
-    assert prereg_hash(document) == hashlib.sha256(document.encode("utf-8")).hexdigest()
-    assert prereg_hash(document.replace("\n", "\r\n")) == prereg_hash(document)
-    changed = config.model_copy(update={"title": "Changed"})
-    assert prereg_hash(renderer.render(changed)) != prereg_hash(document)
-    assert config_hash(changed) != config_hash(config)
-
-
-def test_a_legacy_document_shows_conditioning_in_its_envelopes_only() -> None:
-    """The legacy template is frozen (its hash is in ``golden.md``); the envelopes still say it."""
-    config = small_study()
-    renderer = load_renderer(
-        cards=load_cards(FIXTURES / "registry/evals"), repo_root=FIXTURES / "registry"
-    )
-    legacy = renderer.render(config)
-    sampling = sum(a.source != "provider" and a.sampling != "greedy" for a in config.arms)
-    said_raw = '"qr_conditioning_mode":"raw"'
-    assert legacy.count(said_raw) == sampling > 0
-    assert "hash_truncate" not in legacy and "qr_conditioning_hash" not in legacy
-    data = config.model_dump(mode="json")
-    aes = renderer.render(StudyConfig.model_validate({**data, "conditioning": {}}))
-    quantum = sum(a.source == "qrng" for a in config.arms)
-    assert aes.count('"qr_conditioning_mode":"aes128"') == quantum > 0
-    assert aes.count(said_raw) == sampling - quantum
-    raw = renderer.render(
-        StudyConfig.model_validate({**data, "conditioning": {"mode": "raw", "reference": "ideal"}})
-    )
-    assert raw.count(said_raw) == sampling
-    assert raw.count('"qr_reference":"ideal"') == quantum
-    assert "qr_conditioning_key" not in raw
-    assert len({prereg_hash(doc) for doc in (legacy, aes, raw)}) == 3
-
-
 def test_study1_sections_and_plan_roundtrip() -> None:
     config = study1()
     document = render(config, readiness(config))
@@ -159,14 +117,10 @@ def test_study1_sections_and_plan_roundtrip() -> None:
     assert plan == expected
     assert plan_hash(plan) == expected.plan_hash
     assert expected.plan_hash in document and config_hash(config) in document
-    assert [e.card_id for e in plan.endpoints if e.role == "primary"] == [
-        "tier0_pit_residuals",
-        "tier0_mmd_hamming",
-        "unpredictabench",
-        "novelty_bench",
-    ]
-    assert {e.correction for e in plan.endpoints if e.role == "primary"} == {"holm"}
-    assert {e.correction for e in plan.endpoints if e.role == "secondary_confirmatory"} == {"bh"}
+    # Without a design block every endpoint is exploratory: estimates only.
+    assert {(e.role, e.correction, e.equivalence) for e in plan.endpoints} == {
+        ("exploratory", "none", "unavailable")
+    }
     assert len([c for c in plan.contrasts if c.kind == "seed_vs_seed"]) == 3
     source = next(c for c in plan.contrasts if c.kind == "source")
     assert source.a == ("qrng_unsupervised",)
@@ -174,10 +128,6 @@ def test_study1_sections_and_plan_roundtrip() -> None:
     assert len([c for c in plan.contrasts if c.kind == "supervised"]) == 1
     assert not any(c.kind == "epsilon" for c in plan.contrasts)
     assert next(e for e in plan.endpoints if e.endpoint == "distinct_k").sesoi == 0.25
-    assert (
-        next(e for e in plan.endpoints if e.endpoint == "mmd_hamming").equivalence
-        == "mmd_bootstrap"
-    )
     with pytest.raises(ValidationError):
         plan.alpha = 0.1  # type: ignore[misc]
     assert isinstance(plan.endpoints, tuple)
@@ -200,14 +150,12 @@ def test_epsilon_and_unavailable_arms() -> None:
 def test_honest_readiness_and_missing_assets() -> None:
     config = study1()
     doc = render(config, readiness(config))
-    assert "pit\\_ks\\_two\\_sample: unavailable" in doc
-    assert "mmd\\_hamming: available under supplied readiness" in doc
-    assert "mean\\_entropy: unavailable" in doc
-    assert "mean\\_logprob: available under supplied readiness" in doc
-    assert "UNPINNED" in doc and "unavailable" in doc.lower()
+    no_tokens = "Unavailable, because the supplied readiness reports no token records they can use"
+    assert f"{no_tokens}: pit\\_ks\\_two\\_sample" in doc
+    assert "UNPINNED" in doc
     assert "Readiness not supplied" in render(config)
     engine_doc = render(config, readiness(config, "engine_log"))
-    assert "pit\\_ks\\_two\\_sample: available under supplied readiness" in engine_doc
+    assert f"{no_tokens}: pit\\_ks\\_two\\_sample" not in engine_doc
     assert prereg_hash(doc) != prereg_hash(engine_doc)
 
 
@@ -408,8 +356,7 @@ def _columns(line: str) -> int:
 
 def test_designed_golden_bytes() -> None:
     # After an intended change to the design template, the registry or the
-    # fixture, write ``load_renderer().render(designed())`` to the golden file
-    # as UTF-8 with LF line endings. The legacy golden is never rewritten.
+    # fixture, run ``python scripts/gen_design_fixtures.py``.
     config = designed()
     renderer = load_renderer()
     document = renderer.render(config)
@@ -417,20 +364,15 @@ def test_designed_golden_bytes() -> None:
     assert document.encode("utf-8") == (FIXTURES / "prereg/golden_designed.md").read_bytes()
     assert "\r" not in document
     assert prereg_hash(document) == hashlib.sha256(document.encode("utf-8")).hexdigest()
-    # The document names the template it was rendered from, and a legacy study
-    # on the same renderer still gets the legacy one.
-    design_hash = prereg_hash(renderer.design_template)
-    legacy_hash = prereg_hash(renderer.template)
-    assert design_hash != legacy_hash
-    assert design_hash in document and legacy_hash not in document
-    legacy = renderer.render(study1())
-    assert legacy_hash in legacy and design_hash not in legacy
-    assert "## Hypotheses H0–H6\n" in legacy and "## Decision rules\n" not in legacy
-    assert "## Hypotheses H0–H6\n" not in document
+    # The document names the template it was rendered from. A study without a
+    # design is rendered from the same template, without the designed sections.
+    assert prereg_hash(renderer.template) in document
+    plain = renderer.render(study1())
+    assert prereg_hash(renderer.template) in plain
+    assert "## Decision rules\n" in document and "## Decision rules\n" not in plain
+    assert "This study registers no hypothesis." in plain
     changed = config.model_copy(update={"title": "Changed"})
     assert prereg_hash(renderer.render(changed)) != prereg_hash(document)
-    with pytest.raises(ValueError, match="design template"):
-        Renderer(renderer.template, renderer.cards, renderer.asset_hashes).render(config)
 
 
 def test_designed_section_order() -> None:
@@ -1143,20 +1085,9 @@ def test_designed_document_of_three_quantum_arms_and_one_control() -> None:
     assert "start late" not in schedule_text
 
 
-def test_the_schedule_names_the_conditioning_only_where_the_study_has_it() -> None:
+def test_the_schedule_names_the_conditioning() -> None:
     limit = "; and every draw of a quantum arm on the conditioned path is AES-conditioned."
     assert limit in _section(render(designed()), "Schedule")
-    data = designed_data()
-    data.pop("conditioning")
-    for arm in data["arms"]:
-        arm.pop("entropy", None)
-    try:
-        without = StudyConfig.model_validate(data)
-    except ValueError:
-        pytest.skip("the designed fixture cannot be read without its conditioning block")
-    plain = _section(render(without), "Schedule")
-    assert limit not in plain
-    assert "are fixed by its seed, whatever the load or the hour. The time report" in plain
 
 
 def test_designed_document_prints_the_discard_of_the_study_s_own_block() -> None:
@@ -1201,14 +1132,10 @@ def test_designed_document_says_when_a_hypothesis_plans_no_data() -> None:
     assert "plans no data" not in render(designed())
 
 
-@pytest.mark.parametrize("with_block", [True, False])
-def test_a_designed_document_states_the_draw_size_the_envelopes_send(with_block: bool) -> None:
-    data = designed_data()
-    if not with_block:
-        data.pop("conditioning")
-    study = StudyConfig.model_validate(data)
+def test_a_designed_document_states_the_draw_size_the_envelopes_send() -> None:
+    study = StudyConfig.model_validate(designed_data())
     count = sample_count(study.conditioning)
-    assert count == (25_600 if with_block else 10_000)
+    assert count == 25_600
     document = render(study)
     arms = _section(document, "Arms and equivalence")
     assert f"draw size (`{count}` entropy bytes per token)" in arms
@@ -1216,38 +1143,19 @@ def test_a_designed_document_states_the_draw_size_the_envelopes_send(with_block:
     assert document.count(f'"qr_sample_count":{count}') == sampling > 0
 
 
-@pytest.mark.parametrize("with_block", [True, False])
-def test_a_designed_document_states_that_creative_has_no_top_p_cut(with_block: bool) -> None:
+def test_a_designed_document_states_that_creative_has_no_top_p_cut() -> None:
     data = designed_data()
-    if not with_block:
-        data.pop("conditioning")
     document = render(StudyConfig.model_validate(data))
     arms = _section(document, "Arms and equivalence")
     creative = sum(a["sampling"] == "creative" and a["source"] != "provider" for a in data["arms"])
     assert creative > 0
-    if with_block:
-        assert "The `creative` sampling runs without a top-p cut" in arms
-        assert "qr_top_p" not in document.replace("no `qr_top_p` is sent", "")
-    else:
-        # A study without the block keeps the guard on every creative envelope.
-        assert "without a top-p cut" not in document
-        assert document.count('"qr_top_p":0.95') == creative
-
-
-def test_the_legacy_document_keeps_the_creative_guard() -> None:
-    golden = (FIXTURES / "prereg/golden.md").read_text(encoding="utf-8")
-    envelopes = [line for line in golden.splitlines() if line.startswith('{"qr_')]
-    sampling = [line for line in envelopes if '"qr_preset":"creative_sampling"' in line]
-    assert sampling and all('"qr_top_p":0.95' in line for line in sampling)
-    assert "without a top-p cut" not in golden
+    assert "The `creative` sampling runs without a top-p cut" in arms
+    assert "qr_top_p" not in document.replace("no `qr_top_p` is sent", "")
 
 
 def test_a_designed_document_states_the_conditioning_the_study_carries() -> None:
     renderer = load_renderer()
     data = designed_data()
-    without = {k: v for k, v in data.items() if k != "conditioning"}
-    assert "Entropy conditioning" not in renderer.render(StudyConfig.model_validate(without))
-
     aes = renderer.render(StudyConfig.model_validate({**data, "conditioning": {}}))
     arms = _section(aes, "Arms and equivalence")
     assert "Entropy conditioning: AES-128." in arms

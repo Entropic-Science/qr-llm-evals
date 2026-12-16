@@ -32,14 +32,14 @@ export function LoadReport({ inDialog = false }: { inDialog?: boolean }) {
     </div>;
   }
 
-  const { name, arms, evals, hypotheses, plan, unknownCards, checked, serverProblems } = fileReport;
+  const { name, arms, evals, hypotheses, unknownCards, checked, serverProblems } = fileReport;
   const flagged = unknownCards.length > 0 || problems.length > 0 || serverProblems.length > 0;
   return <div className={`load-report${flagged ? " load-report--flagged" : ""}`} role={flagged ? "alert" : "status"} data-report="loaded">
     <p>
       <span className="load-report__mark" aria-hidden="true">{flagged ? "!" : "✓"}</span>
       Loaded {name}: {arms} {arms === 1 ? "arm" : "arms"}, {evals} {evals === 1 ? "eval" : "evals"}
       {hypotheses === null
-        ? `. ${BUILT_IN_PLAN_TEXT[plan === "symmetric" ? "symmetric" : "fixed"].loaded}`
+        ? `. ${BUILT_IN_PLAN_TEXT.estimates.loaded}`
         : `, ${hypotheses} ${hypotheses === 1 ? "hypothesis" : "hypotheses"}.`}
     </p>
     {checked ? null : <p>Loaded without the server&apos;s checks.</p>}

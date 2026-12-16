@@ -53,7 +53,7 @@ describe("which plan the server gives a study", () => {
   it("covers all three kinds in the fixture, the thesis template's shape among them", () => {
     const kinds = new Set(cases.map((item) => planKind(blocks(item))));
     expect(kinds).toEqual(new Set(["fixed", "symmetric", "designed"]));
-    expect(planKind(blocks(named("study1_legacy")))).toBe("fixed");
+    expect(planKind(blocks(named("study1_no_design")))).toBe("fixed");
     expect(planKind(blocks(named("three_quantum_arms_no_design")))).toBe("symmetric");
     expect(planKind(blocks(named("with_intent")))).toBe("symmetric");
     expect(planKind(blocks(named("three_quantum_arms")))).toBe("designed");
@@ -95,7 +95,7 @@ describe("the words for a plan without a design", () => {
       afterRemoval: "The study is then analysed on the built-in Study 1 plan, which resolves no hypothesis to a verdict, and its hash changes.",
       observedArm: "The fixed Study 1 plan tests it against the unobserved quantum arm of the same comparison on the primary outcomes of that plan, corrected with Holm in a family of their own. In a comparison without an unobserved quantum arm it is tested against the seeded controls instead.",
     });
-    const plan = studyPlan(configOf(named("study1_legacy")));
+    const plan = studyPlan(configOf(named("study1_no_design")));
     expect(plan).toMatchObject({ kind: "fixed", arms: [], found: null, replicates: null, tests: [], banner: "This draft uses the fixed Study 1 plan. Tests, gates and verdicts are not drawn." });
   });
 

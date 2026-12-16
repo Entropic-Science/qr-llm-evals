@@ -256,10 +256,10 @@ describe("prompts", () => {
     expect(promptLineage(graph, "no_such_card")).toMatchObject({ runs: false, outcomes: [], hypotheses: [] });
     // A study on the fixed Study 1 plan says so: what is not drawn is not called undecided.
     expect(probe.legacy).toBe(false);
-    expect(promptLineage(build(fixtureCase("study1_legacy").config).graph, "self_referential_probe")).toMatchObject({ legacy: true, hypotheses: [] });
+    expect(promptLineage(build(fixtureCase("study1_no_design").config).graph, "self_referential_probe")).toMatchObject({ legacy: true, hypotheses: [] });
     // What the fixed plan does with the outcomes is said only of a study that runs it.
     expect(probe.fixedPlan).toEqual([]);
-    const fixed = build(fixtureCase("study1_legacy").config).graph;
+    const fixed = build(fixtureCase("study1_no_design").config).graph;
     expect(promptLineage(fixed, "self_referential_probe").fixedPlan).toEqual([expect.stringMatching(/^All \d+ outcomes are reported as exploratory by the fixed Study 1 plan, with no significance threshold\.$/)]);
     expect(promptLineage(fixed, "opinion_quantum_sampling").fixedPlan).toEqual([
       expect.stringMatching(/ is a secondary outcome of the fixed Study 1 plan: it is tested with Benjamini–Hochberg correction at 0\.05 across the secondary outcomes of tier 4\.$/),

@@ -131,13 +131,11 @@ export function storyOf(graph: StudyGraph): { question: string; arms: string; ou
   const unique = (labels: string[]) => [...new Set(labels)];
   const open = unique(findings.filter((stamp) => stamp.reachable).map((stamp) => stamp.label.toLowerCase()));
   const closed = unique(findings.filter((stamp) => !stamp.reachable).map((stamp) => stamp.label.toLowerCase())).filter((label) => !open.includes(label));
-  // The unobserved quantum arms that run, for each comparison. Several are one side of a test under the
-  // symmetric rule (a study with a design or a conditioning block); on the fixed Study 1 plan each is tested on its own.
+  // The unobserved quantum arms that run, for each comparison. Several are one side of a test.
   const quantum = compared.map((lane) => graph.nodes.filter((node) => node.kind === "quantum_arm" && node.lane === lane.key && node.ref.type === "arm" && node.ref.available).length);
   const most = Math.max(1, ...quantum);
   const side = most === 1 ? "the quantum arm"
-    : graph.plan.kind === "fixed" ? "each quantum arm"
-      : quantum.every((count) => count === most) ? `the ${most} quantum arms together` : "the quantum arms together";
+    : quantum.every((count) => count === most) ? `the ${most} quantum arms together` : "the quantum arms together";
   return {
     question: study?.facts.story ?? "What the study asks.",
     arms: compared.length === 0 ? "No comparison is ticked yet."

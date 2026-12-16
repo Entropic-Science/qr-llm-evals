@@ -167,9 +167,7 @@ def _dispatch(
         if model.provider == "qr_server"
         else {}
     )
-    qr_seed = (
-        request_seed(arm, ctx) if model.provider == "qr_server" else None
-    )
+    qr_seed = request_seed(arm, ctx) if model.provider == "qr_server" else None
     is_qr = model.provider == "qr_server"
 
     orch._emit(

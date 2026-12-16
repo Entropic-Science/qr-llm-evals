@@ -626,6 +626,7 @@ def _design_context(
             for card in selected
         },
         "result_checks": _result_checks(),
+        "fixed_rules": _fixed_rules(plan),
     }
     if design is None:
         return common
@@ -660,7 +661,6 @@ def _design_context(
             for h in hypotheses
         ],
         "controls": _control_rows(config, plan),
-        "fixed_rules": _fixed_rules(plan),
         # What the registered design cannot conclude, by hypothesis id.
         "never_equivalent": _arms(
             [

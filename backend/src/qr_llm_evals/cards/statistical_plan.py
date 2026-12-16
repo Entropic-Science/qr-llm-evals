@@ -63,8 +63,6 @@ REPLICATE_KINDS: frozenset[str] = frozenset({"seed_vs_seed", "quantum_vs_quantum
 ContrastKind = Literal["source", "seed_vs_seed", "quantum_vs_quantum", "epsilon", "supervised"]
 
 
-
-
 def replicate_groups(pairs: Sequence[tuple[str, str]]) -> list[tuple[str, ...]]:
     """The groups of arms that are replicates of one another, from their pairs.
 

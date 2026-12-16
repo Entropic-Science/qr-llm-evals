@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import pytest
 
 from qr_llm_evals.analysis.endpoints import (
     AnalysisData,
@@ -68,12 +67,8 @@ def _tokens(ref: str, n: int) -> list[dict[str, Any]]:
     return rows
 
 
-def _run(root: Path, stored: str, *, tokens: int = 5) -> Path:
-    """A run of two arms and two evals; ``stored`` is ``plain``, ``frames`` or ``both``.
-
-    ``both`` is a run begun before the frames and resumed after: the first
-    repetition of every prompt is in the plain file, the second in the frames.
-    """
+def _run(root: Path, *, tokens: int = 5) -> Path:
+    """A run of two arms and two evals, its token records in frames, one per reply."""
     run_dir = root / "studies" / "s_test" / "runs" / "run1"
     run_dir.mkdir(parents=True)
     (run_dir / "run.json").write_text(json.dumps({"tier0_source": "engine_log"}), encoding="utf-8")
@@ -82,24 +77,15 @@ def _run(root: Path, stored: str, *, tokens: int = 5) -> Path:
             folder = run_dir / "arms" / arm / "cards" / card
             folder.mkdir(parents=True)
             generations = []
-            plain: list[dict[str, Any]] = []
             # Stored order: every prompt's first repetition, then every prompt's second.
             for epoch in range(EPOCHS):
                 for prompt in range(PROMPTS):
                     ref = _ref(arm, card, prompt, epoch)
                     generations.append({"sample_ref": ref, "finish_reason": "stop"})
-                    rows = _tokens(ref, tokens)
-                    if stored == "plain" or (stored == "both" and epoch == 0):
-                        plain.extend(rows)
-                    else:
-                        append_frame(folder / "tier0.jsonl.zst", rows)
+                    append_frame(folder / "tier0.jsonl.zst", _tokens(ref, tokens))
             (folder / "generations.jsonl").write_text(
                 "".join(json.dumps(row) + "\n" for row in generations), encoding="utf-8"
             )
-            if plain:
-                (folder / "tier0.jsonl").write_text(
-                    "".join(json.dumps(row) + "\n" for row in plain), encoding="utf-8"
-                )
     return run_dir
 
 
@@ -112,11 +98,8 @@ def _expected(arm: str, card: str, tokens: int = 5) -> list[Tier0Record]:
     ]
 
 
-@pytest.mark.parametrize("stored", ["plain", "frames", "both"])
-def test_a_run_is_the_same_run_however_its_token_records_are_stored(
-    tmp_path: Path, stored: str
-) -> None:
-    data = load_data(_run(tmp_path, stored))
+def test_a_run_reads_its_token_records_from_the_frames(tmp_path: Path) -> None:
+    data = load_data(_run(tmp_path))
     assert list(data.tier0) == list(CARDS)
     for card in CARDS:
         assert list(data.tier0[card]) == list(ARMS)
@@ -131,7 +114,7 @@ def test_a_run_is_the_same_run_however_its_token_records_are_stored(
 def test_the_stream_of_an_arm_is_the_table_its_evals_were_loaded_into(tmp_path: Path) -> None:
     """Several outcomes read every token of an arm. That is no second copy of the run,
     and it is put together once, not again for each outcome."""
-    data = load_data(_run(tmp_path, "frames"))
+    data = load_data(_run(tmp_path))
     pooled = _pooled(data)
     assert list(pooled) == list(ARMS)
     for arm in ARMS:
@@ -153,7 +136,7 @@ def test_the_stream_of_an_arm_is_the_table_its_evals_were_loaded_into(tmp_path: 
 def test_loading_a_run_holds_columns_and_not_an_object_for_each_token(tmp_path: Path) -> None:
     """Measured on the canary: 1,277 bytes a token before, 144 now. A study of 40 million
     tokens is 51 GB against 6, and the server has about 14 GB for an analysis."""
-    run_dir = _run(tmp_path, "frames", tokens=600)
+    run_dir = _run(tmp_path, tokens=600)
     tracemalloc.start()
     data = load_data(run_dir)
     held, peak = tracemalloc.get_traced_memory()
@@ -166,7 +149,7 @@ def test_loading_a_run_holds_columns_and_not_an_object_for_each_token(tmp_path: 
 
 
 def test_setting_samples_aside_copies_only_the_tables_that_hold_them(tmp_path: Path) -> None:
-    run_dir = _run(tmp_path, "frames")
+    run_dir = _run(tmp_path)
     gone = _ref("qrng", CARDS[1], 2, 1)
     (run_dir / "taints.jsonl").write_text(
         json.dumps({"sample_ref": gone, "kind": "qrng_degraded"}) + "\n", encoding="utf-8"
@@ -202,7 +185,7 @@ def test_records_given_by_hand_are_turned_into_tables() -> None:
 
 
 def test_a_row_that_is_not_a_token_record_is_left_out(tmp_path: Path) -> None:
-    run_dir = _run(tmp_path, "frames")
+    run_dir = _run(tmp_path)
     folder = run_dir / "arms" / "qrng" / "cards" / CARDS[0]
     good = _tokens(_ref("qrng", CARDS[0], 0, 0), 5)
     append_frame(folder / "tier0.jsonl.zst", [{**good[0], "logprob": 0.5}, {"sample_ref": 7}])

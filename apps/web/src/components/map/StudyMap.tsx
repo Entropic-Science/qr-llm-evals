@@ -336,7 +336,7 @@ function StudyMapView({ memory: given, onOpenNode, onHoverNode, inspector }: Stu
     setLegendOpen(next);
   }, [memory]);
 
-  const legacy = graph.legacy ? problems.find((problem) => problem.code === "design.legacy_plan") : undefined;
+  const legacy = graph.legacy ? problems.find((problem) => problem.code === "design.estimates_only") : undefined;
 
   const stepLabel = (stepId: Subject["stepId"]) => (steps.find((step) => step.id === stepId) ?? steps[steps.length - 1])?.label ?? "Review";
   const subjectOf = (id: string): Subject | null => {

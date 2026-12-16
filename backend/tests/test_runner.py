@@ -19,7 +19,7 @@ import pytest
 
 from qr_llm_evals.cards import load_cards
 from qr_llm_evals.models.envelope import SampleContext, build_envelope
-from qr_llm_evals.models.schema import CardOverrides
+from qr_llm_evals.models.schema import CardOverrides, Conditioning
 from qr_llm_evals.runner import (
     NullEventSink,
     Orchestrator,
@@ -192,8 +192,8 @@ def test_headless_and_subscribed_runs_are_byte_identical(tmp_path: Path) -> None
         not r.provenance.quantum and r.provenance.source_label == "seeded_prng" for r in prng
     )
     assert all(r.qr_seed is not None for r in prng) and all(r.qr_seed is None for r in qrng)
-    # D-6: qr_seed = H(study_seed, card, prompt, epoch); told cells share a prompt's seed
-    assert len({r.qr_seed for r in prng}) == 2 * 2
+    # D-6: qr_seed = H(study_seed, card, prompt, epoch, told): 2 prompts x 2 epochs x 3 told cells
+    assert len({r.qr_seed for r in prng}) == 2 * 2 * 3
     assert run_a.progress.by_arm["qrng"].by_card["stub_free"].done == PER_ARM_TOTAL
 
 
@@ -260,7 +260,9 @@ def test_a_resume_says_when_the_envelope_is_not_the_one_readiness_recorded(
     """A run started before the harness sent a key and resumed after: logged, never blocked."""
     rs = _run_store(tmp_path)
     ctx = SampleContext("dry_run", "dry_run", 0, 1)
-    current = {arm.id: build_envelope(arm, ctx) for arm in _study().arms}
+    current = {
+        arm.id: build_envelope(arm, ctx, conditioning=Conditioning()) for arm in _study().arms
+    }
     older = {
         arm: {k: v for k, v in env.items() if k not in ("qr_sample_count", "qr_conditioning_mode")}
         for arm, env in current.items()
@@ -521,8 +523,6 @@ def test_generations_ask_for_the_token_log_and_read_it_back(tmp_path: Path) -> N
     files = rs.arm_card("qrng", "stub_free")
     stored = b"".join(iter_frames(files.tier0_frames)).decode("utf-8")
     assert stored and "null" not in stored
-    # The records are written in frames, and no plain file beside them.
-    assert not files.tier0_jsonl.exists()
     assert {r["token_index"] for r in logged if r.get("top_entries")} == {0}
     # the other arm had no file: its records come from the API logprobs
     unlogged = list(rs.iter_tier0_rows("prng_seed_7", "stub_free"))

@@ -267,7 +267,7 @@ describe("study graph: the template", () => {
 });
 
 describe("study graph: a study without a design block", () => {
-  const { graph, problems } = build(fixtureCase("study1_legacy").config);
+  const { graph, problems } = build(fixtureCase("study1_no_design").config);
 
   it("is well formed", () => expectWellFormed(graph, "legacy"));
 
@@ -347,7 +347,7 @@ describe("study graph: a study with a conditioning block and no design block", (
     expect(deck.facts.design[1]).toBe("3 seed pairs, reported without a check of replicate arms: that check belongs to a design.");
     expect([deck.facts.story, ...deck.facts.design].join(" ")).not.toMatch(/negative control|in the check of replicate arms/);
     // A study on the fixed Study 1 plan and a designed one keep the words they had.
-    expect(node(build(fixtureCase("study1_legacy").config).graph, `deck:${LANE}`).facts.design[1]).toBe("3 seed pairs in the check of replicate arms.");
+    expect(node(build(fixtureCase("study1_no_design").config).graph, `deck:${LANE}`).facts.design[1]).toBe("3 seed pairs in the check of replicate arms.");
     expect(node(build(fixtureCase("three_quantum_arms").config).graph, `deck:${LANE}`).facts.design[1]).toBe("3 seed pairs in the check of replicate arms.");
   });
 
@@ -899,7 +899,7 @@ describe("study graph: what the story zoom leaves out", () => {
 });
 
 describe("study graph: a study on the fixed Study 1 plan", () => {
-  const { graph } = build(fixtureCase("study1_legacy").config);
+  const { graph } = build(fixtureCase("study1_no_design").config);
   const said = graph.nodes.filter((item) => item.station === "prompts" || item.station === "measures")
     .flatMap((item) => [item.sub, item.facts.story, ...item.facts.design, ...item.facts.detail]);
 
@@ -943,7 +943,7 @@ describe("study graph: a study on the fixed Study 1 plan", () => {
   });
 
   it("says what the fixed plan does with an observed arm that has no unobserved quantum arm beside it", () => {
-    const base = fixtureCase("study1_legacy").config;
+    const base = fixtureCase("study1_no_design").config;
     const without = build({ ...base, arms: base.arms.filter((arm) => arm.id !== "qrng_unsupervised") }).graph;
     expect(node(without, "arm:qrng_supervised")).toMatchObject({ sub: "tested against the seeded controls" });
     expect(node(without, "arm:qrng_supervised").facts.design).toEqual(["In qr-llm · Creative sampling.", "Compared with the seeded controls, pooled."]);

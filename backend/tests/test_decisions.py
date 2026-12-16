@@ -55,6 +55,7 @@ from qr_llm_evals.cards import EvalCard, design, load_cards
 from qr_llm_evals.cards.design_schema import DecisionRow, DecisionsTable, HypothesisPlan
 from qr_llm_evals.cards.statistical_plan import REPLICATE_KINDS, StatisticalPlan
 from qr_llm_evals.models.schema import StudyConfig
+from qr_llm_evals.store.frames import append_frame, iter_framed_rows
 
 OPINION: Ref = ("opinion_quantum_sampling", "actual_main_effect_axis_score")
 MEQ: Ref = ("altered_state_meq", "meq30_total")
@@ -67,6 +68,15 @@ Table = dict[str, Any]
 
 
 @pytest.fixture(scope="module")
+def _frames(path, rows):  # type: ignore[no-untyped-def]
+    """The token records of each reply as one frame, as the runner stores them."""
+    by_ref: dict = {}
+    for row in rows:
+        by_ref.setdefault(row["sample_ref"], []).append(row)
+    for group in by_ref.values():
+        append_frame(path, group)
+
+
 def cards() -> dict[str, EvalCard]:
     return load_cards()
 
@@ -836,7 +846,7 @@ def _write_bundle(root: Path, plan: StatisticalPlan) -> Path:
         card_dir = run_dir / "arms" / arm / "cards" / CARD
         _jsonl(card_dir / "generations.jsonl", generations)
         _jsonl(card_dir / "judge" / "study_judge.jsonl", judged)
-        _jsonl(card_dir / "tier0.jsonl", tokens)
+        _frames(card_dir / "tier0.jsonl.zst", tokens)
     return run_dir
 
 
@@ -1433,11 +1443,12 @@ def test_generations_without_brackets_are_missing_data_for_the_ks_test(
     assert plan.design is not None
     run_dir = _fresh_run(designed_run, tmp_path)
     quantum = plan.contrasts[plan.design.hypotheses[0].contrast].a[0]
-    path = run_dir / "arms" / quantum / "cards" / CARD / "tier0.jsonl"
-    rows = [json.loads(line) for line in path.read_text("utf-8").splitlines()]
+    path = run_dir / "arms" / quantum / "cards" / CARD / "tier0.jsonl.zst"
+    rows = list(iter_framed_rows(path))
+    path.unlink()
     refs = sorted({row["sample_ref"] for row in rows})
     stripped = set(refs[: len(refs) * 4 // 5])
-    _jsonl(
+    _frames(
         path,
         [
             {k: v for k, v in row.items() if k not in ("u", "cdf_lo", "cdf_hi")}

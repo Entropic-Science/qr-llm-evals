@@ -630,37 +630,29 @@ def test_quiet_also_counts_a_reply_that_is_on_its_way_and_not_yet_in_flight() ->
     assert control.quiet
 
 
-# ── a run that started under version 1 ───────────────────────────────────────
+# ── a run that started under other checks or another schedule ────────────────
 
 
-def test_a_run_started_under_version_one_is_refused_and_says_why(tmp_path: Path) -> None:
-    from qr_llm_evals.cards.result_checks import CHECKS_VERSION
+def test_a_run_whose_key_names_other_checks_and_another_schedule_is_refused(
+    tmp_path: Path,
+) -> None:
+    """Its replies would be sent and read by two sets of rules (``cards/compat.py``)."""
+    from qr_llm_evals.cards import compat
 
     config = designed_study()
     rs = h.run_store(tmp_path / "data", config)
-    # As the paused canary is: started under sets and waves, nothing else known of it.
+    older = {**compat.harness_compat(), "checks": "1", "schedule": "1", "sampler": "0.1"}
     rs.write_run(
-        rs.read_run().model_copy(
-            update={
-                "state": "paused",
-                "checks_version": CHECKS_VERSION,
-                "schedule_version": 1,
-                "sittings": [h.NOW],
-            }
-        )
+        rs.read_run().model_copy(update={"state": "paused", "compat": older, "sittings": [h.NOW]})
     )
     engine = StubEngine(token_log_dir=tmp_path / "logs")
     orch = _orchestrator(rs, config, engine, 12)
-    assert orch.start_refusals() == [schedule.version_refusal(1)]
-    assert schedule.version_refusal(1).startswith(
-        "This run started under version 1 of the schedule, and this harness sends replies "
-        "under version 2 (a quantum line and a pseudo-random line)."
-    )
-    with pytest.raises(StartRefused, match="started under version 1 of the schedule"):
+    assert orch.start_refusals() == [compat.resume_refusal(["checks", "schedule"])]
+    with pytest.raises(StartRefused, match="another checks, schedule version"):
         orch.run()
     assert engine.requests == []
     run = rs.read_run()
-    assert run.state == "paused" and run.schedule_version == 1 and run.sittings == [h.NOW]
+    assert run.state == "paused" and run.compat == older
 
 
 def test_a_row_of_a_version_one_run_that_carries_its_card_wait_still_loads(tmp_path: Path) -> None:
@@ -672,28 +664,3 @@ def test_a_row_of_a_version_one_run_that_carries_its_card_wait_still_loads(tmp_p
     assert "card_wait_ms" not in row.model_dump(mode="json", exclude_none=True)
     old = GenerationRow.model_validate({**row.model_dump(mode="json"), "card_wait_ms": 412})
     assert old.card_wait_ms == 412
-
-
-def test_a_designed_run_started_under_other_checks_is_refused_and_a_plain_one_is_not(
-    tmp_path: Path,
-) -> None:
-    """Its replies would be read by two readers, and its pre-registration names one (A2-007)."""
-    from qr_llm_evals.cards import result_checks as rc
-
-    def paused_under(config: StudyConfig, name: str) -> Any:
-        rs = h.run_store(tmp_path / name, config)
-        rs.write_run(
-            rs.read_run().model_copy(
-                update={"state": "paused", "checks_version": rc.CHECKS_VERSION - 1}
-            )
-        )
-        return _orchestrator(rs, config, StubEngine(token_log_dir=tmp_path / name / "logs"), 12)
-
-    designed = paused_under(designed_study(), "designed")
-    assert designed.start_refusals() == [rc.checks_version_refusal(rc.CHECKS_VERSION - 1)]
-    with pytest.raises(StartRefused, match="version 6 of the result checks"):
-        designed.run()
-    # A study with neither block registers no checks: it is resumed as it always was.
-    plain = h.study()
-    assert plain.design is None and plain.conditioning is None
-    assert paused_under(plain, "plain").start_refusals() == []

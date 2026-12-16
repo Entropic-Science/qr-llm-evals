@@ -178,7 +178,9 @@ def test_design_fixture_covers_the_contract(payload: dict[str, Any]) -> None:
     sources = {row["margin_source"] for case in cases.values() for row in case["hypotheses"]}
     assert sources == {"card_sesoi", "declared", "none"}
     # Legacy, recommended, refused and draft configs are all present.
-    assert cases["study1_legacy"]["hypotheses"] == [] and cases["study1_legacy"]["config_valid"]
+    assert (
+        cases["study1_no_design"]["hypotheses"] == [] and cases["study1_no_design"]["config_valid"]
+    )
     assert cases["study1_designed"]["config"] == json.loads(
         (FIXTURES / "study1.designed.json").read_text(encoding="utf-8")
     )
@@ -226,8 +228,8 @@ def test_design_fixture_covers_the_contract(payload: dict[str, Any]) -> None:
     # A study on the built-in plan is warned about its comparison, where a designed one is
     # refused for having none: the severity is what the server does with the study.
     for name, code in (
-        ("legacy_one_seed", "compare.too_few_seeds"),
-        ("legacy_no_cell", "compare.no_cell"),
+        ("no_design_one_seed", "compare.too_few_seeds"),
+        ("no_design_no_cell", "compare.no_cell"),
     ):
         case = cases[name]
         assert "design" not in case["config"] and case["config_valid"] and case["plan_hash"], name

@@ -185,7 +185,7 @@ export function promptLineage(graph: Pick<StudyGraph, "nodes"> & Partial<Pick<St
       : []
   ));
   const legacy = graph.legacy === true;
-  const kind: BuiltInKind = graph.plan?.kind === "symmetric" ? "symmetric" : "fixed";
+  const kind: BuiltInKind = "estimates";
   const tier = ref?.tier ?? null;
   const uses = endpoints.flatMap((node) => (node.ref.type === "endpoint" ? [{ label: node.label, use: fixedPlanUse(cardId, node.ref.endpoint, tier) }] : []));
   return {

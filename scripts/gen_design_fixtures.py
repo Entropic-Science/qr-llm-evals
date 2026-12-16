@@ -18,7 +18,7 @@ and, from the first of them, the document the backend's prereg test pins::
 
 That document moves with the design template, the registry, the hypotheses and
 the sample sizes, so it is regenerated here with the fixtures it is rendered
-from. The legacy ``golden.md`` beside it is frozen and never written.
+from.
 
 ``power.json`` floats are rounded to ``cards.power.PRECISION`` decimals;
 compare them with a tolerance of 1e-9. ``--check`` regenerates everything in
@@ -44,7 +44,7 @@ from typing import Any
 
 from qr_llm_evals.cards import design, load_cards, power
 from qr_llm_evals.cards.shelved import SHELVED
-from qr_llm_evals.cards.statistical_plan import StatisticalPlan, registers_comparison
+from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.models.schema import Conditioning, StudyConfig
 from qr_llm_evals.prereg.render import load_renderer
 
@@ -605,7 +605,7 @@ def _cases() -> list[tuple[str, str, Config]]:
     """``(name, what the case shows, config)``; a config may be a draft the backend refuses."""
     out: list[tuple[str, str, Config]] = []
 
-    out.append(("study1_legacy", "Study 1 as frozen: no design block.", _study1()))
+    out.append(("study1_no_design", "Study 1 without a design block: estimates only.", _study1()))
 
     out.append(
         ("study1_designed", "The designed template: study1.designed.json.", designed_study())
@@ -969,8 +969,8 @@ def _cases() -> list[tuple[str, str, Config]]:
     config["arms"] = [a for a in config["arms"] if a["id"] not in ("prng_seed_7", "prng_seed_42")]
     out.append(
         (
-            "legacy_one_seed",
-            "A study without a design or a conditioning block and with one control seed. "
+            "no_design_one_seed",
+            "A study without a design block and with one control seed. "
             "The server validates, plans and launches it, and the missing second seed is a "
             "warning.",
             config,
@@ -982,7 +982,7 @@ def _cases() -> list[tuple[str, str, Config]]:
     config["supervised"] = None
     out.append(
         (
-            "legacy_no_cell",
+            "no_design_no_cell",
             "A study without a design block and without a quantum arm. The server validates, "
             "plans and launches it, so the missing comparison is a warning there. With a "
             "design block it is an error (no_cell).",
@@ -1157,17 +1157,9 @@ def _probe(config: Config) -> dict[str, Any]:
 
 
 def _contrasts(config: Config, cards: Mapping[str, Any]) -> list[Config] | None:
-    """The contrasts of the plan of the arms, or ``None`` where the evals do not stand.
-
-    Under the symmetric rule for a study with a design or a conditioning
-    block, under the built-in rule otherwise.
-    """
+    """The contrasts of the plan of the arms, or ``None`` where the evals do not stand."""
     try:
-        plan = StatisticalPlan._legacy(
-            {k: v for k, v in config.items() if k != "design"},
-            cards,
-            symmetric=registers_comparison(config),
-        )
+        plan = StatisticalPlan.base({k: v for k, v in config.items() if k != "design"}, cards)
     except ValueError:
         return None
     return [contrast.model_dump(mode="json") for contrast in plan.contrasts]

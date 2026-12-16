@@ -199,8 +199,11 @@ a run that was begun before and resumed after has both files.
 
 
 def _readme(study_id: str, cfg_hash: str, prereg_hash: str, *, designed: bool) -> str:
-    run_order_note = _RUN_ORDER_NOTE + _RESULT_CHECKS_NOTE + _TOKEN_RECORDS_NOTE if designed else ""
-    token_file = TOKEN_FRAMES_NAME if designed else "tier0.jsonl"
+    # Only a study with a design block has a first-full-run rule and a run-order.json.
+    run_order_note = (
+        (_RUN_ORDER_NOTE if designed else "") + _RESULT_CHECKS_NOTE + _TOKEN_RECORDS_NOTE
+    )
+    token_file = TOKEN_FRAMES_NAME
     return f"""# Study bundle `{study_id}`
 
 This directory is the complete, self-describing record of one pre-registered

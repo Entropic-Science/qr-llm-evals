@@ -162,7 +162,6 @@ def _records(plan: StatisticalPlan, *, engine: bool) -> dict[str, dict[str, list
                             logprob=-0.1 * (1 + (index + p + t) % 4),
                             rank_raw=(index + t) % 3,
                             entropy_raw_top20=1.0,
-                            entropy_post=0.5 if engine else None,
                             p_post=0.4 if engine else None,
                             u=u if engine else None,
                             cdf_lo=0.0 if engine else None,

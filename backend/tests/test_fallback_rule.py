@@ -22,7 +22,7 @@ from qr_llm_evals.analysis.endpoints import execute, load_data
 from qr_llm_evals.cards import result_checks as rc
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.models.schema import StudyConfig
-from qr_llm_evals.runner import RunnerConfig, StartRefused
+from qr_llm_evals.runner import RunnerConfig
 from qr_llm_evals.store import RunStore
 from qr_llm_evals.store.exclusion import excluded_refs
 from qr_llm_evals.store.frames import iter_token_rows
@@ -118,10 +118,6 @@ def test_a_token_of_a_quantum_arm_that_names_no_card_counts_like_a_fallback() ->
 def test_the_rule_is_one_constant_for_every_arm_and_study() -> None:
     assert rc.FALLBACK_SHARE_PERCENT == 1 and rc.FALLBACK_SHARE_MAX == 0.01
     assert rc.REPLY_ATTEMPTS == 3
-    # The rule came with version 5 of the checks and holds from there on.
-    assert rc.FALLBACK_RULE_FROM_VERSION == 5 <= rc.CHECKS_VERSION
-    assert rc.fallback_rule_applies(5) and not rc.fallback_rule_applies(4)
-    assert not rc.fallback_rule_applies(None)
 
 
 # ── the runner ───────────────────────────────────────────────────────────────
@@ -280,28 +276,6 @@ def test_a_resume_counts_on_from_the_replies_that_were_set_aside(tmp_path: Path)
     assert excluded_refs(rs.run_dir.path, rs.completed_refs(QUANTUM_ARM, h.CARD)) == set()
 
 
-def test_a_run_from_before_the_rule_is_not_resumed_under_these_checks(tmp_path: Path) -> None:
-    ref = _refs(tmp_path, QUANTUM_ARM)[0]
-    config = _study()
-    rs = h.run_store(tmp_path / "data", config)
-    # Started under checks version 4 and resumed now: it has a sitting, so this is no first
-    # start. Its schedule version is the current one: a run of schedule version 1 is refused
-    # (test_lines.py), and the schedule is not what this test is about.
-    rs.update_run(
-        lambda run: run.model_copy(
-            update={"state": "paused", "checks_version": 4, "schedule_version": 2}
-        )
-    )
-    engine = StubEngine(token_log_dir=tmp_path / "logs", fallback_tokens={ref: [0]})
-    orch = _orchestrator(rs, config, engine)
-    # It started without the rule and would keep that; a resume under version 7 of the
-    # checks is refused for a registered study (A2-007), so no reply is read by two rules.
-    assert not orch.fallback_rule
-    with pytest.raises(StartRefused, match="version 4 of the result checks"):
-        orch.run()
-    assert engine.requests == [] and rs.read_run().state == "paused"
-
-
 def test_a_reply_that_was_set_aside_is_stored_apart_and_only_there(tmp_path: Path) -> None:
     ref = _refs(tmp_path, QUANTUM_ARM)[0]
     config = _study()
@@ -407,29 +381,6 @@ def test_the_runner_tells_the_breaker_of_every_reply_it_set_aside(tmp_path: Path
 
 
 # ── a study that does not register the rule keeps the one it has ─────────────
-
-
-def test_a_study_without_a_design_and_a_conditioning_block_does_not_go_by_the_rule(
-    tmp_path: Path,
-) -> None:
-    """Its pre-registration says that any engine fallback taints the sample, and so it is."""
-    config = h.study()
-    assert config.design is None and config.conditioning is None
-    plan_rs = h.run_store(tmp_path / "plan", config)
-    plan = _orchestrator(plan_rs, config, StubEngine(token_log_dir=tmp_path / "plan-logs"))
-    ref = sorted(job.sample_ref for job in h.planned(plan, "qrng"))[0]
-
-    rs = h.run_store(tmp_path / "data", config)
-    engine = StubEngine(token_log_dir=tmp_path / "logs", fallback_tokens={ref: [0]})
-    orch = _orchestrator(rs, config, engine)
-    assert not orch.fallback_rule
-    run = orch.run()
-    assert run.state == "complete" and run.checks_version == rc.CHECKS_VERSION
-    assert f"{ref}@2" not in _sent(engine) and _set_aside(rs, "qrng") == []
-    (row,) = [r for r in rs.generations("qrng", h.CARD) if r.sample_ref == ref]
-    assert row.attempt is None and row.provenance.fallback_share is None
-    assert h.taint_kinds(rs, ref) == {"engine_fallback": 1}
-    assert not rc.fallback_rule_applies(rc.CHECKS_VERSION, registered=False)
 
 
 # ── what the analysis and the health summary report ─────────────────────────
@@ -538,7 +489,7 @@ def test_reply_lengths_fall_into_fixed_bins() -> None:
     assert fallback_report.length_bin(3001) == fallback_report.length_bin(16000) == "3001+"
 
 
-def test_an_analysis_has_both_tables_only_for_a_study_that_registers_the_rule(
+def test_an_analysis_has_both_tables_of_the_rule(
     tmp_path: Path,
 ) -> None:
     rs, config, named = _reported_run(tmp_path)
@@ -558,17 +509,6 @@ def test_an_analysis_has_both_tables_only_for_a_study_that_registers_the_rule(
     assert not any(
         r.is_fallback for r in data.tier0[h.CARD][QUANTUM_ARM] if r.sample_ref == named["again"]
     )
-
-    # A study without a design and a conditioning block: the tables it always had.
-    legacy = h.study()
-    legacy_rs = h.run_store(tmp_path / "legacy", legacy)
-    engine = StubEngine(token_log_dir=tmp_path / "legacy-logs")
-    assert _orchestrator(legacy_rs, legacy, engine).run().state == "complete"
-    legacy_tables = execute(
-        load_data(legacy_rs.run_dir.path), StatisticalPlan.from_config(legacy, cards)
-    )
-    assert rc.FALLBACK_TABLE not in legacy_tables
-    assert rc.FALLBACK_SENSITIVITY_TABLE not in legacy_tables
 
 
 def test_the_health_summary_counts_replies_set_aside_and_kept(tmp_path: Path) -> None:

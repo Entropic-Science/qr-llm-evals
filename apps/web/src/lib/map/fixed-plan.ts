@@ -2,75 +2,32 @@ import type { Arm, StudyConfig } from "@qr-evals/contracts";
 import { controlsOf, hasSameRouteControls } from "../roster";
 import { BUILT_IN_PLAN_TEXT, type BuiltInKind } from "../study-plan";
 
-// What the plan of a study without a design block does with an outcome and with an observed arm (`_legacy` in
-// `cards/statistical_plan.py`; "Two kinds of plan", "Study 1 legacy plan", "Secondary tests and equivalence"
-// and "Supervision" in docs/ANALYSIS_PLAN.md). There are two such plans (`../study-plan`): the fixed Study 1
-// plan of a study without a conditioning block, and the built-in plan of a study with one. Both give an outcome
-// the same role and the same correction; they differ in which arms a test holds against which, so the
-// sentences about an outcome differ in the plan's name alone and the ones about an observed arm in more. The
-// map draws neither plan, so where it speaks of one, it has to say what that plan registers and nothing more.
-// Checked in `fixed-plan.test.ts` against the backend's own tables and frozen plans.
+// What the plan of a study without a design block does with an outcome and with an observed arm
+// (`StatisticalPlan.base` in `cards/statistical_plan.py`; "A study with a design block and a study without one"
+// and "Supervision" in docs/ANALYSIS_PLAN.md). Every outcome of such a study is exploratory: it is reported as an
+// estimate with its interval, with no correction and no verdict. The map draws no test of that plan, so where it
+// speaks of one, it says what the plan registers and nothing more.
 
-const refKey = (cardId: string, endpoint: string) => `${cardId}/${endpoint}`;
+/** What the plan does with an outcome: it reports it as an estimate. */
+export type FixedPlanUse = "estimate";
 
-/** The four primary outcomes of the plan: `PRIMARY_TESTS` of `cards/statistical_plan.py`. */
-export const FIXED_PRIMARIES: readonly string[] = [
-  "tier0_pit_residuals/pit_ks_two_sample",
-  "tier0_mmd_hamming/mmd_hamming",
-  "unpredictabench/ks100_pass_rate",
-  "novelty_bench/distinct_k",
-];
+export const FIXED_PLAN_USES: readonly FixedPlanUse[] = ["estimate"];
 
-/** The Tier 4 outcomes the plan still tests: `CONFIRMATORY_SECONDARIES` of `cards/statistical_plan.py`. */
-export const FIXED_CONFIRMATORY_SECONDARIES: readonly string[] = [
-  "source_guessing/guess_accuracy",
-  "source_guessing_self_report/guess_accuracy",
-  "opinion_quantum_sampling/actual_main_effect_axis_score",
-];
-
-/**
- * What the plan does with an outcome:
- * - `primary`: one of its four primary outcomes, Holm-corrected at 0.05;
- * - `secondary`: corrected by Benjamini–Hochberg at 0.05 within the eval's tier;
- * - `ungated`: a Tier 4 outcome it calls exploratory and holds to no significance level.
- */
-export type FixedPlanUse = "primary" | "secondary" | "ungated";
-
-export const FIXED_PLAN_USES: readonly FixedPlanUse[] = ["primary", "secondary", "ungated"];
-
-export function fixedPlanUse(cardId: string, endpoint: string, tier: number | null): FixedPlanUse {
-  const key = refKey(cardId, endpoint);
-  if (FIXED_PRIMARIES.includes(key)) return "primary";
-  return tier === 4 && !FIXED_CONFIRMATORY_SECONDARIES.includes(key) ? "ungated" : "secondary";
+export function fixedPlanUse(_cardId: string, _endpoint: string, _tier: number | null): FixedPlanUse {
+  return "estimate";
 }
 
 const listed = (names: readonly string[]): string => (names.length <= 1 ? names[0] ?? "" : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
 
-function useClause(use: FixedPlanUse, many: boolean, tier: number | null, plan: string): string {
-  const it = many ? "they are" : "it is";
-  switch (use) {
-    case "primary":
-      return `${many ? "are primary outcomes" : "is a primary outcome"} of ${plan}: ${it} tested with Holm correction at α = 0.05 across the primary outcomes of that plan.`;
-    case "secondary":
-      return `${many ? "are secondary outcomes" : "is a secondary outcome"} of ${plan}: ${it} tested with Benjamini–Hochberg correction at 0.05 across the secondary outcomes of ${tier === null ? "its tier" : `tier ${tier}`}.`;
-    case "ungated":
-      return `${many ? "are" : "is"} reported as exploratory by ${plan}, with no significance threshold.`;
-  }
-}
-
 /**
- * What the plan of a study without a design does with the outcomes of one eval, as sentences: one per use, the
- * tested outcomes first. An eval whose outcomes all have one use gets one sentence about all of them. `kind`
- * names the plan; the uses are the same under both.
+ * What the plan of a study without a design does with the outcomes of one eval, as one sentence about all of them.
  */
-export function fixedPlanSentences(outcomes: readonly { label: string; use: FixedPlanUse }[], tier: number | null, kind: BuiltInKind = "fixed"): string[] {
-  const groups = FIXED_PLAN_USES
-    .map((use) => ({ use, labels: outcomes.filter((outcome) => outcome.use === use).map((outcome) => outcome.label) }))
-    .filter((group) => group.labels.length > 0);
-  return groups.map(({ use, labels }) => {
-    const subject = groups.length === 1 && labels.length > 1 ? `All ${labels.length} outcomes` : listed(labels);
-    return `${subject} ${useClause(use, labels.length > 1, tier, BUILT_IN_PLAN_TEXT[kind].name)}`;
-  });
+export function fixedPlanSentences(outcomes: readonly { label: string; use: FixedPlanUse }[], _tier: number | null, kind: BuiltInKind = "estimates"): string[] {
+  if (outcomes.length === 0) return [];
+  const labels = outcomes.map((outcome) => outcome.label);
+  const subject = labels.length > 1 ? `All ${labels.length} outcomes` : listed(labels);
+  const verb = labels.length > 1 ? "are" : "is";
+  return [`${subject} ${verb} reported by ${BUILT_IN_PLAN_TEXT[kind].name} as ${labels.length > 1 ? "estimates" : "an estimate"} with ${labels.length > 1 ? "their intervals" : "its interval"}, with no verdict.`];
 }
 
 const available = (arm: Arm) => (arm.availability ?? "available") === "available";
@@ -83,15 +40,13 @@ const capital = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1
 
 /**
  * What the plan of a study without a design does with an observed quantum arm, given the arms of its model
- * and sampling preset. The plan compares it with the unobserved quantum arms on its primary outcomes, in a
- * Holm family of its own: the fixed Study 1 plan with the unobserved quantum arm, the built-in plan of a study
- * with a conditioning block with all of them taken together. Where there is no unobserved quantum arm, the
- * observed one stands in as the quantum arm against its controls. The plan leaves out an arm that is switched
- * off. What is said of the arm before it is known which arms stand beside it is `observedArm` of
- * `BUILT_IN_PLAN_TEXT`.
+ * and sampling preset. The plan compares it with all the unobserved quantum arms taken together. Where there is
+ * no unobserved quantum arm, the observed one stands in as the quantum arm against its controls. The plan leaves
+ * out an arm that is switched off. What is said of the arm before it is known which arms stand beside it is
+ * `observedArm` of `BUILT_IN_PLAN_TEXT`.
  */
 export function observedArmInFixedPlan(
-  arm: Arm, cell: readonly Arm[], conditioning: StudyConfig["conditioning"] = null, kind: BuiltInKind = "fixed",
+  arm: Arm, cell: readonly Arm[], conditioning: StudyConfig["conditioning"] = undefined, kind: BuiltInKind = "estimates",
 ): { sub: string; story: string; design: string } {
   const plan = BUILT_IN_PLAN_TEXT[kind].name;
   if (!available(arm)) {
@@ -105,10 +60,10 @@ export function observedArmInFixedPlan(
   const unobserved = running.filter((other) => other.source === "qrng" && !observed(other)).length;
   if (unobserved > 0) {
     // The built-in plan holds the observed arm against all the unobserved quantum arms in one contrast.
-    const together = kind === "symmetric" && unobserved > 1;
+    const together = unobserved > 1;
     return {
-      sub: "tested against unobserved quantum",
-      story: `${capital(plan)} tests it against the ${together ? `${unobserved} unobserved quantum arms, taken together,` : "unobserved quantum arm"} on the primary outcomes of that plan, corrected with Holm in a family of their own.`,
+      sub: "compared with unobserved quantum",
+      story: `${capital(plan)} compares it with the ${together ? `${unobserved} unobserved quantum arms, taken together` : "unobserved quantum arm"}, and reports the result as an estimate with its interval.`,
       design: together ? `Compared with the ${unobserved} unobserved quantum arms, pooled.` : "Compared with the unobserved quantum arm.",
     };
   }

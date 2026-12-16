@@ -239,9 +239,8 @@ EQUIVALENCE_KEYS: Final[frozenset[str]] = frozenset(
 
 def on_raw_path(arm: Arm, conditioning: Conditioning) -> bool:
     """Whether ``arm`` draws raw bytes from the entropy server in a study with the block."""
-    return (
-        arm.source in CONDITIONED_SOURCES
-        and (conditioning.mode == "raw" or arm.entropy == "raw")
+    return arm.source in CONDITIONED_SOURCES and (
+        conditioning.mode == "raw" or arm.entropy == "raw"
     )
 
 

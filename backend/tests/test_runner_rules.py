@@ -27,7 +27,7 @@ from qr_llm_evals.cards import arm_roles
 from qr_llm_evals.cards import result_checks as rc
 from qr_llm_evals.keys.secrets import SecretBag
 from qr_llm_evals.runner import EntropyStatus, RunControlError, RunnerConfig, StartRefused
-from qr_llm_evals.runner.repair import LOST_RECORDS, PARTIAL_RECORDS
+from qr_llm_evals.runner.repair import LOST_RECORDS
 from qr_llm_evals.runner.scoring import TASK_SCORER
 from qr_llm_evals.store import RunStore
 from qr_llm_evals.store.frames import append_frame
@@ -393,28 +393,6 @@ def test_a_reply_whose_token_records_were_not_stored_is_flagged_not_rebuilt(
     after = _token_rows(rs)
     assert last not in after and after == {ref: rows for ref, rows in before.items() if ref != last}
     assert rs.taints() == []
-
-
-def test_a_reply_whose_plain_token_records_were_cut_is_tainted_and_scored(tmp_path: Path) -> None:
-    """A run made before the frames: a plain file can end in the middle of a reply's rows."""
-    config, cards, rs, log_dir, last = _crashed_run(tmp_path)
-    _drop_score(rs, last)
-    _drop_flags(rs, last)
-    files = rs.arm_card(QRNG, h.CARD)
-    plain = "".join(json.dumps(row) + "\n" for rows in _token_rows(rs).values() for row in rows)
-    files.tier0_frames.unlink()
-    # The write of the last record was cut.
-    files.tier0_jsonl.write_text(plain[: len(plain) - 40], encoding="utf-8", newline="\n")
-
-    engine = _resume(tmp_path, config, cards, rs, log_dir)
-
-    assert engine.requests == []
-    assert json.loads(_score_lines(rs)[-1])["sample_ref"] == last
-    (taint,) = rs.taints()
-    assert (taint.sample_ref, taint.kind, taint.detail) == (last, "stateless_row", PARTIAL_RECORDS)
-    # A resume after that does not taint it a second time.
-    _resume(tmp_path, config, cards, rs, log_dir)
-    assert len(rs.taints()) == 1
 
 
 # ── the registry asks the runner before it starts a thread ───────────────────

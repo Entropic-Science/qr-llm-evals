@@ -25,6 +25,7 @@ from qr_llm_evals.models.schema import CardOverrides, StudyConfig
 from qr_llm_evals.prereg.render import render
 from qr_llm_evals.runner.tasks import load_task_module, messages_hash
 from qr_llm_evals.store import Store
+from qr_llm_evals.store.frames import append_frame
 
 STUDY_DIR = REPO_ROOT / "studies" / "thesis_prompt_or_physics"
 sys.path.insert(0, str(STUDY_DIR))
@@ -62,6 +63,15 @@ LABELS = {
     **{arm: ("resampled_prng", "raw:sliding") for arm in RAW_CONTROLS},
 }
 BOTH = ("conditioned", "raw")
+
+
+def _frames(path, rows):  # type: ignore[no-untyped-def]
+    """The token records of each reply as one frame, as the runner stores them."""
+    by_ref: dict = {}
+    for row in rows:
+        by_ref.setdefault(row["sample_ref"], []).append(row)
+    for group in by_ref.values():
+        append_frame(path, group)
 
 
 def _raw_config() -> dict[str, Any]:
@@ -492,7 +502,7 @@ def _synthetic_run(
         )
         _write_jsonl(card / "judge" / "study_judge.jsonl", judge)
         if tier0:
-            _write_jsonl(card / "tier0.jsonl", tier0)
+            _frames(card / "tier0.jsonl.zst", tier0)
     return run_dir
 
 

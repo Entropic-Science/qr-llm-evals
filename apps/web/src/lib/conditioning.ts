@@ -15,8 +15,6 @@ export type ResolvedConditioning = Required<Pick<Conditioning, "mode" | "key" | 
 export const AES_BLOCK_BYTES = 16;
 /** Bits of each block that may be discarded: whole bytes, at least half of the block. */
 export const DISCARD_BITS_ALLOWED: readonly number[] = [64, 72, 80, 88, 96, 104, 112, 120];
-/** Bytes drawn per token by a study without the block (`LEGACY_SAMPLE_COUNT` in `models/envelope.py`). */
-export const LEGACY_DRAW_BYTES = 10_000;
 /** The refusal texts every repo of the stack shares. */
 export const HALF_RULE_MESSAGE = "Bits discarded must be a whole number of bytes between 64 and 120. Serving more than half of each block may compromise the integrity of the signal.";
 export const KEY_LENGTH_MESSAGE = "conditioning.key must be exactly 128 bits (32 hexadecimal characters).";
@@ -44,13 +42,12 @@ export const REFERENCE_LABELS: Readonly<Record<RawReference, string>> = {
   sliding: "Sliding: the serving card's own recent draws",
 };
 
-/** The conditioning a study runs under. A study without the block is from before the setting and ran on raw bytes. */
+/** The conditioning a study runs under. A study file without the block gets the default (`AES_DEFAULT`). */
 export function resolveConditioning(conditioning: Conditioning | null | undefined): ResolvedConditioning {
-  if (conditioning === null || conditioning === undefined) return { ...AES_DEFAULT, mode: "raw", draw_bytes: LEGACY_DRAW_BYTES };
-  return { ...AES_DEFAULT, ...conditioning };
+  return { ...AES_DEFAULT, ...(conditioning ?? {}) };
 }
 
-/** Bytes the amplifier draws per token: the block's `draw_bytes`, 10,000 for a study without the block. */
+/** Bytes the amplifier draws per token: the block's `draw_bytes`. */
 export function drawBytes(conditioning: Conditioning | null | undefined): number {
   return resolveConditioning(conditioning).draw_bytes;
 }
@@ -65,7 +62,6 @@ export function rawBytesPerToken(conditioning: Conditioning | null | undefined):
 
 /** What the server would refuse in the block, each with the study key it is about. Raw ignores the AES settings. */
 export function conditioningProblems(conditioning: Conditioning | null | undefined): { message: string; path: string }[] {
-  if (conditioning === null || conditioning === undefined) return [];
   const { mode, key, discard_bits, draw_bytes } = resolveConditioning(conditioning);
   const out: { message: string; path: string }[] = [];
   if (!/^[0-9A-Fa-f]{32}$/.test(key)) out.push({ message: KEY_LENGTH_MESSAGE, path: "conditioning.key" });

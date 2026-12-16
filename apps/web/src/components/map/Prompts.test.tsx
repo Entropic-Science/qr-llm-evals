@@ -273,7 +273,7 @@ describe("prompt list", () => {
 
   it("does not call the outcomes of a study on the fixed Study 1 plan undecided", async () => {
     listing(30);
-    const { node } = renderDeck("creative_diversity", fixtureCase("study1_legacy").config);
+    const { node } = renderDeck("creative_diversity", fixtureCase("study1_no_design").config);
     await list(node);
     const steps = within(screen.getByRole("list", { name: "What happens to this prompt" })).getAllByRole("listitem");
     // The fixed plan is not drawn on the map: nothing is said of verdicts, and the strip says what that plan does with the outcomes.
@@ -293,7 +293,7 @@ describe("prompt list", () => {
   });
 
   it("promises no test of the fixed Study 1 plan to a Tier 4 eval that plan only reports", async () => {
-    const legacy = fixtureCase("study1_legacy").config;
+    const legacy = fixtureCase("study1_no_design").config;
     const feeds = () => within(screen.getByRole("list", { name: "What happens to this prompt" })).getAllByRole("listitem")[2]!.textContent ?? "";
     listing(30);
     await list(renderDeck("introspection_scales", legacy).node);

@@ -174,7 +174,7 @@ export interface StudyGraph {
 export const FOLD_ABOVE = 12;
 
 /** The banner of a study on the fixed Study 1 plan. The banner of any study is `StudyGraph.plan.banner`. */
-export const LEGACY_BANNER = `${BUILT_IN_PLAN_TEXT.fixed.uses} Tests, gates and verdicts are not drawn.`;
+export const LEGACY_BANNER = `${BUILT_IN_PLAN_TEXT.estimates.uses} Tests, gates and verdicts are not drawn.`;
 
 /**
  * The decision matrix of a new plan (version 3), as `VERDICT_RULES` in `cards/design.py` states it (checked
@@ -439,7 +439,7 @@ export function buildStudyGraph(
     for (const arm of arms.filter((item) => item.source === "qrng" && isObserved(item))) {
       // Observed against unobserved is exploratory in a designed study. The plan of a study without a design
       // registers that contrast, so there the node says what that plan does with the arm.
-      const fixed = plan.kind === "designed" ? null : observedArmInFixedPlan(arm, arms, config.conditioning, plan.kind);
+      const fixed = plan.kind === "designed" ? null : observedArmInFixedPlan(arm, arms, config.conditioning);
       armNode(arm, "supervised_arm", {
         label: "Observed quantum", sub: fixed?.sub ?? "exploratory, no verdict", tone: "quantum", settings: ["supervised", "supervised.display"],
         facts: {
@@ -461,9 +461,8 @@ export function buildStudyGraph(
       const seeds = unique(running.map((arm) => arm.study_seed ?? null));
       const pairs = (seeds.length * (seeds.length - 1)) / 2;
       const deckId = `deck:${lane.key}`;
-      // The check of replicate arms belongs to a design. The built-in plan of a study with a conditioning
-      // block reports the pairs and checks nothing; what is said on the fixed Study 1 plan stays as it was.
-      const reported = plan.kind === "symmetric";
+      // The check of replicate arms belongs to a design. The built-in plan reports the pairs and checks nothing.
+      const reported = plan.kind === "estimates";
       add({
         id: deckId, kind: "control_deck", station: "arms", lane: lane.key, stepId: "compare", tone: "control", zoom: "story", hypotheses: hids,
         label: sameRoute ? "Same-route controls" : "Seeded controls",

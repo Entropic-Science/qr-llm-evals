@@ -114,14 +114,14 @@ describe("the caption", () => {
     const conditioned = storyOf(build({ ...studyTemplate(), design: null }).graph);
     expect(conditioned.outcomes).toBe("The outcomes are those of the built-in plan.");
     expect(conditioned.verdicts).toBe("Tests, gates and verdicts are drawn once a design is declared.");
-    const legacy = storyOf(build(fixtureCase("study1_legacy").config).graph);
+    const legacy = storyOf(build(fixtureCase("study1_no_design").config).graph);
     expect(legacy.outcomes).toBe("The outcomes are those of the fixed Study 1 plan.");
     expect(legacy.verdicts).toBe("Tests, gates and verdicts are drawn once a design is declared.");
   });
 
   it("says how many quantum arms stand on the quantum side", () => {
     const lane = "qr-llm · Creative sampling";
-    expect(storyOf(build(fixtureCase("study1_legacy").config).graph).arms).toBe(`One comparison, ${lane}: the quantum arm against the seeded pseudo-random controls.`);
+    expect(storyOf(build(fixtureCase("study1_no_design").config).graph).arms).toBe(`One comparison, ${lane}: the quantum arm against the seeded pseudo-random controls.`);
     expect(storyOf(build(fixtureCase("three_quantum_arms_no_design").config).graph).arms).toBe(`One comparison, ${lane}: the 3 quantum arms together against the seeded pseudo-random controls.`);
     expect(storyOf(build(fixtureCase("three_quantum_arms").config).graph).arms).toBe(`One comparison, ${lane}: the 3 quantum arms together against the seeded pseudo-random controls.`);
     // On the fixed Study 1 plan each quantum arm is a contrast of its own.

@@ -20,6 +20,7 @@ from qr_llm_evals.analysis.endpoints import (
     excluded_refs,
     load_data,
 )
+from qr_llm_evals.store.frames import append_frame
 
 CARD = "self_referential_probe"
 QUANTUM = "qrng"
@@ -91,9 +92,18 @@ def _run(
         _jsonl(card / "generations.jsonl", generations)
         _jsonl(card / "scores" / "task.jsonl", scores)
         _jsonl(card / "judge" / "study_judge.jsonl", judge)
-        _jsonl(card / "tier0.jsonl", tokens)
+        _frames(card / "tier0.jsonl.zst", tokens)
     _jsonl(run_dir / "taints.jsonl", taints)
     return run_dir
+
+
+def _frames(path, rows):  # type: ignore[no-untyped-def]
+    """The token records of each reply as one frame, as the runner stores them."""
+    by_ref: dict = {}
+    for row in rows:
+        by_ref.setdefault(row["sample_ref"], []).append(row)
+    for group in by_ref.values():
+        append_frame(path, group)
 
 
 def _refs(data: AnalysisData, arm: str) -> set[str]:
