@@ -136,8 +136,7 @@ cards/schedule.py           layer 0, standard library only: the schedule. schedu
                             and PSEUDO_RANDOM_LINE (every other arm), line_of, line_key (prompt order
                             across a line's arms), quantum_streams (limit // 2: at most half of the
                             requests in flight are quantum replies), line_streams, inflight_problem (a
-                            study with a quantum arm needs a limit of 2 or more), version_refusal (a
-                            run of version 1 is not resumed). A free stream takes the next sample of
+                            study with a quantum arm needs a limit of 2 or more). A free stream takes the next sample of
                             its own line only; no reply waits for the other line. The matched set is
                             the unit of the analysis only. The runner, readiness and the time report
                             use it
@@ -339,9 +338,8 @@ the bytes of a run and nearly all the memory of an analysis):
 ```
 store/frames.py             layer 1: the file of token records, tier0.jsonl.zst: JSON lines in zstd
                             frames, one frame for each append (a reply), each with a checksum, read
-                            whole or not at all. iter_token_rows reads the plain tier0.jsonl of a run
-                            made before December 2026 and then the frames. The two names are
-                            TOKEN_FILE_NAMES in store/paths.py
+                            whole or not at all (iter_token_rows). The name is TOKEN_FRAMES_NAME in
+                            store/paths.py
 tier0/table.py              layer 1, numpy only: TokenTable, the token records as one array for each
                             field (COLUMN_KINDS names every field of Tier0Record, and a test
                             compares the two). A slice shares its table's arrays
@@ -360,7 +358,7 @@ depends on the order of its terms: `backend/tests/test_token_table.py`
 holds every measurement to a reference written one record at a time, with
 exact equality. Whatever copies or leaves out token records by file name (the
 slim bundle, `scripts/pull-backup.sh --slim`, the append rule of
-`infra/qr-llm-evals-backup.py`) names both files.
+`infra/qr-llm-evals-backup.py`) names it.
 
 Nothing under `analysis/` reads a flag, a caution or a stop, and
 `backend/tests/test_docs_result_checks.py` fails if a module there starts to.

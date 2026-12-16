@@ -1,8 +1,7 @@
 """Outcomes that had a stored value the analysis could not read (register, package C).
 
 Each test gives the executor the rows a run stores for one eval and checks
-that the outcome's table now has a comparison. A study without a design block
-keeps the tables of the PIT card as they were (``test_legacy_bytes.py``).
+that the outcome's table now has a comparison.
 """
 
 from __future__ import annotations

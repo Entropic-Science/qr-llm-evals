@@ -718,8 +718,7 @@ class Renderer:
         config = study_config
         template = self.template
         plan = StatisticalPlan.from_config(config, self.cards)
-        # As in ``readiness.json``: a report without route checks prints the bytes it
-        # always did (AGENTS.md invariant 9).
+        # As in ``readiness.json``: the fields a report leaves empty are not printed.
         report = stored_form(readiness) if readiness is not None else None
         tier0 = report["tier0_source"] if report else None
         warnings: list[str] = []

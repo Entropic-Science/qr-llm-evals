@@ -713,10 +713,9 @@ python scripts/gen_design_fixtures.py    # packages/contracts/fixtures/{study1.d
 can decide a study and why not; both `backend/tests/test_design_parity.py`
 and `apps/web/src/lib/design.test.ts` compare it with the registry. The
 `schemas` row of the gate runs the last two scripts with `--check` and fails
-on any difference. Never edit a generated file by hand, and never regenerate
-`backend/tests/fixtures/prereg/golden.md` or the pins in
-`backend/tests/test_legacy_bytes.py`: they hold the bytes of studies without
-a design block.
+on any difference. Never edit a generated file by hand. A change to a card
+file moves that card's hash in the compatibility key of every later run
+(AGENTS.md invariant 9).
 
 ---
 

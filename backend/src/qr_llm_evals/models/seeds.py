@@ -14,9 +14,8 @@ prompt_id, epoch, told)``. Without it the told cells of one prompt and
 repetition share every draw on a seeded arm while they are independent
 draws on the quantum arm, so the told contrast would have another variance
 on each side: a difference between the arms that is not the source. A sample
-without a told condition keeps the four-field key in every study, and a
-study without the block keeps it for every sample, so its seeded replies
-are the ones it always had (``models.envelope.request_seed`` decides).
+without a told condition keeps the four-field key
+(``models.envelope.request_seed`` decides).
 
 The seed has no attempt number. A reply of a seeded arm that the fallback
 rule set aside is generated again with the same seed: the draws that fell

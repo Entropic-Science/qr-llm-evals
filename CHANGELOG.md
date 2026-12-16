@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **One study path, and the compatibility key of a run** (owner, 16 December 2026).
+  - Every study has a conditioning block: a study file without one gets the default (AES-128,
+    88 bits discarded, 25,600 bytes a token). The draw of 10,000 bytes, the byte deviation
+    255/sqrt(12) and the top-p guard of `creative` for studies without the block are gone.
+  - A study without a design block registers no hypothesis: every endpoint is exploratory
+    and reported as an estimate with its interval, with no correction and no verdict. It is
+    planned, analysed and pre-registered through the same code as a designed study, and its
+    pre-registration is rendered from the one template, `docs/prereg-template.md.j2`.
+  - Removed: the pinned legacy bytes (`test_legacy_bytes.py`, `golden.md`), the second
+    template, the plain `tier0.jsonl` reader, `entropy_post`, the refusals by schedule and
+    checks version, and the carve-outs of the fallback rule. The problem `design.legacy_plan`
+    is now `design.estimates_only`.
+  - New: `Run.compat`, a flat set of versions (sampler, entropy server, token log, checks,
+    schedule, a hash of the envelopes and one hash per eval card) written when a run starts.
+    `GET /runs/{id}/compat?with=<run_id>` lists the keys on which two runs differ, and the
+    run page has a line to compare two runs. A run is not resumed under other checks or
+    another schedule.
+  - Readiness and the runner ask every study for the engine's token log: without it the
+    quantum arm is unavailable.
 - **Open items of Phase 5.**
   - A dev build of the web app talks to the local backend (through Vite's proxy)
     unless `VITE_API_BASE` says otherwise; only a production build defaults to the

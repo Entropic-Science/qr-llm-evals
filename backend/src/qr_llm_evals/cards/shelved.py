@@ -1,9 +1,10 @@
 """Evals whose card says ``implemented`` and which the harness cannot run.
 
 A card file states its own status. Where a card turns out not to be runnable
-after studies have been registered with it, the file cannot be corrected: its
-snapshot is hashed into those studies (AGENTS.md invariant 9), and its status
-line is printed in their pre-registrations. The correction is kept here, beside
+after studies have been registered with it, the file is not corrected: its
+snapshot is hashed into those studies and into the compatibility key of their
+runs (AGENTS.md invariant 9), and its status line is printed in their
+pre-registrations. The correction is kept here, beside
 the cards, like ``cards/endpoint_meta.py`` and ``cards/token_limits.py``.
 
 A shelved eval produces no data in any run. ``GET /cards`` reports it as not

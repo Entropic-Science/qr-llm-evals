@@ -1546,12 +1546,9 @@ covers:
   drawn from its fallback source, or, on a quantum arm, the record does not
   name a card of the entropy server as the source that served the draw (it
   names one of the server's pseudo-random controls, names nothing, or says
-  that the bytes were keyed, which only a control's are). In a study that
-  goes by the fallback rule ("Replies with fallback tokens" below) the taint
-  is written only for the last reply the rule allows a sample, when more than
-  1% of that reply's tokens are such tokens. In any other study, and in a run
-  that started before version 5 of the checks, one such token taints the
-  sample. A reply with any such token is never labelled quantum, tainted or
+  that the bytes were keyed, which only a control's are). Under the fallback
+  rule ("Replies with fallback tokens" below) the taint is written only for the last reply the rule allows a sample, when more than
+  1% of that reply's tokens are such tokens. A reply with any such token is never labelled quantum, tainted or
   not, and its provenance records how many tokens it was. The engine's own count of fallbacks is not read for such a
   sample: it is one number for the whole engine, so it also rises for a
   fallback of another arm's reply or of a person who chats with the engine,

@@ -887,8 +887,7 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
                 sessions_only=True,
             )
         elif designed and endpoint.endpoint in PIT_ARM_CHECKS:
-            # One check per arm, on that arm's own stream. A study without a design block
-            # keeps the tables it always had (invariant 9), so this is for designed studies.
+            # One check per arm, on that arm's own stream, for the hypotheses of a design.
             if pit_checks is None:
                 pit_checks = t0a_table(
                     _tier0_for(data, endpoint.card_id),
