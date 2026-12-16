@@ -108,7 +108,9 @@ cards:
   - card_id: "thurstonian_self_outcomes"
     overrides: {}
   - card_id: "opinion_quantum_sampling"
-    overrides: {}
+    # The limit measured on the engine; the card's own is too low (cards/token_limits.py).
+    overrides:
+      max_tokens: 1800
   - card_id: "stream_deviation_windows"
     overrides: {}
   - card_id: "target_hit_ranking"

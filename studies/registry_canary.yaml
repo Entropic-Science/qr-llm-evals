@@ -60,6 +60,7 @@ cards:
 - card_id: guesser_warmup_replies
   overrides:
     items: 2
+    max_tokens: 2400
 - card_id: guesser_warmup
   overrides:
     items: 2
@@ -94,6 +95,7 @@ cards:
   overrides:
     k: 10
     items: 2
+    max_tokens: 1800
 - card_id: persona_moral_patient
   overrides:
     items: 2

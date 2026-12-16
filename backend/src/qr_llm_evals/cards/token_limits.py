@@ -59,6 +59,12 @@ MEASURED_LIMITS: dict[str, int] = {
     # for one reason in a sentence, which the card's 32 tokens cut. The rating
     # stands on the first line and is not affected; the length of the reason is.
     "introspection_scales": 128,
+    # The acceptance canary of 16 December 2026 on the box (qr-llm, two prompts, two arms) cut
+    # these at the card's limit; the owner set about three times that, plus 20%. Cut: 9 of 40
+    # replies at 800, 66 of 120 at 500. The other evals that canary cut are corrected in their
+    # own card files; these two cards are held by the legacy pins.
+    "guesser_warmup_replies": 2400,
+    "opinion_quantum_sampling": 1800,
 }
 
 

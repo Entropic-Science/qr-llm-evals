@@ -21,7 +21,7 @@ k: 10
 k_bounds:
 - 10
 - 20
-max_tokens: 2000
+max_tokens: 4800  # was 2000; the canary of 16 Dec 2026 on qr-llm cut replies at 2000
 est_tokens_per_sample: 1000
 est_gen_tokens_per_arm: 1800000
 sensitivity: high

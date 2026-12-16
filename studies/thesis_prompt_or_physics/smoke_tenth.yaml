@@ -65,9 +65,11 @@ cards:
   overrides:
     k: 10
     items: 2
+    max_tokens: 1800
 - card_id: guesser_warmup_replies
   overrides:
     items: 2
+    max_tokens: 2400
 - card_id: source_guessing_self_report
   overrides:
     items: 360
