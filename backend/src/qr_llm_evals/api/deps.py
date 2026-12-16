@@ -45,6 +45,7 @@ from fastapi import Depends, Header, Request
 
 from qr_llm_evals.accounts import SESSION_PREFIX, Accounts, UnknownUser, UsageLedger, User
 from qr_llm_evals.accounts.approvals import Approvals
+from qr_llm_evals.accounts.saved_keys import SavedKeys
 from qr_llm_evals.api.bundles import BundleCache, BundleDownloads
 from qr_llm_evals.api.errors import ApiError
 from qr_llm_evals.api.guards import AddressResolver, KnownClients, resolve_addresses
@@ -171,10 +172,15 @@ class AppState:
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     #: Requests for an admin's approval and the answers; built on ``accounts``.
     approvals: Approvals = field(init=False)
+    #: The provider keys the accounts saved, under the server key of ``settings``.
+    saved_keys: SavedKeys = field(init=False)
 
     def __post_init__(self) -> None:
         # The clock is read when asked, so a test that moves ``clock`` moves this too.
         self.approvals = Approvals(self.accounts, clock=lambda: self.clock())
+        self.saved_keys = SavedKeys(
+            self.accounts, self.settings.key_encryption_file, clock=lambda: self.clock()
+        )
 
     def bundle_downloads(self) -> BundleDownloads:
         if self.bundles is None:

@@ -281,6 +281,20 @@ class LaunchRequest(_Strict):
         default_factory=dict,
         description="BYO keys (openai, anthropic, custom); memory only.",
     )
+    use_saved_key: bool = Field(
+        default=False,
+        description=(
+            "Judge with the Anthropic key the account saved (GET /me/saved-keys), in place of "
+            "one in provider_keys. Needs a signed-in account."
+        ),
+    )
+    save_key: bool = Field(
+        default=False,
+        description=(
+            "Save provider_keys.anthropic for the account's future runs, encrypted, once the "
+            "run is created. Needs a signed-in account and a server that saves keys."
+        ),
+    )
 
 
 class LaunchResponse(_Strict):
@@ -681,6 +695,24 @@ class UserView(_Strict):
     email: str | None = Field(
         default=None, description="Where notices about the account's runs are sent, if anywhere."
     )
+
+
+class SavedKeyView(_Strict):
+    """A key the account saved: which provider, and how to recognise it. Never the key."""
+
+    provider: Literal["anthropic"]
+    fingerprint: str = Field(description="First 8 hex of the key's SHA-256.")
+    last4: str = Field(description="The key's last four characters.")
+    saved_at: AwareDatetime
+
+
+class SavedKeysResponse(_Strict):
+    enabled: bool = Field(description="Whether this server can save keys at all.")
+    keys: list[SavedKeyView]
+
+
+class SaveKeyRequest(_Strict):
+    api_key: str = Field(min_length=8, max_length=512, description="Kept only encrypted.")
 
 
 class AuthResponse(_Strict):

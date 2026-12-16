@@ -41,6 +41,7 @@ from typing import Annotated
 from fastapi import APIRouter, Header
 from starlette.concurrency import run_in_threadpool
 
+from qr_llm_evals.accounts.saved_keys import SavedKeyError
 from qr_llm_evals.analysis import study_module
 from qr_llm_evals.api.approvals import estimated_tokens, require_approval, spend
 from qr_llm_evals.api.deps import (
@@ -276,6 +277,63 @@ def _provider_keys(provider_keys: ProviderKeys) -> dict[str, str]:
         raise ApiError(400, str(err), param="provider_keys") from err
 
 
+def _with_saved_key(
+    state: AppState, body: LaunchRequest, key: Launcher, keys: dict[str, str]
+) -> dict[str, str]:
+    """The launch's keys, with the account's saved judge key when the launch asks for it.
+
+    Asked before anything else of the keys, so a launch that cannot have the
+    saved key, or cannot save the one it brings, is refused before it costs.
+    The plaintext goes into the keys of this launch and from there only into
+    the run's ``SecretBag``.
+    """
+    if not (body.use_saved_key or body.save_key):
+        return keys
+    if key.owner_id is None:
+        raise ApiError(400, "a saved key needs a signed-in account", param="use_saved_key")
+    if not state.saved_keys.enabled:
+        raise ApiError(400, "this server does not save keys", param="use_saved_key")
+    if body.use_saved_key and body.save_key:
+        raise ApiError(400, "use the saved key or save a new one, not both", param="save_key")
+    if body.save_key:
+        if "anthropic" not in keys:
+            raise ApiError(400, "there is no anthropic key to save", param="save_key")
+        return keys
+    if "anthropic" in keys:
+        raise ApiError(
+            400,
+            "an anthropic key came with the launch and the saved one was asked for",
+            param="use_saved_key",
+        )
+    try:
+        return {**keys, "anthropic": state.saved_keys.reveal(key.owner_id, "anthropic")}
+    except SavedKeyError as err:
+        raise ApiError(409, str(err), param="use_saved_key") from err
+
+
+def _save_key(state: AppState, key: Launcher, keys: Mapping[str, str]) -> None:
+    """Save the launch's judge key for the account; the run is created whatever happens here."""
+    assert key.owner_id is not None  # _with_saved_key refused a launch without an account
+    try:
+        saved = state.saved_keys.save(key.owner_id, "anthropic", keys["anthropic"])
+    except SavedKeyError as err:
+        log.warning(
+            "the launch's key was not saved: %s",
+            err,
+            extra={"event": "auth.saved_key", "user_id": key.owner_id},
+        )
+        return
+    log.info(
+        "key saved",
+        extra={
+            "event": "auth.saved_key",
+            "user_id": key.owner_id,
+            "provider": "anthropic",
+            "fingerprint": saved.fingerprint,
+        },
+    )
+
+
 def _frozen_study(state: AppState, config: StudyConfig) -> StudyDir | None:
     """The study already frozen with exactly this config; ``None`` if there is none."""
     try:
@@ -371,7 +429,7 @@ async def _launch_report(state: AppState, body: LaunchRequest, key: Launcher) ->
 async def launch_run(body: LaunchRequest, state: State, key: LaunchAuth) -> LaunchResponse:
     _check_confirmed(body.config)
     _check_cards(state, body.config)
-    keys = _provider_keys(body.provider_keys)
+    keys = _with_saved_key(state, body, key, _provider_keys(body.provider_keys))
     check_external_models(state, body.config)
     _check_quota(state, key.quota_id)
     check_owner_can_generate(state, key.owner_id, body.config)
@@ -478,6 +536,8 @@ async def launch_run(body: LaunchRequest, state: State, key: LaunchAuth) -> Laun
     except BaseException:
         secrets.clear()
         raise
+    if body.save_key:
+        _save_key(state, key, keys)
     log.info(
         "run launched",
         extra={

@@ -41,6 +41,12 @@ from qr_llm_evals.accounts import (
     User,
     UsernameTaken,
 )
+from qr_llm_evals.accounts.saved_keys import (
+    SavedKey,
+    SavedKeyError,
+    SavedKeysOff,
+    SavedProvider,
+)
 from qr_llm_evals.api.deps import AppState, CurrentUser, State
 from qr_llm_evals.api.errors import ApiError
 from qr_llm_evals.api.ratelimit import client_ip, enforce, enforce_subject
@@ -53,6 +59,9 @@ from qr_llm_evals.api.schema import (
     MyRunsResponse,
     MyRunView,
     PasswordChangeRequest,
+    SavedKeysResponse,
+    SavedKeyView,
+    SaveKeyRequest,
     SignupRequest,
     StorageResponse,
     StorageRunView,
@@ -301,6 +310,65 @@ async def set_email(body: EmailRequest, user: CurrentUser, state: State) -> User
         extra={"event": "auth.email", "user_id": user.user_id},
     )
     return user_view(updated)
+
+
+def _saved_view(saved: SavedKey) -> SavedKeyView:
+    return SavedKeyView(
+        provider=saved.provider,
+        fingerprint=saved.fingerprint,
+        last4=saved.last4,
+        saved_at=saved.saved_at,
+    )
+
+
+def _saved_keys(state: AppState, user_id: str) -> SavedKeysResponse:
+    return SavedKeysResponse(
+        enabled=state.saved_keys.enabled,
+        keys=[_saved_view(saved) for saved in state.saved_keys.of(user_id)],
+    )
+
+
+@router.get("/me/saved-keys", response_model=SavedKeysResponse)
+async def my_saved_keys(user: CurrentUser, state: State) -> SavedKeysResponse:
+    """The keys the account saved for its runs, by fingerprint; never a key."""
+    return _saved_keys(state, user.user_id)
+
+
+@router.put("/me/saved-keys/{provider}", response_model=SavedKeysResponse)
+async def save_my_key(
+    provider: SavedProvider, body: SaveKeyRequest, user: CurrentUser, state: State
+) -> SavedKeysResponse:
+    """Save a key, or replace the saved one. It is stored encrypted under the server key."""
+    try:
+        saved = state.saved_keys.save(user.user_id, provider, body.api_key)
+    except SavedKeysOff as err:
+        raise ApiError(404, str(err), param="provider") from err
+    except SavedKeyError as err:
+        raise ApiError(400, str(err), param="api_key") from err
+    log.info(
+        "key saved",
+        extra={
+            "event": "auth.saved_key",
+            "user_id": user.user_id,
+            "provider": provider,
+            "fingerprint": saved.fingerprint,
+        },
+    )
+    return _saved_keys(state, user.user_id)
+
+
+@router.delete("/me/saved-keys/{provider}", response_model=SavedKeysResponse)
+async def delete_my_key(
+    provider: SavedProvider, user: CurrentUser, state: State
+) -> SavedKeysResponse:
+    """Remove the saved key. The runs that already use it keep it until they end."""
+    if not state.saved_keys.delete(user.user_id, provider):
+        raise ApiError(404, f"this account has no saved {provider} key", param="provider")
+    log.info(
+        "key removed",
+        extra={"event": "auth.saved_key", "user_id": user.user_id, "provider": provider},
+    )
+    return _saved_keys(state, user.user_id)
 
 
 __all__ = ["router", "user_view"]

@@ -150,6 +150,23 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
         UPDATE users SET token_quota = NULL WHERE token_quota = 0;
         """,
     ),
+    (
+        7,
+        # A provider key the account saved for its future runs (accounts.saved_keys):
+        # AES-GCM ciphertext under the server's key, never the key itself.
+        """
+        CREATE TABLE saved_keys (
+            user_id      TEXT NOT NULL REFERENCES users(user_id),
+            provider     TEXT NOT NULL,
+            ciphertext   BLOB NOT NULL,
+            nonce        BLOB NOT NULL,
+            fingerprint  TEXT NOT NULL,
+            last4        TEXT NOT NULL,
+            saved_at     TEXT NOT NULL,
+            PRIMARY KEY (user_id, provider)
+        );
+        """,
+    ),
 )
 
 #: The longest address kept for an account (RFC 5321 path limit).

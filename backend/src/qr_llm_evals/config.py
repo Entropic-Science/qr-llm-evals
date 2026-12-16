@@ -232,6 +232,14 @@ class Settings(BaseModel):
         ),
     )
     mail_from: str | None = Field(default=None, description="Sender address of every notice.")
+    key_encryption_file: str | None = Field(
+        default=None,
+        description=(
+            "Path of the file that holds the server key the saved judge keys of the accounts "
+            "are encrypted with. Only the path is configuration: the key is read at each use "
+            "and kept nowhere else. Unset, an account cannot save a key."
+        ),
+    )
     admin_email: str | None = Field(
         default=None, description="The operator's address; gets every notice."
     )
@@ -298,6 +306,7 @@ def load_settings(env: _Env | None = None) -> Settings:
     smtp_user = _env_opt(e, "QR_EVALS_SMTP_USER")
     smtp_password_file = _env_opt(e, "QR_EVALS_SMTP_PASSWORD_FILE")
     mail_from = _env_opt(e, "QR_EVALS_MAIL_FROM")
+    key_encryption_file = _env_opt(e, "QR_EVALS_KEY_ENCRYPTION_FILE")
     admin_email = _env_opt(e, "QR_EVALS_ADMIN_EMAIL")
     if mail_enabled:
         # A switch that is on with half a configuration would lose every notice
@@ -352,6 +361,7 @@ def load_settings(env: _Env | None = None) -> Settings:
         smtp_user=smtp_user,
         smtp_password_file=smtp_password_file,
         mail_from=mail_from,
+        key_encryption_file=key_encryption_file,
         admin_email=admin_email,
         public_url=_env_str(e, "QR_EVALS_PUBLIC_URL", DEFAULT_PUBLIC_URL).rstrip("/"),
         watch_units=_env_list(e, "QR_EVALS_WATCH_UNITS", DEFAULT_WATCH_UNITS),
