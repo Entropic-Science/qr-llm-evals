@@ -268,8 +268,8 @@ describe("prompts", () => {
     expect(promptLineage(builtIn, "self_referential_probe")).toMatchObject({ legacy: true, hypotheses: [], planName: "the built-in plan" });
     expect(promptLineage(builtIn, "self_referential_probe").fixedPlan).toEqual([expect.stringMatching(/^All \d+ outcomes are reported by the built-in plan as estimates with their intervals, with no verdict\.$/)]);
     expect(promptLineage(builtIn, "self_referential_probe").arms.parts).toEqual(["3 quantum arms", "3 seeded controls"]);
-    // A graph that names no plan is read as it always was.
-    expect(promptLineage({ nodes: fixed.nodes, legacy: true }, "novelty_bench").planName).toBe("the fixed Study 1 plan");
+    // A graph that names no plan is read as one on the built-in plan.
+    expect(promptLineage({ nodes: fixed.nodes, legacy: true }, "novelty_bench").planName).toBe("the built-in plan");
 
     expect(answersText(20, 1)).toBe("20 times");
     expect(answersText(null, 1)).toBe("once");

@@ -74,7 +74,8 @@ describe("entropy conditioning", () => {
   it("edits one setting and keeps the rest, and gives a study without the block the default one", () => {
     const template = studyTemplate();
     expect(setConditioning(template, { discard_bits: 64 }).conditioning).toEqual({ ...AES_DEFAULT, discard_bits: 64 });
-    const { conditioning: _dropped, ...without } = template;
+    const without = { ...template };
+    delete without.conditioning;
     expect(setConditioning(without, { key: "1".repeat(32) }).conditioning).toEqual({ ...AES_DEFAULT, key: "1".repeat(32) });
   });
 

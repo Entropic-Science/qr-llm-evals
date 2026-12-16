@@ -275,7 +275,7 @@ describe("a study without a design block", () => {
 
     open("Review & launch");
     const row = screen.getByText("Hypotheses", { selector: "dt" }).closest("div")!;
-    expect(row).toHaveTextContent("None of its own: the built-in plan applies.");
+    expect(row).toHaveTextContent("None: every outcome is reported as an estimate.");
     expect(container.textContent).not.toMatch(/(fixed|built-in) Study 1 plan/);
   });
 });
