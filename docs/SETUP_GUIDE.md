@@ -1956,6 +1956,32 @@ Operator tooling that launches with a bare key, such as `scripts/smoke.py
 `QR_EVALS_ALLOW_KEY_LAUNCH=0`. Set it to `1` for the acceptance window,
 restart, run the check, then set it back and restart again.
 
+### Saved judge keys
+
+A user may save his Anthropic key on his account, so a launch judges with it without
+the key being pasted again: the launch dialog has a box "Save this key for future
+runs" (off by default), and the account page shows the saved key by its fingerprint
+and last four characters, with "Replace" and "Delete". `accounts.sqlite` holds
+only AES-GCM ciphertext, bound to the account; the plaintext exists only in memory,
+in the secrets of the run that uses it.
+
+The ciphertext is opened with a server key in a file of its own, named by
+`QR_EVALS_KEY_ENCRYPTION_FILE` (`.\infra\ENV_REFERENCE.md`). `scripts/deploy.sh`
+makes it the first time the setting names a file that is missing, and checks its
+mode at every deploy. To make it by hand:
+
+```bash
+sudo install -d -o root -g qr-llm-evals -m 0710 /etc/qr-llm-evals-saved-keys
+sudo sh -c 'umask 077; openssl rand -hex 32 > /etc/qr-llm-evals-saved-keys/server-key'
+sudo chown root:qr-llm-evals /etc/qr-llm-evals-saved-keys/server-key && sudo chmod 0640 /etc/qr-llm-evals-saved-keys/server-key
+```
+
+The folder is deliberately not one the nightly backup copies: a backup then never
+holds the key beside the ciphertext. If the file is lost or replaced, nothing else
+breaks: a launch with a saved key is refused with "save it again", and each user
+saves his key again on his account page. Without the setting the feature is off and
+the web app does not offer it.
+
 ### Daily backup of accounts and configuration
 
 `accounts.sqlite` cannot be rebuilt: unlike `index.sqlite` it is not derived

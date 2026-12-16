@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- An account can save its Anthropic judge key, encrypted (AES-GCM) under a server key in
+  `QR_EVALS_KEY_ENCRYPTION_FILE`: the launch dialog offers the saved key and a "Save this
+  key for future runs" box, and the account page shows, replaces and deletes it. Off
+  without the key file.
 - **Open items of Phase 5.**
   - A dev build of the web app talks to the local backend (through Vite's proxy)
     unless `VITE_API_BASE` says otherwise; only a production build defaults to the

@@ -175,26 +175,41 @@ def check_mail(settings: Settings) -> Check | None:
     """
     if not settings.mail_enabled or settings.smtp_password_file is None:
         return None
-    path = Path(settings.smtp_password_file)
+    return _secret_file("mail", Path(settings.smtp_password_file))
+
+
+def check_key_file(settings: Settings) -> Check | None:
+    """With saved keys on: the server key's file is set like the mail password's.
+
+    ``None`` when ``QR_EVALS_KEY_ENCRYPTION_FILE`` is unset. The key is never
+    read here (``accounts.saved_keys`` reads it at each use).
+    """
+    if settings.key_encryption_file is None:
+        return None
+    return _secret_file("saved keys", Path(settings.key_encryption_file))
+
+
+def _secret_file(name: str, path: Path) -> Check:
+    """A secret's file can be read here and by nobody else; its mode only is asked."""
     fix = MAIL_FOLDER_FIX.format(path=path)
     try:
         mode = path.stat().st_mode
     except OSError as err:
         return Check(
-            "mail",
+            name,
             False,
             f"{path} cannot be reached by this user ({type(err).__name__}): its folder must be "
             f"0710 root:qr-llm-evals so the service passes through it; {fix}",
         )
     if not os.access(path, os.R_OK):
-        return Check("mail", False, f"{path} is not readable by this user; {fix}")
+        return Check(name, False, f"{path} is not readable by this user; {fix}")
     if mode & stat.S_IROTH:
         return Check(
-            "mail",
+            name,
             False,
             f"{path} is readable by everyone (mode {stat.S_IMODE(mode):04o}); {fix}",
         )
-    return Check("mail", True, f"{path} readable here and not by everyone")
+    return Check(name, True, f"{path} readable here and not by everyone")
 
 
 def check_registry() -> Check:
@@ -319,6 +334,9 @@ def run_checks(settings: Settings, *, engine: bool = True) -> Iterator[Check]:
     mail = check_mail(settings)
     if mail is not None:
         yield mail
+    key_file = check_key_file(settings)
+    if key_file is not None:
+        yield key_file
     if engine:
         yield check_engine(settings)
 
@@ -378,6 +396,7 @@ __all__ = [
     "check_data_dir",
     "check_engine",
     "check_keys",
+    "check_key_file",
     "check_mail",
     "card_lines",
     "check_registry",

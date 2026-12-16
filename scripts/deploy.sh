@@ -35,6 +35,8 @@ COMMIT=$(git rev-parse --verify --end-of-options "${1:-HEAD}^{commit}")
 lock_deployment
 # Mail that is switched on must be able to go out: refused before anything is built.
 check_mail_secret
+# The server key of the saved judge keys: made at the first deploy that names it.
+ensure_key_file
 umask 022 # release must be readable/traversable by the unprivileged service
 OLD=
 if [[ -L $ROOT/current ]]; then

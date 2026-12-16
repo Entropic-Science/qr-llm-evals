@@ -39,6 +39,7 @@ from qr_llm_evals.accounts import (
 )
 from qr_llm_evals.accounts import cli as accounts_cli
 from qr_llm_evals.accounts.passwords import hash_password, needs_rehash, verify_password
+from qr_llm_evals.accounts.saved_keys import SavedKeyError, SavedKeys, SavedKeysOff
 from qr_llm_evals.api.deps import AppState, recheck_linked_key
 from qr_llm_evals.api.ratelimit import TokenBucketLimiter
 from qr_llm_evals.config import Settings
@@ -200,15 +201,55 @@ def test_login_upgrades_a_hash_below_the_current_cost(tmp_path: Path) -> None:
     strong.close()
 
 
+#: A server key for the saved keys: 64 hex characters, like ``openssl rand -hex 32``.
+SERVER_KEY_HEX = "00112233445566778899aabbccddeeff" * 2
+
+
+def _server_key_file(folder: Path) -> Path:
+    path = folder / "key-encryption"
+    path.write_text(SERVER_KEY_HEX + "\n", encoding="utf-8")
+    return path
+
+
 def test_database_holds_no_plaintext_secret(accounts: Accounts) -> None:
     user = _create(accounts)
     token = accounts.create_session(user.user_id).token
+    judge = JUDGE_KEY["anthropic"]
+    saved = SavedKeys(accounts, _server_key_file(accounts.path.parent)).save(
+        user.user_id, "anthropic", judge
+    )
     with accounts._lock:
         accounts._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     blob = b"".join(p.read_bytes() for p in accounts.path.parent.glob("accounts.sqlite*"))
-    for secret in (PASSWORD, KEY_A, token):
+    for secret in (PASSWORD, KEY_A, token, judge, SERVER_KEY_HEX):
         assert secret.encode() not in blob
     assert sha256_hex(KEY_A).encode() in blob and sha256_hex(token).encode() in blob
+    # What the account page shows of the saved key, and nothing more of it.
+    assert (saved.fingerprint, saved.last4) == (sha256_hex(judge)[:8], "6789")
+
+
+def test_a_saved_key_opens_only_on_its_own_account(accounts: Accounts) -> None:
+    alice, bob = _create(accounts), _create(accounts, "bob", KEY_B)
+    saved = SavedKeys(accounts, _server_key_file(accounts.path.parent))
+    saved.save(alice.user_id, "anthropic", JUDGE_KEY["anthropic"])
+    assert saved.reveal(alice.user_id, "anthropic") == JUDGE_KEY["anthropic"]
+    # alice's ciphertext copied onto bob's row: the account is the associated data
+    with accounts._tx() as conn:
+        conn.execute(
+            "INSERT INTO saved_keys SELECT ?, provider, ciphertext, nonce, fingerprint, last4, "
+            "saved_at FROM saved_keys WHERE user_id = ?",
+            (bob.user_id, alice.user_id),
+        )
+    with pytest.raises(SavedKeyError, match="cannot be read with this server's key"):
+        saved.reveal(bob.user_id, "anthropic")
+
+
+def test_saved_keys_are_off_without_the_key_file(accounts: Accounts) -> None:
+    user = _create(accounts)
+    missing = SavedKeys(accounts, accounts.path.parent / "no-such-file")
+    assert missing.enabled is False
+    with pytest.raises(SavedKeysOff, match="does not save keys"):
+        missing.save(user.user_id, "anthropic", JUDGE_KEY["anthropic"])
 
 
 # ── HTTP ──────────────────────────────────────────────────────────────────────
@@ -403,6 +444,44 @@ async def test_session_launch_records_the_owner(client: httpx.AsyncClient) -> No
     # the per-key cap is the per-account cap: a second active run is refused
     again = await client.post(f"{API}/runs", json=body, headers=_bearer(data["session_token"]))
     _error(again, 429)
+
+
+async def test_a_launch_judges_with_the_saved_key_until_it_is_deleted(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, QR_EVALS_KEY_ENCRYPTION_FILE=str(_server_key_file(tmp_path)))
+    app = _app(settings)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c,
+    ):
+        auth = _bearer((await _signup(c))["session_token"])
+        # The tick box: the launch's key is saved once the run is created.
+        body = {"config": _study_dict(), "kind": "pilot", "provider_keys": JUDGE_KEY}
+        first = await c.post(f"{API}/runs", json={**body, "save_key": True}, headers=auth)
+        assert first.status_code == 201, first.text
+        listed = (await c.get(f"{API}/me/saved-keys", headers=auth)).json()
+        assert listed["enabled"] is True
+        assert [(k["provider"], k["last4"]) for k in listed["keys"]] == [("anthropic", "6789")]
+        await c.post(
+            f"{API}/runs/{first.json()['run_id']}/control",
+            json={"action": "abort"},
+            headers={"X-Host-Token": first.json()["host_token"]},
+        )
+
+        saved = {"config": _study_dict(), "kind": "pilot", "use_saved_key": True}
+        second = await c.post(f"{API}/runs", json=saved, headers=auth)
+        assert second.status_code == 201, second.text
+        live = _state(c).registry.get(second.json()["run_id"])
+        assert live is not None and live.secrets.get("anthropic") == JUDGE_KEY["anthropic"]
+        await c.post(
+            f"{API}/runs/{second.json()['run_id']}/control",
+            json={"action": "abort"},
+            headers={"X-Host-Token": second.json()["host_token"]},
+        )
+
+        gone = await c.delete(f"{API}/me/saved-keys/anthropic", headers=auth)
+        assert gone.json()["keys"] == []
+        err = _error(await c.post(f"{API}/runs", json=saved, headers=auth), 409)
+        assert err["message"] == "this account has no saved anthropic key"
 
 
 async def test_bare_key_launch_is_refused_unless_the_operator_allows_it(

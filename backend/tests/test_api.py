@@ -1905,6 +1905,12 @@ def test_preflight_refuses_a_relay_password_the_service_cannot_read_or_everyone_
         "mail", False, f"{secret} is not readable by this user; {fix}"
     )
     assert "never-read-by-the-check" not in repr([unreadable, everyone])
+    # The server key of the saved judge keys is held to the same rule, under its own name.
+    assert preflight.check_key_file(on) is None, "no key file named: nothing to check"
+    keyed = load_settings({**mail, "QR_EVALS_KEY_ENCRYPTION_FILE": str(secret)})
+    assert preflight.check_key_file(keyed) == preflight.Check(
+        "saved keys", False, f"{secret} is not readable by this user; {fix}"
+    )
 
 
 def test_preflight_main_exit_codes(

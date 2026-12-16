@@ -178,6 +178,7 @@ fail() { echo "$*" >&2; exit 1; }
 step() { echo "$1" >> "$STEPS"; }
 lock_deployment() { step lock; }
 check_mail_secret() { step mail; [[ $MAIL_OK == 1 ]] || fail "refusing: mail"; }
+ensure_key_file() { step key; }
 release_path() { echo "$1"; }
 readlink() { echo "$ROOT/current/infra/qr-llm-evals.service"; }
 working_runs() { step look; echo "$RUNS"; }
@@ -188,9 +189,9 @@ preflight() { step preflight; }
 @pytest.mark.parametrize(
     ("args", "mail_ok", "runs", "steps", "last_line"),
     [
-        (["--check"], "1", "idle", ["lock", "mail", "look"], "Nothing was changed."),
+        (["--check"], "1", "idle", ["lock", "mail", "key", "look"], "Nothing was changed."),
         ([], "0", "idle", ["lock", "mail"], "refusing: mail"),
-        ([], "1", "working", ["lock", "mail", "look"], "(docs/SETUP_GUIDE.md, section 3)"),
+        ([], "1", "working", ["lock", "mail", "key", "look"], "(docs/SETUP_GUIDE.md, section 3)"),
     ],
 )
 def test_deploy_refuses_or_only_checks_before_it_builds_a_release(
@@ -747,6 +748,37 @@ def test_the_deploy_refuses_mail_whose_password_file_is_set_wrong(
         f"sudo chown root:qr-llm-evals {SECRET_PATH} && sudo chmod 0640 {SECRET_PATH}"
     )
     assert result.stderr.splitlines()[-1].endswith(fix)
+
+
+@pytest.mark.parametrize("check", ["0", "1"])
+def test_the_deploy_makes_the_key_file_of_the_saved_keys_once(tmp_path: Path, check: str) -> None:
+    """Missing: made with 64 hex characters, or only named under --check. Then checked."""
+    key_file = tmp_path / "etc" / "key-encryption"
+    env = tmp_path / "qr-llm-evals.env"
+    env.write_text(f"QR_EVALS_KEY_ENCRYPTION_FILE={key_file.as_posix()}\n", encoding="utf-8")
+    code = (
+        "source scripts/rollback.sh\n"
+        # No root here: the owner and the mode are the box's; the file and its content are not.
+        'install() { mkdir -p -- "${@: -1}"; }\n'
+        "chown() { :; }\nchmod() { :; }\n"
+        "service_can_read() { return 0; }\nfile_mode() { echo 640; }\n"
+        "ensure_key_file && ensure_key_file && echo passed\n"
+    )
+    result = subprocess.run(
+        [bash_binary(), "-c", code],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "ENV_FILE": env.as_posix(), "CHECK": check},
+    )
+    assert result.returncode == 0, result.stderr
+    if check == "1":
+        line = f"would make the key file {key_file.as_posix()} for the saved judge keys"
+        assert (result.stdout, key_file.exists()) == (f"{line}\n{line}\npassed\n", False)
+        return
+    made = f"made the key file {key_file.as_posix()} for the saved judge keys"
+    assert result.stdout == f"{made}\npassed\n", "made once, then only checked"
+    assert re.fullmatch("[0-9a-f]{64}", key_file.read_text(encoding="utf-8"))
 
 
 def test_the_guide_the_template_and_the_reference_agree_on_the_mail_settings() -> None:

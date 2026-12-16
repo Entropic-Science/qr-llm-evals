@@ -74,6 +74,31 @@ check_mail_secret() {
   (( (8#$mode & 8#004) == 0 )) || fail "the mail password file $file is readable by" \
     "everyone (mode $mode): $fix"
 }
+ensure_key_file() {
+  # The server key the saved judge keys of the accounts are encrypted with
+  # (QR_EVALS_KEY_ENCRYPTION_FILE): made once, 64 hex characters, 0640 root:qr-llm-evals
+  # in the folder of the mail password; then checked like that file. Unset, the web app
+  # offers no saved key. The key is never printed (docs/SETUP_GUIDE.md, "Saved judge keys").
+  local file mode fix
+  file=$(env_setting QR_EVALS_KEY_ENCRYPTION_FILE)
+  [[ -n $file ]] || return 0
+  fix="sudo chown root:qr-llm-evals $file && sudo chmod 0640 $file"
+  if [[ ! -e $file ]]; then
+    if [[ ${CHECK:-0} == 1 ]]; then
+      echo "would make the key file $file for the saved judge keys"
+      return 0
+    fi
+    install -d -o root -g qr-llm-evals -m 0710 -- "$(dirname -- "$file")" &&
+      (umask 077 && head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' 
+' > "$file") &&
+      chown root:qr-llm-evals -- "$file" && chmod 0640 -- "$file" ||
+      fail "could not make the key file $file"
+    echo "made the key file $file for the saved judge keys"
+  fi
+  service_can_read "$file" || fail "the service user qr-llm-evals cannot read the key"     "file $file; its folder must be 0710 and the file 0640, root:qr-llm-evals: $fix"
+  mode=$(file_mode "$file")
+  (( (8#$mode & 8#004) == 0 )) || fail "the key file $file is readable by everyone"     "(mode $mode): $fix"
+}
 # Strict: a warning (the engine does not answer) refuses too. The unit's own start is
 # the one place that lets a warning pass (infra/qr-llm-evals.service).
 preflight() { as_service "$1" -m qr_llm_evals.preflight; }
