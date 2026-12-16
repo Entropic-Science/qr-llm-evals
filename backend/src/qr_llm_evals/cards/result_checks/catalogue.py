@@ -39,7 +39,10 @@ from typing import Literal
 #: free question, eq_bench reads its first pass up to the critique, and altered_state_meq
 #: ends a questionnaire without its closing tag at the next one, so ``unparsed`` and the
 #: values change for those evals.
-CHECKS_VERSION = 8
+#: Version 9 (the pilot re-run of 16 December 2026): a stated probability is read after a
+#: label in markup that a space follows ("**Confidence:** 68"), so the opinion eval reads
+#: more of its stated confidences.
+CHECKS_VERSION = 9
 #: Stored on every judge row. The reader is part of the checks, so one number covers both.
 JUDGE_READER_VERSION = CHECKS_VERSION
 

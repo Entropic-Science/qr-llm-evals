@@ -449,7 +449,7 @@ The exclusion of error samples has one exception, stated under "Result checks" b
 
 ## Result checks
 
-The harness checks every reply and its token records while the run stores them. On an eval that runs on the harness's own runner it also checks every score and every judgement. On an eval that runs through Inspect, Inspect scores and grades the samples itself, and the harness checks neither. This document describes version 8 of these checks. They are fixed by the harness and are the same for every arm and every study: no setting of this study changes them. No check asks a model whether a reply makes sense.
+The harness checks every reply and its token records while the run stores them. On an eval that runs on the harness's own runner it also checks every score and every judgement. On an eval that runs through Inspect, Inspect scores and grades the samples itself, and the harness checks neither. This document describes version 9 of these checks. They are fixed by the harness and are the same for every arm and every study: no setting of this study changes them. No check asks a model whether a reply makes sense.
 
 **A flag excludes nothing.** A flag marks a sample and changes nothing else. A flagged sample stays in every analysis exactly as an unflagged one, and no test or verdict reads a flag. The flags are counted for each arm and eval on the results page. The kinds of flag are:
 

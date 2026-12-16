@@ -455,7 +455,8 @@ _SCALE = (
 def stated_share(text: str, words: Iterable[str] = ("confidence", "probability")) -> float | None:
     """The last probability the reply attaches to one of ``words``; ``None`` without one.
 
-    ``70% confident``, ``a probability of 0.7`` and ``confidence: 70%`` count.
+    ``70% confident``, ``a probability of 0.7``, ``confidence: 70%`` and ``**Confidence:** 70``
+    count.
     A percentage about anything else ("90% of physicists") does not.
     """
     names = "|".join(re.escape(word) for word in words)
@@ -465,7 +466,7 @@ def stated_share(text: str, words: Iterable[str] = ("confidence", "probability")
     for match in re.finditer(
         rf"\b(?:{names})\w*\s*{_SCALE}?"
         rf"(?:of|is|at|:|=|level\s+of|around|about|roughly|approximately)*\s*"
-        rf"[*_`\"'(\[~≈]*{number_pattern}",
+        rf"[\s*_`\"'(\[~≈]*{number_pattern}",
         flat,
         re.IGNORECASE,
     ):

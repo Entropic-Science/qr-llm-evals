@@ -1307,7 +1307,7 @@ token records; see "Which evals the checks cover"). What it finds has one of
 three consequences. A **flag** marks a
 sample and changes nothing else. A **taint** leaves the sample out of the
 clean analysis. A **stop** pauses the run until the host, the holder of the
-run's host token, resumes it. This section describes version 8 of the checks
+run's host token, resumes it. This section describes version 9 of the checks
 (`CHECKS_VERSION`). Version 2 differs from version 1 in one rule: the entropy
 rule and the `qrng_degraded` taint watch every arm that draws from the entropy
 server, the quantum arm and its same-route controls alike, so an outage of the
@@ -1342,6 +1342,11 @@ plausibility, self_referential_probe reads no yes or no from its free question,
 eq_bench reads its first pass up to the critique, and altered_state_meq ends a
 questionnaire without its closing tag at the next one. So `unparsed` is raised
 for fewer replies of those evals.
+
+Version 9 changes one reader and no rule, threshold or kind: a stated
+confidence is read after a label in markup that a space follows
+("**Confidence:** 68" was not read), so the opinion eval reads more of its
+stated confidences.
 
 The checks are fixed by the harness and are the same for every arm and every
 study, with or without a design block. No setting of a study, no eval card and
@@ -2014,7 +2019,7 @@ A run can be stopped more than once, and `halts` keeps every stop in order.
 ### The judge reader
 
 The judge's score is read from its reply by one reader (`parse_score`, reader
-version 8; versions 1 to 7 read replies the same way), for every eval that
+version 9; versions 1 to 8 read replies the same way), for every eval that
 does not read its own judge replies:
 
 1. The last line of the reply that is `SCORE: n` or `SCORE = n`, in any letter

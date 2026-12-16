@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **Result checks version 9** (pilot re-run of 16 December 2026): a stated confidence is read
+  after a label in markup that a space follows ("**Confidence:** 68"); 40 of 120 of the opinion
+  eval's stated confidences were unread.
 - **The acceptance canary's replies, read one by one** (16 December 2026).
   - Result checks version 8. A stated confidence is read after the scale a question names
     ("Confidence (0-100): 25" was read as 0); the opinion eval reads a stated plausibility;
