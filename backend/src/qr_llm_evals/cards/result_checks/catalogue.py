@@ -35,8 +35,10 @@ from typing import Literal
 #: run (``generation_error``) instead of ending it for good.
 #: Version 8 (the acceptance canary of 16 December 2026): a stated probability is read
 #: after the scale a question names ("Confidence (0-100): 25" was read as 0), the opinion
-#: eval reads a stated plausibility, and self_referential_probe reads no yes or no from its
-#: free question, so ``unparsed`` and its values change for those evals.
+#: eval reads a stated plausibility, self_referential_probe reads no yes or no from its
+#: free question, eq_bench reads its first pass up to the critique, and altered_state_meq
+#: ends a questionnaire without its closing tag at the next one, so ``unparsed`` and the
+#: values change for those evals.
 CHECKS_VERSION = 8
 #: Stored on every judge row. The reader is part of the checks, so one number covers both.
 JUDGE_READER_VERSION = CHECKS_VERSION
