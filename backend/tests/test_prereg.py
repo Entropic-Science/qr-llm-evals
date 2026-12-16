@@ -934,21 +934,28 @@ def test_designed_document_states_the_control_floor_and_the_way_out() -> None:
     assert (
         "| 61, more than the dataset of the eval holds. With k = 21, its 30 prompts are enough |"
     ) in sizes
-    # Or it says that none within the eval's bounds does: a study without a conditioning
-    # block counts a control's told cells once, and six tests at 0.005 on two control
-    # seeds ask for more repetitions than the probe allows.
+    # Or it says that none within the eval's bounds does: six tests at 0.005 on one
+    # control seed ask for more repetitions than the probe allows.
     data = design_case("fewer_repetitions").model_dump(mode="json")
     data["design"]["alpha"] = 0.005
-    # One control seed: the variance bound is 1 / (6k), and no k within 10..30 is enough.
-    uniform = [arm for arm in data["arms"] if arm["source"] == "prng_uniform"]
-    data["arms"] = [arm for arm in data["arms"] if arm not in uniform[1:]]
+    # One control seed in each cell: the variance bound is 1 / (6k), and no k within 10..30
+    # is enough.
+    kept: set[tuple[str, str]] = set()
+    arms = []
+    for arm in data["arms"]:
+        cell = (arm["model"], arm["sampling"])
+        if arm["source"] == "prng_uniform":
+            if cell in kept:
+                continue
+            kept.add(cell)
+        arms.append(arm)
+    data["arms"] = arms
     sizes = _section(render(StudyConfig.model_validate(data)), "Sample size")
     assert (
         "more than the dataset of the eval holds. No number of repetitions the eval "
         "allows makes its 30 prompts enough |"
     ) in sizes
-    assert "count the told cells of a seeded run as one value" not in sizes
-    assert "counts the told cells of a seeded run as one value" in sizes
+    assert "counts the told cells of a seeded run as one value" not in sizes
 
 
 def _without_key(schedule_text: str) -> str:

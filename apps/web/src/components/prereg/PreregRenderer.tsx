@@ -25,9 +25,8 @@ export function preregSectionId(title: string): string {
 
 /**
  * Give every H2 of the rendered (already sanitised) document an anchor and
- * list them. Both document kinds are handled alike: the legacy one has
- * "Hypotheses H0–H6", the designed one "Hypotheses", "Decision rules" and
- * "Sample size".
+ * list them. A study with a design block has "Hypotheses", "Decision rules"
+ * and "Sample size"; one without has "Hypotheses" alone.
  */
 export function anchorPreregSections(html: string): { html: string; sections: PreregSection[] } {
   const parsed = new DOMParser().parseFromString(html, "text/html");
@@ -63,7 +62,7 @@ function SectionLink({ section }: { section: PreregSection }) {
 
 function PreregContents({ sections }: { sections: readonly PreregSection[] }) {
   if (sections.length === 0) return null;
-  // Only a designed document has decision rules; a legacy one gets the plain list.
+  // Only a designed document has decision rules; any other gets the plain list.
   const designed = sections.some((section) => section.title === "Decision rules");
   const deciding = designed ? DECIDING_SECTIONS.flatMap((title) => sections.filter((section) => section.title === title)) : [];
   return <nav className="prereg-contents" aria-label="Sections of this document">

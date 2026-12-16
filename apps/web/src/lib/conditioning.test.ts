@@ -39,11 +39,11 @@ describe("entropy conditioning", () => {
     expect(keptBits(80)).toBe(48);
   });
 
-  it("reads a study without the block as raw, at 10,000 bytes a token", () => {
-    expect(resolveConditioning(undefined).mode).toBe("raw");
-    expect(resolveConditioning(null).mode).toBe("raw");
-    expect(drawBytes(undefined)).toBe(10_000);
-    expect(rawBytesPerToken(undefined)).toBe(10_000);
+  it("reads a study without the block as the default AES block, as the backend does", () => {
+    expect(resolveConditioning(undefined)).toEqual(AES_DEFAULT);
+    expect(resolveConditioning(null)).toEqual(AES_DEFAULT);
+    expect(drawBytes(undefined)).toBe(25_600);
+    expect(rawBytesPerToken(undefined)).toBe(81_920);
     expect(conditioningProblems(undefined)).toEqual([]);
   });
 

@@ -143,6 +143,7 @@ def test_run_sends_and_records_the_configured_depth(tmp_path: Path, recorded: in
             key_name="test",
             host_token_hash="b" * 64,
             config_hash=config_hash(study),
+            tier0_source="engine_log",
         )
     )
     if recorded is not None:

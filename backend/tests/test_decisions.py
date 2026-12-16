@@ -67,7 +67,6 @@ LARGE = 0.5
 Table = dict[str, Any]
 
 
-@pytest.fixture(scope="module")
 def _frames(path, rows):  # type: ignore[no-untyped-def]
     """The token records of each reply as one frame, as the runner stores them."""
     by_ref: dict = {}
@@ -77,6 +76,7 @@ def _frames(path, rows):  # type: ignore[no-untyped-def]
         append_frame(path, group)
 
 
+@pytest.fixture(scope="module")
 def cards() -> dict[str, EvalCard]:
     return load_cards()
 

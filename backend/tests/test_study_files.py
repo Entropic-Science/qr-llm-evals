@@ -43,6 +43,7 @@ SMOKE = THESIS / "smoke.yaml"
 SMOKE_TENTH = THESIS / "smoke_tenth.yaml"
 #: Every study file of the repository that registers its entropy.
 CONDITIONED = (
+    STUDIES / "study1.yaml",
     STUDY,
     SMOKE,
     SMOKE_TENTH,
@@ -90,11 +91,10 @@ def test_a_new_study_discards_88_bits() -> None:
 
 
 def test_no_study_file_is_left_out_of_the_list() -> None:
-    """A study file added later is held to the same rule, or is the one without the block."""
+    """A study file added later is held to the same rule: every one names its block."""
     found = {path for path in STUDIES.rglob("*.yaml") if "arms" in _raw(path)}
-    without_block = {path for path in found if "conditioning" not in _raw(path)}
-    assert without_block == {STUDIES / "study1.yaml"}
-    assert found - without_block == set(CONDITIONED)
+    assert {path for path in found if "conditioning" not in _raw(path)} == set()
+    assert found == set(CONDITIONED)
 
 
 @pytest.mark.parametrize("path", CONDITIONED, ids=lambda path: path.name)

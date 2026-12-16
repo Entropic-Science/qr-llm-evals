@@ -110,13 +110,9 @@ describe("the caption", () => {
   });
 
   it("promises no test for a study without a design", () => {
-    // The template has a conditioning block: without its design it is on the built-in plan, not the fixed one.
     const conditioned = storyOf(build({ ...studyTemplate(), design: null }).graph);
     expect(conditioned.outcomes).toBe("The outcomes are those of the built-in plan.");
     expect(conditioned.verdicts).toBe("Tests, gates and verdicts are drawn once a design is declared.");
-    const legacy = storyOf(build(fixtureCase("study1_no_design").config).graph);
-    expect(legacy.outcomes).toBe("The outcomes are those of the fixed Study 1 plan.");
-    expect(legacy.verdicts).toBe("Tests, gates and verdicts are drawn once a design is declared.");
   });
 
   it("says how many quantum arms stand on the quantum side", () => {

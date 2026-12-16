@@ -54,6 +54,7 @@ def _run_store(root: Path, study: StudyConfig) -> RunStore:
             key_name="test",
             host_token_hash=H,
             config_hash=config_hash(study),
+            tier0_source="engine_log",
         )
     )
 

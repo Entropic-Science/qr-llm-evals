@@ -34,7 +34,11 @@ function loadNote(source: "storage" | "template", rejected: "share" | "storage")
 
 /** The two documents the backend renders, byte for byte as its tests pin them. */
 const golden = (name: string) => readFileSync(resolve(process.cwd(), "../../backend/tests/fixtures/prereg", name), "utf-8");
-const legacyDocument = golden("golden.md");
+/** A document without decision rules: the shape of a study that registers no hypothesis. */
+const plainDocument = [
+  "# Plain study — pre-registration", "", "## Plain-language summary", "", "Estimates only.", "",
+  "## Hypotheses", "", "This study registers no hypothesis.", "", "## Arms and equivalence", "", "Two arms.", "",
+].join("\n");
 const designedDocument = golden("golden_designed.md");
 
 /** A document with the section titles of a designed pre-registration, small enough for role queries. */
@@ -116,19 +120,17 @@ describe("preregistration document", () => {
     expect(subsections.every((heading) => !heading.id)).toBe(true);
   }, 20_000);
 
-  it("renders a legacy document with a plain list of its sections", () => {
-    const { container } = render(<PreregRenderer document={published(legacyDocument)} readOnly />);
+  it("renders a document without decision rules with a plain list of its sections", () => {
+    const { container } = render(<PreregRenderer document={published(plainDocument)} readOnly />);
     const contents = container.querySelector<HTMLElement>("nav.prereg-contents")!;
     expect(contents.querySelector(".prereg-contents__deciding")).toBeNull();
     expect(contents.textContent).not.toContain("What decides this study");
     const all = contents.querySelector("details")!;
     expect(all.open).toBe(true);
-    expect(all.querySelector("summary")).toHaveTextContent("All 13 sections");
-    expect(linksOf(all)).toContainEqual(["Hypotheses H0–H6", "#prereg-hypotheses-h0-h6"]);
-    expect(container.querySelector("#prereg-hypotheses-h0-h6")?.tagName).toBe("H2");
-    expect(container.querySelector("article.prose.prereg-preview h1")?.textContent).toContain("Prereg golden fixture");
+    expect(all.querySelector("summary")).toHaveTextContent("All 3 sections");
+    expect(linksOf(all)).toContainEqual(["Hypotheses", "#prereg-hypotheses"]);
     expect(container.querySelector("#prereg-decision-rules")).toBeNull();
-  }, 20_000);
+  });
 
   it("scrolls to the section a link from another page names, once the document exists", () => {
     const scrolled: string[] = [];

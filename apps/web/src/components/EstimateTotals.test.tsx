@@ -69,7 +69,7 @@ describe("EstimateTotals", () => {
   it("rates nothing for a study on the built-in plan, and says so", () => {
     render(<EstimateTotals estimate={estimate()} modelId="qr-llm" armCount={5} evidence={evidence({ designed: false, hypotheses: 0, outcomes: [] })} />);
     const preview = within(screen.getByLabelText("Evidence preview"));
-    expect(preview.getByText("This draft uses the fixed Study 1 plan, so no sample size is rated here.")).toBeInTheDocument();
+    expect(preview.getByText("This draft registers no hypothesis, so no sample size is rated here.")).toBeInTheDocument();
     expect(preview.queryByText("Hypotheses")).not.toBeInTheDocument();
     expect(preview.queryByRole("button")).not.toBeInTheDocument();
   });

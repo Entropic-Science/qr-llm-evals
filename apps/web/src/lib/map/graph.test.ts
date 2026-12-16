@@ -1,8 +1,9 @@
+import { BUILT_IN_PLAN_TEXT } from "../study-plan";
 import { cards, selectableCards } from "@qr-evals/contracts";
 import fixture from "../../../../../packages/contracts/fixtures/design.json";
 import { studyTemplate, type WizardStudyConfig } from "../config-store";
 import {
-  FOLD_ABOVE, LEGACY_BANNER, POOLED_TOKENS, STATIONS, TOKEN_AUDITS, UNREACHABLE_TEXT, VERDICT_LABELS, VERDICT_ORDER, VERDICT_RULES, buildStudyGraph,
+  FOLD_ABOVE, POOLED_TOKENS, STATIONS, TOKEN_AUDITS, UNREACHABLE_TEXT, VERDICT_LABELS, VERDICT_ORDER, VERDICT_RULES, buildStudyGraph,
   lineage, nodeById, shownByExpansion, visible, type MapNode, type StudyGraph,
 } from "./graph";
 import { problems as problemsOf } from "../problems";
@@ -280,11 +281,10 @@ describe("study graph: a study without a design block", () => {
 
   it("invites a design where the tests would be", () => {
     const family = node(graph, "family");
-    expect(family).toMatchObject({ kind: "family", station: "tests", label: "Fixed Study 1 plan", ghost: LEGACY_BANNER, severity: "warning", settings: ["design"] });
-    expect(LEGACY_BANNER).toBe("This draft uses the fixed Study 1 plan. Tests, gates and verdicts are not drawn.");
-    expect(problems.map((problem) => problem.code)).toContain("design.legacy_plan");
-    expect(family.problems.map((problem) => [problem.code, problem.fix?.label])).toEqual([["design.legacy_plan", "Declare a design"]]);
-    expect(node(graph, "study").sub).toBe("fixed Study 1 plan");
+    expect(family).toMatchObject({ kind: "family", station: "tests", label: "Built-in plan", ghost: graph.plan.banner, severity: "warning", settings: ["design"] });
+    expect(problems.map((problem) => problem.code)).toContain("design.estimates_only");
+    expect(family.problems.map((problem) => [problem.code, problem.fix?.label])).toEqual([["design.estimates_only", "Declare a design"]]);
+    expect(node(graph, "study").sub).toBe("built-in plan");
   });
 
   it("still draws the arms and the evals, and a placeholder in every empty station", () => {
@@ -312,14 +312,14 @@ describe("study graph: a study with a conditioning block and no design block", (
     expect(item.config.design ?? null).toBeNull();
     expect(item.config.conditioning ?? null).not.toBeNull();
     expect(graph.legacy).toBe(true);
-    expect(graph.plan.kind).toBe("symmetric");
+    expect(graph.plan.kind).toBe("estimates");
   });
 
   it("names the built-in plan and never the fixed Study 1 plan", () => {
     const family = node(graph, "family");
     expect(family).toMatchObject({ kind: "family", station: "tests", label: "Built-in plan", sub: "no design is declared", severity: "warning" });
     expect(family.ghost).toBe(
-      "This draft uses the built-in plan, which resolves no hypothesis to a verdict. For each outcome it tests the sources once in a comparison: "
+      "This draft registers no hypothesis: its results are estimates with intervals, and no verdict is reached. For each outcome it tests the sources once in a comparison: "
       + "all the quantum arms together against all the controls. Here that is 3 quantum arms against 3 controls. Tests, gates and verdicts are not drawn.",
     );
     expect(graph.plan.banner).toBe(family.ghost);
@@ -331,7 +331,7 @@ describe("study graph: a study with a conditioning block and no design block", (
       const said = [entry.label, entry.sub, entry.ghost ?? "", entry.describes, entry.facts.story, ...entry.facts.design, ...entry.facts.detail].join(" ");
       expect(said, entry.id).not.toMatch(/Study 1 plan/);
     }
-    expect(problems.find((problem) => problem.code === "design.legacy_plan")?.message).toBe("This draft uses the built-in plan, which resolves no hypothesis to a verdict.");
+    expect(problems.find((problem) => problem.code === "design.estimates_only")?.message).toBe(BUILT_IN_PLAN_TEXT.estimates.uses);
   });
 
   it("says what the plan reports of the replicate arms, and promises no check of them", () => {
@@ -340,14 +340,13 @@ describe("study graph: a study with a conditioning block and no design block", (
       "Declare a design to state what would count as a finding.",
     ]);
     expect(node(graph, "family").facts.detail[0]).toBe(
-      "A paired outcome is tested by permuting the arm labels within a prompt, a yes-or-no outcome included. The token tests (KS, MMD) pool the tokens of each side.",
+      "A paired outcome is compared by permuting the arm labels within a prompt, a yes-or-no outcome included. The token tests (KS, MMD) pool the tokens of each side. Every result is an estimate with its interval.",
     );
     const deck = node(graph, `deck:${LANE}`);
     expect(deck.facts.story).toContain("pairs of them are replicate arms, which are reported beside the test of the sources.");
     expect(deck.facts.design[1]).toBe("3 seed pairs, reported without a check of replicate arms: that check belongs to a design.");
     expect([deck.facts.story, ...deck.facts.design].join(" ")).not.toMatch(/negative control|in the check of replicate arms/);
-    // A study on the fixed Study 1 plan and a designed one keep the words they had.
-    expect(node(build(fixtureCase("study1_no_design").config).graph, `deck:${LANE}`).facts.design[1]).toBe("3 seed pairs in the check of replicate arms.");
+    // A designed study checks them.
     expect(node(build(fixtureCase("three_quantum_arms").config).graph, `deck:${LANE}`).facts.design[1]).toBe("3 seed pairs in the check of replicate arms.");
   });
 
@@ -898,7 +897,7 @@ describe("study graph: what the story zoom leaves out", () => {
   });
 });
 
-describe("study graph: a study on the fixed Study 1 plan", () => {
+describe("study graph: a study on the built-in plan", () => {
   const { graph } = build(fixtureCase("study1_no_design").config);
   const said = graph.nodes.filter((item) => item.station === "prompts" || item.station === "measures")
     .flatMap((item) => [item.sub, item.facts.story, ...item.facts.design, ...item.facts.detail]);
@@ -911,15 +910,15 @@ describe("study graph: a study on the fixed Study 1 plan", () => {
   });
 
   it("says instead that the fixed plan states how each is analysed", () => {
-    expect(node(graph, "card:tier0_pit_residuals").facts.story).toBe("Analysed as the fixed Study 1 plan states. The map does not draw the tests of that plan.");
-    expect(node(graph, "card:unpredictabench").facts.story).toBe("Analysed as the fixed Study 1 plan states. The map does not draw the tests of that plan.");
+    expect(node(graph, "card:tier0_pit_residuals").facts.story).toBe("Analysed as the built-in plan states. The map does not draw the tests of that plan.");
+    expect(node(graph, "card:unpredictabench").facts.story).toBe("Analysed as the built-in plan states. The map does not draw the tests of that plan.");
     const outcome = node(graph, "endpoint:tier0_pit_residuals/pit_ks_two_sample");
     expect(outcome.sub).toBe("headline outcome");
-    expect(outcome.facts.story).toBe("Token sampling residuals (KS) is analysed as the fixed Study 1 plan states.");
+    expect(outcome.facts.story).toBe("Token sampling residuals (KS) is analysed as the built-in plan states.");
     // No test is named for it: the test a design would register is not the fixed plan's to state.
     expect(outcome.facts.design).toEqual([]);
-    expect(node(graph, "tier0").facts.design).toEqual(["The fixed Study 1 plan states which of them it tests."]);
-    expect(node(graph, "group:awareness").facts).toMatchObject({ story: "5 evals of awareness and self-report.", design: ["The fixed Study 1 plan states how their outcomes are analysed."] });
+    expect(node(graph, "tier0").facts.design).toEqual(["The built-in plan states which of them it tests."]);
+    expect(node(graph, "group:awareness").facts).toMatchObject({ story: "5 evals of awareness and self-report.", design: ["The built-in plan states how their outcomes are analysed."] });
     expect(node(graph, "ghost:measures").facts.story).toBe("The outcomes are folded into their evals.");
   });
 
@@ -932,8 +931,8 @@ describe("study graph: a study on the fixed Study 1 plan", () => {
   it("says that the fixed plan tests the observed quantum arm, which a designed study does not", () => {
     // The fixed plan registers observed against unobserved in a Holm family of its own; only a designed study leaves it exploratory.
     const observed = node(graph, "arm:qrng_supervised");
-    expect(observed).toMatchObject({ kind: "supervised_arm", label: "Observed quantum", sub: "tested against unobserved quantum" });
-    expect(observed.facts.story).toBe("An observed quantum arm. The fixed Study 1 plan tests it against the unobserved quantum arm on the primary outcomes of that plan, corrected with Holm in a family of their own.");
+    expect(observed).toMatchObject({ kind: "supervised_arm", label: "Observed quantum", sub: "compared with unobserved quantum" });
+    expect(observed.facts.story).toBe("An observed quantum arm. The built-in plan compares it with the unobserved quantum arm, and reports the result as an estimate with its interval.");
     expect(observed.facts.design).toEqual(["In qr-llm · Creative sampling.", "Compared with the unobserved quantum arm."]);
     for (const text of [observed.sub, observed.facts.story, ...observed.facts.design]) expect(text).not.toMatch(/exploratory|verdict/);
 
@@ -945,7 +944,7 @@ describe("study graph: a study on the fixed Study 1 plan", () => {
   it("says what the fixed plan does with an observed arm that has no unobserved quantum arm beside it", () => {
     const base = fixtureCase("study1_no_design").config;
     const without = build({ ...base, arms: base.arms.filter((arm) => arm.id !== "qrng_unsupervised") }).graph;
-    expect(node(without, "arm:qrng_supervised")).toMatchObject({ sub: "tested against the seeded controls" });
+    expect(node(without, "arm:qrng_supervised")).toMatchObject({ sub: "compared with the seeded controls" });
     expect(node(without, "arm:qrng_supervised").facts.design).toEqual(["In qr-llm · Creative sampling.", "Compared with the seeded controls, pooled."]);
     const off = build({ ...base, arms: base.arms.map((arm) => (arm.id === "qrng_supervised" ? { ...arm, availability: "unavailable" as const } : arm)) }).graph;
     expect(node(off, "arm:qrng_supervised")).toMatchObject({ sub: "switched off, not compared", ghost: "Switched off: the arm is listed, not run." });

@@ -260,14 +260,14 @@ describe("a study without a design block", () => {
     fireEvent.change(screen.getByLabelText("Load study file"), { target: { files: [new File(["title: Thesis\n"], "study.yaml", { type: "text/yaml" })] } });
     const loaded = await report("loaded");
     expect(loaded).toHaveTextContent(
-      `Loaded study.yaml: ${study.arms.length} arms, ${study.cards.length} evals. No design block: the analysis plan will be the built-in plan, `
-      + "which tests all the quantum arms of a comparison together against all its controls and resolves no hypothesis to a verdict, until you add a design on the Design step.",
+      `Loaded study.yaml: ${study.arms.length} arms, ${study.cards.length} evals. No design block: every outcome will be reported as an estimate with its interval, `
+      + "and no verdict is reached, until you add a design on the Design step.",
     );
     expect(loaded).not.toHaveTextContent("Study 1 plan");
     await waitFor(() => expect(saved().design ?? null).toBeNull());
-    expect(within(screen.getByLabelText("Evidence preview")).getByText("This draft uses the built-in plan, which resolves no hypothesis to a verdict, so no sample size is rated here.")).toBeInTheDocument();
+    expect(within(screen.getByLabelText("Evidence preview")).getByText("This draft registers no hypothesis, so no sample size is rated here.")).toBeInTheDocument();
     open("Design");
-    expect(container.querySelector(".design-note")).toHaveAttribute("data-plan", "symmetric");
+    expect(container.querySelector(".design-note")).toHaveAttribute("data-plan", "estimates");
     // Declaring a design leaves the built-in plan, and the report still says what the file held.
     fireEvent.click(screen.getByRole("button", { name: "Declare a design" }));
     await waitFor(() => expect(saved().design).toMatchObject({ claim: "difference" }));
@@ -281,16 +281,16 @@ describe("a study without a design block", () => {
     open("Design");
     fireEvent.change(screen.getByLabelText("Load study file"), { target: { files: [new File(["title: Study 1\n"], "study1.yaml", { type: "text/yaml" })] } });
     // The Design step is on screen while the file loads; the report is found by its own mark, not by a role query over that page.
-    expect(await report("loaded")).toHaveTextContent(`Loaded study1.yaml: ${study.arms.length} arms, ${study.cards.length} evals. No design block: the analysis plan will be the built-in Study 1 plan until you add one on the Design step.`);
+    expect(await report("loaded")).toHaveTextContent(`Loaded study1.yaml: ${study.arms.length} arms, ${study.cards.length} evals. No design block: every outcome will be reported as an estimate with its interval, and no verdict is reached, until you add a design on the Design step.`);
     // A loaded study starts at the first step.
     expect(rail("Compare")).toHaveAttribute("aria-current", "step");
     await waitFor(() => expect(saved().design ?? null).toBeNull());
     expect(rail("Design")).toHaveAccessibleName("Design: 1 to check");
-    expect(within(screen.getByLabelText("Evidence preview")).getByText("This draft uses the fixed Study 1 plan, so no sample size is rated here.")).toBeInTheDocument();
+    expect(within(screen.getByLabelText("Evidence preview")).getByText("This draft registers no hypothesis, so no sample size is rated here.")).toBeInTheDocument();
 
     open("Design");
     expect(panels(container)).toEqual(["claim", "expectations"]);
-    expect(within(screen.getByRole("list", { name: "Problems on this step" })).getByText("This draft uses the fixed Study 1 plan.")).toBeInTheDocument();
+    expect(within(screen.getByRole("list", { name: "Problems on this step" })).getByText("This draft registers no hypothesis: its results are estimates with intervals, and no verdict is reached.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Declare a design" }));
     expect(panels(container)).toEqual(["claim", "outcomes", "alpha", "prompts", "positive-control", "margins", "expectations"]);
     expect(within(screen.getByLabelText("Evidence preview")).getByText("Hypotheses")).toBeInTheDocument();

@@ -234,13 +234,8 @@ describe("a study without a design block", () => {
     const { container } = render(<Configure />);
     open("Design");
     expect(panels(container)).toEqual(["claim", "expectations"]);
-    expect(screen.getByText(/^Until a design is declared, the built-in Study 1 plan applies\./)).toBeInTheDocument();
-    // Study 1 has no conditioning block: every word of the note is what it always was.
-    expect(container.querySelector(".design-note")).toHaveAttribute("data-plan", "fixed");
-    expect(container.querySelector(".design-note")!.textContent!.replace(/\s+/g, " ").trim()).toBe(
-      "Until a design is declared, the built-in Study 1 plan applies. Its hypotheses, outcomes and tests are fixed by the harness and cannot be edited here; "
-      + "it resolves no hypothesis to a verdict, and no sample size is rated for it. Declaring a design starts every choice at its recommended value.",
-    );
+    expect(screen.getByText(/^Until a design is declared, the built-in plan applies:/)).toBeInTheDocument();
+    expect(container.querySelector(".design-note")).toHaveAttribute("data-plan", "estimates");
     expect(container.querySelector(".hypothesis-card")).toBeNull();
     expect(container.querySelector(".sample-size")).toBeNull();
     expect(container.querySelector(".fixed-rules")).toBeNull();
@@ -265,16 +260,16 @@ describe("a study without a design block", () => {
     open("Design");
     expect(panels(container)).toEqual(["claim", "expectations"]);
     const note = container.querySelector(".design-note")!;
-    expect(note).toHaveAttribute("data-plan", "symmetric");
+    expect(note).toHaveAttribute("data-plan", "estimates");
     expect(note.textContent!.replace(/\s+/g, " ").trim()).toBe(
-      "Until a design is declared, the built-in plan applies: the outcomes and corrections of the Study 1 plan, with all the quantum arms of a comparison tested together against all its controls. "
-      + "Its hypotheses, outcomes and tests are fixed by the harness and cannot be edited here; it resolves no hypothesis to a verdict, and no sample size is rated for it. "
+      "Until a design is declared, the built-in plan applies: every outcome is exploratory and reported as an estimate with its interval, with all the quantum arms of a comparison taken together against all its controls. "
+      + "It resolves no hypothesis to a verdict, and no sample size is rated for it. "
       + "Here that is 3 quantum arms against 3 controls. "
       + "3 pairs of control seeds and 3 pairs of quantum arms are reported beside that test; the check of replicate arms belongs to a design and is not made. "
       + "Declaring a design starts every choice at its recommended value.",
     );
-    expect(within(screen.getByRole("list", { name: "Problems on this step" })).getByText("This draft uses the built-in plan, which resolves no hypothesis to a verdict.")).toBeInTheDocument();
-    expect(within(screen.getByLabelText("Evidence preview")).getByText("This draft uses the built-in plan, which resolves no hypothesis to a verdict, so no sample size is rated here.")).toBeInTheDocument();
+    expect(within(screen.getByRole("list", { name: "Problems on this step" })).getByText("This draft registers no hypothesis: its results are estimates with intervals, and no verdict is reached.")).toBeInTheDocument();
+    expect(within(screen.getByLabelText("Evidence preview")).getByText("This draft registers no hypothesis, so no sample size is rated here.")).toBeInTheDocument();
     // Nowhere on the step is the study said to be on the plan of a study without a conditioning block.
     expect(container.textContent).not.toMatch(/(fixed|built-in) Study 1 plan/);
 

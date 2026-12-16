@@ -131,7 +131,6 @@ describe("config edits", () => {
 
 describe("declaring a design and taking it back", () => {
   it("gives back the study byte for byte: Study 1 on the built-in plan, declared and returned, is the file it was", () => {
-    // packages/contracts/fixtures/study1.json is the study whose hash, plan and pre-registration are pinned.
     const base = legacy();
     const declared = declareDesign(base, cards);
     expect(declared.design).toEqual(recommendDesign(base, cards));
@@ -145,13 +144,15 @@ describe("declaring a design and taking it back", () => {
     expect(toStudyYaml(back)).toBe(toStudyYaml(base));
     expect(JSON.stringify(parseStudyConfig(back))).toBe(JSON.stringify(base));
     // The one-click fix of the problem row is the same edit, and comes back the same way.
-    const fix = problems(base, cards).find((problem) => problem.code === "design.legacy_plan")!.fix!;
+    const fix = problems(base, cards).find((problem) => problem.code === "design.estimates_only")!.fix!;
     expect(fix.apply(base, cards)).toEqual(declared);
     expect(studySnapshot(removeDesign(fix.apply(base, cards)))).toBe(studySnapshot(studyOneJson));
   });
 
   it("leaves the repetitions to the researcher: the chip says the probe needs k = 24, and its button sets exactly that", () => {
-    const base = legacy();
+    // One control seed: the probe's 30 prompts need k = 24 (sd**2 = 1/(6k)).
+    const study1 = legacy();
+    const base = { ...study1, arms: study1.arms.filter((arm) => arm.id !== "prng_seed_7" && arm.id !== "prng_seed_42") };
     const own = (config: WizardStudyConfig) => overrides(config, PROBE.card_id)?.k ?? cards.find((card) => card.id === PROBE.card_id)!.k;
     const declared = declareDesign(base, cards);
     expect(own(declared)).toBe(20);

@@ -377,19 +377,19 @@ def test_abort_closes_in_flight_streams(tmp_path: Path) -> None:
 
 
 def test_judge_phase_is_resumable_by_sample_ref(tmp_path: Path) -> None:
-    # The stub refuses two reply texts. The seeded arm gives one text in all three
-    # told cells, so more than two samples can be left without a judgement, and the
-    # run then ends on the stop for an unfinished judge phase instead of complete.
-    failing = StubJudge(fail_first=2)
+    # The stub refuses eight reply texts, so eight samples are left without a judgement,
+    # at least three of one arm, and the run then ends on the stop for an unfinished judge
+    # phase instead of complete.
+    failing = StubJudge(fail_first=8)
     orch = _orchestrator(_run_store(tmp_path), StubEngine(), judge=failing)
     run = orch.run()
-    # The stub is deterministic: four judgements fail, which stops the run as unfinished.
+    # The stub is deterministic: eight judgements fail, which stops the run as unfinished.
     assert run.state == "paused"
     assert [halt.rule for halt in run.halts] == ["unfinished"]
     rows = [r for arm in ARMS for r in orch.store.judge_rows(arm, "stub_free", "study_judge")]
     assert len(rows) == 2 * PER_ARM_TOTAL
     failed = [r for r in rows if r.score is None]
-    assert len(failed) == 4 and all(r.raw.startswith("error:") for r in failed)
+    assert len(failed) == 8 and all(r.raw.startswith("error:") for r in failed)
     assert all(r.rubric_hash == rows[0].rubric_hash for r in rows)
 
     healthy = StubJudge()

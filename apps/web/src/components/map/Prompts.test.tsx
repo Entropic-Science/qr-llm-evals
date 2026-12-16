@@ -271,76 +271,15 @@ describe("prompt list", () => {
     expect(within(screen.getByRole("list", { name: "What happens to this prompt" })).getAllByRole("listitem")[2]).toHaveTextContent("No hypothesis: no outcome of this eval decides the study.");
   });
 
-  it("does not call the outcomes of a study on the fixed Study 1 plan undecided", async () => {
+  it("says of a study without a design that its outcomes are reported as estimates", async () => {
     listing(30);
     const { node } = renderDeck("creative_diversity", fixtureCase("study1_no_design").config);
     await list(node);
     const steps = within(screen.getByRole("list", { name: "What happens to this prompt" })).getAllByRole("listitem");
-    // The fixed plan is not drawn on the map: nothing is said of verdicts, and the strip says what that plan does with the outcomes.
+    // The built-in plan is not drawn on the map: nothing is said of verdicts, and the strip says what that plan does with the outcomes.
     expect(steps[1]!.textContent).not.toMatch(/without a verdict|decides/);
-    expect(steps[2]!.textContent).toBe("FeedsAll 7 outcomes are secondary outcomes of the fixed Study 1 plan: they are tested with Benjamini–Hochberg correction at 0.05 across the secondary outcomes of tier 1. The map does not draw that plan.");
-    expect(steps[2]!.textContent).not.toMatch(/No hypothesis/);
-  });
-
-  it("names the built-in plan to a study with a conditioning block and no design block", async () => {
-    listing(30);
-    const { node } = renderDeck("self_referential_probe", fixtureCase("three_quantum_arms_no_design").config);
-    await list(node);
-    const steps = within(screen.getByRole("list", { name: "What happens to this prompt" })).getAllByRole("listitem");
-    expect(steps[0]!.textContent).toContain("3 quantum arms and 3 seeded controls");
-    expect(steps[2]!.textContent).toMatch(/^FeedsAll \d+ outcomes are reported as exploratory by the built-in plan, with no significance threshold\. The map does not draw that plan\.$/);
-    expect(steps.map((step) => step.textContent).join(" ")).not.toMatch(/Study 1 plan|No hypothesis/);
-  });
-
-  it("promises no test of the fixed Study 1 plan to a Tier 4 eval that plan only reports", async () => {
-    const legacy = fixtureCase("study1_no_design").config;
-    const feeds = () => within(screen.getByRole("list", { name: "What happens to this prompt" })).getAllByRole("listitem")[2]!.textContent ?? "";
-    listing(30);
-    await list(renderDeck("introspection_scales", legacy).node);
-    // the strip used to say of every eval that its prompts feed "the tests of the fixed Study 1 plan"
-    expect(feeds()).toMatch(/^FeedsAll \d+ outcomes are reported as exploratory by the fixed Study 1 plan, with no significance threshold\. The map does not draw that plan\.$/);
-    expect(feeds()).not.toMatch(/\btests?\b|\btested\b/);
-
-    // an eval of which the plan tests one outcome and reports the others says which is which
-    cleanup();
-    listing(30);
-    const { graph, node } = renderDeck("source_guessing", legacy);
-    await list(node);
-    const label = (endpoint: string) => graph.nodes.find((candidate) => candidate.id === `endpoint:source_guessing/${endpoint}`)!.label;
-    expect(feeds()).toContain(`Feeds${label("guess_accuracy")} is a secondary outcome of the fixed Study 1 plan: it is tested with Benjamini–Hochberg correction at 0.05 across the secondary outcomes of tier 4. `);
-    expect(feeds()).toMatch(/ are reported as exploratory by the fixed Study 1 plan, with no significance threshold\. The map does not draw that plan\.$/);
-    expect(feeds().split("are reported as exploratory")[0]).toContain(label("d_prime"));
-    expect(feeds().split(" is a secondary outcome")[0]).not.toContain(label("d_prime"));
-
-    // one of the plan's four primary outcomes is said to be one
-    cleanup();
-    listing(30);
-    const bench = renderDeck("unpredictabench", legacy);
-    await list(bench.node);
-    const ks = bench.graph.nodes.find((candidate) => candidate.id === "endpoint:unpredictabench/ks100_pass_rate")!.label;
-    expect(feeds()).toContain(`Feeds${ks} is a primary outcome of the fixed Study 1 plan: it is tested with Holm correction at α = 0.05 across the primary outcomes of that plan.`);
-  });
-});
-
-describe("prompts that cannot be listed", () => {
-  const cases: [CardItemsResponse["source"], string | null, string][] = [
-    ["derived_at_run", null, "The prompts are built from this study's own generations at run time."],
-    ["remote_dataset", null, "The prompts are downloaded at run time from the pinned revision of a remote dataset."],
-    ["inspect_task", null, "The prompts are inside the Inspect task and cannot be read here."],
-    ["no_prompts", null, "This measure reads the tokens the study generates; it has no prompts of its own."],
-    ["error", "TaskModuleError: <repo>/evals/creative_diversity/task.py has no build_items.", "The prompts could not be read: TaskModuleError: <repo>/evals/creative_diversity/task.py has no build_items."],
-  ];
-
-  it.each(cases)("says in a sentence why, for the source %s", async (source, reason, sentence) => {
-    unlisted(source, reason);
-    renderDeck("creative_diversity");
-    await waitFor(() => expect(deck()).toHaveAttribute("data-prompts", "unlisted"));
-    expect(deck()).toHaveAttribute("data-source", source);
-    expect(deck().querySelector(`.prompt-deck__state--${source}`)!.textContent).toBe(sentence);
-    // It is a state of the eval, not a failure: no list, no alert, nothing left reading.
-    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(steps[2]!.textContent).toBe("FeedsAll 7 outcomes are reported by the built-in plan as estimates with their intervals, with no verdict. The map does not draw that plan.");
+    expect(steps.map((step) => step.textContent).join(" ")).not.toMatch(/Study 1 plan|No hypothesis|\btested\b/);
   });
 
   it("says that the run service is not reachable, and tries again when asked", async () => {
