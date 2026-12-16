@@ -1,6 +1,6 @@
 {
   "_written_by": "scripts/gen_checks_fixture.py; do not edit by hand",
-  "checks_version": 7,
+  "checks_version": 8,
   "rules": [
     "generation_errors",
     "entropy_degraded",
@@ -492,9 +492,9 @@
   "summaries": {
     "complete": {
       "run_id": "run-checked",
-      "study_id": "s_1f1fefa8f29b",
+      "study_id": "s_089b664cbb71",
       "state": "complete",
-      "checks_version": 7,
+      "checks_version": 8,
       "note": null,
       "halts": [
         {
@@ -835,9 +835,9 @@
     },
     "stopped": {
       "run_id": "run-stopped",
-      "study_id": "s_1f1fefa8f29b",
+      "study_id": "s_089b664cbb71",
       "state": "paused",
-      "checks_version": 7,
+      "checks_version": 8,
       "note": null,
       "halts": [
         {
@@ -1132,7 +1132,7 @@
     },
     "legacy": {
       "run_id": "run-legacy",
-      "study_id": "s_1f1fefa8f29b",
+      "study_id": "s_089b664cbb71",
       "state": "complete",
       "checks_version": null,
       "note": "This run was made before result checks, so no flags were recorded for it.",
@@ -1341,9 +1341,9 @@
     },
     "fresh": {
       "run_id": "run-fresh",
-      "study_id": "s_1f1fefa8f29b",
+      "study_id": "s_089b664cbb71",
       "state": "created",
-      "checks_version": 7,
+      "checks_version": 8,
       "note": null,
       "halts": [],
       "cells": [],

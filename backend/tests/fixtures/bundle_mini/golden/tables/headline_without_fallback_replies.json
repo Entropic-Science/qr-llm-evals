@@ -1,0 +1,10 @@
+{
+  "available": true,
+  "corrected": false,
+  "endpoint": "headline_without_fallback_replies",
+  "endpoints": [],
+  "group_outcomes_left_out": [],
+  "n_set_aside": 0,
+  "precision": 6,
+  "schema_version": 1
+}

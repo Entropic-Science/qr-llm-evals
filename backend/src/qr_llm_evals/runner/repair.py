@@ -21,10 +21,8 @@ finished here (:func:`repair_torn`):
   ``tier0_missing``. A sample whose records may be a part of what the reply
   had gets the taint ``stateless_row`` and is left out of the clean analysis,
   because a token-stream outcome over half a reply is a wrong value. That is a
-  sample whose number of records is not the reply's token count, and, in a run
-  that stored its records as plain lines, the sample at the end of a file that
-  was cut. The records of a reply are now one frame, which is read whole or
-  not at all (``store/frames.py``): a write that was cut leaves the reply
+  sample whose number of records is not the reply's token count. The records
+  of a reply are one frame, which is read whole or not at all (``store/frames.py``): a write that was cut leaves the reply
   without records, and it is flagged ``tier0_missing``.
 
 Nothing is generated again and nothing is removed. The Breaker is not fed: the
@@ -47,7 +45,7 @@ from qr_llm_evals.cards import result_checks as rc
 from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.runner.scoring import TASK_SCORER, score_reply
 from qr_llm_evals.runner.tasks import LoadedTask
-from qr_llm_evals.store.artifacts import encode_line, ends_mid_line, iter_jsonl
+from qr_llm_evals.store.artifacts import encode_line, iter_jsonl
 from qr_llm_evals.store.schema import GenerationRow, ResultFlag, Taint
 from qr_llm_evals.store.store import RunStore
 from qr_llm_evals.tier0.schema import Tier0Record
@@ -136,11 +134,6 @@ def repair_torn(
         if row.sample_ref in refs and row.finish_reason in rc.COMPLETED_FINISH_REASONS:
             rows[row.sample_ref] = row
     by_prompt = {str(item["prompt_id"]): item for item in items}
-    files = store.arm_card(arm_id, card.id)
-    # Only a plain token file can end in the middle of a reply's rows. A frame is
-    # read whole or not at all (store/frames.py), so a reply stored in frames has
-    # all of its records or none.
-    cut = ends_mid_line(files.tier0_jsonl)
     records_of = _stored_records(store, arm_id, card.id, set(rows))
     flagged = {str(row.get("sample_ref")) for row in store.iter_flag_rows()}
     tainted = {t.sample_ref for t in store.taints() if t.kind == "stateless_row"}
@@ -161,7 +154,7 @@ def repair_torn(
         findings = list(rc.generation_findings(row.output, row.finish_reason))
         records = records_of.get(ref, [])
         taint: Taint | None = None
-        if records and (cut or len(records) != row.usage.completion_tokens):
+        if records and len(records) != row.usage.completion_tokens:
             # Part of the reply's tokens is not a record of the reply.
             if ref not in tainted:
                 taint = Taint(sample_ref=ref, kind="stateless_row", detail=PARTIAL_RECORDS, at=now)

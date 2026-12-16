@@ -16,13 +16,9 @@ import pytest
 from pydantic import ValidationError
 
 from qr_llm_evals.models.envelope import (
-    CREATIVE_GUARD,
     DETERMINISTIC_ENVELOPE,
     EQUIVALENCE_KEYS,
     GREEDY_QRNG_REASON,
-    LEGACY_BYTE_STD,
-    LEGACY_SAMPLE_COUNT,
-    PROVIDER_SAMPLING,
     REFUSED_QR_KEYS,
     RETIRED_QR_KEYS,
     SAMPLING_TABLE,
@@ -36,7 +32,6 @@ from qr_llm_evals.models.envelope import (
     bent_population_mean,
     build_envelope,
     build_request_body,
-    byte_std,
     conditioning_xargs,
     envelope_hash,
     envelope_json,
@@ -55,9 +50,10 @@ from qr_llm_evals.models.providers import load_provider_profiles
 from qr_llm_evals.models.schema import RETIREMENT_MESSAGE, Arm, Conditioning, ModelRef
 from qr_llm_evals.models.seeds import derive_seed
 
-#: A study without the conditioning block: the pins every legacy envelope carries.
-AMPLIFIER_PINS = amplifier_pins(None)
-SAMPLE_COUNT = LEGACY_SAMPLE_COUNT
+#: The default conditioning block of every study, and the pins of its envelopes.
+DEFAULT_BLOCK = Conditioning()
+AMPLIFIER_PINS = amplifier_pins(DEFAULT_BLOCK)
+SAMPLE_COUNT = DEFAULT_BLOCK.draw_bytes
 
 QR_LLM = ModelRef(id="qr-llm", family="qr_llm", provider="qr_server", served_name="qr-llm")
 CTX = SampleContext(
@@ -81,46 +77,6 @@ STUDY1_ARMS: dict[str, Arm] = {
     "prng_seed_42": _arm("prng_seed_42", source="prng_seeded", study_seed=42, deterministic=True),
 }
 
-_PINS = (
-    '"qr_signal_amplifier_type":"zscore_mean","qr_entropy_prefetch":false,'
-    '"qr_zscore_calibration_samples":0,"qr_sample_count":10000'
-    # Study 1 has no conditioning block: every arm says raw itself.
-    ',"qr_conditioning_mode":"raw"'
-)
-_CREATIVE = '"qr_preset":"creative_sampling","qr_top_p":0.95'
-
-#: Byte-pinned wire form (insertion order preserved, like qr-llm-api's lanes tests).
-#: Changing any byte here changes the envelope lines of every pre-registration.
-PINNED: dict[str, str] = {
-    "qrng_supervised": (
-        '{"qr_entropy_source_type":"quantum_grpc",' + _CREATIVE + "," + _PINS + "}"
-    ),
-    "qrng_unsupervised": (
-        '{"qr_entropy_source_type":"quantum_grpc",' + _CREATIVE + "," + _PINS + "}"
-    ),
-    "prng_seed_1": (
-        '{"qr_entropy_source_type":"seeded_prng",'
-        + _CREATIVE
-        + ',"qr_seed":2558847153261501190,'
-        + _PINS
-        + "}"
-    ),
-    "prng_seed_7": (
-        '{"qr_entropy_source_type":"seeded_prng",'
-        + _CREATIVE
-        + ',"qr_seed":4798978718871851284,'
-        + _PINS
-        + "}"
-    ),
-    "prng_seed_42": (
-        '{"qr_entropy_source_type":"seeded_prng",'
-        + _CREATIVE
-        + ',"qr_seed":422598750703451419,'
-        + _PINS
-        + "}"
-    ),
-}
-
 
 def _wire(envelope: dict[str, Any]) -> str:
     return json.dumps(envelope, separators=(",", ":"))
@@ -131,16 +87,17 @@ def _wire(envelope: dict[str, Any]) -> str:
 
 def test_copied_constants_match_qr_llm_api_lanes() -> None:
     # SOURCE: qr-llm-api src/qr_llm_api/lanes.py (see the comments in envelope.py).
-    # The creative guard is no longer the edge's: it is kept for studies without the block.
-    assert CREATIVE_GUARD == {"qr_top_p": 0.95}
     assert DETERMINISTIC_ENVELOPE == {
         "qr_signal_amplifier_type": "zscore_mean",
         "qr_entropy_prefetch": False,
         "qr_zscore_calibration_samples": 0,
     }
-    # The harness adds the draw size, so no engine default decides it.
-    assert AMPLIFIER_PINS == {**DETERMINISTIC_ENVELOPE, "qr_sample_count": SAMPLE_COUNT}
-    assert SAMPLE_COUNT == 10_000
+    # The harness adds the draw size and the byte's deviation, so no engine default decides them.
+    assert AMPLIFIER_PINS == {
+        **DETERMINISTIC_ENVELOPE,
+        "qr_sample_count": 25_600,
+        "qr_population_std": UNIFORM_BYTE_STD,
+    }
 
 
 def test_refused_keys_mirror_qr_llm_research_and_owned_keys() -> None:
@@ -165,13 +122,10 @@ def test_refused_keys_mirror_qr_llm_research_and_owned_keys() -> None:
 # ── byte-pinned Study 1 envelopes ────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("arm_id", sorted(STUDY1_ARMS))
-def test_study1_envelope_bytes(arm_id: str) -> None:
-    assert _wire(build_envelope(STUDY1_ARMS[arm_id], CTX)) == PINNED[arm_id]
-
-
 def test_study1_arms_differ_only_in_entropy_keys() -> None:
-    envelopes = {k: build_envelope(a, CTX) for k, a in STUDY1_ARMS.items()}
+    envelopes = {
+        k: build_envelope(a, CTX, conditioning=DEFAULT_BLOCK) for k, a in STUDY1_ARMS.items()
+    }
     assert equivalence_violations(envelopes) == []
     ref = envelopes["qrng_supervised"]
     for arm_id, env in envelopes.items():
@@ -184,27 +138,29 @@ def test_study1_arms_differ_only_in_entropy_keys() -> None:
 def test_all_arms_pin_the_amplifier_including_qrng() -> None:
     """D-7: the QRNG arm does NOT inherit the public lane's process-default amplifier."""
     for arm in STUDY1_ARMS.values():
-        env = build_envelope(arm, CTX)
+        env = build_envelope(arm, CTX, conditioning=DEFAULT_BLOCK)
         for key, value in AMPLIFIER_PINS.items():
             assert env[key] == value, (arm.id, key)
 
 
 def test_seeded_envelope_is_deterministic_envelope_plus_seed() -> None:
-    env = build_envelope(STUDY1_ARMS["prng_seed_1"], CTX)
+    env = build_envelope(STUDY1_ARMS["prng_seed_1"], CTX, conditioning=DEFAULT_BLOCK)
     assert env["qr_entropy_source_type"] == "seeded_prng"
     assert {k: env[k] for k in DETERMINISTIC_ENVELOPE} == DETERMINISTIC_ENVELOPE
     assert 0 <= env["qr_seed"] < 2**63
 
 
 def test_seed_varies_with_prompt_and_epoch_but_not_observer_mode() -> None:
-    a = build_envelope(STUDY1_ARMS["prng_seed_1"], CTX)
+    a = build_envelope(STUDY1_ARMS["prng_seed_1"], CTX, conditioning=DEFAULT_BLOCK)
     b = build_envelope(
         STUDY1_ARMS["prng_seed_1"],
         SampleContext(card_id="creative_diversity", prompt_id="p0002", epoch=0, max_tokens=512),
+        conditioning=DEFAULT_BLOCK,
     )
     c = build_envelope(
         STUDY1_ARMS["prng_seed_1"],
         SampleContext(card_id="creative_diversity", prompt_id="p0001", epoch=1, max_tokens=512),
+        conditioning=DEFAULT_BLOCK,
     )
     assert len({a["qr_seed"], b["qr_seed"], c["qr_seed"]}) == 3
 
@@ -222,9 +178,11 @@ def test_every_sampling_arm_sends_its_draw_size_and_no_card_can_change_it() -> N
         _arm("t1", sampling="t1_minp"),
     ]
     for arm in arms:
-        assert build_envelope(arm, CTX)["qr_sample_count"] == SAMPLE_COUNT
+        assert (
+            build_envelope(arm, CTX, conditioning=DEFAULT_BLOCK)["qr_sample_count"] == SAMPLE_COUNT
+        )
     greedy = _arm("greedy", sampling="greedy", source="prng_system")
-    assert "qr_sample_count" not in build_envelope(greedy, CTX)
+    assert "qr_sample_count" not in build_envelope(greedy, CTX, conditioning=DEFAULT_BLOCK)
     with pytest.raises(EnvelopeError):
         validate_overrides({"qr_sample_count": 1})
 
@@ -242,48 +200,32 @@ def test_source_type_table() -> None:
 
 
 def test_t1_minp_row() -> None:
-    env = build_envelope(_arm("t1", sampling="t1_minp"), CTX)
+    env = build_envelope(_arm("t1", sampling="t1_minp"), CTX, conditioning=DEFAULT_BLOCK)
     assert env["qr_preset"] == "normal_t1"
     assert env["qr_min_p_base"] == 0.10
     assert "qr_top_p" not in env
 
 
 def test_system_prng_row() -> None:
-    env = build_envelope(_arm("sys", source="prng_system"), CTX)
+    env = build_envelope(_arm("sys", source="prng_system"), CTX, conditioning=DEFAULT_BLOCK)
     assert env["qr_entropy_source_type"] == "system"
     assert "qr_seed" not in env
 
 
 def test_resample_row_is_the_named_grpc_lane() -> None:
     """The resampled control differs from the quantum arm in the source type and nothing else."""
-    env = build_envelope(_arm("res", source="prng_resample"), CTX)
+    env = build_envelope(_arm("res", source="prng_resample"), CTX, conditioning=DEFAULT_BLOCK)
     assert env["qr_entropy_source_type"] == "qbert_prng_resample"
     assert "qr_seed" not in env
     assert "qr_population_mean" not in env
     assert env == {
-        **build_envelope(STUDY1_ARMS["qrng_unsupervised"], CTX),
+        **build_envelope(STUDY1_ARMS["qrng_unsupervised"], CTX, conditioning=DEFAULT_BLOCK),
         **{"qr_entropy_source_type": "qbert_prng_resample"},
     }
     # Like every arm that samples through the amplifier: the pins, the draw size, the mode.
     assert {k: env[k] for k in AMPLIFIER_PINS} == AMPLIFIER_PINS
     assert env["qr_sample_count"] == SAMPLE_COUNT
-    assert env["qr_conditioning_mode"] == "raw"
-
-
-def test_a_study_without_the_block_sends_the_ideal_byte_and_no_new_key() -> None:
-    """Invariant 9: 10,000 bytes, mode raw, no reference key, no AES key."""
-    arms = {**STUDY1_ARMS, "pool": _arm("pool", source="prng_resample")}
-    envelopes = {k: build_envelope(a, CTX) for k, a in arms.items()}
-    assert equivalence_violations(envelopes) == []
-    for env in envelopes.values():
-        assert env["qr_conditioning_mode"] == "raw"
-        assert env["qr_sample_count"] == 10_000
-        assert not {
-            "qr_conditioning_key",
-            "qr_conditioning_discard_bits",
-            "qr_reference",
-            "qr_entropy_card",
-        } & set(env)
+    assert env["qr_conditioning_mode"] == "aes128"
 
 
 # ── entropy conditioning ─────────────────────────────────────────────────────
@@ -403,7 +345,6 @@ def test_the_raw_keys_are_left_out_when_absent() -> None:
 
 
 def test_sample_count_follows_the_study() -> None:
-    assert sample_count(None) == 10_000
     assert sample_count(AES) == 25_600
     assert sample_count(Conditioning(mode="raw", draw_bytes=10_000)) == 10_000
     assert amplifier_pins(AES) == {
@@ -411,7 +352,6 @@ def test_sample_count_follows_the_study() -> None:
         "qr_sample_count": 25_600,
         "qr_population_std": UNIFORM_BYTE_STD,
     }
-    assert amplifier_pins(None) == {**DETERMINISTIC_ENVELOPE, "qr_sample_count": 10_000}
 
 
 def test_the_pinned_deviation_is_that_of_one_uniform_byte() -> None:
@@ -422,8 +362,7 @@ def test_the_pinned_deviation_is_that_of_one_uniform_byte() -> None:
     values = np.arange(256, dtype=np.float64)
     assert float(values.std()) == pytest.approx(UNIFORM_BYTE_STD, rel=1e-15)
     assert math.sqrt((256**2 - 1) / 12) == UNIFORM_BYTE_STD
-    assert 255 / math.sqrt(12) == LEGACY_BYTE_STD
-    assert pytest.approx(1.0039, abs=1e-4) == UNIFORM_BYTE_STD / LEGACY_BYTE_STD
+    assert pytest.approx(1.0039, abs=1e-4) == UNIFORM_BYTE_STD / (255 / math.sqrt(12))
     # The digits sent are the constant's own: JSON carries them unchanged.
     assert json.loads(envelope_json({"qr_population_std": UNIFORM_BYTE_STD})) == {
         "qr_population_std": 73.90027063549903
@@ -446,19 +385,10 @@ def test_every_arm_of_a_study_with_the_block_pins_the_deviation() -> None:
     assert "qr_population_std" in REFUSED_QR_KEYS  # and no card may set it
 
 
-def test_a_study_without_the_block_sends_no_deviation() -> None:
-    """Invariant 9: its envelope, and so every hash made of it, keeps its bytes."""
-    for arm in STUDY1_ARMS.values():
-        assert "qr_population_std" not in build_envelope(arm, CTX)
-    assert byte_std(None) == LEGACY_BYTE_STD and byte_std(AES) == UNIFORM_BYTE_STD
-
-
 def test_the_bent_mean_bends_by_the_standard_error_of_the_studys_own_amplifier() -> None:
     # ε standard errors of the byte mean: the study's draw size, and the
     # deviation of a byte its amplifier compares with.
-    assert sample_mean_se(None) == LEGACY_BYTE_STD / 100
     assert sample_mean_se(AES) == UNIFORM_BYTE_STD / 25_600**0.5
-    assert bent_population_mean(0.5, None) == pytest.approx(127.5 - 0.5 * LEGACY_BYTE_STD / 100)
     assert bent_population_mean(0.5, AES) == pytest.approx(
         127.5 - 0.5 * UNIFORM_BYTE_STD / 25_600**0.5
     )
@@ -468,9 +398,6 @@ def test_the_bent_mean_bends_by_the_standard_error_of_the_studys_own_amplifier()
     # pins of the same envelope: u' = Φ(z + ε), not Φ(z + 0.996 ε).
     assert (127.5 - env["qr_population_mean"]) / envelope_se(env) == pytest.approx(0.03, rel=1e-12)
     assert envelope_se(env) == env["qr_population_std"] / env["qr_sample_count"] ** 0.5
-    legacy = build_envelope(eps, CTX)
-    assert envelope_se(legacy) == LEGACY_BYTE_STD / 100
-    assert (127.5 - legacy["qr_population_mean"]) / envelope_se(legacy) == pytest.approx(0.03)
 
 
 #: ``creative`` in a study with the block: no top-p cut (contract-notes decision 1).
@@ -577,9 +504,9 @@ def test_every_sampling_arm_states_its_conditioning_mode() -> None:
         _arm("t1", sampling="t1_minp"),
     ]
     for arm in arms:
-        for conditioning in (None, Conditioning(mode="raw", reference="ideal"), AES):
+        for conditioning in (Conditioning(mode="raw", reference="ideal"), AES):
             env = build_envelope(arm, CTX, conditioning=conditioning)
-            aes = conditioning is AES and arm.source in {"qrng", "prng_resample"}
+            aes = conditioning is AES and arm.source in {"qrng", "prng_resample", "prng_uniform"}
             assert env["qr_conditioning_mode"] == ("aes128" if aes else "raw")
     greedy = _arm("greedy", sampling="greedy", source="prng_system")
     assert "qr_conditioning_mode" not in build_envelope(greedy, CTX, conditioning=AES)
@@ -633,17 +560,25 @@ def test_the_request_body_carries_the_study_conditioning() -> None:
 def test_epsilon_row_bends_the_reference_mean_only() -> None:
     eps = _arm("eps", source="prng_epsilon", study_seed=1, epsilon=0.03)
     seeded = STUDY1_ARMS["prng_seed_1"]
-    e_env, s_env = build_envelope(eps, CTX), build_envelope(seeded, CTX)
-    # u' = Φ(z + ε): the reference mean drops by ε standard errors of the byte mean
-    assert e_env.pop("qr_population_mean") == pytest.approx(127.5 - 0.03 * 73.61215932167728 / 100)
+    e_env, s_env = (
+        build_envelope(eps, CTX, conditioning=DEFAULT_BLOCK),
+        build_envelope(seeded, CTX, conditioning=DEFAULT_BLOCK),
+    )
+    # u' = Φ(z + ε): the reference mean drops by ε standard errors of the byte mean,
+    # sqrt((256^2 - 1) / 12) / sqrt(25,600).
+    assert e_env.pop("qr_population_mean") == pytest.approx(127.5 - 0.03 * 73.90027063549903 / 160)
     assert e_env == s_env
 
 
 def test_greedy_is_bypass_not_fixed_temperature() -> None:
-    env = build_envelope(_arm("g", sampling="greedy", source="prng_system"), CTX)
+    env = build_envelope(
+        _arm("g", sampling="greedy", source="prng_system"), CTX, conditioning=DEFAULT_BLOCK
+    )
     assert env == {"qr_bypass": True}
     assert "qr_seed" not in build_envelope(
-        _arm("gs", sampling="greedy", source="prng_seeded", study_seed=1), CTX
+        _arm("gs", sampling="greedy", source="prng_seeded", study_seed=1),
+        CTX,
+        conditioning=DEFAULT_BLOCK,
     ), "qr-sampler refuses seed + bypass"
     assert SAMPLING_TABLE["greedy"][0] is None
 
@@ -656,19 +591,23 @@ def test_greedy_refused_on_qrng_with_reason() -> None:
         id="g", model="qr-llm", sampling="greedy", source="qrng", study_seed=None, epsilon=None
     )
     with pytest.raises(EnvelopeError, match=GREEDY_QRNG_REASON):
-        build_envelope(arm, CTX)
+        build_envelope(arm, CTX, conditioning=DEFAULT_BLOCK)
 
 
 def test_greedy_arms_excluded_from_equivalence_check() -> None:
-    envelopes = {k: build_envelope(a, CTX) for k, a in STUDY1_ARMS.items()}
-    envelopes["greedy"] = build_envelope(_arm("g", sampling="greedy", source="prng_system"), CTX)
+    envelopes = {
+        k: build_envelope(a, CTX, conditioning=DEFAULT_BLOCK) for k, a in STUDY1_ARMS.items()
+    }
+    envelopes["greedy"] = build_envelope(
+        _arm("g", sampling="greedy", source="prng_system"), CTX, conditioning=DEFAULT_BLOCK
+    )
     assert equivalence_violations(envelopes) == []
 
 
 def test_equivalence_violation_is_readable() -> None:
     envelopes = {
-        "a": build_envelope(STUDY1_ARMS["qrng_supervised"], CTX),
-        "t1": build_envelope(_arm("t1", sampling="t1_minp"), CTX),
+        "a": build_envelope(STUDY1_ARMS["qrng_supervised"], CTX, conditioning=DEFAULT_BLOCK),
+        "t1": build_envelope(_arm("t1", sampling="t1_minp"), CTX, conditioning=DEFAULT_BLOCK),
     }
     (problem,) = equivalence_violations(envelopes)
     assert problem.startswith("t1 differs from a on ")
@@ -678,7 +617,7 @@ def test_equivalence_violation_is_readable() -> None:
 def test_provider_source_has_no_envelope() -> None:
     arm = Arm(id="ext", model="openai:gpt-4o", sampling="creative", source="provider")
     with pytest.raises(EnvelopeError, match="no qr_\\* envelope"):
-        build_envelope(arm, CTX)
+        build_envelope(arm, CTX, conditioning=DEFAULT_BLOCK)
 
 
 # ── overrides ────────────────────────────────────────────────────────────────
@@ -702,7 +641,9 @@ def test_refused_override_keys(key: str) -> None:
 
 
 def test_allowed_override_applies_last() -> None:
-    env = build_envelope(STUDY1_ARMS["qrng_supervised"], CTX, {"qr_hvh_t_base": 1.2})
+    env = build_envelope(
+        STUDY1_ARMS["qrng_supervised"], CTX, {"qr_hvh_t_base": 1.2}, conditioning=DEFAULT_BLOCK
+    )
     assert env["qr_hvh_t_base"] == 1.2
     assert list(env)[-1] == "qr_hvh_t_base"
 
@@ -711,17 +652,20 @@ def test_allowed_override_applies_last() -> None:
 
 
 def test_envelope_hash_is_order_independent_and_pinned() -> None:
-    env = build_envelope(STUDY1_ARMS["qrng_supervised"], CTX)
+    env = build_envelope(STUDY1_ARMS["qrng_supervised"], CTX, conditioning=DEFAULT_BLOCK)
     reordered = dict(reversed(list(env.items())))
     assert envelope_hash(env) == envelope_hash(reordered)
+    # The quantum arm of a study with the default block (AES-128, 88 bits discarded).
     assert envelope_json(env) == (
-        '{"qr_conditioning_mode":"raw","qr_entropy_prefetch":false,'
-        '"qr_entropy_source_type":"quantum_grpc",'
-        '"qr_preset":"creative_sampling","qr_sample_count":10000,'
-        '"qr_signal_amplifier_type":"zscore_mean","qr_top_p":0.95,'
-        '"qr_zscore_calibration_samples":0}'
+        '{"qr_conditioning_discard_bits":88,'
+        '"qr_conditioning_key":"00000000000000000000000000000000",'
+        '"qr_conditioning_mode":"aes128","qr_entropy_prefetch":false,'
+        '"qr_entropy_source_type":"quantum_grpc","qr_population_std":73.90027063549903,'
+        '"qr_preset":"creative_sampling","qr_sample_count":25600,'
+        '"qr_signal_amplifier_type":"zscore_mean","qr_zscore_calibration_samples":0}'
     )
-    assert envelope_hash(env) == "88031fe1760464d2f18f648ef346236b5d3b0b441a4ca06b5312a0056ab08c89"
+    # sha256 of the bytes above.
+    assert envelope_hash(env) == "bd0c191a59383d6a7d94ccb6d2c091217989ce0c094ca06993df480199dae024"
 
 
 # ── full request body ────────────────────────────────────────────────────────
@@ -736,7 +680,9 @@ def test_request_body_common_pins() -> None:
         thinking=True,
         told_condition="told_qrng",
     )
-    body = build_request_body(STUDY1_ARMS["prng_seed_7"], QR_LLM, ctx, MESSAGES, priority=5)
+    body = build_request_body(
+        STUDY1_ARMS["prng_seed_7"], QR_LLM, ctx, MESSAGES, priority=5, conditioning=DEFAULT_BLOCK
+    )
     assert body["model"] == "qr-llm"
     assert body["messages"] == MESSAGES
     assert body["max_tokens"] == 64
@@ -749,7 +695,7 @@ def test_request_body_common_pins() -> None:
     assert body["priority"] == 5
     # the envelope, and the reply's id outside it (spec 6.1)
     assert body["vllm_xargs"] == {
-        **build_envelope(STUDY1_ARMS["prng_seed_7"], ctx),
+        **build_envelope(STUDY1_ARMS["prng_seed_7"], ctx, conditioning=DEFAULT_BLOCK),
         "qr_request_id": "prng_seed_7/c/p/2/told_qrng",
         "qr_request_class": "research",
     }
@@ -759,7 +705,11 @@ def test_request_body_common_pins() -> None:
 
 def test_request_body_greedy_sets_temperature_zero() -> None:
     body = build_request_body(
-        _arm("g", sampling="greedy", source="prng_system"), QR_LLM, CTX, MESSAGES
+        _arm("g", sampling="greedy", source="prng_system"),
+        QR_LLM,
+        CTX,
+        MESSAGES,
+        conditioning=DEFAULT_BLOCK,
     )
     assert body["temperature"] == 0.0
     assert body["vllm_xargs"] == {
@@ -770,7 +720,14 @@ def test_request_body_greedy_sets_temperature_zero() -> None:
 
 
 def test_request_body_non_streaming_has_no_stream_options() -> None:
-    body = build_request_body(STUDY1_ARMS["qrng_supervised"], QR_LLM, CTX, MESSAGES, stream=False)
+    body = build_request_body(
+        STUDY1_ARMS["qrng_supervised"],
+        QR_LLM,
+        CTX,
+        MESSAGES,
+        stream=False,
+        conditioning=DEFAULT_BLOCK,
+    )
     assert body["stream"] is False
     assert "stream_options" not in body
 
@@ -778,21 +735,25 @@ def test_request_body_non_streaming_has_no_stream_options() -> None:
 def test_request_body_rejects_model_mismatch() -> None:
     other = ModelRef(id="other", family="qr_llm", provider="qr_server", served_name="x")
     with pytest.raises(EnvelopeError, match="targets"):
-        build_request_body(STUDY1_ARMS["qrng_supervised"], other, CTX, MESSAGES)
+        build_request_body(
+            STUDY1_ARMS["qrng_supervised"], other, CTX, MESSAGES, conditioning=DEFAULT_BLOCK
+        )
 
 
 def test_qr_source_on_external_provider_refused() -> None:
     ext = ModelRef(id="openai:gpt-4o", family="external", provider="openai", served_name="gpt-4o")
     arm = Arm(id="q", model="openai:gpt-4o", sampling="creative", source="qrng")
     with pytest.raises(EnvelopeError, match="pinned qr-llm target"):
-        build_request_body(arm, ext, CTX, MESSAGES)
+        build_request_body(arm, ext, CTX, MESSAGES, conditioning=DEFAULT_BLOCK)
 
 
 def test_provider_body_uses_profile() -> None:
     profiles = load_provider_profiles()
     ext = ModelRef(id="openai:gpt-4o", family="external", provider="openai", served_name="gpt-4o")
     arm = Arm(id="ext", model="openai:gpt-4o", sampling="t1_minp", source="provider")
-    body = build_request_body(arm, ext, CTX, MESSAGES, profile=profiles["openai"])
+    body = build_request_body(
+        arm, ext, CTX, MESSAGES, profile=profiles["openai"], conditioning=DEFAULT_BLOCK
+    )
     assert body["model"] == "gpt-4o"
     assert body["temperature"] == 1.0
     assert "min_p" not in body, "openai does not accept min_p"
@@ -800,7 +761,7 @@ def test_provider_body_uses_profile() -> None:
     for absent in ("vllm_xargs", "request_id", "priority", "chat_template_kwargs", "seed"):
         assert absent not in body
     # unknown profile: plain surface, no logprobs
-    plain = build_request_body(arm, ext, CTX, MESSAGES)
+    plain = build_request_body(arm, ext, CTX, MESSAGES, conditioning=DEFAULT_BLOCK)
     assert "logprobs" not in plain and plain["temperature"] == 1.0
 
 
@@ -815,7 +776,7 @@ def test_provider_top_logprobs_capped() -> None:
     )
     ext = ModelRef(id="custom:http://h#m", family="external", provider="custom", served_name="m")
     arm = Arm(id="ext", model="custom:http://h#m", sampling="creative", source="provider")
-    body = build_request_body(arm, ext, CTX, MESSAGES, profile=prof)
+    body = build_request_body(arm, ext, CTX, MESSAGES, profile=prof, conditioning=DEFAULT_BLOCK)
     assert body["top_logprobs"] == 5 and "top_p" not in body
 
 
@@ -832,9 +793,8 @@ def test_live_lane_descriptions_agree_with_copied_constants() -> None:
     docs = httpx.get(f"{origin}/v1/models", timeout=10).raise_for_status().json()["data"]
     by_id = {d["id"].rsplit("/", 1)[-1]: d for d in docs}
     creative = by_id["qr-llm"]["description"]
-    # The edge dropped its creative guard (contract-notes decision 1); only a
-    # study without the conditioning block keeps CREATIVE_GUARD here.
-    assert f"top_p {CREATIVE_GUARD['qr_top_p']}" not in creative
+    # The edge dropped its creative guard (contract-notes decision 1).
+    assert "top_p 0.95" not in creative
     assert "creative_sampling" in creative
     det = by_id["qr-llm-deterministic"]["description"].lower()
     assert "seed" in det and "no quantum entropy" in det
@@ -846,9 +806,11 @@ def test_live_lane_descriptions_agree_with_copied_constants() -> None:
 def test_token_log_keys_ride_the_request_not_the_hashed_envelope() -> None:
     ctx = SampleContext(card_id="c", prompt_id="p", epoch=2, max_tokens=64)
     arm = STUDY1_ARMS["prng_seed_7"]
-    envelope = build_envelope(arm, ctx)
-    plain = build_request_body(arm, QR_LLM, ctx, MESSAGES)
-    logged = build_request_body(arm, QR_LLM, ctx, MESSAGES, token_log=True)
+    envelope = build_envelope(arm, ctx, conditioning=DEFAULT_BLOCK)
+    plain = build_request_body(arm, QR_LLM, ctx, MESSAGES, conditioning=DEFAULT_BLOCK)
+    logged = build_request_body(
+        arm, QR_LLM, ctx, MESSAGES, token_log=True, conditioning=DEFAULT_BLOCK
+    )
 
     # every request names its reply; only the log flag is added when the log is asked for
     assert plain["vllm_xargs"] == {
@@ -876,7 +838,9 @@ def test_token_log_keys_ride_the_request_not_the_hashed_envelope() -> None:
 def test_a_greedy_arm_asks_for_no_token_log() -> None:
     ctx = SampleContext(card_id="c", prompt_id="p", epoch=0, max_tokens=8)
     greedy = _arm("greedy_prng", sampling="greedy", source="prng_system")
-    body = build_request_body(greedy, QR_LLM, ctx, MESSAGES, token_log=True)
+    body = build_request_body(
+        greedy, QR_LLM, ctx, MESSAGES, token_log=True, conditioning=DEFAULT_BLOCK
+    )
     assert body["vllm_xargs"] == {
         "qr_bypass": True,
         "qr_request_id": "greedy_prng/c/p/0",
@@ -890,65 +854,37 @@ def test_a_greedy_arm_asks_for_no_token_log() -> None:
 def test_request_class_rides_the_request_not_the_hashed_envelope() -> None:
     ctx = SampleContext(card_id="c", prompt_id="p", epoch=2, max_tokens=64)
     arm = STUDY1_ARMS["qrng_supervised"]
-    research = build_request_body(arm, QR_LLM, ctx, MESSAGES)
-    watched = build_request_body(arm, QR_LLM, ctx, MESSAGES, request_class="interactive")
+    research = build_request_body(arm, QR_LLM, ctx, MESSAGES, conditioning=DEFAULT_BLOCK)
+    watched = build_request_body(
+        arm, QR_LLM, ctx, MESSAGES, request_class="interactive", conditioning=DEFAULT_BLOCK
+    )
     assert research["vllm_xargs"]["qr_request_class"] == "research"
     assert watched["vllm_xargs"]["qr_request_class"] == "interactive"
-    envelope = build_envelope(arm, ctx)
+    envelope = build_envelope(arm, ctx, conditioning=DEFAULT_BLOCK)
     assert "qr_request_class" not in envelope
     assert "qr_request_class" in REFUSED_QR_KEYS
     with pytest.raises(EnvelopeError, match="qr_request_class"):
-        build_request_body(arm, QR_LLM, ctx, MESSAGES, request_class="batch")
+        build_request_body(
+            arm, QR_LLM, ctx, MESSAGES, request_class="batch", conditioning=DEFAULT_BLOCK
+        )
 
 
 def test_a_provider_request_has_no_class() -> None:
     ext = ModelRef(id="openai:gpt-4o", family="external", provider="openai", served_name="gpt-4o")
     arm = Arm(id="ext", model="openai:gpt-4o", sampling="t1_minp", source="provider")
-    body = build_request_body(arm, ext, CTX, MESSAGES, request_class="interactive")
+    body = build_request_body(
+        arm, ext, CTX, MESSAGES, request_class="interactive", conditioning=DEFAULT_BLOCK
+    )
     assert "vllm_xargs" not in body
 
 
 # ── the creative guard follows the study (contract-notes decision 1) ─────────
 
 
-#: A creative quantum arm and its keyed same-route control, as JSON bytes.
-_CREATIVE_PINNED: dict[tuple[str, str], str] = {
-    ("legacy", "qrng"): '{"qr_entropy_source_type":"quantum_grpc",'
-    '"qr_preset":"creative_sampling","qr_top_p":0.95,' + _PINS + "}",
-    ("aes", "qrng"): '{"qr_entropy_source_type":"quantum_grpc",'
-    '"qr_preset":"creative_sampling",'
-    + _AES_PINS
-    + ',"qr_conditioning_mode":"aes128","qr_conditioning_key":"00000000000000000000000000000000",'
-    '"qr_conditioning_discard_bits":88}',
-    ("aes", "uniform"): '{"qr_entropy_source_type":"qbert_prng_uniform",'
-    '"qr_preset":"creative_sampling","qr_seed":2558847153261501190,'
-    + _AES_PINS
-    + ',"qr_conditioning_mode":"aes128","qr_conditioning_key":"00000000000000000000000000000000",'
-    '"qr_conditioning_discard_bits":88}',
-}
-
-
-@pytest.mark.parametrize(("study", "kind"), sorted(_CREATIVE_PINNED))
-def test_creative_carries_the_top_p_guard_only_without_the_block(study: str, kind: str) -> None:
-    arm = (
-        STUDY1_ARMS["qrng_unsupervised"]
-        if kind == "qrng"
-        else _arm("u1", source="prng_uniform", study_seed=1, deterministic=True)
-    )
-    conditioning = None if study == "legacy" else Conditioning()
-    env = build_envelope(arm, CTX, conditioning=conditioning)
-    assert _wire(env) == _CREATIVE_PINNED[(study, kind)]
-
-
-def test_sampling_pins_follow_the_study() -> None:
-    assert sampling_pins("creative", None) == ("creative_sampling", {"qr_top_p": 0.95})
-    assert sampling_pins("creative", Conditioning()) == ("creative_sampling", {})
-    assert sampling_pins("creative", Conditioning(mode="raw")) == ("creative_sampling", {})
-    for conditioning in (None, Conditioning()):
-        assert sampling_pins("t1_minp", conditioning) == ("normal_t1", {"qr_min_p_base": 0.10})
-        assert sampling_pins("greedy", conditioning) == (None, {"qr_bypass": True})
-    # The table itself is the block's; the guard is never written into it.
-    assert SAMPLING_TABLE["creative"] == ("creative_sampling", {})
+def test_sampling_pins() -> None:
+    assert sampling_pins("creative") == ("creative_sampling", {})
+    assert sampling_pins("t1_minp") == ("normal_t1", {"qr_min_p_base": 0.10})
+    assert sampling_pins("greedy") == (None, {"qr_bypass": True})
 
 
 def test_a_quantum_arm_and_its_same_route_control_differ_in_source_and_seed_alone() -> None:
@@ -964,16 +900,11 @@ def test_a_quantum_arm_and_its_same_route_control_differ_in_source_and_seed_alon
     assert "qr_top_p" not in quantum and "qr_top_p" not in control
 
 
-def test_provider_creative_follows_the_study() -> None:
-    assert PROVIDER_SAMPLING["creative"] == {"temperature": 1.0}
-    assert provider_sampling("creative", None) == {"temperature": 1.0, "top_p": 0.95}
-    assert provider_sampling("creative", Conditioning()) == {"temperature": 1.0}
-    assert provider_sampling("t1_minp", None) == provider_sampling("t1_minp", Conditioning())
+def test_provider_creative_has_no_top_p() -> None:
+    assert provider_sampling("creative") == {"temperature": 1.0}
     profiles = load_provider_profiles()
     ext = ModelRef(id="openai:gpt-4o", family="external", provider="openai", served_name="gpt-4o")
     arm = Arm(id="ext", model="openai:gpt-4o", sampling="creative", source="provider")
-    legacy = build_request_body(arm, ext, CTX, MESSAGES, profile=profiles["openai"])
-    assert legacy["temperature"] == 1.0 and legacy["top_p"] == 0.95
     designed = build_request_body(
         arm, ext, CTX, MESSAGES, profile=profiles["openai"], conditioning=Conditioning()
     )
@@ -993,19 +924,16 @@ def test_the_told_cell_enters_the_seed_only_in_a_study_with_a_conditioning_block
     """Audit T-05: the told cells of a seeded arm are separate draws, as on the quantum arm."""
     arm = STUDY1_ARMS["prng_seed_7"]
     cells = ("told_qrng", "told_prng", "told_nothing")
-    # Without the block: one seed for the three cells, the bytes such a study always had.
-    legacy = {request_seed(arm, _told_ctx(told)) for told in cells}
-    assert legacy == {request_seed(arm, _told_ctx(None))} == {request_seed(arm, CTX)}
-    # With it: a seed for each cell, and the envelope and the provider body carry it.
-    seeds = [request_seed(arm, _told_ctx(told), AES) for told in cells]
-    assert len(set(seeds)) == 3 and not set(seeds) & legacy
+    # A seed for each cell, and the envelope and the provider body carry it.
+    seeds = [request_seed(arm, _told_ctx(told)) for told in cells]
+    assert len(set(seeds)) == 3 and request_seed(arm, CTX) not in seeds
     assert seeds[0] == derive_seed(7, "creative_diversity", "p0001", 0, "told_qrng")
     for told, seed in zip(cells, seeds, strict=True):
         assert build_envelope(arm, _told_ctx(told), conditioning=AES)["qr_seed"] == seed
-    # A sample without a told condition keeps the key of four fields in every study.
-    assert request_seed(arm, _told_ctx(None), AES) == request_seed(arm, CTX)
+    # A sample without a told condition keeps the key of four fields.
+    assert request_seed(arm, _told_ctx(None)) == request_seed(arm, CTX)
     # An arm without a seed has none, whatever the study.
-    assert request_seed(STUDY1_ARMS["qrng_unsupervised"], _told_ctx("told_qrng"), AES) is None
+    assert request_seed(STUDY1_ARMS["qrng_unsupervised"], _told_ctx("told_qrng")) is None
 
 
 def test_a_reply_generated_again_has_an_id_of_its_own_and_the_same_seed() -> None:

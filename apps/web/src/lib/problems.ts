@@ -5,7 +5,7 @@ import type { WizardStudyConfig } from "./config-store";
 import {
   MAX_PERMUTATIONS, cellArms, cellControls, cellText, checkPairs, compared, controlSeeds, draftHypotheses, epsilonArms, familySizes,
   formatG, hasReplicates, ineligibleReason, laneKey, marginRefusal, metaFor, planPermutations, positiveControlShift,
-  reachableVerdicts, recommendDesign, registersComparison, seedPairPossible, sourceCells,
+  reachableVerdicts, recommendDesign, seedPairPossible, sourceCells,
 } from "./design";
 import { needsStudyJudge } from "./judge";
 import { REFERENCE_EFFECT } from "./power";
@@ -63,7 +63,7 @@ export interface ProblemContext {
  */
 export const REGISTRY_CODES: readonly string[] = [
   "compare.no_cell", "compare.no_replicates", "compare.too_few_seeds", "compare.mixed_paths", "compare.reference_missing",
-  "compare.in_engine_control", "measure.no_eval", "measure.out_of_bounds", "design.legacy_plan",
+  "compare.in_engine_control", "measure.no_eval", "measure.out_of_bounds", "design.estimates_only",
   "design.no_outcome", "design.not_eligible", "design.equivalence_needs_control", "design.epsilon_missing",
   "design.epsilon_off", "design.epsilon_seed_shared", "design.margin_not_allowed", "design.no_planned_data",
   "design.below_floor", "design.control_below_floor", "design.insufficient", "design.control_not_rated",
@@ -238,19 +238,16 @@ export function problems(config: WizardStudyConfig, cards: readonly EvalCard[], 
   const comparison: Problem["severity"] = designed || config.arms.length === 0 ? "error" : "warning";
   const cells = sourceCells(config);
   if (cells.length === 0) add("compare.no_cell", comparison, "Tick at least one model and sampling preset.", "study");
-  const symmetric = registersComparison(config);
   for (const cell of cells) {
     const node = `deck:${laneKey(cell)}`;
     const baselines = cellArms(config, cell).filter((arm) => compared(arm, "qrng"));
     const controls = baselines.map((quantum) => controlsOf(quantum, config.arms, config.conditioning));
     // Replicate arms are what the negative control checks. They are advised and never demanded: a study without
     // them runs, and a designed one then says in its pre-registration what it cannot conclude.
-    if (symmetric && !hasReplicates(config, cell)) {
+    if (!hasReplicates(config, cell)) {
       add("compare.no_replicates", "warning", `${cellText(cell)} has one quantum arm and one control seed, so no two arms are replicates of one another. The check of replicate arms cannot be made, and the report cannot show that arms of one source agree. The verdicts do not depend on that check. Add a control seed or a quantum arm.`, node);
     } else if (!controls.every(seedPairPossible)) {
-      add("compare.too_few_seeds", "warning", symmetric
-        ? `${cellText(cell)} has one control seed. Its quantum arms are checked against one another, and no two seeds of the control are: a difference that comes from the seed could not be told from the source. Two control seeds are recommended.`
-        : "Each comparison needs at least 2 control seeds.", node);
+      add("compare.too_few_seeds", "warning", `${cellText(cell)} has one control seed. Its quantum arms are checked against one another, and no two seeds of the control are: a difference that comes from the seed could not be told from the source. Two control seeds are recommended.`, node);
     }
     const paths = new Set(cellArms(config, cell).filter((arm) => arm.source === "qrng" && (arm.availability ?? "available") === "available").map((arm) => pathOf(arm, config.conditioning)));
     if (designed && paths.size > 1) {
@@ -520,8 +517,7 @@ function design(
   // What the study would be given by default. A problem offers it only where it differs from what is there.
   const alternative = recommendDesign(config, cards);
   if (block === null || block === undefined) {
-    // Which plan that is depends on the conditioning block.
-    add("design.legacy_plan", "warning", builtInPlanText(config)!.uses, "family",
+    add("design.estimates_only", "warning", builtInPlanText(config)!.uses, "family",
       alternative === null ? undefined : { label: "Declare a design", apply: declareDesign });
     return;
   }

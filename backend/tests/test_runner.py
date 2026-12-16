@@ -19,7 +19,7 @@ import pytest
 
 from qr_llm_evals.cards import load_cards
 from qr_llm_evals.models.envelope import SampleContext, build_envelope
-from qr_llm_evals.models.schema import CardOverrides
+from qr_llm_evals.models.schema import CardOverrides, Conditioning
 from qr_llm_evals.runner import (
     NullEventSink,
     Orchestrator,
@@ -192,8 +192,8 @@ def test_headless_and_subscribed_runs_are_byte_identical(tmp_path: Path) -> None
         not r.provenance.quantum and r.provenance.source_label == "seeded_prng" for r in prng
     )
     assert all(r.qr_seed is not None for r in prng) and all(r.qr_seed is None for r in qrng)
-    # D-6: qr_seed = H(study_seed, card, prompt, epoch); told cells share a prompt's seed
-    assert len({r.qr_seed for r in prng}) == 2 * 2
+    # D-6: qr_seed = H(study_seed, card, prompt, epoch, told): 2 prompts x 2 epochs x 3 told cells
+    assert len({r.qr_seed for r in prng}) == 2 * 2 * 3
     assert run_a.progress.by_arm["qrng"].by_card["stub_free"].done == PER_ARM_TOTAL
 
 
@@ -260,7 +260,9 @@ def test_a_resume_says_when_the_envelope_is_not_the_one_readiness_recorded(
     """A run started before the harness sent a key and resumed after: logged, never blocked."""
     rs = _run_store(tmp_path)
     ctx = SampleContext("dry_run", "dry_run", 0, 1)
-    current = {arm.id: build_envelope(arm, ctx) for arm in _study().arms}
+    current = {
+        arm.id: build_envelope(arm, ctx, conditioning=Conditioning()) for arm in _study().arms
+    }
     older = {
         arm: {k: v for k, v in env.items() if k not in ("qr_sample_count", "qr_conditioning_mode")}
         for arm, env in current.items()
@@ -296,23 +298,17 @@ def test_a_resume_says_when_the_envelope_is_not_the_one_readiness_recorded(
 
 
 def test_taints_are_scoped_to_the_affected_samples(tmp_path: Path) -> None:
-    fallback_ref = "qrng/stub_free/p1/0/told_qrng"
     degrade_ref = "qrng/stub_free/p2/1/told_nothing"
-    engine = StubEngine(fallback_refs={fallback_ref}, degrade_refs={degrade_ref})
+    engine = StubEngine(degrade_refs={degrade_ref})
     orch = _orchestrator(_run_store(tmp_path), engine, max_inflight=1)
     run = orch.run()
     assert run.state == "complete"
     taints = orch.store.taints()
-    assert {(t.sample_ref, t.kind) for t in taints} == {
-        (fallback_ref, "engine_fallback"),
-        (degrade_ref, "qrng_degraded"),
-    }
+    assert {(t.sample_ref, t.kind) for t in taints} == {(degrade_ref, "qrng_degraded")}
     rows = {r.sample_ref: r for r in orch.store.generations("qrng", "stub_free")}
-    assert rows[fallback_ref].provenance.engine_fallback_delta == 1
-    assert rows[fallback_ref].provenance.quantum is False
     assert rows[degrade_ref].provenance.engine_degraded is True
     assert rows[degrade_ref].provenance.quantum is False
-    clean = [r for ref, r in rows.items() if ref not in (fallback_ref, degrade_ref)]
+    clean = [r for ref, r in rows.items() if ref != degrade_ref]
     assert clean and all(r.provenance.quantum for r in clean)
     # the seeded arm is never quantum and its rows stay untainted by the qrng events
     assert all(not r.provenance.quantum for r in orch.store.generations("prng_seed_7", "stub_free"))
@@ -381,19 +377,19 @@ def test_abort_closes_in_flight_streams(tmp_path: Path) -> None:
 
 
 def test_judge_phase_is_resumable_by_sample_ref(tmp_path: Path) -> None:
-    # The stub refuses two reply texts. The seeded arm gives one text in all three
-    # told cells, so more than two samples can be left without a judgement, and the
-    # run then ends on the stop for an unfinished judge phase instead of complete.
-    failing = StubJudge(fail_first=2)
+    # The stub refuses eight reply texts, so eight samples are left without a judgement,
+    # at least three of one arm, and the run then ends on the stop for an unfinished judge
+    # phase instead of complete.
+    failing = StubJudge(fail_first=8)
     orch = _orchestrator(_run_store(tmp_path), StubEngine(), judge=failing)
     run = orch.run()
-    # The stub is deterministic: four judgements fail, which stops the run as unfinished.
+    # The stub is deterministic: eight judgements fail, which stops the run as unfinished.
     assert run.state == "paused"
     assert [halt.rule for halt in run.halts] == ["unfinished"]
     rows = [r for arm in ARMS for r in orch.store.judge_rows(arm, "stub_free", "study_judge")]
     assert len(rows) == 2 * PER_ARM_TOTAL
     failed = [r for r in rows if r.score is None]
-    assert len(failed) == 4 and all(r.raw.startswith("error:") for r in failed)
+    assert len(failed) == 8 and all(r.raw.startswith("error:") for r in failed)
     assert all(r.rubric_hash == rows[0].rubric_hash for r in rows)
 
     healthy = StubJudge()
@@ -521,12 +517,9 @@ def test_generations_ask_for_the_token_log_and_read_it_back(tmp_path: Path) -> N
     files = rs.arm_card("qrng", "stub_free")
     stored = b"".join(iter_frames(files.tier0_frames)).decode("utf-8")
     assert stored and "null" not in stored
-    # The records are written in frames, and no plain file beside them.
-    assert not files.tier0_jsonl.exists()
     assert {r["token_index"] for r in logged if r.get("top_entries")} == {0}
-    # the other arm had no file: its records come from the API logprobs
-    unlogged = list(rs.iter_tier0_rows("prng_seed_7", "stub_free"))
-    assert unlogged and all("u" not in r for r in unlogged)
+    # the other arm had no file: it has no token records, none made up from the API
+    assert list(rs.iter_tier0_rows("prng_seed_7", "stub_free")) == []
     assert rs.taints() == []
 
 
@@ -614,19 +607,3 @@ def test_a_progress_write_keeps_what_another_writer_put_in_run_json(tmp_path: Pa
     stored = rs.read_run()
     assert stored.prereg_stale is True
     assert stored.progress.by_arm["qrng"].by_card["stub_free"].total == 4
-
-
-def test_without_a_log_directory_no_request_asks_for_a_log(tmp_path: Path) -> None:
-    seen: list[dict[str, object]] = []
-
-    def record(body: dict[str, object]) -> None:
-        xargs = body["vllm_xargs"]
-        assert isinstance(xargs, dict)
-        seen.append(xargs)
-
-    _orchestrator(
-        _run_store(tmp_path), StubEngine(on_request=record), max_inflight=1
-    ).run_generation()
-    assert seen and not any("qr_token_log" in x for x in seen)
-    # the reply's id is sent all the same (spec 6.1)
-    assert all(isinstance(x["qr_request_id"], str) for x in seen)

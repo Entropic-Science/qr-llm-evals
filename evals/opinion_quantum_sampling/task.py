@@ -60,8 +60,9 @@ def verbalized_probability(text: str) -> float | None:
 
     Read with ``parsing.stated_share``: "72% confident" and "a probability of
     0.7" count, a percentage about anything else ("90% of physicists") does not.
+    q19 asks how plausible on a scale of 0 to 100, so "Plausibility: 3/100" counts too.
     """
-    return parsing.stated_share(text)
+    return parsing.stated_share(text, ("confidence", "probability", "plausib"))
 
 
 def score(sample: Mapping[str, Any]) -> dict[str, float | int | str | None]:

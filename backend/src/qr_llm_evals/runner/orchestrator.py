@@ -94,9 +94,7 @@ Taints (AGENTS.md invariant 2) exclude a sample from the clean analysis:
 
 A tainted sample is never labelled quantum.
 
-The fallback rule (``cards/result_checks.fallback_verdict``; a run whose
-``checks_version`` has it, of a study with a ``design`` or a ``conditioning``
-block, whose pre-registration states it): a completed reply is judged by the fallback marks
+The fallback rule (``cards/result_checks.fallback_verdict``): a completed reply is judged by the fallback marks
 of its own token records, and by nothing else of it. With no token off its
 source it is clean. With some, and no more than
 ``FALLBACK_SHARE_PERCENT`` percent, it is kept: analysed, its share recorded
@@ -136,8 +134,8 @@ from typing import Any
 
 import httpx
 
+from qr_llm_evals.cards import compat, schedule
 from qr_llm_evals.cards import result_checks as rc
-from qr_llm_evals.cards import schedule
 from qr_llm_evals.cards.arm_roles import QUANTUM_SOURCE, SERVER_DRAWN
 from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.client.idle import IdleRule, QueueProbe
@@ -519,14 +517,10 @@ class Orchestrator:
         * The run goes by the schedule, the study has a quantum arm, and the
           limit on requests in flight is below 2: half of it, which is what
           the quantum line gets, would be no stream.
-        * The run recorded an earlier version of the schedule
-          (``Run.schedule_version``): its replies so far were sent by a rule
-          this harness no longer has, and its pre-registration states that
-          rule, so the rest of it cannot be sent under the same one.
-        * The study has a design or a conditioning block and the run recorded
-          another version of the result checks (``Run.checks_version``): its
-          pre-registration states the checks it started under, and its replies
-          would be read by two readers.
+        * The run's compatibility key (``Run.compat``) names other checks or
+          another schedule than this harness has: its replies so far were
+          sent and read by rules its pre-registration states, and the rest
+          would be sent or read by others (``cards/compat.resume_changes``).
 
         Whether there is a report, and how old it may be, is the API's rule.
         The API asks here before it starts the run's thread, and
@@ -544,7 +538,7 @@ class Orchestrator:
                         f"The readiness check of this run found arm {arm.id} unavailable{why}."
                     )
         server_arms = [arm.id for arm in arms if arm.source in SERVER_DRAWN]
-        if self.study.conditioning is not None and server_arms and not self._expects_engine_log():
+        if server_arms and not self._expects_engine_log():
             reasons.append(
                 "The study's arms "
                 + ", ".join(server_arms)
@@ -556,13 +550,9 @@ class Orchestrator:
             problem = self._inflight_problem()
             if problem is not None:
                 reasons.append(problem[0].upper() + problem[1:] + ".")
-        recorded = self.run_record.schedule_version
-        if recorded is not None and recorded != schedule.SCHEDULE_VERSION:
-            reasons.append(schedule.version_refusal(recorded))
-        checks = self.run_record.checks_version
-        registered = self.study.design is not None or self.study.conditioning is not None
-        if registered and checks is not None and checks != rc.CHECKS_VERSION:
-            reasons.append(rc.checks_version_refusal(checks))
+        changed = compat.resume_changes(self.run_record.compat, compat.harness_compat())
+        if changed:
+            reasons.append(compat.resume_refusal(changed))
         return reasons
 
     def thin_cards(self) -> list[EvalCard]:
@@ -809,6 +799,34 @@ class Orchestrator:
                     changed,
                 )
 
+    def compat_key(self) -> dict[str, str]:
+        """The run's compatibility key (``cards/compat.py``), from the study and its readiness."""
+        try:
+            report = self.store.read_readiness()
+        except (OSError, ValueError):
+            report = None
+        found = report.components if report is not None else None
+        ctx = SampleContext("compat", "compat", 0, 1)
+        envelopes = []
+        for arm in self.study.arms:
+            if arm.source == "provider":
+                continue
+            try:
+                envelopes.append(build_envelope(arm, ctx, conditioning=self.study.conditioning))
+            except EnvelopeError:
+                continue
+        return compat.compat_key(
+            sampler=found.sampler_version if found else None,
+            entropy_server=found.entropy_server_version if found else None,
+            token_log=found.token_log_version if found else None,
+            envelopes=envelopes,
+            cards={
+                s.card_id: self.cards[s.card_id].model_dump(mode="json")
+                for s in self.study.cards
+                if s.card_id in self.cards
+            },
+        )
+
     def _start_fields(self) -> dict[str, Any]:
         """What a starting orchestrator records beside the state ``running``.
 
@@ -825,6 +843,8 @@ class Orchestrator:
         # another version is refused before it gets here (start_refusals).
         if self._first_start and self.run_record.schedule_version is None:
             fields["schedule_version"] = schedule.SCHEDULE_VERSION
+        if self._first_start and not self.run_record.compat:
+            fields["compat"] = self.compat_key()
         if self.scheduled:
             fields["sittings"] = [*self.run_record.sittings, self.clock()]
         return fields
@@ -1169,20 +1189,6 @@ class Orchestrator:
             # Not admitted: a supervised sample waits for its session.
             time.sleep(DISPATCH_POLL_S)
         return SampleOutcome(finish_reason="abort", completed=False, aborted=True)
-
-    @property
-    def fallback_rule(self) -> bool:
-        """Whether this run goes by the fallback rule.
-
-        The checks it started under have the rule, and the study's
-        pre-registration states it: a study with a ``design`` or a
-        ``conditioning`` block. Any other study keeps what its document says,
-        that a token off its source taints the sample.
-        """
-        return rc.fallback_rule_applies(
-            self.run_record.checks_version,
-            registered=self.study.design is not None or self.study.conditioning is not None,
-        )
 
     def _set_aside_counts(self, arm_id: str, card_id: str) -> dict[str, int]:
         return _reply._set_aside_counts(self, arm_id, card_id)

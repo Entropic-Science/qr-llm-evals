@@ -280,7 +280,7 @@ def study() -> StudyConfig:
                 },
             ],
             "cards": [{"card_id": JUDGED}, {"card_id": PLAIN}],
-            "judge": {"model": "claude-sonnet-4"},
+            "judge": {"model": "claude-sonnet-4-6"},
             "narrative_model": model,
             "expectations": "None.",
         }

@@ -502,7 +502,7 @@ describe("toStudyYaml: the token limit of an eval", () => {
   });
 
   it("writes a study that sets none, or took its limit back, as the file it was before", () => {
-    // The template sets the measured limits (AUDIT-2 A2-020); taken back, it is a study that sets none.
+    // Every limit taken back: a study that sets none.
     const bare = template.cards.reduce((config, selection) => setCardMaxTokens(config, selection.card_id, null), template);
     const before = toStudyYaml(bare);
     expect(before).not.toMatch(/^ {6}max_tokens:/m);

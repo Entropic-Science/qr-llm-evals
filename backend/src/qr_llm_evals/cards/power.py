@@ -165,13 +165,11 @@ def sd_bound(
     values per prompt.
 
     ``control_told_cells`` says how many of a seeded run's told cells are
-    independent. In a study with a ``conditioning`` block the told cell is
-    part of a control's seed (``models.envelope.request_seed``), so each told
-    cell is a draw of its own and the caller passes ``told_cells``: the two
-    sides are then alike, ``(range / 2) * sqrt(1 / (k * told * q) + 1 / (k *
-    told * c))``. In a study without the block the told cells of a seeded run
-    share one seed for each prompt and repetition and in the worst case repeat
-    one another, so they count as one value, which is the default.
+    independent. The told cell is part of a control's seed
+    (``models.envelope.request_seed``), so each told cell is a draw of its own
+    and the caller passes ``told_cells``: the two sides are then alike,
+    ``(range / 2) * sqrt(1 / (k * told * q) + 1 / (k * told * c))``. Without
+    the argument the told cells of the control count as one value.
     """
     if level == "token_stream":
         raise ValueError("a test on the pooled token stream has no per-prompt variance bound")

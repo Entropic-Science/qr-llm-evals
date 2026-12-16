@@ -97,14 +97,6 @@ describe("config edits", () => {
     expect(toggleCard(without, PROBE.card_id).cards.at(-1)).toEqual({ card_id: PROBE.card_id });
   });
 
-  it("selects an eval whose own token limit proved too low with the measured limit as the study's own", () => {
-    // The cards of these two evals are held by the archived Study 1, so the measured limit is not on them.
-    const none = { ...studyTemplate(), cards: [] };
-    expect(toggleCard(none, "altered_state_meq").cards).toEqual([{ card_id: "altered_state_meq", overrides: { max_tokens: 2500 } }]);
-    expect(toggleCard(none, "creative_diversity").cards).toEqual([{ card_id: "creative_diversity", overrides: { max_tokens: 900 } }]);
-    expect(toggleCard(none, "eq_bench").cards).toEqual([{ card_id: "eq_bench" }]);
-  });
-
   it("add and remove a deciding outcome, taking its margin with it, up to the limit", () => {
     const config = studyTemplate();
     const added = setMargin(toggleConfirmatory(config, MEQ), MEQ, 0.05);
@@ -131,7 +123,6 @@ describe("config edits", () => {
 
 describe("declaring a design and taking it back", () => {
   it("gives back the study byte for byte: Study 1 on the built-in plan, declared and returned, is the file it was", () => {
-    // packages/contracts/fixtures/study1.json is the study whose hash, plan and pre-registration are pinned.
     const base = legacy();
     const declared = declareDesign(base, cards);
     expect(declared.design).toEqual(recommendDesign(base, cards));
@@ -145,13 +136,15 @@ describe("declaring a design and taking it back", () => {
     expect(toStudyYaml(back)).toBe(toStudyYaml(base));
     expect(JSON.stringify(parseStudyConfig(back))).toBe(JSON.stringify(base));
     // The one-click fix of the problem row is the same edit, and comes back the same way.
-    const fix = problems(base, cards).find((problem) => problem.code === "design.legacy_plan")!.fix!;
+    const fix = problems(base, cards).find((problem) => problem.code === "design.estimates_only")!.fix!;
     expect(fix.apply(base, cards)).toEqual(declared);
     expect(studySnapshot(removeDesign(fix.apply(base, cards)))).toBe(studySnapshot(studyOneJson));
   });
 
   it("leaves the repetitions to the researcher: the chip says the probe needs k = 24, and its button sets exactly that", () => {
-    const base = legacy();
+    // One control seed: the probe's 30 prompts need k = 24 (sd**2 = 1/(6k)).
+    const study1 = legacy();
+    const base = { ...study1, arms: study1.arms.filter((arm) => arm.id !== "prng_seed_7" && arm.id !== "prng_seed_42") };
     const own = (config: WizardStudyConfig) => overrides(config, PROBE.card_id)?.k ?? cards.find((card) => card.id === PROBE.card_id)!.k;
     const declared = declareDesign(base, cards);
     expect(own(declared)).toBe(20);

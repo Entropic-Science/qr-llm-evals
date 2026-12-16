@@ -13,11 +13,9 @@ else here:
   UTF-8 bytes. The prereg embeds this hash, and any later config diff flips
   ``prereg_stale`` on the run (spec §2.8). The vectors in
   ``backend/tests/test_schemas.py`` pin the byte layout.
-* **Legacy bytes.** A config without a ``design`` block is a study from before
-  the block existed and serializes without the key, so its hash, its study id
-  and its frozen ``study.json`` are what they always were
-  (``backend/tests/test_legacy_bytes.py``). A new optional field must follow the
-  same rule: ``None`` by default and omitted when ``None``.
+* **Every study is conditioned.** A study file without a ``conditioning``
+  block gets the default one (AES-128, discard 88). A study without a
+  ``design`` block runs through the same code and reports estimates only.
 
 Layer 0: this module imports nothing internal. ``EstimateAssumptions`` is
 therefore declared here as well as in :mod:`qr_llm_evals.cards.estimates`;
@@ -135,8 +133,7 @@ DEFAULT_CONDITIONING_KEY = "0" * 32
 DEFAULT_DISCARD_BITS = 88
 #: Bytes the amplifier draws per token in a study with a conditioning block that
 #: names no size: 5,120 blocks at the default discard, 81,920 raw bytes. The size
-#: measured on the box for 12 streams, half of them quantum (13 December 2026). A
-#: study without the block draws ``models/envelope.LEGACY_SAMPLE_COUNT``.
+#: measured on the box for 12 streams, half of them quantum (13 December 2026).
 STANDARD_DRAW_BYTES = 25_600
 #: The refusal texts every repo of the stack shares (spec 2.1).
 HALF_RULE_MESSAGE = (
@@ -616,9 +613,8 @@ class MarginDecl(EndpointRef):
 class StudyDesign(_Strict):
     """What the study claims and tests, declared by the researcher before launch.
 
-    Without this block the analysis plan is the built-in one: the Study 1 plan,
-    and in a study with a ``conditioning`` block that plan with all the quantum
-    arms of a comparison held against all its controls. With this block,
+    Without this block the study registers no hypothesis: every endpoint is
+    exploratory and reported as an estimate with its interval. With this block,
     the plan is projected from these declarations: the confirmatory endpoints,
     the significance level, whether the absence of an effect may be claimed, and
     the biased-sampler level that has to be detected for that claim to stand.
@@ -715,13 +711,16 @@ class StudyConfig(_Strict):
     cards: list[CardSelection] = Field(min_length=1)
     design: StudyDesign | None = Field(
         default=None,
-        description="Absent on studies from before the design block; never serialized as null.",
-    )
-    conditioning: Conditioning | None = Field(
-        default=None,
         description=(
-            "Entropy conditioning of the arms that draw from the entropy server. Absent "
-            "on studies from before the field (they ran on raw bytes); never serialized as null."
+            "The registered hypotheses. A study without one reports estimates only; "
+            "never serialized as null."
+        ),
+    )
+    conditioning: Conditioning = Field(
+        default_factory=Conditioning,
+        description=(
+            "Entropy conditioning of the arms that draw from the entropy server. A study "
+            "file without the block gets the default (AES-128, 88 bits discarded)."
         ),
     )
     decision: StudyDecision | None = Field(
@@ -772,12 +771,7 @@ class StudyConfig(_Strict):
         return self
 
     def _judge_problems(self) -> list[str]:
-        """A study with a design or a conditioning block names a judge model that cannot move.
-
-        A study without either block is from before the rule and keeps what it names.
-        """
-        if self.design is None and self.conditioning is None:
-            return []
+        """A study names a judge model that cannot move."""
         if judge_model_pinned(self.judge.model):
             return []
         return [
@@ -791,12 +785,9 @@ class StudyConfig(_Strict):
         """The arms that draw raw bytes from the entropy server in a study with the block.
 
         Every server-drawn arm of a raw study, and the ``entropy: raw`` arms of
-        an ``aes128`` study. A study without the block has none: its arms run
-        against the ideal byte as they always did and send no reference key.
+        an ``aes128`` study.
         """
         conditioning = self.conditioning
-        if conditioning is None:
-            return []
         return [
             a
             for a in self.arms
@@ -807,15 +798,13 @@ class StudyConfig(_Strict):
     def _conditioning_problems(self) -> list[str]:
         conditioning = self.conditioning
         problems: list[str] = []
-        if conditioning is None or conditioning.mode == "raw":
+        if conditioning.mode == "raw":
             for arm in self.arms:
                 if arm.entropy is not None:
                     problems.append(
                         f"arm {arm.id!r}: entropy 'raw' needs a conditioning block with mode "
                         "'aes128' (every server-drawn arm of this study is raw already)"
                     )
-        if conditioning is None:
-            return problems
         raw = self.raw_arms()
         if not raw:
             for key in ("reference", "window_draws", "fingerprints", "card"):
@@ -877,7 +866,7 @@ class StudyConfig(_Strict):
 
         def path(arm: Arm) -> str:
             # ``cards/arm_roles.path_of`` for a server-drawn arm; models may not import cards.
-            if conditioning is None or conditioning.mode == "raw" or arm.entropy == "raw":
+            if conditioning.mode == "raw" or arm.entropy == "raw":
                 return "raw"
             return "conditioned"
 

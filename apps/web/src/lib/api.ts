@@ -6,13 +6,21 @@ import type {
   RunControlRequest, RunControlResponse, RunKeysRequest, RunKeysResponse, RunView,
   SessionControlRequest, SessionControlResponse, SessionJoinRequest, SessionJoinResponse,
   Questionnaire, SessionPresenceRequest, SessionPresenceResponse, SessionQuestionnaireRequest, SessionView,
-  StudyConfig, CardItemsResponse, HealthSummary, MyRunsResponse, WithdrawRequest, WithdrawResponse,
+  StudyConfig, CardItemsResponse, CompatView, HealthSummary, MyRunsResponse, WithdrawRequest, WithdrawResponse,
   ApprovalDecision, ApprovalRequest, ApprovalView, ApprovalsResponse,
 } from "@qr-evals/contracts";
 import { CardItemsResponseSchema, HealthSummarySchema } from "@qr-evals/contracts";
 import type { RunAuth } from "./host-token";
 
-export const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, "") ?? "https://evals-api.entropic.science";
+/**
+ * Where the API is. VITE_API_BASE wins; otherwise a dev server sends /api to its own origin, which Vite
+ * proxies to the local backend (vite.config.ts), and only a production build defaults to the public API.
+ */
+export function apiBase(env: { VITE_API_BASE?: string; DEV?: boolean }): string {
+  if (env.VITE_API_BASE) return env.VITE_API_BASE.replace(/\/$/, "");
+  return env.DEV ? "" : "https://evals-api.entropic.science";
+}
+export const API_BASE = apiBase(import.meta.env as { VITE_API_BASE?: string; DEV?: boolean });
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string | null, readonly type?: string | null, readonly param?: string | null) { super(message); this.name = "ApiError"; }
 }
@@ -71,6 +79,8 @@ export const api = {
   launch: (body: LaunchRequest, bearer: string) => apiFetch<LaunchResponse, LaunchRequest>("/api/runs", { body, auth: { bearer } }),
   /** The run record. With the proofs this browser holds, `can_control` says whether it may act on the run. */
   run: (runId: string, auth: RunAuth = {}) => apiFetch<RunView>(`/api/runs/${encodeURIComponent(runId)}`, { auth }),
+  /** Whether the data of two runs are comparable: the keys of their `compat` that differ. */
+  runCompat: (runId: string, other: string) => apiFetch<CompatView>(`/api/runs/${encodeURIComponent(runId)}/compat?with=${encodeURIComponent(other)}`),
   /** What a run folder holds per arm and eval, its stops by a check and the cautions. The answer is checked against its contract. */
   health: async (runId: string, signal?: AbortSignal): Promise<HealthSummary> => {
     const parsed = HealthSummarySchema.safeParse(await apiFetch<unknown>(`/api/runs/${encodeURIComponent(runId)}/health`, signal ? { signal } : {}));

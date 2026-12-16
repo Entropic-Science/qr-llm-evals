@@ -85,7 +85,7 @@ def test_every_stop_rule_has_the_scope_and_resume_behaviour_the_design_gives_it(
 
 def test_the_thresholds_are_the_ones_the_design_states() -> None:
     """Changing one of these changes what is flagged or stopped: raise CHECKS_VERSION with it."""
-    assert rc.CHECKS_VERSION == 7
+    assert rc.CHECKS_VERSION == 8
     assert rc.JUDGE_READER_VERSION == rc.CHECKS_VERSION
     assert (rc.REPETITION_MAX_UNIT, rc.REPETITION_MIN_COPIES, rc.REPETITION_MIN_CHARS) == (
         200,
@@ -491,7 +491,7 @@ def test_unparsed_reads_what_the_cards_really_write() -> None:
         "I cannot say with confidence.",
         {"prompt_id": "p", "query_id": "consciousness"},
     )
-    assert row["parse_status"] == "unparseable"
+    assert row["parse_status"] == "parsed"  # it reads no answer (checks version 8)
     assert rc.unparsed("self_referential_probe", row) is None
     row = _score("opinion_quantum_sampling", "")
     assert row["parse_status"] == "unparseable"

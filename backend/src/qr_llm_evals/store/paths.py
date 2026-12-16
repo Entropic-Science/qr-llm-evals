@@ -13,8 +13,7 @@
             ├── flags.jsonl                    what the result checks flagged; never an exclusion
             ├── run-order.json                 designed studies: the full runs before this one
             ├── arms/<arm_id>/cards/<card_id>/{generations.jsonl, tier0.jsonl.zst, judge/, scores/, inspect/}
-            │       │   tier0.jsonl.zst: the token records, JSON lines in zstd frames (store/frames.py);
-            │       │   a run made before December 2026 has a plain tier0.jsonl instead, or both
+            │       │   tier0.jsonl.zst: the token records, JSON lines in zstd frames (store/frames.py)
             │       └── set_aside/{generations.jsonl, tier0.jsonl.zst}   replies the fallback rule set
             │           aside; kept, and read by no analysis except the report that counts them
             ├── sessions/<session_id>.json · questionnaires.jsonl · observers.jsonl
@@ -36,11 +35,8 @@ INDEX_DB_NAME = "index.sqlite"
 STUDIES_DIR = "studies"
 QUARANTINE_DIR = "_quarantine"
 CACHE_DIR = "_cache"
-#: The token records of an arm's eval: JSON lines in zstd frames (``store/frames.py``),
-#: and the plain file of a run made before the frames. A reader looks for both.
+#: The token records of an arm's eval: JSON lines in zstd frames (``store/frames.py``).
 TOKEN_FRAMES_NAME = "tier0.jsonl.zst"  # nosec B105 - a file name
-TOKEN_ROWS_NAME = "tier0.jsonl"  # nosec B105 - a file name
-TOKEN_FILE_NAMES = (TOKEN_ROWS_NAME, TOKEN_FRAMES_NAME)
 #: Under an arm and card folder: the replies the fallback rule set aside.
 SET_ASIDE_DIR = FALLBACK_SET_ASIDE_DIR
 
@@ -68,11 +64,6 @@ class ArmCardDir:
     def tier0_frames(self) -> Path:
         """The token records: JSON lines in zstd frames (``store/frames.py``). Written here."""
         return self.path / TOKEN_FRAMES_NAME
-
-    @property
-    def tier0_jsonl(self) -> Path:
-        """The plain token records of a run made before the frames. Read, never written."""
-        return self.path / TOKEN_ROWS_NAME
 
     @property
     def set_aside_dir(self) -> Path:

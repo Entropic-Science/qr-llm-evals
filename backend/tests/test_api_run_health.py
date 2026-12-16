@@ -79,7 +79,7 @@ def _study() -> StudyConfig:
                 },
             ],
             "cards": [{"card_id": CARD}],
-            "judge": {"model": "claude-sonnet-4"},
+            "judge": {"model": "claude-sonnet-4-6"},
             "narrative_model": model,
             "expectations": "None.",
         }
@@ -277,6 +277,30 @@ async def test_health_of_an_unknown_run_is_a_404(service: Service) -> None:
         missing = await client.get("/api/runs/run_absent/health")
     assert missing.status_code == 404
     assert missing.json()["error"]["param"] == "run_id"
+
+
+async def test_run_compat_route(service: Service) -> None:
+    """``GET /runs/{id}/compat?with=``: as open as the run; the keys that differ, sorted."""
+    key = {"checks": "7", "schedule": "2", "card:stub_free": "abc"}
+    service.rs.update_run(lambda run: run.model_copy(update={"compat": key}))
+    service.store.create_run(
+        service.rs.read_run().model_copy(
+            update={"run_id": "run2", "compat": {**key, "card:stub_free": "def", "checks": "8"}}
+        )
+    )
+    async with service.client() as client:
+        differ = await client.get("/api/runs/run1/compat", params={"with": "run2"})
+        same = await client.get("/api/runs/run1/compat", params={"with": "run1"})
+        missing = await client.get("/api/runs/run1/compat", params={"with": "run_absent"})
+    assert differ.status_code == same.status_code == 200, differ.text
+    assert differ.json() == {
+        "run_id": "run1",
+        "other_run_id": "run2",
+        "comparable": False,
+        "differing": ["card:stub_free", "checks"],
+    }
+    assert same.json()["comparable"] is True and same.json()["differing"] == []
+    assert missing.status_code == 404
 
 
 async def test_a_run_made_before_result_checks_says_so(tmp_path: Path) -> None:

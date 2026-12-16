@@ -120,6 +120,7 @@ class World:
                     "owner_id": self.user.user_id,
                     "host_token_hash": h.H,
                     "config_hash": h.config_hash(self.config),
+                    "tier0_source": "engine_log",
                     **fields,
                 }
             )

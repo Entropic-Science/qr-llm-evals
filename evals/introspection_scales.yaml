@@ -21,7 +21,7 @@ k: 20
 k_bounds:
 - 10
 - 30
-max_tokens: 32
+max_tokens: 128  # was 32; ten items ask for a rating and a one-sentence reason, which 32 tokens cut
 est_tokens_per_sample: 10
 est_gen_tokens_per_arm: 20000
 sensitivity: low

@@ -20,7 +20,7 @@ import pytest
 
 from qr_llm_evals.config import load_settings
 from qr_llm_evals.models.envelope import EQUIVALENCE_KEYS
-from qr_llm_evals.models.schema import Arm, StudyConfig, config_hash
+from qr_llm_evals.models.schema import Arm, Conditioning, StudyConfig, config_hash
 from qr_llm_evals.readiness import (
     EngineProbe,
     EquivalenceError,
@@ -161,16 +161,16 @@ def test_the_entropy_servers_last_refusal_is_quoted_from_wherever_the_sampler_ne
 # ── happy path: the Study 1 arms on a fully capable engine ───────────────────
 
 
-def test_a_resampled_control_arm_is_probed_and_accepted() -> None:
+def test_a_resampled_control_arm_is_probed_and_accepted(tmp_path: Path) -> None:
     pool = {"id": "pool", "model": "qr-llm", "sampling": "creative", "source": "prng_resample"}
-    engine = StubEngine(n_tokens=8)
-    report = _run(_study([QRNG, SEED7, pool]), engine)
+    engine = StubEngine(n_tokens=8, token_log_dir=tmp_path)
+    report = _run(_study([QRNG, SEED7, pool]), engine, _config(token_log_dir=str(tmp_path)))
     assert set(report.arms) == {"qrng", "prng_seed_7", "pool"}
     assert report.arms["pool"].available
     sent = report.arms["pool"].resolved_qr_args
     assert sent["qr_entropy_source_type"] == "qbert_prng_resample"
-    assert sent["qr_conditioning_mode"] == "raw"
-    assert sent["qr_sample_count"] == 10_000
+    assert sent["qr_conditioning_mode"] == "aes128"
+    assert sent["qr_sample_count"] == 25_600
     assert sent["qr_signal_amplifier_type"] == "zscore_mean"
     assert "qr_seed" not in sent
     assert report.equivalence_ok
@@ -197,7 +197,10 @@ def test_study1_report_all_green(tmp_path: Path) -> None:
     assert report.epsilon_supported  # stub allowlists the per-request qr_population_mean
     assert report.measured_tps is None  # throughput probe is opt-in
     # With the token log there, the quantum arm's rows are read: a card served them.
-    assert [(c.name, c.arm_id, c.ok) for c in report.checks] == [("quantum_card", "qrng", True)]
+    assert [(c.name, c.arm_id, c.ok) for c in report.checks] == [
+        ("quantum_card", "qrng", True),
+        ("conditioning_applied", "qrng", True),
+    ]
 
     refs = _refs(engine)
     assert all(r.startswith(REQUEST_ID_PREFIX + "/") for r in refs)
@@ -215,7 +218,12 @@ def test_study1_report_all_green(tmp_path: Path) -> None:
 def test_probe_bodies_are_harness_owned() -> None:
     """Probe bodies come from build_request_body: logprobs on, thinking off, envelope pinned."""
     engine = StubEngine()
-    probe = EngineProbe(OpenAIClientFor(engine), {"qr-llm": _study1().models[0]}, priority=3)
+    probe = EngineProbe(
+        OpenAIClientFor(engine),
+        {"qr-llm": _study1().models[0]},
+        priority=3,
+        conditioning=Conditioning(),
+    )
     arm = _study1().arms[1]
     body = probe.body(arm, probe_context("x"), request_id="readiness/x")
     assert body["logprobs"] is True and body["top_logprobs"] == 20
@@ -243,8 +251,8 @@ def OpenAIClientFor(engine: StubEngine) -> Any:  # noqa: N802 - test helper read
 
 
 def test_rejected_envelope_marks_arm_unavailable() -> None:
-    """An engine without qr_top_p support answers 400 to the creative arm only."""
-    allowed = frozenset(ALLOWED_QR_KEYS - {"qr_top_p"})
+    """An engine that refuses a key of the envelope answers 400 to every arm that sends it."""
+    allowed = frozenset(ALLOWED_QR_KEYS - {"qr_population_std"})
     engine = StubEngine(allowed_qr_keys=allowed)
     study = _study(
         [
@@ -267,8 +275,10 @@ def test_rejected_envelope_marks_arm_unavailable() -> None:
     for arm_id in ("qrng", "prng_seed_7"):
         entry = report.arms[arm_id]
         assert not entry.available
-        assert entry.reason is not None and "400" in entry.reason and "qr_top_p" in entry.reason
-        assert entry.resolved_qr_args["qr_top_p"] == 0.95  # what was *sent* is still recorded
+        assert entry.reason is not None and "400" in entry.reason
+        assert "qr_population_std" in entry.reason
+        # what was *sent* is still recorded
+        assert entry.resolved_qr_args["qr_population_std"] == 73.90027063549903
     assert report.equivalence_ok  # envelopes were equivalent; the engine just refused them
     assert report.determinism_tier == "none"
     assert report.tier0_source == "api_logprobs"
@@ -489,7 +499,9 @@ def test_synthetic_probe_arms_when_study_lacks_seeded_or_qrng_arm() -> None:
 
 def test_measure_determinism_without_seeded_arm() -> None:
     engine = StubEngine()
-    probe = EngineProbe(OpenAIClientFor(engine), {"qr-llm": _study1().models[0]})
+    probe = EngineProbe(
+        OpenAIClientFor(engine), {"qr-llm": _study1().models[0]}, conditioning=Conditioning()
+    )
     outcome = measure_determinism(probe, None, None)
     assert outcome.tier == "none" and outcome.solo_identical is None
     assert engine.requests == []
@@ -502,7 +514,8 @@ def test_tier0_source_degraded_when_token_log_refused() -> None:
     engine = StubEngine(n_tokens=8, allowed_qr_keys=frozenset(ALLOWED_QR_KEYS - {"qr_token_log"}))
     report = _run(_study1(), engine, _config(token_log_dir="/nonexistent"))
     assert report.tier0_source == "api_logprobs"
-    assert report.arms["qrng"].available  # the refusal only affects the capability probe
+    # Without the log nothing says what served the quantum arm's draws.
+    assert not report.arms["qrng"].available
 
 
 def test_tier0_source_degraded_when_log_dir_unset_or_file_missing(tmp_path: Path) -> None:
@@ -546,9 +559,12 @@ def test_epsilon_arm_unavailable_when_the_bend_is_refused() -> None:
     eps = report.arms["prng_eps"]
     assert not eps.available
     assert eps.reason is not None and "qr_population_mean" in eps.reason
-    assert eps.resolved_qr_args["qr_population_mean"] == pytest.approx(127.5 - 0.01 * 0.7361215932)
+    # ε standard errors of the byte mean: sqrt((256^2 - 1) / 12) / sqrt(25,600).
+    assert eps.resolved_qr_args["qr_population_mean"] == pytest.approx(
+        127.5 - 0.01 * 73.90027063549903 / 160
+    )
     assert report.equivalence_ok  # ε is an allowed difference
-    assert report.arms["qrng"].available and report.arms["prng_seed_7"].available
+    assert report.arms["prng_seed_7"].available
 
 
 def test_epsilon_arm_available_when_dep2_present() -> None:
@@ -582,7 +598,9 @@ def test_throughput_probe_opt_in() -> None:
 def test_measure_throughput_none_when_nothing_generated() -> None:
     engine = StubEngine()
     engine.on_request = lambda body: engine.fail_refs.add(body["request_id"])
-    probe = EngineProbe(OpenAIClientFor(engine), {"qr-llm": _study1().models[0]})
+    probe = EngineProbe(
+        OpenAIClientFor(engine), {"qr-llm": _study1().models[0]}, conditioning=Conditioning()
+    )
     result = measure_throughput(probe, _study1().arms[0], streams=2, max_tokens=4)
     assert result.accepted == 0 and result.tps is None
 
@@ -683,7 +701,9 @@ def test_probe_ids_are_unique_without_changing_sampling_context() -> None:
     engine = StubEngine()
     study = _study1()
     for _ in range(2):
-        probe = EngineProbe(OpenAIClientFor(engine), {"qr-llm": study.models[0]})
+        probe = EngineProbe(
+            OpenAIClientFor(engine), {"qr-llm": study.models[0]}, conditioning=Conditioning()
+        )
         for _ in range(2):
             result = probe.generate(
                 study.arms[1], probe_context("replay"), request_id="readiness/repeated"
@@ -710,7 +730,9 @@ def test_incomplete_probe_is_not_replay_evidence(finish_reason: str | None) -> N
         def generate(self, body: Any) -> Completion:
             return Completion(text="partial", finish_reason=finish_reason)
 
-    probe = EngineProbe(IncompleteClient(), {"qr-llm": _study1().models[0]})  # type: ignore[arg-type]
+    probe = EngineProbe(
+        IncompleteClient(), {"qr-llm": _study1().models[0]}, conditioning=Conditioning()
+    )  # type: ignore[arg-type]
     result = probe.generate(_study1().arms[1], probe_context("x"), request_id="readiness/x")
     assert not result.accepted
     assert not replays_identical([result] * 5)

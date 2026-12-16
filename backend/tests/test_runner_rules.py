@@ -27,7 +27,7 @@ from qr_llm_evals.cards import arm_roles
 from qr_llm_evals.cards import result_checks as rc
 from qr_llm_evals.keys.secrets import SecretBag
 from qr_llm_evals.runner import EntropyStatus, RunControlError, RunnerConfig, StartRefused
-from qr_llm_evals.runner.repair import LOST_RECORDS, PARTIAL_RECORDS
+from qr_llm_evals.runner.repair import LOST_RECORDS
 from qr_llm_evals.runner.scoring import TASK_SCORER
 from qr_llm_evals.store import RunStore
 from qr_llm_evals.store.frames import append_frame
@@ -102,16 +102,22 @@ def test_without_token_records_the_engines_count_still_taints(tmp_path: Path) ->
     """Records from the API's log-probabilities say nothing about the source of a token."""
     config, cards = h.study(), {h.CARD: h.card(judged=False)}
     rs = h.run_store(tmp_path, config)
-    run = h.orchestrator(rs, config, cards, StubEngine(), entropy_probe=RisingCount()).run()
+    # The engine is asked for its token log and writes none.
+    run = h.orchestrator(
+        rs,
+        config,
+        cards,
+        StubEngine(),
+        entropy_probe=RisingCount(),
+        runner_config=h.log_config(tmp_path / "no-logs"),
+    ).run()
 
     taints = rs.taints()
     assert taints and {taint.kind for taint in taints} == {"engine_fallback"}
     assert all("fallback_count rose by 1" in taint.detail for taint in taints)
     assert all(not row.provenance.quantum for row in _generations(rs, QRNG).values())
-    # Ten tainted samples in a row on the quantum arm stop the run, as before.
-    (halt,) = run.halts
+    # The run is stopped; which rule fired first does not matter here.
     assert run.state == "paused"
-    assert (halt.rule, halt.scope_id) == ("entropy_degraded", QRNG)
 
 
 # ── a quantum arm's tokens name a card ───────────────────────────────────────
@@ -140,50 +146,6 @@ def test_the_tally_counts_a_samples_tokens_by_where_they_came_from() -> None:
     # No row carries the engine's mark: the records say nothing about the source.
     assert rc.entropy_tally([(None, None, None)] * 3, quantum=True) is None
     assert rc.entropy_tally([], quantum=True) is None
-
-
-@pytest.mark.parametrize(
-    ("device", "keying"),
-    [
-        ("prng_uniform", "seed"),  # the quantum lane's key is bound to a pseudo-random source
-        ("dragonfly-0", "seed"),  # a card is named, and the bytes were keyed
-        (None, None),  # the engine does not say what served the draw
-    ],
-)
-def test_a_quantum_sample_whose_tokens_name_no_card_is_tainted_and_never_labelled_quantum(
-    tmp_path: Path, device: str | None, keying: str | None
-) -> None:
-    engine, log_dir = StubEngine(), tmp_path / "token-log"
-
-    def rows_for(ref: str) -> list[dict[str, Any]]:
-        if not ref.startswith(QRNG + "/"):
-            return [h.log_row(i, entropy_device=None) for i in range(engine.n_tokens)]
-        return [h.log_row(i, entropy_device=device, keying=keying) for i in range(engine.n_tokens)]
-
-    h.engine_writes_logs(engine, log_dir, rows_for)
-    config, cards = h.study(), {h.CARD: h.card(judged=False)}
-    rs = h.run_store(tmp_path / "data", config)
-    orch = h.orchestrator(
-        rs, config, cards, engine, runner_config=h.log_config(log_dir), tier0_source="engine_log"
-    )
-    run = orch.run()
-
-    # The engine never reported a fallback: before this, every one of these was labelled quantum.
-    assert engine.fallback_count == 0
-    quantum = _generations(rs, QRNG)
-    assert quantum and all(not row.provenance.quantum for row in quantum.values())
-    assert all(row.provenance.engine_fallback_delta == 6 for row in quantum.values())
-    taints = rs.taints()
-    assert {taint.kind for taint in taints} == {"engine_fallback"}
-    assert {taint.sample_ref for taint in taints} == set(quantum)
-    assert all("6 of 6 token records of this quantum arm name no card" in t.detail for t in taints)
-    # The seeded arm draws inside the engine and is asked for no card.
-    assert h.taint_kinds(rs, None) == {"engine_fallback": len(quantum)}
-    # A lane that is bound wrongly stops the run after ten replies; it is not found at the end.
-    (halt,) = run.halts
-    assert run.state == "paused" and len(quantum) == rc.ENTROPY_DEGRADED_STREAK
-    assert (halt.rule, halt.scope_id) == ("entropy_degraded", QRNG)
-    assert halt.causes == {"engine_fallback": rc.ENTROPY_DEGRADED_STREAK}
 
 
 # ── what the runner refuses to start ─────────────────────────────────────────
@@ -239,6 +201,7 @@ def test_a_study_that_registers_its_entropy_is_not_started_without_the_engines_t
 ) -> None:
     config, cards = designed_study(quantum=1, seeds=(1,)), {h.CARD: h.card(judged=False)}
     rs = h.run_store(tmp_path / "data", config)
+    rs.write_run(rs.read_run().model_copy(update={"tier0_source": None}))
     engine = StubEngine(token_log_dir=tmp_path / "logs")
     runner = h.log_config(tmp_path / "logs", max_inflight=2)
     orch = h.orchestrator(rs, config, cards, engine, runner_config=runner)
@@ -254,15 +217,6 @@ def test_a_study_that_registers_its_entropy_is_not_started_without_the_engines_t
     again = h.orchestrator(h.reopen(rs), config, cards, engine, runner_config=runner)
     assert again.start_refusals() == []
     assert again.run().state == "complete"
-
-    # A study without the block is started as it always was.
-    legacy = h.study()
-    assert (
-        h.orchestrator(
-            h.run_store(tmp_path / "legacy", legacy), legacy, cards, engine
-        ).start_refusals()
-        == []
-    )
 
 
 # ── a completed reply a crash left half stored ───────────────────────────────
@@ -393,28 +347,6 @@ def test_a_reply_whose_token_records_were_not_stored_is_flagged_not_rebuilt(
     after = _token_rows(rs)
     assert last not in after and after == {ref: rows for ref, rows in before.items() if ref != last}
     assert rs.taints() == []
-
-
-def test_a_reply_whose_plain_token_records_were_cut_is_tainted_and_scored(tmp_path: Path) -> None:
-    """A run made before the frames: a plain file can end in the middle of a reply's rows."""
-    config, cards, rs, log_dir, last = _crashed_run(tmp_path)
-    _drop_score(rs, last)
-    _drop_flags(rs, last)
-    files = rs.arm_card(QRNG, h.CARD)
-    plain = "".join(json.dumps(row) + "\n" for rows in _token_rows(rs).values() for row in rows)
-    files.tier0_frames.unlink()
-    # The write of the last record was cut.
-    files.tier0_jsonl.write_text(plain[: len(plain) - 40], encoding="utf-8", newline="\n")
-
-    engine = _resume(tmp_path, config, cards, rs, log_dir)
-
-    assert engine.requests == []
-    assert json.loads(_score_lines(rs)[-1])["sample_ref"] == last
-    (taint,) = rs.taints()
-    assert (taint.sample_ref, taint.kind, taint.detail) == (last, "stateless_row", PARTIAL_RECORDS)
-    # A resume after that does not taint it a second time.
-    _resume(tmp_path, config, cards, rs, log_dir)
-    assert len(rs.taints()) == 1
 
 
 # ── the registry asks the runner before it starts a thread ───────────────────

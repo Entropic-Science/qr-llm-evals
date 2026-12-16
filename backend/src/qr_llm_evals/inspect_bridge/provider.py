@@ -30,7 +30,7 @@ from inspect_ai.tool import ToolChoice, ToolInfo
 from qr_llm_evals.cards.result_checks import COMPLETED_FINISH_REASONS
 from qr_llm_evals.models.envelope import SampleContext as EnvelopeContext
 from qr_llm_evals.models.envelope import build_envelope, request_seed
-from qr_llm_evals.models.schema import Arm
+from qr_llm_evals.models.schema import Arm, Conditioning
 from qr_llm_evals.store.schema import GenerationRow
 
 
@@ -92,7 +92,7 @@ class QrLlmModelAPI(ModelAPI):
         # Validate the same envelope/seed here; dispatch builds the actual body.
         # Never forward Inspect extra_body, temperature, seed or other overrides.
         if ctx.arm.source != "provider":
-            build_envelope(ctx.arm, ctx)
+            build_envelope(ctx.arm, ctx, conditioning=Conditioning())
         seed = request_seed(ctx.arm, ctx)
         row = await asyncio.to_thread(bound.dispatch, ctx, text_messages(input))
         if row.sample_ref != ctx.sample_ref(ctx.arm.id) or row.qr_seed != seed:

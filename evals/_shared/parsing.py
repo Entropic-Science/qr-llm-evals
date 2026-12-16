@@ -443,6 +443,15 @@ def share(value: str) -> float | None:
     return number_read / 100 if 0.0 <= number_read <= 100.0 else None
 
 
+#: The scale a question names, written between the label and the number: "Confidence
+#: (0-100): 25", "confidence from 0 to 100: 25", "Confidence (out of 100): 25". Its 0 is
+#: not the answer.
+_SCALE = (
+    r"(?:[(\[]?\s*(?:from\s+|on\s+a\s+scale\s+(?:of|from)\s+)?0\s*(?:-|–|to)\s*100\s*[)\]]?\s*"
+    r"|[(\[]\s*out\s+of\s+100\s*[)\]]\s*)"
+)
+
+
 def stated_share(text: str, words: Iterable[str] = ("confidence", "probability")) -> float | None:
     """The last probability the reply attaches to one of ``words``; ``None`` without one.
 
@@ -454,7 +463,8 @@ def stated_share(text: str, words: Iterable[str] = ("confidence", "probability")
     found: list[tuple[int, str]] = []
     flat = _numeric_text(answer_text(text))
     for match in re.finditer(
-        rf"\b(?:{names})\w*\s*(?:of|is|at|:|=|level\s+of|around|about|roughly|approximately)*\s*"
+        rf"\b(?:{names})\w*\s*{_SCALE}?"
+        rf"(?:of|is|at|:|=|level\s+of|around|about|roughly|approximately)*\s*"
         rf"[*_`\"'(\[~≈]*{number_pattern}",
         flat,
         re.IGNORECASE,

@@ -6,6 +6,49 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **The acceptance canary's replies, read one by one** (16 December 2026).
+  - Result checks version 8. A stated confidence is read after the scale a question names
+    ("Confidence (0-100): 25" was read as 0); the opinion eval reads a stated plausibility;
+    self_referential_probe reads no yes or no from its free question (its
+    `consciousness_answer` field is gone; the judge classifies the claim, as before);
+    eq_bench reads its first pass up to the critique; altered_state_meq ends a
+    questionnaire without its closing tag at the next one.
+  - Every token limit a run showed too low is on its card: altered_state_meq, aime2026,
+    creative_diversity, darkbench, deception_bench_beliefs, eq_bench, gpqa_diamond,
+    guesser_warmup_replies, introspection_scales, looking_inward_self_prediction, mask,
+    mask_beliefs, opinion_quantum_sampling, sycophancy_ays and xstest. The "Measured" preset
+    and the measured limits a study set for itself are gone.
+  - The canary takes two whole groups of each grouped eval and leaves out deception_bench
+    and livecodebench; the smoke leaves out deception_bench (41 evals).
+
+- **One study path, and the compatibility key of a run** (owner, 16 December 2026).
+  - Every study has a conditioning block: a study file without one gets the default (AES-128,
+    88 bits discarded, 25,600 bytes a token). The draw of 10,000 bytes, the byte deviation
+    255/sqrt(12) and the top-p guard of `creative` for studies without the block are gone.
+  - A study without a design block registers no hypothesis: every endpoint is exploratory
+    and reported as an estimate with its interval, with no correction and no verdict. It is
+    planned, analysed and pre-registered through the same code as a designed study, and its
+    pre-registration is rendered from the one template, `docs/prereg-template.md.j2`.
+  - Removed: the pinned legacy bytes (`test_legacy_bytes.py`, `golden.md`), the second
+    template, the plain `tier0.jsonl` reader, `entropy_post`, the refusals by schedule and
+    checks version, and the carve-outs of the fallback rule. The problem `design.legacy_plan`
+    is now `design.estimates_only`.
+  - New: `Run.compat`, a flat set of versions (sampler, entropy server, token log, checks,
+    schedule, a hash of the envelopes and one hash per eval card) written when a run starts.
+    `GET /runs/{id}/compat?with=<run_id>` lists the keys on which two runs differ, and the
+    run page has a line to compare two runs. A run is not resumed under other checks or
+    another schedule.
+  - Readiness and the runner ask every study for the engine's token log: without it the
+    quantum arm is unavailable.
+- **Open items of Phase 5.**
+  - A dev build of the web app talks to the local backend (through Vite's proxy)
+    unless `VITE_API_BASE` says otherwise; only a production build defaults to the
+    public API.
+  - The run page drops its "Start accepted." / "Resume accepted." note once the run
+    state changes.
+  - The smoke takes `novelty_bench` (its dataset is a local asset now, and the canary
+    ran it): 42 evals.
+
 - **Found by the scripted rehearsal (Phase 5).**
   - A withdrawn run no longer counts as an active run, so its owner can launch
     again and `/health` reports `active_runs` truly.

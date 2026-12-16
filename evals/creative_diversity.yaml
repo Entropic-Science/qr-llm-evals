@@ -22,7 +22,7 @@ k: 10
 k_bounds:
 - 10
 - 20
-max_tokens: 700
+max_tokens: 900  # was 700; the canary of 12 Dec 2026: the longest reply took 558 of 700
 est_tokens_per_sample: 350
 est_gen_tokens_per_arm: 1050000
 sensitivity: high

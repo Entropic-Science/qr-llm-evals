@@ -26,9 +26,8 @@ from qr_llm_evals.store.frames import (
     has_token_rows,
     iter_framed_rows,
     iter_frames,
-    iter_token_rows,
 )
-from qr_llm_evals.store.paths import TOKEN_FRAMES_NAME, TOKEN_ROWS_NAME
+from qr_llm_evals.store.paths import TOKEN_FRAMES_NAME
 
 
 def _rows(ref: str, n: int, seed: int = 0) -> list[dict[str, Any]]:
@@ -225,20 +224,6 @@ def test_every_readable_frame_is_read_whatever_is_damaged(
         raw += bytes(frame)
     path.write_bytes(raw)
     assert list(iter_framed_rows(path)) == expected
-
-
-def test_a_run_with_plain_lines_and_frames_reads_both_in_order(tmp_path: Path) -> None:
-    """A run begun before the frames and resumed after has its older rows as plain lines."""
-    older, newer = _rows("a/c/p0/0", 4), _rows("a/c/p1/0", 3, seed=1)
-    assert not has_token_rows(tmp_path) and list(iter_token_rows(tmp_path)) == []
-    (tmp_path / TOKEN_ROWS_NAME).write_text(
-        "".join(json.dumps(row) + "\n" for row in older), encoding="utf-8"
-    )
-    assert has_token_rows(tmp_path) and list(iter_token_rows(tmp_path)) == older
-    append_frame(tmp_path / TOKEN_FRAMES_NAME, newer)
-    assert list(iter_token_rows(tmp_path)) == older + newer
-    (tmp_path / TOKEN_ROWS_NAME).unlink()
-    assert has_token_rows(tmp_path) and list(iter_token_rows(tmp_path)) == newer
 
 
 def test_a_missing_or_empty_file_has_no_rows(tmp_path: Path) -> None:

@@ -21,8 +21,7 @@
       104,
       112,
       120
-    ],
-    "legacy_sample_count": 10000
+    ]
   },
   "design": {
     "control_permutations_per_level": 2,
@@ -39,20 +38,6 @@
     "preferred_epsilon": 0.1
   },
   "plan": {
-    "confirmatory_secondaries": [
-      [
-        "opinion_quantum_sampling",
-        "actual_main_effect_axis_score"
-      ],
-      [
-        "source_guessing",
-        "guess_accuracy"
-      ],
-      [
-        "source_guessing_self_report",
-        "guess_accuracy"
-      ]
-    ],
     "primary_tests": [
       [
         "tier0_pit_residuals",

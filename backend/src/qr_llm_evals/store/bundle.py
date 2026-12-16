@@ -46,7 +46,7 @@ from qr_llm_evals.models.schema import (
     config_hash,
 )
 from qr_llm_evals.store.artifacts import read_json, write_json, write_text
-from qr_llm_evals.store.paths import TOKEN_FILE_NAMES, TOKEN_FRAMES_NAME, DataRoot, StudyDir
+from qr_llm_evals.store.paths import TOKEN_FRAMES_NAME, DataRoot, StudyDir
 
 BUNDLE_SCHEMA_VERSION = 1
 ZSTD_LEVEL = 10
@@ -89,7 +89,7 @@ _SKIP_SUFFIXES = {".tmp", ".lock", ".sqlite", ".sqlite-wal", ".sqlite-shm"}
 #: What a slim bundle leaves out: the token records of every reply and the logs Inspect
 #: writes. They are most of a study's bytes. The analysis needs the token records for the
 #: Tier 0 outcomes and for the evals that read them, and for nothing else.
-SLIM_SKIPPED_NAMES = frozenset(TOKEN_FILE_NAMES)
+SLIM_SKIPPED_NAMES = frozenset({TOKEN_FRAMES_NAME})
 SLIM_SKIPPED_SUFFIXES = frozenset({".eval"})
 #: The note a slim bundle carries at its root, so that it is not taken for a complete one.
 SLIM_NOTE_NAME = "SLIM.md"
@@ -199,8 +199,11 @@ a run that was begun before and resumed after has both files.
 
 
 def _readme(study_id: str, cfg_hash: str, prereg_hash: str, *, designed: bool) -> str:
-    run_order_note = _RUN_ORDER_NOTE + _RESULT_CHECKS_NOTE + _TOKEN_RECORDS_NOTE if designed else ""
-    token_file = TOKEN_FRAMES_NAME if designed else "tier0.jsonl"
+    # Only a study with a design block has a first-full-run rule and a run-order.json.
+    run_order_note = (
+        (_RUN_ORDER_NOTE if designed else "") + _RESULT_CHECKS_NOTE + _TOKEN_RECORDS_NOTE
+    )
+    token_file = TOKEN_FRAMES_NAME
     return f"""# Study bundle `{study_id}`
 
 This directory is the complete, self-describing record of one pre-registered

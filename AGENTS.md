@@ -30,10 +30,8 @@ studies/                    study templates (study1.yaml), the generated registr
                             and runbook live in its folder (studies/thesis_prompt_or_physics/: study.yaml, the full study's template, and the
                             generated smoke.yaml)
 config/                     providers.yaml, models.yaml, questionnaires.yaml
-docs/                       DESIGN, SETUP_GUIDE, API, ANALYSIS_PLAN, ACCEPTANCE, determinism, add-an-eval,
-                            evals (generated), and the two pre-registration templates:
-                            prereg-template.md.j2 (a study without a design block; frozen) and
-                            prereg-design-template.md.j2 (a study with one)
+docs/                       DESIGN, SETUP_GUIDE, API, ANALYSIS_PLAN, ACCEPTANCE, IMPROVEMENTS (planned), determinism, add-an-eval,
+                            evals (generated), and the pre-registration template prereg-template.md.j2
 infra/                      systemd units, env templates, ENV_REFERENCE.md, the nightly backup
                             (qr-llm-evals-backup.py: one file, standard library only, no import of the harness)
 scripts/                    check.py (the gate), export_schemas.py, gen_design_fixtures.py, gen_checks_fixture.py,
@@ -87,8 +85,8 @@ store/artifacts.py          iter_card_dirs and iter_completed_generations: the w
                             arms/<arm>/cards/<eval>/ that every reader of a whole run starts from
 ```
 
-A module over about 850 lines is split by job when the cut is a move of
-whole definitions. The cuts so far:
+Split a module by job when a job is separable and the cut is a move of whole
+definitions; size alone is a hint, not a rule. The cuts so far:
 
 ```
 runner/sample.py            what the orchestrator hands around for one reply: SampleJob, SampleOutcome,
@@ -138,8 +136,7 @@ cards/schedule.py           layer 0, standard library only: the schedule. schedu
                             and PSEUDO_RANDOM_LINE (every other arm), line_of, line_key (prompt order
                             across a line's arms), quantum_streams (limit // 2: at most half of the
                             requests in flight are quantum replies), line_streams, inflight_problem (a
-                            study with a quantum arm needs a limit of 2 or more), version_refusal (a
-                            run of version 1 is not resumed). A free stream takes the next sample of
+                            study with a quantum arm needs a limit of 2 or more). A free stream takes the next sample of
                             its own line only; no reply waits for the other line. The matched set is
                             the unit of the analysis only. The runner, readiness and the time report
                             use it
@@ -341,9 +338,8 @@ the bytes of a run and nearly all the memory of an analysis):
 ```
 store/frames.py             layer 1: the file of token records, tier0.jsonl.zst: JSON lines in zstd
                             frames, one frame for each append (a reply), each with a checksum, read
-                            whole or not at all. iter_token_rows reads the plain tier0.jsonl of a run
-                            made before December 2026 and then the frames. The two names are
-                            TOKEN_FILE_NAMES in store/paths.py
+                            whole or not at all (iter_token_rows). The name is TOKEN_FRAMES_NAME in
+                            store/paths.py
 tier0/table.py              layer 1, numpy only: TokenTable, the token records as one array for each
                             field (COLUMN_KINDS names every field of Tier0Record, and a test
                             compares the two). A slice shares its table's arrays
@@ -357,13 +353,12 @@ analysis/endpoints.py       _pooled gives the whole stream of an arm without a c
 A measurement on token records reads columns (`table.column(name)`,
 `table.present(name)`, `table.grouped()`). A loop over a table builds a record
 for each row and is for a handful of rows. The value and the order of the
-terms must be what a loop over the records gives, because the tables of a
-study without a `design` block are pinned byte for byte (invariant 9) and a
-float sum depends on the order of its terms: `backend/tests/test_token_table.py`
+terms must be what a loop over the records gives, because a float sum
+depends on the order of its terms: `backend/tests/test_token_table.py`
 holds every measurement to a reference written one record at a time, with
 exact equality. Whatever copies or leaves out token records by file name (the
 slim bundle, `scripts/pull-backup.sh --slim`, the append rule of
-`infra/qr-llm-evals-backup.py`) names both files.
+`infra/qr-llm-evals-backup.py`) names it.
 
 Nothing under `analysis/` reads a flag, a caution or a stop, and
 `backend/tests/test_docs_result_checks.py` fails if a module there starts to.
@@ -386,8 +381,9 @@ other. `write_run` is for a new run. A field of the run belongs to
 `PublicRun` in `store/schema.py` unless it must stay on the server (the four
 of `SERVER_ONLY_RUN_FIELDS`, which no open route serves and no bundle holds).
 
-A study with a `design` or a `conditioning` block is planned and analysed
-under one rule for q quantum arms and c controls (`docs/ANALYSIS_PLAN.md`,
+Every study is planned and analysed under one rule for q quantum arms and c
+controls. A study without a `design` block registers no hypothesis: every
+endpoint is exploratory and reported as an estimate with its interval (`docs/ANALYSIS_PLAN.md`,
 "Several quantum arms and several controls"; decision matrix version 3). Two
 tests decide a hypothesis and nothing else does: the difference between the
 two sides and equivalence at the registered margin. One check that replicate
@@ -441,16 +437,14 @@ package must be side-effect free (no network, no writes, no downloads).
 1. **The harness owns the sampling envelope.** `qr_*` keys come from
    `models/envelope.py` per arm; never forward client-supplied `qr_*` from the
    browser. All arms pin the same amplifier (`zscore_mean`, calibration 0,
-   prefetch off) and the same draw size (`qr_sample_count`: the study's
-   `conditioning.draw_bytes`, 25,600 by default, and 10,000 for a study
-   without the block), so no process default of the engine decides either.
-   A study with a conditioning block also pins the standard deviation of a
-   byte that the amplifier compares with (`qr_population_std`,
+   prefetch off), the same draw size (`qr_sample_count`: the study's
+   `conditioning.draw_bytes`, 25,600 by default) and the standard deviation
+   of a byte that the amplifier compares with (`qr_population_std`,
    `UNIFORM_BYTE_STD` = sqrt((256^2 - 1)/12) = 73.900, the value for one
-   uniform byte) on every arm; the ε arm is bent with the same value. A
-   study without the block sends no such key (invariant 9) and its ε arm is
-   bent with the engine's former default, 255/sqrt(12) = 73.612
-   (`LEGACY_BYTE_STD`), as it always was.
+   uniform byte), so no process default of the engine decides any of them;
+   the ε arm is bent with the same value. Every study has a conditioning
+   block: a study file without one gets the default (AES-128, 88 bits
+   discarded).
    Arms differ only in `qr_entropy_source_type`, `qr_seed`,
    `qr_population_mean`, the conditioning keys (`qr_conditioning_mode`,
    `qr_conditioning_key`, `qr_conditioning_discard_bits`) and, on a raw arm
@@ -462,13 +456,10 @@ package must be side-effect free (no network, no writes, no downloads).
    arms that draw from the entropy server (`qrng`, `prng_uniform`,
    `prng_resample`). A raw arm names its reference; the reference is
    computed by the entropy server from the card that served the draw, and
-   the amplifier is still `zscore_mean`. Every other arm, and every arm of a
-   study without the block, sends `qr_conditioning_mode: "raw"` and no
-   reference key, which means the ideal byte. The field is never
-   serialized when absent, so older studies keep their config hash.
-   The top-p guard of `creative` (`qr_top_p: 0.95`, `CREATIVE_GUARD`) belongs
-   to a study without a conditioning block; a study with the block sends no
-   `qr_top_p` on `creative` (`sampling_pins`, `provider_sampling`).
+   the amplifier is still `zscore_mean`. Every other arm sends
+   `qr_conditioning_mode: "raw"` and no reference key, which means the ideal
+   byte. `creative` is sent without a top-p cut (`sampling_pins`,
+   `provider_sampling`).
    **Raw conditioning and the `prng_resample` and `prng_markov` arms are
    study-file-only.** The backend, the schema, the envelope and the
    pre-registration support them,
@@ -478,7 +469,7 @@ package must be side-effect free (no network, no writes, no downloads).
    and no picker that offers `prng_resample` or `prng_markov` (`FILE_ONLY_SOURCES` in
    `apps/web/src/routes/configure/fields/compare.tsx`). It must still load,
    show and run a study file that names any of them, and must never turn a raw
-   study (or a study without the block) into an AES-conditioned one unless
+   study into an AES-conditioned one unless
    the user presses "Use AES-conditioned entropy". Do not add a way from
    AES-conditioned to raw to the page, and do not remove any of these options
    from the backend.
@@ -486,16 +477,14 @@ package must be side-effect free (no network, no writes, no downloads).
    the `qrng` source with zero engine fallbacks: a reply in which one token
    fell back is never labelled quantum, whatever else becomes of it. What
    becomes of it is the fallback rule (`cards/result_checks.fallback_verdict`,
-   `docs/ANALYSIS_PLAN.md`, "Replies with fallback tokens"), for a study with
-   a `design` or a `conditioning` block: with at most 1% of its tokens off
+   `docs/ANALYSIS_PLAN.md`, "Replies with fallback tokens"): with at most 1% of its tokens off
    the source the reply is kept and analysed, with its share in
    `provenance.fallback_share` and a sensitivity table without it; with more
    it is set aside (kept on disk, in no analysis) and the sample is generated
    again on its arm, at most three replies in all; a sample whose third reply
-   is still above 1% is tainted `engine_fallback` and excluded. In a study
-   without either block, in a run started before version 5 of the checks and
-   for a reply without the engine's token records, any fallback taints the
-   sample, as it always did.
+   is still above 1% is tainted `engine_fallback` and excluded. A reply
+   without the engine's token records that the engine counts any fallback
+   for taints the sample.
 3. **Never persist keys.** The launch bearer key only gates; BYO provider/judge
    keys live in the run's in-memory `SecretBag`, are redacted from every log and
    error path, and never enter `run.json`. `keys_present` booleans only.
@@ -530,7 +519,7 @@ package must be side-effect free (no network, no writes, no downloads).
    |---|---|---|
    | `docs/evals.md` | `evals/*.yaml` | `python scripts/gen_evals_doc.py` |
    | `packages/contracts/src/generated/` (types, zod, `endpoint-meta.json`, `token-limits.json`, `shelved.json`, `constants.json`) and `packages/contracts/schema/` | pydantic schemas, `cards/endpoint_meta.py`, `cards/token_limits.py`, `cards/shelved.py`, the registry, and for `constants.json` the modules named in `constants_export()` of the script | `python scripts/export_schemas.py` |
-   | `packages/contracts/fixtures/study1.designed.json`, `power.json`, `design.json` and `backend/tests/fixtures/prereg/golden_designed.md` | `cards/power.py`, `cards/design.py`, `cards/endpoint_meta.py`, `cards/result_checks/` (the "Result checks" section of the designed pre-registration is printed from it), `prereg/render.py`, `docs/prereg-design-template.md.j2`, the registry | `python scripts/gen_design_fixtures.py` |
+   | `packages/contracts/fixtures/study1.designed.json`, `power.json`, `design.json` and `backend/tests/fixtures/prereg/golden_designed.md` | `cards/power.py`, `cards/design.py`, `cards/endpoint_meta.py`, `cards/result_checks/` (the "Result checks" section of the designed pre-registration is printed from it), `prereg/render.py`, `docs/prereg-template.md.j2`, the registry | `python scripts/gen_design_fixtures.py` |
    | `apps/web/src/components/run/checks-fixture.json` (the stops and health summaries the web tests read) | `cards/result_checks/`, `store/health.py`, `store/schema.py` | `python scripts/gen_checks_fixture.py` |
    | `studies/registry_canary.yaml` and `studies/registry_canary_long.yaml` (the acceptance run in two studies: every eval at its smallest size, the three with long reasoning in the second) | `evals/*.yaml`, `cards/token_limits.py` (the measured limits), `scripts/gen_registry_canary.py` | `python scripts/gen_registry_canary.py` |
    | `studies/thesis_prompt_or_physics/smoke.yaml` (the smoke test of the thesis study: one quantum arm and the control on seed 1, every functional eval, the recommended design) | `evals/*.yaml`, `cards/token_limits.py`, `cards/shelved.py`, `cards/design.py` (the recommended design), `models/schema.py` (the default conditioning), `scripts/gen_smoke_study.py` | `python scripts/gen_smoke_study.py` |
@@ -543,40 +532,23 @@ package must be side-effect free (no network, no writes, no downloads).
    why.
 8. **Every env var read in `config.py` has a row in `infra/ENV_REFERENCE.md`.**
    `config.py` is the only module that touches `os.environ`.
-9. **A study without a `design` block keeps its bytes.** Its config hash,
-   plan, plan hash, analysis id, tables and pre-registration are pinned in
-   `backend/tests/test_legacy_bytes.py` and
-   `backend/tests/fixtures/prereg/golden.md`; the archived legacy bundles
-   under `backend/tests/fixtures/bundle_mini/` and `bundle_wide/` are the
-   inputs of those pins. Never recompute those pins, never regenerate
-   `golden.md` or the two bundles, and never edit `docs/prereg-template.md.j2`,
-   `studies/study1.yaml` or `packages/contracts/fixtures/study1.json`.
-   Anything new for designed studies goes behind `config.design is not None`
-   or `plan.design is not None`; the comparison of several quantum arms with
-   several controls goes behind `plan.comparison_version` (a study with a
-   design or a conditioning block) and leaves a study with neither block as
-   it was. The one exception so far: the envelope
-   printed in a pre-registration gained `qr_sample_count` and
-   `qr_conditioning_mode` when the harness began to send the draw size and
-   the conditioning mode with every request, which moved the envelope lines
-   of `golden.md` and the six pre-registration hashes, and nothing else.
+9. **Every run records its compatibility key.** `Run.compat`
+   (`cards/compat.py`) is a flat set of versions, written when the run
+   starts: `sampler`, `entropy_server`, `token_log` (as readiness read them),
+   `checks` (`CHECKS_VERSION`), `schedule` (`SCHEDULE_VERSION`), `envelope`
+   (a hash of the arms' envelopes without the seed and the arm id) and one
+   `card:<eval_id>` hash per eval. Two runs are comparable only when their
+   keys are equal (`compat.comparable`, `GET /runs/{id}/compat?with=`, one
+   line on the run page). A change to what a reply is or how it is read must
+   move one of these keys: raise `CHECKS_VERSION` or `SCHEDULE_VERSION`, or
+   change what the envelope or a card holds. A run is not resumed under
+   other checks or another schedule (`compat.resume_changes`). Nothing pools
+   runs, so nothing refuses on the key across runs; it informs.
 10. **Never promise what the harness does not do.** No UI copy, document or
-    pre-registration text may describe a feature that does not exist. Today
-    that means pilot subsampling, pilot-derived margins, a confirmatory
-    test on an outcome over several replies, the group outcome of
-    `novelty_bench`, arms sent at the same moments (interleaving in time), the two lines for an Inspect eval, a replay
-    control arm, a registration lock, a rating of the positive control, a
-    claim of absence or an effect-size threshold on a token-stream outcome,
-    a test of a single quantum arm or of a single pair of replicate arms, a
-    result corrected for start times, and a narrative that is held to the
-    verdicts. For the result checks it
-    means a check that asks a model
-    whether a reply makes sense, a flag that excludes a sample, scoring a
-    stored reply again, flags for runs made before the checks, and score or
-    judge checks on an eval that runs through Inspect.
+    pre-registration text may describe a feature that does not exist.
     `docs/ANALYSIS_PLAN.md` ("Limits of designed studies" and, under "Result
-    checks", "What the checks do not do") is the list; shorten it in the
-    change that builds the feature.
+    checks", "What the checks do not do") is the one list of what the
+    harness does not do; shorten it in the change that builds the feature.
 11. **A flag is not an exclusion, and a stop is a pause.** A result-check
     flag (`flags.jsonl`) marks a sample and changes no analysis; exclusions
     stay with the four taint kinds, and no new taint kind is added for a
@@ -616,24 +588,23 @@ package gets its test.
 3. **It tests a rule at the lowest layer that holds it, once.** A function's
    rule in a unit test; the route or the page only for what the route or the
    page adds (the wiring, the status code, the words). Do not repeat a table
-   of cases one layer up: one case there is enough.
-4. **The cases of a table take different branches.** If two rows run the same
-   lines, keep one.
-5. **It does not wait on the clock.** No `sleep` to let something happen and
+   of cases one layer up: one case there is enough. The cases of a table take
+   different branches: if two rows run the same lines, keep one.
+4. **It does not wait on the clock.** No `sleep` to let something happen and
    none to show that nothing happened. Hold a reply on an `Event`, inject the
    clock, use fake timers, or ask the object (`control.paused and
    control.quiet`). A wait for another thread is a bounded poll with a
    message.
-6. **It needs no network, no real DNS and no port of the machine**, unless it
+5. **It needs no network, no real DNS and no port of the machine**, unless it
    is marked `live`.
-7. **It reads source only to scan for a forbidden thing** (an import, a call
+6. **It reads source only to scan for a forbidden thing** (an import, a call
    that deletes, the shape of a key). It never looks for a sentence or a line
    of code to learn a value. A value another language needs is exported by a
    generator into `packages/contracts` and compared there (invariant 7).
-8. **A pin says where its value comes from**: a comment with the derivation,
-   or the generator that writes it. A legacy pin (invariant 9) never moves;
-   any other pin moves only with its reason in the pull request.
-9. **Shared set-up is shared.** A fixture every test of a module builds the
+7. **A pin says where its value comes from**: a comment with the derivation,
+   or the generator that writes it. A pin moves only with its reason in the
+   pull request.
+8. **Shared set-up is shared.** A fixture every test of a module builds the
    same way has module scope (return a copy if a test changes it). A helper
    two test files need lives in a helper module (`run_check_helpers.py`,
    `readiness_helpers.py`, `study-test-kit.tsx`), not in another test file.
@@ -644,8 +615,7 @@ its own literal; a second test of a rule because the first is in another file
 a test calls (remove the code); a whole run, app or page where the rule is a
 function's; a test that is skipped in every environment.
 
-Never remove or weaken: the legacy pins (`test_legacy_bytes.py`, `golden.md`
-and their fixtures), `test_layering.py`, `test_hygiene.py`,
+Never remove or weaken: `test_layering.py`, `test_hygiene.py`,
 `test_run_secrets.py`, `test_scorer_blinding.py`,
 `test_judge_prompt_quoting.py`, the exact references of
 `test_token_table.py`, `test_env_reference.py`,
@@ -665,7 +635,7 @@ Which test fails when an invariant is broken:
 | 6 | `test_supervised.py`, `test_session_integration.py` (timers); `test_invariants.py` (who may start or resume a run); web `ControlBar.test.tsx`, `supervised.test.tsx` |
 | 7 | the gate rows `schemas` and `evals-doc`; `test_gate.py`, `test_design_parity.py`, `test_study_files.py`, `test_audit_endpoints.py`; web `study-file.test.ts` |
 | 8 | `test_env_reference.py`; `test_invariants.py` (an import of `environ`; a call split over lines) |
-| 9 | `test_legacy_bytes.py`, `test_prereg.py::test_deterministic_and_golden_bytes`, `test_token_table.py` |
+| 9 | `test_compat.py` (one row per key); `test_api_run_health.py::test_run_compat_route`; web `CompatLine.test.tsx` (the line on the run page) |
 | 10 | no general test: `test_prereg.py::test_designed_document_promises_no_outcome_the_harness_does_not_compute`, `test_docs_result_checks.py` and `test_docs_eval_requirements.py` hold named sentences; the rest is the reviewer's |
 | 11 | `test_docs_result_checks.py::test_no_analysis_module_reads_a_flag_a_caution_or_a_stop`; `test_run_stops.py`, `test_watchdog.py` (a stop is a pause); `test_fallback_rule.py`, `test_invariants.py` (four taint kinds; the fallback rule's two arguments); `test_layering.py` (the catalogue imports nothing, so no setting reaches a constant) |
 

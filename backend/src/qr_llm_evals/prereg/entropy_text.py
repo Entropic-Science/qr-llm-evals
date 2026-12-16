@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from qr_llm_evals.cards import result_checks, schedule
+from qr_llm_evals.cards import schedule
 from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.cards.statistical_plan import StatisticalPlan
 from qr_llm_evals.models.schema import (
@@ -57,7 +57,7 @@ def schedule_paragraphs(
     )
     conditioned = (
         "; and every draw of a quantum arm on the conditioned path is AES-conditioned"
-        if config.conditioning is not None and config.conditioning.mode == "aes128"
+        if config.conditioning.mode == "aes128"
         else ""
     )
     return [
@@ -134,11 +134,9 @@ def schedule_paragraphs(
 def creative_sentence(config: StudyConfig) -> str:
     """What a designed study says about its ``creative`` arms: they run without a top-p cut.
 
-    Empty when no arm samples ``creative``, and for a study without a
-    conditioning block, which keeps the guard (``models.envelope.CREATIVE_GUARD``)
-    and whose template never prints this.
+    Empty when no arm samples ``creative``.
     """
-    if config.conditioning is None or not any(a.sampling == "creative" for a in config.arms):
+    if not any(a.sampling == "creative" for a in config.arms):
         return ""
     return (
         "The `creative` sampling runs without a top-p cut: no `qr_top_p` is sent, so the "
@@ -148,21 +146,11 @@ def creative_sentence(config: StudyConfig) -> str:
     )
 
 
-#: The seed rule of a study without a conditioning block, as both templates always said it.
-_SEED_RULE = (
-    "Per-request seed is derived from `(study_seed, card_id, prompt_id, epoch)`, not reused "
-    "as one uniform stream for every prompt."
-)
-
-
 def seed_sentence(config: StudyConfig) -> str:
     """How a seeded arm's per-request seed is derived (``models/seeds.py``).
 
-    A study with a conditioning block adds the told condition of a sample to
-    the key (audit T-05); any other study keeps the four fields.
+    The told condition of a sample is part of the key (audit T-05).
     """
-    if config.conditioning is None:
-        return _SEED_RULE
     return (
         "Per-request seed is derived from `(study_seed, card_id, prompt_id, epoch)`, and for "
         "a sample with a told condition from `(study_seed, card_id, prompt_id, epoch, told)`, "
@@ -187,58 +175,14 @@ SHARED_CARDS_LIMIT = (
 )
 
 
-def registered_rules_section(
-    config: StudyConfig, plan: StatisticalPlan, cards: Mapping[str, EvalCard]
-) -> str:
-    """What a study with a conditioning block and no design block adds to its document.
-
-    Such a study is rendered from the template of studies without either
-    block, which is frozen, says of the seed and of a fallback what held
-    before the block existed, and says nothing of how the arms are sent. This
-    section, placed before the hashes, says what holds for the study: its
-    entropy, its seed rule, the fallback rule, the schedule and that the
-    cards are shared. Empty for every other study: a designed study's
-    template says all of it, and a study without a conditioning block goes by
-    what the frozen template says.
-    """
-    if config.conditioning is None or config.design is not None:
-        return ""
-    how_sent, *order_and_report = schedule_paragraphs(config, plan, cards)
-    lines = [
-        "## Rules of a study that registers its entropy",
-        "This study has a conditioning block and no design block. The document is rendered "
-        "from the template of studies without either block, and the renderer adds this "
-        "section, which is not part of the template whose hash is given below. Two "
-        'sentences under "Arms and equivalence" do not hold for this study as they stand: '
-        "the one on the per-request seed and the one that says that any engine fallback "
-        "taints the affected sample. What follows replaces them.",
-        *entropy_paragraphs(config),
-        f"**Seeds.** {seed_sentence(config)}",
-        "**Replies with fallback tokens.** " + result_checks.FALLBACK_RULE_TEXT[0],
-        *result_checks.FALLBACK_RULE_TEXT[1:],
-        f"**The schedule.** {how_sent}",
-        *order_and_report,
-        f"**The cards are shared.** {SHARED_CARDS_LIMIT}",
-    ]
-    return "\n\n".join(lines) + "\n\n"
-
-
-#: The heading of the frozen template that :func:`registered_rules_section` is placed before.
-_HASHES_HEADING = "## Hashes and frozen inputs\n"
-
-
 def entropy_paragraphs(config: StudyConfig) -> list[str]:
     """What the pre-registration of a designed study says about its entropy.
 
-    Empty for a study without a conditioning block: it runs against the ideal
-    byte as it always did and its envelope lines say so. Otherwise the
-    AES-128 conditioning in full (key, bits kept and discarded, what is not
+    The AES-128 conditioning in full (key, bits kept and discarded, what is not
     done, draw size and raw bytes read), and for raw arms the reference, the
     window or the fingerprint hashes, and the card.
     """
     conditioning = config.conditioning
-    if conditioning is None:
-        return []
     draw = conditioning.draw_bytes
     raw_arms = config.raw_arms()
     raw_ids = {arm.id for arm in raw_arms}
@@ -341,7 +285,6 @@ __all__ = [
     "SHARED_CARDS_LIMIT",
     "creative_sentence",
     "entropy_paragraphs",
-    "registered_rules_section",
     "schedule_paragraphs",
     "seed_sentence",
 ]

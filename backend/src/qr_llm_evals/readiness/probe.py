@@ -105,7 +105,7 @@ class EngineProbe:
         *,
         priority: int = 0,
         top_logprobs: int = TOP_LOGPROBS,
-        conditioning: Conditioning | None = None,
+        conditioning: Conditioning,
     ) -> None:
         self._client = client
         self._models = dict(models)
@@ -123,7 +123,7 @@ class EngineProbe:
         *,
         request_id: str,
         extra_xargs: Mapping[str, Any] | None = None,
-        conditioning: Conditioning | None | EllipsisType = ...,
+        conditioning: Conditioning | EllipsisType = ...,
     ) -> dict[str, Any]:
         """The request body; ``conditioning`` replaces the study's for this probe only."""
         model = self._models[arm.model]
@@ -157,7 +157,7 @@ class EngineProbe:
         *,
         request_id: str,
         extra_xargs: Mapping[str, Any] | None = None,
-        conditioning: Conditioning | None | EllipsisType = ...,
+        conditioning: Conditioning | EllipsisType = ...,
     ) -> ProbeResult:
         """Stream one generation; never raises for engine-side answers."""
         # A replay repeats the sampling context, never the engine's routing ID.

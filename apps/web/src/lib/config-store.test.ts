@@ -1,4 +1,4 @@
-import { cards, tokenLimits } from "@qr-evals/contracts";
+import { cards } from "@qr-evals/contracts";
 import studyOneJson from "../../../../packages/contracts/fixtures/study1.json";
 import {
   CONFIG_STORAGE_KEY, UNREADABLE_STORAGE_KEY, consumeShareLink, decodeShareConfig, encodeShareConfig, loadConfig, parseStudyConfig,
@@ -29,12 +29,9 @@ function legacyDraft(): WizardStudyConfig {
 describe("a study's token limits, as the page holds them", () => {
   const limitKeys = (config: WizardStudyConfig) => config.cards.filter((selection) => Object.hasOwn(selection.overrides ?? {}, "max_tokens")).map((selection) => selection.card_id);
 
-  it("starts a new study at each eval's measured limit, and holds no other, not even as null", () => {
-    // The evals whose own limit a run showed too low (`measured` of token-limits.json; AUDIT-2 A2-020).
-    const template = studyTemplate();
-    expect(limitKeys(template)).toEqual(["creative_diversity", "introspection_scales", "altered_state_meq"]);
-    expect(template.cards.filter((selection) => limitKeys(template).includes(selection.card_id)).map((selection) => [selection.card_id, selection.overrides?.max_tokens]))
-      .toEqual(limitKeys(template).map((id) => [id, tokenLimits[id]!.measured]));
+  it("starts a new study at each eval's own limit, and holds no other, not even as null", () => {
+    // A limit a run showed too low is corrected on the eval's card, so the template sets none.
+    expect(limitKeys(studyTemplate())).toEqual([]);
     expect(limitKeys(legacyDraft())).toEqual([]);
     const written = { ...legacyDraft(), cards: legacyDraft().cards.map((selection) => ({ ...selection, overrides: { ...selection.overrides, max_tokens: null } })) };
     expect(limitKeys(parseStudyConfig(written)!)).toEqual([]);

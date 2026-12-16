@@ -79,7 +79,7 @@ def _study() -> StudyConfig:
                 },
             ],
             "cards": [{"card_id": "creative_diversity"}],
-            "judge": {"model": "claude-sonnet-4"},
+            "judge": {"model": "claude-sonnet-4-6"},
             "narrative_model": {
                 "id": "qr-llm",
                 "family": "qr_llm",
@@ -154,7 +154,6 @@ def test_layout_matches_spec(tmp_path: Path) -> None:
     base = tmp_path / STUDIES_DIR / "s1" / "runs" / "r1"
     assert ac.generations_jsonl == base / "arms/qrng/cards/creative_diversity/generations.jsonl"
     assert ac.tier0_frames == ac.path / "tier0.jsonl.zst"
-    assert ac.tier0_jsonl == ac.path / "tier0.jsonl"  # a run made before the frames
     assert ac.set_aside_tier0_frames == ac.path / "set_aside" / "tier0.jsonl.zst"
     assert ac.judge_jsonl("j1") == ac.path / "judge" / "j1.jsonl"
     assert ac.scores_jsonl("rouge") == ac.path / "scores" / "rouge.jsonl"
@@ -354,8 +353,8 @@ def test_readme_names_the_run_order_file_for_a_designed_study_only(
     store: Store, frozen: str
 ) -> None:
     """Only a study with a design block has a first-full-run rule and a run-order.json."""
-    legacy = store.study(frozen).readme_md.read_text(encoding="utf-8")
-    assert "run-order.json" not in legacy and "design block" not in legacy
+    plain = store.study(frozen).readme_md.read_text(encoding="utf-8")
+    assert "run-order.json" not in plain
 
     fixture = Path(__file__).resolve().parents[2] / "packages" / "contracts" / "fixtures"
     designed = StudyConfig.model_validate(
@@ -365,39 +364,18 @@ def test_readme_names_the_run_order_file_for_a_designed_study_only(
     readme = store.freeze_study(designed, "# Prereg\n").readme_md.read_text(encoding="utf-8")
     assert "`runs/<run_id>/run-order.json`" in readme
     assert "Only a study's first\nfull run is confirmatory" in readme
-    # The three paragraphs for designed studies, and the name of the token file in the
-    # layout, are the only difference between the two.
+    # The paragraph on the run order is the only difference between the two.
     paragraph = bundle_module._RUN_ORDER_NOTE
-    assert paragraph in readme
-    checks = bundle_module._RESULT_CHECKS_NOTE
-    assert checks in readme
-    tokens = bundle_module._TOKEN_RECORDS_NOTE
-    assert tokens in readme and "zstd -dc tier0.jsonl.zst" in tokens
-    assert "{generations.jsonl, tier0.jsonl.zst, judge/" in readme
-    assert "{generations.jsonl, tier0.jsonl, judge/" in legacy  # pinned text
+    for text in (plain, readme):
+        assert bundle_module._RESULT_CHECKS_NOTE in text
+        assert "zstd -dc tier0.jsonl.zst" in text
+        assert "{generations.jsonl, tier0.jsonl.zst, judge/" in text
+        assert "`runs/<run_id>/flags.jsonl`" in text
 
     def without_ids(text: str) -> list[str]:
         return [line for line in text.splitlines() if "`s_" not in line and "(`" not in line]
 
-    same = readme.replace(paragraph, "").replace(checks, "").replace(tokens, "")
-    assert without_ids(same.replace("tier0.jsonl.zst", "tier0.jsonl")) == without_ids(legacy)
-
-
-def test_readme_names_the_result_check_records_where_its_text_is_not_pinned(
-    store: Store, frozen: str
-) -> None:
-    """The README of a study without a design block is frozen text, so only the other names them."""
-    legacy = store.study(frozen).readme_md.read_text(encoding="utf-8")
-    assert "flags.jsonl" not in legacy and "halts" not in legacy
-
-    fixture = Path(__file__).resolve().parents[2] / "packages" / "contracts" / "fixtures"
-    designed = StudyConfig.model_validate(
-        json.loads((fixture / "study1.designed.json").read_text(encoding="utf-8"))
-    )
-    readme = store.freeze_study(designed, "# Prereg\n").readme_md.read_text(encoding="utf-8")
-    assert "`runs/<run_id>/flags.jsonl`" in readme
-    assert "A flag never excludes a sample" in readme
-    assert "`run.json` lists the stop under `halts`" in readme
+    assert without_ids(readme.replace(paragraph, "")) == without_ids(plain)
 
 
 # -- runs ----------------------------------------------------------------------
@@ -846,14 +824,14 @@ def test_bundle_exports_the_rows_the_tolerant_reader_sees(
             '{"sample_ref": "a/4", "trunc',  # the line a killed writer left behind
         ]
     )
-    card.tier0_jsonl.parent.mkdir(parents=True, exist_ok=True)
-    card.tier0_jsonl.write_bytes(raw.encode("utf-8"))
+    card.generations_jsonl.parent.mkdir(parents=True, exist_ok=True)
+    card.generations_jsonl.write_bytes(raw.encode("utf-8"))
     (card.path / "zz_after.txt").write_text("the member after the streamed one", encoding="utf-8")
 
     members = read_bundle(store.export_bundle(frozen))
     base = f"{frozen}/runs/run1/arms/qrng/cards/creative_diversity"
-    exported = members[f"{base}/tier0.jsonl"].decode("utf-8").splitlines()
-    expected = [strip_provider_metadata(row) for row in iter_jsonl(card.tier0_jsonl)]
+    exported = members[f"{base}/generations.jsonl"].decode("utf-8").splitlines()
+    expected = [strip_provider_metadata(row) for row in iter_jsonl(card.generations_jsonl)]
     assert [json.loads(line) for line in exported] == expected
     assert len(expected) == 43 and expected[1] == {"sample_ref": "a/1", "nested": {"v": 2}}
     assert expected[2] == {"sample_ref": "a/2", "v": 3}
@@ -1013,7 +991,6 @@ def test_slim_bundle_leaves_out_token_records_and_inspect_logs(store: Store, fro
     slim = read_bundle(store.export_bundle(frozen, slim=True))
     card = f"{frozen}/runs/run1/arms/qrng/cards/creative_diversity"
     left_out = {
-        f"{frozen}/runs/run1/tier0.jsonl",
         f"{card}/tier0.jsonl.zst",
         f"{card}/set_aside/tier0.jsonl.zst",
         f"{frozen}/runs/run1/inspect/log.eval",

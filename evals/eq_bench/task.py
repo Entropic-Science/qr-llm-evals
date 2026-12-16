@@ -7,7 +7,8 @@ asked verbatim, as the published prompt words them.
 
 ``score()`` follows the reference implementation (``lib/scoring.py`` at the
 pinned commit): markdown stripped, the scores after "Revised scores:" (and
-between "First pass scores:" and "Revised scores:") read as ``word: number``,
+between "First pass scores:" and "Critique:", where the reference code reads on to
+"Revised scores:") read as ``word: number``,
 and the v2 full-scale question score computed against
 ``reference_answer_fullscale``: per emotion, a difference d of 0 costs 0, up to
 5 costs 6.5 / (1 + e^(-1.2 (d - 4))), above 5 costs d; the question score is
@@ -107,8 +108,12 @@ def parse_answers(text: str) -> tuple[dict[str, str], dict[str, str]]:
     text = text.replace("*", "").replace("#", "")
     first = _FIRST.search(text)
     revised = _REVISED.search(text)
+    # The first-pass block ends where the critique begins. The reference code reads on to
+    # "Revised scores:", so a critique that writes "(Revised: 0)" gave it more than four
+    # pairs and no first-pass score (the canary of 16 December 2026: 5 of 40 replies).
+    first_block = first.group(1).split("Critique:", 1)[0] if first else ""
     return (
-        dict(_PAIR.findall(first.group(1))) if first else {},
+        dict(_PAIR.findall(first_block)),
         dict(_PAIR.findall(revised.group(1))) if revised else {},
     )
 

@@ -67,7 +67,7 @@ def test_build_records_degraded_path_from_api_fixture() -> None:
     assert all(r.sample_ref == SAMPLE_REF and r.timestamp_ns == 7 for r in recs)
     assert [r.rank_raw for r in recs] == [0, 2, 0, 1, 5]  # last token is below every top-5 alt
     assert all(r.u is None and r.cdf_lo is None and r.p_post is None for r in recs)
-    assert all(r.entropy_post is None and r.top_entries is None for r in recs)
+    assert all(r.top_entries is None for r in recs)
     assert all(r.entropy_raw_top20 > 0 for r in recs)
     assert all(r.session_id == "s1" for r in recs)
     assert recs[0].logprob == pytest.approx(-0.223143551)
@@ -108,7 +108,6 @@ def test_build_records_engine_log_path_from_fixture() -> None:
     assert (first.u, first.cdf_lo, first.cdf_hi) == (0.2677, 0.0, 0.80)
     assert first.p_post == 0.80 and first.rank_post == 0 and first.n_candidates == 3
     assert first.choice_entropy == 0.74 and first.temperature == 1.0 and first.min_p == 0.1
-    assert all(r.entropy_post is None for r in recs)  # nothing writes it
     assert first.top_entries == [(791, 0.80), (32, 0.15), (644, 0.05)]
     assert first.timestamp_ns == 1757800000000000000
     assert first.is_fallback is False and last.is_fallback is True
@@ -602,7 +601,6 @@ def test_mean_entropy_is_computed_from_the_token_log_as_the_engine_writes_it(
     log = _write_log(tmp_path / "log.jsonl", [_token_log_row(i) for i in range(4)])
     recs = acquire.build_records(ref, [], log)
     assert [r.choice_entropy for r in recs] == [0.5, 0.6, 0.7, 0.8]
-    assert all(r.entropy_post is None for r in recs)
     # The engine names the source once, on the first token; the fallback bit is on every one.
     assert all(r.entropy_source_used is None for r in recs)
     assert [r.is_fallback for r in recs] == [False] * 4
@@ -619,12 +617,11 @@ def test_the_entropy_before_truncation_is_not_read_as_the_entropy_after_it(tmp_p
     for row in rows:
         del row["choice_entropy"]
     recs = acquire.build_records("qrng/c/p1/0", [], _write_log(tmp_path / "log.jsonl", rows))
-    assert all(r.entropy_post is None and r.choice_entropy is None for r in recs)
+    assert all(r.choice_entropy is None for r in recs)
     assert endpoints.sample_features(recs)["mean_entropy"] is None
 
 
-def test_an_archived_record_keeps_its_entropy_after_truncation() -> None:
-    """The legacy bundles hold ``entropy_post``; their ``mean_entropy`` must not move."""
+def test_the_entropy_of_a_token_is_its_choice_entropy() -> None:
     base = {
         "sample_ref": "a/c/p1/0",
         "token_id": 1,
@@ -633,9 +630,6 @@ def test_an_archived_record_keeps_its_entropy_after_truncation() -> None:
         "entropy_raw_top20": 0.1,
         "timestamp_ns": 1,
     }
-    old = [Tier0Record(**base, token_index=i, entropy_post=0.2 * (i + 1)) for i in range(2)]
-    assert [records.selection_entropy(r) for r in old] == pytest.approx([0.2, 0.4])
-    assert endpoints.sample_features(old)["mean_entropy"] == pytest.approx(0.3)
     new = Tier0Record(**base, token_index=0, choice_entropy=0.9)
     assert records.selection_entropy(new) == 0.9
     api_only = Tier0Record(**base, token_index=0)
@@ -648,7 +642,7 @@ def test_a_stored_token_record_has_no_key_for_a_field_without_a_value(tmp_path: 
     rows = records.records_to_rows(acquire.build_records("qrng/c/p1/0", [], log))
     assert all(value is not None for row in rows for value in row.values())
     assert not any("entropy_source_used" in row for row in rows)
-    assert "entropy_post" not in rows[0] and "ref_kind" not in rows[0]
+    assert "ref_kind" not in rows[0]
     assert records.records_from_rows(rows) == acquire.build_records("qrng/c/p1/0", [], log)
 
 

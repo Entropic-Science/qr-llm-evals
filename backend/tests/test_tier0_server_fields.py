@@ -170,7 +170,7 @@ def test_a_run_records_the_serving_sources_and_the_asked_entropy(tmp_path: Path)
 
     gens = list(iter_jsonl(rs.arm_card("qrng", CARD).generations_jsonl))
     assert gens and all(g["provenance"]["entropy_devices"] == ["dragonfly-0"] for g in gens)
-    assert all(g["provenance"]["conditioning"] == "raw:ideal" for g in gens)
+    assert all(g["provenance"]["conditioning"] == config.conditioning.canonical() for g in gens)
     seeded = list(iter_jsonl(rs.arm_card("prng_seed_7", CARD).generations_jsonl))
     # the in-engine source names no device, so the key is left out
     assert seeded and all("entropy_devices" not in g["provenance"] for g in seeded)

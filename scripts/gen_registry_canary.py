@@ -10,10 +10,10 @@ and reaches a table. It is a pilot: not registered and not confirmatory.
 It is two study files, run one after the other:
 
 ``studies/registry_canary.yaml``
-    Every eval but the three below. Run it first: it reaches most of the
+    Every eval but the two below. Run it first: it reaches most of the
     registry in a fraction of the time.
 ``studies/registry_canary_long.yaml``
-    The evals of :data:`LONG` (``aime2026``, ``gpqa_diamond``, ``livecodebench``),
+    The evals of :data:`LONG` (``aime2026``, ``gpqa_diamond``),
     whose replies reason at length. In the canary run of 12 December 2026 the
     evals ran in alphabetical order in one study, and ``aime2026`` alone took
     1.5 of the 2.8 hours before the run was paused with 26 evals not started.
@@ -47,7 +47,6 @@ from qr_llm_evals.cards import load_cards
 from qr_llm_evals.cards.endpoint_meta import meta_for
 from qr_llm_evals.cards.schema import EvalCard
 from qr_llm_evals.cards.shelved import SHELVED
-from qr_llm_evals.cards.token_limits import recommended_max_tokens
 from qr_llm_evals.models.schema import Conditioning
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,6 +54,20 @@ TARGET = ROOT / "studies" / "registry_canary.yaml"
 TARGET_LONG = ROOT / "studies" / "registry_canary_long.yaml"
 #: Prompts per eval. Two, so that a pairing over prompts has more than one pair.
 ITEMS = 2
+#: Evals whose outcomes are over groups of prompts: the fewest first prompts holding two
+#: complete groups, so the paired comparison has two (the canary of 16 December 2026 on the
+#: box, at two prompts, had one group each and no value). From each task module's own prompt
+#: order: moralchoice_consistency groups of 3 (6), sage_consistency groups of 5 (10),
+#: sentience_statements pairs not adjacent in order (11), tie_point_choices the ab/ba pair
+#: of a choice (4), looking_inward_object its parity and >500 outcomes on the number
+#: prompts only, the second of which is the 7th prompt (7).
+GROUPED = {
+    "looking_inward_object": 7,
+    "moralchoice_consistency": 6,
+    "sage_consistency": 10,
+    "sentience_statements": 11,
+    "tie_point_choices": 4,
+}
 #: Evals whose every outcome reached its table at one prompt, measured on the stub engine
 #: (15 December 2026: both canary files at one and at two prompts, audited with
 #: scripts/audit_endpoints.py). Any other eval lost an outcome at one prompt ("fewer than two
@@ -72,12 +85,21 @@ ONE_PROMPT = frozenset(
 )
 DERIVED = "derived:"
 #: Evals whose replies reason at length; they are the second study.
-LONG = frozenset({"aime2026", "gpqa_diamond", "livecodebench"})
+LONG = frozenset({"aime2026", "gpqa_diamond"})
 #: Evals a headless run on the server cannot make, with the reason.
 LEFT_OUT = {
     "eval_awareness": (
         "its dataset is gated and encrypted, and the file the operator would place is not "
         "on the server"
+    ),
+    "deception_bench": (
+        "qr-llm writes no <think> chain of thought and the engine returns none with thinking "
+        "off, so no reply can be judged; the canary of 16 December 2026 stopped on "
+        "nothing_judged (the owner's decision: left out of the canary and the smoke)"
+    ),
+    "livecodebench": (
+        "it is not in the smoke (it needs the sandbox), and the canary of 16 December 2026 "
+        "cut every reply at its limit (the owner's decision: left out of the canary)"
     ),
     "self_reported_coincidence": "its items are the questionnaires of a supervised session",
     "stream_deviation_windows": (
@@ -118,7 +140,10 @@ def ordered(cards: dict[str, EvalCard]) -> list[EvalCard]:
 
 
 def items_of(card: EvalCard) -> int:
-    """The prompts the canary takes of ``card``: one where that keeps every outcome, else two."""
+    """The prompts the canary takes of ``card``: two groups where outcomes are over groups,
+    one where that keeps every outcome, else two."""
+    if card.id in GROUPED:
+        return GROUPED[card.id]
     return 1 if card.id in ONE_PROMPT else ITEMS
 
 
@@ -133,10 +158,6 @@ def _selection(card: EvalCard) -> dict[str, Any]:
     items = items_of(card)
     if card.dataset.items > items:
         overrides["items"] = items
-    # The measured limit, where the card's own proved too low (cards/token_limits.py).
-    limit = recommended_max_tokens(card)
-    if limit is not None:
-        overrides["max_tokens"] = limit
     entry: dict[str, Any] = {"card_id": card.id}
     if overrides:
         entry["overrides"] = overrides

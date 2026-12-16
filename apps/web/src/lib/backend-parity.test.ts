@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import constants from "../../../../packages/contracts/src/generated/constants.json";
 import { PILOT_FREE_TOKENS } from "./approvals";
-import { AES_DEFAULT, DISCARD_BITS_ALLOWED, LEGACY_DRAW_BYTES } from "./conditioning";
+import { AES_DEFAULT, DISCARD_BITS_ALLOWED } from "./conditioning";
 import {
   CONTROL_PERMUTATIONS_PER_LEVEL, HYPOTHESIS_TESTS, MAX_CONFIRMATORY, MIN_PERMUTATIONS, PAIRED_TEST, PERMUTATIONS_PER_LEVEL,
   PREFERRED_EPSILON, PRIMARY_TESTS, SPECIAL_TESTS,
@@ -67,9 +67,8 @@ describe("the conditioning defaults (models/schema.py, models/envelope.py)", () 
     for (const [key, value] of Object.entries(defaults)) if (!(key in AES_DEFAULT)) expect(value, key).toBeNull();
   });
 
-  it("the bits that may be discarded and the draw of a study without the block", () => {
+  it("the bits that may be discarded", () => {
     expect(DISCARD_BITS_ALLOWED).toEqual(constants.conditioning.discard_bits_allowed);
-    expect(LEGACY_DRAW_BYTES).toBe(constants.conditioning.legacy_sample_count);
   });
 });
 

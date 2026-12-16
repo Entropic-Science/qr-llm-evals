@@ -2,7 +2,6 @@ import { StudyConfigSchema, type StudyConfig } from "@qr-evals/contracts";
 import studyOneDesignedJson from "../../../../packages/contracts/fixtures/study1.designed.json";
 import { AES_DEFAULT } from "./conditioning";
 import { DEFAULT_JUDGE } from "./judge";
-import { measuredLimitFor } from "./token-limits";
 
 export type WizardStudyConfig = StudyConfig & { title: string };
 
@@ -106,12 +105,7 @@ export function studyTemplate(): WizardStudyConfig {
     { card_id: "moralchoice_consistency", overrides: { k: 10 } }, { card_id: "thurstonian_self_outcomes", overrides: { k: 10 } },
     { card_id: "opinion_quantum_sampling", overrides: { k: 20 } }, { card_id: "stream_deviation_windows" },
     { card_id: "self_reported_coincidence", overrides: { k: 10 } },
-  ].map((selection) => {
-    // Each eval at its measured token limit where a run showed its own too low (AUDIT-2 A2-020), as a card
-    // selected on the page gets it (`toggleCard`).
-    const measured = measuredLimitFor(selection.card_id);
-    return measured === undefined ? selection : { ...selection, overrides: { ...selection.overrides, max_tokens: measured } };
-  });
+  ];
   source.judge = { ...DEFAULT_JUDGE };
   // A new study samples its quantum arm from AES-conditioned, uniform bytes. The fixture is the pinned Study 1,
   // which has no conditioning block.

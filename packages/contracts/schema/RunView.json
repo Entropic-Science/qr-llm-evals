@@ -939,6 +939,14 @@
           "description": "Version of the schedule (cards/schedule.py) the run started under. Every version generates the matched sets of an eval in the order fixed by the config and plan hashes. Under 2 the quantum arms share one line and the other arms another, each line in that order across its arms and on its own streams (at most half of the limit on requests in flight for the quantum line); under 1 the arms of a set were started together and a set had ended before the next began; a run of version 1 is not resumed under 2. Empty for a run started before the schedule; such a run keeps the order of its plan when resumed.",
           "title": "Schedule Version"
         },
+        "compat": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The run's compatibility key (cards/compat.py): the versions of the sampler, the entropy server, the token log, the checks and the schedule, a hash of the envelopes and one hash per eval card. Written when the run starts. Two runs are comparable when their keys are equal.",
+          "title": "Compat",
+          "type": "object"
+        },
         "sittings": {
           "description": "When each sitting of a scheduled run's generation began: the start, every resume and every return from a host pause, oldest first. The schedule report reads it to list the matched sets whose replies were generated in more than one sitting. Empty for a run without a schedule_version.",
           "items": {

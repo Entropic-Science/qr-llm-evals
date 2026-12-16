@@ -83,7 +83,6 @@ MOVES = [
             "SHARED_CARDS_LIMIT",
             "creative_sentence",
             "entropy_paragraphs",
-            "registered_rules_section",
             "schedule_paragraphs",
             "seed_sentence",
         ],

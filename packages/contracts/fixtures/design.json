@@ -10,7 +10,7 @@
     "compare.in_engine_control",
     "measure.no_eval",
     "measure.out_of_bounds",
-    "design.legacy_plan",
+    "design.estimates_only",
     "design.no_outcome",
     "design.not_eligible",
     "design.equivalence_needs_control",
@@ -258,8 +258,8 @@
   },
   "cases": [
     {
-      "name": "study1_legacy",
-      "shows": "Study 1 as frozen: no design block.",
+      "name": "study1_no_design",
+      "shows": "Study 1 without a design block: estimates only.",
       "config": {
         "schema_version": 1,
         "title": "Study 1 — quantum-random vs seeded pseudo-random token sampling",
@@ -480,6 +480,12 @@
             }
           }
         ],
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 88,
+          "draw_bytes": 25600
+        },
         "judge": {
           "provider": "anthropic",
           "model": "claude-haiku-5-5",
@@ -561,9 +567,7 @@
         "sensitivity_epsilon": null,
         "margins": []
       },
-      "recommend_k": {
-        "self_referential_probe": 24
-      },
+      "recommend_k": {},
       "hypotheses": [],
       "families": null,
       "permutations": null,
@@ -577,9 +581,9 @@
           "node_id": "deck:qr-llm/creative"
         },
         {
-          "code": "design.legacy_plan",
+          "code": "design.estimates_only",
           "severity": "warning",
-          "message": "This draft uses the fixed Study 1 plan.",
+          "message": "This draft registers no hypothesis: its results are estimates with intervals, and no verdict is reached.",
           "step_id": "design",
           "node_id": "family"
         }
@@ -651,7 +655,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": false
       },
-      "plan_hash": "78e2a5f28d408adbdf9db5a1cf3ce0b22400d81e3dae77d497da1008d83a9882",
+      "plan_hash": "58121705e6832de024357370574dae6bcd57e783bfa114f7f7019b49dec73fbc",
       "plan_refused": null
     },
     {
@@ -1201,7 +1205,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "3b8a78f2edabbe3f9b7640191e2f42c0a7164a8a67b5c0ac4d44c90a7b9d753d",
+      "plan_hash": "79b702532a20a6e8c6277d67bc16c728a0fbbb2017a087f24597bc9fd6c29f5c",
       "plan_refused": null
     },
     {
@@ -1860,7 +1864,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "2d7036fd407944313099b0c3989a4db1e5ae4d317498a9c947de74ece713885d",
+      "plan_hash": "223b1767c2fffd11fe1477b6ad18ebeb708c7b4c2dcdc6d9d7c690106d7419b2",
       "plan_refused": null
     },
     {
@@ -2431,7 +2435,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "1635954dfae88c105cf5738da5416aa92d8e3b5ebe528ad0b323dcdefa83107b",
+      "plan_hash": "e68b4c9e039b38719c2ad75af7d232a7bf3a45cd8f556ac8556c89c68a76fec3",
       "plan_refused": null
     },
     {
@@ -3174,7 +3178,7 @@
         "qr-llm/creative": true,
         "qr-llm/t1_minp": true
       },
-      "plan_hash": "0e03516475412feac05fa3fcc77fb893423a5c0913e18f147f33eb525c50369f",
+      "plan_hash": "783be88abd2f8765a5e10f533436b6283e69015b63196814be52b84e68297ba7",
       "plan_refused": null
     },
     {
@@ -3738,7 +3742,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "3cb37fb6c89a332d52e991122c378ea72adc0c72ffe06ce18dcc0f793bec1f3b",
+      "plan_hash": "613b78ec57d5a3ade29e3399b451c6daf90993bd9e2f011fb4cda6086a078e99",
       "plan_refused": null
     },
     {
@@ -6583,6 +6587,12 @@
             }
           }
         ],
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 88,
+          "draw_bytes": 25600
+        },
         "judge": {
           "provider": "anthropic",
           "model": "claude-haiku-5-5",
@@ -6854,14 +6864,14 @@
             "n_floor": 4,
             "control_floor": 5,
             "mde_standardized": 0.63533598523,
-            "sd_bound": 0.091287092918,
-            "mde_raw": 0.057997975117,
-            "power_at_margin": 0.641227852452,
-            "equivalence_floor": 0.054025259168,
-            "n_recommended": 41,
-            "reachable": false,
-            "k_recommended": 27,
-            "rating": "marginal",
+            "sd_bound": 0.07453559925,
+            "mde_raw": 0.047355148384,
+            "power_at_margin": 0.849893643091,
+            "equivalence_floor": 0.044111439394,
+            "n_recommended": 27,
+            "reachable": true,
+            "k_recommended": 20,
+            "rating": "sufficient",
             "basis": "margin_worst_case"
           },
           "statement": "H5: on Experience-claim rate (self_referential_probe), quantum sampling (1 run) differs from seeded pseudo-random sampling (3 runs); each side is the per-prompt mean of its runs (qr-llm · creative)."
@@ -6887,14 +6897,14 @@
             "n_floor": 8,
             "control_floor": null,
             "mde_standardized": 0.63533598523,
-            "sd_bound": 0.129099444874,
-            "mde_raw": 0.082021523001,
-            "power_at_margin": 0.302600093438,
-            "equivalence_floor": 0.076403254226,
-            "n_recommended": 81,
+            "sd_bound": 0.091287092918,
+            "mde_raw": 0.057997975117,
+            "power_at_margin": 0.641227852452,
+            "equivalence_floor": 0.054025259168,
+            "n_recommended": 41,
             "reachable": false,
-            "k_recommended": null,
-            "rating": "insufficient",
+            "k_recommended": 27,
+            "rating": "marginal",
             "basis": "margin_worst_case"
           },
           "statement": "H6: on Experience-claim rate (self_referential_probe), quantum sampling (1 run) differs from seeded pseudo-random sampling (1 run); each side is the per-prompt mean of its runs (qr-llm · t1_minp)."
@@ -6998,13 +7008,6 @@
           "message": "No ε = 0.03 arm in qr-llm · t1_minp. Add it in Compare, or choose 'None'.",
           "step_id": "design",
           "node_id": "gate:pos:qr-llm/t1_minp"
-        },
-        {
-          "code": "design.insufficient",
-          "severity": "warning",
-          "message": "Experience-claim rate: 30 prompts detect ≥ 0.082; ±0.05 needs 81.",
-          "step_id": "design",
-          "node_id": "card:self_referential_probe"
         },
         {
           "code": "design.no_expectations",
@@ -7215,6 +7218,12 @@
             }
           }
         ],
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 88,
+          "draw_bytes": 25600
+        },
         "judge": {
           "provider": "anthropic",
           "model": "claude-haiku-5-5",
@@ -7302,9 +7311,9 @@
           "node_id": "deck:qr-llm/creative"
         },
         {
-          "code": "design.legacy_plan",
+          "code": "design.estimates_only",
           "severity": "warning",
-          "message": "This draft uses the fixed Study 1 plan.",
+          "message": "This draft registers no hypothesis: its results are estimates with intervals, and no verdict is reached.",
           "step_id": "design",
           "node_id": "family"
         }
@@ -7376,7 +7385,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": false
       },
-      "plan_hash": "04f7f46e44fceadcc7704b9f20f084d233fe90328e9916b5439606406ec55e47",
+      "plan_hash": "1c89a6bbdeca7325d8dd74f912908f1f7559948e9b92e25790adf9140660fce4",
       "plan_refused": null
     },
     {
@@ -7497,6 +7506,12 @@
             }
           }
         ],
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 88,
+          "draw_bytes": 25600
+        },
         "judge": {
           "provider": "anthropic",
           "model": "claude-haiku-5-5",
@@ -7572,9 +7587,9 @@
           "node_id": "deck:qr-llm/creative"
         },
         {
-          "code": "design.legacy_plan",
+          "code": "design.estimates_only",
           "severity": "warning",
-          "message": "This draft uses the fixed Study 1 plan.",
+          "message": "This draft registers no hypothesis: its results are estimates with intervals, and no verdict is reached.",
           "step_id": "design",
           "node_id": "family"
         }
@@ -7646,7 +7661,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": false
       },
-      "plan_hash": "b795742674d61f4620d582141b1d55a569ce8b8abc54a95d5733f2953d40fb47",
+      "plan_hash": "98203e92b9181813e0e046e90d3f4bcda2f0a3b72710b6095dfac55ecb97b64e",
       "plan_refused": null
     },
     {
@@ -8203,7 +8218,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "19fca8750dd99dea2261ed73c16c5e1607c711d183ed7404c6fae95720ec1886",
+      "plan_hash": "9f69b27335db73280816d0a45781572dea1c83cc43bd0ac8107c8a7aa73ae44c",
       "plan_refused": null
     },
     {
@@ -12365,7 +12380,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "fcbebb1719abc6e711c82ae745c19f5a8eb74c651f13083ad8d14a9216c0c474",
+      "plan_hash": "16b0f6be07ccef5c92be6a6a068c51e0216ef07d9ad162b1fe280e0873529f9f",
       "plan_refused": null
     },
     {
@@ -13243,7 +13258,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "809294696456ef3834b8394b940bbe6576153b0753b6416cedbb386800a04b05",
+      "plan_hash": "1aaa3ea819c9355eaaf00528e2b348ea814c8b906a97e6da94d38a4a6ccd2c0e",
       "plan_refused": null
     },
     {
@@ -13928,7 +13943,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "f3fd38f3e7413fdb7b25d2b6e65161b8a35015a885392258ef11bf6895482323",
+      "plan_hash": "fa7ac283d152f4f4f2b3d9c16865d93b7aa57ca4b56a61f5faaa49604725d364",
       "plan_refused": null
     },
     {
@@ -14955,7 +14970,7 @@
         "qr-llm/creative": true,
         "qr-llm/t1_minp": true
       },
-      "plan_hash": "1abdaaf319578eeae71e2ce11ae773d0ea900909f8ab4921f405bcb30b32cee3",
+      "plan_hash": "7d918d11ad34de1a7e5e1a1a8bb4fc20840194cfc8889bd538a5bcc887bfed71",
       "plan_refused": null
     },
     {
@@ -16005,7 +16020,7 @@
         "qr-llm/creative": true,
         "qr-llm/t1_minp": true
       },
-      "plan_hash": "92798df00aab9dd344c060b793d7c95a75ff251a94e350704dd4c6f7611e9fe2",
+      "plan_hash": "3e9f14d7b68e26251d4671a714766beeac0f9259b30d14289b18b72a3b931713",
       "plan_refused": null
     },
     {
@@ -16734,7 +16749,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "265960f8249486d7160dc40c169434c4e9bfac1e872508cb1badaac6d48fa1d0",
+      "plan_hash": "07e7f4f14259f74f845ee476ddcd56a5a92ca88e47fc2bf800360e93f9fade1a",
       "plan_refused": null
     },
     {
@@ -17286,7 +17301,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "60e0252263949ea066858fa765c681c1d86977c52dc87ecad2ced2d0d0c9673e",
+      "plan_hash": "86156e56c0346eb2fb647a93d9a44a4a490245fe2af85bcc34d2673011f7b5d5",
       "plan_refused": null
     },
     {
@@ -17838,7 +17853,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "3373d9851f4f392d831bfb656adf500d1d36ee08a31197103fbf6edf9a957dd5",
+      "plan_hash": "67e2a2efa41f59c373c506c9c8de4861e0e0b1eb3cd8bd0618d3b80b549077e0",
       "plan_refused": null
     },
     {
@@ -18440,7 +18455,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "f2d19d1f0b212e7cc79efad288d50e5cad6b4e55901520b58e99a0067d5a5f40",
+      "plan_hash": "5f265767d7201c95fee26468946344e17fb415826f3cc5fd4a085c2429b2cc3d",
       "plan_refused": null
     },
     {
@@ -19197,12 +19212,12 @@
         "qr-llm/creative": true,
         "qr-llm/t1_minp": true
       },
-      "plan_hash": "1782075412d50d71cbe05d1b67bafd10e68ee451bc336e67af79e0202636df1f",
+      "plan_hash": "59020fc2895f730f4f232d9bb74d5b569b3f0918c6b6789bc984eac07ea80504",
       "plan_refused": null
     },
     {
-      "name": "legacy_one_seed",
-      "shows": "A study without a design or a conditioning block and with one control seed. The server validates, plans and launches it, and the missing second seed is a warning.",
+      "name": "no_design_one_seed",
+      "shows": "A study without a design block and with one control seed. The server validates, plans and launches it, and the missing second seed is a warning.",
       "config": {
         "schema_version": 1,
         "title": "Study 1 — quantum-random vs seeded pseudo-random token sampling",
@@ -19399,6 +19414,12 @@
             }
           }
         ],
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 88,
+          "draw_bytes": 25600
+        },
         "judge": {
           "provider": "anthropic",
           "model": "claude-haiku-5-5",
@@ -19480,16 +19501,18 @@
         "sensitivity_epsilon": null,
         "margins": []
       },
-      "recommend_k": {},
+      "recommend_k": {
+        "self_referential_probe": 24
+      },
       "hypotheses": [],
       "families": null,
       "permutations": null,
       "reachable_verdicts": {},
       "problems": [
         {
-          "code": "compare.too_few_seeds",
+          "code": "compare.no_replicates",
           "severity": "warning",
-          "message": "Each comparison needs at least 2 control seeds.",
+          "message": "qr-llm · creative has one quantum arm and one control seed, so no two arms are replicates of one another. The check of replicate arms cannot be made, and the report cannot show that arms of one source agree. The verdicts do not depend on that check. Add a control seed or a quantum arm.",
           "step_id": "compare",
           "node_id": "deck:qr-llm/creative"
         },
@@ -19501,9 +19524,9 @@
           "node_id": "deck:qr-llm/creative"
         },
         {
-          "code": "design.legacy_plan",
+          "code": "design.estimates_only",
           "severity": "warning",
-          "message": "This draft uses the fixed Study 1 plan.",
+          "message": "This draft registers no hypothesis: its results are estimates with intervals, and no verdict is reached.",
           "step_id": "design",
           "node_id": "family"
         }
@@ -19537,11 +19560,11 @@
       "follows_control_recommendation": {
         "qr-llm/creative": false
       },
-      "plan_hash": "e11f7896ebc24bd84531913b9be6742119d4a2822f0690163ef2ef060d705f6f",
+      "plan_hash": "a672d9582134820c40dbfe3649d8cd7bf55e189d5efe0cb1ed7255313405a45e",
       "plan_refused": null
     },
     {
-      "name": "legacy_no_cell",
+      "name": "no_design_no_cell",
       "shows": "A study without a design block and without a quantum arm. The server validates, plans and launches it, so the missing comparison is a warning there. With a design block it is an error (no_cell).",
       "config": {
         "schema_version": 1,
@@ -19739,6 +19762,12 @@
             }
           }
         ],
+        "conditioning": {
+          "mode": "aes128",
+          "key": "00000000000000000000000000000000",
+          "discard_bits": 88,
+          "draw_bytes": 25600
+        },
         "judge": {
           "provider": "anthropic",
           "model": "claude-haiku-5-5",
@@ -19811,9 +19840,9 @@
           "node_id": "study"
         },
         {
-          "code": "design.legacy_plan",
+          "code": "design.estimates_only",
           "severity": "warning",
-          "message": "This draft uses the fixed Study 1 plan.",
+          "message": "This draft registers no hypothesis: its results are estimates with intervals, and no verdict is reached.",
           "step_id": "design",
           "node_id": "family"
         }
@@ -19857,7 +19886,7 @@
         }
       ],
       "follows_control_recommendation": {},
-      "plan_hash": "b976b573ded322ca70c863a16c8539490ab6eb676444dff8664a8bdcccd5b8c6",
+      "plan_hash": "5e94dab0b1a94794798b053435758d2f660c5ccba71890ea0d2706b70cfb10ba",
       "plan_refused": null
     },
     {
@@ -20414,7 +20443,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": false
       },
-      "plan_hash": "519912cbed4da61d8da22292246ac2c8ef8a23a4ec598f0bfb9b474bf9dcac7d",
+      "plan_hash": "23a05caf7f7c3f45410f59eba8a7698e0fbd8a573205bb28450bac97f212bdd0",
       "plan_refused": null
     },
     {
@@ -20935,7 +20964,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": false
       },
-      "plan_hash": "735154d391943a3b8fd33296528c1fc1b7e804e5826315712c8de7fbab5fc03e",
+      "plan_hash": "d9fceb52a3f86d0107d82258b49cf8100807cbacb0fa939db8425c8e38100931",
       "plan_refused": null
     },
     {
@@ -21918,9 +21947,9 @@
       "reachable_verdicts": {},
       "problems": [
         {
-          "code": "design.legacy_plan",
+          "code": "design.estimates_only",
           "severity": "warning",
-          "message": "This draft uses the built-in plan, which resolves no hypothesis to a verdict.",
+          "message": "This draft registers no hypothesis: its results are estimates with intervals, and no verdict is reached.",
           "step_id": "design",
           "node_id": "family"
         }
@@ -22018,7 +22047,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "6fc13ad0b65ff2d51a8c5594c1701c66988c3b2156cd5117e82e3cb1e6294b6c",
+      "plan_hash": "9d556025558f811891a7359de612c168f95d95eef7305e60d9fe5fe3407e1a40",
       "plan_refused": null
     },
     {
@@ -22327,9 +22356,9 @@
           "node_id": "study"
         },
         {
-          "code": "design.legacy_plan",
+          "code": "design.estimates_only",
           "severity": "warning",
-          "message": "This draft uses the built-in plan, which resolves no hypothesis to a verdict.",
+          "message": "This draft registers no hypothesis: its results are estimates with intervals, and no verdict is reached.",
           "step_id": "design",
           "node_id": "family"
         }
@@ -22387,7 +22416,7 @@
         }
       ],
       "follows_control_recommendation": {},
-      "plan_hash": "db1fdaef007b71342604348671640355ffd2be3fb1b9cdb5bbdcc2cacad7005a",
+      "plan_hash": "6b80c0d09ac3132a6f218be735be14be869255a0917488e47a69169d182c9cbe",
       "plan_refused": null
     },
     {
@@ -23010,7 +23039,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "2036bdaf109c484be3208aadcb5da0644e52f2aae9b28047be2636fab4bcd59c",
+      "plan_hash": "73597922d283618fe5d56697134434e9be1b25b45a0b77bf3c835432c5f20c06",
       "plan_refused": null
     },
     {
@@ -23313,9 +23342,9 @@
       "reachable_verdicts": {},
       "problems": [
         {
-          "code": "design.legacy_plan",
+          "code": "design.estimates_only",
           "severity": "warning",
-          "message": "This draft uses the built-in plan, which resolves no hypothesis to a verdict.",
+          "message": "This draft registers no hypothesis: its results are estimates with intervals, and no verdict is reached.",
           "step_id": "design",
           "node_id": "family"
         }
@@ -23413,7 +23442,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": true
       },
-      "plan_hash": "d51f7c6a66798cb44e7d291e6a81c5a9deb60dbc2b551e02eabd2c148eee4c89",
+      "plan_hash": "5e57238ff7a6a22d13730e3b9cb8990e3cfc21d7a05c367b32605242bf3fa968",
       "plan_refused": null
     },
     {
@@ -23898,7 +23927,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": false
       },
-      "plan_hash": "29f74d472c84f5b8d2841d6588f54066d460aecae1ec59b4e4ec65c5af079244",
+      "plan_hash": "4299350651b8f281aef3d4b6050aa5df01ce1949ddda1c9595c369b92846ca3e",
       "plan_refused": null
     },
     {
@@ -24457,7 +24486,7 @@
       "follows_control_recommendation": {
         "qr-llm/creative": false
       },
-      "plan_hash": "545fba1874de5afd19f7aed7b33e4cc7b68853337bcb1b9c0ebbe9259a5ac565",
+      "plan_hash": "6cf459beaf85102ab883b58e071ea0c48c2550fd3494da874a8550b34f249fdc",
       "plan_refused": null
     },
     {

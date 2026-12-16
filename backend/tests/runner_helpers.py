@@ -125,17 +125,20 @@ def _run_store(root: Path, run_id: str = "run1") -> RunStore:
             key_name="test",
             host_token_hash=H,
             config_hash=config_hash(study),
+            # Every study draws from the entropy server and reads the engine's token log.
+            tier0_source="engine_log",
         )
     )
 
 
-def _config(max_inflight: int = 2) -> RunnerConfig:
+def _config(max_inflight: int = 2, token_log_dir: Path | None = None) -> RunnerConfig:
     return RunnerConfig(
         priority=0,
         vllm_origin="http://stub",
         max_inflight=max_inflight,
         repo_root=FIXTURES,
         allow_shared_streams=True,
+        token_log_dir=None if token_log_dir is None else str(token_log_dir),
     )
 
 
@@ -156,11 +159,13 @@ def _orchestrator(
     ctl = control or RunControl()
     if started:
         ctl.start()
+    if engine.token_log_dir is None:
+        engine.token_log_dir = run_store.run_dir.path.parent / "_engine_logs"
     return Orchestrator(
         _study(),
         _cards(),
         run_store,
-        _config(max_inflight),
+        _config(max_inflight, engine.token_log_dir),
         secrets=_secrets(),
         sink=sink or NullEventSink(),  # type: ignore[arg-type]
         control=ctl,

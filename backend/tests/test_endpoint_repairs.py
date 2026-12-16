@@ -1,8 +1,7 @@
 """Outcomes that had a stored value the analysis could not read (register, package C).
 
 Each test gives the executor the rows a run stores for one eval and checks
-that the outcome's table now has a comparison. A study without a design block
-keeps the tables of the PIT card as they were (``test_legacy_bytes.py``).
+that the outcome's table now has a comparison.
 """
 
 from __future__ import annotations
@@ -162,7 +161,7 @@ def _records(plan: StatisticalPlan, *, engine: bool) -> dict[str, dict[str, list
                             logprob=-0.1 * (1 + (index + p + t) % 4),
                             rank_raw=(index + t) % 3,
                             entropy_raw_top20=1.0,
-                            entropy_post=0.5 if engine else None,
+                            choice_entropy=0.5 if engine else None,
                             p_post=0.4 if engine else None,
                             u=u if engine else None,
                             cdf_lo=0.0 if engine else None,

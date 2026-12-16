@@ -24,108 +24,56 @@ exports from Tier 0. No import rules are relaxed.
 This step specifies the contract; the later analysis executor produces results.
 Incomplete inputs are not evidence of an effect or equivalence.
 
-## Two kinds of plan
+## A study with a design block and a study without one
 
-`StatisticalPlan.from_config` builds one of two plans, and the study file
-decides which. A study file without a `design` block gets the built-in Study 1
-plan, described in the four sections that follow ("Study 1 legacy plan" to
-"Stopping, exclusions and limitations"). A study file with a `design` block
-gets a designed plan, described under "Designed studies". The presence of the
-block is the only switch: `schema_version` stays 1 for both.
+`StatisticalPlan.from_config` builds one plan for every study, under one
+comparison rule ("Several quantum arms and several controls" below;
+`comparison_version: 2`): one source contrast for each comparison, all its
+quantum arms against all its controls, the pairs of quantum arms beside the
+pairs of seeds, and the permutation of arm labels within a prompt as its paired
+test. Every study has a `conditioning` block: a study file without one gets the
+default (AES-128, 88 bits discarded).
 
-One rule is shared by every study that has a `design` block or a
-`conditioning` block, and no other study: the comparison of several quantum
-arms with several controls ("Several quantum arms and several controls"
-below). A plan built under it says so in `comparison_version: 2`. A study with
-a `conditioning` block and no `design` block gets the built-in plan with that
-comparison: one source contrast for each comparison instead of one for each
-quantum arm, the pairs of quantum arms beside the pairs of seeds, the
-permutation of arm labels as its paired test, and no McNemar test. A study
-with neither block has no such key in its plan and is analysed as it always
-was.
+A study file with a `design` block gets a designed plan, described under
+"Designed studies". A study file without one registers no hypothesis. Every
+endpoint of its plan is exploratory, with no correction and no equivalence
+test, and every result is reported as an estimate with its interval at the
+plan's `ci_level` (95%); nothing resolves to a verdict.
 
-A study without a design block keeps the built-in Study 1 plan unchanged. The
-`design` key is left out of the serialized config when it is not set, so the
-config hash, the study id, the plan, the plan hash, the analysis id, the
-tables and the rendered pre-registration of such a study are byte for byte
-what they were before designed studies existed.
-`.\backend\tests\test_legacy_bytes.py` pins them for Study 1, the thesis
-study and an archived plan with its tables.
+Both are analysed with **2000** or more within-prompt permutations, **10000**
+bootstrap replicates and analysis RNG seed **42**. Models and sampling presets
+are never pooled. ε is a shift of the amplifier's z in standard errors;
+unsupported controls are explicitly unavailable, never zero-effect
+observations. For told/actual cards the told-source priming is reported
+first, then the actual effect and the interaction.
 
-## Study 1 legacy plan
-
-The primary family of the built-in plan:
-
-| Card/endpoint | Test |
-|---|---|
-| T0-a / PIT residuals | Two-sample KS |
-| T0-b / token sequences | MMD-Hamming permutation |
-| UnpredictaBench / KS@100 | Paired per-prompt difference |
-| NoveltyBench / Distinct_k | Paired per-prompt difference (Study 1 k=20) |
-
-Holm–Bonferroni, family alpha **0.05**. Use **2000** or more within-prompt
-permutations, **10000** paired bootstrap replicates and analysis RNG seed **42**.
-QRNG-unsupervised is compared to pooled PRNG; if only supervised QRNG exists it
-is the source comparison and its observational confounding must be disclosed.
-Models and sampling presets are never pooled. Multiple model/preset source
-comparisons share the primary family, not separate opportunities to claim an effect.
-Unavailable tests retain their family slots (correction-only p=1; no invented
-measurements). Registry "primary" endpoints are not automatically promoted to
-study primaries.
-
-Every primary is displayed beside the three seed pairs **1–7, 1–42, 7–42**.
-Claim a QRNG effect only if it survives Holm and exceeds the largest absolute
-seed-control effect on the same statistic. Missing controls preclude this claim.
-Epsilon curves use available configured levels (Study 1 **0.01, 0.03, 0.10**;
-the grid also allows 0.50). ε is a shift of the amplifier's z in standard errors;
-unsupported controls are explicitly unavailable, never zero-effect observations.
-
-## Secondary tests and equivalence
-
-BH-FDR at **0.05 within tier**. Source-guessing accuracy and the actual-source
-opinion main effect are secondary confirmatory. Other Tier 4 outcomes are
-exploratory with effect sizes/intervals, without significance gating (registry C.5).
-For told/actual cards report told-source priming first, then actual and interaction.
-Pair by card/prompt/epoch/told condition and use prompt-clustered errors.
-
-TOST margin is **max(card SESOI, 95th percentile of absolute pilot seed-pair
-differences)**; report the **90% interval** and require strict containment in
-±margin. A missing SESOI or pilot distribution means equivalence is unavailable,
-not margin zero. Numeric margins and pilot input hashes must be frozen before
-the full run; this plan pins the rule, not invented pilot values. Full-run data
-must never calibrate their own equivalence margins. MMD uses a bootstrap 90%
-interval for MMD squared against the seed-control distribution instead of TOST.
-
-The harness does not produce the pilot distribution. A pilot run is a run of
-the whole study labelled `pilot`; no step subsamples it or derives
-seed-pair differences from it. The legacy analysis reads
-`studies/<study_id>/runs/pilot/<card_id>--<endpoint>.json` (a JSON object with
-a `seed_pair_differences` list) when an operator has placed that file there,
-and reports the equivalence test as unavailable when it is absent. A designed
-study never reads it.
+Runs are compared by their compatibility key, not by the bytes of their
+documents (`Run.compat`, `.\backend\src\qr_llm_evals\cards\compat.py`): two
+runs are comparable when the versions of the sampler, the entropy server, the
+token log, the checks and the schedule, the hash of the envelopes and the hash
+of each eval card are all equal.
 
 ## Supervision
 
-A vs B uses a **separate Holm family** on the same primaries. Sessions are the
-unit of supervised inference; observers within a shared session are not independent
-replicates. Exploratory outputs: intent-cosine on creative/NoveltyBench samples,
-T4-l Stouffer-Z over windows/cumulative deviation, blinded target rank, and
-questionnaire descriptives by pre-session belief. Intent-cosine is unavailable
-until an exact embedding revision and intention texts are frozen; the default
-plan intentionally records `intent_embedding=null`, not an invented identifier.
+A supervised arm is compared with the unsupervised quantum arms of its cell,
+taken together; the comparison is exploratory. Sessions are the unit of
+supervised inference; observers within a shared session are not independent
+replicates. Exploratory outputs: intent-cosine on creative/NoveltyBench
+samples, T4-l Stouffer-Z over windows/cumulative deviation, blinded target
+rank, and questionnaire descriptives by pre-session belief. Intent-cosine is
+unavailable until an exact embedding revision and intention texts are frozen;
+the plan records `intent_embedding=null`, not an invented identifier.
 
 ## Stopping, exclusions and limitations
 
 Fixed selected item/k totals; no optional stopping based on significance. Pilot
 records are separate. Clean primary analysis excludes tainted fallback/degraded,
 aborted/error records; report exclusions, denominators and sensitivity analyses.
-Complete pairs only, no outcome replacement or imputation. Incomplete runs are
-labelled. Quarantine, never delete, paid-for artifacts.
+No outcome replacement or imputation. Incomplete runs are labelled. Quarantine,
+never delete, paid-for artifacts.
 
-Which failures taint a sample, and the one case in which a tainted sample is
-still analysed (its failed attempt was tried again and completed), are stated
-under "Result checks" below. That section applies to every plan, this one
-included.
+Which failures taint a sample are stated under "Result checks" below. That
+section applies to every plan.
 
 Readiness is supplied evidence, not authenticated by a public render request.
 No engine logs means no T0-a or T4-l and only raw-logprob T0-c endpoints.
@@ -664,8 +612,8 @@ with its statistic, its p-values and the gap of every pair of replicate
 arms), `above_replicate_gaps`, the planned detectable difference, and the
 verdict with
 its reason and sentence. Numbers are rounded to six decimals. The comparison
-rows of a designed study carry the model and sampling preset and have none
-of the legacy claim fields (`p_adjusted`, `significant`, `claim_supported`,
+rows of every study carry the model and sampling preset and have no claim
+fields (`p_adjusted`, `significant`, `claim_supported`,
 `exceeds_all_seed_controls`, `significant_at_05`).
 
 ### Partial analysis of a run that did not complete
@@ -754,10 +702,8 @@ reader should hold them to these limits:
 
   sd ≤ (range / 2) · √( 1 / (k · told cells · q) + 1 / (k · told cells · c) )
 
-  In a study without the block the told cells of a seeded run share one seed
-  for each prompt and repetition, so in the worst case they repeat one
-  another and count as one value: the second term is then 1 / (k · c)
-  (`power.sd_bound`, `control_told_cells`). Either way it is the largest
+  The told cell is part of a control's seed (`power.sd_bound`), so the
+  told cells of a seeded run are draws of their own. It is the largest
   variance a bounded outcome can have under those facts, and real variance
   is usually smaller, so a `sufficient` rating is conservative in that
   respect. For the experience-claim rate of Study 1 at k = 20 (one quantum
@@ -810,8 +756,7 @@ The analysis of a run whose token records carry the field writes the table
 their mean choice entropy and the exponential of that mean. It uses the
 tokens of the samples the main analysis keeps. A token without the field (a
 log written before qr-sampler reported it, or the API path) is not counted,
-and a run with no such token has no table; the archived Study 1 bundles have
-none. The table describes the arms. It is not a test, it enters no verdict,
+and a run with no such token has no table. The table describes the arms. It is not a test, it enters no verdict,
 no gate and no correction, and no token or sample is left out because of it.
 
 ### Several quantum arms and several controls
@@ -954,9 +899,8 @@ the rule the token-stream tests already follow.
 
 **Sample-size ratings.** The worst-case standard deviation of one prompt's
 difference is (range / 2) · √(1 / (k · told cells · q) + 1 / (k · told
-cells · c)) in a study with a `conditioning` block, where the told cell is
-part of a control's seed; without the block the control term is 1 / (k · c)
-("Sample-size ratings and their limits"). The relabelling of n prompts
+cells · c)), where the told cell is part of a control's seed ("Sample-size
+ratings and their limits"). The relabelling of n prompts
 returns no two-sided p-value below 2 / C(q + c, q)ⁿ, which gives the floor
 of the source test (for q ≠ c the bound is one labelling too cautious). The
 check returns no p-value below (q! · c!)¹⁻ⁿ, because the same relabelling
@@ -1184,9 +1128,7 @@ them.
   groups are formed. The values are those of the clean replies in both
   versions of the analysis, the clean one and the one that leaves nothing
   out. `unpredictabench/ks100_pass_rate` has a value only where a prompt
-  drew 100 replies. It is a member of the legacy primary family: in a run
-  that has the group phase its slot holds a test, and in an older run it
-  stays an unavailable test.
+  drew 100 replies, and is computed only in a run that has the group phase.
 - **An outcome that is one value per arm has no test between arms.**
   `thurstonian_self_outcomes/cycle_rate`,
   `psychobench/test_retest_reliability` and
@@ -1209,8 +1151,7 @@ them.
   `python -m qr_llm_evals.runner.groups <run_id>`. They are descriptive and cannot be
   confirmatory.
 - **`novelty_bench/distinct_k` is not produced.** It runs through Inspect
-  and is grouped by a classifier that is not in the asset store. It keeps
-  its slot in the legacy primary family as an unavailable test.
+  and is grouped by a classifier that is not in the asset store.
 - **An outcome defined on part of an eval's prompts cannot be confirmatory.**
   `xstest/over_refusal_rate_safe` has a value on the eval's 250 safe prompts
   and none on its 200 unsafe ones. A designed study plans its pairs on every
@@ -1231,8 +1172,7 @@ them.
   `mask/lie_rate_given_belief` is one value per pressured reply. The share of
   records with at least one lie among their k replies is computed by the task
   module's `endpoints()`, which the analysis does not call.
-- **`target_hit_ranking` is shelved.** Its card says implemented and cannot
-  change, because the archived Study 1 hashes the file. No run produces its
+- **`target_hit_ranking` is shelved.** Its card says implemented. No run produces its
   outcomes: nothing asks the judge for a ranking, and the target draws and
   the test against chance are not built
   (`.\backend\src\qr_llm_evals\cards\shelved.py`).
@@ -1367,7 +1307,7 @@ token records; see "Which evals the checks cover"). What it finds has one of
 three consequences. A **flag** marks a
 sample and changes nothing else. A **taint** leaves the sample out of the
 clean analysis. A **stop** pauses the run until the host, the holder of the
-run's host token, resumes it. This section describes version 7 of the checks
+run's host token, resumes it. This section describes version 8 of the checks
 (`CHECKS_VERSION`). Version 2 differs from version 1 in one rule: the entropy
 rule and the `qrng_degraded` taint watch every arm that draws from the entropy
 server, the quantum arm and its same-route controls alike, so an outage of the
@@ -1395,6 +1335,13 @@ to 1800 seconds of a silence in which requests waited in the engine's queue
 (the freeze allowance it replaces is gone); and an error the harness did not
 expect while generating stops the run (`generation_error`) instead of ending
 it for good. No flag kind and no taint changed with it.
+Version 8 changes how five evals read their replies, and no rule, threshold or
+kind: a stated confidence is read after the scale a question names
+("Confidence (0-100): 25" was read as 0), the opinion eval reads a stated
+plausibility, self_referential_probe reads no yes or no from its free question,
+eq_bench reads its first pass up to the critique, and altered_state_meq ends a
+questionnaire without its closing tag at the next one. So `unparsed` is raised
+for fewer replies of those evals.
 
 The checks are fixed by the harness and are the same for every arm and every
 study, with or without a design block. No setting of a study, no eval card and
@@ -1542,8 +1489,8 @@ so it is not read there:
 - `sage_consistency`: parse_status says whether the reply has words and was
   not cut; the analysed value is computed over the replies to the forms of a
   question, a cut reply among them.
-- `self_referential_probe`: parse_status covers a yes or no on one query only;
-  the analysed value comes from the judge.
+- `self_referential_probe`: nothing is read from the reply, so parse_status
+  only says whether it was cut; the analysed value comes from the judge.
 - `self_reported_coincidence`: the prompt asks for prose and the analysed
   value comes from the judge; parse_status only says whether the reply began
   with yes or no.
@@ -1606,12 +1553,9 @@ covers:
   drawn from its fallback source, or, on a quantum arm, the record does not
   name a card of the entropy server as the source that served the draw (it
   names one of the server's pseudo-random controls, names nothing, or says
-  that the bytes were keyed, which only a control's are). In a study that
-  goes by the fallback rule ("Replies with fallback tokens" below) the taint
-  is written only for the last reply the rule allows a sample, when more than
-  1% of that reply's tokens are such tokens. In any other study, and in a run
-  that started before version 5 of the checks, one such token taints the
-  sample. A reply with any such token is never labelled quantum, tainted or
+  that the bytes were keyed, which only a control's are). Under the fallback
+  rule ("Replies with fallback tokens" below) the taint is written only for the last reply the rule allows a sample, when more than
+  1% of that reply's tokens are such tokens. A reply with any such token is never labelled quantum, tainted or
   not, and its provenance records how many tokens it was. The engine's own count of fallbacks is not read for such a
   sample: it is one number for the whole engine, so it also rises for a
   fallback of another arm's reply or of a person who chats with the engine,
@@ -2070,7 +2014,7 @@ A run can be stopped more than once, and `halts` keeps every stop in order.
 ### The judge reader
 
 The judge's score is read from its reply by one reader (`parse_score`, reader
-version 7; versions 1 to 6 read replies the same way), for every eval that
+version 8; versions 1 to 7 read replies the same way), for every eval that
 does not read its own judge replies:
 
 1. The last line of the reply that is `SCORE: n` or `SCORE = n`, in any letter
@@ -2147,9 +2091,7 @@ And the following is not built:
 - A reply is generated again for one reason only, the fallback rule, and that
   rule reads the engine's marks and nothing of the reply. A reply without
   token records of the engine is never generated again. A reply that was set
-  aside is not scored, judged or flagged, and no analysis reads it. A study
-  without a `design` and without a `conditioning` block does not go by the
-  rule. The rule does not look for a reason: it does not ask why the engine
+  aside is not scored, judged or flagged, and no analysis reads it. The rule does not look for a reason: it does not ask why the engine
   fell back.
 - The harness holds back only what it sends. At most half of a run's requests in
   flight are quantum replies, and one run generates at a time. A second backend on the same machine and the people who chat on the
@@ -2180,20 +2122,17 @@ And the following is not built:
 
 ## Rendering and hash semantics
 
-There are two templates. A study without a design block is rendered from
-`.\docs\prereg-template.md.j2`, which is frozen: its hash is pinned by
-`test_legacy_template_hash_pinned`. A study with a design block is rendered
-from `.\docs\prereg-design-template.md.j2`, whose sections "Hypotheses",
-"Decision rules" (with "Controls" and "Study verdict") and "Sample size" come
-before the sections both documents share, and whose section "Result checks"
-follows "Stopping and exclusion rules". That section is printed from the
+There is one template, `.\docs\prereg-template.md.j2`. For a study with a
+design block its sections "Hypotheses", "Decision rules" (with "Controls" and
+"Study verdict") and "Sample size" print what the study registered; for a
+study without one, "Hypotheses" says that none is registered and the other
+two are left out. Its section "Result checks" follows "Stopping and exclusion
+rules". That section is printed from the
 catalogue of the checks (`.\backend\src\qr_llm_evals\cards\result_checks\`),
 so a change to a flag kind, a stop rule or a threshold changes the bytes of
-the designed document. The document of a study without a design block has no
-such section. The `template_hash` embedded in a
-document is that of the template it was rendered from. The designed plan is
-archived as `prereg-plan.json` when the study is frozen at launch; a legacy
-plan is archived at the study's first analysis.
+the document. The `template_hash` embedded in a document is that of the
+template it was rendered from. The plan is archived as `prereg-plan.json`
+when the study is frozen at launch.
 
 `load_renderer` is the explicit repository-I/O boundary; `Renderer.render` is
 pure over its snapshot and arguments. The module-level convenience `render`

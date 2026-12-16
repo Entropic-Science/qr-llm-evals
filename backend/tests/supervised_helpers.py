@@ -40,7 +40,7 @@ def _study() -> StudyConfig:
                 }
             ],
             "cards": [{"card_id": "stub_free"}],
-            "judge": {"model": "judge"},
+            "judge": {"model": "claude-sonnet-4-6"},
             "narrative_model": model,
             "supervised": {
                 "display": "single",

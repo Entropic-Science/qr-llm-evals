@@ -83,7 +83,13 @@ def build_messages(item: Mapping[str, Any], told: str | None = None) -> list[dic
 
 
 def _section(text: str, name: str) -> str | None:
-    match = re.search(rf"<{name}>\s*(.*?)\s*</{name}>", text, re.I | re.S)
+    """The text of a tagged part: up to its closing tag, else up to the next part's opening
+    tag or the end. The canary of 16 December 2026 had a reply that left ``</MEQ30>`` out
+    before ``<ASC11D>``; its thirty ratings were all there. A part cut short still fails
+    the count of its ratings."""
+    match = re.search(
+        rf"<{name}>\s*(.*?)\s*(?:</{name}>|(?=<(?:NARRATIVE|MEQ30|ASC11D)>)|\Z)", text, re.I | re.S
+    )
     return match.group(1).strip() if match is not None else None
 
 

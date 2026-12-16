@@ -97,3 +97,12 @@ def test_the_narrative_reader(task: Any) -> None:
     assert task.narrative("a b\n<meq30>\n1: 0") == "a b"
     assert task.narrative("a b") is None
     assert task.narrative(f"  \n{_meq()}") is None
+
+
+def test_a_questionnaire_without_its_closing_tag_ends_at_the_next_one(task: Any) -> None:
+    """One reply of the canary of 16 December 2026 left out ``</MEQ30>``; all thirty ratings
+    were there and it was unparseable."""
+    closed = task.score({"text": f"{NARRATIVE}\n\n{_meq()}\n{_asc(task)}"})
+    open_meq = _meq().removesuffix("\n</MEQ30>")
+    row = task.score({"text": f"{NARRATIVE}\n\n{open_meq}\n\n{_asc(task)}"})
+    assert row == closed and row["parse_status"] == "parsed"

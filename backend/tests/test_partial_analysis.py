@@ -14,7 +14,9 @@ from qr_llm_evals.analysis.cli import main
 from qr_llm_evals.analysis.run import load_plan, run
 
 FIXTURE = Path(__file__).parent / "fixtures" / "bundle_mini"
-PLAN_ID = "c93ab9c741ab01fb"
+#: The first 16 hex digits of the plan hash of ``bundle_mini/prereg-plan.json``
+#: (``load_plan(...).plan_hash[:16]``); moved in 5b-2 when the plan lost ``pilot_quantile``.
+PLAN_ID = "b9dc3f9e7b73f069"
 FULL_ID, PARTIAL_ID = f"a_{PLAN_ID}", f"p_{PLAN_ID}"
 RUN = "run_mini"
 

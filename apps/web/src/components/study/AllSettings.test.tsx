@@ -302,8 +302,7 @@ describe("problems", () => {
     renderSettings({ ...template, design: null });
     fireEvent.click(gear());
     const design = dialog()!.querySelector<HTMLElement>("#settings-section-design")!;
-    // The template has a conditioning block, so without its design it is on the built-in plan.
-    const uses = "This draft uses the built-in plan, which resolves no hypothesis to a verdict.";
+    const uses = "This draft registers no hypothesis: its results are estimates with intervals, and no verdict is reached.";
     const row = within(design.querySelector<HTMLElement>("[role='alert']")!).getByText(uses).closest("li")!;
     fireEvent.click(within(row).getByRole("button", { name: "Declare a design" }));
     expect(within(design).queryByText(uses)).toBeNull();
