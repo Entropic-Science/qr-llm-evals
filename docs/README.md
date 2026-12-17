@@ -25,7 +25,9 @@ shell, no script, no server.
 5. **Asking an admin.** A start of a large study, a resume after a stop, an abort and a withdrawal wait
    for an admin's approval. You ask on the run page; what needs approval and why:
    [SETUP_GUIDE.md](SETUP_GUIDE.md), "What needs an admin's approval".
-6. **Supervised sessions and privacy.** [supervised-mode.md](supervised-mode.md),
+6. **Running the smoke.** [HANDOVER.md](../studies/thesis_prompt_or_physics/HANDOVER.md): every
+   click of the thesis smoke in the web app, what each page should show, and what to send back.
+7. **Supervised sessions and privacy.** [supervised-mode.md](supervised-mode.md),
    [PRIVACY.md](PRIVACY.md).
 
 ## I am a developer or an operator

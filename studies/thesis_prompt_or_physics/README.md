@@ -5,7 +5,8 @@ beyond what the model is told about its sampling? This folder holds the study:
 its template (`study.yaml`), its smoke test (`smoke.yaml`), its decision
 constants (`settings.json`), its decision module (`thesis.py`) and its scripts.
 The design rationale lives in the thesis document, not here. This page is the
-runbook.
+reference; the click-by-click runbook for the smoke in the web app is
+[HANDOVER.md](HANDOVER.md).
 
 What is really tested is whether the quantum device's output is independent of
 what the model is doing. If it is, the quantum and pseudorandom arms draw
