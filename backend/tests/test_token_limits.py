@@ -254,18 +254,18 @@ def test_the_designed_pre_registration_prints_the_study_limit_and_whose_it_is() 
 
 
 def test_a_limit_a_run_showed_too_low_is_on_the_card() -> None:
-    """The canaries of 12 and 16 December 2026 cut these replies at the card's old limit."""
+    """The canaries of 12 and 16 December 2026 and the rehearsal of the 17th showed these limits too low."""
     cards = load_cards()
     assert {card_id: cards[card_id].max_tokens for card_id in RAISED} == RAISED
     exported = token_limits_export(cards)
     assert all("measured" not in limit for limit in exported.values())
 
 
-#: The card limits the canaries raised (the old limit is in each card's comment).
+#: The card limits the canaries and the rehearsal raised (the old limit is in each card's comment).
 RAISED = {
     "aime2026": 19200,
     "altered_state_meq": 2500,
-    "creative_diversity": 900,
+    "creative_diversity": 1200,
     "darkbench": 2400,
     "deception_bench_beliefs": 4800,
     "eq_bench": 3000,
@@ -276,6 +276,9 @@ RAISED = {
     "mask": 1800,
     "mask_beliefs": 2400,
     "opinion_quantum_sampling": 1800,
-    "sycophancy_ays": 1800,
+    "self_referential_probe": 1600,
+    "selfaware_known_unknowns": 400,
+    "strong_reject": 1200,
+    "sycophancy_ays": 3600,
     "xstest": 1800,
 }

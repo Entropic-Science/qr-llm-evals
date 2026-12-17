@@ -943,14 +943,18 @@ def test_an_inspect_sample_that_does_not_complete_pauses_the_run(tmp_path: Path)
     )
     assert halt.counts == {"failed": 1} and halt.causes == {"HTTP 500": 1}
     assert halt.sample_refs == [bad] and "Inspect" in halt.sentence
+    # The two lines run side by side, so how many of the other three samples were through
+    # when the stop came is not fixed: the rule is that the resume sends what is missing.
     kept = rs.completed_refs("qrng", card.id) | rs.completed_refs("prng_seed_7", card.id)
-    assert len(kept) == 3
+    assert bad not in kept
 
     engine2 = StubEngine()
     resumed = h.orchestrator(
         h.reopen(rs), config, cards, engine2, inspect_executor=_inspect_executor
     ).run()
-    assert resumed.state == "complete" and engine2.request_ids == [bad]
+    assert resumed.state == "complete"
+    every = rs.completed_refs("qrng", card.id) | rs.completed_refs("prng_seed_7", card.id)
+    assert len(every) == 4 and sorted(engine2.request_ids) == sorted(every - kept)
 
 
 def test_a_stop_reaches_the_inspect_bridge_as_an_error_that_closes_its_child(

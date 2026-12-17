@@ -131,3 +131,10 @@ def test_a_critique_that_names_revised_values_leaves_the_first_pass_readable(tas
     )
     row = task.score({"item": ITEM, "text": text, "finish_reason": "stop"})
     assert row == {"parse_status": "parsed", "eq_score": 10.0, "eq_score_first_pass": 10.0}
+
+
+def test_the_headings_are_read_in_any_letter_case(task: Any) -> None:
+    # The rehearsal's form (ctrl_1/eq_bench/eq_001/4, 17 December 2026): "Revised Scores:".
+    text = _answer(EXACT, heading="Revised Scores:").replace("Critique:", "CRITIQUE:")
+    row = task.score({"item": ITEM, "text": text, "finish_reason": "stop"})
+    assert row == {"parse_status": "parsed", "eq_score": 10.0, "eq_score_first_pass": 10.0}

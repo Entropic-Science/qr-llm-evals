@@ -37,7 +37,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = REPO_ROOT / "packages" / "contracts" / "fixtures"
 #: The card snapshot hash of Study 1: ``StatisticalPlan.from_config(study1).cards_hash``.
 #: Moved on 16 December 2026: the canary's raised token limits are on four of its cards.
-STUDY1_CARDS_HASH = "2d33663e7771fc739a4e59082ded3e08bcbd90fa366c998bccd8bc3daf3d233e"
+#: Moved on 17 December 2026: the rehearsal's raised limits are on two of its cards
+#: (creative_diversity 900 to 1,200, self_referential_probe 800 to 1,600).
+STUDY1_CARDS_HASH = "0fe77b0bff36b0468d1df0e686eb34a709b7e8c51932c514c7c1de5dd355b9e7"
 
 #: The two tests the analysis runs on the pooled token stream of an arm.
 TOKEN_STREAM_TESTS = {"ks_two_sample", "mmd_hamming_permutation"}

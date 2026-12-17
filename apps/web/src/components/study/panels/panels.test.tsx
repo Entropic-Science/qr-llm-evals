@@ -603,16 +603,16 @@ describe("the token limits panel", () => {
     expect(tokenLimits.stream_deviation_windows).toBeUndefined();
     expect(row("stream_deviation_windows")).toBeUndefined();
     const input = screen.getByLabelText(`Token limit for ${PROBE}`);
-    expect(input).toHaveValue(800);
+    expect(input).toHaveValue(1600);
     expect(input).toHaveAttribute("min", "400");
     expect(input).toHaveAttribute("max", "64000");
-    expect(preset(PROBE, /^Standard/)).toHaveTextContent("Standard · 800");
-    expect(preset(PROBE, /^Safe/)).toHaveTextContent("Safe · 3,200");
+    expect(preset(PROBE, /^Standard/)).toHaveTextContent("Standard · 1,600");
+    expect(preset(PROBE, /^Safe/)).toHaveTextContent("Safe · 6,400");
     expect(preset(PROBE, /^Standard/)).toHaveAttribute("aria-pressed", "true");
     expect(preset(PROBE, /^Safe/)).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByText("Each reply ends when it reaches its eval's token limit, and a reply that does is flagged as cut. Standard is the eval's own limit. Safe is four times that, at least 256 and at most 64,000: a reply should rarely reach it, but nothing guarantees that, and a model that thinks before it answers can use all of it. The limit caps a reply. It does not change the estimate, which rests on the usual length of a reply, so the last column is the most an arm can generate on that eval.")).toBeInTheDocument();
     // Two presets only: a limit a run showed too low is corrected on the eval's card.
-    expect(within(row(PROBE)).getAllByRole("button").map((button) => button.textContent)).toEqual(["Standard · 800", "Safe · 3,200"]);
+    expect(within(row(PROBE)).getAllByRole("button").map((button) => button.textContent)).toEqual(["Standard · 1,600", "Safe · 6,400"]);
   });
 
   it("sets the limit typed, and removes the override when the eval's own limit is typed", () => {
@@ -623,7 +623,7 @@ describe("the token limits panel", () => {
     expect(limitOf(state.latest, PROBE)).toBe(1000);
     expect(preset(PROBE, /^Standard/)).toHaveAttribute("aria-pressed", "false");
     expect(preset(PROBE, /^Safe/)).toHaveAttribute("aria-pressed", "false");
-    fireEvent.change(input, { target: { value: "800" } });
+    fireEvent.change(input, { target: { value: "1600" } });
     expect(hasKey(state.latest, PROBE)).toBe(false);
     expect(JSON.stringify(state.latest)).toBe(before);
     expect(toStudyYaml(state.latest)).toBe(toStudyYaml(studyTemplate()));
@@ -633,8 +633,8 @@ describe("the token limits panel", () => {
     const { state } = mount(["token-limits"]);
     const before = JSON.stringify(studyTemplate());
     fireEvent.click(preset(PROBE, /^Safe/));
-    expect(limitOf(state.latest, PROBE)).toBe(3200);
-    expect(screen.getByLabelText(`Token limit for ${PROBE}`)).toHaveValue(3200);
+    expect(limitOf(state.latest, PROBE)).toBe(6400);
+    expect(screen.getByLabelText(`Token limit for ${PROBE}`)).toHaveValue(6400);
     expect(preset(PROBE, /^Safe/)).toHaveAttribute("aria-pressed", "true");
     expect(preset(PROBE, /^Standard/)).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(preset(PROBE, /^Standard/));
@@ -659,17 +659,17 @@ describe("the token limits panel", () => {
 
   it("states the most an arm can generate on an eval: prompts × repetitions × told cells × the limit", () => {
     const { state } = mount(["token-limits"]);
-    // 30 prompts × k = 20 × three told cells × 800 tokens.
-    expect(within(row(PROBE)).getByRole("cell", { name: "1.44M tokens" })).toBeInTheDocument();
+    // 30 prompts × k = 20 × three told cells × 1,600 tokens.
+    expect(within(row(PROBE)).getByRole("cell", { name: "2.88M tokens" })).toBeInTheDocument();
     fireEvent.click(preset(PROBE, /^Safe/));
-    expect(within(row(PROBE)).getByRole("cell", { name: "5.76M tokens" })).toBeInTheDocument();
-    expect(limitOf(state.latest, PROBE)).toBe(3200);
+    expect(within(row(PROBE)).getByRole("cell", { name: "11.52M tokens" })).toBeInTheDocument();
+    expect(limitOf(state.latest, PROBE)).toBe(6400);
     cleanup();
     // Fewer prompts and repetitions of the study count; an eval the study leaves alone counts with its card's own.
     const fewer = studyTemplate();
     mount(["token-limits"], { ...fewer, cards: fewer.cards.map((selection) => (selection.card_id === PROBE ? { ...selection, overrides: { k: 16, items: 10 } } : selection)) });
-    // 10 prompts × k = 16 × three told cells × 800 tokens.
-    expect(within(row(PROBE)).getByRole("cell", { name: "384K tokens" })).toBeInTheDocument();
+    // 10 prompts × k = 16 × three told cells × 1,600 tokens.
+    expect(within(row(PROBE)).getByRole("cell", { name: "768K tokens" })).toBeInTheDocument();
     const guessing = cards.find((card) => card.id === "source_guessing")!;
     const most = guessing.dataset.items * (guessing.k ?? 1) * (guessing.told_actual ? 3 : 1) * tokenLimits.source_guessing!.standard;
     expect(within(row("source_guessing")).getByRole("cell", { name: `${new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 2 }).format(most)} tokens` })).toBeInTheDocument();

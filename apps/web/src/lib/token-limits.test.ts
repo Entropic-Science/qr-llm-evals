@@ -10,7 +10,7 @@ const card = (id: string) => {
 describe("token limits", () => {
   it("reads the limits of an eval from the contracts package, and has none for an eval that generates nothing", () => {
     expect(tokenLimitFor("self_referential_probe")).toEqual(tokenLimits.self_referential_probe);
-    expect(tokenLimitFor("self_referential_probe")).toEqual({ standard: 800, safe: 3200, min: 400, max: 64000 });
+    expect(tokenLimitFor("self_referential_probe")).toEqual({ standard: 1600, safe: 6400, min: 400, max: 64000 });
     expect(tokenLimitFor("target_hit_ranking")).toBeUndefined();
     expect(tokenLimitFor("no_such_eval")).toBeUndefined();
     // A name every object has is not an eval.
@@ -27,11 +27,11 @@ describe("token limits", () => {
 
   it("gives the limit a reply runs with: the study's, or the card's own", () => {
     const probe = card("self_referential_probe");
-    expect(effectiveLimit(probe, undefined)).toBe(800);
-    expect(effectiveLimit(probe, { card_id: probe.id })).toBe(800);
-    expect(effectiveLimit(probe, { card_id: probe.id, overrides: { k: 24 } })).toBe(800);
-    expect(effectiveLimit(probe, { card_id: probe.id, overrides: { max_tokens: null } })).toBe(800);
-    expect(effectiveLimit(probe, { card_id: probe.id, overrides: { max_tokens: 3200 } })).toBe(3200);
+    expect(effectiveLimit(probe, undefined)).toBe(1600);
+    expect(effectiveLimit(probe, { card_id: probe.id })).toBe(1600);
+    expect(effectiveLimit(probe, { card_id: probe.id, overrides: { k: 24 } })).toBe(1600);
+    expect(effectiveLimit(probe, { card_id: probe.id, overrides: { max_tokens: null } })).toBe(1600);
+    expect(effectiveLimit(probe, { card_id: probe.id, overrides: { max_tokens: 6400 } })).toBe(6400);
   });
 
   it("lets a limit stand only as a whole number within the bounds of an eval that has them", () => {
