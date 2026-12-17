@@ -647,7 +647,7 @@ The same steps in words:
     stores the rows as `Tier0Record`s.
 11. **Provenance at Qbert0G** (`sources.ProvenanceLog`): one JSON line per served request before the bytes
     leave: source, pool, card, affinity, reply id, token index, request class, served bytes, the inputs with
-    their raw byte counts, the conditioning (`mode`, key, bits, raw and served SHA-256), the reference. The
+    their raw byte counts, the conditioning (`mode`, key, bits), the digests of the raw and served bytes, the reference. The
     file rotates at 256 MiB and keeps 3 archives by default (`keep_files`); the operator sizes it for the
     draws of a study.
 
