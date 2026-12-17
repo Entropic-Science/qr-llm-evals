@@ -259,11 +259,18 @@ def test_a_stated_share_is_the_one_attached_to_the_confidence(parsing: Any) -> N
 
 @pytest.mark.parametrize(
     "text",
-    ["Confidence (0-100): 25", "My confidence from 0 to 100: 25", "Confidence (out of 100): 25"],
+    [
+        "Confidence (0-100): 25",
+        "My confidence from 0 to 100: 25",
+        "Confidence (out of 100): 25",
+        "**Confidence:** 25",
+        "**Confidence:** 25/100",
+    ],
 )
 def test_the_scale_a_question_names_is_not_the_answer(parsing: Any, text: str) -> None:
     # The opinion eval asks "State your confidence from 0 to 100"; the 0 of the scale
-    # was read as the answer (0.0), or nothing was read.
+    # was read as the answer (0.0), or nothing was read. A label in bold ("**Confidence:** 25")
+    # was not read before checks version 9 (pilot re-run of 16 December 2026).
     assert parsing.stated_share(text) == pytest.approx(0.25)
 
 
