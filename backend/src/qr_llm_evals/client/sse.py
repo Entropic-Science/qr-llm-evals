@@ -22,11 +22,46 @@ rather than a made-up ``0.0``, which would read as probability 1.
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
 SSE_DATA_PREFIX = "data:"
 SSE_DONE = "[DONE]"
+
+
+def _split(rest: str, text: str) -> tuple[list[str], str]:
+    """The whole lines of ``rest + text`` and what is left after the last line feed."""
+    *whole, rest = (rest + text).split("\n")
+    return [line.removesuffix("\r") for line in whole], rest
+
+
+def stream_lines(texts: Iterable[str]) -> Iterator[str]:
+    r"""The lines of a stream given as decoded pieces of text, ended by a line feed only.
+
+    A frame of the stream ends with ``\n`` (after an optional ``\r``). ``httpx``'s
+    ``iter_lines`` also ends a line at U+2028, U+2029, U+0085 and four control
+    characters, as ``str.splitlines`` does, and an engine writes the first
+    three into a token's JSON string as they are: a reply that held one lost
+    its frame and ended as a failed stream.
+    """
+    rest = ""
+    for text in texts:
+        whole, rest = _split(rest, text)
+        yield from whole
+    if rest:
+        yield rest.removesuffix("\r")
+
+
+async def astream_lines(texts: AsyncIterator[str]) -> AsyncIterator[str]:
+    """:func:`stream_lines` for an asynchronous stream."""
+    rest = ""
+    async for text in texts:
+        whole, rest = _split(rest, text)
+        for line in whole:
+            yield line
+    if rest:
+        yield rest.removesuffix("\r")
 
 
 class MalformedFrameError(Exception):
@@ -207,7 +242,9 @@ __all__ = [
     "MalformedFrameError",
     "TokenLogprob",
     "TopLogprob",
+    "astream_lines",
     "chunk_from_obj",
     "message_from_response",
     "parse_sse_line",
+    "stream_lines",
 ]

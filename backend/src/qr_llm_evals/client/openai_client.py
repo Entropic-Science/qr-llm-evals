@@ -39,9 +39,11 @@ from qr_llm_evals.client.profiles import CHAT_COMPLETIONS_PATH
 from qr_llm_evals.client.sse import (
     ChatChunk,
     TokenLogprob,
+    astream_lines,
     chunk_from_obj,
     message_from_response,
     parse_sse_line,
+    stream_lines,
 )
 
 DEFAULT_TIMEOUT_S = 600.0
@@ -245,7 +247,7 @@ class OpenAIClient:
             if resp.status_code >= 400:
                 resp.read()
                 raise UpstreamError(resp.status_code, _excerpt(resp.text), url=self.url)
-            for line in resp.iter_lines():
+            for line in stream_lines(resp.iter_text()):
                 if cancel is not None:
                     cancel.raise_if_cancelled()
                 if line.strip() == "data: [DONE]":
@@ -294,7 +296,7 @@ class OpenAIClient:
                             )
                         )
                         return
-                    for line in resp.iter_lines():
+                    for line in stream_lines(resp.iter_text()):
                         if stop.is_set():
                             return
                         lines.put(("line", line))
@@ -346,7 +348,7 @@ class OpenAIClient:
             if resp.status_code >= 400:
                 await resp.aread()
                 raise UpstreamError(resp.status_code, _excerpt(resp.text), url=self.url)
-            async for line in resp.aiter_lines():
+            async for line in astream_lines(resp.aiter_text()):
                 if cancel is not None:
                     cancel.raise_if_cancelled()
                 if line.strip() == "data: [DONE]":
