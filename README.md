@@ -23,7 +23,8 @@ The current study, *Prompt or physics?*
 compares three quantum arms with three seeded pseudo-random controls (seeds 1,
 7 and 42) drawn on the same path through the entropy server with AES-128
 conditioning, so the arms differ in the source of the bytes and nothing else.
-Its smoke test runs one quantum arm against one control.
+Its smoke test runs one quantum arm against one control; the runbook for running
+it from the web app is [HANDOVER.md](studies/thesis_prompt_or_physics/HANDOVER.md).
 
 **Where to start:** [docs/README.md](docs/README.md) has one entry point for
 researchers (the web app only) and one for developers and operators.
