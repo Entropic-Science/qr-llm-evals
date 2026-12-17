@@ -67,12 +67,9 @@ What the harness does about it:
   decides it for no arm, whatever version the engine is. An epsilon arm is
   bent by ε of the standard error this value gives, so its `u` is exactly
   `Φ(z + ε)`.
-- A study **without the block** sends no such key and keeps its bytes. Its
-  epsilon arm is bent with 73.612 (`LEGACY_BYTE_STD`), as when it was
-  registered. Run today, such a study is sampled with the engine's corrected
-  default: its `u` values are uniform where the registered ones were not
-  quite, and its epsilon arm is bent by 0.996 ε. The archived runs are not
-  affected. A new study always has the block.
+- Every study has the block: a study file without one is given the default
+  (AES-128, 88 bits discarded), so no arm leaves `σ` to the engine. The
+  archived runs sampled before the block existed are not affected.
 - The engine writes the `μ` and the standard error it used into every token's
   log row (`ref_mean`, `ref_se`), so `u` can be recomputed from the row, and
   a reader can see which `σ` a run was sampled with.

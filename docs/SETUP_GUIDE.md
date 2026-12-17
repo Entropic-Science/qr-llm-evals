@@ -616,6 +616,14 @@ bash scripts/release.sh --rollback    # scripts/rollback.sh on the box, then the
 bash scripts/release.sh --web         # only move the web app to the commit the box runs
 ```
 
+When a release also needs a new Qbert0G or qr-sampler, deploy those first, in
+this order: Qbert0G, then qr-sampler with an engine restart, then qr-llm-api
+and qr-llm-owui if they changed, and the harness last with `release.sh`
+("Cross-repo readiness dependencies", section 6, says why). After a release,
+compare the box's settings with `infra/qr-llm-evals.env.example`: a setting the
+template gained (for example `QR_EVALS_GENERATION_LOCK`) is not added to an
+existing `/etc/qr-llm-evals/qr-llm-evals.env` by the deploy.
+
 Use `--web` after a deploy or a rollback that was made by hand on the box.
 Nothing else moves the branch `release`: do not push to it and do not merge
 into it.

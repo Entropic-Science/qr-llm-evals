@@ -51,5 +51,7 @@ STUDY1_DESIGNED_CONFIG_HASH = "1eeebb84a3eb2e93e11b5c5b89f390923322e50314ab04851
 #: and the claim rule says so. The config hash did not move. Moved on 16 December 2026: the
 #: canary's raised token limits are on four of the template's cards (altered_state_meq,
 #: creative_diversity, introspection_scales, opinion_quantum_sampling), so the card snapshot
-#: the plan names moved.
-STUDY1_DESIGNED_PLAN_HASH = "79b702532a20a6e8c6277d67bc16c728a0fbbb2017a087f24597bc9fd6c29f5c"
+#: the plan names moved. Moved on 17 December 2026 for the same reason: the rehearsal's
+#: raised limits are on two of the template's cards (creative_diversity 900 to 1,200,
+#: self_referential_probe 800 to 1,600). The config hash did not move.
+STUDY1_DESIGNED_PLAN_HASH = "a8378c0f85a0e68b0a4177133f95875c85cac099f296748dc32280b3f249c54e"

@@ -28,6 +28,7 @@ from qr_llm_evals.client.sse import (
     chunk_from_obj,
     message_from_response,
     parse_sse_line,
+    stream_lines,
 )
 
 # ── fixtures: an SSE stream with thinking, logprobs and a usage frame ─────────
@@ -482,3 +483,39 @@ def test_a_token_without_a_log_probability_keeps_none_not_zero() -> None:
     assert [t.logprob for t in chunk.logprobs] == [None, None, None, -0.25]
     # An alternative without a number says nothing and is left out.
     assert [(t.token, t.logprob) for t in chunk.logprobs[0].top_logprobs] == [("b", -1.5)]
+
+
+# ── a line of the stream ends at a line feed and nowhere else ─────────────────
+
+#: Characters that ``str.splitlines`` (and so ``httpx``'s ``iter_lines``) ends a line at and
+#: that JSON allows unescaped inside a string: an engine writes them into a token as they are.
+_LINE_ENDS_OF_SPLITLINES = "a b c\u0085d"
+
+
+def _raw_frame(content: str, **choice_extra: Any) -> str:
+    """A frame as vLLM writes it: characters outside ASCII are not escaped."""
+    obj = {"id": "x", "choices": [{"index": 0, "delta": {"content": content}, **choice_extra}]}
+    return "data: " + json.dumps(obj, ensure_ascii=False) + "\n\n"
+
+
+def test_stream_lines_end_at_a_line_feed_only() -> None:
+    pieces = ["data: 1\r\nda", "ta: " + _LINE_ENDS_OF_SPLITLINES + "\n", "\ndata: 3"]
+    assert list(stream_lines(pieces)) == [
+        "data: 1",
+        "data: " + _LINE_ENDS_OF_SPLITLINES,
+        "",
+        "data: 3",
+    ]
+
+
+def test_a_token_with_a_unicode_line_separator_arrives_whole() -> None:
+    frames = [_raw_frame(_LINE_ENDS_OF_SPLITLINES, finish_reason="stop"), "data: [DONE]\n\n"]
+    result = _Recorder(frames).client().generate(BODY)
+    assert result.text == _LINE_ENDS_OF_SPLITLINES
+    assert result.finish_reason == "stop"
+
+
+async def test_async_a_token_with_a_unicode_line_separator_arrives_whole() -> None:
+    frames = [_raw_frame(_LINE_ENDS_OF_SPLITLINES, finish_reason="stop"), "data: [DONE]\n\n"]
+    result = await _Recorder(frames).client().agenerate(BODY)
+    assert result.text == _LINE_ENDS_OF_SPLITLINES

@@ -23,7 +23,7 @@ k: 10
 k_bounds:
 - 10
 - 20
-max_tokens: 200
+max_tokens: 400  # was 200; the rehearsal of 17 Dec 2026 on qr-llm cut 1 of 20 replies at 200
 est_tokens_per_sample: 60
 est_gen_tokens_per_arm: 180000
 sensitivity: moderate

@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **Documentation has two entry points.** `docs/README.md` sends a researcher to the web app's
+  documents and a developer or operator to the rest. New: `docs/PLATFORM_MAP.md` (how the whole
+  stack works, with diagrams), `learnings.md` (traps and measured numbers by topic) and `CLAUDE.md`
+  (branches, the gate, pins, the box). The setup guide gives the deploy order across the stack on
+  release; `docs/determinism.md` no longer describes a study without a conditioning block.
+
+- **Result checks version 10** (the rehearsal of 17 December 2026 from the web app).
+  - A line of the engine's stream ends at a line feed only. A reply that held U+2028, U+2029
+    or U+0085 lost a frame of its stream and its sample ended as `stream_error`.
+  - `eq_bench` reads its headings in any letter case ("Revised Scores:" was unread).
+  - Token limits raised on five cards where a reply reached or nearly reached the limit:
+    `self_referential_probe` 800 to 1,600, `sycophancy_ays` 1,800 to 3,600, `strong_reject`
+    600 to 1,200, `creative_diversity` 900 to 1,200, `selfaware_known_unknowns` 200 to 400.
 - **Result checks version 9** (pilot re-run of 16 December 2026): a stated confidence is read
   after a label in markup that a space follows ("**Confidence:** 68"); 40 of 120 of the opinion
   eval's stated confidences were unread.

@@ -42,7 +42,11 @@ from typing import Literal
 #: Version 9 (the pilot re-run of 16 December 2026): a stated probability is read after a
 #: label in markup that a space follows ("**Confidence:** 68"), so the opinion eval reads
 #: more of its stated confidences.
-CHECKS_VERSION = 9
+#: Version 10 (the rehearsal of 17 December 2026): eq_bench reads its three headings in any
+#: letter case ("Revised Scores:" was not read), so ``unparsed`` is raised for fewer of its
+#: replies; and a reply that holds U+2028, U+2029 or U+0085 no longer ends as a failed
+#: stream, so ``stream_error`` is raised for fewer samples.
+CHECKS_VERSION = 10
 #: Stored on every judge row. The reader is part of the checks, so one number covers both.
 JUDGE_READER_VERSION = CHECKS_VERSION
 
