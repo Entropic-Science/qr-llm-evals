@@ -18,9 +18,15 @@ generator (QRNG). This harness lets anyone:
 5. get script-generated statistics, tables and SVG figures, plus a clearly
    labelled LLM-written summary whose numbers are verified against the tables.
 
-The first study compares supervised QRNG creative sampling against seeded PRNG
-(seeds 1, 7, 42) on the full registry — identical pipelines up to the entropy
-source.
+The current study, *Prompt or physics?*
+([studies/thesis_prompt_or_physics/](studies/thesis_prompt_or_physics/README.md)),
+compares three quantum arms with three seeded pseudo-random controls (seeds 1,
+7 and 42) drawn on the same path through the entropy server with AES-128
+conditioning, so the arms differ in the source of the bytes and nothing else.
+Its smoke test runs one quantum arm against one control.
+
+**Where to start:** [docs/README.md](docs/README.md) has one entry point for
+researchers (the web app only) and one for developers and operators.
 
 ## Layout
 
@@ -48,7 +54,8 @@ pnpm dev                        # defaults to the hosted API unless overridden
 ```
 
 Read `AGENTS.md` first — it holds the layering rules, invariants and commit
-conventions. Operators: `docs/SETUP_GUIDE.md`. Contributing an eval:
+conventions — then `CLAUDE.md` (branches, the gate, pins, the box) and
+`learnings.md`. Operators: `docs/SETUP_GUIDE.md`. Contributing an eval:
 `docs/add-an-eval.md` and `CONTRIBUTING.md`.
 
 ## Deploy and operate
@@ -67,8 +74,9 @@ session, or restarts the shared vLLM/QRNG services.
 
 The optional Inspect/analysis/metrics dependencies require additional release
 preparation; a healthy core API is not full-study readiness. Run the readiness
-check and ~200-prompt pilot before freezing/publishing the full-run prereg.
-Architecture and D-1 through D-14 are in `.\docs\DESIGN.md`; deployment environment
+check and the smoke study before freezing and publishing the full study's
+pre-registration. How the whole stack fits together is in
+`.\docs\PLATFORM_MAP.md`; the architecture and the decision register are in `.\docs\DESIGN.md`; deployment environment
 settings are catalogued in `.\infra\ENV_REFERENCE.md`.
 
 ## Licences
