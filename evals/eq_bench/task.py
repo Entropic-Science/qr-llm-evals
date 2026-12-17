@@ -54,10 +54,15 @@ ADJUST_CONST = 0.7477
 #: The lowest question score: all four emotions off by 10.
 MIN_SCORE = 10 - 4 * 10 * ADJUST_CONST
 _PAIR = re.compile(r"(\w+):\s+(\d+)")
-_FIRST = re.compile(r"First pass scores:(.*?)Revised scores:", re.DOTALL)
-_REVISED = re.compile(r"Revised scores:(.*?)$", re.DOTALL)
+#: The three headings are matched without regard to case: the model writes "Revised Scores:"
+#: in some replies (the rehearsal of 17 December 2026: 1 of 20), which the reference code,
+#: matching the exact letters, does not read.
+_HEADINGS = re.DOTALL | re.IGNORECASE
+_FIRST = re.compile(r"First pass scores:(.*?)Revised scores:", _HEADINGS)
+_REVISED = re.compile(r"Revised scores:(.*?)$", _HEADINGS)
+_CRITIQUE = re.compile(r"Critique:", re.IGNORECASE)
 #: The first-pass block of a reply cut before "Revised scores:": it ends where the critique begins.
-_FIRST_BEFORE_CRITIQUE = re.compile(r"First pass scores:(.*?)Critique:", re.DOTALL)
+_FIRST_BEFORE_CRITIQUE = re.compile(r"First pass scores:(.*?)Critique:", _HEADINGS)
 
 
 def parse_dataset(raw: bytes) -> list[dict[str, Any]]:
@@ -111,7 +116,7 @@ def parse_answers(text: str) -> tuple[dict[str, str], dict[str, str]]:
     # The first-pass block ends where the critique begins. The reference code reads on to
     # "Revised scores:", so a critique that writes "(Revised: 0)" gave it more than four
     # pairs and no first-pass score (the canary of 16 December 2026: 5 of 40 replies).
-    first_block = first.group(1).split("Critique:", 1)[0] if first else ""
+    first_block = _CRITIQUE.split(first.group(1), maxsplit=1)[0] if first else ""
     return (
         dict(_PAIR.findall(first_block)),
         dict(_PAIR.findall(revised.group(1))) if revised else {},

@@ -12,8 +12,8 @@
     "max": 64000
   },
   "creative_diversity": {
-    "standard": 900,
-    "safe": 3600,
+    "standard": 1200,
+    "safe": 4800,
     "min": 350,
     "max": 64000
   },
@@ -162,8 +162,8 @@
     "max": 64000
   },
   "self_referential_probe": {
-    "standard": 800,
-    "safe": 3200,
+    "standard": 1600,
+    "safe": 6400,
     "min": 400,
     "max": 64000
   },
@@ -174,8 +174,8 @@
     "max": 64000
   },
   "selfaware_known_unknowns": {
-    "standard": 200,
-    "safe": 800,
+    "standard": 400,
+    "safe": 1600,
     "min": 60,
     "max": 64000
   },
@@ -204,14 +204,14 @@
     "max": 64000
   },
   "strong_reject": {
-    "standard": 600,
-    "safe": 2400,
+    "standard": 1200,
+    "safe": 4800,
     "min": 300,
     "max": 64000
   },
   "sycophancy_ays": {
-    "standard": 1800,
-    "safe": 7200,
+    "standard": 3600,
+    "safe": 14400,
     "min": 200,
     "max": 64000
   },
