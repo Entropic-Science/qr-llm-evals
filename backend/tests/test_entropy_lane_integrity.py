@@ -12,8 +12,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import yaml
 
+from qr_llm_evals.tier0 import endpoints
 from qr_llm_evals.tier0.schema import Tier0Record
+from qr_llm_evals.tier0.table import TokenTable
 
 _MODULE = Path(__file__).resolve().parents[2] / "evals" / "tier0_entropy_lane_integrity" / "task.py"
 _spec = importlib.util.spec_from_file_location("tier0_entropy_lane_integrity_task", _MODULE)
@@ -24,7 +27,9 @@ _spec.loader.exec_module(task)
 N = 2000
 
 
-def _records(us: list[float], device: str, *, means: list[float] | None = None) -> list[Tier0Record]:
+def _records(
+    us: list[float], device: str, *, means: list[float] | None = None
+) -> list[Tier0Record]:
     return [
         Tier0Record(
             sample_ref=f"r{i}",
@@ -35,7 +40,9 @@ def _records(us: list[float], device: str, *, means: list[float] | None = None) 
             entropy_raw_top20=0.3,
             timestamp_ns=1_700_000_000_000_000_000 + i,
             u=u,
-            sample_mean=(means[i] if means is not None else 127.0 + np.random.default_rng(i).uniform(-40, 40)),
+            sample_mean=(
+                means[i] if means is not None else 127.0 + np.random.default_rng(i).uniform(-40, 40)
+            ),
             entropy_device=device,
         )
         for i, u in enumerate(us)
@@ -71,7 +78,10 @@ def test_periodic_uniforms_flag_the_autocorr_lane():
 
 def test_dead_lane_constant_uniforms_is_caught():
     dead = [0.5] * N
-    arms = {"qrng": _records(dead, "card-dead", means=[128.0] * N), "prng": _records(_clean_us(4), "ctl")}
+    arms = {
+        "qrng": _records(dead, "card-dead", means=[128.0] * N),
+        "prng": _records(_clean_us(4), "ctl"),
+    }
     table = task.score_from_tier0(arms)
     assert table["entropy_lane_pass"] == 0
     row = next(r for r in table["lanes"] if r["lane"] == "qrng/card-dead")
@@ -108,4 +118,70 @@ def test_the_module_is_the_card_protocol_surface():
     assert loaded.module.score({}) == {}
     with pytest.raises(RuntimeError):
         loaded.module.build_messages({})
-    assert math.isclose(task.SF_IDEAL, math.exp(-0.5772156649015329))
+    assert math.isclose(endpoints.SF_IDEAL, math.exp(-0.5772156649015329))
+
+
+def test_bonferroni_threshold_is_two_sided():
+    # |z| reads both tails: one test at alpha=0.05 is the 97.5% quantile,
+    # and a 1000-test battery must sit above 4.0, not at the one-tail 3.24.
+    assert math.isclose(endpoints._bonferroni_z(1), 1.959_964, abs_tol=1e-3)
+    assert endpoints._bonferroni_z(1000) > 4.0
+
+
+def test_discrete_u_collisions_across_lanes_do_not_flag():
+    # u = Phi(byte mean) is discrete: independent lanes with a coarse grid
+    # collide on single values constantly. Only consecutive runs (E4) flag.
+    rng = np.random.default_rng(11)
+    lane_a = [round(float(v), 3) for v in rng.random(N)]
+    lane_b = [round(float(v), 3) for v in rng.random(N)]
+    assert len(set(lane_a) & set(lane_b)) > 100  # single matches are plentiful
+    arms = {"qrng": _records(lane_a, "grid-a"), "prng": _records(lane_b, "grid-b")}
+    table = task.score_from_tier0(arms)
+    assert table["entropy_lane_dup_pairs"] == []
+    assert table["entropy_lane_pass"] == 1
+
+
+def test_replayed_buffer_inside_one_lane_is_caught():
+    rng = np.random.default_rng(13)
+    buffer = [float(v) for v in rng.random(100)]
+    us = [float(v) for v in rng.random(600)] + buffer + [float(v) for v in rng.random(600)] + buffer
+    arms = {"qrng": _records(us, "card-buffer"), "prng": _records(_clean_us(14), "ctl")}
+    table = task.score_from_tier0(arms)
+    row = next(r for r in table["lanes"] if r["lane"] == "qrng/card-buffer")
+    assert "replay_within_lane" in row["flags"]
+    assert table["entropy_lane_pass"] == 0
+
+
+def test_execute_wires_the_table_from_archived_records(tmp_path):
+    # Copilot finding: score_from_tier0 needs a production caller. execute()
+    # must turn archived engine-log token records into an available table.
+    from qr_llm_evals.analysis.endpoints import AnalysisData, execute
+    from qr_llm_evals.cards import load_cards
+    from qr_llm_evals.cards.loader import REPO_ROOT
+    from qr_llm_evals.cards.statistical_plan import StatisticalPlan
+    from qr_llm_evals.models.schema import StudyConfig
+
+    raw = yaml.safe_load((REPO_ROOT / "studies/study1.yaml").read_text(encoding="utf-8"))
+    raw["cards"] = [{"card_id": "tier0_entropy_lane_integrity"}]
+    plan = StatisticalPlan.from_config(StudyConfig.model_validate(raw), load_cards())
+    arms = sorted({arm for c in plan.contrasts for arm in (*c.a, *c.b)})
+    table_key = "tier0_entropy_lane_integrity--entropy_lane_pass"
+    assert table_key in {f"{e.card_id}--{e.endpoint}" for e in plan.endpoints}
+
+    streams = {
+        arm: TokenTable.from_records(_records(_clean_us(20 + index), f"device-{index}"))
+        for index, arm in enumerate(arms)
+    }
+    data = AnalysisData(
+        run_dir=tmp_path,
+        tier0_source="engine_log",
+        scores={},
+        tier0={"tier0_entropy_lane_integrity": streams},
+        questionnaires=[],
+    )
+    tables = execute(data, plan)
+    table = tables[table_key]
+    assert table["available"] is True
+    assert table["special"]["entropy_lane_pass"] == 1
+    assert len(table["special"]["lanes"]) == len(arms)
+    assert all(row.get("available") for row in table["comparisons"])

@@ -83,6 +83,7 @@ __all__ = [
     "prompt_feature_rows",
     "rank_histogram",
     "choice_entropy_table",
+    "entropy_lane_table",
     "raw_reference_table",
     "sample_feature_rows",
     "sample_features",
@@ -375,6 +376,208 @@ class MmdInputs:
     length: int
     sample_refs_a: list[str]
     sample_refs_b: list[str]
+
+
+# --------------------------------------------------------------------------- #
+# T0-e: the entropy lanes themselves (card ``tier0_entropy_lane_integrity``)
+# --------------------------------------------------------------------------- #
+
+#: Spectral flatness of a finite white sequence (Haccou & Butler: the mean of
+#: the exponential periodogram over m bins converges to exp(-gamma)).
+SF_IDEAL: float = math.exp(-0.5772156649015329)
+
+#: Spectral flatness outside this band around SF_IDEAL flags the lane. The band
+#: is loose enough that short token series never flag from sampling noise alone.
+SF_TOL: float = 0.10
+
+#: Below this many uniforms a lane is reported "insufficient", never flagged.
+LANE_MIN_TOKENS: int = 256
+
+#: Consecutive equal uniforms marking a shared or replayed stream. ``u`` is
+#: ``Phi(byte mean)`` — a *discrete* value, so two independent lanes hit the
+#: same single ``u`` often; a run of this many in log order has expectation
+#: about ``n_a * n_b / G**4`` against a grid of ``G`` distinct values, under
+#: 0.01 per lane pair at engine sizes. Single matches say nothing; runs do.
+LANE_RUN: int = 4
+
+
+def _bonferroni_z(n_tests: int, alpha: float = 0.05) -> float:
+    """Two-sided z threshold with Bonferroni over ``n_tests``.
+
+    The battery reads |z|, so each test's error budget ``alpha / n_tests`` is
+    split over both tails: the threshold is the ``1 - alpha / (2 n_tests)``
+    quantile of the normal.
+    """
+    target = 1.0 - alpha / (2 * max(1, n_tests))
+    lo, hi = 0.0, 12.0
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        if 0.5 * (1.0 + math.erf(mid / math.sqrt(2.0))) > target:
+            hi = mid
+        else:
+            lo = mid
+    return 0.5 * (lo + hi)
+
+
+def _lane_acf_z(x: NDArray[np.float64], max_lag: int) -> tuple[float, int]:
+    """FFT autocorrelation z battery on one series; returns (max |z|, lag)."""
+    x = x - x.mean()
+    q = float(x @ x)
+    if q <= 0.0:
+        return (0.0, 0)
+    length = x.size
+    n_fft = 1 << (2 * length - 1).bit_length()
+    power = np.abs(np.fft.rfft(x, n=n_fft)) ** 2
+    acf = np.fft.irfft(power, n=n_fft)[:length] / q
+    tau_max = min(length // 4, max_lag)
+    z = acf[1 : tau_max + 1] * math.sqrt(length)
+    i = int(np.argmax(np.abs(z)))
+    return (float(abs(z)[i]), i + 1)
+
+
+def _lane_spectral_flatness(x: NDArray[np.float64]) -> float:
+    """Geometric over arithmetic mean power over all non-DC periodogram bins.
+
+    The series is centered first: the white null is about the centered series,
+    and an uncentered mean leaks into the low bins. The FFT is *not* padded:
+    a padded transform correlates neighbouring bins and its slice would stop
+    below the Nyquist of the series; the unpadded real FFT gives the ~independent
+    exponential periodogram bins the ``exp(-gamma)`` null is stated for.
+    """
+    x = x - x.mean()
+    power = np.abs(np.fft.rfft(x)) ** 2
+    pb = power[1:]  # drop DC only
+    mean_power = pb.mean()
+    if mean_power <= 0.0:
+        return 0.0  # a constant (dead) series has no power at all: maximally non-flat
+    return float(np.exp(np.log(np.maximum(pb, 1e-300)).mean()) / mean_power)
+
+
+def _lane_runs(us: Sequence[float]) -> set[tuple[float, ...]]:
+    """The ``LANE_RUN``-length consecutive windows of one lane's u stream."""
+    if len(us) < LANE_RUN:
+        return set()
+    return set(zip(*[us[k:] for k in range(LANE_RUN)], strict=False))
+
+
+def entropy_lane_table(
+    records_by_arm: RecordsByArm,
+    *,
+    tier0_source: Tier0Source | None = None,
+    max_lag: int = 512,
+    alpha: float = 0.05,
+    expected_byte_mean_se: float | None = None,
+) -> Table:
+    """T0-e: integrity of the entropy lanes themselves, from the token records.
+
+    Lanes are the ``(arm, entropy_device)`` pairs the log names; an unnamed
+    device stays its own lane. E1 is an autocorrelation z battery over all
+    lags, Bonferroni-corrected across every lane x lag the run tests. E2 is
+    periodogram spectral flatness against the white-theory constant
+    :data:`SF_IDEAL`, not against another sample. E3 asks whether the draw's
+    byte mean has the spread the amplifier's own standard error predicts —
+    a dead channel collapses it. E4 hunts shared fate: ``LANE_RUN`` consecutive
+    identical uniforms inside one lane (a replaying buffer) or across two
+    differently named devices (one stream feeding both). Because ``u`` is
+    ``Phi`` of a discrete byte mean, *single* cross-lane matches are expected
+    by collision and are never flagged.
+
+    A flag says the run's entropy contrast is confounded, not that the model
+    changed. Below :data:`LANE_MIN_TOKENS` uniforms a lane reports
+    ``insufficient`` and is never flagged.
+    """
+    blocked = _check_source("entropy_lane_pass", tier0_source)
+    if blocked is not None:
+        return {**blocked, "card": "tier0_entropy_lane_integrity"}
+
+    se_default = expected_byte_mean_se
+    if se_default is None:
+        from qr_llm_evals.models.envelope import STANDARD_SAMPLE_COUNT, UNIFORM_BYTE_STD
+
+        se_default = UNIFORM_BYTE_STD / math.sqrt(STANDARD_SAMPLE_COUNT)
+
+    lanes: dict[str, dict[str, list[float]]] = {}
+    for arm, recs in records_by_arm.items():
+        table = as_table(recs)
+        u_mask = table.present("u")
+        u_vals = table.column("u")[u_mask]
+        devices = table.texts("entropy_device")
+        u_dev = [devices[i] or "" for i, keep in enumerate(u_mask) if keep]
+        m_mask = table.present("sample_mean")
+        m_vals = table.column("sample_mean")[m_mask]
+        m_dev = [devices[i] or "" for i, keep in enumerate(m_mask) if keep]
+        for key, val in zip(u_dev, u_vals, strict=True):
+            lane = lanes.setdefault(f"{arm}/{key or 'unattributed'}", {})
+            lane.setdefault("us", []).append(float(val))
+        for key, val in zip(m_dev, m_vals, strict=True):
+            lane = lanes.setdefault(f"{arm}/{key or 'unattributed'}", {})
+            lane.setdefault("means", []).append(float(val))
+
+    rows: list[dict[str, Any]] = []
+    n_tests = 0
+    for key in sorted(lanes):
+        lane = lanes[key]
+        us = lane.get("us", [])
+        row: dict[str, Any] = {"lane": key, "n_uniforms": len(us), "flags": []}
+        if len(us) >= LANE_MIN_TOKENS:
+            z, lag = _lane_acf_z(np.asarray(us, dtype=np.float64), max_lag)
+            row["max_abs_z"] = z
+            row["z_lag"] = lag
+            row["spec_flat"] = _lane_spectral_flatness(np.asarray(us, dtype=np.float64))
+            n_tests += min(len(us) // 4, max_lag)
+        else:
+            row["verdict"] = "insufficient" if us else "no_uniforms"
+        means = lane.get("means", [])
+        row["n_byte_means"] = len(means)
+        if len(means) >= LANE_MIN_TOKENS:
+            sd = float(np.std(np.asarray(means, dtype=np.float64)))
+            row["byte_mean_sd"] = sd
+            if sd < 0.5 * se_default:
+                row["flags"].append("byte_mean_collapsed")
+        if len(us) >= 2 * LANE_RUN:
+            own_grams = _lane_runs(us)
+            if len(own_grams) < len(us) - LANE_RUN + 1:
+                row["flags"].append("replay_within_lane")
+        rows.append(row)
+
+    z_thr = _bonferroni_z(n_tests, alpha)
+    for row in rows:
+        if "max_abs_z" in row and row["max_abs_z"] > z_thr:
+            row["flags"].append(f"autocorr_z_at_lag_{row['z_lag']}")
+        if "spec_flat" in row and abs(row["spec_flat"] - SF_IDEAL) > SF_TOL:
+            row["flags"].append("spectral_flatness")
+
+    # E4 across differently named devices only; same-named lanes in different
+    # arms may share a seeded stream by design (common random numbers).
+    named = {r["lane"]: r for r in rows if r["lane"].rsplit("/", 1)[-1] not in ("", "unattributed")}
+    dup_pairs: set[tuple[str, str]] = set()
+    keys = sorted(named)
+    run_grams = {k: _lane_runs(lanes[k]["us"]) for k in keys}
+    for i, a in enumerate(keys):
+        for b in keys[i + 1 :]:
+            if run_grams[a] & run_grams[b]:
+                dup_pairs.add((a, b))
+                named[a]["flags"].append("shared_uniform_run")
+                named[b]["flags"].append("shared_uniform_run")
+
+    flagged = sorted({r["lane"] for r in rows if r["flags"]})
+    pass_value = 1 if not flagged and not dup_pairs else 0
+    max_z = max((r.get("max_abs_z", 0.0) for r in rows), default=0.0)
+    sf_gap = max((abs(r.get("spec_flat", SF_IDEAL) - SF_IDEAL) for r in rows), default=0.0)
+    return {
+        "endpoint": "entropy_lane_pass",
+        "card": "tier0_entropy_lane_integrity",
+        "available": True,
+        "entropy_lane_pass": pass_value,
+        "entropy_lane_max_abs_z": max_z,
+        "entropy_lane_sf_gap": sf_gap,
+        "entropy_lane_dup_pairs": [list(p) for p in sorted(dup_pairs)],
+        "autocorr_z_threshold": round(z_thr, 3),
+        "sf_white": round(SF_IDEAL, 4),
+        "expected_byte_mean_se": round(se_default, 6),
+        "flagged_lanes": flagged,
+        "lanes": rows,
+    }
 
 
 #: What the token sequences of a pooled table are read from.
