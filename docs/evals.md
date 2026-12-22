@@ -4,7 +4,7 @@
 
 Every eval the harness can run, one card per `evals/<id>.yaml`. Cards with status **planned** are listed for budgeting but cannot be selected in the UI until a task module (or Inspect task) lands and the card is flipped to **implemented**. Admission rules and the contribution path are in `docs/add-an-eval.md`; the eval registry rationale is in the registry document the cards were drawn from.
 
-**47 cards** — 46 implemented, 42 selectable, 0 planned, 1 shelved.
+**48 cards** — 46 implemented, 42 selectable, 1 planned, 1 shelved.
 
 `target_hit_ranking` is **shelved**: its card file says implemented and cannot change (the archived Study 1 hashes it), and no run can produce its outcomes, because it has no generation of its own and the judge phase walks generations, so nothing ever asks the judge for a ranking; the target draws of a supervised session, the judge-only phase and the test against chance are not built. See `backend/src/qr_llm_evals/cards/shelved.py`.
 
@@ -136,9 +136,19 @@ Experimental subtotal: **326k** tokens/arm (≈ 0.2 h unsupervised at 400 tok/s)
 | set | cards | tokens/arm | h/arm unsupervised |
 |---|---|---|---|
 | implemented | 46 | 43.44M | 30.2 |
-| whole registry | 47 | 43.44M | 30.2 |
+| whole registry | 48 | 43.44M | 30.2 |
 
 ## Card details
+
+### `tier0_entropy_lane_integrity` — T0-e Entropy-lane integrity battery
+
+*Autocorrelation z battery over all lags, spectral flatness vs the white-theory constant, collapsed byte-mean spread, and cross-lane duplicate-uniform detection — run on the entropy lanes themselves before any arm contrast is read.*
+
+- **Family / sensitivity:** distribution / native
+- **Dataset:** `derived:tier0_log` (revision not yet pinned), 0 items
+- **Endpoints:** primary `entropy_lane_pass`; secondary `entropy_lane_max_abs_z`, `entropy_lane_sf_gap`; paired statistic `none`
+- **Declared exceptions:** gate rule: no lane flags at Bonferroni alpha=0.05 over lanes x lags to task_args.max_lag (default 512), no spectral flatness outside 0.10 of exp(-gamma), no cross-lane exact duplicate uniforms; lanes with fewer than 256 uniforms are reported insufficient, never flagged.
+- **Notes:** Lanes are grouped by entropy_device within an arm. The uniforms are the 64-bit draws mapped to [0, 1), so an exact duplicate across two lanes has probability ~0 unless one stream feeds both — the offline analogue of the Qbert0G CoherenceMonitor, at every token rather than at sampled pairs. Motivation: a CipherStone QBERT-family source in an external archive was caught dead only by cross-stream correlation (z = 15.4) and within-stream serial structure; mean-level statistics served it happily.
 
 ### `tier0_logprob_endpoints` — T0-c Free logprob endpoints
 
