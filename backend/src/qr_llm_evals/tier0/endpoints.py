@@ -74,6 +74,7 @@ __all__ = [
     "RAW_REFERENCE_TABLE",
     "RANK_HIST_MAX",
     "TAIL_P",
+    "UNIFORM_BYTE_STD",
     "MmdInputs",
     "SecondBin",
     "first_token_residuals",

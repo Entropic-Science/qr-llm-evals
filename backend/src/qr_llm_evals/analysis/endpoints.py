@@ -417,7 +417,7 @@ def _tier0_contrast(
         # (ChatGPT review A2: an unmapped endpoint silently fell through to
         # the max-z difference, duplicating the secondary endpoint).
         field = {
-            "entropy_lane_pass": 2,
+            "entropy_lane_pass": 2,  # nosec B105 - an endpoint name, not a credential
             "entropy_lane_max_abs_z": 0,
             "entropy_lane_sf_gap": 1,
         }[endpoint.endpoint]
