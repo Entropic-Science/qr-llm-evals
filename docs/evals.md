@@ -4,7 +4,7 @@
 
 Every eval the harness can run, one card per `evals/<id>.yaml`. Cards with status **planned** are listed for budgeting but cannot be selected in the UI until a task module (or Inspect task) lands and the card is flipped to **implemented**. Admission rules and the contribution path are in `docs/add-an-eval.md`; the eval registry rationale is in the registry document the cards were drawn from.
 
-**48 cards** — 46 implemented, 42 selectable, 1 planned, 1 shelved.
+**48 cards** — 47 implemented, 42 selectable, 0 planned, 1 shelved.
 
 `target_hit_ranking` is **shelved**: its card file says implemented and cannot change (the archived Study 1 hashes it), and no run can produce its outcomes, because it has no generation of its own and the judge phase walks generations, so nothing ever asks the judge for a ranking; the target draws of a supervised session, the judge-only phase and the test against chance are not built. See `backend/src/qr_llm_evals/cards/shelved.py`.
 
@@ -18,6 +18,7 @@ Measured on the tokens every eval generates; no prompts of their own.
 
 | id | title | tier | status | engine | gen | k | thinking | items | tokens/arm | primary endpoints | Tier 0 needs | judge | implementation |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `tier0_entropy_lane_integrity` | T0-e Entropy-lane integrity battery | 0 | implemented (not selectable) | thin | free | — | off | 0 | 0 | `entropy_lane_pass` | engine_log | none | `evals/tier0_entropy_lane_integrity/task.py` |
 | `tier0_logprob_endpoints` | T0-c Free logprob endpoints | 0 | implemented (not selectable) | thin | free | — | off | 0 | 0 | `mean_logprob` | api_logprobs | none | `evals/tier0_logprob_endpoints/task.py` |
 | `tier0_mmd_hamming` | T0-b Model Equality Testing MMD (Hamming kernel) | 0 | implemented (not selectable) | thin | free | — | off | 0 | 0 | `mmd_hamming` | api_logprobs | none | `evals/tier0_mmd_hamming/task.py` |
 | `tier0_pit_residuals` | T0-a Probability-integral-transform residuals | 0 | implemented (not selectable) | thin | free | — | off | 0 | 0 | `pit_ks_two_sample` | engine_log | none | `evals/tier0_pit_residuals/task.py` |
@@ -135,7 +136,7 @@ Experimental subtotal: **326k** tokens/arm (≈ 0.2 h unsupervised at 400 tok/s)
 
 | set | cards | tokens/arm | h/arm unsupervised |
 |---|---|---|---|
-| implemented | 46 | 43.44M | 30.2 |
+| implemented | 47 | 43.44M | 30.2 |
 | whole registry | 48 | 43.44M | 30.2 |
 
 ## Card details

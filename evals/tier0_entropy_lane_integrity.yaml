@@ -40,7 +40,7 @@ exceptions:
 - 'gate rule: no lane flags at Bonferroni alpha=0.05 over lanes x lags to task_args.max_lag (default 512),
   no spectral flatness outside 0.10 of exp(-gamma), no cross-lane exact duplicate uniforms; lanes with fewer
   than 256 uniforms are reported insufficient, never flagged.'
-status: planned
+status: implemented
 selectable: false
 notes: 'Lanes are grouped by entropy_device within an arm. The uniforms are the 64-bit draws mapped to [0,
   1), so an exact duplicate across two lanes has probability ~0 unless one stream feeds both — the offline

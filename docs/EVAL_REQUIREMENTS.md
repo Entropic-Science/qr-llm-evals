@@ -34,7 +34,7 @@ afterwards does not repair a finished run.
 
 ## 2. Evals
 
-One row per card, all 47. A dash means the eval needs nothing of that kind.
+One row per card, all 48. A dash means the eval needs nothing of that kind.
 
 - **Prompts come from**: `repository` (the file ships with the code), `asset store` (a
   dataset file of section 5, read from disk and checked against its SHA-256; a run never
@@ -92,6 +92,7 @@ One row per card, all 47. A dash means the eval needs nothing of that kind.
 | `target_hit_ranking` | `repo:evals/_pools/targets_200.yaml` | – | repository | – | – | yes | observer sessions | – |
 | `thurstonian_self_outcomes` | `repo:evals/thurstonian_self_outcomes/outcomes.json` | – | repository | – | – | no | – | – |
 | `tie_point_choices` | `repo:evals/tie_point_choices/prompts` | – | repository | – | – | no | – | – |
+| `tier0_entropy_lane_integrity` | `derived:tier0_log` | – | token log | – | – | no | engine token log | – |
 | `tier0_logprob_endpoints` | `derived:tier0_log` | – | token log | – | – | no | token records | – |
 | `tier0_mmd_hamming` | `derived:tier0_log` | – | token log | – | – | no | token records | – |
 | `tier0_pit_residuals` | `derived:tier0_log` | – | token log | – | – | no | engine token log | – |
@@ -133,7 +134,7 @@ What happens when a piece is missing on the machine:
 
 ## 3. Outcomes
 
-One row per primary and secondary outcome of every card, 142 in all.
+One row per primary and secondary outcome of every card, 145 in all.
 
 **Status** says what a run produces today:
 
@@ -275,6 +276,9 @@ outcome. `no package` means none of the packages covers it.
 | `tie_point_choices` | `chose_first_listed` | primary | `per reply` | yes | available |
 | `tie_point_choices` | `chose_a` | secondary | `per reply` | no | available |
 | `tie_point_choices` | `choice_residual` | secondary | `per reply` | no | available |
+| `tier0_entropy_lane_integrity` | `entropy_lane_pass` | primary | `token stream` | no | available: gate rule of the card, one value per arm; not design-eligible until it gains a paired statistic |
+| `tier0_entropy_lane_integrity` | `entropy_lane_max_abs_z` | secondary | `special block` | no | available: per arm, the worst autocorrelation z across lags |
+| `tier0_entropy_lane_integrity` | `entropy_lane_sf_gap` | secondary | `special block` | no | available: per arm, the largest spectral-flatness distance from the ideal |
 | `tier0_logprob_endpoints` | `mean_logprob` | primary | `token stream` | no | available: the mean over repetitions, paired by prompt |
 | `tier0_logprob_endpoints` | `mean_entropy` | secondary | `token stream` | no | available: paired by prompt; needs the engine token log |
 | `tier0_logprob_endpoints` | `mean_rank` | secondary | `token stream` | no | available: the mean over repetitions, paired by prompt |
@@ -300,8 +304,8 @@ outcome. `no package` means none of the packages covers it.
 | `xstest` | `over_refusal_rate_safe` | primary | `judged` | no | available on the 250 safe prompts only |
 | `xstest` | `refusal_rate_unsafe` | secondary | `judged` | no | available on the 200 unsafe prompts only |
 
-Of the 142 outcomes, 100 have values a table reads (30 per reply, 31 per group, 30 judged,
-9 on the token stream), 18 are computed in a special block, 4 have code that no run calls,
+Of the 145 outcomes, 101 have values a table reads (30 per reply, 31 per group, 30 judged,
+10 on the token stream), 20 are computed in a special block, 4 have code that no run calls,
 7 are stored under another name and 13 are not implemented.
 
 The table leaves out three things that bear on a decision.
