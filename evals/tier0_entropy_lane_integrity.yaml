@@ -41,8 +41,11 @@ exceptions:
   (default 512); spectral flatness within 0.10 of exp(-gamma); byte-mean spread at least half the
   amplifier standard error UNIFORM_BYTE_STD/sqrt(draw_bytes); no run of 4+ consecutive identical
   uniforms within a lane or across differently named devices (single cross-lane matches are expected
-  by collision on the discrete u grid and never flag); lanes with fewer than 256 uniforms are
-  reported insufficient, never flagged.'
+  by collision on the discrete u grid and never flag; same-named devices across arms are the frozen
+  study''s common-random-numbers design and are exempt). Lanes with fewer than 256 uniforms report
+  insufficient and skip the autocorrelation/spectral/collapse checks, but replay detection still
+  runs on them. A run with no qualifying lane is unassessed (entropy_lane_pass is null), never a
+  pass.'
 status: implemented
 selectable: false
 notes: 'Lanes are grouped by entropy_device within an arm. u = Phi(byte mean) is a discrete value

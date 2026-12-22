@@ -484,7 +484,11 @@ def entropy_lane_table(
 
     A flag says the run's entropy contrast is confounded, not that the model
     changed. Below :data:`LANE_MIN_TOKENS` uniforms a lane reports
-    ``insufficient`` and is never flagged.
+    ``insufficient`` and skips the autocorrelation, spectral and collapse
+    checks; the replay checks (E4) still run from :data:`LANE_RUN`-length
+    windows up, so an exact replay can be caught before the spectral battery
+    has enough data. A run with no qualifying lane is ``unassessed`` — an
+    explicit third state, never a PASS.
     """
     blocked = _check_source("entropy_lane_pass", tier0_source)
     if blocked is not None:
@@ -548,26 +552,41 @@ def entropy_lane_table(
             row["flags"].append("spectral_flatness")
 
     # E4 across differently named devices only; same-named lanes in different
-    # arms may share a seeded stream by design (common random numbers).
+    # arms may share a seeded stream by design (common random numbers — the
+    # frozen study's seed policy, not a fault the audit can see).
     named = {r["lane"]: r for r in rows if r["lane"].rsplit("/", 1)[-1] not in ("", "unattributed")}
     dup_pairs: set[tuple[str, str]] = set()
     keys = sorted(named)
-    run_grams = {k: _lane_runs(lanes[k]["us"]) for k in keys}
+    run_grams = {k: _lane_runs(lanes[k].get("us", [])) for k in keys}
+    device_of = {k: k.rsplit("/", 1)[-1] for k in keys}
     for i, a in enumerate(keys):
         for b in keys[i + 1 :]:
+            if device_of[a] == device_of[b]:
+                continue
             if run_grams[a] & run_grams[b]:
                 dup_pairs.add((a, b))
                 named[a]["flags"].append("shared_uniform_run")
                 named[b]["flags"].append("shared_uniform_run")
 
     flagged = sorted({r["lane"] for r in rows if r["flags"]})
-    pass_value = 1 if not flagged and not dup_pairs else 0
-    max_z = max((r.get("max_abs_z", 0.0) for r in rows), default=0.0)
-    sf_gap = max((abs(r.get("spec_flat", SF_IDEAL) - SF_IDEAL) for r in rows), default=0.0)
+    # Three-state verdict (ChatGPT review A3): an audit with no qualifying
+    # lane is *unassessed*, never a PASS. Zero evidence must not certify
+    # integrity; ``entropy_lane_pass`` is None exactly then.
+    qualified = [r for r in rows if "max_abs_z" in r]
+    if not qualified:
+        pass_value: int | None = None
+        verdict = "unassessed"
+    else:
+        verdict = "fail" if (flagged or dup_pairs) else "pass"
+        pass_value = 0 if verdict == "fail" else 1
+    max_z = max((r["max_abs_z"] for r in qualified), default=0.0)
+    sf_gap = max((abs(r["spec_flat"] - SF_IDEAL) for r in qualified), default=0.0)
     return {
         "endpoint": "entropy_lane_pass",
         "card": "tier0_entropy_lane_integrity",
         "available": True,
+        "verdict": verdict,
+        "coverage": {"lanes": len(rows), "qualified_lanes": len(qualified)},
         "entropy_lane_pass": pass_value,
         "entropy_lane_max_abs_z": max_z,
         "entropy_lane_sf_gap": sf_gap,

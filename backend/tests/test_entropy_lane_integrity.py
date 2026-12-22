@@ -99,11 +99,63 @@ def test_shared_stream_across_lanes_is_a_duplicate_smoking_gun():
 
 def test_short_lanes_are_reported_insufficient_not_flagged():
     arms = {"qrng": _records(_clean_us(5, 40), "card-new")}
-    table = task.score_from_tier0(arms)
-    assert table["entropy_lane_pass"] == 1
+    table = endpoints.entropy_lane_table(arms, tier0_source="engine_log")
+    # ChatGPT review A3: no qualifying lane is *unassessed*, never a PASS.
+    assert table["entropy_lane_pass"] is None
+    assert table["verdict"] == "unassessed"
+    assert table["coverage"] == {"lanes": 1, "qualified_lanes": 0}
     row = table["lanes"][0]
     assert row["verdict"] == "insufficient"
     assert not row["flags"]
+
+
+def test_empty_audit_is_unassessed_not_a_pass():
+    # ChatGPT review A3: zero observations must not certify integrity.
+    table = endpoints.entropy_lane_table({}, tier0_source="engine_log")
+    assert table["available"] is True
+    assert table["entropy_lane_pass"] is None
+    assert table["verdict"] == "unassessed"
+
+
+def test_mean_only_lane_does_not_crash_the_cross_lane_check():
+    # ChatGPT review B6: a lane built from sample_mean records without any
+    # u must not KeyError in the E4 pair loop, and stays no_uniforms.
+    arms = {
+        "qrng": _records(_clean_us(6), "firefly-0"),
+        "prng": [
+            Tier0Record(
+                sample_ref=f"m{i}",
+                token_index=i,
+                token_id=100 + (i % 50),
+                logprob=-0.5,
+                rank_raw=1,
+                entropy_raw_top20=0.3,
+                timestamp_ns=1_700_000_000_000_000_000 + i,
+                sample_mean=127.0,
+                entropy_device="silent-card",
+            )
+            for i in range(10)
+        ],
+    }
+    table = endpoints.entropy_lane_table(arms, tier0_source="engine_log")
+    row = next(r for r in table["lanes"] if r["lane"] == "prng/silent-card")
+    assert row["verdict"] == "no_uniforms"
+    assert table["entropy_lane_pass"] == 1  # the one auditable lane is clean
+
+
+def test_same_named_devices_across_arms_are_not_flagged():
+    # ChatGPT review B4: identical streams on the *same* device name across
+    # arms are the frozen study's common-random-numbers design, not a fault.
+    us = _clean_us(7)
+    arms = {"qrng": _records(us, "seeded-control"), "prng": _records(us, "seeded-control")}
+    table = endpoints.entropy_lane_table(arms, tier0_source="engine_log")
+    assert table["entropy_lane_dup_pairs"] == []
+    assert table["entropy_lane_pass"] == 1
+    # But the identical stream on *differently* named devices is still a fault.
+    arms = {"qrng": _records(us, "device-a"), "prng": _records(us, "device-b")}
+    table = endpoints.entropy_lane_table(arms, tier0_source="engine_log")
+    assert table["entropy_lane_dup_pairs"] == [["prng/device-b", "qrng/device-a"]]
+    assert table["entropy_lane_pass"] == 0
 
 
 def test_the_module_is_the_card_protocol_surface():

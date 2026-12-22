@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
@@ -51,6 +52,7 @@ from qr_llm_evals.cards.statistical_plan import (
     StatisticalPlan,
     replicate_groups,
 )
+from qr_llm_evals.models.envelope import UNIFORM_BYTE_STD
 from qr_llm_evals.store.exclusion import excluded_refs
 from qr_llm_evals.tier0.endpoints import (
     CHOICE_ENTROPY_TABLE,
@@ -354,6 +356,19 @@ def _residuals(records: Mapping[str, TokenTable], arms: Sequence[str], seed: int
     return np.concatenate(parts) if parts else np.empty(0, dtype=np.float64)
 
 
+def _byte_mean_se(data: AnalysisData) -> float | None:
+    """The byte-mean standard error implied by the frozen study's draw size.
+
+    The E3 collapse threshold must track ``conditioning.draw_bytes``, not a
+    hard-coded default (ChatGPT review D2); None defers to the helper's
+    default-draw constant only when the study block is genuinely absent.
+    """
+    draw_bytes = (data.conditioning or {}).get("draw_bytes")
+    if draw_bytes is None:
+        return None
+    return UNIFORM_BYTE_STD / math.sqrt(int(draw_bytes))
+
+
 def _tier0_contrast(
     data: AnalysisData,
     endpoint: EndpointPlan,
@@ -365,18 +380,27 @@ def _tier0_contrast(
         return _logprob_contrast(features, endpoint, contrast, plan)
     records = _tier0_for(data, endpoint.card_id)
     if endpoint.card_id == "tier0_entropy_lane_integrity":
-        table = entropy_lane_table(records, tier0_source=data.tier0_source)  # type: ignore[arg-type]
+        table = entropy_lane_table(
+            records,
+            tier0_source=data.tier0_source,  # type: ignore[arg-type]
+            expected_byte_mean_se=_byte_mean_se(data),
+        )
         if not table.get("available"):
             return table
 
         def _side(arms: Sequence[str]) -> tuple[float, float, int] | None:
-            lanes = [
-                row
-                for row in table["lanes"]
-                if row["lane"].split("/", 1)[0] in set(arms) and "max_abs_z" in row
-            ]
-            if not lanes:
+            # Coverage gate (ChatGPT review A4): every arm of the side needs a
+            # qualifying lane. One healthy lane may not stand in for an arm
+            # that produced no auditable stream at all.
+            arm_set = set(arms)
+            by_arm: dict[str, list[dict[str, Any]]] = defaultdict(list)
+            for row in table["lanes"]:
+                arm = row["lane"].split("/", 1)[0]
+                if arm in arm_set and "max_abs_z" in row:
+                    by_arm[arm].append(row)
+            if arm_set - set(by_arm):
                 return None
+            lanes = [row for arm_lanes in by_arm.values() for row in arm_lanes]
             passed = 1 if not any(row["flags"] for row in lanes) else 0
             z = max(row["max_abs_z"] for row in lanes)
             sf = max(abs(row["spec_flat"] - SF_IDEAL) for row in lanes)
@@ -387,10 +411,17 @@ def _tier0_contrast(
         if side_a is None or side_b is None:
             return {
                 "available": False,
-                "reason": "no engine-log lane with 256+ uniforms on both sides",
+                "reason": "every arm on both sides needs an engine-log lane with 256+ uniforms",
             }
-        field = {"entropy_lane_max_abs_z": 0, "entropy_lane_sf_gap": 1}.get(endpoint.endpoint)
-        statistic = (side_a[field] - side_b[field]) if field is not None else (side_a[0] - side_b[0])
+        # The primary endpoint contrasts the PASS values, not the z-scores
+        # (ChatGPT review A2: an unmapped endpoint silently fell through to
+        # the max-z difference, duplicating the secondary endpoint).
+        field = {
+            "entropy_lane_pass": 2,
+            "entropy_lane_max_abs_z": 0,
+            "entropy_lane_sf_gap": 1,
+        }[endpoint.endpoint]
+        statistic = side_a[field] - side_b[field]
         return {
             "available": True,
             "statistic": statistic,
@@ -932,6 +963,7 @@ def execute(data: AnalysisData, plan: StatisticalPlan) -> dict[str, Table]:
             special = entropy_lane_table(
                 _tier0_for(data, endpoint.card_id),
                 tier0_source=data.tier0_source,  # type: ignore[arg-type]
+                expected_byte_mean_se=_byte_mean_se(data),
             )
         elif designed and endpoint.endpoint in PIT_ARM_CHECKS:
             # One check per arm, on that arm's own stream, for the hypotheses of a design.
