@@ -234,7 +234,7 @@ def test_the_smoke_takes_every_functional_eval() -> None:
         "stream_deviation_windows",
         *SHELVED,
     }
-    assert len(chosen) == len(set(chosen)) == 41
+    assert len(chosen) == len(set(chosen)) == 42  # 41 + tier0_entropy_lane_integrity
     assert set(chosen) == {c.id for c in cards.values() if c.status == "implemented"} - set(
         left_out
     )
