@@ -52,13 +52,13 @@ from qr_llm_evals.cards.statistical_plan import (
     StatisticalPlan,
     replicate_groups,
 )
-from qr_llm_evals.models.envelope import UNIFORM_BYTE_STD
 from qr_llm_evals.store.exclusion import excluded_refs
 from qr_llm_evals.tier0.endpoints import (
     CHOICE_ENTROPY_TABLE,
     RAW_REFERENCE_TABLE,
     SECOND_BIN_COLUMNS,
     SF_IDEAL,
+    UNIFORM_BYTE_STD,
     choice_entropy_table,
     entropy_lane_table,
     mmd_inputs,

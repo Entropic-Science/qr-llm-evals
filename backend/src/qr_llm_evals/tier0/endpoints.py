@@ -39,6 +39,7 @@ from numpy.typing import NDArray
 from scipy import stats as sp
 
 from qr_llm_evals.cards.availability import CARD_ENDPOINTS, is_available, requirement_for
+from qr_llm_evals.models.envelope import STANDARD_SAMPLE_COUNT, UNIFORM_BYTE_STD
 from qr_llm_evals.models.schema import Tier0Source
 from qr_llm_evals.tier0.acquire import ENTROPY_RAW_TOP20_LABEL
 from qr_llm_evals.tier0.records import (
@@ -496,8 +497,6 @@ def entropy_lane_table(
 
     se_default = expected_byte_mean_se
     if se_default is None:
-        from qr_llm_evals.models.envelope import STANDARD_SAMPLE_COUNT, UNIFORM_BYTE_STD
-
         se_default = UNIFORM_BYTE_STD / math.sqrt(STANDARD_SAMPLE_COUNT)
 
     lanes: dict[str, dict[str, list[float]]] = {}
