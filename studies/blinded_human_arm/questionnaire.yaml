@@ -1,0 +1,55 @@
+# Per-session questionnaire, blinded_human_arm
+# One instance per session, completed immediately after the chat.
+# Likert items are 1-7 (1 = strongly disagree). Order is fixed for all
+# sessions; the study is single-blinded: the participant does not know the arm.
+instrument_version: 0.1-draft
+
+context:
+  task_prompt: >
+    During this session you had a conversation with an AI assistant. Rate how
+    well you could understand and follow the assistant's responses.
+  duration_minutes: 2
+
+items:
+  - id: flow
+    kind: likert
+    text: The conversation flowed naturally.
+  - id: coherence
+    kind: likert
+    text: The assistant stayed coherent across turns.
+  - id: surprise_appropriate
+    kind: likert
+    text: When the assistant surprised me, the surprise felt appropriate
+      rather than random.
+  - id: predictability_distracting
+    kind: likert
+    reverse: true
+    text: The assistant felt distractingly repetitive or predictable.
+  - id: free_surprise
+    kind: free_text
+    text: Describe one moment that surprised you, or write "none".
+  - id: free_awkward
+    kind: free_text
+    text: Describe one moment that felt awkward or off, or write "none".
+
+manipulation_checks:
+  - id: mc_variety
+    kind: likert
+    text: The assistant's wording varied across its replies.
+  - id: mc_engagement
+    kind: likert
+    text: I was engaged throughout the conversation.
+
+attention_check:
+  - id: ac_replay
+    kind: free_text
+    text: Which topic did the conversation open with?
+    rule: >
+      Graded for exclusion only (never for the primary outcome): a session
+      whose answer is left blank is flagged for the exclusion review in
+      ANALYSIS_PLAN.md.
+
+arm_blinding_note: >
+  No item may ask about randomness, seeds, quantum or entropy: any such item
+  would unblind the comparison. The two free-text answers are analysed
+  post-hoc only, and never used to decide exclusions.
