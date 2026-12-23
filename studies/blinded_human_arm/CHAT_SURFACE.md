@@ -9,15 +9,30 @@ counterbalancing") meet here: one UI, two sampler configs, scripted sessions.
   pointed at **two** vLLM endpoints on one box:
   - `arm-qrng`: vLLM with the org `qr-sampler` entropy lane enabled
     (QRNG entropy source; `QR_ENTROPY_STATUS_FILE` set);
-  - `arm-prng`: same vLLM, entropy lane off, stock PRNG sampling with the
-    per-session `control_seed` from `blind_assignment.py`.
+  - `arm-prng`: same vLLM with the qr-sampler lane **still enabled but in
+    its PRNG control mode** — same conditioning pipeline, draw size and
+    amplifier stage as the QRNG arm — fed by the per-session `control_seed`
+    from `blind_assignment.py`. Only the *source of the bytes* differs.
+    Turning the sampler off entirely would change the sampling pipeline as
+    well as the entropy source and confound the source-only comparison; the
+    harness enforces the same discipline (shared conditioning/draw-size in
+    `backend/src/qr_llm_evals/models/envelope.py`).
 - **Session runner:** a ~50-line script that reads `schedule.jsonl`, starts
   the next session against the right endpoint, injects the fixed opening
   prompt, and after the session appends the served-log line
-  `{session_id, served_arm, entropy_source}` — `entropy_source` taken from
-  `GET /health/entropy` / the entropy status file, **not** from the config
-  the runner intended to use. That distinction is qr-sampler's own lesson:
-  "not a fallback" is not "from a card".
+  `{session_id, served_arm, entropy_source, participant, period}` —
+  `entropy_source` taken from the **per-request token log** (each token line
+  records the entropy lane actually used: card draw / fallback / PRNG mode,
+  with the seed), filtered to that session's request ids — **not** from a
+  process-wide `GET /health/entropy` snapshot or the config the runner
+  intended to use. A healthy status endpoint cannot establish provenance for
+  individual replies: any single token may have come from a fallback or an
+  off-card draw even while the endpoint reports a healthy QRNG (this is
+  exactly the per-token distinction the eval harness's result-check
+  detectors make). If the per-request records disagree within a session, the
+  runner writes the disagreeing set and `blind_assignment.py audit` fails the
+  session. That distinction is qr-sampler's own lesson: "not a fallback" is
+  not "from a card".
 
 ## Arm-parity checklist (must hold; the checklist goes in the freeze hash)
 

@@ -2,8 +2,12 @@
 
 ## Primary outcome
 
-Composite subjective-experience index per session, z-scored within participant
-over their two sessions:
+Composite subjective-experience index per session, on the **raw item scale** —
+no within-participant standardization. (With only two sessions per person,
+z-scoring over the pair is sign-preserving by construction: every unequal pair
+collapses to the same magnitude and tied pairs give an undefined SD, which
+would silently turn the registered t-test into a sign test and break the power
+analysis. Any z-scoring is only ever across participants, for description.)
 
 ```
 index = mean(flow, coherence, surprise_appropriate, mc_variety)
@@ -40,8 +44,11 @@ Paired difference per participant (QRNG − PRNG):
 ## Integrity gates run before analysis
 
 - `blind_assignment.py verify` — schedule matches the published commitment;
-- `blind_assignment.py audit` — served log matches the schedule and every
-  session carries an entropy_source;
+- `blind_assignment.py audit` — served log matches the schedule, every
+  session carries an entropy_source, **and each recorded source is
+  validated against the scheduled arm** (a QRNG-labelled session reporting a
+  PRNG seed, or a PRNG session whose seed is not the scheduled control seed,
+  is an integrity failure, not a pass);
 - entropy-lane spot check: at least one QRNG session's uniforms re-checked
   against the Qbert0G entropy-lane integrity battery (fleet_audit / the
   qr-llm-evals card) to confirm the lane was a real source during the study

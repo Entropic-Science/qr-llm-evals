@@ -3,9 +3,13 @@
 
 Three commands:
 
-- ``generate`` — build the counterbalanced session→arm schedule. Emits a
-  private ``schedule.jsonl`` (never shown to participants), a ``commitment
-  .json`` whose HMAC-SHA256 digest is published in the pre-registration, and a
+- ``generate`` — build the within-participant crossover schedule. Each
+  participant gets exactly one QRNG and one PRNG session (periods 1 and 2);
+  the QRNG→PRNG and PRNG→QRNG orders are counterbalanced exactly and assigned
+  to participants at random. Rows record ``participant`` and ``period`` so the
+  crossover is auditable, not just hoped for. Emits a private
+  ``schedule.jsonl`` (never shown to participants), a ``commitment.json``
+  whose HMAC-SHA256 digest is published in the pre-registration, and a
   private key file. The commitment binds the schedule before recruitment
   opens, so an arm cannot be re-labelled after the fact.
 - ``verify`` — re-open the commitment with the key and check the schedule is
@@ -48,25 +52,35 @@ def _digest(key: bytes, payload: bytes) -> str:
     return hmac.new(key, payload, hashlib.sha256).hexdigest()
 
 
-def generate(n_sessions: int, block: int = 4) -> tuple[bytes, list[dict[str, Any]]]:
-    """Alternating-block randomization: each block of ``block`` sessions holds
-    an equal mix of arms, order shuffled per block. ``n_sessions`` must be a
-    multiple of ``2 * block`` divided evenly by arm count; keep it simple and
-    require a multiple of ``block`` with even arms."""
-    if n_sessions <= 0 or n_sessions % block != 0:
-        raise SystemExit(f"n_sessions must be a positive multiple of {block}")
+def generate(n_pairs: int) -> tuple[bytes, list[dict[str, Any]]]:
+    """Within-participant crossover: one QRNG + one PRNG session per
+    participant, orders counterbalanced exactly (differ by <=1 when
+    ``n_pairs`` is odd) and assigned to participants at random.
+
+    A plain per-block shuffle does NOT guarantee the registered crossover:
+    a block like ``qrng, qrng, prng, prng`` would give one participant two
+    sessions of the same arm. Here the participant/period structure is
+    enforced by construction and recorded in the schedule.
+    """
+    if not isinstance(n_pairs, int) or n_pairs <= 0:
+        raise SystemExit("--pairs must be a positive integer")
     key = secrets.token_bytes(32)
     master = secrets.token_hex(16)
     rng = secrets.SystemRandom()
+    orders: list[list[str]] = (
+        [["qrng", "prng"]] * (n_pairs // 2)
+        + [["prng", "qrng"]] * (n_pairs - n_pairs // 2)
+    )
+    rng.shuffle(orders)
     schedule: list[dict[str, Any]] = []
-    for block_start in range(0, n_sessions, block):
-        mix = [ARMS[i % len(ARMS)] for i in range(block)]
-        rng.shuffle(mix)
-        for offset, arm in enumerate(mix):
-            session_id = f"s{block_start + offset + 1:04d}"
+    for p_idx, order in enumerate(orders):
+        participant = f"p{p_idx + 1:04d}"
+        for period, arm in enumerate(order, start=1):
             row: dict[str, Any] = {
-                "session_id": session_id,
+                "session_id": f"s{p_idx * 2 + period:04d}",
                 "arm": arm,
+                "participant": participant,
+                "period": period,
                 "master": master,
             }
             if arm == "prng":
@@ -134,8 +148,27 @@ def audit(outdir: Path, served_log: Path) -> None:
             problems.append(
                 f"{sid}: served {row.get('served_arm')!r}, scheduled {planned['arm']!r}"
             )
-        if row.get("entropy_source") is None:
+        for field in ("participant", "period"):
+            if field in row and row[field] != planned[field]:
+                problems.append(
+                    f"{sid}: {field} {row[field]!r}, scheduled {planned[field]!r}"
+                )
+        src = row.get("entropy_source")
+        if not src:
             problems.append(f"{sid}: no entropy_source recorded (unauditable arm)")
+        elif planned["arm"] == "prng":
+            expected = f"prng-seed-{planned.get('control_seed')}"
+            if src != expected:
+                problems.append(
+                    f"{sid}: PRNG arm served from {src!r}, scheduled control "
+                    f"seed was {planned.get('control_seed')!r} (source drift)"
+                )
+        else:
+            if str(src).startswith("prng"):
+                problems.append(
+                    f"{sid}: QRNG arm served from {src!r} — a PRNG source "
+                    "cannot satisfy the QRNG arm (source drift)"
+                )
     missing = set(schedule) - seen
     if missing:
         print(f"note: {len(missing)} scheduled sessions not yet served")
@@ -149,37 +182,80 @@ def audit(outdir: Path, served_log: Path) -> None:
 def selftest() -> None:
     import tempfile
 
+    def write_log(log: Path, rows: list[dict[str, Any]]) -> None:
+        log.write_text(
+            "\n".join(json.dumps(e) for e in rows) + "\n", encoding="utf-8"
+        )
+
     with tempfile.TemporaryDirectory() as td:
         out = Path(td)
-        key, schedule = generate(12)
+        key, schedule = generate(6)
         write_outputs(out, key, schedule)
         verify(out)
+        # structural check: the registered crossover actually holds
+        for row in schedule:
+            pair = [r for r in schedule if r["participant"] == row["participant"]]
+            assert len(pair) == 2 and {r["arm"] for r in pair} == set(ARMS), (
+                "SELFTEST FAIL: participant did not get exactly one session per arm"
+            )
+        orders = {tuple(r["arm"] for r in sorted(
+            (x for x in schedule if x["participant"] == p), key=lambda x: x["period"]))
+            for p in {r["participant"] for r in schedule}}
+        assert orders == {("qrng", "prng"), ("prng", "qrng")}, (
+            "SELFTEST FAIL: orders not counterbalanced"
+        )
         # a faithful served log
         served = []
         for row in schedule:
-            entry = {"session_id": row["session_id"], "served_arm": row["arm"]}
-            entry["entropy_source"] = (
-                "mobius-qrng" if row["arm"] == "qrng" else f"prng-seed-{row['control_seed']}"
-            )
-            served.append(entry)
+            served.append({
+                "session_id": row["session_id"],
+                "served_arm": row["arm"],
+                "participant": row["participant"],
+                "period": row["period"],
+                "entropy_source": (
+                    "mobius-qrng" if row["arm"] == "qrng"
+                    else f"prng-seed-{row['control_seed']}"
+                ),
+            })
         log = out / "served.jsonl"
-        log.write_text(
-            "\n".join(json.dumps(e) for e in served) + "\n", encoding="utf-8"
-        )
+        write_log(log, served)
         audit(out, log)
-        # tamper: one relabelled arm must be caught
-        planned = schedule[0]["arm"]
-        served[0]["served_arm"] = "prng" if planned == "qrng" else "qrng"
-        log.write_text(
-            "\n".join(json.dumps(e) for e in served) + "\n", encoding="utf-8"
-        )
-        try:
-            audit(out, log)
-        except SystemExit as exc:
-            assert exc.code == 1
-            print("SELFTEST OK: relabelling is detected")
-            return
-        raise SystemExit("SELFTEST FAIL: relabelling went undetected")
+
+        # tamper scenarios: each must make audit fail
+        import copy
+
+        def _relabel(rows, sched):
+            rows[0]["served_arm"] = "prng" if sched[0]["arm"] == "qrng" else "qrng"
+
+        def _qrng_from_prng(rows, sched):
+            idx = next(i for i, row in enumerate(sched) if row["arm"] == "qrng")
+            rows[idx]["entropy_source"] = "prng-seed-1"
+
+        def _wrong_seed(rows, sched):
+            for r in rows:
+                if r["served_arm"] == "prng":
+                    r["entropy_source"] = "prng-seed-999999"
+
+        scenarios = {
+            "relabelled arm": _relabel,
+            "qrng arm served from a PRNG source": _qrng_from_prng,
+            "PRNG arm served from the wrong seed": _wrong_seed,
+        }
+        caught = []
+        for name, tamper in scenarios.items():
+            rows = copy.deepcopy(served)
+            tamper(rows, schedule)
+            write_log(log, rows)
+            try:
+                audit(out, log)
+            except SystemExit as exc:
+                assert exc.code == 1
+                caught.append(name)
+        if len(caught) != len(scenarios):
+            raise SystemExit(f"SELFTEST FAIL: undetected tamper(s): "
+                             f"{set(scenarios) - set(caught)}")
+        print(f"SELFTEST OK: {len(caught)} tamper scenarios detected "
+              f"({', '.join(caught)})")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -187,8 +263,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--selftest", action="store_true")
     sub = parser.add_subparsers(dest="cmd")
     gen = sub.add_parser("generate")
-    gen.add_argument("--sessions", type=int, required=True)
-    gen.add_argument("--block", type=int, default=4)
+    gen.add_argument("--pairs", type=int, required=True,
+                     help="participant-pairs: each participant gets one "
+                          "QRNG and one PRNG session (crossover)")
     gen.add_argument("--outdir", type=Path, required=True)
     ver = sub.add_parser("verify")
     ver.add_argument("--outdir", type=Path, required=True)
@@ -200,7 +277,7 @@ def main(argv: list[str] | None = None) -> None:
         selftest()
         return
     if args.cmd == "generate":
-        key, schedule = generate(args.sessions, args.block)
+        key, schedule = generate(args.pairs)
         write_outputs(args.outdir, key, schedule)
     elif args.cmd == "verify":
         verify(args.outdir)
