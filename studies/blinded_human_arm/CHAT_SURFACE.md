@@ -32,7 +32,10 @@ counterbalancing") meet here: one UI, two sampler configs, scripted sessions.
   detectors make). If the per-request records disagree within a session, the
   runner writes the disagreeing set and `blind_assignment.py audit` fails the
   session. That distinction is qr-sampler's own lesson: "not a fallback" is
-  not "from a card".
+  not "from a card." **Implemented:** `runner/session_runner.py` (serve +
+  questionnaire commands, `--selftest` runs a whole crossover cohort against
+  an in-process stub and proves the audit catches relabelling; see
+  `runner/README.md`).
 
 ## Arm-parity checklist (must hold; the checklist goes in the freeze hash)
 
