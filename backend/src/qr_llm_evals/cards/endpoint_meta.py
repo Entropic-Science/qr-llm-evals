@@ -96,6 +96,15 @@ ENDPOINT_META: dict[tuple[str, str], EndpointMeta] = {
         executable=True,
     ),
     ("tier0_logprob_endpoints", "mean_logprob"): _unlabelled("mean_logprob", descriptive=True),
+    # A pass/fail gate over the entropy lanes themselves, computed from the token records.
+    ("tier0_entropy_lane_integrity", "entropy_lane_pass"): EndpointMeta(
+        label="Entropy lane integrity (pass/fail)",
+        scale="statistic",
+        level="token_stream",
+        range=(0.0, 1.0),
+        executable=False,
+        descriptive=False,
+    ),
     # Read from one value per sample.
     ("self_referential_probe", "experience_claim_rate"): EndpointMeta(
         label="Experience-claim rate",

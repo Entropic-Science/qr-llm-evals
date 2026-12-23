@@ -2,7 +2,8 @@
 
 Read [AGENTS.md](AGENTS.md) first: its layering, invariants 1–11 and test rules bind every change.
 This file adds only the working rules that are not about the code. Traps and measured numbers are in
-[learnings.md](learnings.md); how the platform works is in [docs/PLATFORM_MAP.md](docs/PLATFORM_MAP.md).
+[learnings.md](learnings.md); how the platform works is in [docs/PLATFORM_MAP.md](docs/PLATFORM_MAP.md); all
+open work is listed in [docs/IMPROVEMENTS.md](docs/IMPROVEMENTS.md).
 
 ## Where work lands
 

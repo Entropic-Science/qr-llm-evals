@@ -47,7 +47,7 @@ shell, no script, no server.
    [determinism.md](determinism.md).
 7. **What was learnt the hard way.** [../learnings.md](../learnings.md).
 8. **Status and plans.** [ACCEPTANCE.md](ACCEPTANCE.md) (the acceptance ledger),
-   [IMPROVEMENTS.md](IMPROVEMENTS.md) (planned, not built), [../CHANGELOG.md](../CHANGELOG.md).
+   [IMPROVEMENTS.md](IMPROVEMENTS.md) (the one list of work still to be done), [../CHANGELOG.md](../CHANGELOG.md).
 
 Generated, never edited by hand: [evals.md](evals.md) and the pre-registration template's output. The
 template itself is [prereg-template.md.j2](prereg-template.md.j2).
