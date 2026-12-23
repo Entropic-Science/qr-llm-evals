@@ -382,7 +382,11 @@ export function MapCanvas({
     if (!held.moved) {
       if (Math.hypot(dx, dy) < DRAG_SLOP) return;
       held.moved = true;
-      viewport.current?.setPointerCapture?.(event.pointerId);
+      // Per spec, set/releasePointerCapture throw NotFoundError when the
+      // pointer is not active (jsdom >= 31 enforces this; real browsers can
+      // too if the pointer ended between events). Panning must not depend
+      // on capture succeeding.
+      try { viewport.current?.setPointerCapture?.(event.pointerId); } catch { /* pointer inactive */ }
       viewport.current?.classList.add("is-panning");
     }
     held.x = event.clientX;
@@ -398,7 +402,7 @@ export function MapCanvas({
       if (held.moved) {
         // The click that ends a drag is not a click on what the drag started on.
         swallowClick.current = true;
-        viewport.current?.releasePointerCapture?.(event.pointerId);
+        try { viewport.current?.releasePointerCapture?.(event.pointerId); } catch { /* pointer inactive */ }
         viewport.current?.classList.remove("is-panning");
       }
       drag.current = null;
