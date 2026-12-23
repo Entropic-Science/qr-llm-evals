@@ -16,7 +16,7 @@ pre-registration, freeze, launch, judge, analysis, decision report, bundle.
   from.
 - **AES-128 conditioning.** Each 16-byte block of raw device bytes is encrypted on its own, and 88 bits
   are discarded, so 5 bytes per block are kept. Each token draws 25,600 bytes (81,920 raw bytes).
-- **41 evals.** Every eval that is built and was found working on the real engine. Two are out:
+- **42 evals.** Every eval that is built and was found working on the real engine. Two are out:
   `livecodebench` (every reply was cut, and its code sandbox is not ready) and `eval_awareness` (its
   gated dataset is not on the server).
 - **Sizes.** Experiments 1 to 3 (the self-referential probe, the opinion questions, the guessers and
@@ -59,7 +59,9 @@ not launchable until they are.
 1. Sign in and open the study setup.
 2. Press **Load study file** and choose `smoke.yaml` (Jáchym sends it, or download it from the
    repository's `studies/thesis_prompt_or_physics/` folder).
-3. You should see: "Loaded smoke.yaml: 2 arms, 41 evals, 3 hypotheses."
+3. You should see: "Loaded smoke.yaml: 2 arms, 42 evals, 3 hypotheses." If it says 41, you have the file from
+   before 23 December 2026: download the current one. The added eval checks the entropy streams and
+   generates nothing, so time and cost are the same.
 4. Warnings are expected: no replicate arms, no pinned checkpoint ("The model qr-llm has no checkpoint
    pinned, so the pre-registration will open with a validity warning…"), and a sample-size note. None
    of them blocks a launch.

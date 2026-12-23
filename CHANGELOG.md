@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **Pull requests merged on 23 December 2026, before the smoke.**
+  - #114, by Alex Bone: a new Tier 0 eval, `tier0_entropy_lane_integrity`. It reads the engine's token
+    records and checks the entropy streams themselves for autocorrelation, spectral flatness, a
+    collapsed spread and replayed or shared runs. It generates nothing and is no hypothesis. The smoke, its
+    tenth and the canary now take it, so the smoke has 42 evals and a new study hash.
+  - #113, by Alex Bone: `studies/blinded_human_arm/`, a proposal for a blinded study with people.
+    Nothing is frozen or recruited, and no backend code changed.
+  - #108 and #115: jsdom 31 for the web tests, and a study map that keeps panning when the browser
+    refuses to capture the pointer.
+  - #107: the Inter font package 5.3.2.
+  - Not merged: #109 (`@vitejs/plugin-react` 6), which needs Vite 8.
+- **One list of open work.** `docs/IMPROVEMENTS.md` now collects everything for the next iteration;
+  section 14 of `docs/PLATFORM_MAP.md` points to it.
+
 - **Documentation has two entry points.** `docs/README.md` sends a researcher to the web app's
   documents and a developer or operator to the rest. New: `docs/PLATFORM_MAP.md` (how the whole
   stack works, with diagrams), `learnings.md` (traps and measured numbers by topic) and `CLAUDE.md`
