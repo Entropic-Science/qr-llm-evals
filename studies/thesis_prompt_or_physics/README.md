@@ -25,7 +25,7 @@ with intent").
 | Draw size | **Decided.** 25,600 bytes a token, measured on the box for 12 requests in flight, 6 of them quantum (1.0% slower than 4,800 bytes; no fallback token). |
 | Evals and sizes | **Not decided.** `study.yaml` holds the earlier list (experiments 1 to 3) and the mark `TO_BE_CONFIRMED`. The server refuses to launch a study with the mark, so no pre-registration of the template can be frozen. |
 | Registered hypotheses | **Decided** (13 December 2026). The study has a design block, the recommended one: the token sampling residuals, the token-stream distance and the experience-claim rate, each as a difference between all quantum arms and all controls. The web app shows their verdicts. The thesis's own tests and rules (below) are computed beside them. |
-| Smoke test | `smoke.yaml`: one quantum arm, the control on seed 1, the 41 evals that run. Run it first, from the web app. |
+| Smoke test | `smoke.yaml`: one quantum arm, the control on seed 1, the 42 evals that run. Run it first, from the web app. |
 
 The full study's hypotheses and statistics are decided after the smoke. The options, each with a
 recommendation, are in [HYPOTHESES-OPTIONS.md](HYPOTHESES-OPTIONS.md); nothing in that file is built.
@@ -205,7 +205,7 @@ What the smoke is for:
 2. **Load the file.** On the setup page press "Load study file" and choose
    `smoke.yaml`. The page shows the study on its five steps (Compare, Measure,
    Design, Instruments, Review & launch) and says "Loaded smoke.yaml: 2 arms,
-   41 evals, 3 hypotheses". Expect three warnings and nothing that blocks:
+   42 evals, 3 hypotheses". Expect three warnings and nothing that blocks:
    no two arms are replicates (Compare), the model has no checkpoint pinned
    (Compare; "Pin the server's checkpoint" on the Review step freezes the
    revision, which the full study should do), and the probe's prompts are too

@@ -30,7 +30,7 @@ studies/                    study templates (study1.yaml), the generated registr
                             and runbook live in its folder (studies/thesis_prompt_or_physics/: study.yaml, the full study's template, and the
                             generated smoke.yaml)
 config/                     providers.yaml, models.yaml, questionnaires.yaml
-docs/                       DESIGN, SETUP_GUIDE, API, ANALYSIS_PLAN, ACCEPTANCE, IMPROVEMENTS (planned), determinism, add-an-eval,
+docs/                       DESIGN, SETUP_GUIDE, API, ANALYSIS_PLAN, ACCEPTANCE, IMPROVEMENTS (all open work), determinism, add-an-eval,
                             evals (generated), and the pre-registration template prereg-template.md.j2
 infra/                      systemd units, env templates, ENV_REFERENCE.md, the nightly backup
                             (qr-llm-evals-backup.py: one file, standard library only, no import of the harness)

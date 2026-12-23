@@ -1,8 +1,61 @@
-# Planned improvements
+# The next iteration and planned improvements
 
-Changes we are considering or have planned, with the evidence behind them.
-Nothing here is built unless its status says so. `CHANGELOG.md` records what
-was done and `docs/DESIGN.md` holds the binding design.
+**This is the one list of work that is still to be done.** Whatever comes out of the smoke, a review or a
+pull request is added here, in the table it belongs to. Other documents may hold the detail; this file
+links to it. Nothing here is built unless its status says so. `CHANGELOG.md` records what was done and
+`docs/DESIGN.md` holds the binding design.
+
+When an item is done, delete its row in the same change and write the changelog entry.
+
+Status of this list: 23 December 2026, before the smoke.
+
+## The next iteration
+
+Do group A first: it needs the smoke's results, and B depends on it. C to E can run beside it.
+
+### A. When the smoke is in
+
+| # | Work | Detail |
+|---|---|---|
+| A1 | Read the smoke: stops, taint, fallbacks, unread shares, judge rows, verdicts, the decision report. Add every fault found to this list. | [HANDOVER.md](../studies/thesis_prompt_or_physics/HANDOVER.md), section 10 |
+| A2 | Calibrate the cost plan with the smoke's measured tokens and speed. | [battery/README.md](../studies/thesis_prompt_or_physics/battery/README.md), "After the smoke test" |
+| A3 | Read the new entropy-lane table (`tier0_entropy_lane_integrity`) on real token records. Its thresholds were tested on synthetic data only. | [its README](../evals/tier0_entropy_lane_integrity/README.md) |
+| A4 | Collect all changes to readers and token limits and land them as one change, with one raise of `CHECKS_VERSION`. A run is not resumed under another checks version. | [learnings.md](../learnings.md), "Sequencing at the end" |
+
+### B. The full study
+
+| # | Work | Detail |
+|---|---|---|
+| B1 | Decide the hypotheses, the harness's verdicts, one- or two-sided tests, the size and alpha. Each has a recommended option. | [HYPOTHESES-OPTIONS.md](../studies/thesis_prompt_or_physics/HYPOTHESES-OPTIONS.md) |
+| B2 | Decide the evals and sizes, and fill in `study.yaml`. It holds `TO_BE_CONFIRMED`, so the server refuses to launch it. | the study's owner |
+| B3 | Build the decision of 14 December 2026: the check of replicate arms is reported beside a verdict and is no longer a gate. A verdict is `invalid` only when less than 90% of the planned data were analysed. | [HYPOTHESES-OPTIONS.md](../studies/thesis_prompt_or_physics/HYPOTHESES-OPTIONS.md), "What the smoke uses" |
+| B4 | Measure the memory and time that the analysis and the decision report need at full size. | `analysis/study_module.py` |
+| B5 | Make the entropy-lane check use less memory. It took about 850 MB and 6 seconds for 1.7 million tokens on each of two arms (laptop, synthetic records), and both grow with the number of tokens. | `entropy_lane_table` in `tier0/endpoints.py` |
+| B6 | Pin the model checkpoint in the study before it is frozen. | [the study's README](../studies/thesis_prompt_or_physics/README.md) |
+
+### C. The harness
+
+| # | Work | Detail |
+|---|---|---|
+| C1 | Entropy-lane check: count tainted records against the gate instead of dropping them, order the records as they were drawn, and calibrate the thresholds on real records. | [its README](../evals/tier0_entropy_lane_integrity/README.md), "Known limitations" |
+| C2 | Evals that no run can produce or that the smoke leaves out: `target_hit_ranking`, `livecodebench` (every reply was cut), `eval_awareness` (gated dataset not on the server), `novelty_bench`. Build what each one needs, or drop it. | `cards/shelved.py`; [battery/README.md](../studies/thesis_prompt_or_physics/battery/README.md), "What the smoke leaves out" |
+| C3 | A judge key saved to the account. Work in progress on the branch `saved-judge-key`, with no pull request. Finish it or drop it. | the owner |
+| C4 | Supervised sessions accept the host token only, so a signed-in account cannot open a session console. Decide whether that stays. | `api/routes/sessions.py` |
+| C5 | Limits of the analysis and the result checks that are stated as not built. Choose which of them the full study needs. | [ANALYSIS_PLAN.md](ANALYSIS_PLAN.md), "Limits of designed studies" and "What the checks do not do"; [DESIGN.md](DESIGN.md), "Not built" |
+| C6 | The acceptance checks still marked pending. | [ACCEPTANCE.md](ACCEPTANCE.md) |
+| C7 | Vite 7 to 8 together with `@vitejs/plugin-react` 5 to 6. The plugin's version 6 needs Vite 8, so pull request #109 cannot be merged alone. | pull request #109 |
+
+### D. The blinded human study (proposal)
+
+`studies/blinded_human_arm/` was merged as a proposal. Nothing is frozen and nobody is recruited.
+
+| # | Work | Detail |
+|---|---|---|
+| D1 | Fix the session runner before any pilot. It sends the control's seed as `llm_xargs.seed`, and qr-llm-api drops that field: the API takes a top-level `seed` on a control lane. As it stands, the control arm would not be seeded. | `runner/session_runner.py`; qr-llm-api `shaping.py` |
+| D2 | Fix how the runner learns the entropy source. It reads a header `X-QR-SOURCE`, which qr-llm-api does not send, so every session would fail its audit. The API sends `X-QR-Entropy-Source`, which names the source of the lane and not what each token drew. Decide what evidence a session needs, then test against the real API; the self-test uses a stub. | `runner/session_runner.py`; qr-llm-api `app.py`; [CHAT_SURFACE.md](../studies/blinded_human_arm/CHAT_SURFACE.md) |
+| D3 | Decide the chat surface, review the consent text, and freeze the pre-registration. | [its README](../studies/blinded_human_arm/README.md) |
+
+### E. The engine and the box
 
 | # | Improvement | Status | Depends on |
 |---|---|---|---|
@@ -10,6 +63,9 @@ was done and `docs/DESIGN.md` holds the binding design.
 | 2 | [Run more streams on the current model](#2-run-more-streams-on-the-current-model) | proposed, a short test | a window with no runs |
 | 3 | [Add memory to the box](#3-add-memory-to-the-box) | proposed | a hardware purchase |
 | 4 | [Upgrade the engine to Qwen4-35B-A3B](#4-upgrade-the-engine-to-qwen4-35b-a3b) | proposed, wait for vLLM | 3, and a stable vLLM that supports it |
+| 5 | Confirm that the box runs the qr-llm-api version that caps a person's context at 65,536 tokens, so that a long chat does not push research out of the engine | built in qr-llm-api, not checked on the box | nothing |
+
+The rest of this file is the detail of group E.
 
 ## Engine throughput and the Qwen4 upgrade
 
