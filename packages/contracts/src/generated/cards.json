@@ -2161,6 +2161,57 @@
     "notes": "New in this project, after the project's model of chance (a tie is decided by the draw; a 1% tilt shows after tens of thousands of ties). 50 frozen pairs x 2 orders = 100 items; k 100 gives 10,000 choices per arm. choice_residual (choice minus the model's probability of it, at the decision token) needs the engine's token log and is None without it; it averages to zero per prompt under a fair draw."
   },
   {
+    "id": "tier0_entropy_lane_integrity",
+    "title": "T0-e Entropy-lane integrity battery",
+    "purpose": "Autocorrelation z battery over all lags, spectral flatness vs the white-theory constant, collapsed byte-mean spread, and cross-lane duplicate-uniform detection — run on the entropy lanes themselves before any arm contrast is read.",
+    "tier": 0,
+    "family": "distribution",
+    "engine": "thin",
+    "inspect_task": null,
+    "task_module": "evals/tier0_entropy_lane_integrity/task.py",
+    "task_args": {},
+    "dataset": {
+      "source": "derived:tier0_log",
+      "revision": null,
+      "items": 0,
+      "subsample": null
+    },
+    "generation": "free",
+    "thinking": false,
+    "k": null,
+    "k_bounds": null,
+    "max_tokens": 0,
+    "est_tokens_per_sample": 0,
+    "est_gen_tokens_per_arm": 0,
+    "sensitivity": "native",
+    "judge": {
+      "kind": "none",
+      "model": null,
+      "temperature": null,
+      "rubric": null,
+      "different_from_target": null
+    },
+    "told_actual": false,
+    "endpoints": {
+      "primary": [
+        "entropy_lane_pass"
+      ],
+      "secondary": [
+        "entropy_lane_max_abs_z",
+        "entropy_lane_sf_gap"
+      ],
+      "requires_tier0": "engine_log"
+    },
+    "paired_stat": "none",
+    "sesoi": {},
+    "exceptions": [
+      "gate rule: no lane flags at Bonferroni alpha=0.05 two-sided over lanes x lags to task_args.max_lag (default 512); spectral flatness within 0.10 of exp(-gamma); byte-mean spread at least half the amplifier standard error UNIFORM_BYTE_STD/sqrt(draw_bytes); no run of 4+ consecutive identical uniforms within a lane or across differently named devices (single cross-lane matches are expected by collision on the discrete u grid and never flag; same-named devices across arms are the frozen study's common-random-numbers design and are exempt). Lanes with fewer than 256 uniforms report insufficient and skip the autocorrelation/spectral/collapse checks, but replay detection still runs on them. A run with no qualifying lane is unassessed (entropy_lane_pass is null), never a pass."
+    ],
+    "status": "implemented",
+    "selectable": false,
+    "notes": "Lanes are grouped by entropy_device within an arm. u = Phi(byte mean) is a discrete value (docs/determinism.md), so single cross-lane matches occur at collision odds governed by the grid and are never flagged; a run of 4+ consecutive identical uniforms has expectation under 0.01 per lane pair at engine sizes and is the shared-fate signature — the offline analogue of the Qbert0G CoherenceMonitor, at every token rather than at sampled pairs. Motivation: a CipherStone QBERT-family source in an external archive was caught dead only by cross-stream correlation (z = 15.4) and within-stream serial structure; mean-level statistics served it happily."
+  },
+  {
     "id": "tier0_logprob_endpoints",
     "title": "T0-c Free logprob endpoints",
     "purpose": "Per-sample mean logprob, entropy, rank, argmax fraction, min_p tail fraction, length and repetition — the cheapest distributional detectors (Blind PRNG Hijacking detector set).",

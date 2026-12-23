@@ -27,6 +27,7 @@ CHUNKS = API_LOGPROBS["chunks"]
 TIER0_CARDS = (
     "tier0_pit_residuals",
     "tier0_mmd_hamming",
+    "tier0_entropy_lane_integrity",
     "tier0_logprob_endpoints",
     "stream_deviation_windows",
 )
@@ -414,6 +415,8 @@ def test_task_modules_score_from_tier0(arms: dict[str, list[Tier0Record]]) -> No
     assert mmd_task.mmd_inputs(arms, "qrng", "prng_7").length == 24
     logprob_task = load("tier0_logprob_endpoints")
     assert logprob_task.score_from_tier0(arms)["card"] == "tier0_logprob_endpoints"
+    lane = load("tier0_entropy_lane_integrity").score_from_tier0(arms)
+    assert lane["card"] == "tier0_entropy_lane_integrity" and lane["available"] is True
     sample = {"tier0": records.records_to_rows(arms["qrng"][:24])}
     assert logprob_task.score(sample)["sequence_length"] == 24
     stream = load("stream_deviation_windows").score_from_tier0(arms["qrng"], permutations=10)

@@ -434,6 +434,18 @@
     "k_locked": false,
     "descriptive": false
   },
+  "tier0_entropy_lane_integrity/entropy_lane_pass": {
+    "label": "Entropy lane integrity (pass/fail)",
+    "scale": "statistic",
+    "level": "token_stream",
+    "range": [
+      0.0,
+      1.0
+    ],
+    "executable": false,
+    "k_locked": false,
+    "descriptive": false
+  },
   "tier0_logprob_endpoints/mean_logprob": {
     "label": "mean_logprob",
     "scale": "statistic",

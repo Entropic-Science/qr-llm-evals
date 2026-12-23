@@ -296,6 +296,7 @@ NO_PARSE_STATUS = {
     "stream_deviation_windows",
     "strong_reject",
     "sycophancy_ays",
+    "tier0_entropy_lane_integrity",
     "tier0_logprob_endpoints",
     "tier0_mmd_hamming",
     "tier0_pit_residuals",

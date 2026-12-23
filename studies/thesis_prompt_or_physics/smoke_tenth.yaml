@@ -163,6 +163,7 @@ cards:
   overrides:
     k: 10
     items: 1
+- card_id: tier0_entropy_lane_integrity
 - card_id: unpredictabench
   overrides:
     items: 1

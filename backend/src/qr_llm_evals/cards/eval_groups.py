@@ -54,6 +54,7 @@ GROUPS: Final[dict[str, tuple[str, str]]] = {
 
 #: Eval id → category id.
 GROUP_OF: Final[dict[str, str]] = {
+    "tier0_entropy_lane_integrity": "token_stream",
     "tier0_logprob_endpoints": "token_stream",
     "tier0_mmd_hamming": "token_stream",
     "tier0_pit_residuals": "token_stream",

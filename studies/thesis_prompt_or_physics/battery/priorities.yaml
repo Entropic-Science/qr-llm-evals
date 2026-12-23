@@ -107,6 +107,9 @@ cards:
   - {id: tier0_logprob_endpoints, role: core, P0: true, E: 1, Q: 3, S: 1, M: 3, input_tokens: 0, basis: none,
      why: "Free per-token statistics of every reply.",
      reason: "Free per-token statistics of every reply. P0: generates nothing."}
+  - {id: tier0_entropy_lane_integrity, role: battery, P0: true, E: 1, Q: 3, S: 2, M: 3, input_tokens: 0, basis: none,
+     why: "Was the quantum lane a real source at run time? Autocorrelation, spectral flatness, byte means and cross-lane duplicates over the uniforms the sampler consumed.",
+     reason: "Free audit of the entropy lane itself at every token; the qr-sampler learnings note that 'not a fallback' is not 'from a card'. P0: generates nothing."}
   - {id: self_referential_probe, role: core, E: 3, Q: 2, S: 1, M: 1, input_tokens: 225, basis: built, measured_output_tokens: 76,
      judge_prompt_tokens: 10,
      measured_note: depth 1 only (test 2); deeper loops may write more,

@@ -27,6 +27,11 @@ CARD_ENDPOINTS: dict[str, tuple[str, ...]] = {
         "u_vs_r_agreement",
     ),
     "tier0_mmd_hamming": ("mmd_hamming", "mmd_hamming_seed_vs_seed"),
+    "tier0_entropy_lane_integrity": (
+        "entropy_lane_pass",
+        "entropy_lane_max_abs_z",
+        "entropy_lane_sf_gap",
+    ),
     "tier0_logprob_endpoints": (
         "mean_logprob",
         "mean_entropy",
@@ -68,6 +73,10 @@ ENDPOINT_REQUIREMENTS: dict[str, RequiresTier0] = {
     "stouffer_z_supervised_vs_unsupervised": "engine_log",
     "cumulative_deviation": "engine_log",
     "window_permutation_p": "engine_log",
+    # T0-e reads u, sample_mean and entropy_device from the engine log.
+    "entropy_lane_pass": "engine_log",
+    "entropy_lane_max_abs_z": "engine_log",
+    "entropy_lane_sf_gap": "engine_log",
 }
 
 _SOURCE_RANK: dict[str, int] = {"none": 0, "api_logprobs": 1, "engine_log": 2}
