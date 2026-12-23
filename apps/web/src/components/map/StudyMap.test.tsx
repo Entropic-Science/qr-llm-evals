@@ -118,7 +118,10 @@ describe("study map: the diagram", () => {
     const layout = layoutGraph(graph);
     for (const [id, box] of Object.entries(layout.boxes)) {
       const element = nodeEl(id)!;
-      expect(element.style.transform, id).toBe(`translate(${box.x}px, ${box.y}px)`);
+      // Compare the transform's numbers, not its exact serialization: the
+      // CSSOM may normalize `translate(xpx, ypx)` (e.g. to one-argument form).
+      const [tx, ty = 0] = [...element.style.transform.matchAll(/(-?[\d.]+)px/g)].map((m) => Number(m[1]));
+      expect([tx, ty], id).toEqual([box.x, box.y]);
       expect(element.style.width).toBe(`${box.w}px`);
       expect(element.style.height).toBe(`${box.h}px`);
       expect(document.querySelector<SVGGElement>(`.map-ink__node[data-ink="${id}"]`)!.style.transform).toBe(`translate(${box.x}px, ${box.y}px)`);
