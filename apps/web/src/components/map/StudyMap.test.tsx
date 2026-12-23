@@ -124,7 +124,9 @@ describe("study map: the diagram", () => {
       expect([tx, ty], id).toEqual([box.x, box.y]);
       expect(element.style.width).toBe(`${box.w}px`);
       expect(element.style.height).toBe(`${box.h}px`);
-      expect(document.querySelector<SVGGElement>(`.map-ink__node[data-ink="${id}"]`)!.style.transform).toBe(`translate(${box.x}px, ${box.y}px)`);
+      const ink = document.querySelector<SVGGElement>(`.map-ink__node[data-ink="${id}"]`)!;
+      const [ix, iy = 0] = [...ink.style.transform.matchAll(/(-?[\d.]+)px/g)].map((m) => Number(m[1]));
+      expect([ix, iy], id).toEqual([box.x, box.y]);
     }
     expect(world().contains(document.querySelector(".map-ink"))).toBe(true);
     expect(world().contains(document.querySelector(".map-nodes"))).toBe(true);
