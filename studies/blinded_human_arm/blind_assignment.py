@@ -30,7 +30,6 @@ import hashlib
 import hmac
 import json
 import secrets
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -67,9 +66,8 @@ def generate(n_pairs: int) -> tuple[bytes, list[dict[str, Any]]]:
     key = secrets.token_bytes(32)
     master = secrets.token_hex(16)
     rng = secrets.SystemRandom()
-    orders: list[list[str]] = (
-        [["qrng", "prng"]] * (n_pairs // 2)
-        + [["prng", "qrng"]] * (n_pairs - n_pairs // 2)
+    orders: list[list[str]] = [["qrng", "prng"]] * (n_pairs // 2) + [["prng", "qrng"]] * (
+        n_pairs - n_pairs // 2
     )
     rng.shuffle(orders)
     schedule: list[dict[str, Any]] = []
@@ -92,9 +90,7 @@ def generate(n_pairs: int) -> tuple[bytes, list[dict[str, Any]]]:
 def write_outputs(outdir: Path, key: bytes, schedule: list[dict[str, Any]]) -> None:
     outdir.mkdir(parents=True, exist_ok=True)
     payload = _canonical(schedule)
-    (outdir / "schedule.jsonl").write_text(
-        payload.decode("utf-8") + "\n", encoding="utf-8"
-    )
+    (outdir / "schedule.jsonl").write_text(payload.decode("utf-8") + "\n", encoding="utf-8")
     commitment = {
         "algorithm": "HMAC-SHA256",
         "digest": _digest(key, payload),
@@ -150,9 +146,7 @@ def audit(outdir: Path, served_log: Path) -> None:
             )
         for field in ("participant", "period"):
             if field in row and row[field] != planned[field]:
-                problems.append(
-                    f"{sid}: {field} {row[field]!r}, scheduled {planned[field]!r}"
-                )
+                problems.append(f"{sid}: {field} {row[field]!r}, scheduled {planned[field]!r}")
         src = row.get("entropy_source")
         if not src:
             problems.append(f"{sid}: no entropy_source recorded (unauditable arm)")
@@ -183,9 +177,7 @@ def selftest() -> None:
     import tempfile
 
     def write_log(log: Path, rows: list[dict[str, Any]]) -> None:
-        log.write_text(
-            "\n".join(json.dumps(e) for e in rows) + "\n", encoding="utf-8"
-        )
+        log.write_text("\n".join(json.dumps(e) for e in rows) + "\n", encoding="utf-8")
 
     with tempfile.TemporaryDirectory() as td:
         out = Path(td)
@@ -198,25 +190,34 @@ def selftest() -> None:
             assert len(pair) == 2 and {r["arm"] for r in pair} == set(ARMS), (
                 "SELFTEST FAIL: participant did not get exactly one session per arm"
             )
-        orders = {tuple(r["arm"] for r in sorted(
-            (x for x in schedule if x["participant"] == p), key=lambda x: x["period"]))
-            for p in {r["participant"] for r in schedule}}
+        orders = {
+            tuple(
+                r["arm"]
+                for r in sorted(
+                    (x for x in schedule if x["participant"] == p), key=lambda x: x["period"]
+                )
+            )
+            for p in {r["participant"] for r in schedule}
+        }
         assert orders == {("qrng", "prng"), ("prng", "qrng")}, (
             "SELFTEST FAIL: orders not counterbalanced"
         )
         # a faithful served log
         served = []
         for row in schedule:
-            served.append({
-                "session_id": row["session_id"],
-                "served_arm": row["arm"],
-                "participant": row["participant"],
-                "period": row["period"],
-                "entropy_source": (
-                    "mobius-qrng" if row["arm"] == "qrng"
-                    else f"prng-seed-{row['control_seed']}"
-                ),
-            })
+            served.append(
+                {
+                    "session_id": row["session_id"],
+                    "served_arm": row["arm"],
+                    "participant": row["participant"],
+                    "period": row["period"],
+                    "entropy_source": (
+                        "mobius-qrng"
+                        if row["arm"] == "qrng"
+                        else f"prng-seed-{row['control_seed']}"
+                    ),
+                }
+            )
         log = out / "served.jsonl"
         write_log(log, served)
         audit(out, log)
@@ -252,10 +253,8 @@ def selftest() -> None:
                 assert exc.code == 1
                 caught.append(name)
         if len(caught) != len(scenarios):
-            raise SystemExit(f"SELFTEST FAIL: undetected tamper(s): "
-                             f"{set(scenarios) - set(caught)}")
-        print(f"SELFTEST OK: {len(caught)} tamper scenarios detected "
-              f"({', '.join(caught)})")
+            raise SystemExit(f"SELFTEST FAIL: undetected tamper(s): {set(scenarios) - set(caught)}")
+        print(f"SELFTEST OK: {len(caught)} tamper scenarios detected ({', '.join(caught)})")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -263,9 +262,12 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--selftest", action="store_true")
     sub = parser.add_subparsers(dest="cmd")
     gen = sub.add_parser("generate")
-    gen.add_argument("--pairs", type=int, required=True,
-                     help="participant-pairs: each participant gets one "
-                          "QRNG and one PRNG session (crossover)")
+    gen.add_argument(
+        "--pairs",
+        type=int,
+        required=True,
+        help="participant-pairs: each participant gets one QRNG and one PRNG session (crossover)",
+    )
     gen.add_argument("--outdir", type=Path, required=True)
     ver = sub.add_parser("verify")
     ver.add_argument("--outdir", type=Path, required=True)
